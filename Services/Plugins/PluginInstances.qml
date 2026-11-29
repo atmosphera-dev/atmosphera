@@ -11,6 +11,7 @@ import qs.Services.Plugins
 Singleton {
   id: root
   property var _cache: Object.create(null)
+  property var _retiring: []
   property real _spawnSequence: 0
   property int invocationRevision: 0
   // Presentation invalidation only; never a capture/conflict generation.
@@ -23,14 +24,32 @@ Singleton {
     id: editorFactory
     PluginPreferenceEditor {}
   }
-  // Retirement owns cache destruction. Entry points can already be using
-  // the new generation's APIs when Service announces pluginLoaded.
   Connections {
     target: Settings
     function onEffectiveSettingsChanged(section) {
       if (["bar", "controlCenter", "desktopWidgets"].indexOf(section) !== -1)
-        root.revision++;
+        Qt.callLater(root._invalidatePlacements);
     }
+  }
+  Connections {
+    target: Service
+    function onPluginSaveCoverageChanged() {
+      for (var record of root._retiring) {
+        if (record.failed)
+          root._drain(record, null, false);
+      }
+    }
+  }
+  function _invalidatePlacements() {
+    // An open failure has no runtime token to observe. Release only when the
+    // address no longer contains this plugin; never infer identity from ID
+    // equality for an API that did acquire a native token.
+    for (var record of Object.values(_cache)) {
+      var api = record.api;
+      if (api.placement && api._openError && entryFor(api.placement)?.id !== "plugin:" + api.pluginId)
+        _retire(record);
+    }
+    revision++;
   }
   function barList(screenName) {
     return !screenName || Settings.getBarWidgetsForScreen(screenName) === Settings.data.bar.widgets ? "global" : screenName;
@@ -38,30 +57,61 @@ Singleton {
   function apiFor(pluginKey, placement) {
     void root.revision;
     var base = Service.getPluginAPI(pluginKey);
-    if (!base || !placement)
+    var selected = address(placement);
+    if (!base || !selected || entryFor(placement)?.id !== "plugin:" + base.pluginId)
       return null;
-    var key = JSON.stringify([pluginKey, placement]);
+    var generation = Settings.store.info(selected.path).publicationGeneration;
+    var key = _cacheKey(base, placement);
     var cached = _cache[key];
-    if (cached && cached.base === base && !cached.api.settingsError)
+    // An open failure is terminal for this input. Re-evaluation (including
+    // our own retirement notification) cannot authorize another open.
+    if (cached && cached.base === base && !cached.api._placementReplaced && (!cached.api._openError || cached.openGeneration === generation))
       return cached.api;
     if (cached)
-      cached.api.destroy();
+      _retire(cached);
     var api = apiFactory.createObject(root, {
                                         base: base,
                                         placement: Lists.copy(placement)
                                       });
-    _cache[key] = {
-      base: base,
-      api: api,
-      sequence: 0
-    };
-    invocationRevision++;
-    return api;
-  }
-  function _recordFor(api) {
     if (!api)
       return null;
-    var record = _cache[JSON.stringify([api.pluginId, api.placement])];
+    var record = _remember(key, base, api, 0);
+    record.openGeneration = generation;
+    api._placementReplacedChanged.connect(function () {
+      if (api._placementReplaced)
+        root._retire(record);
+    });
+    api._openErrorChanged.connect(function () {
+      if (api._openError && entryFor(api.placement)?.id !== "plugin:" + api.pluginId)
+        root._retire(record);
+    });
+    return api;
+  }
+  function _cacheKey(base, placement) {
+    return JSON.stringify([base.pluginId, placement?.kind, placement?.list, placement?.section, placement?.screenName, placement?.index]);
+  }
+  function _remember(key, base, api, sequence) {
+    var record = {
+      key: key,
+      base: base,
+      api: api,
+      sequence: sequence,
+      waiters: [],
+      phase: "active",
+      failed: false,
+      retry: false
+    };
+    _cache[key] = record;
+    Qt.callLater(root._invalidateInvocations);
+    return record;
+  }
+  function _invalidateInvocations() {
+    invocationRevision++;
+  }
+  function _recordFor(api) {
+    if (!api || !api.base)
+      return null;
+    var record = _cache[_cacheKey(api.base, api.placement)];
     return record?.api === api ? record : null;
   }
   function noteSpawnedView(api) {
@@ -98,59 +148,96 @@ Singleton {
     return newest?.api ?? null;
   }
   function createInvocationApi(base) {
-    var key = JSON.stringify([base.pluginId, null]);
+    var key = _cacheKey(base, null);
     var cached = _cache[key];
     if (cached?.base === base)
       return cached.api;
+    if (cached)
+      _retire(cached);
     var api = apiFactory.createObject(root, {
                                         base: base
                                       });
-    _cache[key] = {
-      base: base,
-      api: api,
-      sequence: ++_spawnSequence
-    };
-    invocationRevision++;
+    if (api)
+      _remember(key, base, api, ++_spawnSequence);
     return api;
   }
-  function _dropPlugin(pluginKey, callback) {
-    var pending = 0;
-    var complete = false;
-    function released() {
-      pending--;
-      if (complete && pending === 0 && typeof callback === "function")
-        Qt.callLater(callback);
-    }
-    for (var key of Object.keys(_cache)) {
-      if (_cache[key].base.pluginId === pluginKey) {
-        pending++;
-        _cache[key].api.Component.destruction.connect(released);
-        _cache[key].api.destroy();
-        delete _cache[key];
-      }
-    }
-    revision++;
-    invocationRevision++;
-    complete = true;
-    if (pending === 0 && typeof callback === "function")
-      Qt.callLater(callback);
-  }
-  function settlePlugin(pluginKey, callback, retry) {
-    var apis = Object.keys(_cache).filter(function (key) {
-      return root._cache[key].base.pluginId === pluginKey;
-    }).map(function (key) {
-      return root._cache[key].api;
+  function _retire(record) {
+    if (_cache[record.key] !== record)
+      return;
+    delete _cache[record.key];
+    _retiring.push(record);
+    record.phase = "retired";
+    record.api._retired = true;
+    Qt.callLater(root._invalidatePlacements);
+    Qt.callLater(root._invalidateInvocations);
+    // Leave the native delivery stack before changing presentation or lifetime.
+    Qt.callLater(function () {
+      if (record.phase === "retired")
+        root._drain(record, null, false);
     });
-    function next(index) {
-      if (index === apis.length) {
-        root._dropPlugin(pluginKey, function () {
-          callback({
-                     status: "nothing_to_save"
-                   });
-        });
+  }
+  function _finishDrain(record, result) {
+    var callbacks = record.waiters;
+    record.waiters = [];
+    callbacks.forEach(callback => callback(result));
+  }
+  function _drain(record, callback, retry) {
+    if (record.phase === "released") {
+      if (callback)
+        callback({
+                   status: "nothing_to_save"
+                 });
+      return;
+    }
+    if (callback)
+      record.waiters.push(callback);
+    if (record.phase === "destroying")
+      return;
+    record.retry = record.retry || retry === true;
+    if (record.phase === "settling")
+      return;
+    record.phase = "settling";
+    var retryNow = record.retry;
+    record.retry = false;
+    var host = record.api.panelHost;
+    if (host?.currentPluginApi === record.api)
+      host.closeImmediately();
+    Service.waitForPluginSaves(record.api, function (result) {
+      if (result.status === "failed") {
+        record.phase = "retired";
+        if (record.retry) {
+          root._drain(record, null, true);
+          return;
+        }
+        record.failed = true;
+        root._finishDrain(record, result);
         return;
       }
-      Service.waitForPluginSaves(apis[index], function (result) {
+      record.phase = "destroying";
+      record.api.Component.destruction.connect(function () {
+        Qt.callLater(function () {
+          record.phase = "released";
+          root._retiring = root._retiring.filter(candidate => candidate !== record);
+          root._finishDrain(record, result);
+        });
+      });
+      record.api.destroy();
+    }, retryNow);
+  }
+  function settlePlugin(pluginKey, callback, retry) {
+    for (var record of Object.values(_cache)) {
+      if (record.base.pluginId === pluginKey)
+        _retire(record);
+    }
+    var records = _retiring.filter(record => record.base.pluginId === pluginKey);
+    function next(index) {
+      if (index === records.length) {
+        callback({
+                   status: "nothing_to_save"
+                 });
+        return;
+      }
+      root._drain(records[index], function (result) {
         if (result.status === "failed")
           callback(result);
         else

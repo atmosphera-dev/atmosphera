@@ -166,14 +166,13 @@ ShellRoot {
         }
       });
       phase = "retiring";
-    } else if (phase === "retired" && !target.settingsContext.current()) {
+    } else if (phase === "retired" && target === null) {
       const callback = heldScreenCallback;
       heldScreenCallback = null;
       callback(Quickshell.screens[0]);
       phase = "retired-drain";
     } else if (phase === "retired-drain" && Date.now() - since > 250) {
       check(rows().length === 1, "retired delayed callback cannot reach physical color endpoint");
-      PluginInstances._dropPlugin("mpvpaper");
       phase = "retired-api";
     } else if (phase === "retired-api" && Date.now() - since > 150) {
       check(main.activatePolicy(api.settingsContext), "shared policy can be reselected after registered API destruction");

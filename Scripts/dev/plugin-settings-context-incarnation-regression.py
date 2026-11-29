@@ -45,7 +45,13 @@ def main():
                 case.mkdir(); out.mkdir()
                 for name in ('config/settings/plugins', 'cache', 'state'):
                     (case / name).mkdir(parents=True)
-                shutil.copytree(args.plugins / 'catwalk', case / 'config/plugins/catwalk')
+                source = args.plugins / 'catwalk'
+                plugin = case / 'config/plugins/catwalk'
+                version = json.loads((source / 'manifest.json').read_text())['version']
+                selected = plugin if args.original else plugin / version
+                shutil.copytree(source, selected)
+                if not args.original:
+                    runner.write_json(plugin / '.versions.json', dict(active=version, previous=None))
                 rows = [dict(id='plugin:catwalk', tag='selected', instanceSettings=dict(minimumThreshold=30, opaque='selected')),
                         dict(id='plugin:catwalk', tag='sibling', instanceSettings=dict(minimumThreshold=40, opaque='sibling'))]
                 shared = dict(minimumThreshold=20, hideBackground=True, opaque=dict(keep=True))
@@ -60,7 +66,8 @@ def main():
                 install = case / 'install'
                 shutil.copytree(args.source, install, copy_function=link_or_copy, ignore=shutil.ignore_patterns('.git', '.envrc', '__pycache__'))
                 text = runner.run_fixture(profile, install, case, out, args.source / 'Scripts/dev/fixtures/plugin-settings-context-incarnation.qml',
-                    extra_env=dict(PHA_INCARNATION_FAMILY=family, PHA_INCARNATION_CHANGE=change, PHA_INCARNATION_ORIGINAL='1' if args.original else '0'),
+                    extra_env=dict(PHA_INCARNATION_FAMILY=family, PHA_INCARNATION_CHANGE=change, PHA_INCARNATION_ORIGINAL='1' if args.original else '0',
+                                   PHA_INCARNATION_MANIFEST=str(selected / 'manifest.json')),
                     extra_lint=tuple(install / name for name in inputs[:4] if name.endswith('.qml')), timeout=90)
                 assert not any(word in text for word in ('TypeError:', 'ReferenceError:', 'SyntaxError:', 'Binding loop detected')), text[-4000:]
                 assert ('INCARNATION_RED: REPRODUCED ' + family if args.original else 'INCARNATION: PASS ' + family + '/' + change) in text

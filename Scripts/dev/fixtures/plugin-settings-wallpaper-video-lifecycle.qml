@@ -264,14 +264,13 @@ ShellRoot {
         phase = "retired-baseline";
       } else {
         if (scenario === "backend") {
-          if (backends().length !== 0)
+          if (target !== null || backends().length !== 0)
             return;
           if (!playbackJoinStarted)
             waitForPlaybackRetirement();
           if (!playbackJoined)
             return;
           check(rows().length === playbackCursor, "no playback is admitted after placement retirement");
-          PluginInstances._dropPlugin(plugin);
           check(main.activatePolicy(api.settingsContext), "shared policy can be reselected after registered API destruction");
           check(main.runtimeWriter === api, "destroyed placement cannot poison shared writer lookup");
           probe("retired", "finish");

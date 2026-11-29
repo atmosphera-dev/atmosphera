@@ -118,16 +118,14 @@ Item {
     };
   }
 
-  function _instanceApi() {
-    return PluginInstances.apiFor(root.widgetId.replace("plugin:", ""), _instancePlacement());
-  }
+  readonly property var _placedApi: _isPlugin ? PluginInstances.apiFor(root.widgetId.substring(7), _instancePlacement()) : null
+  on_PlacedApiChanged: _repointInstanceApi()
 
   function _repointInstanceApi() {
     if (!loader.item || !("pluginApi" in loader.item))
       return;
-    var api = _instanceApi();
-    if (api && loader.item.pluginApi !== api)
-      loader.item.pluginApi = api;
+    if (loader.item.pluginApi !== _placedApi)
+      loader.item.pluginApi = _placedApi;
   }
 
   // Initial properties handed to the plugin widget currently being loaded
@@ -160,7 +158,7 @@ Item {
         PluginLoader.recordLoadFailure(pluginKey, "barWidget", comp, _pluginUrl);
         return;
       }
-      _pluginInitial = PluginLoader.initialProperties("barWidget", _pluginUrl, _instanceApi(), _currentContext);
+      _pluginInitial = PluginLoader.initialProperties("barWidget", _pluginUrl, _placedApi, _currentContext);
       loader.setSource(_pluginUrl, _pluginInitial);
     } else {
       loader.setSource(_barWidgetsDir + root.widgetId + ".qml", _contextProps());
@@ -224,6 +222,7 @@ Item {
       if (root._isPlugin) {
         // Synchronize values that changed during asynchronous creation too.
         PluginLoader.applyLateContext(item, "barWidget", root._currentContext, root._pluginInitial);
+        root._repointInstanceApi();
       } else {
         // Apply remaining widget properties (screen is already set as initial prop)
         for (var prop in widgetProps) {

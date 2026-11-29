@@ -23,6 +23,7 @@ Singleton {
   signal availablePluginsUpdated
   signal allPluginsLoaded
   signal pluginSettingsCompleted(string pluginId, var result)
+  signal pluginSaveCoverageChanged
 
   property var _settingsOwners: Object.create(null)
   property var _pluginEntries: Object.create(null)
@@ -77,8 +78,9 @@ Singleton {
     var base = api;
     while (base && "base" in base)
       base = base.base;
-    if (!handle || !api.settingsReady || !base || !base.settingsOwner || base.settingsOwner.closed || base.settingsOwner.status !== "Ready") {
-      var code = "base" in api && api.settingsError === "overlay-identity" ? "overlay-identity" : "plugin-owner";
+    var replaced = "base" in api && (api._placementReplaced || (api._retired && api.placement) || api.settingsError === "overlay-identity");
+    if (replaced || !handle || !api.settingsReady || !base || !base.settingsOwner || base.settingsOwner.closed || base.settingsOwner.status !== "Ready") {
+      var code = replaced ? "overlay-identity" : "plugin-owner";
       Qt.callLater(function () {
         if (typeof callback === "function")
           callback({
@@ -121,6 +123,7 @@ Singleton {
     var sequence = ++root._pluginSaveSequence;
     api._pendingSettingsSaves++;
     return store.saveSelected(paths, function (result) {
+      var coveredFailure = false;
       var confirmed = result.coveredRevisions || {};
       var coverage = result.coverage || [];
       // Confirmed coverage from a newer requested save supersedes an older
@@ -131,8 +134,12 @@ Singleton {
       root._pluginSaveFailures = root._pluginSaveFailures.filter(function (failure) {
         if (failure.store !== store || failure.sequence > sequence)
           return true;
-        if (!failure.paths.length)
-          return result.status === "failed" || JSON.stringify(failure.selection) !== JSON.stringify(paths);
+        if (!failure.paths.length) {
+          var keep = result.status === "failed" || JSON.stringify(failure.selection) !== JSON.stringify(paths);
+          coveredFailure = coveredFailure || !keep;
+          return keep;
+        }
+        var remaining = failure.paths.length;
         failure.paths = failure.paths.filter(function (path) {
           if (successes.some(function (entry) {
             return JSON.stringify(entry.path) === JSON.stringify(path);
@@ -146,6 +153,7 @@ Singleton {
             });
           });
         });
+        coveredFailure = coveredFailure || remaining !== failure.paths.length;
         return failure.paths.length > 0;
       });
       if (result.status === "failed") {
@@ -163,6 +171,8 @@ Singleton {
                                         result: result
                                       });
       }
+      if (coveredFailure)
+        Qt.callLater(root.pluginSaveCoverageChanged);
       api._lastSettingsSave = result;
       try {
         root.pluginSettingsCompleted(api.pluginId, result);
@@ -183,16 +193,21 @@ Singleton {
       return;
     // All successful writers on the native owner supersede older failed
     // coverage, not only another call through this API (dialogs/autosave too).
+    var coveredFailure = false;
     root._pluginSaveFailures = root._pluginSaveFailures.filter(function (failure) {
       if (failure.store !== store || !failure.paths.length)
         return true;
+      var remaining = failure.paths.length;
       failure.paths = failure.paths.filter(function (path) {
         return !covered.some(function (entry) {
           return JSON.stringify(entry.path) === JSON.stringify(path);
         });
       });
+      coveredFailure = coveredFailure || remaining !== failure.paths.length;
       return failure.paths.length > 0;
     });
+    if (coveredFailure)
+      Qt.callLater(root.pluginSaveCoverageChanged);
   }
   function _completePluginSaves(api) {
     if (api._pendingSettingsSaves)
