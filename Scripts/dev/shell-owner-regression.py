@@ -1,16 +1,30 @@
 #!/usr/bin/env python3
-"""Guest-only pidfd/start-time and election-race regression."""
+"""Guest-only process record and election-race regression."""
+from contextlib import redirect_stdout
 import importlib.util
+import io
 import json
+import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-spec = importlib.util.spec_from_file_location("shell_owner", Path(__file__).resolve().parents[1] / "bash/shell-owner.py")
-owner = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(owner)
+SCRIPTS = Path(__file__).resolve().parents[1]
+BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+PREVIOUS_BOOT = '00000000-0000-0000-0000-000000000000'
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, SCRIPTS / path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+owner = load('shell_owner', 'bash/shell-owner.py')
 
 
 class IdentityTests(unittest.TestCase):
@@ -66,6 +80,61 @@ class IdentityTests(unittest.TestCase):
                 owner.retire_departed()
                 stop.assert_not_called()
         self.assertIsNone(self.child.poll())
+
+    def test_record_publishes_boot_and_same_process_start(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.object(owner, 'records', return_value=root), patch.object(owner, 'call', return_value='test-bus'):
+                owner.record(self.child.pid, 'instance', ':1.42')
+            record = json.loads((root / str(self.child.pid)).read_text())
+            self.assertEqual((record['pid'], record.get('boot'), record['start']),
+                             (self.child.pid, BOOT, owner.start_time(self.child.pid)))
+
+    def test_reused_foreign_pid_is_pruned_before_uid_or_pidfd_check(self):
+        self.assertNotEqual(Path('/proc/1/stat').stat().st_uid, os.getuid())
+        for boot in (None, BOOT):
+            with self.subTest(boot=boot), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                record = root / '1'
+                value = dict(pid=1, start='0', instance='old', unique=':1.42', phase='elected', bus='test-bus')
+                if boot is not None:
+                    value['boot'] = boot
+                record.write_text(json.dumps(value))
+                with patch.object(owner, 'records', return_value=root), patch.object(owner, 'call', return_value='test-bus'), \
+                     patch.object(owner.os, 'pidfd_open') as pin, patch.object(owner.Process, 'stop') as stop:
+                    owner.retire_departed()
+                    pin.assert_not_called()
+                    stop.assert_not_called()
+                self.assertFalse(record.exists())
+
+    def test_prior_boot_is_stale_without_consulting_proc(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            record = root / str(self.child.pid)
+            record.write_text(json.dumps(dict(pid=self.child.pid, boot=PREVIOUS_BOOT, start=owner.start_time(self.child.pid),
+                instance='old', unique=':1.42', phase='elected', bus='previous-bus')))
+            with patch.object(owner, 'records', return_value=root), patch.object(owner, 'call', return_value='test-bus'), \
+                 patch.object(owner, 'Process') as pin:
+                owner.retire_departed()
+                pin.assert_not_called()
+            self.assertFalse(record.exists())
+
+    def test_matching_foreign_generation_fails_closed(self):
+        stat = Path('/proc/1/stat')
+        self.assertNotEqual(stat.stat().st_uid, os.getuid())
+        start = stat.read_text().rsplit(')', 1)[1].split()[19]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            record = root / '1'
+            record.write_text(json.dumps(dict(pid=1, boot=BOOT, start=start, instance='foreign',
+                unique=':1.42', phase='elected', bus='test-bus')))
+            with patch.object(owner, 'records', return_value=root), patch.object(owner, 'call', return_value='test-bus'), \
+                 patch.object(owner.os, 'pidfd_open') as pin, patch.object(owner.Process, 'stop') as stop:
+                with self.assertRaises(PermissionError):
+                    owner.retire_departed()
+                pin.assert_not_called()
+                stop.assert_not_called()
+            self.assertTrue(record.exists())
 
     def test_successful_ping_resets_failed_window(self):
         clock = [0]
@@ -124,7 +193,7 @@ class OwnershipLookupTests(unittest.TestCase):
     def test_departure_lookup_failure_never_stops(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "42").write_text(json.dumps(dict(pid=42, start="test-start",
+            (root / "42").write_text(json.dumps(dict(pid=42, start="123",
                 phase="elected", bus="test-bus", unique=":1.42")))
             process = Mock(pid=42)
             with patch.object(owner, "records", return_value=root), \
@@ -194,6 +263,42 @@ class OwnershipLookupTests(unittest.TestCase):
         with patch.object(owner, "call", side_effect=["b true", 'as 1 ":1.41"', "",
                 "b true", 'as 1 ":1.42"', "u 42"]):
             self.assertEqual(owner.queued_connection(42), ":1.42")
+
+
+class SiblingIdentityTests(unittest.TestCase):
+    def test_standalone_locker_report_binds_boot_and_retires_only_its_generation(self):
+        locker = load('locker', 'python/locker-unit.py')
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(locker, 'runtime_root', return_value=Path(directory)), \
+                 patch.object(locker, 'graphical_session', return_value='test-session'), \
+                 patch.object(locker.sys, 'argv', ['locker-unit.py', 'prepare-report']), redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(locker.main(), 0)
+            value = json.loads(out.getvalue())['value']
+            self.assertEqual(value['identity'].get('boot'), BOOT)
+            path = Path(value['path'])
+            foreign = path.with_name(path.name.replace(BOOT, PREVIOUS_BOOT))
+            self.assertNotEqual(foreign, path)
+            foreign.touch()
+            with patch.object(locker, 'runtime_root', return_value=Path(directory)), redirect_stdout(io.StringIO()):
+                with patch.object(locker.sys, 'argv', ['locker-unit.py', 'retire-report', str(foreign)]):
+                    self.assertNotEqual(locker.main(), 0)
+                with patch.object(locker.sys, 'argv', ['locker-unit.py', 'retire-report', str(path)]):
+                    self.assertEqual(locker.main(), 0)
+            self.assertTrue(foreign.exists())
+            self.assertFalse(path.exists())
+
+    def test_notification_references_drop_previous_boot_without_looking_up_pid(self):
+        with patch.object(sys, 'path', [str(SCRIPTS / 'python/src'), *sys.path]):
+            from images import notification_originals as originals
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            refs = originals.NotificationOriginals(base / 'retained', base / 'history.json', os.getpid())
+            old = PREVIOUS_BOOT + ':1:1'
+            originals.save_json(refs.journal, dict(known=[], histories=[], shells={old: dict(live=[], pending={})}))
+            with patch.object(originals, 'identity', side_effect=PermissionError('old PID cannot be inspected')) as read:
+                refs.update()
+                read.assert_not_called()
+            self.assertEqual(set(originals.read_json(refs.journal, {})['shells']), {refs.session})
 
 
 if __name__ == "__main__":

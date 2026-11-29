@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Session-bus ownership and identity-pinned shell retirement (Linux only)."""
 import argparse
+from contextlib import contextmanager
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -10,6 +12,7 @@ import signal
 import subprocess
 import sys
 import time
+import uuid
 
 NAME = "app.atmosphera.Shell"
 PATH = "/app/atmosphera/Shell"
@@ -105,29 +108,35 @@ def queued_connection(pid):
     return retry_lookup(discover_queued_connection, pid)
 
 
-def start_time(pid):
+def boot_id():
+    return str(uuid.UUID(Path('/proc/sys/kernel/random/boot_id').read_text().strip()))
+
+
+def start_time(pid, expected=None):
     # comm can contain spaces and parentheses; field 22 follows its LAST ')'.
-    stat = Path(f"/proc/{pid}/stat")
-    if stat.stat().st_uid != os.getuid():
+    with Path(f"/proc/{pid}/stat").open(encoding='utf-8', errors='surrogateescape') as stat:
+        uid = os.fstat(stat.fileno()).st_uid
+        fields = stat.read().rsplit(")", 1)[1].split()
+    start = fields[19]
+    # Compare the generation before validating its owner. A reused PID tells
+    # us the recorded process is gone, not that the replacement is ours.
+    if fields[0] in ('Z', 'X') or (expected is not None and start != expected):
+        raise ProcessLookupError("departing shell identity changed or exited")
+    if uid != os.getuid():
         raise PermissionError("shell belongs to another user")
-    return stat.read_text().rsplit(")", 1)[1].split()[19]
+    return start
 
 
 class Process:
     def __init__(self, pid, expected=None):
         self.pid = pid
-        self.start = start_time(pid)
-        if expected is not None and self.start != expected:
-            raise ProcessLookupError("departing shell identity changed")
+        self.start = start_time(pid, expected)
         self.fd = os.pidfd_open(pid)
         try:
-            unchanged = start_time(pid) == self.start
+            start_time(pid, self.start)
         except OSError:
             self.close()
             raise
-        if not unchanged:
-            self.close()
-            raise ProcessLookupError("shell PID was reused")
 
     def close(self):
         os.close(self.fd)
@@ -219,30 +228,62 @@ def records():
     return root
 
 
+@contextmanager
+def records_locked(root):
+    # Do not unlink a freshly published record after inspecting its predecessor.
+    # Never hold this lock across IPC or a wait for another process to exit.
+    fd = os.open(root / '.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'r+') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def session_bus_id():
+    value = call('GetId')
+    if not value:
+        raise OwnerLookupError('shell ownership lookup failed (GetId)')
+    return value
+
+
 def record(pid, instance, unique, phase="elected"):
     root = records()
-    value = dict(pid=pid, start=start_time(pid), instance=instance, unique=unique,
-                 phase=phase, bus=call("GetId"))
+    value = dict(pid=pid, boot=boot_id(), start=start_time(pid), instance=instance,
+                 unique=unique, phase=phase, bus=session_bus_id())
     # Each generation writes the same process record. Atomic replacement keeps
     # a simultaneous launcher from observing a partially written identity.
     temporary = root / f".{pid}.{os.getpid()}"
-    temporary.write_text(json.dumps(value))
-    temporary.replace(root / str(pid))
+    with records_locked(root):
+        temporary.write_text(json.dumps(value))
+        temporary.replace(root / str(pid))
 
 
 def retire_departed(own_pid=0):
-    for path in records().iterdir():
-        if not path.name.isdigit() or int(path.name) == own_pid:
+    root, boot, bus_id = records(), boot_id(), session_bus_id()
+    for path in root.iterdir():
+        if not path.name.isascii() or not path.name.isdecimal() or int(path.name) == own_pid:
             continue
-        try:
-            value = json.loads(path.read_text())
-            process = Process(int(value["pid"]), value["start"])
-        except (ProcessLookupError, FileNotFoundError):
-            path.unlink(missing_ok=True)
-            continue
-        try:
-            if value["bus"] != call("GetId"):
+        with records_locked(root):
+            try:
+                value = json.loads(path.read_text())
+            except FileNotFoundError:
                 continue
+            pid, start = value['pid'], value['start']
+            if (type(pid) is not int or pid < 1 or str(pid) != path.name or
+                    not isinstance(start, str) or not start.isascii() or not start.isdecimal()):
+                raise ValueError('invalid shell process identity record')
+            if 'boot' in value and str(uuid.UUID(value['boot'])) != boot:
+                path.unlink()
+                continue
+            # The exact bus ID also vouches for the boot of a legacy record.
+            # An unrelated bus never authorizes retirement of its live shell.
+            if value['bus'] != bus_id:
+                continue
+            try:
+                process = Process(pid, start)
+            except (ProcessLookupError, FileNotFoundError):
+                path.unlink()
+                continue
+        try:
             current = owner()
             if current and current[1] == process.pid:
                 continue
