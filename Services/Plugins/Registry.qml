@@ -78,6 +78,10 @@ Singleton {
     };
   }
 
+  function isValidPluginId(id) {
+    return typeof id === "string" && /^[a-zA-Z0-9_-]+$/.test(id);
+  }
+
   // Get source name by URL
   function getSourceNameByUrl(sourceUrl) {
     sourceUrl = root._canonicalSourceUrl(sourceUrl);
@@ -1206,7 +1210,7 @@ Singleton {
 
   // Check if plugin is downloaded/installed
   function isPluginDownloaded(pluginId) {
-    return pluginId in root.installedPlugins;
+    return Object.prototype.hasOwnProperty.call(root.installedPlugins, pluginId);
   }
 
   // Get plugin manifest from cache

@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import qs.Commons
 import qs.Services
 
 Singleton {
@@ -26,14 +27,23 @@ Singleton {
 
   function parse(text) {
     const entries = [];
-    for (const line of text.split("\n")) {
-      if (line.startsWith("#"))
+    const aliases = new Set();
+    const lines = text.split("\n");
+    for (let index = 0; index < lines.length; ++index) {
+      const line = lines[index];
+      if (line.startsWith("#") || !line.trim())
         continue;
-      const [target, method, panelMethod, pluginId, minVersion, maxVersion, label, description, icon] = line.split("\t");
-      if (!target || !method || !pluginId || !/^(open|toggle|close)Panel$/.test(panelMethod))
-        continue;
+      const fields = line.split("\t");
+      const [target, method, panelMethod, pluginId, minVersion, maxVersion, label, description, icon] = fields;
+      const alias = target + " " + method;
+      const error = "Invalid legacy panel command on line " + (index + 1);
+      if ((fields.length !== 4 && fields.length !== 9) || !/^\w+$/.test(target) || !/^\w+$/.test(method) || !/^[a-zA-Z0-9_-]+$/.test(pluginId) || !/^(open|toggle|close)Panel$/.test(panelMethod) || aliases.has(alias))
+        throw new Error(error);
+      aliases.add(alias);
       let picker = null;
-      if (minVersion && maxVersion && Version.releaseVersion(minVersion) && Version.releaseVersion(maxVersion) && label && description && icon) {
+      if (fields.length === 9) {
+        if (!Version.releaseVersion(minVersion) || !Version.releaseVersion(maxVersion) || Version.compareVersions(minVersion, maxVersion) > 0 || !label.trim() || !description.trim() || !icon.trim())
+          throw new Error(error);
         picker = {
           id: method,
           panel: panelMethod.slice(0, -5),
@@ -59,9 +69,17 @@ Singleton {
     path: Quickshell.shellDir + "/Assets/Actions/legacy-panel-commands.tsv"
     preload: true
     onLoaded: {
-      root._entries = root.parse(text());
+      try {
+        root._entries = root.parse(text());
+      } catch (error) {
+        root._entries = [];
+        Logger.e("LegacyPanelCommands", String(error));
+      }
       root._ready = true;
     }
-    onLoadFailed: root._ready = true
+    onLoadFailed: {
+      Logger.e("LegacyPanelCommands", "Could not load the legacy panel command table");
+      root._ready = true;
+    }
   }
 }

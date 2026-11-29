@@ -138,16 +138,9 @@ ColumnLayout {
             }
 
             // Look up "official" (team-maintained) status and lastUpdated from available plugins
-            pluginData.official = false;
-            pluginData.lastUpdated = null;
-            var availablePlugins = Service.availablePlugins || [];
-            for (var j = 0; j < availablePlugins.length; j++) {
-              if (availablePlugins[j].id === manifest.id) {
-                pluginData.official = availablePlugins[j].official === true;
-                pluginData.lastUpdated = availablePlugins[j].lastUpdated || null;
-                break;
-              }
-            }
+            const available = Service.findAvailablePlugin(compositeKey);
+            pluginData.official = available?.official === true;
+            pluginData.lastUpdated = available?.lastUpdated || null;
 
             plugins.push(pluginData);
           }

@@ -59,12 +59,13 @@ ShellRoot {
             sourceUrl: Quickshell.env("PLUGIN_REPLACEMENT_SOURCE")
           };
           Registry.pluginStates = states;
-          Service.availablePlugins = [Object.assign({}, manifest, {
-                                                      source: {
-                                                        url: Quickshell.env("PLUGIN_REPLACEMENT_SOURCE"),
-                                                        name: "review"
-                                                      }
-                                                    })];
+          Service._catalogRows = [Object.assign({}, manifest, {
+                                                  key: key,
+                                                  source: {
+                                                    url: Quickshell.env("PLUGIN_REPLACEMENT_SOURCE"),
+                                                    name: "review"
+                                                  }
+                                                })];
           var updates = {};
           updates[key] = {
             currentVersion: "old",

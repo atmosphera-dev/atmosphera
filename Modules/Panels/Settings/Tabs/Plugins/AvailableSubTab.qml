@@ -254,7 +254,7 @@ ColumnLayout {
 
             // Install button (only shown when not downloaded and not installing)
             AtmoIconButton {
-              visible: modelData.downloaded === false && !Service.installingPlugins[modelData.id]
+              visible: modelData.downloaded === false && !Service.installingPlugins[modelData.key]
               icon: Icon.download
               baseSize: Style.baseWidgetSize * 0.7
               tooltipText: I18n.tr("common.install")
@@ -263,7 +263,7 @@ ColumnLayout {
 
             // Installing spinner
             NBusyIndicator {
-              visible: !modelData.downloaded && (Service.installingPlugins[modelData.id] === true)
+              visible: !modelData.downloaded && (Service.installingPlugins[modelData.key] === true)
               size: Style.baseWidgetSize * 0.5
               running: visible
             }
