@@ -41,6 +41,14 @@ Singleton {
     }
   }
   function _invalidatePlacements() {
+    // An open failure has no runtime token to observe. Release only when the
+    // address no longer contains this plugin; never infer identity from ID
+    // equality for an API that did acquire a native token.
+    for (var record of Object.values(_cache)) {
+      var api = record.api;
+      if (api.placement && api._openError && entryFor(api.placement)?.id !== "plugin:" + api.pluginId)
+        _retire(record);
+    }
     revision++;
   }
   function barList(screenName) {
@@ -71,6 +79,10 @@ Singleton {
     record.openGeneration = generation;
     api._placementReplacedChanged.connect(function () {
       if (api._placementReplaced)
+        root._retire(record);
+    });
+    api._openErrorChanged.connect(function () {
+      if (api._openError && entryFor(api.placement)?.id !== "plugin:" + api.pluginId)
         root._retire(record);
     });
     return api;

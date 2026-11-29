@@ -40,6 +40,7 @@ ShellRoot {
   property string directoryMode: ""
   property bool probeActive: false
   property var savedOwner: null
+  property var unrenderedFailed: null
   property int probeChanges: 0
   readonly property var retryPlacement: ({
                                            kind: "controlCenter",
@@ -247,8 +248,32 @@ ShellRoot {
       retryBoundary.start();
     } else if (phase === "retry-publication" && probeApi?.settingsReady) {
       check(probeChanges === 2 && probeApi.settingsView.label === "control-right", "new native publication permits exactly one live retry");
-      console.log("PLACEMENT_LIFETIME: PASS");
-      Qt.exit(0);
+      base.settingsOwner = null;
+      unrenderedFailed = PluginInstances.apiFor(pluginKey, controlPlacement);
+      phase = "unrendered-failure";
+    } else if (phase === "unrendered-failure" && unrenderedFailed?.settingsError === "overlay-owner") {
+      base.settingsOwner = savedOwner;
+      submit(controlPlacement, {
+               op: "remove",
+               index: 0
+             }, "unrendered-removed");
+    } else if (phase === "unrendered-removed") {
+      phase = "wait-for-unrendered-retirement";
+      failedRetirement.start();
+    }
+  }
+
+  Timer {
+    id: failedRetirement
+    interval: 400
+    onTriggered: {
+      try {
+        root.check(root.unrenderedFailed === null, "removed failed-open API is reclaimed without another lookup");
+        console.log("PLACEMENT_LIFETIME: PASS");
+        Qt.exit(0);
+      } catch (error) {
+        root.fail(error);
+      }
     }
   }
 
