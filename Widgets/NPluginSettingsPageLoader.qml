@@ -40,12 +40,21 @@ Loader {
     Qt.callLater(function () {
       if (root._attempt !== attempt)
         return;
-      if (page)
-        PluginLoader.applyLateContext(page, attempt.entryPoint, attempt.context, {});
-      if (root._attempt === attempt) {
-        root._attempt = null;
-        attempt.complete(page, error);
+      let readyPage = page;
+      let failure = error;
+      try {
+        if (readyPage)
+          PluginLoader.applyLateContext(readyPage, attempt.entryPoint, attempt.context, {});
+      } catch (contextError) {
+        readyPage = null;
+        failure = String(attempt.url) + ": cannot apply settings context: " + (contextError?.message ?? String(contextError));
       }
+      if (root._attempt !== attempt)
+        return;
+      root._attempt = null;
+      if (!readyPage)
+        root.source = "";
+      attempt.complete(readyPage, failure);
     });
   }
 

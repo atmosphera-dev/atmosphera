@@ -123,6 +123,7 @@ ShellRoot {
         phase = "finish";
       }
     } else if (phase === "failed-reload" && (generic.pageReloadFailed || ticks > 30)) {
+      check(generic.pageReloadFailed, "reload reports a terminal failure before the deadline");
       check(generic.visible && generic.settingsPage === failedPage && failedPage?.labelField?.value === "retained-draft" && generic.dirty, "failed reload retains the current page and its unsaved field");
       selectedSession.settingsUrl = goodUrl;
       check(!generic.requestClose() && generic.discardPending, "failed reload leaves normal dirty dismissal in charge");

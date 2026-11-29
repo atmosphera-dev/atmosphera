@@ -20,7 +20,7 @@ runner = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(runner)
 ROUTES = ('global-bar', 'monitor-bar', 'monitor-inherited', 'control-left', 'control-right')
 PRESENTATIONS = (('generic', 'missing'), ('generic', 'compile'), ('generic', 'create'),
-                 ('desktop', 'compile'), ('desktop', 'create'))
+                 ('desktop', 'compile'), ('desktop', 'create'), ('desktop', 'context'))
 COLD_REJECTED = ('TypeError:', 'ReferenceError:', 'SyntaxError:', 'Binding loop detected', 'ENTRY_ROUTE_ASSERT:')
 
 
@@ -218,9 +218,14 @@ def run_presentation(args, profile, route, failure):
     entry = 'desktopWidgetSettings' if route == 'desktop' else 'settings'
     if failure != 'missing':
         manifest['entryPoints'][entry] = 'Broken.qml'
-        body = ('invalidPropertyForPresentationFixture: 1' if failure == 'compile' else
-                'property var pluginApi; required property string absentFixtureInput')
-        (plugin / 'Broken.qml').write_text(f'import QtQuick\nItem {{ {body} }}\n')
+        if failure == 'context':
+            (plugin / 'ReadonlyContext.qml').write_text('import QtQuick\nItem { readonly property var widgetSettings: null }\n')
+            body = 'ReadonlyContext { property var pluginApi }'
+        elif failure == 'compile':
+            body = 'Item { invalidPropertyForPresentationFixture: 1 }'
+        else:
+            body = 'Item { property var pluginApi; required property string absentFixtureInput }'
+        (plugin / 'Broken.qml').write_text(f'import QtQuick\n{body}\n')
     runner.write_json(plugin / 'manifest.json', manifest)
     (plugin / 'DesktopPage.qml').write_text('import QtQuick\nItem { property var pluginApi; property var widgetSettings }\n')
     select_fixture_version(plugin, manifest['version'])
