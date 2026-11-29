@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
+import "../../../Helpers/DesktopWidgetGeometry.js" as Geometry
 import qs.Commons
 import qs.Modules.DesktopWidgets
 import qs.Services.Compositor
@@ -38,8 +39,9 @@ DraggableDesktopWidget {
   // Extra params from widget data (e.g. ["-e", "neomutt"] or ["--xwayland"])
   readonly property var _params: (widgetData && widgetData.params) || []
 
-  implicitWidth: 80 * widgetScale
-  implicitHeight: (showLabel ? 108 : 80) * widgetScale
+  readonly property var _tile: Geometry.shortcutSize(widgetScale, showLabel, Settings.data.desktopWidgets.gridSnap)
+  implicitWidth: _tile.width
+  implicitHeight: _tile.height
   width: implicitWidth
   height: implicitHeight
 

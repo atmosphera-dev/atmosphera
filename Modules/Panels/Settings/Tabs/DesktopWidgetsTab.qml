@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
+import "../../../../Helpers/DesktopWidgetGeometry.js" as Geometry
 import qs.Commons
 import qs.Modules.Panels.Settings.DesktopWidgets
 import qs.Services.Compositor
@@ -15,7 +16,9 @@ ColumnLayout {
   spacing: Style.marginL
 
   // The containing panel exposes closeRequested; it is not a QQuickItem member.
-  function _panelAncestor(): var { return root.parent; }
+  function _panelAncestor(): var {
+    return root.parent;
+  }
 
   // Available widgets model - declared early so Repeater delegates can access it
   property alias availableWidgetsModel: availableWidgets
@@ -104,13 +107,14 @@ ColumnLayout {
           return "(" + modelData.width + "x" + modelData.height + " @ " + formattedScale + "x)";
         }
 
-        sectionId: modelData.name
+        readonly property string layoutOwner: DesktopWidgetRegistry.ownerForScreen(modelData.name)
+        sectionId: layoutOwner
         captureWidgetInteraction: root.captureWidgetInteraction
         captureWidgetSettings: DesktopWidgetRegistry.createWidgetSettingsEditor
         screen: modelData
         settingsDialogComponent: Qt.resolvedUrl(Quickshell.shellDir + "/Modules/Panels/Settings/DesktopWidgets/DesktopWidgetSettingsDialog.qml")
         widgetRegistry: DesktopWidgetRegistry
-        widgetModel: getWidgetsForMonitor(modelData.name)
+        widgetModel: getWidgetsForMonitor(layoutOwner)
         availableWidgets: root.availableWidgetsModel
         availableSections: root.getScreenNames()
         sectionLabels: root.getScreenLabels()
@@ -118,10 +122,10 @@ ColumnLayout {
         draggable: false // Desktop widgets are positioned by X,Y, not list order
         crossSectionDraggable: true
         maxWidgets: -1
-        onAddWidget: (widgetId, section) => _addWidgetToMonitor(modelData.name, widgetId)
-        onRemoveWidget: (section, index) => _removeWidgetFromMonitor(modelData.name, index)
+        onAddWidget: (widgetId, section) => _addWidgetToMonitor(section, widgetId)
+        onRemoveWidget: (section, index) => _removeWidgetFromMonitor(section, index)
         onMoveWidget: (fromSection, index, toSection) => _moveWidgetToMonitor(fromSection, index, toSection)
-        onUpdateWidgetSettings: (section, index, settings) => _updateWidgetSettingsForMonitor(modelData.name, index, settings)
+        onUpdateWidgetSettings: (section, index, settings) => _updateWidgetSettingsForMonitor(section, index, settings)
         pluginSettingsEntryPoints: ["desktopWidgetSettings", "settings"]
         onOpenPluginSettingsRequested: (manifest, entryPoint, section, index) => root._openInstanceSettings(manifest, entryPoint, section, index)
       }
@@ -166,7 +170,7 @@ ColumnLayout {
   function getScreenNames() {
     var names = [];
     for (var i = 0; i < Quickshell.screens.length; i++) {
-      names.push(Quickshell.screens[i].name);
+      names.push(DesktopWidgetRegistry.ownerForScreen(Quickshell.screens[i].name));
     }
     return names;
   }
@@ -176,7 +180,7 @@ ColumnLayout {
     var labels = {};
     for (var i = 0; i < Quickshell.screens.length; i++) {
       var screen = Quickshell.screens[i];
-      labels[screen.name] = screen.name;
+      labels[DesktopWidgetRegistry.ownerForScreen(screen.name)] = screen.name;
     }
     return labels;
   }
@@ -185,7 +189,7 @@ ColumnLayout {
   function getScreenIcons() {
     var icons = {};
     for (var i = 0; i < Quickshell.screens.length; i++) {
-      icons[Quickshell.screens[i].name] = "device-desktop";
+      icons[DesktopWidgetRegistry.ownerForScreen(Quickshell.screens[i].name)] = "device-desktop";
     }
     return icons;
   }
@@ -288,12 +292,17 @@ ColumnLayout {
       newWidget.x = 150;
       newWidget.y = 150;
     }
+    const pos = Geometry.position(newWidget.x, newWidget.y, Settings.data.desktopWidgets.gridSnap, 0, 0, Infinity, Infinity);
+    newWidget.x = pos.x;
+    newWidget.y = pos.y;
     return DesktopWidgetRegistry.addWidget(monitorName, newWidget);
   }
 
   function _removeWidgetFromMonitor(monitorName, index) {
     var interaction = root.captureWidgetInteraction(monitorName, index);
-    return interaction ? interaction.submit("remove", null, function () { interaction.detach(); }) : false;
+    return interaction ? interaction.submit("remove", null, function () {
+      interaction.detach();
+    }) : false;
   }
 
   function _updateWidgetSettingsForMonitor(monitorName, index, settings) {
@@ -312,7 +321,9 @@ ColumnLayout {
 
   function _moveWidgetToMonitor(fromMonitor, index, toMonitor) {
     var interaction = DesktopWidgetRegistry.captureWidgetInteraction(fromMonitor, index, [toMonitor]);
-    return interaction ? interaction.submit("move", toMonitor, function () { interaction.detach(); }) : false;
+    return interaction ? interaction.submit("move", toMonitor, function () {
+      interaction.detach();
+    }) : false;
   }
 
   function _createAndEditAppShortcut() {
@@ -320,7 +331,7 @@ ColumnLayout {
     var monitorName = "";
     var firstScreen = Quickshell.screens && Quickshell.screens[0];
     if (firstScreen && firstScreen.name) {
-      monitorName = firstScreen.name;
+      monitorName = DesktopWidgetRegistry.ownerForScreen(firstScreen.name);
     }
     if (!monitorName) {
       Logger.w("DesktopWidgetsTab", "No screen available to create app shortcut");
@@ -336,17 +347,23 @@ ColumnLayout {
         newWidget[key] = metadata[key];
       });
     }
-    newWidget.x = firstScreen ? Math.round(firstScreen.width / 2) - 50 : 100;
-    newWidget.y = firstScreen ? Math.round(firstScreen.height / 2) - 50 : 100;
+    const grid = Settings.data.desktopWidgets.gridSnap;
+    const tile = Geometry.shortcutSize(1, newWidget.showLabel, grid);
+    const pos = Geometry.centeredPosition(firstScreen.width / 2, firstScreen.height / 2, firstScreen.width, firstScreen.height, tile, grid);
+    newWidget.x = pos.x;
+    newWidget.y = pos.y;
     newWidget.scale = 1.0;
     newWidget.showBackground = true;
     newWidget.roundedCorners = true;
 
     return DesktopWidgetRegistry.addWidget(monitorName, newWidget, function (result, index) {
       if (result.status === "admitted" && result.refreshState === "current") {
+        const editor = DesktopWidgetRegistry.createWidgetSettingsEditor(monitorName, index);
+        if (!editor)
+          return;
         DesktopWidgetRegistry.openWidgetSettings(firstScreen, index, "AppShortcut", newWidget, function (scrn, wi, wid, editor) {
           editor.removeIfUnassigned();
-        });
+        }, newWidget.x, newWidget.y, tile.width, tile.height, editor);
       }
     });
   }
