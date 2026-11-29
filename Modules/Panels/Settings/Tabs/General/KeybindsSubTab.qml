@@ -9,10 +9,17 @@ ColumnLayout {
   spacing: Style.marginL
   width: parent.width
 
+  function lockConflicts(bindings) {
+    const conflicts = bindings.filter(key => Keybinds.lockEditingBinding(key));
+    return conflicts.length ? I18n.tr("panels.general.lock-keys-inactive", {
+                                        "keys": conflicts.join(", ")
+                                      }) : "";
+  }
+
   // Keybinds section
   NLabel {
     label: I18n.tr("panels.general.keybinds-title")
-    description: I18n.tr("panels.general.keybinds-description") + "\n" + I18n.tr("panels.general.launcher-keys-description")
+    description: I18n.tr("panels.general.keybinds-description") + "\n" + I18n.tr("panels.general.launcher-keys-description") + "\n" + I18n.tr("panels.general.lock-keys-description")
     Layout.fillWidth: true
   }
 
@@ -55,6 +62,7 @@ ColumnLayout {
   NKeybindRecorder {
     Layout.fillWidth: true
     label: I18n.tr("panels.general.keybinds-enter")
+    description: root.lockConflicts(currentKeybinds)
     currentKeybinds: Settings.data.general.keybinds.keyEnter
     defaultKeybind: "Return"
     settingsPath: "general.keybinds.keyEnter"
@@ -64,6 +72,7 @@ ColumnLayout {
   NKeybindRecorder {
     Layout.fillWidth: true
     label: I18n.tr("panels.general.keybinds-escape")
+    description: root.lockConflicts(currentKeybinds)
     currentKeybinds: Settings.data.general.keybinds.keyEscape
     defaultKeybind: "Esc"
     settingsPath: "general.keybinds.keyEscape"

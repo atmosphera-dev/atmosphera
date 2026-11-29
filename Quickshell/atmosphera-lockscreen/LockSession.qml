@@ -23,6 +23,8 @@ ShellRoot {
   property var _uiComponent: null
   property bool _spectrumRegistered: false
   readonly property bool ready: _settingsReady && _i18nReady && lockContext.pamReady && _uiComponent !== null
+  property bool _defaultUi: true
+  readonly property LockContext authContext: lockContext
 
   LockWallpaper {
     id: wallpaperData
@@ -35,9 +37,7 @@ ShellRoot {
   LockContext {
     id: lockContext
     enabled: lockSession.secure && !client.terminal
-    onFailed: {
-      lockContext.passwordText = "";
-    }
+    retainPendingEdits: root._defaultUi
   }
 
   LockClient {
@@ -64,14 +64,19 @@ ShellRoot {
   function prepareUi() {
     if (!_settingsReady || !_i18nReady || _uiComponent !== null)
       return;
-    var component = Qt.createComponent(_lockUiSource());
+    const builtinPath = Quickshell.shellDir + "/Modules/LockScreen/BuiltInLockScreen.qml";
+    const selectedPath = _lockUiSource();
+    var component = Qt.createComponent(selectedPath);
+    var builtin = selectedPath === builtinPath;
     if (component.status === Component.Error) {
       Logger.e("LockScreen", "Failed to load lock UI:", component.errorString());
-      component = Qt.createComponent(Quickshell.shellDir + "/Modules/LockScreen/BuiltInLockScreen.qml");
+      builtin = true;
+      component = Qt.createComponent(builtinPath);
     }
-    if (component.status === Component.Ready)
+    if (component.status === Component.Ready) {
+      _defaultUi = builtin;
       _uiComponent = component;
-    else
+    } else
       Logger.e("LockScreen", "Lock UI unavailable:", component.errorString());
   }
 
@@ -240,8 +245,6 @@ ShellRoot {
         return (Quickshell.screens || []).some(s => configured.includes(s.name));
       }
       readonly property bool showUi: !anyConfiguredMonitorConnected || Settings.data.general.lockScreenMonitors.includes(lockSurface.screen?.name)
-      // The bundled UI built on this surface (never on black surfaces).
-      property bool uiBuilt: false
 
       // Black backdrop from the first frame — the UI loads into it once
       // Settings + I18n are ready.
@@ -251,6 +254,7 @@ ShellRoot {
       }
 
       Loader {
+        id: uiLoader
         anchors.fill: parent
         active: root.ready && lockSurface.showUi
         sourceComponent: Component {
@@ -259,61 +263,35 @@ ShellRoot {
             anchors.fill: parent
 
             Component.onCompleted: {
-              var inst = root._uiComponent.createObject(uiWrapper, {
-                                                          lockContext: lockContext,
-                                                          screen: Qt.binding(function () {
-                                                            return lockSurface.screen;
-                                                          }),
-                                                          lockScreenApi: root._buildLockScreenApi(),
-                                                          pluginApi: null
-                                                        }) as Item;
+              const props = {
+                lockContext: lockContext,
+                screen: Qt.binding(function () {
+                  return lockSurface.screen;
+                }),
+                lockScreenApi: root._buildLockScreenApi(),
+                pluginApi: null
+              };
+              if (root._defaultUi)
+                props.passwordInput = passwordInput;
+              var inst = root._uiComponent.createObject(uiWrapper, props) as Item;
               if (inst) {
                 inst.anchors.fill = uiWrapper;
-                lockSurface.uiBuilt = true;
+                uiWrapper.view = inst;
               }
             }
+            property Item view: null
           }
         }
       }
 
-      // Hidden password entry: the only input on black surfaces, the
-      // input while the UI loads, and the fallback if the UI never
-      // builds. Disabled once the real UI owns input (focus fight).
-      TextInput {
+      // Default chrome does not own keyboard focus. This editor survives
+      // loading, unloading and changes to the selected outputs.
+      LockPasswordInput {
         id: passwordInput
-        width: 0
-        height: 0
-        visible: false
-        enabled: !lockSurface.uiBuilt && !lockContext.unlockInProgress
-        echoMode: TextInput.Password
-        passwordMaskDelay: 0
-
-        onTextChanged: {
-          if (lockContext.passwordText !== text)
-            lockContext.passwordText = text;
-        }
-        Connections {
-          target: lockContext
-          function onPasswordTextChanged() {
-            if (passwordInput.text !== lockContext.passwordText)
-              passwordInput.text = lockContext.passwordText;
-          }
-        }
-        Keys.onPressed: function (event) {
-          if (Keybinds.checkKey(event, 'enter', Settings)) {
-            lockContext.tryUnlock();
-            event.accepted = true;
-          }
-        }
-        Component.onCompleted: forceActiveFocus()
-      }
-
-      MouseArea {
-        anchors.fill: parent
-        hoverEnabled: true
-        acceptedButtons: Qt.NoButton
-        enabled: !lockSurface.uiBuilt
-        onPositionChanged: passwordInput.forceActiveFocus()
+        lockContext: root.authContext
+        ownsInput: root._defaultUi || !uiLoader.item?.view
+        countdownActive: uiLoader.item?.view?.countdownActive ?? false
+        onCancelCountdown: uiLoader.item?.view?.cancelCountdown()
       }
     }
   }

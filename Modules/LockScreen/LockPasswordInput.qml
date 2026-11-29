@@ -1,0 +1,63 @@
+import QtQuick
+import qs.Commons
+import qs.Widgets
+
+// Qt owns all editing. The panel renders the same editor's password state.
+TextInput {
+  id: root
+
+  required property LockContext lockContext
+  property bool ownsInput: true
+  property bool countdownActive: false
+  signal cancelCountdown
+
+  width: 0
+  height: 0
+  clip: true
+  enabled: ownsInput
+  echoMode: TextInput.Password
+  passwordMaskDelay: 0
+
+  onTextEdited: lockContext.passwordText = text
+  Connections {
+    target: root.lockContext
+    function onPasswordTextChanged() {
+      if (root.text !== root.lockContext.passwordText)
+        root.text = root.lockContext.passwordText;
+    }
+  }
+  Component.onCompleted: text = lockContext.passwordText
+
+  NKeyOwner {
+    scope: root
+    input: root
+    active: root.ownsInput
+    keyString: event => Keybinds.getKeybindString(event)
+    keyTable: [
+      {
+        kind: "editing",
+        matches: event => Keybinds.lockEditingEvent(event)
+      },
+      {
+        kind: "command",
+        matches: event => (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)),
+      run: () => root.lockContext.tryUnlock()
+  },
+      {
+        kind: "command",
+        matches: event => event.key === Qt.Key_Escape && root.selectionStart !== root.selectionEnd,
+        run: () => root.deselect()
+      },
+      {
+        kind: "command",
+        matches: event => root.countdownActive && Keybinds.checkKey(event, "escape", Settings),
+        run: () => root.cancelCountdown()
+      },
+      {
+        kind: "command",
+        matches: event => Keybinds.checkKey(event, "enter", Settings),
+        run: () => root.lockContext.tryUnlock()
+      }
+    ]
+  }
+}
