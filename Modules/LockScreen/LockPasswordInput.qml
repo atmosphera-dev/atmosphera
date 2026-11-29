@@ -14,7 +14,7 @@ TextInput {
   width: 0
   height: 0
   clip: true
-  enabled: ownsInput
+  enabled: ownsInput && lockContext.passwordEditable
   echoMode: TextInput.Password
   passwordMaskDelay: 0
 
@@ -31,7 +31,7 @@ TextInput {
   NKeyOwner {
     scope: root
     input: root
-    active: root.ownsInput
+    active: root.enabled
     keyString: event => Keybinds.getKeybindString(event)
     keyTable: [
       {

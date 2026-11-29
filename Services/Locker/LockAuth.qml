@@ -22,6 +22,7 @@ Scope {
   property string passwordText: ""
   property bool waitingForPassword: false
   property bool unlockInProgress: false
+  readonly property bool passwordEditable: retainPendingEdits || !unlockInProgress
   property bool showFailure: false
   property bool showInfo: false
   property string errorMessage: ""
@@ -122,13 +123,16 @@ Scope {
       return;
     }
     root.diagnostic("Starting PAM authentication");
+    // PAM can refuse to start without a completion signal. In that case the
+    // draft still belongs to the editor, and a later submit can retry.
+    if (!pam.start())
+      return;
     if (retainPendingEdits && passwordText !== "") {
       _submittedAttempt = true;
       _pendingResponse = passwordText;
       unlockInProgress = true;
       passwordText = "";
     }
-    pam.start();
   }
 
   Process {
