@@ -126,6 +126,13 @@ def check_outputs(workspace, settings):
     live_ok, cold_ok = same_crop(sole, a), same_crop(cold, a)
     print(f"Main icon crop on sole output: live={live_ok}, cold={cold_ok}; reconnect and settings intact")
     assert live_ok and cold_ok, "sole external output did not render the main layout"
+    before = settings.read_bytes().replace(b'"name": "Virtual-1"', b'"name": "@main"')
+    settings.write_bytes(before)
+    with shell(workspace, "explicit-main-dual-cold-start"):
+        assert same_crop(crop(capture(workspace, "explicit-main-cold"), region), a), "logical main disappeared on dual cold start"
+        assert same_crop(crop(capture(workspace, "explicit-secondary-cold", EXTERNAL), region), b), "logical main displaced the secondary layout"
+    assert settings.read_bytes() == before, "role projection must not write widget settings"
+    print("Explicit main and secondary layouts both survived a dual cold start")
 
 
 class Pixels:

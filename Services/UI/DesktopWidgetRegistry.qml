@@ -20,6 +20,11 @@ Singleton {
   // for a new main layout when there is no connector record to adopt.
   readonly property string _mainRole: "@main"
   property string _legacyMain: ""
+  property string _logicalMainScreen: ""
+
+  function _isBuiltIn(name) {
+    return /^(eDP|LVDS|DSI)(-|$)/i.test(name);
+  }
 
   // Legacy settings did not record a primary. Prefer the built-in panel's
   // saved layout, or the first saved layout when no panel can be identified.
@@ -28,7 +33,7 @@ Singleton {
     if (_legacyMain || !Settings.isLoaded || Quickshell.screens.length === 0)
       return;
     const monitors = Settings.data.desktopWidgets.monitorWidgets || [];
-    const forPanel = monitors.find(monitor => /^(eDP|LVDS|DSI)(-|$)/i.test(monitor.name));
+    const forPanel = monitors.find(monitor => _isBuiltIn(monitor.name));
     const first = forPanel || monitors.find(monitor => monitor.name && monitor.name !== _mainRole);
     if (first)
       _legacyMain = first.name;
@@ -53,13 +58,17 @@ Singleton {
     if (!screenName)
       return "";
     const screens = Quickshell.screens;
+    const monitors = Settings.data.desktopWidgets.monitorWidgets || [];
+    const hasMainRole = monitors.some(monitor => monitor.name === _mainRole);
     if (screens.length === 1 && screens[0].name === screenName) {
-      const hasMainRole = (Settings.data.desktopWidgets.monitorWidgets || []).some(monitor => monitor.name === _mainRole);
       return hasMainRole ? _mainRole : (_legacyMain || _mainRole);
     }
-    if (screenName === _legacyMain) {
-      const monitors = Settings.data.desktopWidgets.monitorWidgets || [];
-      if (monitors.some(monitor => monitor.name === _mainRole) && !monitors.some(monitor => monitor.name === screenName))
+    if (hasMainRole) {
+      // Never cover a previously saved connector layout. In a mixed profile,
+      // the connector records are secondary, not candidates for the main role.
+      const unclaimed = Array.from(screens, screen => screen.name).filter(name => !monitors.some(monitor => monitor.name === name));
+      const main = unclaimed.find(name => name === _logicalMainScreen) || unclaimed.find(_isBuiltIn) || unclaimed[0];
+      if (main === screenName)
         return _mainRole;
     }
     return screenName;
@@ -339,6 +348,7 @@ Singleton {
 
   // New rows are explicit input. Existing rows only cross field/transfer commands.
   function addWidget(monitorName, widgetData, callback) {
+    const mainScreen = monitorName === _mainRole && Quickshell.screens.length === 1 ? Quickshell.screens[0].name : "";
     var commands = root._createListEditor(["desktopWidgets", "monitorWidgets"], root._widgetAddress(monitorName));
     if (!commands)
       return false;
@@ -351,6 +361,8 @@ Singleton {
                              }
                            ], function (result) {
                              commands.detach();
+                             if (index === 0 && mainScreen && result.status === "admitted" && result.refreshState === "current")
+                               root._logicalMainScreen = mainScreen;
                              if (typeof callback === "function")
                                callback(result, index);
                            });
@@ -395,6 +407,7 @@ Singleton {
       return null;
     }
     return {
+      layoutOwner: monitorName,
       initialValue: Settings.store.copyValue(commands.initialValue[index]),
       submit: function (fields, callback) {
         var edits = fields && typeof fields === "object" && !Array.isArray(fields) ? Object.keys(fields).filter(function (key) {
@@ -496,7 +509,7 @@ Singleton {
           genericManifest = manifest;
           genericApi = PluginInstances.apiFor(pluginId, {
                                                 kind: "desktop",
-                                                screenName: screen.name,
+                                                screenName: editor.layoutOwner,
                                                 index: widgetIndex
                                               });
           // Native selection begins before component loading or any callback.
