@@ -1222,6 +1222,8 @@ def main():
     if (not source.is_dir() or not output.is_relative_to(ROOT) or not source.is_relative_to(ROOT)
             or not runtime.is_relative_to(ROOT) or runtime == ROOT):
         raise SystemExit("PLUGIN_LOADER_REGRESSION: BLOCKED - paths must be under the guest root")
+    if runtime.is_relative_to(source) or output.is_relative_to(source):
+        raise SystemExit("PLUGIN_LOADER_REGRESSION: BLOCKED - work and output must be outside source")
     if output.exists() or runtime.exists():
         raise SystemExit("PLUGIN_LOADER_REGRESSION: BLOCKED — preserve earlier evidence/runtime; use a fresh output directory")
     runtime.mkdir(parents=True)
