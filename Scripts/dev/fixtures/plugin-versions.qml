@@ -132,6 +132,16 @@ Item {
       case "refresh":
         Service.refreshAvailablePlugins();
         break;
+      case "invalid-source":
+        Registry.pluginSources = Registry.pluginSources.concat([
+                                                                 {
+                                                                   name: "Missing URL"
+                                                                 }
+                                                               ]);
+        break;
+      case "remove-invalid-source":
+        Registry.pluginSources = Registry.pluginSources.filter(source => source.name !== "Missing URL");
+        break;
       case "check":
       {
         const b = probe.search(installed, x => x.isChecking !== undefined);
@@ -178,6 +188,18 @@ Item {
       case "reload":
         Service.reloadPlugin(probe.key, (x, y, z) => probe.report("reload", x, y, z));
         break;
+      case "remote-reload":
+      {
+        const pluginState = Registry.pluginStates[probe.key];
+        const sourceUrl = pluginState.sourceUrl;
+        // A Git source is intentionally unavailable. Reload must not fetch it.
+        pluginState.sourceUrl = Quickshell.env("GEN_CATALOG") + "/unavailable.git";
+        Service.reloadPlugin(probe.key, result => {
+          pluginState.sourceUrl = sourceUrl;
+          probe.report("remote-reload", result);
+        });
+        break;
+      }
       case "global":
         BarService.openPluginSettings(probe.screen, m);
         break;
@@ -226,16 +248,18 @@ Item {
         break;
       }
       case "panel":
+      case "panel-close":
       {
         const w = probe.widget();
         if (!w)
           return "no widget";
-        return String(PluginInstances.apiFor(probe.key, {
-                                               kind: "bar",
-                                               list: "global",
-                                               section: "right",
-                                               index: probe.placementIndex
-                                             }).openPanel(probe.screen, w));
+        const api = PluginInstances.apiFor(probe.key, {
+                                             kind: "bar",
+                                             list: "global",
+                                             section: "right",
+                                             index: probe.placementIndex
+                                           });
+        return String(name === "panel" ? api.openPanel(probe.screen, w) : api.closePanel(probe.screen));
       }
       case "legacy":
         probe.page().openChooser("legacy");

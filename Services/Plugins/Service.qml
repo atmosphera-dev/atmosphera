@@ -704,17 +704,33 @@ Singleton {
     };
     root._catalogBatch = batch;
     var active = {};
-    sources.forEach(source => active[source.url] = true);
+    sources.forEach((source, slot) => active[slot] = true);
     root.activeFetches = active;
     if (!sources.length) {
       root._finishCatalogBatch(batch);
       return;
     }
-    sources.forEach(source => root._fetchPluginCatalog(batch, source));
+    sources.forEach((source, slot) => root._fetchPluginCatalog(batch, source, slot));
   }
 
-  function _fetchPluginCatalog(batch, source) {
-    const url = source.url;
+  function _fetchPluginCatalog(batch, source, slot) {
+    const url = source?.url;
+    function settle(error) {
+      if (error) {
+        const name = source?.name || url || "Unknown source";
+        Logger.e("PluginService", "Could not fetch plugin catalog:", name, String(error));
+        batch.errors.push(name);
+      }
+      const active = Object.assign({}, root.activeFetches);
+      delete active[slot];
+      root.activeFetches = active;
+      if (--batch.pending === 0)
+        root._finishCatalogBatch(batch);
+    }
+    if (typeof url !== "string" || !url.trim() || url === "file://") {
+      settle("Missing catalog URL");
+      return;
+    }
     var command = url.startsWith("file://") ? ["cat", "--", url.substring(7) + "/registry.json"] : ["timeout", "45", "sh", "-c", `
       temp_dir=$(mktemp -d) || exit 1
       trap 'rm -rf -- "$temp_dir"' EXIT
@@ -738,14 +754,10 @@ Singleton {
                                            }));
         });
       } catch (error) {
-        Logger.e("PluginService", "Could not fetch plugin catalog:", source.name, String(error));
-        batch.errors.push(source.name || url);
+        settle(error);
+        return;
       }
-      const active = Object.assign({}, root.activeFetches);
-      delete active[url];
-      root.activeFetches = active;
-      if (--batch.pending === 0)
-        root._finishCatalogBatch(batch);
+      settle(null);
     });
   }
 
@@ -2515,7 +2527,8 @@ Singleton {
       pending[Registry.parseCompositeKey(pluginId).pluginId] = true;
       root.installingPlugins = pending;
     }
-    if (kind === "install" || kind === "update" || (kind === "reload" && sourceUrl)) {
+    const developmentReload = kind === "reload" && sourceUrl?.startsWith("file://") && sourceUrl !== Registry.builtinSourceUrl;
+    if (kind === "install" || kind === "update" || developmentReload) {
       Registry._runInstallStore(["stage", pluginId, sourceUrl], function (candidate, error) {
         if (error) {
           root._replacementFailed(pluginId, operation, error);
@@ -2565,16 +2578,27 @@ Singleton {
       const args = operation.version ? ["activate", pluginId, operation.version, operation.sourceUrl === Registry.builtinSourceUrl ? "builtin" : ""] : [operation.kind, pluginId];
       Registry._runInstallStore(args, function (receipt, error) {
         if (error) {
-          root._replacementFailed(pluginId, operation, error);
+          // Retirement already happened. A failed transport does not tell us
+          // whether the disk selection changed. Never write an old selection
+          // back or load it from a stale manifest.
+          Registry._runInstallStore(["read", pluginId], function (selected, readError) {
+            if (readError) {
+              root._replacementFailed(pluginId, operation, error + "; " + readError);
+              return;
+            }
+            root._publishPluginSelection(pluginId, operation, selected);
+            root._loadSelectedVersion(pluginId, operation, {
+                                        status: "failed",
+                                        error: {
+                                          code: error
+                                        }
+                                      });
+          });
           return;
         }
         operation.published = true;
-        Registry.publishInstall(pluginId, receipt, operation.kind === "install" ? operation.sourceUrl : undefined);
+        root._publishPluginSelection(pluginId, operation, receipt);
         root.clearPluginError(pluginId);
-        root.updatePluginInAvailable(Registry.parseCompositeKey(pluginId).pluginId, {
-                                       downloaded: !!receipt.manifest,
-                                       enabled: !!receipt.manifest && Registry.isPluginEnabled(pluginId)
-                                     });
         if (operation.kind === "update") {
           var updates = Object.assign({}, root.pluginUpdates);
           delete updates[pluginId];
@@ -2583,6 +2607,14 @@ Singleton {
         root._loadSelectedVersion(pluginId, operation);
       });
     });
+  }
+
+  function _publishPluginSelection(pluginId, operation, receipt) {
+    Registry.publishInstall(pluginId, receipt, operation.kind === "install" && receipt.manifest ? operation.sourceUrl : undefined);
+    root.updatePluginInAvailable(Registry.parseCompositeKey(pluginId).pluginId, {
+                                   downloaded: !!receipt.manifest,
+                                   enabled: !!receipt.manifest && Registry.isPluginEnabled(pluginId)
+                                 });
   }
 
   function cancelPluginRetirement(pluginId) {
@@ -2596,17 +2628,17 @@ Singleton {
                                     });
   }
 
-  function _loadSelectedVersion(pluginId, operation) {
+  function _loadSelectedVersion(pluginId, operation, failure) {
     operation.phase = "load";
-    if (operation.kind === "remove" || !Registry.isPluginEnabled(pluginId)) {
-      root._finishPluginReplacement(pluginId, operation, {
+    if (!Registry.isPluginDownloaded(pluginId) || !Registry.isPluginEnabled(pluginId)) {
+      root._finishPluginReplacement(pluginId, operation, failure || {
                                       status: "completed"
                                     });
       return;
     }
     root.loadPlugin(pluginId, null, function (result) {
-      if (result.status !== "failed") {
-        root._finishPluginReplacement(pluginId, operation, {
+      if (result.status === "loaded") {
+        root._finishPluginReplacement(pluginId, operation, failure || {
                                         status: "completed"
                                       });
         return;
@@ -2614,7 +2646,7 @@ Singleton {
       // A partially loaded new version must not leave runtime surfaces up.
       // Keep its selection and error though; only the user can roll back.
       root.unloadPlugin(pluginId, true, function () {
-        root._finishPluginReplacement(pluginId, operation, result);
+        root._finishPluginReplacement(pluginId, operation, failure || result);
       });
     }, false, operation);
   }

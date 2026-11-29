@@ -62,6 +62,48 @@ Item {{
     return manifest
 
 
+def check_store(workspace, source):
+    root, catalog = workspace / "installs", workspace / "catalog"
+    key = "generation-probe"
+    folder = root / key
+    command = ["python3", "-B", str(source / "Scripts/python/plugin-install-store.py")]
+    errors = []
+
+    def run(action, *args):
+        return subprocess.run([*command, action, str(root), *args], capture_output=True, text=True, timeout=10)
+
+    def check(name, predicate, result):
+        ok = result.returncode == 0 and predicate(json.loads(result.stdout))
+        print("PASS" if ok else "FAIL", name, result.stderr.strip(), flush=True)
+        if not ok:
+            errors.append(name)
+
+    publish(catalog, "1.0.0", "A")
+    run("seed", key, catalog.as_uri()).check_returncode()
+    invalid = root / "invalid-receipt"
+    invalid.mkdir()
+    (invalid / ".versions.json").write_text("[]")
+    check("malformed receipt does not hide other installs", lambda rows: set(rows) == {key}, run("scan", str(catalog)))
+
+    publish(catalog, "2.0.0", "B")
+    (catalog / key / "manifest.json").write_text("{}")
+    check("failed bundled refresh still reports selected payload",
+          lambda rows: rows.get(key, {}).get("manifest", {}).get("version") == "1.0.0",
+          run("bootstrap", str(catalog), key))
+
+    publish(catalog, "2.0.0", "B")
+    run("stage", key, catalog.as_uri()).check_returncode()
+    folder.chmod(0o300)  # Rename works; listing for post-commit pruning does not.
+    try:
+        result = run("activate", key, "2.0.0", "")
+        selected = json.loads((folder / ".versions.json").read_text())
+        check("committed receipt survives denied directory enumeration",
+              lambda row: row["manifest"]["version"] == selected["active"] == "2.0.0" and row["previous"] == "1.0.0", result)
+    finally:
+        folder.chmod(0o700)
+    return errors
+
+
 class Probe:
     def __init__(self, workspace, source):
         self.work = workspace
@@ -137,6 +179,11 @@ class Probe:
         self.wait("widget " + stamp, lambda s: s["widget"] and s["widget"]["label"] == match("BarWidget"), seconds=2)
         self.action("panel")
         self.wait("panel " + stamp, lambda s: s["panel"] and s["panel"]["label"] == match("Panel"), seconds=2)
+        # The panel and the settings popup both request compositor focus.
+        # Exercise them in sequence so an in-flight panel open cannot dismiss
+        # the next presentation before its editor is ready.
+        self.action("panel-close")
+        self.wait("panel closed before settings opens", lambda s: not s["panel"], seconds=4, required=True)
         self.action("instance" if setting else "global")
         self.wait("settings " + stamp, lambda s: s["page"] and s["page"]["label"].startswith(match("Settings"))
                   and (setting is None or s["page"]["label"].endswith("|" + setting)), seconds=2)
@@ -226,6 +273,25 @@ class Probe:
             if self.check("explicit recovery action", self.action("rollback") == "ok"):
                 self.wait("recovered C", lambda s: s["version"] == "3.0.0" and s["loaded"] and not s["loadError"], required=True)
                 self.render("C", setting="kept-instance")
+            self.action("remote-reload")
+            self.wait("remote reload uses the selected payload without contacting its source",
+                      lambda s: s["last"][0] == "remote-reload" and s["last"][1]["status"] == "completed"
+                      and s["version"] == "3.0.0" and s["widget"] and s["widget"]["label"] == "BarWidget-C|child-C|js-C", seconds=5)
+            previous = self.install / "5.0.0"
+            unavailable = self.install / ".unavailable"
+            previous.rename(unavailable)
+            try:
+                self.check("attempt rollback to missing previous payload", self.action("rollback") == "ok")
+                self.wait("rejected rollback keeps the still-selected runtime rendered",
+                          lambda s: s["version"] == "3.0.0" and s["loaded"] and s["loadError"] and not s["switching"]
+                          and s["widget"] and s["widget"]["label"] == "BarWidget-C|child-C|js-C", seconds=5)
+            finally:
+                unavailable.rename(previous)
+            self.action("invalid-source")
+            self.action("check")
+            self.wait("missing source URL settles with a visible result",
+                      lambda s: "Missing URL" in (s["checkResult"] or "") and not s["fetching"], seconds=4)
+            self.action("remove-invalid-source")
             (self.catalog / "registry.json").unlink()
             self.action("check")
             self.wait("manual fetch error shown", lambda s: s["checkResult"] and re.search("fail|error|unable|could not", s["checkResult"], re.I), seconds=4)
@@ -250,11 +316,12 @@ def main():
     source = Path(__file__).resolve().parents[2]
     check_execution_paths(parser, workspace, source=source)
     workspace.mkdir(parents=True)
+    errors = check_store(workspace / "store", source)
     lifecycle = Probe(workspace / "live", source)
     lifecycle.run()
     migration = Probe(workspace / "flat", source)
     migration.migrate()
-    errors = lifecycle.errors + migration.errors
+    errors += lifecycle.errors + migration.errors
     print("Failures:", len(errors), ", ".join(errors), flush=True)
     return int(bool(errors))
 
