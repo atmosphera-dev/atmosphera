@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import time
+from unittest.mock import patch
 
 from qml_probe import inject_probe, probe_owner_path
 from workspace_guard import check_execution_paths
@@ -76,6 +77,28 @@ class Probe:
             raise RuntimeError(name)
         return False
 
+    def stop(self):
+        if self.proc.poll() is None:
+            try:
+                self.ipc("catalogProbe", "quit")
+                self.proc.wait(timeout=10)
+            except (OSError, subprocess.SubprocessError) as error:
+                print(f"Probe quit failed; requesting Quickshell IPC exit for PID {self.proc.pid}: {error}", flush=True)
+                if self.proc.poll() is None:
+                    try:
+                        subprocess.run(["qs", "kill", "--pid", str(self.proc.pid)], env=self.env,
+                                       check=True, timeout=4)
+                    except (OSError, subprocess.SubprocessError) as fallback_error:
+                        print(f"Quickshell IPC exit failed: {fallback_error}", flush=True)
+                    # Reap independently of the IPC client's result. If the shell
+                    # is unresponsive, timeout and report its owned PID.
+                    try:
+                        self.proc.wait(timeout=10)
+                    except subprocess.TimeoutExpired as timeout:
+                        raise RuntimeError(f"Private shell PID {self.proc.pid} did not exit") from timeout
+        if self.proc.returncode != 0:
+            raise RuntimeError(f"Private shell PID {self.proc.pid} exited with {self.proc.returncode}")
+
     @contextmanager
     def running(self):
         with self.log.open("w") as log:
@@ -85,9 +108,7 @@ class Probe:
                 self.wait("private shell ready", lambda state: state["ready"] and not state["fetching"], 35, True)
                 yield
             finally:
-                if self.proc.poll() is None:
-                    self.ipc("catalogProbe", "quit")
-                    self.proc.wait(timeout=10)
+                self.stop()
 
     def run(self, urls):
         key_a, key_b = [hashlib.sha256(url.encode()).hexdigest()[:6] + ":" + PLUGIN for url in urls]
@@ -158,7 +179,76 @@ class Probe:
                 stream.write(data)
             self.wait("obsolete reply cannot publish or complete the manual check",
                       lambda state: not state["fetching"] and state["manual"] is not None and
-                      {row["source"] for row in state["catalog"] if row["id"] == PLUGIN} == {current})
+                       {row["source"] for row in state["catalog"] if row["id"] == PLUGIN} == {current})
+
+    def local_install(self, urls):
+        sourced = {hashlib.sha256(url.encode()).hexdigest()[:6] + ":" + PLUGIN for url in urls}
+        selector = "local:" + PLUGIN
+        installs = Path(self.env["XDG_CONFIG_HOME"]) / "atmosphera/plugins"
+        store = ["python3", "-B", str(self.shell / "Scripts/python/plugin-install-store.py")]
+        staged = subprocess.run([*store, "stage", str(installs), PLUGIN, urls[0]], check=True,
+                                capture_output=True, text=True, timeout=10)
+        version = json.loads(staged.stdout)["version"]
+        subprocess.run([*store, "activate", str(installs), PLUGIN, version, ""], check=True,
+                       capture_output=True, timeout=10)
+
+        def selected(key):
+            receipt = installs / key / ".versions.json"
+            return json.loads(receipt.read_text())["active"] if receipt.is_file() else None
+
+        def listed():
+            return {row["id"] for row in json.loads(self.ipc("plugin", "list"))
+                    if row["downloaded"] and row["id"].endswith(PLUGIN)}
+
+        with self.running():
+            reply = self.ipc("plugin", "install", PLUGIN)
+            self.check("unique bare ID still finds local install", reply.startswith("already installed:"), reply)
+            for index, url in enumerate(urls):
+                self.ipc("catalogProbe", "addSource", str(index), url)
+            self.ipc("catalogProbe", "refresh")
+            self.wait("local fixture catalogs ready", lambda state: not state["fetching"] and
+                      {row["source"] for row in state["catalog"] if row["id"] == PLUGIN} == set(urls), required=True)
+            for url in urls:
+                self.ipc("catalogProbe", "fixtureInstall", url)
+            self.wait("local fixture sourced copies installed", lambda state: {
+                row["source"] for row in state["catalog"] if row["id"] == PLUGIN and row["downloaded"]
+            } == set(urls), required=True)
+            actual = listed()
+            self.check("listing includes an exact selector for each install", actual == sourced | {selector}, sorted(actual))
+            reply = self.ipc("plugin", "uninstall", PLUGIN)
+            expected = f"ambiguous plugin ID: {PLUGIN} (use {', '.join(sorted(sourced | {selector}))})"
+            self.check("ambiguity lists only usable selectors", reply == expected, reply)
+            reply = self.ipc("plugin", "uninstall", selector)
+            self.check("exact local uninstall accepted", reply.startswith("uninstalling (async):"), reply)
+            deadline = time.monotonic() + 6
+            actual = listed()
+            while (selected(PLUGIN) is not None or actual != sourced) and time.monotonic() < deadline:
+                time.sleep(0.12)
+                actual = listed()
+            self.check("only local install was removed", selected(PLUGIN) is None and actual == sourced and
+                       all(selected(key) == version for key in sourced), sorted(actual))
+
+    def failed_quit_endpoint(self):
+        ipc = self.ipc
+
+        def missing_quit(*args):
+            if args == ("catalogProbe", "quit"):
+                return ipc("catalogProbe", "missingQuit")
+            return ipc(*args)
+
+        try:
+            with patch.object(self, "ipc", side_effect=missing_quit) as modified, self.running():
+                pass
+        except subprocess.SubprocessError as error:
+            self.check("failed quit endpoint still reaps child", False, str(error))
+        else:
+            self.check("failed quit endpoint still reaps child", self.proc.returncode == 0 and
+                       ("catalogProbe", "quit") in [call.args for call in modified.call_args_list], self.proc.returncode)
+        finally:
+            # Keep the negative control safe when run against the old driver.
+            if self.proc.poll() is None:
+                subprocess.run(["qs", "kill", "--pid", str(self.proc.pid)], env=self.env, check=True, timeout=4)
+                self.proc.wait(timeout=10)
 
 
 def main():
@@ -174,9 +264,15 @@ def main():
         probe = Probe(work / direction, source)
         probe.run(order)
         failures.extend(probe.errors)
+    local = Probe(work / "local", source)
+    local.local_install(urls)
+    failures.extend(local.errors)
     late = Probe(work / "late", source)
     late.late_reply(*urls)
     failures.extend(late.errors)
+    cleanup = Probe(work / "cleanup", source)
+    cleanup.failed_quit_endpoint()
+    failures.extend(cleanup.errors)
     print("Failures:", len(failures), ", ".join(failures), flush=True)
     return int(bool(failures))
 

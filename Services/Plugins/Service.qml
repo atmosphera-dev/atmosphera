@@ -2246,18 +2246,23 @@ Singleton {
     return root.availablePlugins.find(row => row.key === key) || null;
   }
 
-  // Bare input is an alias, including literal keys of local-only installs.
-  // Do not let one source steal the alias from another based on reply order.
+  // IPC selectors round-trip without changing the Registry's install keys.
+  // No source uses the reserved "local" qualifier.
+  function _pluginTargetSelector(key) {
+    return key.includes(":") ? key : "local:" + key;
+  }
+
   function resolvePluginTarget(id, includeAvailable) {
     const candidates = new Set(Registry.getAllInstalledPluginIds());
     if (includeAvailable) {
       for (const row of root.availablePlugins)
         candidates.add(row.key);
     }
-    const matches = id.includes(":") ? (candidates.has(id) ? [id] : []) : Array.from(candidates).filter(key => Registry.parseCompositeKey(key).pluginId === id).sort();
+    const exact = id.includes(":");
+    const matches = Array.from(candidates).filter(key => exact ? root._pluginTargetSelector(key) === id : Registry.parseCompositeKey(key).pluginId === id);
     return {
       key: matches.length === 1 ? matches[0] : null,
-      choices: matches.length > 1 ? matches : []
+      choices: matches.length > 1 ? matches.map(key => root._pluginTargetSelector(key)).sort() : []
     };
   }
 
@@ -2266,14 +2271,14 @@ Singleton {
     return installed.map(key => {
       const manifest = Registry.getPluginManifest(key);
       return {
-        id: key,
+        id: root._pluginTargetSelector(key),
         name: manifest.name || "",
         version: manifest.version || "",
         enabled: Registry.isPluginEnabled(key),
         downloaded: true
       };
     }).concat(root.availablePlugins.filter(row => !row.downloaded).map(row => ({
-      id: row.key,
+      id: root._pluginTargetSelector(row.key),
       name: row.name || "",
       version: row.version || "",
       enabled: row.enabled,
