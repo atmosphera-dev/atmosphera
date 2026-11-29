@@ -30,14 +30,6 @@ Item {
   // The component registered under this id, re-evaluated whenever the registry
   // publishes a change (plugin registered, re-registered or unregistered).
   readonly property var _registeredComponent: ControlCenterWidgetRegistry.getWidget(widgetId)
-  on_RegisteredComponentChanged: {
-    if (root._isPlugin)
-      root._loadPluginWidget();
-  }
-
-  // Initial properties handed to the plugin widget currently being loaded
-  property var _pluginInitial: null
-  property string _pluginUrl: ""
 
   // Context for a plugin widget: the placement's widgetProps plus the screen.
   // PluginLoader hands over only the names the entry file declares.
@@ -53,10 +45,8 @@ Item {
 
   readonly property var _currentContext: _pluginContext()
   on_CurrentContextChanged: {
-    if (_isPlugin) {
-      PluginLoader.applyLateContext(loader.item, "controlCenterWidget", _currentContext, {});
+    if (_isPlugin)
       _repointInstanceApi();
-    }
   }
 
   // The plugin instance this widget is placed as. A move changes the placement,
@@ -85,44 +75,24 @@ Item {
     api: root._isPlugin ? loader.item?.pluginApi ?? null : null
   }
 
-  function _loadPluginWidget() {
-    var comp = root._registeredComponent;
-    if (!comp) {
-      // Unregistered: the widget must not stay loaded
-      loader.source = "";
-      return;
-    }
-    var pluginKey = widgetId.substring(7); // Remove "plugin:" prefix
-    _pluginUrl = String(comp.url);
-    if (!_pluginUrl) {
-      loader.sourceComponent = null;
-      PluginLoader.recordLoadFailure(pluginKey, "controlCenterWidget", comp, _pluginUrl);
-      return;
-    }
-    _pluginInitial = PluginLoader.initialProperties("controlCenterWidget", _pluginUrl, _placedApi, _currentContext);
-    loader.setSource(_pluginUrl, _pluginInitial);
-  }
-
-  Loader {
+  PluginWidgetLoader {
     id: loader
     anchors.fill: parent
     asynchronous: false
+    entryPoint: "controlCenterWidget"
+    pluginKey: root._isPlugin ? root.widgetId.substring(7) : ""
+    pluginComponent: root._isPlugin ? root._registeredComponent : null
+    pluginApi: root._placedApi
+    pluginContext: root._currentContext
 
     // Core widgets use sourceComponent; plugin widgets use setSource() so the
     // context names the entry file declares are set from the first binding evaluation.
     Component.onCompleted: {
-      if (root._isPlugin) {
-        root._loadPluginWidget();
-      } else {
+      if (!root._isPlugin) {
         sourceComponent = Qt.binding(function () {
           return ControlCenterWidgetRegistry.getWidget(widgetId);
         });
       }
-    }
-
-    onStatusChanged: {
-      if (status === Loader.Error && root._isPlugin)
-        PluginLoader.recordLoadFailure(root.widgetId.substring(7), "controlCenterWidget", sourceComponent, root._pluginUrl);
     }
 
     onLoaded: {
@@ -130,7 +100,7 @@ Item {
         return;
 
       if (root._isPlugin) {
-        PluginLoader.applyLateContext(item, "controlCenterWidget", root._currentContext, root._pluginInitial);
+        syncPluginContext();
         root._repointInstanceApi();
       } else {
         // Apply properties to loaded widget

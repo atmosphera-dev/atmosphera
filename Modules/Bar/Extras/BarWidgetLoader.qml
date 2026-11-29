@@ -48,21 +48,11 @@ Item {
     return (item && item.visible) ? Math.round(item[prop]) : 0;
   }
 
-  // Only load if widget exists in registry
-  function checkWidgetExists(): bool {
-    return root.widgetId !== "" && BarWidgetRegistry.hasWidget(root.widgetId);
-  }
-
   // A plugin widget whose plugin is still installed but momentarily
   // unloadable keeps its slot: the placeholder renders until the real
   // widget returns (mark-and-remember, no deletion from the layout).
-  // The registry's widget map is not a reactive property, so this answer is
-  // re-evaluated on every plugin registry update (reloadCounter). Without that
-  // a delegate created before its widget registered kept the placeholder answer.
-  readonly property bool _pluginUnavailable: (root.reloadCounter >= 0) && root._isPlugin && !BarWidgetRegistry.hasWidget(root.widgetId) && Registry.isPluginDownloaded(root.widgetId.substring(7))
-
-  // Force reload counter - incremented when plugin widget registry changes
-  property int reloadCounter: 0
+  readonly property var _registeredComponent: BarWidgetRegistry.getWidget(root.widgetId)
+  readonly property bool _pluginUnavailable: root._isPlugin && !_registeredComponent && Registry.isPluginDownloaded(root.widgetId.substring(7))
 
   // Listen for plugin widget registry changes to force reload — in BOTH
   // directions (real widget when the plugin returns, placeholder when its
@@ -72,10 +62,7 @@ Item {
     enabled: BarWidgetRegistry.isPluginWidget(root.widgetId)
 
     function onPluginWidgetRegistryUpdated() {
-      root.reloadCounter++;
-      if (loader.active)
-        root._loadWidget();
-      Logger.d("BarWidgetLoader", "Plugin widget registry updated, reloading:", root.widgetId);
+      root._loadPlaceholder();
     }
   }
 
@@ -100,10 +87,8 @@ Item {
   // A reactive snapshot owns delivery both during and after asynchronous load.
   readonly property var _currentContext: _contextProps()
   on_CurrentContextChanged: {
-    if (_isPlugin) {
-      PluginLoader.applyLateContext(loader.item, "barWidget", _currentContext, {});
+    if (_isPlugin)
       _repointInstanceApi();
-    }
   }
 
   // The plugin instance this widget is placed as (plugin-instances design, 4).
@@ -128,10 +113,6 @@ Item {
       loader.item.pluginApi = _placedApi;
   }
 
-  // Initial properties handed to the plugin widget currently being loaded
-  property var _pluginInitial: null
-  property string _pluginUrl: ""
-
   PluginInvocationPlacement {
     api: root._isPlugin ? loader.item?.pluginApi ?? null : null
   }
@@ -139,30 +120,16 @@ Item {
   // Core widget URLs: file names match widget IDs exactly
   readonly property string _barWidgetsDir: Quickshell.shellDir + "/Modules/Bar/Widgets/"
 
-  function _loadWidget() {
-    if (root._pluginUnavailable) {
+  function _loadPlaceholder() {
+    if (root._pluginUnavailable)
       loader.sourceComponent = placeholderComponent;
-      return;
-    }
-    if (!BarWidgetRegistry.hasWidget(root.widgetId))
-      return;
+  }
 
-    if (_isPlugin) {
-      var comp = BarWidgetRegistry.getWidget(root.widgetId);
-      if (!comp)
-        return;
-      var pluginKey = root.widgetId.replace("plugin:", "");
-      _pluginUrl = String(comp.url);
-      if (!_pluginUrl) {
-        loader.sourceComponent = null;
-        PluginLoader.recordLoadFailure(pluginKey, "barWidget", comp, _pluginUrl);
-        return;
-      }
-      _pluginInitial = PluginLoader.initialProperties("barWidget", _pluginUrl, _placedApi, _currentContext);
-      loader.setSource(_pluginUrl, _pluginInitial);
-    } else {
+  function _loadWidget() {
+    if (_isPlugin)
+      root._loadPlaceholder();
+    else if (_registeredComponent)
       loader.setSource(_barWidgetsDir + root.widgetId + ".qml", _contextProps());
-    }
   }
 
   // Placeholder for an installed-but-unloadable plugin's widget
@@ -173,11 +140,16 @@ Item {
     }
   }
 
-  Loader {
+  PluginWidgetLoader {
     id: loader
     anchors.fill: parent
     asynchronous: true
-    active: (root.checkWidgetExists() || root._pluginUnavailable) && (root.reloadCounter >= 0)
+    active: root._registeredComponent !== null || root._pluginUnavailable
+    entryPoint: "barWidget"
+    pluginKey: root._isPlugin ? root.widgetId.substring(7) : ""
+    pluginComponent: root._isPlugin ? root._registeredComponent : null
+    pluginApi: root._placedApi
+    pluginContext: root._currentContext
 
     // All widgets use setSource() so that screen and widget properties
     // are set as initial properties, available during Component.onCompleted.
@@ -193,11 +165,6 @@ Item {
       if (!item) {
         root._unregister();
       }
-    }
-
-    onStatusChanged: {
-      if (status === Loader.Error && root._isPlugin)
-        PluginLoader.recordLoadFailure(root.widgetId.replace("plugin:", ""), "barWidget", sourceComponent, root._pluginUrl);
     }
 
     onLoaded: {
@@ -221,7 +188,7 @@ Item {
 
       if (root._isPlugin) {
         // Synchronize values that changed during asynchronous creation too.
-        PluginLoader.applyLateContext(item, "barWidget", root._currentContext, root._pluginInitial);
+        syncPluginContext();
         root._repointInstanceApi();
       } else {
         // Apply remaining widget properties (screen is already set as initial prop)
