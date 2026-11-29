@@ -171,9 +171,7 @@ SmartPanel {
 
     Logger.i("PluginPanelSlot", "Loading panel for plugin:", pluginId, "in slot", root.slotNumber);
 
-    // Load the panel component with cache-busting version parameter
-    var loadVersion = Registry.pluginLoadVersions[pluginId] || 0;
-    var component = Qt.createComponent("file://" + panelPath + "?v=" + loadVersion, Component.PreferSynchronous, root);
+    var component = Qt.createComponent("file://" + panelPath, Component.PreferSynchronous, root);
 
     if (component.status === Component.Ready) {
       finalizePluginLoad(pluginId, component, api);

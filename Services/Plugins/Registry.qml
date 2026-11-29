@@ -4,6 +4,7 @@ import ConfigQml 1.0
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import "../../Helpers/PluginProfileMigration.js" as PluginProfileMigration
 import "../../Helpers/sha256.js" as Crypto
 import qs.Commons
@@ -239,10 +240,8 @@ Singleton {
   property var installedPlugins: ({}) // { pluginId: manifest }
   property var pluginStates: ({}) // { pluginId: { enabled: bool } }
   property var pluginSources: [] // Array of { name, url }
-  property var pluginLoadVersions: ({}) // { pluginId: versionNumber } - for cache busting
-
-  // Track async loading
-  property int pendingManifests: 0
+  property bool _initialPluginScan: true
+  property var previousVersions: ({})
 
   // File storage (minimal - only states and sources)
   property FileView pluginsFileView: FileView {
@@ -415,111 +414,6 @@ Singleton {
   // Keeps built-in installs fresh across shell updates now that all plugins run
   // from the user folder (settings live outside the plugin dir and are
   // preserved; a legacy in-dir settings.json is carried over).
-  function refreshBuiltinPlugins(done) {
-    var toCheck = [];
-    for (var key in root.pluginStates) {
-      var state = root.pluginStates[key];
-      if (state && state.sourceUrl === root.builtinSourceUrl) {
-        toCheck.push(key);
-      }
-    }
-
-    if (toCheck.length === 0) {
-      done();
-      return;
-    }
-
-    var script = `
-import hashlib, json, os, shutil, sys
-
-src_root, dst_root = sys.argv[1], sys.argv[2]
-NUL = chr(0).encode()
-
-def raise_error(err):
-    raise err
-
-def tree_digest(root):
-    entries = []
-    for dp, dns, fns in os.walk(root, onerror=raise_error):
-        for name in dns + fns:
-            full = os.path.join(dp, name)
-            rel = os.path.relpath(full, root)
-            if rel == 'settings.json':
-                continue
-            if os.path.islink(full):
-                kind = 'l'
-            elif os.path.isdir(full):
-                kind = 'd'
-            else:
-                kind = 'f'
-            entries.append((rel, kind, full))
-    entries.sort()
-    h = hashlib.sha256()
-    for rel, kind, full in entries:
-        h.update(kind.encode() + NUL + rel.encode('utf-8', 'surrogateescape') + NUL)
-        if kind == 'l':
-            h.update(os.readlink(full).encode('utf-8', 'surrogateescape') + NUL)
-        elif kind == 'f':
-            h.update(str(os.path.getsize(full)).encode() + NUL)
-            with open(full, 'rb') as fh:
-                for chunk in iter(lambda: fh.read(65536), b''):
-                    h.update(chunk)
-    return h.hexdigest()
-
-for key in sys.argv[3:]:
-    name = key.split(':', 1)[1] if ':' in key else key
-    src_dir = os.path.join(src_root, name)
-    dst_dir = os.path.join(dst_root, key)
-    try:
-        with open(os.path.join(src_dir, 'manifest.json')) as f:
-            json.load(f)
-        src_digest = tree_digest(src_dir)
-    except Exception:
-        continue
-    if not os.path.isdir(dst_dir):
-        continue
-    try:
-        dst_digest = tree_digest(dst_dir)
-    except Exception:
-        dst_digest = None
-    if src_digest != dst_digest:
-        legacy_settings = os.path.join(dst_dir, 'settings.json')
-        saved = None
-        try:
-            if os.path.exists(legacy_settings):
-                with open(legacy_settings, 'rb') as f:
-                    saved = f.read()
-        except Exception:
-            continue
-        shutil.rmtree(dst_dir, ignore_errors=True)
-        shutil.copytree(src_dir, dst_dir, symlinks=True)
-        if saved is not None:
-            with open(legacy_settings, 'wb') as f:
-                f.write(saved)
-        print('refreshed', key)
-`;
-
-    var refreshProcess = Qt.createQmlObject(`
-      import QtQuick
-      import Quickshell.Io
-      Process {
-        stdout: StdioCollector {}
-      }
-    `, root, "RefreshBuiltinPlugins");
-    // Command assigned after creation (array interpolation into inline QML is fragile)
-    refreshProcess.command = ["python3", "-c", script, Quickshell.shellDir + "/builtin/plugins", root.pluginsDir].concat(toCheck);
-
-    refreshProcess.exited.connect(function () {
-      var out = (String(refreshProcess.stdout.text || "")).trim();
-      if (out) {
-        Logger.i("PluginRegistry", "Upgrade refresh:", out.split("\n").join(", "));
-      }
-      refreshProcess.destroy();
-      done();
-    });
-
-    refreshProcess.running = true;
-  }
 
   function migratePluginData(done) {
     var needsSave = false;
@@ -548,7 +442,7 @@ for key in sys.argv[3:]:
     root.migrateIconSetsV3(function () {
       root.migrateV5(function () {
         root.migrateV6(function () {
-          root.refreshBuiltinPlugins(done);
+          done();
         });
       });
     });
@@ -1132,44 +1026,26 @@ for key in sys.argv[3:]:
   // then write the seed JSON with per-plugin default states.
   function _materializeBundled(manifests, sourceUrl) {
     var states = [];
-    var pending = 0;
-
-    if (manifests.length === 0) {
+    var pending = manifests.length;
+    if (!pending) {
       root.writeSeedJson(sourceUrl, states);
       return;
     }
-
-    for (var i = 0; i < manifests.length; i++) {
-      var pluginId = manifests[i].id;
-      var compositeKey = root.generateCompositeKey(pluginId, sourceUrl);
-      var targetDir = root.pluginsDir + "/" + compositeKey;
-      var srcDir = Quickshell.shellDir + "/builtin/plugins/" + pluginId;
-
-      pending++;
-      var copyProc = Qt.createQmlObject(`
-        import QtQuick
-        import Quickshell.Io
-        Process {
-          command: ["sh", "-c", "test -d '${targetDir}' || mkdir -p '${targetDir}' && cp -r '${srcDir}/.' '${targetDir}/'"]
-        }
-      `, root, "CopyPlugin_" + pluginId);
-
-      copyProc.exited.connect((function (proc, entry) {
-        return function () {
-          proc.destroy();
+    manifests.forEach(function (entry) {
+      var key = root.generateCompositeKey(entry.manifestId, sourceUrl);
+      root._runInstallStore(["seed", key, sourceUrl], function (result, error) {
+        if (error) {
+          Logger.e("PluginRegistry", "Could not seed", key, error);
+        } else {
           states.push({
-                        "id": entry.manifestId,
-                        "enabled": entry.defaultEnabled
+                        id: entry.manifestId,
+                        enabled: entry.defaultEnabled
                       });
-          pending--;
-          if (pending === 0) {
-            root.writeSeedJson(sourceUrl, states);
-          }
-        };
-      })(copyProc, manifests[i]));
-
-      copyProc.running = true;
-    }
+        }
+        if (--pending === 0)
+          root.writeSeedJson(sourceUrl, states);
+      });
+    });
   }
 
   // Write seeded plugins.json with composite keys for bundled plugins.
@@ -1232,130 +1108,68 @@ for key in sys.argv[3:]:
     writerProc.running = true;
   }
 
-  // Scan plugin folder to discover installed plugins (single process reads all manifests)
+  // The storage process owns on-disk selection. Runtime callers publish its
+  // receipt instead of discovering a load path independently.
+  function _runInstallStore(args, callback) {
+    var command = ["python3", Quickshell.shellPath("Scripts/python/plugin-install-store.py"), args[0], root.pluginsDir].concat(args.slice(1));
+    OwnedProcess.run(root, command, null, function (result) {
+      if (!result.success) {
+        callback(null, result.stderr.trim() || result.error);
+        return;
+      }
+      if (result.stderr.trim())
+        Logger.w("PluginRegistry", result.stderr.trim());
+      var receipt;
+      try {
+        receipt = JSON.parse(result.stdout);
+      } catch (error) {
+        callback(null, String(error));
+        return;
+      }
+      callback(receipt, null);
+    });
+  }
+
+  function _manifestForKey(manifest, key) {
+    return Object.assign({}, manifest, {
+                           compositeKey: key
+                         });
+  }
+
   function scanPluginFolder(callback) {
-    Logger.i("PluginRegistry", "Scanning plugin folder:", root.pluginsDir);
     const generation = ++root._scanGeneration;
-
-    var scanProcess = Qt.createQmlObject(`
-      import QtQuick
-      import Quickshell.Io
-      Process {
-        command: ["sh", "-c", "for d in '${root.pluginsDir}'/*/; do [ -d \\"$d\\" ] || continue; [ -f \\"$d/manifest.json\\" ] || continue; echo \\"@@PLUGIN@@$(basename \\"$d\\")\\" ; cat \\"$d/manifest.json\\" ; done"]
-        stdout: StdioCollector {}
-        running: true
-      }
-    `, root, "ScanAllPlugins");
-
-    scanProcess.exited.connect(function (exitCode) {
-      var output = String(scanProcess.stdout.text || "");
-      var sections = output.split("@@PLUGIN@@");
-      var loadedCount = 0;
-      var installed = {};
-
-      for (var i = 1; i < sections.length; i++) {
-        var section = sections[i];
-        var newlineIdx = section.indexOf('\n');
-        if (newlineIdx === -1)
-          continue;
-
-        var pluginId = section.substring(0, newlineIdx).trim();
-        var manifestJson = section.substring(newlineIdx + 1).trim();
-
-        if (!pluginId || !manifestJson)
-          continue;
-
-        try {
-          var manifest = JSON.parse(manifestJson);
-          var validation = validateManifest(manifest);
-
-          if (validation.valid) {
-            manifest.compositeKey = pluginId;
-            installed[pluginId] = manifest;
-            Logger.i("PluginRegistry", "Loaded plugin:", pluginId, "-", manifest.name);
-
-            if (!root.pluginStates[pluginId]) {
-              root.pluginStates[pluginId] = {
-                enabled: false
-              };
-            }
-            loadedCount++;
-          } else {
-            Logger.e("PluginRegistry", "Invalid manifest for", pluginId + ":", validation.error);
+    var builtinKeys = Object.keys(root.pluginStates).filter(key => root.getPluginSourceUrl(key) === root.builtinSourceUrl);
+    root._runInstallStore([root._initialPluginScan ? "bootstrap" : "scan", Quickshell.shellPath("builtin/plugins")].concat(builtinKeys), function (rows, error) {
+      if (error)
+        Logger.e("PluginRegistry", "Could not scan plugin installs:", error);
+      const current = !error && generation === root._scanGeneration;
+      if (current) {
+        root._initialPluginScan = false;
+        var installed = {};
+        var previous = {};
+        for (var key in rows) {
+          if (!rows[key].manifest) {
+            if (root.pluginStates[key])
+              root.pluginStates[key].uninstalled = true;
+            continue;
           }
-        } catch (e) {
-          Logger.e("PluginRegistry", "Failed to parse manifest for", pluginId + ":", e.toString());
+          installed[key] = root._manifestForKey(rows[key].manifest, key);
+          previous[key] = rows[key].previous;
+          if (!root.pluginStates[key])
+            root.pluginStates[key] = {
+              enabled: false
+            };
+          delete root.pluginStates[key].uninstalled;
         }
-      }
-
-      Logger.i("PluginRegistry", "All plugin manifests loaded. Total plugins:", loadedCount);
-      if (exitCode === 0 && generation === root._scanGeneration) {
+        root.previousVersions = previous;
         root.installedPlugins = installed;
         root.pluginsChanged();
       }
-      scanProcess.destroy();
       if (callback)
-        callback(exitCode === 0 && generation === root._scanGeneration);
+        callback(current);
     });
   }
 
-  // Load a single plugin's manifest from disk
-  function loadPluginManifest(pluginId) {
-    var manifestPath = root.pluginsDir + "/" + pluginId + "/manifest.json";
-
-    var catProcess = Qt.createQmlObject(`
-      import QtQuick
-      import Quickshell.Io
-      Process {
-        command: ["cat", "${manifestPath}"]
-        stdout: StdioCollector {}
-        running: true
-      }
-    `, root, "LoadManifest_" + pluginId);
-
-    catProcess.exited.connect(function (exitCode) {
-      var output = String(catProcess.stdout.text || "");
-      if (exitCode === 0 && output) {
-        try {
-          var manifest = JSON.parse(output);
-          var validation = validateManifest(manifest);
-
-          if (validation.valid) {
-            manifest.compositeKey = pluginId;
-            root.installedPlugins[pluginId] = manifest;
-            Logger.i("PluginRegistry", "Loaded plugin:", pluginId, "-", manifest.name);
-
-            // Ensure state exists (default to disabled)
-            if (!root.pluginStates[pluginId]) {
-              root.pluginStates[pluginId] = {
-                enabled: false
-              };
-            }
-          } else {
-            Logger.e("PluginRegistry", "Invalid manifest for", pluginId + ":", validation.error);
-          }
-        } catch (e) {
-          Logger.e("PluginRegistry", "Failed to parse manifest for", pluginId + ":", e.toString());
-        }
-      } else {
-        Logger.d("PluginRegistry", "No manifest found for:", pluginId);
-      }
-
-      // Decrement pending count and emit signal when all are done
-      root.pendingManifests--;
-      Logger.d("PluginRegistry", "Pending manifests remaining:", root.pendingManifests);
-      if (root.pendingManifests === 0) {
-        var installedIds = Object.keys(root.installedPlugins);
-        Logger.i("PluginRegistry", "All plugin manifests loaded. Total plugins:", installedIds.length);
-        Logger.d("PluginRegistry", "Installed plugin IDs:", JSON.stringify(installedIds));
-        root.pluginsChanged();
-      }
-
-      catProcess.destroy();
-    });
-  }
-
-  // Save registry to disk (only states and sources)
   function save() {
     pluginStateAdapter.version = (root._v5Pending || root._v6Pending) ? root._loadedVersion : root.currentVersion;
     pluginStateAdapter.states = root.pluginStates;
@@ -1408,49 +1222,35 @@ for key in sys.argv[3:]:
   // Get enabled plugin IDs only
   function getEnabledPluginIds() {
     return Object.keys(root.pluginStates).filter(function (id) {
-      return root.pluginStates[id].enabled === true;
+      return root.pluginStates[id].enabled === true && root.pluginStates[id].uninstalled !== true;
     });
   }
 
-  // Register a plugin (add to installed plugins after download)
-  // sourceUrl is required for new plugins to generate composite key
-  function registerPlugin(manifest, sourceUrl) {
-    sourceUrl = root._canonicalSourceUrl(sourceUrl);
-    var compositeKey = generateCompositeKey(manifest.id, sourceUrl);
-    manifest.compositeKey = compositeKey;
-    root.installedPlugins[compositeKey] = manifest;
-
-    if (!root.pluginStates[compositeKey]) {
-      root.pluginStates[compositeKey] = {
-        enabled: false,
-        sourceUrl: sourceUrl || null
-      };
+  function publishInstall(pluginId, receipt, sourceUrl) {
+    // Invalidate scans started before the transaction completed.
+    ++root._scanGeneration;
+    var installed = Object.assign({}, root.installedPlugins);
+    var previous = Object.assign({}, root.previousVersions);
+    if (receipt.manifest) {
+      installed[pluginId] = root._manifestForKey(receipt.manifest, pluginId);
+      previous[pluginId] = receipt.previous;
+      if (!root.pluginStates[pluginId])
+        root.pluginStates[pluginId] = {
+          enabled: false
+        };
+      if (sourceUrl !== undefined)
+        root.pluginStates[pluginId].sourceUrl = root._canonicalSourceUrl(sourceUrl) || null;
+      delete root.pluginStates[pluginId].uninstalled;
     } else {
-      root.pluginStates[compositeKey].sourceUrl = sourceUrl || null;
+      delete installed[pluginId];
+      delete previous[pluginId];
+      if (root.pluginStates[pluginId])
+        root.pluginStates[pluginId].uninstalled = true;
     }
-
-    save();
+    root.previousVersions = previous;
+    root.installedPlugins = installed;
+    root.save();
     root.pluginsChanged();
-    Logger.i("PluginRegistry", "Registered plugin:", compositeKey);
-    return compositeKey;
-  }
-
-  // Unregister a plugin (remove from registry)
-  function unregisterPlugin(pluginId) {
-    delete root.pluginStates[pluginId];
-    delete root.installedPlugins[pluginId];
-    save();
-    root.pluginsChanged();
-    Logger.i("PluginRegistry", "Unregistered plugin:", pluginId);
-  }
-
-  // Increment plugin load version (for cache busting when plugin is updated)
-  function incrementPluginLoadVersion(pluginId) {
-    var versions = Object.assign({}, root.pluginLoadVersions);
-    versions[pluginId] = (versions[pluginId] || 0) + 1;
-    root.pluginLoadVersions = versions;
-    Logger.d("PluginRegistry", "Incremented load version for", pluginId, "to", versions[pluginId]);
-    return versions[pluginId];
   }
 
   // Remove plugin state (call after deleting plugin folder)
@@ -1588,10 +1388,8 @@ for key in sys.argv[3:]:
 
   // Get plugin directory path
   function getPluginDir(pluginId) {
-    // Uniform semantics: plugins always run from the user-owned install copy.
-    // The source tree (builtin/plugins/) is read-only distribution; installed
-    // copies stay fresh via the upgrade refresh (refreshBuiltinPlugins).
-    return root.pluginsDir + "/" + pluginId;
+    const manifest = root.getPluginManifest(pluginId);
+    return manifest ? root.pluginsDir + "/" + pluginId + "/" + manifest.version : "";
   }
 
   // Get plugin settings file path (user-owned area: survives plugin
@@ -1608,7 +1406,7 @@ for key in sys.argv[3:]:
   // Legacy per-plugin settings location (inside the plugin dir); read-only
   // fallback for users upgrading from before the path move.
   function getLegacyPluginSettingsFile(pluginId) {
-    return getPluginDir(pluginId) + "/settings.json";
+    return root.pluginsDir + "/" + pluginId + "/settings.json";
   }
 
   // Validate manifest

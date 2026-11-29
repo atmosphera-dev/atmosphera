@@ -30,6 +30,21 @@ Background logic and IPC handler (for external commands and scripts).
 
 ## Plugin Architecture
 
+### Installed versions and reload
+
+**Bump the manifest version for every change**, including changes to QML, JS,
+and other resources. Atmosphera loads each version from its own directory,
+`plugins/<install-key>/<manifest-version>/`. It does not replace code already
+installed at the same version. Qt may also keep that version's code cached
+after uninstall and reinstall. Use relative resource paths or the current
+`pluginApi.pluginDir`; do not construct an installed path from the plugin ID.
+
+For local development, edit the catalog's source payload, bump its manifest
+version, and reload the installed plugin. Do not edit the installed copy.
+The plugin manager keeps one previous version and can roll back to it
+explicitly. A failed version is shown as failed, not reverted automatically.
+Preferences and placements belong to the stable install key, not a version.
+
 ```
 your-plugin/
 ├── manifest.json              # Plugin metadata (required)

@@ -27,6 +27,27 @@ Popup {
   property string _pluginEntry: ""
   property var _pluginContext: null
   property var _pluginInitial: null
+  property var _releasePluginPresentation: null
+  property string _retiringPlugin: ""
+
+  function _finishPluginPresentation() {
+    if (!_releasePluginPresentation)
+      return;
+    settingsLoader.source = "";
+    _releasePluginPresentation();
+    _releasePluginPresentation = null;
+    _retiringPlugin = "";
+  }
+
+  onClosed: _finishPluginPresentation()
+  Component.onDestruction: {
+    if (_releasePluginPresentation)
+      _releasePluginPresentation();
+  }
+  onSaveBusyChanged: {
+    if (!saveBusy && !saveFailed && _retiringPlugin && visible)
+      requestClose();
+  }
   // Optional anchor rect — if set, dialog positions itself beside this rect
   // (so it doesn't cover the widget being edited).
   property real anchorX: -1
@@ -396,12 +417,15 @@ Popup {
       var manifest = Registry.getPluginManifest(pluginId);
 
       var pluginDir = Registry.getPluginDir(pluginId);
-      var loadVersion = Registry.pluginLoadVersions[pluginId] || 0;
       var api = Service.getPluginAPI(pluginId);
 
-      if (manifest && manifest.entryPoints && manifest.entryPoints.desktopWidgetSettings) {
-        var settingsUrl = "file://" + pluginDir + "/" + manifest.entryPoints.desktopWidgetSettings + "?v=" + loadVersion;
+      if (Service.canPresentPlugin(pluginId) && manifest?.entryPoints?.desktopWidgetSettings) {
+        var settingsUrl = "file://" + pluginDir + "/" + manifest.entryPoints.desktopWidgetSettings;
 
+        _releasePluginPresentation = Service.registerPluginPresentation(pluginId, function () {
+          root._retiringPlugin = pluginId;
+          root.requestClose();
+        });
         loadPluginSettings("desktopWidgetSettings", settingsUrl, api, _desktopSettingsContext());
       } else {
         Logger.w("DesktopWidgetSettingsDialog", "Plugin does not have desktop widget settings:", pluginId);
