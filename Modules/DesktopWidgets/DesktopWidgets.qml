@@ -3,6 +3,7 @@ import QtQuick.Effects
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Wayland
+import "../../Helpers/DesktopWidgetGeometry.js" as Geometry
 import qs.Commons
 import qs.Modules.Panels.Settings
 import qs.Services.Compositor
@@ -31,20 +32,8 @@ Variants {
     id: screenLoader
     required property ShellScreen modelData
 
-    // Reactive property for widgets on this specific screen
-    // Returns a fresh array whenever Settings changes
-    property var screenWidgets: {
-      if (!modelData || !modelData.name) {
-        return [];
-      }
-      var monitorWidgets = Settings.data.desktopWidgets.monitorWidgets || [];
-      for (var i = 0; i < monitorWidgets.length; i++) {
-        if (monitorWidgets[i].name === modelData.name) {
-          return monitorWidgets[i].widgets || [];
-        }
-      }
-      return [];
-    }
+    readonly property string layoutOwner: DesktopWidgetRegistry.ownerForScreen(modelData?.name || "")
+    readonly property var screenWidgets: DesktopWidgetRegistry.getWidgetsForMonitor(layoutOwner)
 
     // Only create PanelWindow if enabled AND (screen has widgets OR in edit mode)
     // During compositor overview, show widgets only when overviewEnabled is true.
@@ -72,45 +61,12 @@ Variants {
         Logger.d("DesktopWidgets", "Created panel window for", screen?.name);
       }
 
-      // Compute the grid size for the current screen — matches the formula in
-      // DraggableDesktopWidget so creation snap aligns with edit-mode snap.
-      // TODO: Extract into a shared helper (DesktopWidgetRegistry.gridSizeForScreen()).
-      function _gridSizeForScreen() {
-        if (!window.screen)
-          return 30;
-        var baseSize = Math.round(window.screen.width * 0.015);
-        baseSize = Math.max(20, Math.min(60, baseSize));
-        var centerX = window.screen.width / 2;
-        var centerY = window.screen.height / 2;
-        var bestSize = baseSize;
-        var bestDistance = Infinity;
-        for (var offset = -10; offset <= 10; offset++) {
-          var candidate = baseSize + offset;
-          if (candidate < 20 || candidate > 60)
-            continue;
-          var remainderX = centerX % candidate;
-          var remainderY = centerY % candidate;
-          if (remainderX === 0 && remainderY === 0)
-            return candidate;
-          var distance = Math.abs(remainderX) + Math.abs(remainderY);
-          if (distance < bestDistance) {
-            bestDistance = distance;
-            bestSize = candidate;
-          }
-        }
-        return bestSize;
-      }
-
-      function _snapToGrid(coord) {
-        if (!Settings.data.desktopWidgets.gridSnap)
-          return coord;
-        var g = _gridSizeForScreen();
-        return Math.round(coord / g) * g;
-      }
-
       // Add a new widget to the current screen
       function addWidgetToCurrentScreen(widgetId, x, y, onAdded) {
-        var monitorName = window.screen.name;
+        const owner = screenLoader.layoutOwner;
+        const screen = window.screen;
+        if (!screen || !owner)
+          return false;
         var newWidget = {
           "id": widgetId
         };
@@ -127,45 +83,18 @@ Variants {
         newWidget.showBackground = true;
         newWidget.roundedCorners = true;
 
-        // Widget's approximate on-screen footprint (AppShortcut default: 80×108 with label)
-        var widgetW = 80;
-        var widgetH = 108;
-
-        // Place centered on click position, or at screen center as fallback
-        var newX = x !== undefined ? x - widgetW / 2 : (window.screen.width / 2) - widgetW / 2;
-        var newY = y !== undefined ? y - widgetH / 2 : (window.screen.height / 2) - widgetH / 2;
-
-        // Clamp fully on-screen first (widget edges within screen)
-        if (window.screen) {
-          newX = Math.max(0, Math.min(newX, window.screen.width - widgetW));
-          newY = Math.max(0, Math.min(newY, window.screen.height - widgetH));
-        }
-
-        // Then snap to grid (if enabled), then re-clamp so snap doesn't push off-screen
-        if (Settings.data.desktopWidgets.gridSnap) {
-          newX = _snapToGrid(newX);
-          newY = _snapToGrid(newY);
-          if (window.screen) {
-            var g = _gridSizeForScreen();
-            // If snapping pushed us off, step back one grid cell
-            if (newX + widgetW > window.screen.width)
-              newX = Math.floor((window.screen.width - widgetW) / g) * g;
-            if (newX < 0)
-              newX = 0;
-            if (newY + widgetH > window.screen.height)
-              newY = Math.floor((window.screen.height - widgetH) / g) * g;
-            if (newY < 0)
-              newY = 0;
-          }
-        }
-
-        newWidget.x = newX;
-        newWidget.y = newY;
+        // Shortcuts have a known tile; other widget types use this placement
+        // estimate until their own content determines their footprint.
+        const grid = Settings.data.desktopWidgets.gridSnap;
+        const tile = Geometry.shortcutSize(1, newWidget.showLabel ?? true, grid);
+        const pos = Geometry.centeredPosition(x ?? screen.width / 2, y ?? screen.height / 2, screen.width, screen.height, tile, grid);
+        newWidget.x = pos.x;
+        newWidget.y = pos.y;
         newWidget.scale = 1.0;
 
-        return DesktopWidgetRegistry.addWidget(monitorName, newWidget, function (result, index) {
+        return DesktopWidgetRegistry.addWidget(owner, newWidget, function (result, index) {
           if (result.status === "admitted" && result.refreshState === "current" && typeof onAdded === "function")
-            onAdded(newWidget, index);
+            onAdded(newWidget, index, screen, tile, DesktopWidgetRegistry.createWidgetSettingsEditor(owner, index));
         });
       }
 
@@ -203,10 +132,12 @@ Variants {
         Logger.d("DesktopWidgets", "handleDesktopContextMenuAction:", action, x, y);
         switch (action) {
         case "add-app-shortcut":
-          addWidgetToCurrentScreen("AppShortcut", x, y, function (widgetData, index) {
-            DesktopWidgetRegistry.openWidgetSettings(window.screen, index, "AppShortcut", widgetData, function (scrn, wi, wid, editor) {
+          addWidgetToCurrentScreen("AppShortcut", x, y, function (widgetData, index, screen, tile, capturedEditor) {
+            if (!capturedEditor)
+              return;
+            DesktopWidgetRegistry.openWidgetSettings(screen, index, "AppShortcut", widgetData, function (scrn, wi, wid, editor) {
               editor.removeIfUnassigned();
-            }, widgetData.x, widgetData.y, 80, 108);
+            }, widgetData.x, widgetData.y, tile.width, tile.height, capturedEditor);
           });
           return true;
         case "change-wallpaper":
@@ -268,75 +199,6 @@ Variants {
 
             // Grid size calculated based on screen resolution - matches DraggableDesktopWidget
             // Ensures grid lines pass through the screen center on both axes
-            readonly property int gridSize: {
-              if (!window.screen)
-                return 30; // Fallback
-              var baseSize = Math.round(window.screen.width * 0.015);
-              baseSize = Math.max(20, Math.min(60, baseSize));
-
-              // Calculate center coordinates
-              var centerX = window.screen.width / 2;
-              var centerY = window.screen.height / 2;
-
-              // Find a grid size that divides evenly into both center coordinates
-              // This ensures a grid line crosses through the center on both axes
-              var bestSize = baseSize;
-              var bestDistance = Infinity;
-
-              // Try values around baseSize to find one that divides evenly into both centers
-              for (var offset = -10; offset <= 10; offset++) {
-                var candidate = baseSize + offset;
-                if (candidate < 20 || candidate > 60)
-                  continue;
-
-                // Check if this size divides evenly into both center coordinates
-                var remainderX = centerX % candidate;
-                var remainderY = centerY % candidate;
-
-                // If both remainders are 0, this is perfect - center is on grid lines
-                if (remainderX === 0 && remainderY === 0) {
-                  return candidate; // Perfect match, use it immediately
-                }
-
-                // Otherwise, find the closest to perfect alignment
-                var distance = Math.abs(remainderX) + Math.abs(remainderY);
-                if (distance < bestDistance) {
-                  bestDistance = distance;
-                  bestSize = candidate;
-                }
-              }
-
-              // If we found a perfect match, it would have returned already
-              // Otherwise, try to find a divisor of both centerX and centerY
-              // that's close to our best size
-              var gcd = function (a, b) {
-                while (b !== 0) {
-                  var temp = b;
-                  b = a % b;
-                  a = temp;
-                }
-                return a;
-              };
-
-              // Find common divisors of centerX and centerY
-              var centerGcd = gcd(Math.round(centerX), Math.round(centerY));
-              if (centerGcd > 0) {
-                // Find a divisor of centerGcd that's close to bestSize
-                for (var divisor = Math.floor(centerGcd / 60); divisor <= Math.ceil(centerGcd / 20); divisor++) {
-                  if (centerGcd % divisor !== 0)
-                    continue;
-                  var candidate = centerGcd / divisor;
-                  if (candidate >= 20 && candidate <= 60) {
-                    if (Math.abs(candidate - baseSize) < Math.abs(bestSize - baseSize)) {
-                      bestSize = candidate;
-                    }
-                  }
-                }
-              }
-
-              return bestSize;
-            }
-
             onPaint: {
               const ctx = getContext("2d");
               ctx.reset();
@@ -344,7 +206,7 @@ Variants {
               ctx.lineWidth = 1;
 
               // Draw vertical lines
-              for (let x = 0; x <= width; x += gridSize) {
+              for (let x = 0; x <= width; x += Geometry.cellWidth) {
                 ctx.beginPath();
                 ctx.moveTo(x, 0);
                 ctx.lineTo(x, height);
@@ -352,7 +214,7 @@ Variants {
               }
 
               // Draw horizontal lines
-              for (let y = 0; y <= height; y += gridSize) {
+              for (let y = 0; y <= height; y += Geometry.cellHeight) {
                 ctx.beginPath();
                 ctx.moveTo(0, y);
                 ctx.lineTo(width, y);
@@ -439,7 +301,7 @@ Variants {
             function _instancePlacement() {
               return {
                 "kind": "desktop",
-                "screenName": window.screen ? window.screen.name : "",
+                "screenName": screenLoader.layoutOwner,
                 "index": index
               };
             }

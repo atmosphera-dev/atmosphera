@@ -2,6 +2,7 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
+import "../../Helpers/DesktopWidgetGeometry.js" as Geometry
 import "../../Helpers/RecordListEditor.js" as Lists
 import "../../Helpers/SectionWidgetCommands.js" as SectionCommands
 import qs.Commons
@@ -14,6 +15,64 @@ Singleton {
 
   // Transient state - not persisted, resets on shell restart
   property bool editMode: false
+
+  // Legacy layouts remain under their original record addresses. This key is
+  // for a new main layout when there is no connector record to adopt.
+  readonly property string _mainRole: "@main"
+  property string _legacyMain: ""
+  property string _logicalMainScreen: ""
+
+  function _isBuiltIn(name) {
+    return /^(eDP|LVDS|DSI)(-|$)/i.test(name);
+  }
+
+  // Legacy settings did not record a primary. Prefer the built-in panel's
+  // saved layout, or the first saved layout when no panel can be identified.
+  // Use the same attribution on a cold start with the lid already closed.
+  function _rememberMain() {
+    if (_legacyMain || !Settings.isLoaded || Quickshell.screens.length === 0)
+      return;
+    const monitors = Settings.data.desktopWidgets.monitorWidgets || [];
+    const forPanel = monitors.find(monitor => _isBuiltIn(monitor.name));
+    const first = forPanel || monitors.find(monitor => monitor.name && monitor.name !== _mainRole);
+    if (first)
+      _legacyMain = first.name;
+    else if (Quickshell.screens.length > 1)
+      _legacyMain = Quickshell.screens[0].name;
+  }
+
+  Connections {
+    target: Settings
+    function onIsLoadedChanged() {
+      root._rememberMain();
+    }
+  }
+  Connections {
+    target: Quickshell
+    function onScreensChanged() {
+      root._rememberMain();
+    }
+  }
+
+  function ownerForScreen(screenName: string): string {
+    if (!screenName)
+      return "";
+    const screens = Quickshell.screens;
+    const monitors = Settings.data.desktopWidgets.monitorWidgets || [];
+    const hasMainRole = monitors.some(monitor => monitor.name === _mainRole);
+    if (screens.length === 1 && screens[0].name === screenName) {
+      return hasMainRole ? _mainRole : (_legacyMain || _mainRole);
+    }
+    if (hasMainRole) {
+      // Never cover a previously saved connector layout. In a mixed profile,
+      // the connector records are secondary, not candidates for the main role.
+      const unclaimed = Array.from(screens, screen => screen.name).filter(name => !monitors.some(monitor => monitor.name === name));
+      const main = unclaimed.find(name => name === _logicalMainScreen) || unclaimed.find(_isBuiltIn) || unclaimed[0];
+      if (main === screenName)
+        return _mainRole;
+    }
+    return screenName;
+  }
 
   // Signal emitted when plugin widgets are registered/unregistered
   signal pluginWidgetRegistryUpdated
@@ -49,6 +108,7 @@ Singleton {
   property var widgetUrls: ({})
 
   Component.onCompleted: {
+    _rememberMain();
     // Initialize widgets object after Components are ready
     var widgetsObj = {};
     widgetsObj["Clock"] = clockComponent;
@@ -288,6 +348,7 @@ Singleton {
 
   // New rows are explicit input. Existing rows only cross field/transfer commands.
   function addWidget(monitorName, widgetData, callback) {
+    const mainScreen = monitorName === _mainRole && Quickshell.screens.length === 1 ? Quickshell.screens[0].name : "";
     var commands = root._createListEditor(["desktopWidgets", "monitorWidgets"], root._widgetAddress(monitorName));
     if (!commands)
       return false;
@@ -300,6 +361,8 @@ Singleton {
                              }
                            ], function (result) {
                              commands.detach();
+                             if (index === 0 && mainScreen && result.status === "admitted" && result.refreshState === "current")
+                               root._logicalMainScreen = mainScreen;
                              if (typeof callback === "function")
                                callback(result, index);
                            });
@@ -318,12 +381,13 @@ Singleton {
         length: root.getWidgetsForMonitor(name).length
       };
     });
+    const pos = Geometry.position(100, 100, Settings.data.desktopWidgets.gridSnap, 0, 0, Infinity, Infinity);
     return SectionCommands.capture({
                                      sections: sections,
                                      createEditor: root._createListEditor,
                                      transferFields: {
-                                       x: 100,
-                                       y: 100,
+                                       x: pos.x,
+                                       y: pos.y,
                                        scale: 1.0
                                      },
                                      later: function (callback) {
@@ -343,6 +407,7 @@ Singleton {
       return null;
     }
     return {
+      layoutOwner: monitorName,
       initialValue: Settings.store.copyValue(commands.initialValue[index]),
       submit: function (fields, callback) {
         var edits = fields && typeof fields === "object" && !Array.isArray(fields) ? Object.keys(fields).filter(function (key) {
@@ -404,7 +469,7 @@ Singleton {
   function openWidgetSettings(screen, widgetIndex, widgetId, widgetData, onCloseCallback, anchorX, anchorY, anchorW, anchorH, capturedEditor) {
     // Capture before any presentation refusal: insert-and-open callers also
     // need their row's cleanup owner when they did not inject an editor.
-    var editor = capturedEditor || (widgetId && screen ? root.createWidgetSettingsEditor(screen.name, widgetIndex) : null);
+    var editor = capturedEditor || (widgetId && screen ? root.createWidgetSettingsEditor(root.ownerForScreen(screen.name), widgetIndex) : null);
     var editorReleased = false;
     function releaseEditor(value) {
       if (!value || editorReleased)
@@ -444,7 +509,7 @@ Singleton {
           genericManifest = manifest;
           genericApi = PluginInstances.apiFor(pluginId, {
                                                 kind: "desktop",
-                                                screenName: screen.name,
+                                                screenName: editor.layoutOwner,
                                                 index: widgetIndex
                                               });
           // Native selection begins before component loading or any callback.

@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Effects
 import Quickshell
+import "../../Helpers/DesktopWidgetGeometry.js" as Geometry
 import qs.Commons
 import qs.Services.Plugins
 import qs.Services.UI
@@ -35,67 +36,13 @@ Item {
   readonly property real scaleUpdateThreshold: 0.015
   readonly property real cornerScaleSensitivity: 0.0003  // Much lower sensitivity for corner handles
 
-  // Grid size ensures lines pass through screen center on both axes
-  readonly property int gridSize: {
-    if (!screen)
-      return 30;
-    var baseSize = Math.round(screen.width * 0.015);
-    baseSize = Math.max(20, Math.min(60, baseSize));
-
-    var centerX = screen.width / 2;
-    var centerY = screen.height / 2;
-    var bestSize = baseSize;
-    var bestDistance = Infinity;
-
-    for (var offset = -10; offset <= 10; offset++) {
-      var candidate = baseSize + offset;
-      if (candidate < 20 || candidate > 60)
-        continue;
-
-      var remainderX = centerX % candidate;
-      var remainderY = centerY % candidate;
-
-      if (remainderX === 0 && remainderY === 0) {
-        return candidate;
-      }
-
-      var distance = Math.abs(remainderX) + Math.abs(remainderY);
-      if (distance < bestDistance) {
-        bestDistance = distance;
-        bestSize = candidate;
-      }
-    }
-
-    var gcd = function (a, b) {
-      while (b !== 0) {
-        var temp = b;
-        b = a % b;
-        a = temp;
-      }
-      return a;
-    };
-
-    var centerGcd = gcd(Math.round(centerX), Math.round(centerY));
-    if (centerGcd > 0) {
-      for (var divisor = Math.floor(centerGcd / 60); divisor <= Math.ceil(centerGcd / 20); divisor++) {
-        if (centerGcd % divisor !== 0)
-          continue;
-        var candidate = centerGcd / divisor;
-        if (candidate >= 20 && candidate <= 60) {
-          if (Math.abs(candidate - baseSize) < Math.abs(bestSize - baseSize)) {
-            bestSize = candidate;
-          }
-        }
-      }
-    }
-
-    return bestSize;
-  }
+  readonly property string layoutOwner: DesktopWidgetRegistry.ownerForScreen(screen?.name || "")
 
   QtObject {
     id: internal
     property bool isDragging: false
     property bool isScaling: false
+    property point dragOrigin: Qt.point(0, 0)
     property real dragOffsetX: 0
     property real dragOffsetY: 0
     property real baseX: (root.widgetData && root.widgetData.x !== undefined) ? root.widgetData.x : root.defaultX
@@ -108,13 +55,6 @@ Item {
     // Locks operation type to prevent switching between drag/scale mid-operation
     property string operationType: ""  // "drag" or "scale" or ""
     property var operationEditor: null
-  }
-
-  function snapToGrid(coord) {
-    if (!Settings.data.desktopWidgets.gridSnap) {
-      return coord;
-    }
-    return Math.round(coord / root.gridSize) * root.gridSize;
   }
 
   function snapScaleToGrid(scale) {
@@ -130,16 +70,11 @@ Item {
     }
 
     // Since initialWidth = baseWidth * initialScale
-    var baseWidth = initialWidth / initialScale;
+    var baseWidth = widgetData?.id === "AppShortcut" ? Geometry.shortcutWidth : initialWidth / initialScale;
 
     // Snap the resulting width with the scale
     var resultingWidth = baseWidth * scale;
-    var snappedWidth = root.snapToGrid(resultingWidth);
-
-    // Check that the snappedWidth isn't smaller than one grid size
-    if (snappedWidth < root.gridSize) {
-      snappedWidth = root.gridSize;
-    }
+    var snappedWidth = Geometry.coordinate(resultingWidth, Geometry.cellWidth, true, Geometry.cellWidth, Infinity);
 
     // Return the ratio of the snappedWidth and the baseWidth, which is the new snapped scale
     var snappedScale = snappedWidth / baseWidth;
@@ -150,7 +85,7 @@ Item {
     if (widgetIndex < 0 || !screen || !screen.name) {
       return false;
     }
-    return DesktopWidgetRegistry.updateWidgetData(screen.name, widgetIndex, properties, function () {
+    return DesktopWidgetRegistry.updateWidgetData(layoutOwner, widgetIndex, properties, function () {
       if (capturedEditor)
         capturedEditor.detach();
     }, capturedEditor);
@@ -165,40 +100,58 @@ Item {
     return root.captureContextMenuAction()(action);
   }
 
-  function removeWidget() { return root.handleContextMenuAction("delete"); }
-  function raiseToTop() { return root.handleContextMenuAction("raise-to-top"); }
-  function lowerToBottom() { return root.handleContextMenuAction("lower-to-bottom"); }
+  function removeWidget() {
+    return root.handleContextMenuAction("delete");
+  }
+  function raiseToTop() {
+    return root.handleContextMenuAction("raise-to-top");
+  }
+  function lowerToBottom() {
+    return root.handleContextMenuAction("lower-to-bottom");
+  }
 
   // The popup callback survives delegate replacement without looking up a new row.
   function captureContextMenuAction() {
     var capturedScreen = root.screen;
     var index = root.widgetIndex;
-    var editor = capturedScreen ? DesktopWidgetRegistry.createWidgetSettingsEditor(capturedScreen.name, index) : null;
-    var interaction = capturedScreen ? DesktopWidgetRegistry.captureWidgetInteraction(capturedScreen.name, index) : null;
-    var last = capturedScreen ? DesktopWidgetRegistry.getWidgetsForMonitor(capturedScreen.name).length - 1 : -1;
-    var anchor = {x: root.x, y: root.y, width: root.width, height: root.height};
-    var reset = {scale: 1.0, x: Math.round(root.defaultX), y: Math.round(root.defaultY)};
+    var owner = root.layoutOwner;
+    var editor = owner ? DesktopWidgetRegistry.createWidgetSettingsEditor(owner, index) : null;
+    var interaction = owner ? DesktopWidgetRegistry.captureWidgetInteraction(owner, index) : null;
+    var last = owner ? DesktopWidgetRegistry.getWidgetsForMonitor(owner).length - 1 : -1;
+    var anchor = {
+      x: root.x,
+      y: root.y,
+      width: root.width,
+      height: root.height
+    };
+    var reset = Geometry.position(root.defaultX, root.defaultY, Settings.data.desktopWidgets.gridSnap, -Infinity, -Infinity, Infinity, Infinity);
+    reset.scale = 1.0;
     return function (action) {
       if (!editor || !interaction) {
-        if (editor) editor.detach();
-        if (interaction) interaction.detach();
+        if (editor)
+          editor.detach();
+        if (interaction)
+          interaction.detach();
         return false;
       }
       if (action === "widget-settings") {
         interaction.detach();
-        DesktopWidgetRegistry.openWidgetSettings(capturedScreen, index, editor.initialValue.id, editor.initialValue,
-          undefined, anchor.x, anchor.y, anchor.width, anchor.height, editor);
+        DesktopWidgetRegistry.openWidgetSettings(capturedScreen, index, editor.initialValue.id, editor.initialValue, undefined, anchor.x, anchor.y, anchor.width, anchor.height, editor);
         return true;
       }
       if (action === "reset") {
         interaction.detach();
-        editor.submit(reset, function () { editor.detach(); });
+        editor.submit(reset, function () {
+          editor.detach();
+        });
       } else {
         editor.detach();
         var kind = action === "delete" ? "remove" : "reorder";
         var destination = action === "raise-to-top" ? last : 0;
         if (["delete", "raise-to-top", "lower-to-bottom"].indexOf(action) !== -1)
-          interaction.submit(kind, destination, function () { interaction.detach(); });
+          interaction.submit(kind, destination, function () {
+            interaction.detach();
+          });
         else
           interaction.detach();
       }
@@ -211,8 +164,8 @@ Item {
       internal.operationEditor.detach();
   }
 
-  x: Math.round(internal.isDragging ? internal.dragOffsetX : internal.baseX)
-  y: Math.round(internal.isDragging ? internal.dragOffsetY : internal.baseY)
+  x: internal.isDragging ? internal.dragOffsetX : Math.round(internal.baseX)
+  y: internal.isDragging ? internal.dragOffsetY : Math.round(internal.baseY)
 
   // Note: We no longer use transform-based scaling (scale property)
   // Instead, child widgets multiply their dimensions by widgetScale
@@ -341,13 +294,14 @@ Item {
         return;
       }
 
-      pressPos = Qt.point(mouse.x, mouse.y);
-      internal.operationEditor = screen ? DesktopWidgetRegistry.createWidgetSettingsEditor(screen.name, widgetIndex) : null;
+      pressPos = mapToItem(root.parent, mouse.x, mouse.y);
+      internal.operationEditor = layoutOwner ? DesktopWidgetRegistry.createWidgetSettingsEditor(layoutOwner, widgetIndex) : null;
       if (!internal.operationEditor) {
         mouse.accepted = false;
         return;
       }
       internal.operationType = "drag";
+      internal.dragOrigin = Qt.point(root.x, root.y);
       internal.dragOffsetX = root.x;
       internal.dragOffsetY = root.y;
       internal.isDragging = true;
@@ -355,53 +309,30 @@ Item {
 
     onPositionChanged: mouse => {
       if (internal.isDragging && pressed && internal.operationType === "drag") {
-        var globalPressPos = mapToItem(root.parent, pressPos.x, pressPos.y);
-        var globalCurrentPos = mapToItem(root.parent, mouse.x, mouse.y);
+        const current = mapToItem(root.parent, mouse.x, mouse.y);
+        const newX = internal.dragOrigin.x + current.x - pressPos.x;
+        const newY = internal.dragOrigin.y + current.y - pressPos.y;
 
-        var deltaX = globalCurrentPos.x - globalPressPos.x;
-        var deltaY = globalCurrentPos.y - globalPressPos.y;
-
-        var newX = internal.dragOffsetX + deltaX;
-        var newY = internal.dragOffsetY + deltaY;
-
-        // Boundary clamping - allow widgets to go partially off-screen (75% can clip)
-        // This gives users more control over positioning while keeping widgets accessible
-        var scaledWidth = root.width;
-        var scaledHeight = root.height;
-        if (root.parent && scaledWidth > 0 && scaledHeight > 0) {
-          var minVisibleX = scaledWidth * 0.25;
-          var minVisibleY = scaledHeight * 0.25;
-          newX = Math.max(-scaledWidth + minVisibleX, Math.min(newX, root.parent.width - minVisibleX));
-          newY = Math.max(-scaledHeight + minVisibleY, Math.min(newY, root.parent.height - minVisibleY));
-        }
-
-        if (Settings.data.desktopWidgets.gridSnap) {
-          newX = root.snapToGrid(newX);
-          newY = root.snapToGrid(newY);
-          // Re-clamp after snapping
-          if (root.parent && scaledWidth > 0 && scaledHeight > 0) {
-            var minVisibleX = scaledWidth * 0.25;
-            var minVisibleY = scaledHeight * 0.25;
-            newX = Math.max(-scaledWidth + minVisibleX, Math.min(newX, root.parent.width - minVisibleX));
-            newY = Math.max(-scaledHeight + minVisibleY, Math.min(newY, root.parent.height - minVisibleY));
-          }
-        }
-
-        internal.dragOffsetX = newX;
-        internal.dragOffsetY = newY;
+        // Preserve the existing partially visible bounds, in whole cells when
+        // snapping. Off-grid edge clamps would otherwise break alignment.
+        const visibleX = root.width / 4;
+        const visibleY = root.height / 4;
+        const pos = Geometry.position(newX, newY, Settings.data.desktopWidgets.gridSnap, -root.width + visibleX, -root.height + visibleY, root.parent.width - visibleX, root.parent.height - visibleY);
+        internal.dragOffsetX = pos.x;
+        internal.dragOffsetY = pos.y;
       }
     }
 
     onReleased: mouse => {
       if (internal.isDragging && internal.operationType === "drag" && widgetIndex >= 0 && screen && screen.name) {
-        var roundedX = Math.round(internal.dragOffsetX);
-        var roundedY = Math.round(internal.dragOffsetY);
+        var roundedX = internal.dragOffsetX;
+        var roundedY = internal.dragOffsetY;
         var editor = internal.operationEditor;
         internal.operationEditor = null;
         var accepted = root.updateWidgetData({
-                                "x": roundedX,
-                                "y": roundedY
-                              }, editor);
+                                               "x": roundedX,
+                                               "y": roundedY
+                                             }, editor);
 
         internal.baseX = accepted ? roundedX : (root.widgetData?.x ?? root.defaultX);
         internal.baseY = accepted ? roundedY : (root.widgetData?.y ?? root.defaultY);
@@ -543,7 +474,7 @@ Item {
             return;
           }
           pressPos = mapToItem(root.parent, mouse.x, mouse.y);
-          internal.operationEditor = screen ? DesktopWidgetRegistry.createWidgetSettingsEditor(screen.name, widgetIndex) : null;
+          internal.operationEditor = layoutOwner ? DesktopWidgetRegistry.createWidgetSettingsEditor(layoutOwner, widgetIndex) : null;
           if (!internal.operationEditor) {
             mouse.accepted = false;
             return;
@@ -585,8 +516,8 @@ Item {
             var editor = internal.operationEditor;
             internal.operationEditor = null;
             var accepted = root.updateWidgetData({
-                                    "scale": root.widgetScale
-                                  }, editor);
+                                                   "scale": root.widgetScale
+                                                 }, editor);
             internal.isScaling = false;
             internal.operationType = "";
             root.widgetScale = accepted ? root.snapScaleToGrid(root.widgetScale) : (root.widgetData?.scale ?? 1.0);
