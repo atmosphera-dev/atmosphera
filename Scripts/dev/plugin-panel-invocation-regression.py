@@ -68,6 +68,15 @@ PROBE = r'''
   property int cornerFires: 0
   property bool immediateOpenAccepted: false
   property bool deferredOpenQueued: false
+  property var terminalErrors: ({})
+  property var terminalResults: []
+  Connections {
+    target: Service
+    function onPluginLoadError(pluginId, entry, message) {
+      if (entry === "panel" && pluginId.startsWith("invocation-broken-"))
+        shellRoot.terminalErrors[pluginId] = message;
+    }
+  }
   QtObject {
     id: fixtureFocus
     function withCurrentScreen(callback) {
@@ -84,6 +93,34 @@ PROBE = r'''
     // Keep IPC focused on output 1 regardless of the host pointer; the
     // corner must still transfer to real output 2, not this default output.
     function fixFocus() { Service.screenDetector = fixtureFocus; }
+
+    function terminalState(key: string): string {
+      const output = Quickshell.screens[0];
+      const slots = output ? [1, 2].map(number => PanelService.getPanel("pluginPanel" + number, output, false)) : [];
+      const base = Service.getPluginAPI(key);
+      const invocation = base ? PluginInstances.latestInvocationApi(base) : null;
+      return JSON.stringify({ready: !!(slots.length && slots.every(Boolean) && base && !delayedInitTimer.running && !wizardRetryTimer.running),
+        ownsHost: !!invocation?.panelHost, error: shellRoot.terminalErrors[key] ?? "", results: shellRoot.terminalResults,
+        pending: slots.some(slot => slot?.isPanelOpen && !slot.isPanelVisible),
+        visible: slots.some(slot => slot?.isPanelVisible && slot.pluginInstance?.pluginApi?.pluginId === key)});
+    }
+
+    function clearTerminalError(key: string) { delete shellRoot.terminalErrors[key]; }
+    function repairTerminalEntry(key: string) { Service.loadedPlugins[key].manifest.entryPoints.panel = "Panel.qml"; }
+    function trackTerminalResults() {
+      const screen = Quickshell.screens[0];
+      for (const number of [1, 2]) {
+        const slot = PanelService.getPanel("pluginPanel" + number, screen, false);
+        if (slot.openSettled)
+          slot.openSettled.connect((key, status) => shellRoot.terminalResults.push([key, status]));
+      }
+    }
+    function cancelThenOpen(cancelled: string, next: string) {
+      const screen = Quickshell.screens[0];
+      Service.invokePluginPanel(cancelled, "open", screen);
+      Service.invokePluginPanel(cancelled, "close", screen);
+      Service.invokePluginPanel(next, "open", screen);
+    }
 
     function state(): string {
       const placed = Service.getPluginAPI("niri-windows-map");
@@ -190,7 +227,7 @@ PROBE = r'''
 ERRORS = re.compile(r'Failed to load configuration|TypeError:|ReferenceError:|SyntaxError:|is not a type|is unavailable')
 
 
-def exercise(work, real_map=False):
+def exercise(work, real_map=False, terminal=False):
     """Drive consumer IPC inside the same private PID and D-Bus namespaces."""
     shell = subprocess.Popen(['qs', '-n', '-p', str(work / 'shell'), '--no-color'])
     try:
@@ -228,6 +265,47 @@ def exercise(work, real_map=False):
 
         def generic(operation, key='invocation-unplaced'):
             ipc('plugin', operation + 'Panel', key)
+
+        if terminal:
+            def state(key):
+                return json.loads(probe('terminalState', key))
+
+            broken = ['invocation-broken-compile', 'invocation-broken-create']
+            wait('terminal-ready', lambda _: all(state(key)['ready'] for key in broken))
+            probe('fixFocus')
+            probe('trackTerminalResults')
+            failures = []
+            for key in broken:
+                probe('clearTerminalError', key)  # startup's compile check is not the open result
+                generic('open', key)
+                result = state(key)
+                deadline = time.monotonic() + min(2, remaining_budget())
+                while (not result['error'] or result['pending']) and time.monotonic() < deadline:
+                    time.sleep(.05)
+                    result = state(key)
+                print('INVOCATION_TERMINAL ' + json.dumps(dict(plugin=key, **result)), flush=True)
+                if not result['error'] or result['ownsHost'] or result['pending'] or result['visible']:
+                    failures.append(key)
+                    generic('close', key)
+                    visible('terminal-baseline-close-' + key)
+                probe('repairTerminalEntry', key)
+                generic('open', key)
+                wait('terminal-retry-' + key, lambda _: state(key)['visible'] and state(key)['ownsHost'])
+                generic('close', key)
+                visible('terminal-retry-closed-' + key)
+            probe('cancelThenOpen', broken[0], 'invocation-panel-only')
+            wait('terminal-other-panel-opens', lambda _: state('invocation-panel-only')['visible'])
+            generic('close', 'invocation-panel-only')
+            visible('terminal-other-panel-closes')
+            if failures:
+                raise AssertionError('panel open did not settle with diagnostics and release: ' + ', '.join(failures))
+            cancelled = state(broken[0])
+            expected = [[key, status] for key in broken for status in ('failed', 'opened')]
+            expected += [[broken[0], 'cancelled'], ['invocation-panel-only', 'opened']]
+            assert cancelled['results'] == expected and not cancelled['ownsHost'], cancelled
+            print('INVOCATION_TERMINAL ' + json.dumps(dict(plugin=broken[0], **cancelled)), flush=True)
+            probe('finish')
+            return shell.wait(timeout=5)
 
         if real_map:
             plugin_id = 'niri-windows-map'
@@ -383,7 +461,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument('--workspace', type=Path, required=True)
-    parser.add_argument('--map-plugin', type=Path, help='run the picker regression with this Windows Map plugin directory')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--map-plugin', type=Path, help='run the picker regression with this Windows Map plugin directory')
+    modes.add_argument('--terminal-results', action='store_true', help='exercise failed opens and retries on one output')
     add_execution_arguments(parser)
     args = parser.parse_args()
     work = args.workspace.resolve()
@@ -402,7 +482,10 @@ def main():
     config = work / 'config/atmosphera'
     env['ATMOSPHERA_CONFIG_DIR'] = str(config) + '/'
     states = {}
-    for key in ('niri-windows-map', 'invocation-unplaced', 'invocation-panel-only'):
+    plugins = ['niri-windows-map', 'invocation-unplaced', 'invocation-panel-only']
+    if args.terminal_results:
+        plugins += ['invocation-broken-compile', 'invocation-broken-create']
+    for key in plugins:
         plugin = config / 'plugins' / key
         if key == 'niri-windows-map' and args.map_plugin:
             shutil.copytree(args.map_plugin, plugin)
@@ -414,9 +497,14 @@ def main():
         if key in ('niri-windows-map', 'invocation-unplaced'):
             entries['main'] = 'Main.qml'
             (plugin / 'Main.qml').write_text(MAIN)
-        else:
+        elif key == 'invocation-panel-only':
             extra['actions'] = [dict(id=op, panel=op, label=op, description=f'{op} panel.', icon='terminal')
                                 for op in ('open', 'toggle', 'close')]
+        if key.startswith('invocation-broken-'):
+            entries['panel'] = 'Broken.qml'
+            broken_qml = ('Item { noSuchPropertyForTerminalFixture: 1 }' if key.endswith('-compile')
+                          else 'Item { required property string missingTerminalFixtureInput }')
+            (plugin / 'Broken.qml').write_text('import QtQuick\n' + broken_qml + '\n')
         if key == 'niri-windows-map':
             entries['barWidget'] = 'Bar.qml'
             (plugin / 'Bar.qml').write_text(BAR)
@@ -436,22 +524,25 @@ def main():
     (config / 'settings').mkdir()
     bar = dict(defaults['bar'], widgets=dict(left=[dict(id='plugin:niri-windows-map')], center=[], right=[]))
     (config / 'settings/bar.json').write_text(json.dumps(bar))
-    driver = '--drive-map' if args.map_plugin else '--drive'
+    driver = '--drive-map' if args.map_plugin else '--drive-terminal' if args.terminal_results else '--drive'
     execution = run_harness(['dbus-run-session', '--', sys.executable, '-B', Path(__file__).resolve(),
                               driver, work], work, env, args.budget)
     text = (work / 'shell.log').read_text(errors='replace')
     cases = [json.loads(line.split('INVOCATION_CASE ', 1)[1]) for line in text.splitlines()
              if line.startswith('INVOCATION_CASE ')]
     errors = [line for line in text.splitlines() if ERRORS.search(line)]
-    final_case = 'real-map-picker-closes' if args.map_plugin else 'manifest-ipc-toggle-closes'
+    final_case = ('real-map-picker-closes' if args.map_plugin else 'terminal-other-panel-closes' if args.terminal_results
+                  else 'manifest-ipc-toggle-closes')
     receipt = dict(passed=bool(cases and cases[-1]['name'] == final_case and not errors and execution['exit_code'] == 0),
-                   cases=cases, qml_errors=errors)
+                   cases=cases, qml_errors=errors,
+                   terminal=[json.loads(line.removeprefix('INVOCATION_TERMINAL ')) for line in text.splitlines()
+                             if line.startswith('INVOCATION_TERMINAL ')])
     write_receipt(work, receipt, execution)
     print(json.dumps(receipt, indent=2))
     return 0 if receipt['passed'] else 1
 
 
 if __name__ == '__main__':
-    if len(sys.argv) == 3 and sys.argv[1] in ('--drive', '--drive-map'):
-        raise SystemExit(exercise(Path(sys.argv[2]), real_map=sys.argv[1] == '--drive-map'))
+    if len(sys.argv) == 3 and sys.argv[1] in ('--drive', '--drive-map', '--drive-terminal'):
+        raise SystemExit(exercise(Path(sys.argv[2]), real_map=sys.argv[1] == '--drive-map', terminal=sys.argv[1] == '--drive-terminal'))
     raise SystemExit(main())

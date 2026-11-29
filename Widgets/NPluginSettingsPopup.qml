@@ -38,6 +38,9 @@ Popup {
   // The adopted presentation ends even if the native Popup never opened.
   signal presentationClosed
   property bool _presenting: false
+  property NPluginSettingsPageLoader _currentLoader: null
+  property bool _loadingPage: false
+  property bool pageReloadFailed: false
 
   // Optional host-owned transition admission, injected without knowing the
   // containing tab/window/service. The returned function releases registration.
@@ -78,7 +81,7 @@ Popup {
 
   NSettingsInputGuard {
     id: inputEdits
-    target: settingsLoader
+    target: root._currentLoader || settingsLoader
     active: root.visible && !root.busy
   }
 
@@ -100,17 +103,9 @@ Popup {
     resetInputs: function () {
       inputEdits.reset();
     }
-    onPresentRequested: {
-      root._loadPage();
-      var preferred = root.settingsPage && root.settingsPage.preferredWidth !== undefined ? root.settingsPage.preferredWidth + root.padding * 2 : 0;
-      root.width = Math.max(preferred, root._minWidth);
-      root.open();
-    }
+    onPresentRequested: root._loadPage()
     onReloadRequested: {
       resetInstanceDialog.close();
-      settingsLoader.sourceComponent = null;
-      settingsLoader.source = "";
-      inputEdits.reset();
       root._loadPage();
     }
     onCloseAccepted: {
@@ -127,8 +122,7 @@ Popup {
       root.settingsCompleted(result);
     }
     onOpeningFailed: {
-      if (root.showToastOnSave)
-        ToastService.showError(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.settings-error-not-loaded"));
+      ToastService.showError(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.settings-error-not-loaded"));
       root._finishPresentation();
     }
     onSaved: {
@@ -246,9 +240,16 @@ Popup {
             }
           }
 
-          Loader {
+          NPluginSettingsPageLoader {
             id: settingsLoader
-            enabled: !root.busy
+            visible: root._currentLoader === this
+            enabled: visible && !root.busy && !root._loadingPage
+            Layout.fillWidth: true
+          }
+          NPluginSettingsPageLoader {
+            id: alternateLoader
+            visible: root._currentLoader === this
+            enabled: visible && !root.busy && !root._loadingPage
             Layout.fillWidth: true
           }
         }
@@ -279,6 +280,21 @@ Popup {
         }
       }
 
+      RowLayout {
+        visible: root.pageReloadFailed
+        Layout.fillWidth: true
+        NText {
+          text: I18n.tr("panels.plugins.settings-error-not-loaded")
+          wrapMode: Text.WordWrap
+          Layout.fillWidth: true
+        }
+        NButton {
+          text: I18n.tr("common.retry")
+          enabled: !root.busy && !root._loadingPage && !root.dirty
+          onClicked: root._loadPage()
+        }
+      }
+
       // Action buttons
       RowLayout {
         Layout.fillWidth: true
@@ -304,7 +320,7 @@ Popup {
         NButton {
           id: resetInstanceButton
           visible: root.isInstance
-          enabled: !root.busy
+          enabled: !root.busy && !root._loadingPage
           text: I18n.tr("panels.plugins.reset-to-plugin-settings")
           outlined: true
           onClicked: {
@@ -328,7 +344,7 @@ Popup {
           text: I18n.tr("common.apply")
           icon: Icon.check
           visible: root._editor !== null && root._editor.writable !== false
-          enabled: !root.busy && root.settingsPage !== null && root._editor !== null
+          enabled: !root.busy && !root._loadingPage && root.settingsPage !== null && root._editor !== null
           onClicked: root.applySettings()
         }
       }
@@ -414,9 +430,11 @@ Popup {
       return;
     resetInstanceDialog.close();
     discardDialog.close();
-    // Clear both source and sourceComponent to ensure full cleanup
-    settingsLoader.sourceComponent = null;
-    settingsLoader.source = "";
+    _currentLoader = null;
+    settingsLoader.clearPage();
+    alternateLoader.clearPage();
+    _loadingPage = false;
+    pageReloadFailed = false;
     _retiringPlugin = "";
     settingsSession.presentationClosed();
     if (_releasePluginPresentation)
@@ -455,11 +473,37 @@ Popup {
   }
 
   function _loadPage() {
-    settingsLoader.setSource(settingsSession.settingsUrl, PluginLoader.initialProperties(settingsSession.settingsEntryPoint, settingsSession.settingsUrl, _pageApi, {}));
+    if (_loadingPage)
+      return;
+    _loadingPage = true;
+    const previous = _currentLoader;
+    const nextLoader = previous === settingsLoader ? alternateLoader : settingsLoader;
+    nextLoader.loadPage(settingsSession.settingsEntryPoint, settingsSession.settingsUrl, _pageApi, {}, function (page, error) {
+      root._loadingPage = false;
+      if (!page) {
+        const key = root.currentPlugin.compositeKey || root.currentPlugin.id;
+        Service.recordPluginError(key, settingsSession.settingsEntryPoint, error);
+        if (previous)
+          root.pageReloadFailed = true;
+        else
+          settingsSession.pageOpeningFailed();
+        return;
+      }
+      root._currentLoader = nextLoader;
+      root.pageReloadFailed = false;
+      if (previous) {
+        previous.clearPage();
+        inputEdits.reset();
+      } else {
+        var preferred = page.preferredWidth !== undefined ? page.preferredWidth + root.padding * 2 : 0;
+        root.width = Math.max(preferred, root._minWidth);
+        root.open();
+      }
+    });
   }
 
   function loadedPage(): var {
-    return settingsLoader.item;
+    return _currentLoader?.item ?? null;
   }
 
   // Remove declared configuration overrides through the selected session. The
