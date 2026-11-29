@@ -1,0 +1,330 @@
+#!/usr/bin/env python3
+"""Drive the real plugin menu and rendered surfaces in a private niri shell."""
+import argparse
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import time
+
+from qml_probe import inject_probe, probe_owner_path
+from workspace_guard import check_execution_paths
+
+
+def publish(catalog, version, stamp, *, broken=False):
+    payload = catalog / "generation-probe"
+    payload.mkdir(parents=True, exist_ok=True)
+    manifest = dict(id=payload.name, name="Generation Probe", version=version,
+                    minAtmospheraVersion="0.9.0", author="Fixture", official=False,
+                    license="MIT", repository="local-fixture", description="Version fixture",
+                    tags=["Fixture"], entryPoints=dict(barWidget="BarWidget.qml", panel="Panel.qml", settings="Settings.qml"),
+                    metadata=dict(settingsSchema=dict(version=1, fields={"label": dict(type="String", editorUsage="configuration")}),
+                                  defaultSettings=dict(label="default")), dependencies=dict(plugins=[]))
+    (payload / "manifest.json").write_text(json.dumps(manifest))
+    (catalog / "registry.json").write_text(json.dumps({"plugins": [manifest]}))
+    (payload / "Child.qml").write_text(f'import QtQuick\nText {{ property string stamp: "child-{stamp}" }}\n')
+    (payload / "logic.js").write_text(f'.pragma library\nfunction tag() {{ return "js-{stamp}" }}\n')
+    for entry in ["Settings", "BarWidget", "Panel"]:
+        qml = f'''import QtQuick
+import QtQuick.Controls
+import QtQuick.Dialogs
+import qs.Portals
+import "logic.js" as Logic
+
+Item {{
+  id: root
+  property var pluginApi: null
+  property var screen: null
+  property int sectionWidgetIndex: -1
+  property string probeMode: "{stamp}"
+  property string probeId: Math.random().toString(36)
+  implicitWidth: 380
+  implicitHeight: 80
+  Child {{ objectName: "generation-label"; color: "white"; text: "{entry}-{stamp}|" + stamp + "|" + Logic.tag()
+    + ("{entry}" === "Settings" ? "|" + (root.pluginApi?.initialSettings?.label || "") : "") }}
+'''
+        if entry == "Settings":
+            qml += '''  property string probeSave: ""
+  property bool settingsDirty: probeSave !== ""
+  function saveSettings() { if (probeSave) { pluginApi.field("label").set(probeSave); pluginApi.saveSettings(); probeSave = ""; } }
+  function openChooser(which) { if (which === "legacy") legacy.open(); else portal.open(); }
+  function cancelPortal() { portal.close(); }
+  FileDialog { id: legacy; title: "GEN Legacy Chooser" }
+  PortalFilePicker { id: portal; title: "GEN Portal Chooser" }
+'''
+        if entry == "BarWidget" and broken:
+            qml += "  NonexistentProbeType {}\n"
+        (payload / (entry + ".qml")).write_text(qml + "}\n")
+    return manifest
+
+
+def check_store(workspace, source):
+    root, catalog = workspace / "installs", workspace / "catalog"
+    key = "generation-probe"
+    folder = root / key
+    command = ["python3", "-B", str(source / "Scripts/python/plugin-install-store.py")]
+    errors = []
+
+    def run(action, *args):
+        return subprocess.run([*command, action, str(root), *args], capture_output=True, text=True, timeout=10)
+
+    def check(name, predicate, result):
+        ok = result.returncode == 0 and predicate(json.loads(result.stdout))
+        print("PASS" if ok else "FAIL", name, result.stderr.strip(), flush=True)
+        if not ok:
+            errors.append(name)
+
+    publish(catalog, "1.0.0", "A")
+    run("seed", key, catalog.as_uri()).check_returncode()
+    invalid = root / "invalid-receipt"
+    invalid.mkdir()
+    (invalid / ".versions.json").write_text("[]")
+    check("malformed receipt does not hide other installs", lambda rows: set(rows) == {key}, run("scan", str(catalog)))
+
+    publish(catalog, "2.0.0", "B")
+    (catalog / key / "manifest.json").write_text("{}")
+    check("failed bundled refresh still reports selected payload",
+          lambda rows: rows.get(key, {}).get("manifest", {}).get("version") == "1.0.0",
+          run("bootstrap", str(catalog), key))
+
+    publish(catalog, "2.0.0", "B")
+    run("stage", key, catalog.as_uri()).check_returncode()
+    folder.chmod(0o300)  # Rename works; listing for post-commit pruning does not.
+    try:
+        result = run("activate", key, "2.0.0", "")
+        selected = json.loads((folder / ".versions.json").read_text())
+        check("committed receipt survives denied directory enumeration",
+              lambda row: row["manifest"]["version"] == selected["active"] == "2.0.0" and row["previous"] == "1.0.0", result)
+    finally:
+        folder.chmod(0o700)
+    return errors
+
+
+class Probe:
+    def __init__(self, workspace, source):
+        self.work = workspace
+        self.catalog = workspace / "catalog"
+        self.shell = workspace / "shell"
+        self.config = workspace / "config"
+        self.errors = []
+        shutil.copytree(source, self.shell, ignore=shutil.ignore_patterns(".git", ".direnv", ".envrc", "__pycache__"))
+        owner = probe_owner_path(self.shell)
+        shutil.copyfile(source / "Scripts/dev/fixtures/plugin-versions.qml", self.shell / "VersionProbe.qml")
+        owner.write_text(inject_probe(owner.read_text(), "  VersionProbe {}"))
+        runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+        socket = next(runtime.glob("niri.wayland-*.sock"))
+        self.env = dict(os.environ, GEN_CATALOG=str(self.catalog), GEN_HOST_WIDGET="1", QT_QPA_PLATFORM="wayland",
+                        WAYLAND_DISPLAY=re.match(r"niri\.(wayland-\d+)\.", socket.name)[1], NIRI_SOCKET=str(socket),
+                        XDG_CONFIG_HOME=str(self.config), XDG_STATE_HOME=str(workspace / "state"),
+                        XDG_CACHE_HOME=str(workspace / "cache"), XDG_DATA_HOME=str(workspace / "data"))
+        self.key = hashlib.sha256(f"file://{self.catalog}".encode()).hexdigest()[:6] + ":generation-probe"
+        self.install = self.config / "atmosphera/plugins" / self.key
+
+    def ipc(self, *args):
+        return subprocess.check_output(["qs", "ipc", "-p", str(self.shell / "shell.qml"), "call", "generation", *args],
+                                       env=self.env, text=True, stderr=subprocess.DEVNULL, timeout=4).strip()
+
+    def action(self, name):
+        response = self.ipc("action", name)
+        print("action", name, response, flush=True)
+        return response
+
+    def wait(self, name, predicate, *, seconds=10, required=False):
+        until = time.monotonic() + seconds
+        state = None
+        while self.proc.poll() is None and time.monotonic() < until:
+            try:
+                state = json.loads(self.ipc("snapshot"))
+                if predicate(state):
+                    print("PASS", name, json.dumps(state), flush=True)
+                    return state
+            except (subprocess.SubprocessError, json.JSONDecodeError):
+                pass
+            time.sleep(0.15)
+        self.check(name, False, state)
+        if required:
+            raise RuntimeError(name)
+        return state or {}
+
+    def check(self, name, ok, evidence=None):
+        print("PASS" if ok else "FAIL", name, json.dumps(evidence), flush=True)
+        if not ok:
+            self.errors.append(name)
+        return ok
+
+    @contextmanager
+    def running(self, name):
+        with (self.work / (name + ".log")).open("w") as log:
+            self.proc = subprocess.Popen(["qs", "-p", str(self.shell / "shell.qml"), "--no-color"], env=self.env,
+                                         stdout=log, stderr=subprocess.STDOUT)
+            try:
+                self.wait("private shell ready", lambda s: s["ready"] and not s["fetching"], seconds=35, required=True)
+                yield
+            finally:
+                if self.proc.poll() is None:
+                    self.action("quit")
+                    self.proc.wait(timeout=10)
+
+    def versions(self, *expected):
+        actual = sorted(path.name for path in self.install.iterdir() if (path / "manifest.json").is_file())
+        self.check("version directories " + ", ".join(expected), actual == sorted(expected), actual)
+
+    def render(self, stamp, *, setting=None, close=True):
+        match = lambda part: f"{part}-{stamp}|child-{stamp}|js-{stamp}"
+        self.wait("runtime settled " + stamp, lambda s: not s["switching"], required=True)
+        self.wait("widget " + stamp, lambda s: s["widget"] and s["widget"]["label"] == match("BarWidget"), seconds=2)
+        self.action("panel")
+        self.wait("panel " + stamp, lambda s: s["panel"] and s["panel"]["label"] == match("Panel"), seconds=2)
+        # The panel and the settings popup both request compositor focus.
+        # Exercise them in sequence so an in-flight panel open cannot dismiss
+        # the next presentation before its editor is ready.
+        self.action("panel-close")
+        self.wait("panel closed before settings opens", lambda s: not s["panel"], seconds=4, required=True)
+        self.action("instance" if setting else "global")
+        self.wait("settings " + stamp, lambda s: s["page"] and s["page"]["label"].startswith(match("Settings"))
+                  and (setting is None or s["page"]["label"].endswith("|" + setting)), seconds=2)
+        if close:
+            self.close()
+
+    def close(self):
+        self.wait("settings idle", lambda s: not s["busy"], seconds=10, required=True)
+        response = self.action("close")
+        if response.startswith("{") and json.loads(response).get("dirty"):
+            self.action("close-fixture")
+        self.wait("settings closed", lambda s: not s["page"], seconds=3, required=True)
+
+    def run(self):
+        publish(self.catalog, "1.0.0", "A")
+        with self.running("lifecycle"):
+            self.action("source")
+            self.action("local-only")
+            self.action("refresh")
+            self.wait("fixture catalog", lambda s: s["catalog"] == "1.0.0" and not s["fetching"], required=True)
+            self.action("install")
+            self.wait("installed A", lambda s: s["version"] == "1.0.0", required=True)
+            self.action("enable")
+            self.wait("enabled A", lambda s: s["loaded"], required=True)
+            self.action("place")
+            self.wait("widget placed", lambda s: bool(s["widget"]), required=True)
+            self.versions("1.0.0")
+            self.render("A")
+            self.action("instance")
+            self.wait("instance editor open", lambda s: bool(s["page"] and s["page"]["label"]), required=True)
+            self.action("save")
+            self.wait("settings saved", lambda s: any(w.get("instanceSettings", {}).get("label") == "kept-instance" for w in s["placements"]), seconds=4)
+            self.close()
+            self.action("global")
+            self.wait("chooser owner open", lambda s: bool(s["page"] and s["page"]["label"]), required=True)
+            self.action("portal")
+            self.wait("chooser rendered", lambda s: s["picker"] == s["backend"] == 1, required=True)
+            self.action("uninstall")
+            retired = self.wait("uninstall closes chooser and settings", lambda s: not (s["version"] or s["page"] or s["picker"] or s["backend"]), seconds=4)
+            if retired.get("page"):
+                self.close()  # Allow the same assertions to continue on the baseline.
+                self.wait("baseline uninstall after manual close", lambda s: not s["version"], required=True)
+            publish(self.catalog, "2.0.0", "B")
+            self.action("refresh")
+            self.wait("catalog B", lambda s: s["catalog"] == "2.0.0" and not s["fetching"], required=True)
+            self.action("install")
+            b = self.wait("reinstalled B", lambda s: s["version"] == "2.0.0", required=True)
+            self.check("flags, placement and key survive reinstall", b["enabled"] and b["placements"] and b["key"] == self.key, b)
+            if not b["loaded"] and not b["enabled"]:
+                self.action("enable")
+            self.wait("reinstall enabled", lambda s: s["loaded"], required=True)
+            if not b["placements"]:
+                self.action("place")
+            self.versions("2.0.0")
+            self.render("B", setting="kept-instance")
+            self.action("check")
+            self.wait("manual no-update result", lambda s: s["checkResult"] and not s["update"], seconds=3)
+            publish(self.catalog, "3.0.0", "C")
+            self.action("check")
+            c = self.wait("manual check refreshes published update", lambda s: s["catalog"] == "3.0.0" and bool(s["checkResult"] and s["update"]), seconds=4)
+            if not c.get("update"):
+                self.action("refresh")
+                self.wait("baseline refresh sees update", lambda s: s["catalog"] == "3.0.0" and bool(s["update"]), required=True)
+            self.action("update")
+            self.wait("updated C", lambda s: s["version"] == "3.0.0" and s["loaded"], required=True)
+            self.versions("2.0.0", "3.0.0")
+            self.render("C", setting="kept-instance")
+            publish(self.catalog, "4.0.0", "D")
+            if (self.install / "manifest.json").is_file():
+                # Exercise the legacy reload route as well; it did not read the source.
+                shutil.copytree(self.catalog / "generation-probe", self.install, dirs_exist_ok=True)
+            self.action("reload")
+            self.wait("reload selects bumped version", lambda s: s["version"] == "4.0.0" and s["loaded"], seconds=4)
+            self.versions("3.0.0", "4.0.0")
+            self.render("D", setting="kept-instance")
+            if self.check("visible rollback button invoked", self.action("rollback") == "ok"):
+                self.wait("rolled back C", lambda s: s["version"] == "3.0.0" and s["loaded"], required=True)
+                self.render("C", setting="kept-instance")
+            publish(self.catalog, "5.0.0", "E", broken=True)
+            self.action("refresh")
+            self.wait("bad version listed", lambda s: s["catalog"] == "5.0.0" and bool(s["update"]), required=True)
+            self.action("update")
+            self.wait("failed version shown with rollback", lambda s: s["version"] == "5.0.0" and s["loadError"] and s["rollback"], seconds=4)
+            time.sleep(0.8)
+            self.wait("no automatic rollback", lambda s: s["version"] == "5.0.0" and not s["loaded"]
+                      and not (s["widget"] or {}).get("label"), seconds=2)
+            if self.check("explicit recovery action", self.action("rollback") == "ok"):
+                self.wait("recovered C", lambda s: s["version"] == "3.0.0" and s["loaded"] and not s["loadError"], required=True)
+                self.render("C", setting="kept-instance")
+            self.action("remote-reload")
+            self.wait("remote reload uses the selected payload without contacting its source",
+                      lambda s: s["last"][0] == "remote-reload" and s["last"][1]["status"] == "completed"
+                      and s["version"] == "3.0.0" and s["widget"] and s["widget"]["label"] == "BarWidget-C|child-C|js-C", seconds=5)
+            previous = self.install / "5.0.0"
+            unavailable = self.install / ".unavailable"
+            previous.rename(unavailable)
+            try:
+                self.check("attempt rollback to missing previous payload", self.action("rollback") == "ok")
+                self.wait("rejected rollback keeps the still-selected runtime rendered",
+                          lambda s: s["version"] == "3.0.0" and s["loaded"] and s["loadError"] and not s["switching"]
+                          and s["widget"] and s["widget"]["label"] == "BarWidget-C|child-C|js-C", seconds=5)
+            finally:
+                unavailable.rename(previous)
+            self.action("invalid-source")
+            self.action("check")
+            self.wait("missing source URL settles with a visible result",
+                      lambda s: "Missing URL" in (s["checkResult"] or "") and not s["fetching"], seconds=4)
+            self.action("remove-invalid-source")
+            (self.catalog / "registry.json").unlink()
+            self.action("check")
+            self.wait("manual fetch error shown", lambda s: s["checkResult"] and re.search("fail|error|unable|could not", s["checkResult"], re.I), seconds=4)
+
+    def migrate(self):
+        manifest = publish(self.catalog, "1.0.0", "A")
+        config = self.config / "atmosphera"
+        config.mkdir(parents=True)
+        shutil.copytree(self.catalog / manifest["id"], self.install)
+        (config / "plugins.json").write_text(json.dumps(dict(version=6, sources=[], states={self.key: {"enabled": True}})))
+        with self.running("migration"):
+            self.wait("flat manifest loads", lambda s: s["version"] == "1.0.0" and s["loaded"] and s["enabled"], required=True)
+            self.versions("1.0.0")
+            self.check("flat entry removed", not (self.install / "Child.qml").exists())
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--workspace", type=Path, required=True)
+    args = parser.parse_args()
+    workspace = args.workspace.resolve()
+    source = Path(__file__).resolve().parents[2]
+    check_execution_paths(parser, workspace, source=source)
+    workspace.mkdir(parents=True)
+    errors = check_store(workspace / "store", source)
+    lifecycle = Probe(workspace / "live", source)
+    lifecycle.run()
+    migration = Probe(workspace / "flat", source)
+    migration.migrate()
+    errors += lifecycle.errors + migration.errors
+    print("Failures:", len(errors), ", ".join(errors), flush=True)
+    return int(bool(errors))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

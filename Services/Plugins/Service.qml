@@ -429,6 +429,7 @@ Singleton {
       owner = preferenceOwnerFactory.createObject(root, {
                                                     pluginId: pluginId,
                                                     pluginDirectory: Registry.getPluginDir(pluginId),
+                                                    legacyFile: Registry.getLegacyPluginSettingsFile(pluginId),
                                                     userFile: Registry.getPluginSettingsFile(pluginId),
                                                     configFile: Settings.configDir + "settings/plugins/" + pluginId + ".config.json",
                                                     cacheDirectory: Settings.cacheDir + "plugin-schemas",
@@ -466,14 +467,6 @@ Singleton {
       if (typeof callback === "function")
         callback(owner ? owner.settingsScope.values : null);
     });
-  }
-
-  // When available plugins are updated, check if we should perform update check
-  onAvailablePluginsUpdated: {
-    if (shouldCheckUpdatesAfterFetch && Object.keys(activeFetches).length === 0) {
-      Logger.d("PluginService", "All registry fetches complete, performing update check");
-      performUpdateCheck();
-    }
   }
 
   // Loaded plugin instances
@@ -692,108 +685,92 @@ Singleton {
     }
   }
 
-  // Refresh available plugins from all sources
-  function refreshAvailablePlugins() {
-    // If fetches are already in progress, don't start new ones
-    if (Object.keys(activeFetches).length > 0) {
-      Logger.d("PluginService", "Refresh already in progress, skipping duplicate refresh");
+  // One batch, with one terminal receipt per source (success or failure).
+  property var _catalogBatch: null
+  property var updateCheckResult: null
+
+  function refreshAvailablePlugins(manual) {
+    if (root._catalogBatch) {
+      if (manual === true)
+        root._catalogBatch.manual = true;
       return;
     }
-
-    Logger.i("PluginService", "Refreshing available plugins");
-    root.availablePlugins = [];
-
-    // Signal that we want to check for updates after refresh completes
-    shouldCheckUpdatesAfterFetch = true;
-
-    var enabledSources = Registry.getEnabledSources();
-    Logger.d("PluginService", "Fetching from", enabledSources.length, "enabled sources");
-    for (var i = 0; i < enabledSources.length; i++) {
-      fetchPluginRegistry(enabledSources[i]);
+    const sources = Registry.getEnabledSources();
+    const batch = {
+      pending: sources.length,
+      manual: manual === true,
+      plugins: [],
+      errors: []
+    };
+    root._catalogBatch = batch;
+    var active = {};
+    sources.forEach((source, slot) => active[slot] = true);
+    root.activeFetches = active;
+    if (!sources.length) {
+      root._finishCatalogBatch(batch);
+      return;
     }
+    sources.forEach((source, slot) => root._fetchPluginCatalog(batch, source, slot));
   }
 
-  // Fetch plugin registry from a source using git sparse-checkout
-  function fetchPluginRegistry(source) {
-    var repoUrl = source.url;
-
-    Logger.d("PluginService", "Fetching registry from:", repoUrl);
-
-    var fetchCmd;
-    if (repoUrl.startsWith("file://")) {
-      // Local directory source: read the catalog directly. The directory may
-      // not be a git repo (e.g. the Built-in shellDir/Plugins source), and
-      // even when it is, the checked-out working tree is what we want.
-      var localPath = repoUrl.substring(7);
-      fetchCmd = "cat '" + localPath + "/registry.json' 2>/dev/null";
-    } else {
-      // Use git sparse-checkout to fetch only registry.json (--no-cone for single file)
-      // GIT_TERMINAL_PROMPT=0 prevents hanging on private repos that need auth
-      fetchCmd = "temp_dir=$(mktemp -d) && GIT_TERMINAL_PROMPT=0 git clone --filter=blob:none --sparse --depth=1 --quiet '" + repoUrl + "' \"$temp_dir\" 2>/dev/null && cd \"$temp_dir\" && git sparse-checkout set --no-cone /registry.json 2>/dev/null && cat \"$temp_dir/registry.json\"; rm -rf \"$temp_dir\"";
+  function _fetchPluginCatalog(batch, source, slot) {
+    const url = source?.url;
+    function settle(error) {
+      if (error) {
+        const name = source?.name || url || "Unknown source";
+        Logger.e("PluginService", "Could not fetch plugin catalog:", name, String(error));
+        batch.errors.push(name);
+      }
+      const active = Object.assign({}, root.activeFetches);
+      delete active[slot];
+      root.activeFetches = active;
+      if (--batch.pending === 0)
+        root._finishCatalogBatch(batch);
     }
-
-    var fetchProcess = Qt.createQmlObject('import QtQuick; import Quickshell.Io; Process { command: ["sh", "-c", "' + fetchCmd.replace(/"/g, '\\"') + '"]; stdout: StdioCollector {} }', root, "FetchRegistry_" + Date.now());
-
-    activeFetches[source.url] = fetchProcess;
-
-    fetchProcess.stdout.onStreamFinished.connect(function () {
-      var response = fetchProcess.stdout.text;
-
-      // Debug: log the raw response
-      Logger.d("PluginService", "Registry response length:", response ? response.length : 0);
-
-      if (!response || response.trim() === "") {
-        Logger.e("PluginService", "Empty response from", source.name);
-        delete activeFetches[source.url];
-        fetchProcess.destroy();
+    if (typeof url !== "string" || !url.trim() || url === "file://") {
+      settle("Missing catalog URL");
+      return;
+    }
+    var command = url.startsWith("file://") ? ["cat", "--", url.substring(7) + "/registry.json"] : ["timeout", "45", "sh", "-c", `
+      temp_dir=$(mktemp -d) || exit 1
+      trap 'rm -rf -- "$temp_dir"' EXIT
+      GIT_TERMINAL_PROMPT=0 git clone --filter=blob:none --sparse --depth=1 --quiet -- "$1" "$temp_dir" &&
+      git -C "$temp_dir" sparse-checkout set --no-cone /registry.json &&
+      cat -- "$temp_dir/registry.json"
+    `, "plugin-catalog", url];
+    OwnedProcess.run(root, command, null, function (result) {
+      try {
+        if (!result.success)
+          throw new Error(result.error);
+        const catalog = JSON.parse(result.stdout);
+        if (!Array.isArray(catalog.plugins) || catalog.plugins.some(plugin => !plugin || typeof plugin.id !== "string" || typeof plugin.version !== "string"))
+          throw new Error("Invalid plugins array");
+        catalog.plugins.forEach(function (plugin) {
+          const key = Registry.generateCompositeKey(plugin.id, url);
+          batch.plugins.push(Object.assign({}, plugin, {
+                                             source: source,
+                                             downloaded: Registry.isPluginDownloaded(key),
+                                             enabled: Registry.isPluginDownloaded(key) && Registry.isPluginEnabled(key)
+                                           }));
+        });
+      } catch (error) {
+        settle(error);
         return;
       }
-
-      try {
-        var registry = JSON.parse(response);
-
-        if (registry && registry.plugins && Array.isArray(registry.plugins)) {
-          // Add source info to each plugin
-          for (var i = 0; i < registry.plugins.length; i++) {
-            var plugin = registry.plugins[i];
-            plugin.source = source;
-
-            // Check if already downloaded - use composite key
-            var compositeKey = Registry.generateCompositeKey(plugin.id, source.url);
-            plugin.downloaded = Registry.isPluginDownloaded(compositeKey);
-            plugin.enabled = Registry.isPluginEnabled(compositeKey);
-
-            root.availablePlugins.push(plugin);
-          }
-
-          Logger.i("PluginService", `Parsed ${registry.plugins.length} plugins manifest from '${source.name}'`);
-
-          // Remove from active fetches BEFORE emitting signal so handler sees correct count
-          delete activeFetches[source.url];
-          fetchProcess.destroy();
-
-          root.availablePluginsUpdated();
-          return;
-        }
-      } catch (e) {
-        Logger.e("PluginService", "Failed to parse registry from", source.name, ":", e);
-        Logger.e("PluginService", "Response was:", response ? response.substring(0, 200) : "null");
-      }
-
-      // Clean up on error or empty response
-      delete activeFetches[source.url];
-      fetchProcess.destroy();
+      settle(null);
     });
+  }
 
-    fetchProcess.exited.connect(function (exitCode) {
-      if (exitCode !== 0) {
-        Logger.e("PluginService", "Failed to fetch registry from", source.name, "- exit code:", exitCode);
-        delete activeFetches[source.url];
-        fetchProcess.destroy();
-      }
-    });
-
-    fetchProcess.running = true;
+  function _finishCatalogBatch(batch) {
+    root._catalogBatch = null;
+    root.availablePlugins = batch.plugins;
+    root.performUpdateCheck();
+    if (batch.manual)
+      root.updateCheckResult = {
+        count: Object.keys(root.pluginUpdates).length,
+        errors: batch.errors
+      };
+    root.availablePluginsUpdated();
   }
 
   // Check for plugin ID collision before installation
@@ -890,176 +867,27 @@ Singleton {
   }
 
   function installPlugin(pluginMetadata, skipCollisionCheck, callback) {
-    var pluginId = pluginMetadata.id;
-    // Do not include hash for 3rd party plugins
-    var pluginIdRegex = /^[a-f0-9]{6}:/;
-    if (pluginIdRegex.test(pluginId)) {
-      pluginId = pluginId.substring(7);
-    }
-
+    var pluginId = Registry.parseCompositeKey(pluginMetadata.id).pluginId;
     var source = pluginMetadata.source;
-
-    // Check for collision first (skip when updating)
-    if (!skipCollisionCheck) {
-      var collision = checkPluginCollision(pluginMetadata);
-      if (collision.collision) {
-        Logger.w("PluginService", "Plugin collision detected:", collision.message);
-        ToastService.showError(I18n.tr("panels.plugins.title"), collision.message);
-        if (callback)
-          callback(false, collision.message);
-        return;
-      }
-
-      // Version compatibility checks (skip when updating - that's handled in performUpdateCheck).
-      // Single gate at checkPluginCompatibility(); message selected by track.
-      var compat = root.checkPluginCompatibility(pluginMetadata);
-      if (!compat.compatible) {
-        var msg = (compat.track === "noctalia") ? I18n.tr("panels.plugins.install-incompatible-noctalia", {
-                                                            "plugin": pluginMetadata.name,
-                                                            "version": compat.requiredVersion
-                                                          }) : I18n.tr("panels.plugins.install-incompatible", {
-                                                                         "plugin": pluginMetadata.name,
-                                                                         "version": compat.requiredVersion
-                                                                       });
-        Logger.w("PluginService", "Plugin incompatible (" + (compat.track || "unknown") + "):", msg);
-        if (callback)
-          callback(false, msg);
-        return;
-      }
+    var key = Registry.generateCompositeKey(pluginId, source.url);
+    var collision = skipCollisionCheck ? null : checkPluginCollision(pluginMetadata);
+    if (collision?.collision) {
+      ToastService.showError(I18n.tr("panels.plugins.title"), collision.message);
+      if (callback)
+        callback(false, collision.message);
+      return false;
     }
-
-    // Generate composite key for the plugin folder
-    var compositeKey = Registry.generateCompositeKey(pluginId, source.url);
-    Logger.i("PluginService", "Installing plugin:", compositeKey, "from", source.name);
-
-    var pluginDir = Registry.getPluginDir(compositeKey);
-    var repoUrl = source.url;
-
-    var downloadCmd;
-    if (repoUrl.startsWith("file://")) {
-      // Local source: copy directly without git
-      var srcBase = repoUrl.substring(7);
-      downloadCmd = "mkdir -p '" + pluginDir + "' && cp -r '" + srcBase + "/" + pluginId + "/.' '" + pluginDir + "/'";
-    } else {
-      // Use git sparse-checkout to clone only the plugin subfolder
-      // GIT_TERMINAL_PROMPT=0 prevents hanging on private repos that need auth
-      // Note: We download from the original pluginId folder in the repo, but save to compositeKey folder
-      downloadCmd = "temp_dir=$(mktemp -d) && GIT_TERMINAL_PROMPT=0 git clone --filter=blob:none --sparse --depth=1 --quiet '" + repoUrl + "' \"$temp_dir\" 2>/dev/null && cd \"$temp_dir\" && git sparse-checkout set '" + pluginId + "' 2>/dev/null && mkdir -p '" + pluginDir + "' && rm -f \"$temp_dir/" + pluginId + "/settings.json\" && cp -r \"$temp_dir/" + pluginId
-          + "/.\" '" + pluginDir + "/'; exit_code=$?; rm -rf \"$temp_dir\"; exit $exit_code";
-    }
-
-    // Mark as installing
-    var newInstalling = Object.assign({}, root.installingPlugins);
-    newInstalling[pluginId] = true;
-    root.installingPlugins = newInstalling;
-
-    var downloadProcess = Qt.createQmlObject('import QtQuick; import Quickshell.Io; Process { command: ["sh", "-c", "' + downloadCmd.replace(/"/g, '\\"') + '"] }', root, "DownloadPlugin_" + pluginId);
-
-    downloadProcess.exited.connect(function (exitCode) {
-      // Mark as finished (remove from installing)
-      var currentInstalling = Object.assign({}, root.installingPlugins);
-      delete currentInstalling[pluginId];
-      root.installingPlugins = currentInstalling;
-
-      if (exitCode === 0) {
-        Logger.i("PluginService", "Downloaded plugin:", compositeKey);
-
-        // Load and validate manifest
-        var manifestPath = pluginDir + "/manifest.json";
-        loadManifest(manifestPath, function (success, manifest) {
-          if (success) {
-            var validation = Registry.validateManifest(manifest);
-            if (validation.valid) {
-              // Register plugin with source URL
-              var registeredKey = Registry.registerPlugin(manifest, source.url);
-              Logger.i("PluginService", "Installed plugin:", registeredKey);
-
-              // Update available plugins list
-              updatePluginInAvailable(pluginId, {
-                                        downloaded: true
-                                      });
-
-              if (callback)
-                callback(true, null, registeredKey);
-            } else {
-              Logger.e("PluginService", "Invalid manifest:", validation.error);
-              if (callback)
-                callback(false, "Invalid manifest: " + validation.error);
-            }
-          } else {
-            Logger.e("PluginService", "Failed to load manifest for:", compositeKey);
-            if (callback)
-              callback(false, "Failed to load manifest");
-          }
-        });
-      } else {
-        Logger.e("PluginService", "Failed to download plugin:", compositeKey);
-        if (callback)
-          callback(false, "Download failed");
-      }
-
-      downloadProcess.destroy();
-    });
-
-    downloadProcess.running = true;
-  }
-
-  // Uninstall a plugin (compositeKey is the full key like "abc123:my-plugin" or plain "my-plugin")
-  function uninstallPlugin(compositeKey, callback) {
-    Logger.i("PluginService", "Uninstalling plugin:", compositeKey);
-    root.unloadPlugin(compositeKey, true, function (result) {
-      if (result.status === "failed") {
-        if (typeof callback === "function")
-          callback(false, result.error?.code || "Final plugin settings save failed");
-        return;
-      }
-      root._removeRetiredPlugin(compositeKey, callback);
+    return root._requestPluginReplacement(key, "install", source.url, function (result) {
+      if (callback)
+        callback(result.status === "completed", result.error?.code || null, key);
     });
   }
 
-  function _removeRetiredPlugin(compositeKey, callback) {
-    // File removal, like update installation, starts only after retirement.
-    if (Registry.isPluginEnabled(compositeKey)) {
-      disablePlugin(compositeKey);
-    }
-
-    // Uninstall removes the user-owned copy — never the load path returned by
-    // getPluginDir(), which for built-in-sourced plugins is the root-owned
-    // source tree (shellDir/Plugins) and must never be deleted.
-    var pluginDir = Registry.pluginsDir + "/" + compositeKey;
-
-    var removeProcess = Qt.createQmlObject(`
-      import QtQuick
-      import Quickshell.Io
-      Process {
-        command: ["sh", "-c", "rm -rf '${pluginDir}'"]
-      }
-    `, root, "RemovePlugin_" + compositeKey);
-
-    removeProcess.exited.connect(function (exitCode) {
-      if (exitCode === 0) {
-        Registry.unregisterPlugin(compositeKey);
-        Logger.i("PluginService", "Uninstalled plugin:", compositeKey);
-
-        // Update available plugins list (use plain ID to match against availablePlugins)
-        var parsed = Registry.parseCompositeKey(compositeKey);
-        updatePluginInAvailable(parsed.pluginId, {
-                                  downloaded: false,
-                                  enabled: false
-                                });
-
-        if (callback)
-          callback(true, null);
-      } else {
-        Logger.e("PluginService", "Failed to uninstall plugin:", compositeKey);
-        if (callback)
-          callback(false, "Failed to remove plugin files");
-      }
-
-      removeProcess.destroy();
+  function uninstallPlugin(pluginId, callback) {
+    return root._requestPluginReplacement(pluginId, "remove", null, function (result) {
+      if (callback)
+        callback(result.status === "completed", result.error?.code || null);
     });
-
-    removeProcess.running = true;
   }
 
   // Enable a plugin (compositeKey is the full key like "abc123:my-plugin" or plain "my-plugin")
@@ -1463,7 +1291,14 @@ Singleton {
 
   // Full-load completion is independent of the existing bar-only callback.
   // Only a request admitted by init owns startup accounting.
-  function loadPlugin(pluginId, onBarRegistered, callback, startup) {
+  function loadPlugin(pluginId, onBarRegistered, callback, startup, replacement) {
+    if (root._pluginReplacements[pluginId] && root._pluginReplacements[pluginId] !== replacement) {
+      if (callback)
+        Qt.callLater(callback, root._cancelledPluginLoadResult());
+      if (startup)
+        root._onPluginLoadComplete();
+      return;
+    }
     var pending = root._pluginLoads[pluginId];
     if (pending) {
       if (typeof callback === "function")
@@ -1562,11 +1397,22 @@ Singleton {
       // Clear any previous errors for this plugin
       root.clearPluginError(pluginId);
 
+      // Settings and panels are presented later. Compile their entry points now
+      // so their syntax/import errors are visible in Installed immediately too.
+      for (const entry of ["settings", "desktopWidgetSettings", "panel"]) {
+        const file = manifest.entryPoints?.[entry];
+        if (file) {
+          const component = Qt.createComponent("file://" + pluginDir + "/" + file);
+          if (component.status === Component.Error)
+            root.recordPluginError(pluginId, entry, component.errorString());
+          component.destroy();
+        }
+      }
+
       // Load Main.qml entry point if it exists
       if (manifest.entryPoints && manifest.entryPoints.main) {
         var mainPath = pluginDir + "/" + manifest.entryPoints.main;
-        var loadVersion = Registry.pluginLoadVersions[pluginId] || 0;
-        var mainComponent = Qt.createComponent("file://" + mainPath + "?v=" + loadVersion);
+        var mainComponent = Qt.createComponent("file://" + mainPath);
 
         if (mainComponent.status === Component.Ready) {
           // Get the plugin container from shell.qml (must be in graphics scene)
@@ -1605,8 +1451,7 @@ Singleton {
         if (!root._pluginLoadCurrent(pluginId, operation))
           return;
         var widgetPath = pluginDir + "/" + manifest.entryPoints.barWidget;
-        var widgetLoadVersion = Registry.pluginLoadVersions[pluginId] || 0;
-        var widgetComponent = Qt.createComponent("file://" + widgetPath + "?v=" + widgetLoadVersion);
+        var widgetComponent = Qt.createComponent("file://" + widgetPath);
 
         if (widgetComponent.status === Component.Ready) {
           root.loadedPlugins[pluginId].barWidget = widgetComponent;
@@ -1630,8 +1475,7 @@ Singleton {
         if (!root._pluginLoadCurrent(pluginId, operation))
           return;
         var desktopWidgetPath = pluginDir + "/" + manifest.entryPoints.desktopWidget;
-        var desktopWidgetLoadVersion = Registry.pluginLoadVersions[pluginId] || 0;
-        var desktopWidgetComponent = Qt.createComponent("file://" + desktopWidgetPath + "?v=" + desktopWidgetLoadVersion);
+        var desktopWidgetComponent = Qt.createComponent("file://" + desktopWidgetPath);
 
         if (desktopWidgetComponent.status === Component.Ready) {
           root.loadedPlugins[pluginId].desktopWidget = desktopWidgetComponent;
@@ -1650,8 +1494,7 @@ Singleton {
         if (!root._pluginLoadCurrent(pluginId, operation))
           return;
         var launcherProviderPath = pluginDir + "/" + manifest.entryPoints.launcherProvider;
-        var launcherProviderLoadVersion = Registry.pluginLoadVersions[pluginId] || 0;
-        var launcherProviderComponent = Qt.createComponent("file://" + launcherProviderPath + "?v=" + launcherProviderLoadVersion);
+        var launcherProviderComponent = Qt.createComponent("file://" + launcherProviderPath);
 
         if (launcherProviderComponent.status === Component.Ready) {
           root.loadedPlugins[pluginId].launcherProvider = launcherProviderComponent;
@@ -1670,8 +1513,7 @@ Singleton {
         if (!root._pluginLoadCurrent(pluginId, operation))
           return;
         var ccWidgetPath = pluginDir + "/" + manifest.entryPoints.controlCenterWidget;
-        var ccWidgetLoadVersion = Registry.pluginLoadVersions[pluginId] || 0;
-        var ccWidgetComponent = Qt.createComponent("file://" + ccWidgetPath + "?v=" + ccWidgetLoadVersion);
+        var ccWidgetComponent = Qt.createComponent("file://" + ccWidgetPath);
 
         if (ccWidgetComponent.status === Component.Ready) {
           root.loadedPlugins[pluginId].controlCenterWidget = ccWidgetComponent;
@@ -1690,8 +1532,7 @@ Singleton {
         if (!root._pluginLoadCurrent(pluginId, operation))
           return;
         var lockScreenPath = pluginDir + "/" + manifest.entryPoints.lockScreen;
-        var lockScreenLoadVersion = Registry.pluginLoadVersions[pluginId] || 0;
-        var lockScreenComponent = Qt.createComponent("file://" + lockScreenPath + "?v=" + lockScreenLoadVersion);
+        var lockScreenComponent = Qt.createComponent("file://" + lockScreenPath);
 
         if (lockScreenComponent.status === Component.Ready) {
           root.loadedPlugins[pluginId].lockScreen = lockScreenComponent;
@@ -2424,34 +2265,12 @@ Singleton {
     return null;
   }
 
-  // Internal flag to track if we should check for updates after registry fetch
-  property bool shouldCheckUpdatesAfterFetch: false
-
-  // Flag to track if this is the initial startup update check (for auto-update)
+  // Startup can notify/auto-update; a manual action always requests freshness.
   property bool _isStartupCheck: false
 
-  // Check for plugin updates (call this after availablePlugins are loaded)
   function checkForUpdates() {
-    Logger.i("PluginService", "Checking for plugin updates");
-
-    // If we have available plugins, check immediately regardless of active fetches
-    if (root.availablePlugins.length > 0) {
-      Logger.d("PluginService", "Available plugins already loaded, checking now");
-      performUpdateCheck();
-      return;
-    }
-
-    // No plugins yet - check if fetch is in progress
-    if (Object.keys(activeFetches).length > 0) {
-      Logger.d("PluginService", "Registry fetch in progress, will check after fetch completes");
-      shouldCheckUpdatesAfterFetch = true;
-      return;
-    }
-
-    // No plugins and no fetches - trigger refresh
-    Logger.d("PluginService", "No available plugins yet, triggering refresh");
-    shouldCheckUpdatesAfterFetch = true;
-    refreshAvailablePlugins();
+    root.updateCheckResult = null;
+    root.refreshAvailablePlugins(true);
   }
 
   // Perform the actual update check
@@ -2545,7 +2364,6 @@ Singleton {
     }
 
     root._isStartupCheck = false;
-    shouldCheckUpdatesAfterFetch = false;
   }
 
   // Update all plugins sequentially
@@ -2602,179 +2420,235 @@ Singleton {
 
   // Update a plugin to the latest version
   function updatePlugin(pluginId, callback) {
-    var availablePlugin = root._pluginReplacements[pluginId]?.metadata || findAvailablePlugin(pluginId);
+    var availablePlugin = findAvailablePlugin(pluginId);
     if (!availablePlugin) {
       Logger.e("PluginService", "Plugin not found in available plugins:", pluginId);
       if (callback)
         callback(false, "Plugin not found");
       return;
     }
-    return root._requestPluginReplacement(pluginId, "update", availablePlugin, function (result) {
+    return root._requestPluginReplacement(pluginId, "update", availablePlugin.source.url, function (result) {
       if (typeof callback === "function")
         callback(result.status !== "failed", result.status === "failed" ? (result.error?.code || String(result.error)) : null);
     });
   }
 
+  function rollbackPlugin(pluginId) {
+    if (!Registry.previousVersions[pluginId])
+      return false;
+    return root._requestPluginReplacement(pluginId, "rollback", null, null);
+  }
+
+  // Presentations own their close/dirty policy; a replacement waits until
+  // each host releases its presentation before tearing down runtime APIs.
+  property var _pluginPresentations: Object.create(null)
+
+  function canPresentPlugin(pluginId) {
+    return !root._retiringPlugins[pluginId] && !root._pluginReplacements[pluginId] && !!root.getPluginAPI(pluginId);
+  }
+
+  function registerPluginPresentation(pluginId, close) {
+    if (!root.canPresentPlugin(pluginId))
+      return null;
+    var list = root._pluginPresentations[pluginId] || (root._pluginPresentations[pluginId] = []);
+    list.push(close);
+    return function () {
+      var i = list.indexOf(close);
+      if (i >= 0)
+        list.splice(i, 1);
+      if (!list.length) {
+        delete root._pluginPresentations[pluginId];
+        const op = root._pluginReplacements[pluginId];
+        if (op?.phase === "presentations")
+          Qt.callLater(root._retirePluginRuntime, pluginId, op);
+      }
+    };
+  }
+
   function _finishPluginReplacement(pluginId, operation, result) {
     if (root._pluginReplacements[pluginId] !== operation)
       return;
-    operation.running = false;
-    if (result.status !== "failed") {
-      delete root._pluginReplacements[pluginId];
-      if (operation.kind === "update") {
-        var updates = Object.assign({}, root.pluginUpdates);
-        delete updates[pluginId];
-        root.pluginUpdates = updates;
-      } else {
-        root.pluginReloaded(pluginId);
-        ToastService.showNotice(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.hot-reloaded", {
-                                                                           name: operation.name
-                                                                         }));
-      }
-    } else {
+    delete root._pluginReplacements[pluginId];
+    if (operation.kind === "install") {
+      var pending = Object.assign({}, root.installingPlugins);
+      delete pending[Registry.parseCompositeKey(pluginId).pluginId];
+      root.installingPlugins = pending;
+    }
+    if (result.status === "failed") {
+      if (!root.hasPluginError(pluginId) || !operation.published)
+        root.recordPluginError(pluginId, operation.kind, result.error?.code || "Plugin operation failed");
       ToastService.showError(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.operation-failed", {
                                                                         name: operation.name,
                                                                         error: result.error?.code || String(result.error)
-                                                                      }), 6000, I18n.tr("common.retry"), function () {
-                                                                        if (root._pluginReplacements[pluginId] !== operation || operation.running)
-                                                                          return;
-                                                                        root._requestPluginReplacement(pluginId, operation.kind, operation.metadata, null);
-                                                                      });
+                                                                      }));
+    } else if (operation.kind === "reload" && result.status === "completed") {
+      root.pluginReloaded(pluginId);
+      ToastService.showNotice(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.hot-reloaded", {
+                                                                         name: operation.name
+                                                                       }));
     }
-    var callbacks = operation.callbacks;
-    operation.callbacks = [];
-    Qt.callLater(function () {
-      callbacks.forEach(function (callback) {
-        try {
-          callback(result);
-        } catch (error) {
-          Logger.e("PluginService", "Plugin replacement callback failed:", error);
-        }
-      });
-    });
+    if (operation.callback)
+      Qt.callLater(operation.callback, result);
   }
 
-  function _requestPluginReplacement(pluginId, kind, metadata, callback) {
-    var operation = root._pluginReplacements[pluginId];
-    if (operation && operation.kind !== kind) {
-      if (operation.running) {
-        if (typeof callback === "function")
-          Qt.callLater(function () {
-            callback({
+  function _replacementFailed(pluginId, operation, message) {
+    root._finishPluginReplacement(pluginId, operation, {
+                                    status: "failed",
+                                    error: {
+                                      code: message
+                                    }
+                                  });
+  }
+
+  function _requestPluginReplacement(pluginId, kind, sourceUrl, callback) {
+    if (root._pluginReplacements[pluginId]) {
+      if (callback)
+        Qt.callLater(callback, {
                        status: "failed",
                        error: {
                          code: "plugin-replacement-in-progress"
                        }
                      });
-          });
-        return false;
-      }
-      // A new explicit workflow may supersede a failed workflow, but its
-      // requested native saves remain owned by retirement, not this record.
-      operation = null;
+      return false;
     }
-    if (!operation) {
-      var manifest = Registry.getPluginManifest(pluginId);
-      operation = {
-        kind: kind,
-        phase: "retire",
-        installed: false,
-        running: false,
-        callbacks: [],
-        enabled: Registry.isPluginEnabled(pluginId),
-        loadRequired: Registry.isPluginEnabled(pluginId) || root.isPluginLoaded(pluginId),
-        name: manifest?.name || pluginId,
-        metadata: metadata ? JSON.parse(JSON.stringify(metadata)) : null
-      };
-      root._pluginReplacements[pluginId] = operation;
+    const manifest = Registry.getPluginManifest(pluginId);
+    const operation = {
+      kind: kind,
+      sourceUrl: sourceUrl,
+      callback: callback,
+      phase: "prepare",
+      name: manifest?.name || pluginId,
+      version: null,
+      published: false
+    };
+    root._pluginReplacements[pluginId] = operation;
+    if (kind === "install") {
+      var pending = Object.assign({}, root.installingPlugins);
+      pending[Registry.parseCompositeKey(pluginId).pluginId] = true;
+      root.installingPlugins = pending;
     }
-    if (typeof callback === "function")
-      operation.callbacks.push(callback);
-    if (!operation.running) {
-      operation.running = true;
-      root._continuePluginReplacement(pluginId, operation);
+    const developmentReload = kind === "reload" && sourceUrl?.startsWith("file://") && sourceUrl !== Registry.builtinSourceUrl;
+    if (kind === "install" || kind === "update" || developmentReload) {
+      Registry._runInstallStore(["stage", pluginId, sourceUrl], function (candidate, error) {
+        if (error) {
+          root._replacementFailed(pluginId, operation, error);
+          return;
+        }
+        const compatible = root.checkPluginCompatibility(candidate);
+        if (!compatible.compatible) {
+          root._replacementFailed(pluginId, operation, I18n.tr(compatible.track === "noctalia" ? "panels.plugins.install-incompatible-noctalia" : "panels.plugins.install-incompatible", {
+                                                                 plugin: candidate.name,
+                                                                 version: compatible.requiredVersion
+                                                               }));
+          return;
+        }
+        operation.version = candidate.version;
+        root._retirePluginPresentations(pluginId, operation);
+      });
+    } else {
+      root._retirePluginPresentations(pluginId, operation);
     }
     return true;
   }
 
-  function _continuePluginReplacement(pluginId, operation) {
-    if (root._pluginReplacements[pluginId] !== operation)
+  function _retirePluginPresentations(pluginId, operation) {
+    operation.phase = "presentations";
+    const close = (root._pluginPresentations[pluginId] || []).slice();
+    if (!close.length)
+      root._retirePluginRuntime(pluginId, operation);
+    else
+      close.forEach(closePresentation => closePresentation());
+  }
+
+  function _retirePluginRuntime(pluginId, operation) {
+    if (root._pluginReplacements[pluginId] !== operation || operation.phase !== "presentations")
       return;
-    if (operation.phase === "retire") {
-      // Keep the placements and registry choice intact. Retirement owns entry
-      // destruction and final requested saves; there is no layout snapshot to
-      // restore over concurrent edits and no install until this receipt succeeds.
-      BarService.destroyPluginWidgetInstances(pluginId);
-      for (var slotNum = 1; slotNum <= 2; slotNum++) {
-        for (var s = 0; s < Quickshell.screens.length; s++) {
-          var panel = PanelService.getPanel("pluginPanel" + slotNum, Quickshell.screens[s]);
-          if (panel && panel.currentPluginId === pluginId) {
-            panel.close();
-            panel.unloadPluginPanel();
-          }
-        }
+    operation.phase = "retire";
+    BarService.destroyPluginWidgetInstances(pluginId);
+    root.unloadPlugin(pluginId, true, function (result) {
+      if (result.status === "failed") {
+        root._finishPluginReplacement(pluginId, operation, result);
+        return;
       }
-      root.unloadPlugin(pluginId, true, function (result) {
-        if (root._pluginReplacements[pluginId] !== operation)
-          return;
-        if (result.status === "failed") {
-          root._finishPluginReplacement(pluginId, operation, result);
+      operation.phase = "publish";
+      if (operation.kind === "reload" && !operation.version) {
+        root._loadSelectedVersion(pluginId, operation);
+        return;
+      }
+      const args = operation.version ? ["activate", pluginId, operation.version, operation.sourceUrl === Registry.builtinSourceUrl ? "builtin" : ""] : [operation.kind, pluginId];
+      Registry._runInstallStore(args, function (receipt, error) {
+        if (error) {
+          // Retirement already happened. A failed transport does not tell us
+          // whether the disk selection changed. Never write an old selection
+          // back or load it from a stale manifest.
+          Registry._runInstallStore(["read", pluginId], function (selected, readError) {
+            if (readError) {
+              root._replacementFailed(pluginId, operation, error + "; " + readError);
+              return;
+            }
+            root._publishPluginSelection(pluginId, operation, selected);
+            root._loadSelectedVersion(pluginId, operation, {
+                                        status: "failed",
+                                        error: {
+                                          code: error
+                                        }
+                                      });
+          });
           return;
         }
-        operation.phase = operation.kind === "update" && !operation.installed ? "install" : "load";
-        if (operation.phase === "load")
-          Registry.incrementPluginLoadVersion(pluginId);
-        root._continuePluginReplacement(pluginId, operation);
-      });
-      return;
-    }
-    if (operation.phase === "install") {
-      root.installPlugin(operation.metadata, true, function (success, error, registeredKey) {
-        if (root._pluginReplacements[pluginId] !== operation)
-          return;
-        if (!success || registeredKey !== pluginId) {
-          root._finishPluginReplacement(pluginId, operation, {
-                                          status: "failed",
-                                          error: {
-                                            code: error || "plugin-update-identity"
-                                          }
-                                        });
-          return;
+        operation.published = true;
+        root._publishPluginSelection(pluginId, operation, receipt);
+        root.clearPluginError(pluginId);
+        if (operation.kind === "update") {
+          var updates = Object.assign({}, root.pluginUpdates);
+          delete updates[pluginId];
+          root.pluginUpdates = updates;
         }
-        operation.installed = true;
-        operation.phase = "load";
-        Registry.incrementPluginLoadVersion(pluginId);
-        root._continuePluginReplacement(pluginId, operation);
+        root._loadSelectedVersion(pluginId, operation);
       });
-      return;
-    }
-    if (!operation.loadRequired) {
+    });
+  }
+
+  function _publishPluginSelection(pluginId, operation, receipt) {
+    Registry.publishInstall(pluginId, receipt, operation.kind === "install" && receipt.manifest ? operation.sourceUrl : undefined);
+    root.updatePluginInAvailable(Registry.parseCompositeKey(pluginId).pluginId, {
+                                   downloaded: !!receipt.manifest,
+                                   enabled: !!receipt.manifest && Registry.isPluginEnabled(pluginId)
+                                 });
+  }
+
+  function cancelPluginRetirement(pluginId) {
+    const operation = root._pluginReplacements[pluginId];
+    if (operation?.phase === "presentations")
       root._finishPluginReplacement(pluginId, operation, {
-                                      status: "updated"
-                                    });
-      return;
-    }
-    if (operation.enabled && !Registry.isPluginEnabled(pluginId)) {
-      root._finishPluginReplacement(pluginId, operation, {
-                                      status: "failed",
+                                      status: "cancelled",
                                       error: {
-                                        code: "plugin-disabled"
+                                        code: I18n.tr("common.cancel")
                                       }
+                                    });
+  }
+
+  function _loadSelectedVersion(pluginId, operation, failure) {
+    operation.phase = "load";
+    if (!Registry.isPluginDownloaded(pluginId) || !Registry.isPluginEnabled(pluginId)) {
+      root._finishPluginReplacement(pluginId, operation, failure || {
+                                      status: "completed"
                                     });
       return;
     }
     root.loadPlugin(pluginId, null, function (result) {
-      if (root._pluginReplacements[pluginId] !== operation)
-        return;
-      if (result.status === "failed") {
-        operation.phase = "retire";
-        root._finishPluginReplacement(pluginId, operation, result);
+      if (result.status === "loaded") {
+        root._finishPluginReplacement(pluginId, operation, failure || {
+                                        status: "completed"
+                                      });
         return;
       }
-      root._finishPluginReplacement(pluginId, operation, {
-                                      status: operation.kind === "update" ? "updated" : "reloaded"
-                                    });
-    });
+      // A partially loaded new version must not leave runtime surfaces up.
+      // Keep its selection and error though; only the user can roll back.
+      root.unloadPlugin(pluginId, true, function () {
+        root._finishPluginReplacement(pluginId, operation, failure || result);
+      });
+    }, false, operation);
   }
 
   // Get plugin API for a loaded plugin
@@ -2790,6 +2664,8 @@ Singleton {
   // Entry point for every plugin panel operation. A base API is a service,
   // not a selection; a supplied instance API must still belong to this load.
   function invokePluginPanel(pluginId, operation, screen, buttonItem, instanceApi) {
+    if (operation !== "close" && !root.canPresentPlugin(pluginId))
+      return false;
     var plugin = root.loadedPlugins[pluginId];
     if (!plugin?.manifest?.entryPoints?.panel || !["open", "toggle", "close"].includes(operation))
       return false;
@@ -2894,6 +2770,10 @@ Singleton {
     }
 
     var pluginDir = Registry.getPluginDir(pluginId);
+
+    const source = Registry.getPluginSourceUrl(pluginId);
+    if (source?.startsWith("file://"))
+      pluginDir = source.substring(7) + "/" + manifest.id;
 
     // Create a debounce timer for this plugin
     var debounceTimer = Qt.createQmlObject(`
@@ -3074,7 +2954,7 @@ Singleton {
 
   // Reload a plugin (hot reload)
   function reloadPlugin(pluginId, callback) {
-    if (!root.loadedPlugins[pluginId] && !root._retiringPlugins[pluginId] && !root._pluginReplacements[pluginId]) {
+    if (!Registry.isPluginEnabled(pluginId)) {
       Logger.w("PluginService", "Cannot reload: plugin not loaded:", pluginId);
       if (typeof callback === "function")
         Qt.callLater(function () {
@@ -3103,7 +2983,7 @@ Singleton {
       return false;
     }
 
-    return root._requestPluginReplacement(pluginId, "reload", null, callback);
+    return root._requestPluginReplacement(pluginId, "reload", Registry.getPluginSourceUrl(pluginId), callback);
   }
 
   // Hot reload only translations for a plugin (lightweight, no component reload)

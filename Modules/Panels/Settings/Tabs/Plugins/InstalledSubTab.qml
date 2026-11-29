@@ -25,13 +25,6 @@ ColumnLayout {
     return author;
   }
 
-  // Check for updates when tab becomes visible
-  onVisibleChanged: {
-    if (visible && Service.pluginsFullyLoaded) {
-      Service.checkForUpdates();
-    }
-  }
-
   // Auto-update toggle
   NToggle {
     label: I18n.tr("panels.plugins.auto-update")
@@ -55,9 +48,20 @@ ColumnLayout {
     text: isChecking ? I18n.tr("panels.plugins.checking-for-updates") : I18n.tr("panels.plugins.check-for-updates")
     icon: Icon.refresh
     enabled: !isChecking
-    visible: Object.keys(Service.pluginUpdates).length === 0
     Layout.fillWidth: true
     onClicked: Service.checkForUpdates()
+  }
+
+  NText {
+    objectName: "plugin-update-check-result"
+    readonly property var result: Service.updateCheckResult
+    visible: result !== null
+    Layout.fillWidth: true
+    wrapMode: Text.WordWrap
+    color: result?.errors.length ? AtmoColor.mError : AtmoColor.mOnSurfaceVariant
+    text: !result ? "" : result.errors.length ? I18n.tr("panels.plugins.check-updates-error", {
+                                                          sources: result.errors.join(", ")
+                                                        }) : result.count ? I18n.trp("panels.plugins.update-available", result.count) : I18n.tr("panels.plugins.up-to-date")
   }
 
   // Update All button
@@ -401,6 +405,16 @@ ColumnLayout {
             }
           }
 
+          NButton {
+            readonly property string previous: Registry.previousVersions[modelData.compositeKey] || ""
+            objectName: "plugin-rollback-" + modelData.compositeKey
+            visible: previous !== ""
+            text: I18n.tr("panels.plugins.roll-back", {
+                            version: previous
+                          })
+            onClicked: Service.rollbackPlugin(modelData.compositeKey)
+          }
+
           // Error indicator
           RowLayout {
             spacing: Style.marginS
@@ -413,6 +427,7 @@ ColumnLayout {
             }
 
             NText {
+              objectName: "plugin-load-error-" + modelData.compositeKey
               property var errorInfo: Service.getPluginError(modelData.compositeKey)
               text: errorInfo ? errorInfo.error : ""
               font.pointSize: Style.fontSizeXXS
@@ -495,8 +510,8 @@ ColumnLayout {
 
   // Plugin settings popup
   NPluginSettingsPopup {
-    registerPresentation: SettingsPanelService.registerEditorPresentation
     id: pluginSettingsDialog
+    registerPresentation: SettingsPanelService.registerEditorPresentation
     parent: Overlay.overlay
     showToastOnSave: true
   }

@@ -202,7 +202,7 @@ def compile_projection(manifest, overlays, source_ids):
     return text+'}\n', origin
 
 
-def compile_store(manifest, overlays, plugin_directory, user_file, config_file, evidence_directory):
+def compile_store(manifest, overlays, plugin_directory, user_file, config_file, evidence_directory, legacy_file=None):
     """Construct immutable declarations from authored metadata, never user data.
 
     The generated store reads, admits, merges, watches and saves its own files.
@@ -237,7 +237,7 @@ def compile_store(manifest, overlays, plugin_directory, user_file, config_file, 
     sources = [
         dict(sourceId='config-default', layerId='defaults-file', prefix=['config'], path=str(default_file), writable=False),
         dict(sourceId='legacy', layerId='legacy', prefix=['settings'],
-             path=str(Path(plugin_directory)/'settings.json'), writable=False, fallbackFor='settings'),
+             path=str(legacy_file or Path(plugin_directory)/'settings.json'), writable=False, fallbackFor='settings'),
         dict(sourceId='settings', layerId='user', prefix=['settings'], path=str(user_file), writable=True),
         dict(sourceId='config', layerId='user', prefix=['config'], path=str(config_file), writable=True),
     ]
@@ -271,6 +271,7 @@ def main():
     parser.add_argument('--runtime-store', type=Path, help='cache directory for immutable plugin store declarations')
     parser.add_argument('--plugin-directory', type=Path)
     parser.add_argument('--user-file', type=Path)
+    parser.add_argument('--legacy-file', type=Path)
     parser.add_argument('--config-file', type=Path)
     parser.add_argument('--evidence-directory', type=Path)
     parser.add_argument('--namespace', choices=('settings', 'config'), default='settings')
@@ -286,7 +287,7 @@ def main():
                     (args.plugin_directory, args.user_file, args.config_file, args.evidence_directory, args.runtime_store)):
                 raise ValueError('runtime store requires absolute declared paths')
             text = compile_store(manifest, overlays, args.plugin_directory, args.user_file,
-                                 args.config_file, args.evidence_directory)
+                                 args.config_file, args.evidence_directory, args.legacy_file)
             # Qt caches a complete imported directory listing. Keep each
             # immutable declaration in its own complete directory before its
             # first import; loading another plugin never mutates that listing.

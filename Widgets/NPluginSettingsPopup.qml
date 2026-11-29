@@ -43,6 +43,13 @@ Popup {
   // containing tab/window/service. The returned function releases registration.
   property var registerPresentation: null
   property var _releasePresentation: null
+  property var _releasePluginPresentation: null
+  property string _retiringPlugin: ""
+
+  onBusyChanged: {
+    if (!busy && _retiringPlugin)
+      requestClose();
+  }
 
   Connections {
     target: settingsSession
@@ -52,7 +59,7 @@ Popup {
           return root.requestClose();
         });
       } else if (!settingsSession.editor) {
-        root._unregisterPresentation();
+        root?._unregisterPresentation();
       }
     }
   }
@@ -63,7 +70,11 @@ Popup {
     if (release)
       release();
   }
-  Component.onDestruction: _unregisterPresentation()
+  Component.onDestruction: {
+    _unregisterPresentation();
+    if (_releasePluginPresentation)
+      _releasePluginPresentation();
+  }
 
   NSettingsInputGuard {
     id: inputEdits
@@ -406,14 +417,18 @@ Popup {
     // Clear both source and sourceComponent to ensure full cleanup
     settingsLoader.sourceComponent = null;
     settingsLoader.source = "";
+    _retiringPlugin = "";
     settingsSession.presentationClosed();
+    if (_releasePluginPresentation)
+      _releasePluginPresentation();
+    _releasePluginPresentation = null;
     _presenting = false;
     presentationClosed();
   }
 
   // Plugin level: the page edits and saves the plugin settings.
   function openPluginSettings(pluginManifest, settingsEntryPoint) {
-    return _openSettings(() => settingsSession.openPluginSettings(pluginManifest, settingsEntryPoint));
+    return _openSettings(pluginManifest, () => settingsSession.openPluginSettings(pluginManifest, settingsEntryPoint));
   }
 
   // One placed instance: the page edits the instance api's settings (plugin
@@ -421,14 +436,22 @@ Popup {
   // overrides. `instanceApi` comes from PluginInstances.apiFor; null when the
   // plugin is not loaded.
   function openInstanceSettings(pluginManifest, instanceApi, settingsEntryPoint, capturedEditor) {
-    return _openSettings(() => settingsSession.openInstanceSettings(pluginManifest, instanceApi, settingsEntryPoint, capturedEditor));
+    return _openSettings(pluginManifest, () => settingsSession.openInstanceSettings(pluginManifest, instanceApi, settingsEntryPoint, capturedEditor));
   }
 
-  function _openSettings(select) {
+  function _openSettings(manifest, select) {
     if (_presenting)
       return false;
     _presenting = true;
-    return select();
+    const opened = select();
+    if (opened && _presenting) {
+      const key = manifest.compositeKey || manifest.id;
+      _releasePluginPresentation = Service.registerPluginPresentation(key, function () {
+        root._retiringPlugin = key;
+        root.requestClose();
+      });
+    }
+    return opened;
   }
 
   function _loadPage() {
@@ -455,6 +478,10 @@ Popup {
 
   function keepEditing() {
     discardDialog.close();
+    if (_retiringPlugin) {
+      Service.cancelPluginRetirement(_retiringPlugin);
+      _retiringPlugin = "";
+    }
   }
 
   function confirmDiscard() {

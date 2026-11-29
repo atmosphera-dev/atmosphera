@@ -99,6 +99,12 @@ QtObject {
       return false;
     currentPlugin = manifest;
     var key = manifest.compositeKey || manifest.id;
+    if (!Service.canPresentPlugin(key) || Registry.getPluginManifest(key)?.version !== manifest.version) {
+      if (capturedEditor)
+        capturedEditor.release();
+      _openingRefused("settings-runtime-owner");
+      return false;
+    }
     currentInstanceApi = instanceApi || null;
     currentPluginApi = instanceApi || Service.getPluginAPI(key);
     if (!currentPluginApi) {
@@ -116,7 +122,7 @@ QtObject {
     resetInputs();
     settingsEntryPoint = entryPoint || "settings";
     var entry = manifest.entryPoints[settingsEntryPoint];
-    settingsUrl = "file://" + Registry.getPluginDir(key) + "/" + entry + (entry.indexOf("?") === -1 ? "?" : "&") + "v=" + (Registry.pluginLoadVersions[key] || 0);
+    settingsUrl = "file://" + Registry.getPluginDir(key) + "/" + entry;
     var selected = editor;
     var lifetime = _lifetime;
     _cancelOpening = selected.whenReady(function (result) {
