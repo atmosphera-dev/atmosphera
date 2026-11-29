@@ -71,7 +71,11 @@ name or command-line match is used. Normal exit sends no Unix signal.
 
 Per-session-bus identities under `$XDG_RUNTIME_DIR/atmosphera-shells` also
 identify departed shells that released the election but retain Notifications
-or their same-path instance lock. The CLI clears those before launching; a
+or their same-path instance lock. Records bind PID, kernel boot ID and process
+start time. A stale generation is removed without pinning or signaling a
+replacement. A matching generation still needs the original UID and session
+bus checks. Legacy records without a boot ID are only used on their exact bus.
+The CLI clears departed shells before launching; a
 raw shell clears them before initializing elected content. A responsive
 queued process is not retired. An unrecognized Notifications owner is logged
 as degraded, never killed. There is no Qt-version condition.

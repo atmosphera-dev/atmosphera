@@ -76,8 +76,9 @@ class NotificationOriginals:
             journal = read_json(self.journal, {'known': [], 'histories': [], 'shells': {}})
             known, histories = set(journal['known']), set(journal['histories'])
             histories.add(str(self.history))
+            boot = self.session.split(':', 1)[0]
             shells = {key: state for key, state in journal['shells'].items()
-                      if identity(int(key.split(':')[1])) == key}
+                      if key.startswith(boot + ':') and identity(int(key.split(':')[1])) == key}
             session = shells.setdefault(self.session, {'live': [], 'pending': {}})
             current = {file: self.history_rows(Path(file)) for file in histories}
             persisted = current[str(self.history)]

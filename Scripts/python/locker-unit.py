@@ -62,6 +62,18 @@ def same_process(identity):
     return identity is not None and proc_identity(identity['pid']) == identity
 
 
+def boot_id():
+    return Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+
+
+def standalone_report_owner():
+    identity = proc_identity(os.getppid())
+    if identity is None:
+        raise Refused('standalone report requires a live parent')
+    identity['boot'] = boot_id()
+    return identity, 'standalone-{boot}-{pid}-{start}'.format(**identity)
+
+
 def prepare_report(prefix='client'):
     root = runtime_root()
     with tempfile.NamedTemporaryFile(mode='w', dir=root, prefix=prefix + '-', suffix='.report.json', delete=False) as stream:
@@ -307,7 +319,7 @@ class Session:
             else:
                 with os.fdopen(fd) as stream:
                     data = json.load(stream)
-                if (data['session'] != self.session or data['boot'] != Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+                if (data['session'] != self.session or data['boot'] != boot_id()
                         or data['uid'] != os.getuid()):
                     raise Refused('descriptor identity mismatch')
             if generation is not None and (data is None or data['generation'] != generation):
@@ -442,7 +454,7 @@ def manage(job):
                     raise Refused('session unit exists without adoptable descriptor')
             now = time.monotonic()
             data = {'schema': 1, 'session': session.session, 'uid': os.getuid(),
-                    'boot': Path('/proc/sys/kernel/random/boot_id').read_text().strip(),
+                    'boot': boot_id(),
                     'generation': secrets.token_hex(24), 'requestedAt': now,
                     'emergencyAt': now + 3, 'deadline': now + 30,
                     'phase': 'starting', 'snapshot': job['snapshot'],
@@ -806,23 +818,20 @@ def main():
     args = parser.parse_args()
     try:
         if args.mode == 'prepare-report':
-            identity = proc_identity(os.getppid())
-            if identity is None:
-                raise Refused('standalone report requires a live parent')
-            info = prepare_report('standalone-' + str(identity['pid']) + '-' + identity['start'])
+            identity, prefix = standalone_report_owner()
+            info = prepare_report(prefix)
             info.update(schema=1, identity=identity, session=graphical_session(), generation='', role='standalone',
                 invocation=os.environ.get('INVOCATION_ID', ''))
             print(json.dumps({'ok': True, 'value': info}, separators=(',', ':')))
             return 0
         if args.mode == 'retire-report':
-            # Only the calling standalone client's own report, by exact name.
-            identity = proc_identity(os.getppid())
-            path = Path(args.path)
-            prefix = 'standalone-' + str(identity['pid']) + '-' + identity['start'] + '-' if identity else None
-            if args.path and (not prefix or path.parent != runtime_root() or not path.name.startswith(prefix)
-                              or not path.name.endswith('.report.json')):
-                raise Refused('not this standalone client\'s report')
             if args.path:
+                # Only the calling standalone client's own process generation.
+                _, prefix = standalone_report_owner()
+                path = Path(args.path)
+                if (path.parent != runtime_root() or not path.name.startswith(prefix + '-')
+                        or not path.name.endswith('.report.json')):
+                    raise Refused('not this standalone client\'s report')
                 path.unlink(missing_ok=True)
             print(json.dumps({'ok': True, 'value': None}, separators=(',', ':')))
             return 0
