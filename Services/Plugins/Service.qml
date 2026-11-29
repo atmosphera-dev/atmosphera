@@ -1734,72 +1734,84 @@ Singleton {
     PluginSettingsPreview {}
   }
 
+  Component {
+    id: pluginApiFactory
+    QtObject {
+      // Plugin-specific
+      required property string selectedPluginId
+      required property string selectedPluginDir
+      readonly property string pluginId: selectedPluginId
+      readonly property string pluginDir: selectedPluginDir
+      property var settingsOwner: null
+      property int _pendingSettingsSaves: 0
+      property var _lastSettingsSave: null
+      property var _settingsSaveWaiters: []
+      readonly property var settingsHandle: settingsOwner ? settingsOwner.settingsScope : null
+      readonly property var pluginSettings: settingsHandle ? settingsHandle.values : null
+      readonly property bool settingsReady: settingsOwner !== null && !settingsOwner.closed && settingsOwner.status === "Ready"
+      property var settingsPreviewOwner: null
+      readonly property var settingsView: settingsPreviewOwner ? settingsPreviewOwner.values : pluginSettings
+      readonly property var settingsReadOwner: settingsPreviewOwner ? settingsPreviewOwner.readOwner : settingsHandle
+      property var _settingsContext: null
+      readonly property var settingsContext: _settingsContext
+      property var _contextLifetime: ({
+                                        alive: true
+                                      })
+      Component.onDestruction: _contextLifetime.alive = false
+      property var manifest: ({})
+
+      // Shared state: one object per plugin, the same for every instance
+      property var state: ({})
+      property bool stateLoaded: false
+
+      // Instance references (set after loading)
+      property var mainInstance: null
+      property var barWidget: null
+      property var desktopWidget: null
+      property var launcherProvider: null
+      property var controlCenterWidget: null
+
+      // Panel state: which screen the plugin's panel is currently open on (null if closed)
+      property var panelOpenScreen: null
+
+      // IPC handlers storage
+      property var ipcHandlers: ({})
+
+      // Translation storage
+      property var _translationBundle: ({
+                                          primary: {},
+                                          fallback: {},
+                                          language: ""
+                                        })
+      readonly property var pluginTranslations: _translationBundle.primary
+      readonly property var pluginFallbackTranslations: _translationBundle.fallback
+      readonly property string currentLanguage: _translationBundle.language
+      property int translationVersion: 0  // Increments after the whole bundle changes
+
+      // Functions will be bound below
+      property var saveSettings: null
+      property var createSettingsEditor: null
+      property var createSettingsPreview: null
+      property var saveState: null
+      property var getConfig: null
+      property var openPanel: null
+      property var closePanel: null
+      property var togglePanel: null
+      property var openLauncher: null
+      property var closeLauncher: null
+      property var toggleLauncher: null
+      property var withCurrentScreen: null
+      property var tr: null
+      property var trp: null
+      property var hasTranslation: null
+    }
+  }
+
   function createPluginAPI(pluginId, manifest, settings, translations, fallbackTranslations, state, language = I18n.langCode, pluginDir = Registry.getPluginDir(pluginId)) {
-  var api = Qt.createQmlObject(`
-      import QtQuick
-
-      QtObject {
-        // Plugin-specific
-        readonly property string pluginId: "${pluginId}"
-        readonly property string pluginDir: "${pluginDir}"
-        property var settingsOwner: null
-        property int _pendingSettingsSaves: 0
-        property var _lastSettingsSave: null
-        property var _settingsSaveWaiters: []
-        readonly property var settingsHandle: settingsOwner ? settingsOwner.settingsScope : null
-        readonly property var pluginSettings: settingsHandle ? settingsHandle.values : null
-        readonly property bool settingsReady: settingsOwner !== null && !settingsOwner.closed && settingsOwner.status === "Ready"
-        property var settingsPreviewOwner: null
-        readonly property var settingsView: settingsPreviewOwner ? settingsPreviewOwner.values : pluginSettings
-        readonly property var settingsReadOwner: settingsPreviewOwner ? settingsPreviewOwner.readOwner : settingsHandle
-        property var _settingsContext: null
-        readonly property var settingsContext: _settingsContext
-        property var _contextLifetime: ({alive: true})
-        Component.onDestruction: _contextLifetime.alive = false
-        property var manifest: ({})
-
-        // Shared state: one object per plugin, the same for every instance
-        property var state: ({})
-        property bool stateLoaded: false
-
-        // Instance references (set after loading)
-        property var mainInstance: null
-        property var barWidget: null
-        property var desktopWidget: null
-        property var launcherProvider: null
-        property var controlCenterWidget: null
-
-        // Panel state: which screen the plugin's panel is currently open on (null if closed)
-        property var panelOpenScreen: null
-
-        // IPC handlers storage
-        property var ipcHandlers: ({})
-
-        // Translation storage
-        property var _translationBundle: ({primary: {}, fallback: {}, language: ""})
-        readonly property var pluginTranslations: _translationBundle.primary
-        readonly property var pluginFallbackTranslations: _translationBundle.fallback
-        readonly property string currentLanguage: _translationBundle.language
-        property int translationVersion: 0  // Increments after the whole bundle changes
-
-        // Functions will be bound below
-        property var saveSettings: null
-        property var createSettingsEditor: null
-        property var createSettingsPreview: null
-        property var saveState: null
-        property var getConfig: null
-        property var openPanel: null
-        property var closePanel: null
-        property var togglePanel: null
-        property var openLauncher: null
-        property var closeLauncher: null
-        property var toggleLauncher: null
-        property var withCurrentScreen: null
-        property var tr: null
-        property var trp: null
-        property var hasTranslation: null
-      }
-    `, root, "PluginAPI_" + pluginId);
+  const api = pluginApiFactory.createObject(root, {
+    selectedPluginId: pluginId,
+    selectedPluginDir: pluginDir
+  });
 
   // Set manifest
   api.manifest = manifest;
