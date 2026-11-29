@@ -97,7 +97,6 @@ QtObject {
   function _open(manifest, entryPoint, instanceApi, capturedEditor) {
     if (presentationOpen || busy || editor !== null)
       return false;
-    currentPlugin = manifest;
     var key = manifest.compositeKey || manifest.id;
     if (!Service.canPresentPlugin(key) || Registry.getPluginManifest(key)?.version !== manifest.version) {
       if (capturedEditor)
@@ -105,6 +104,17 @@ QtObject {
       _openingRefused("settings-runtime-owner");
       return false;
     }
+    settingsEntryPoint = entryPoint || "settings";
+    var entry = manifest.entryPoints?.[settingsEntryPoint];
+    var directory = Registry.getPluginDir(key);
+    if (typeof entry !== "string" || !entry.trim() || !directory) {
+      if (capturedEditor)
+        capturedEditor.release();
+      _openingRefused("settings-entry-unavailable");
+      return false;
+    }
+    settingsUrl = "file://" + directory + "/" + entry;
+    currentPlugin = manifest;
     currentInstanceApi = instanceApi || null;
     currentPluginApi = instanceApi || Service.getPluginAPI(key);
     if (!currentPluginApi) {
@@ -120,9 +130,6 @@ QtObject {
     }
     failed = false;
     resetInputs();
-    settingsEntryPoint = entryPoint || "settings";
-    var entry = manifest.entryPoints[settingsEntryPoint];
-    settingsUrl = "file://" + Registry.getPluginDir(key) + "/" + entry;
     var selected = editor;
     var lifetime = _lifetime;
     _cancelOpening = selected.whenReady(function (result) {
@@ -180,6 +187,9 @@ QtObject {
                         }
                       });
     openingFailed();
+  }
+  function pageOpeningFailed() {
+    _openingRefused("settings-page-load");
   }
   function _capability(base, selected, selectedFields) {
     var result = Object.create(null);
@@ -500,6 +510,7 @@ QtObject {
     busy = false;
     failed = false;
     currentPlugin = null;
+    settingsUrl = "";
     resetInputs();
     currentPluginApi = null;
     currentInstanceApi = null;

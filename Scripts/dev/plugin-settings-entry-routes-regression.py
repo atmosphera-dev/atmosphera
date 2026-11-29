@@ -19,6 +19,8 @@ SPEC = importlib.util.spec_from_file_location('route_runner', Path(__file__).wit
 runner = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(runner)
 ROUTES = ('global-bar', 'monitor-bar', 'monitor-inherited', 'control-left', 'control-right')
+PRESENTATIONS = (('generic', 'missing'), ('generic', 'compile'), ('generic', 'create'),
+                 ('desktop', 'compile'), ('desktop', 'create'), ('desktop', 'context'))
 COLD_REJECTED = ('TypeError:', 'ReferenceError:', 'SyntaxError:', 'Binding loop detected', 'ENTRY_ROUTE_ASSERT:')
 
 
@@ -94,6 +96,18 @@ def seed(case, source, route, screen):
     return stages
 
 
+def select_fixture_version(plugin, version):
+    # Both the writer and independent cold readers can start the Registry.
+    # Seed its native selected layout so neither migrates away the other's input.
+    staging = plugin.with_name('payload')
+    plugin.rename(staging)
+    plugin.mkdir()
+    selected = plugin / version
+    staging.rename(selected)
+    runner.write_json(plugin / '.versions.json', dict(active=version, previous=None))
+    return selected
+
+
 @receipt_run
 def run(args, profile, route):
     case, out = args.work_root / route, args.output / route
@@ -123,6 +137,9 @@ def run(args, profile, route):
     # The seeded monitor list and the fixture's screen must be the same output.
     screen = sorted(json.loads(outputs.stdout))[0]
     expected = seed(case, args.source, route, screen)
+    plugin = case / 'config/plugins/values-fixture'
+    version = json.loads((plugin / 'manifest.json').read_text())['version']
+    selected = select_fixture_version(plugin, version)
     shared = case / 'config/settings/plugins/values-fixture.json'
     before = shared.read_bytes()
     observations = out / 'persisted'
@@ -131,11 +148,11 @@ def run(args, profile, route):
     env = dict(PHA_ROUTE=route, PHA_ROUTE_EXPECTATIONS=str(case / 'expectations.json'), PHA_ROUTE_OUTPUT=str(observations),
                PHA_ROUTE_PROBE=str(args.source / 'Scripts/dev/fixtures/plugin-settings-entry-routes-disk.py'),
                PHA_ROUTE_PROFILE=str(args.guest_profile), PHA_ROUTE_CASE=str(case), PHA_ROUTE_INSTALL=str(install),
-               PHA_ROUTE_COLD_OUTPUT=str(cold_boundaries), PHA_ROUTE_SCREEN=screen)
+               PHA_ROUTE_COLD_OUTPUT=str(cold_boundaries), PHA_ROUTE_SCREEN=screen, PHA_ROUTE_PLUGIN_VERSION=version)
     fixture = args.source / 'Scripts/dev/fixtures/plugin-settings-entry-routes.qml'
     try:
         text = runner.run_fixture(profile, install, case, out, fixture,
-            extra_env=env, extra_lint=(case / 'config/plugins/values-fixture/Page.qml',), timeout=100)
+            extra_env=env, extra_lint=(selected / 'Page.qml',), timeout=100)
     except RuntimeError:
         if not args.negative_control or (out / 'runtime.exit').read_text().strip() != '2' or not any(
                 'ENTRY_ROUTE_ASSERT:' in line and 'route captures exact selected instance' in line
@@ -186,6 +203,50 @@ def run(args, profile, route):
 
 
 @receipt_run
+def run_presentation(args, profile, route, failure):
+    name = f'{route}-{failure}'
+    case, out = args.work_root / name, args.output / name
+    case.mkdir(); out.mkdir()
+    install = case / 'install'
+    shutil.copytree(args.source, install, ignore=shutil.ignore_patterns('.git', '.envrc', '__pycache__'))
+    outputs = subprocess.run(['niri', 'msg', '--json', 'outputs'], env=profile.session_environment(),
+                             capture_output=True, text=True, check=True, timeout=10)
+    screen = sorted(json.loads(outputs.stdout))[0]
+    seed(case, args.source, 'global-bar', screen)
+    plugin = case / 'config/plugins/values-fixture'
+    manifest = json.loads((plugin / 'manifest.json').read_text())
+    entry = 'desktopWidgetSettings' if route == 'desktop' else 'settings'
+    if failure != 'missing':
+        manifest['entryPoints'][entry] = 'Broken.qml'
+        if failure == 'context':
+            (plugin / 'ReadonlyContext.qml').write_text('import QtQuick\nItem { readonly property var widgetSettings: null }\n')
+            body = 'ReadonlyContext { property var pluginApi }'
+        elif failure == 'compile':
+            body = 'Item { invalidPropertyForPresentationFixture: 1 }'
+        else:
+            body = 'Item { property var pluginApi; required property string absentFixtureInput }'
+        (plugin / 'Broken.qml').write_text(f'import QtQuick\n{body}\n')
+    runner.write_json(plugin / 'manifest.json', manifest)
+    (plugin / 'DesktopPage.qml').write_text('import QtQuick\nItem { property var pluginApi; property var widgetSettings }\n')
+    select_fixture_version(plugin, manifest['version'])
+    desktop = case / 'config/settings/desktopWidgets.json'
+    runner.write_json(desktop, dict(monitorWidgets=[dict(name=screen, widgets=[dict(id='plugin:values-fixture', x=0)])]))
+    fixture = args.source / 'Scripts/dev/fixtures/plugin-settings-presentation.qml'
+    text = runner.run_fixture(profile, install, case, out, fixture, timeout=30,
+        extra_env=dict(PHA_PRESENTATION_ROUTE=route, PHA_PRESENTATION_FAILURE=failure, PHA_ROUTE_SCREEN=screen))
+    if f'SETTINGS_PRESENTATION: PASS {route}/{failure}' not in text or any(marker in text for marker in COLD_REJECTED):
+        raise RuntimeError('presentation assertion failed: ' + name)
+    if route == 'desktop' and json.loads(desktop.read_text())['monitorWidgets'][0]['widgets'][0]['x'] != 17:
+        raise RuntimeError('desktop retry did not persist native settings')
+    result = dict(id=name, status='PASS', initialFailureReleased=True, healthyRetry=True,
+                  persistedNativeRetry=route == 'desktop')
+    stage_receipt(out / 'result.json', result)
+    runner.remove_completed_installs(case, out)
+    print('CASE settings-presentation.' + name + ': PASS', flush=True)
+    return result
+
+
+@receipt_run
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     profile_argument(parser)
@@ -193,8 +254,12 @@ def main():
         parser.add_argument('--' + name, type=Path, required=True)
     parser.add_argument('--plugins', type=Path, help='wrapper compatibility; reviewed synthetic page')
     parser.add_argument('--route', choices=ROUTES)
+    parser.add_argument('--presentation', choices=['all'] + ['-'.join(pair) for pair in PRESENTATIONS],
+                        help='run the terminal results for the named settings host and failure')
     parser.add_argument('--negative-control', action='store_true')
     args = parser.parse_args()
+    if args.presentation and (args.route or args.negative_control):
+        parser.error('choose a presentation or placement route')
     if args.negative_control and not args.route:
         parser.error('selection control requires one explicit route')
     profile = activate_profile(args.guest_profile); profile.prepare_roots()
@@ -204,6 +269,11 @@ def main():
     with (profile.work_base / '.plugin-settings-host-assets.lock').open('a+') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         args.work_root.mkdir(); args.output.mkdir()
+        if args.presentation:
+            cases = [pair for pair in PRESENTATIONS if args.presentation in ('all', '-'.join(pair))]
+            results = [run_presentation(args, profile, *pair) for pair in cases]
+            stage_receipt(args.output / 'result.json', dict(status='PASS', cases=results))
+            return
         inputs = [Path(__file__), args.source / 'Scripts/dev/fixtures/plugin-settings-entry-routes.qml',
                   args.source / 'Scripts/dev/fixtures/plugin-settings-entry-routes-disk.py',
                   args.source / 'Widgets/NSectionEditor.qml', args.source / 'Modules/Panels/Settings/Tabs/Bar/BarTab.qml',

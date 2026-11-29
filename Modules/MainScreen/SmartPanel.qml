@@ -105,6 +105,18 @@ Item {
     root.closeWatchdogActive = false;
   }
 
+  // A content host can refuse its still-pending presentation without running
+  // the close animation or the close admission for an already-presented page.
+  function abortPendingOpen(generation) {
+    if (generation !== root.presentationGeneration || !root._requestedOpen || !root.isPanelOpen || root.isPanelVisible || root.isClosing)
+      return false;
+    root._cancelPresentationWork();
+    root._requestedOpen = false;
+    root.isPanelOpen = false;
+    PanelService.closedPanel(root);
+    return true;
+  }
+
   // Track actual visibility (delayed until content is loaded and sized)
   property bool isPanelVisible: false
 
@@ -881,10 +893,7 @@ Item {
     if (owner !== root && PanelService.willOpenPanel(root) === false) {
       // A plugin's final behavior can become known only after construction.
       // A refused late claim must not show an unowned competing surface.
-      root._cancelPresentationWork();
-      root._requestedOpen = false;
-      root.isPanelOpen = false;
-      root.isPanelVisible = false;
+      root.abortPendingOpen(generation);
       return;
     }
     if (generation !== root.presentationGeneration || !root._requestedOpen || root.isClosing)

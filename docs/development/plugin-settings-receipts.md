@@ -33,6 +33,28 @@ inventory does not claim acceptance of every plugin's domain behavior.
 The observation contract requires ConfigQml 0.5.5. Its adapters keep the new
 members off legacy QML owners, so those members cannot shadow enclosing IDs.
 
+## Required evidence for presentation changes
+
+Editor readiness is not page readiness. The generic popup waits for its page
+before opening, and replaces a displayed page only after the replacement loads.
+A failed replacement leaves the old page, draft and receipt owner in place.
+The dedicated desktop dialog still uses the native live-field dismissal and
+save contract; it does not acquire a generic Apply capability.
+
+For changes to these routes, run the following inside the project's verified
+Niri test VM with disk-backed `TMPDIR`, fresh workspaces, and the guest profile
+that matches its UUID, Wayland session and work/journal roots:
+
+| Route | Required runtime evidence |
+| --- | --- |
+| Plugin panels | `Scripts/dev/plugin-panel-invocation-regression.py --terminal-results --workspace <fresh-dir>`: compile and creation errors release the host; cancelled opens cannot settle again or affect the next panel. |
+| Settings presentation | `Scripts/dev/plugin-settings-entry-routes-regression.py --source "$PWD" --guest-profile <profile> --work-root <fresh-work-dir> --output <fresh-journal-dir> --presentation all`: both real hosts report initial page failures and release the editor/dialog; generic reload failure retains input; the desktop native write failure retains the dialog through retry. |
+| Settings acknowledgment | Run the same settings driver without `--presentation`: the real tab routes retain the page on failed writes, check persisted data, and reject a delayed acknowledgment from a prior session. |
+
+Retain the route receipts and logs in addition to the existing lint and static
+settings contract results. Static checks alone do not prove native dismissal
+or acknowledgment ownership.
+
 ## Historical pre-cutover save transport
 
 Until I5 replaces the plugin settings owner with configqml, `saveSettings(callback)`

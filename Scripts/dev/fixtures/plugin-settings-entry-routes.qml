@@ -1,3 +1,4 @@
+import ConfigQml 1.0
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -46,9 +47,11 @@ property var sectionEditor: null
 property var receipt: null
 property var failedPage: null
 property var failedEditor: null
+property var lateAcknowledgment: null
+property var reopenedEditor: null
 FileView {
   id: manifestFile
-  path: Settings.configDir + "plugins/values-fixture/manifest.json"
+  path: Settings.configDir + "plugins/values-fixture/" + Quickshell.env("PHA_ROUTE_PLUGIN_VERSION") + "/manifest.json"
   blockLoading: true
   printErrors: false
 }
@@ -254,9 +257,19 @@ function drive() {
   } else if (phase === "open-edit" && !popup.visible) {
     open("edit-page");
   } else if (phase === "edit-page" && popup.opened && popup.settingsPage) {
+    popup._runtimeReadOverride = function (reader, observation, complete) {
+      var primitives = ConfigPrimitives.forOverlay(reader) || ConfigPrimitives.forStore(reader);
+      primitives.readProjection.synchronize(observation, function (result) {
+        root.lateAcknowledgment = function () {
+          complete(result);
+        };
+        complete(result);
+      });
+    };
     edit("route-edited");
     apply("edited");
   } else if (phase === "edited" && accepted() && selectedText.text === "route-edited") {
+    popup._runtimeReadOverride = null;
     observe("edited", "stage-field-reset");
   } else if (phase === "stage-field-reset") {
     check(popup.settingsPage.labelField.reset() && popup.settingsPage.labelField.value === "shared", "field Reset inherited presentation");
@@ -307,6 +320,17 @@ function drive() {
     observe("replacement", "finish");
   } else if (phase === "finish") {
     check(popup.confirmDiscard(), "explicit stale discard");
+    phase = "reopen-after-discard";
+  } else if (phase === "reopen-after-discard" && !popup.visible) {
+    open("deliver-stale");
+  } else if (phase === "deliver-stale" && popup.opened && popup.settingsPage) {
+    check(!!lateAcknowledgment && popup._editor !== failedEditor, "late receipt belongs to a distinct prior session");
+    reopenedEditor = popup._editor;
+    lateAcknowledgment();
+    phase = "verify-stale";
+  } else if (phase === "verify-stale") {
+    check(!receipt && popup.visible && popup._editor === reopenedEditor, "late receipt cannot acknowledge or close the reopened session");
+    check(popup.confirmDiscard(), "reopened presentation still owns dismissal");
     console.log("PLUGIN_SETTINGS_ENTRY_ROUTES: PASS " + route);
     Qt.exit(0);
   }

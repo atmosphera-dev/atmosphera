@@ -981,7 +981,7 @@ def shell_boundary(source, overrides=None):
     paths = ('Services/Plugins/PluginLoader.qml', 'Services/Plugins/PluginContract.js',
              'Services/Plugins/PluginView.qml', 'Services/Plugins/PluginSettingsSession.qml',
              'Services/Plugins/PluginSettingsPageApi.qml', 'Services/Plugins/PluginSettingsFields.qml',
-             'Widgets/NPluginSettingsPopup.qml')
+             'Widgets/NPluginSettingsPopup.qml', 'Widgets/NPluginSettingsPageLoader.qml')
     for name in paths:
         unit = parsed(source / name, overrides.get(name))
         units[name] = unit
@@ -1053,10 +1053,13 @@ def shell_boundary(source, overrides=None):
                compact(units[name], node) not in ('editor.apply(editor.values,completed)', 'editor.apply(editor.values,callback)'):
                 issues.append(dict(file=name, code='generic-apply-values-identity'))
     popup = units[paths[6]]
-    if not any(node.type == 'call_expression' and compact(popup, node) ==
-               'settingsLoader.setSource(settingsSession.settingsUrl,PluginLoader.initialProperties(settingsSession.settingsEntryPoint,settingsSession.settingsUrl,_pageApi,{}))'
+    if not any(node.type == 'call_expression' and compact(popup, node).startswith(
+               'nextLoader.loadPage(settingsSession.settingsEntryPoint,settingsSession.settingsUrl,_pageApi,{},')
                for node in walk(popup.tree.root_node)):
         issues.append(dict(file=paths[6], code='popup-construction-bypasses-selected-page-api'))
+    require(paths[7], 'loadPage', lambda unit, fn: contains(unit, fn,
+            'setSource(url,PluginLoader.initialProperties(entryPoint,url,api,context))'),
+            'settings-page-loader-bypasses-admission')
     # A new alternative host cannot instantiate another generic page adapter or
     # field owner. Runtime non-generic editor APIs remain intentionally additive.
     for directory in ('Services', 'Widgets', 'Modules'):
@@ -1091,6 +1094,7 @@ def shell_controls(source):
         ('direct-conditional', 'Services/Plugins/PluginLoader.qml', 'initial = initialProperties(entryPoint, component.url, api, context);', 'if (false) initial = initialProperties(entryPoint, component.url, api, context);', 'direct-construction-bypasses-admission'),
         ('view', 'Services/Plugins/PluginView.qml', 'PluginLoader.initialProperties(entryPoint, url, api, context)', '({pluginApi: api})', 'view-construction-bypasses-admission'),
         ('popup', 'Widgets/NPluginSettingsPopup.qml', 'settingsSession.settingsUrl, _pageApi, {}', 'settingsSession.settingsUrl, currentPluginApi, {}', 'popup-construction-bypasses-selected-page-api'),
+        ('settings-loader', 'Widgets/NPluginSettingsPageLoader.qml', 'PluginLoader.initialProperties(entryPoint, url, api, context)', '({pluginApi: api})', 'settings-page-loader-bypasses-admission'),
         ('apply', 'Services/Plugins/PluginSettingsSession.qml', 'editor.apply(editor.values, completed)', 'editor.apply(pageApi.pluginSettings, completed)', 'generic-apply-values-identity'),
         ('capture', 'Services/Plugins/PluginSettingsSession.qml', 'currentPluginApi.createSettingsEditor(true)', 'currentPluginApi.createSettingsEditor()', 'session-field-capture-required'),
         ('contract', 'Services/Plugins/PluginContract.js', 'apiRole(entryPoint) !== "settings-editor" ||', 'true ||', 'generic-capability-role-check'),

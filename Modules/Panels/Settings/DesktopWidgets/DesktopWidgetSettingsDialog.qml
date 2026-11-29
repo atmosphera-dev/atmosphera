@@ -25,18 +25,21 @@ Popup {
   property var settingsCache: ({})
   // Plugin settings page currently loaded through PluginLoader (empty for core pages)
   property string _pluginEntry: ""
-  property var _pluginContext: null
-  property var _pluginInitial: null
+  property bool _pluginLoading: false
   property var _releasePluginPresentation: null
   property string _retiringPlugin: ""
 
   function _finishPluginPresentation() {
-    if (!_releasePluginPresentation)
-      return;
-    settingsLoader.source = "";
-    _releasePluginPresentation();
+    if (_pluginEntry) {
+      settingsLoader.clearPage();
+      _pluginLoading = false;
+      _pluginEntry = "";
+    }
+    const release = _releasePluginPresentation;
     _releasePluginPresentation = null;
     _retiringPlugin = "";
+    if (release)
+      release();
   }
 
   onClosed: _finishPluginPresentation()
@@ -139,7 +142,7 @@ Popup {
   y: _positioned.y
 
   onOpened: {
-    if (widgetData && widgetId) {
+    if (widgetData && widgetId && !settingsLoader.item && !_pluginLoading) {
       loadWidgetSettings();
     }
     forceActiveFocus();
@@ -220,30 +223,22 @@ Popup {
           width: scrollView.availableWidth
           spacing: Style.marginM
 
-          Loader {
+          NPluginSettingsPageLoader {
             id: settingsLoader
             Layout.fillWidth: true
             Layout.preferredWidth: 500
-            onStatusChanged: {
-              if (status === Loader.Error) {
-                Logger.e("DesktopWidgetSettingsDialog", "Settings loader error:", settingsLoader.errorString(), "source:", source);
-              } else if (status === Loader.Ready) {
-                Logger.d("DesktopWidgetSettingsDialog", "Settings loader ready:", source);
-              }
-            }
             onLoaded: {
-              if (item) {
-                if (root._pluginContext)
-                  PluginLoader.applyLateContext(item, root._pluginEntry, root._pluginContext, root._pluginInitial);
-                Qt.callLater(() => {
-                  var firstInput = findFirstFocusable(item);
-                  if (firstInput) {
-                    firstInput.forceActiveFocus();
-                  } else {
-                    focusScope.forceActiveFocus();
-                  }
-                });
-              }
+              if (!root._pluginEntry)
+                focusPage(item);
+            }
+
+            function focusPage(page) {
+              Qt.callLater(() => {
+                if (item !== page || !root.visible)
+                  return;
+                var firstInput = findFirstFocusable(page);
+                (firstInput || focusScope).forceActiveFocus();
+              });
             }
 
             function findFirstFocusable(item) {
@@ -400,12 +395,23 @@ Popup {
     };
   }
 
-  // Retain the per-load editing context for initial and onLoaded delivery.
   function loadPluginSettings(entryPoint, url, api, context) {
     _pluginEntry = entryPoint;
-    _pluginContext = context;
-    _pluginInitial = PluginLoader.initialProperties(entryPoint, url, api, context);
-    settingsLoader.setSource(url, _pluginInitial);
+    _pluginLoading = true;
+    settingsLoader.loadPage(entryPoint, url, api, context, function (page, error) {
+      root._pluginLoading = false;
+      if (page)
+        settingsLoader.focusPage(page);
+      else
+        root._pluginOpeningFailed(api.pluginId, error);
+    });
+  }
+
+  function _pluginOpeningFailed(pluginId, error) {
+    Service.recordPluginError(pluginId, "desktopWidgetSettings", error);
+    ToastService.showError(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.settings-error-not-loaded"));
+    // Let the live editor decide when it is safe to close, as on user Close.
+    root.requestClose();
   }
 
   function loadWidgetSettings() {
@@ -419,8 +425,9 @@ Popup {
       var pluginDir = Registry.getPluginDir(pluginId);
       var api = Service.getPluginAPI(pluginId);
 
-      if (Service.canPresentPlugin(pluginId) && manifest?.entryPoints?.desktopWidgetSettings) {
-        var settingsUrl = "file://" + pluginDir + "/" + manifest.entryPoints.desktopWidgetSettings;
+      const entry = manifest?.entryPoints?.desktopWidgetSettings;
+      if (Service.canPresentPlugin(pluginId) && api && pluginDir && typeof entry === "string" && entry.trim()) {
+        var settingsUrl = "file://" + pluginDir + "/" + entry;
 
         _releasePluginPresentation = Service.registerPluginPresentation(pluginId, function () {
           root._retiringPlugin = pluginId;
@@ -428,11 +435,7 @@ Popup {
         });
         loadPluginSettings("desktopWidgetSettings", settingsUrl, api, _desktopSettingsContext());
       } else {
-        Logger.w("DesktopWidgetSettingsDialog", "Plugin does not have desktop widget settings:", pluginId);
-
-        // Generic settings belong to PluginSettingsSession, selected before
-        // presentation by DesktopWidgetRegistry. This live-field host cannot
-        // load one or publish a generic page on Close.
+        _pluginOpeningFailed(pluginId, "No dedicated settings entry for the selected plugin");
       }
 
       return;
@@ -445,7 +448,6 @@ Popup {
       var fullPath = Qt.resolvedUrl(Quickshell.shellDir + "/Modules/Panels/Settings/DesktopWidgets/" + source);
       Logger.d("DesktopWidgetSettingsDialog", "fullPath:", fullPath);
       _pluginEntry = "";
-      _pluginContext = null;
       settingsLoader.setSource(fullPath, {
                                  "widgetData": widgetData,
                                  "widgetMetadata": DesktopWidgetRegistry.widgetMetadata[widgetId]

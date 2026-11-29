@@ -22,11 +22,9 @@ SmartPanel {
 
   // Plugin instance
   property var pluginInstance: null
-  property int _loadGeneration: 0
+  property var _openRequest: null
+  signal openSettled(string pluginId, string result)
   panelBehaviorReady: currentPluginId === "" || pluginInstance !== null
-
-  // Reference to the plugin content loader (set when panel content is created)
-  property var contentLoader: null
 
   Connections {
     target: Service
@@ -42,8 +40,7 @@ SmartPanel {
                                            "screen": root.screen
                                          })
   on_PluginContextChanged: {
-    if (contentLoader)
-      PluginLoader.applyLateContext(contentLoader.item, "panel", _pluginContext, {});
+    PluginLoader.applyLateContext(pluginInstance, "panel", _pluginContext, {});
   }
 
   // Pass through anchor properties from plugin panel content.
@@ -113,113 +110,102 @@ SmartPanel {
         id: pluginContentItem
         anchors.fill: parent
 
-        // Plugin content loader, pluginApi is injected synchronously in loadPluginPanel()
         Loader {
           id: pluginContentLoader
           anchors.fill: parent
-          active: false
-          onLoaded: PluginLoader.applyLateContext(item, "panel", root._pluginContext, {})
-        }
-      }
-
-      Component.onCompleted: {
-        // Store reference to the loader so loadPluginPanel can access it
-        root.contentLoader = pluginContentLoader;
-
-        // Load plugin panel content if assigned
-        if (root.currentPluginId !== "") {
-          root.loadPluginPanel(root.currentPluginId);
-        }
-      }
-    }
-  }
-
-  // Load a plugin's panel content
-  function loadPluginPanel(pluginId) {
-    const generation = ++root._loadGeneration;
-    if (!Service.isPluginLoaded(pluginId)) {
-      Logger.w("PluginPanelSlot", "Plugin not loaded:", pluginId);
-      return false;
-    }
-
-    var plugin = Service.loadedPlugins[pluginId];
-    if (!plugin || !plugin.manifest) {
-      Logger.w("PluginPanelSlot", "Plugin data not found:", pluginId);
-      return false;
-    }
-
-    if (!plugin.manifest.entryPoints || !plugin.manifest.entryPoints.panel) {
-      Logger.w("PluginPanelSlot", "Plugin does not provide a panel:", pluginId);
-      return false;
-    }
-
-    // Check if loader is available
-    if (!root.contentLoader) {
-      Logger.e("PluginPanelSlot", "Content loader not available yet");
-      return false;
-    }
-
-    var api = root.currentPluginApi;
-    if (!api)
-      return false;
-
-    // Clear any stale pluginInstance before loading new content
-    root.pluginInstance = null;
-
-    var pluginDir = Registry.getPluginDir(pluginId);
-    var panelPath = pluginDir + "/" + plugin.manifest.entryPoints.panel;
-
-    Logger.i("PluginPanelSlot", "Loading panel for plugin:", pluginId, "in slot", root.slotNumber);
-
-    var component = Qt.createComponent("file://" + panelPath, Component.PreferSynchronous, root);
-
-    if (component.status === Component.Ready) {
-      finalizePluginLoad(pluginId, component, api);
-      return true;
-    } else if (component.status === Component.Loading) {
-      // Handle async component loading - wait for it to be ready
-      Logger.d("PluginPanelSlot", "Component loading asynchronously for:", pluginId);
-      component.statusChanged.connect(function () {
-        if (generation !== root._loadGeneration || !root.isPanelOpen || root.isClosing)
-          return;
-        if (component.status === Component.Ready) {
-          root.finalizePluginLoad(pluginId, component, api);
-          // Force SmartPanel to recalculate position now that content is ready
-          if (root.isPanelVisible) {
-            root.setPosition();
+          property var request: null
+          onLoaded: root._contentReady(request, item)
+          onStatusChanged: {
+            if (status === Loader.Error && root._isPending(request))
+              root._failOpen(request, PluginLoader.failureMessage(request.probe, request.url));
           }
-        } else if (component.status === Component.Error) {
-          Service.recordPluginError(pluginId, "panel", component.errorString());
         }
-      });
-      return true; // Will be loaded asynchronously
-    } else if (component.status === Component.Error) {
-      Service.recordPluginError(pluginId, "panel", component.errorString());
-      return false;
-    }
+      }
 
-    return false;
+      Component.onCompleted: root._scheduleLoad(pluginContentLoader)
+    }
   }
 
-  // Helper function to finalize plugin content loading
-  function finalizePluginLoad(pluginId, component, api) {
-    // The panel reads its opening screen while its content is created.
-    api.panelHost = root;
+  function _isPending(request) {
+    return request && _openRequest === request && isPanelOpen && !isClosing;
+  }
 
-    // The shared loader supplies the values: declared ones as initial properties
-    // (available from the first binding evaluation), inherited ones after creation
-    root.contentLoader.active = true;
-    var initial = PluginLoader.initialProperties("panel", component.url, api, _pluginContext);
-    root.contentLoader.setSource(component.url, initial);
+  function _scheduleLoad(loader) {
+    const request = _openRequest;
+    if (!request)
+      return;
+    loader.request = request;
+    // Leave the outer Loader's creation stack before a failure can reset it.
+    Qt.callLater(function () {
+      if (root._isPending(request))
+        root._loadPanel(request, loader);
+    });
+  }
 
-    if (root.contentLoader.item) {
-      root.pluginInstance = root.contentLoader.item;
-      root.currentPluginId = pluginId;
-
-      Logger.i("PluginPanelSlot", "Panel loaded for:", pluginId);
-    } else {
-      Logger.e("PluginPanelSlot", "Failed to get loader item for:", pluginId);
+  function _loadPanel(request, loader) {
+    const id = request.api.pluginId;
+    const entry = Service.loadedPlugins[id]?.manifest?.entryPoints?.panel;
+    if (!entry) {
+      _failOpen(request, "No panel entry for the selected plugin");
+      return;
     }
+    request.url = "file://" + Registry.getPluginDir(id) + "/" + entry;
+    const probe = Qt.createComponent(request.url, Component.PreferSynchronous, root);
+    request.probe = probe;
+    function probeReady() {
+      if (!root._isPending(request) || probe?.status === Component.Loading)
+        return;
+      if (probe?.status !== Component.Ready) {
+        root._failOpen(request, PluginLoader.failureMessage(probe, request.url));
+        return;
+      }
+      try {
+        loader.setSource(probe.url, PluginLoader.initialProperties("panel", probe.url, request.api, root._pluginContext));
+      } catch (error) {
+        root._failOpen(request, String(error));
+      }
+    }
+    if (probe?.status === Component.Loading)
+      probe.statusChanged.connect(probeReady);
+    else
+      probeReady();
+  }
+
+  function _contentReady(request, item) {
+    if (!_isPending(request))
+      return;
+    PluginLoader.applyLateContext(item, "panel", _pluginContext, {});
+    if (_isPending(request))
+      pluginInstance = item;
+  }
+
+  function _failOpen(request, error) {
+    if (!_isPending(request) || request.failure)
+      return;
+    request.failure = error;
+    // Loader status callbacks can be synchronous with creation. Don't unload
+    // the outer Loader from inside the inner Loader's status handler.
+    Qt.callLater(function () {
+      if (!root._isPending(request))
+        return;
+      root._settleOpen(request, "failed", true);
+      Service.recordPluginError(request.api.pluginId, "panel", error);
+    });
+  }
+
+  function _settleOpen(request, result, abort) {
+    if (!request || _openRequest !== request)
+      return;
+    const generation = presentationGeneration;
+    _openRequest = null;
+    const id = request.api.pluginId;
+    if (request.probe)
+      request.probe.destroy();
+    if (result !== "opened")
+      _releaseInstance();
+    if (abort)
+      abortPendingOpen(generation);
+    openSettled(id, result);
   }
 
   function presentInstance(api, buttonItem) {
@@ -227,10 +213,17 @@ SmartPanel {
       unloadPluginPanel();
     currentPluginApi = api;
     currentPluginId = api.pluginId;
+    const request = {
+      api: api,
+      url: "",
+      probe: null,
+      failure: ""
+    };
+    _openRequest = request;
     api.panelHost = root;
     open(buttonItem);
     if (!isPanelOpen)
-      _releaseInstance();
+      _settleOpen(request, "cancelled", false);
     // True means the request was accepted. A late admission check may still
     // refuse it once the plugin content declares its panel behavior.
     return isPanelOpen;
@@ -243,7 +236,7 @@ SmartPanel {
 
   // Unload current plugin panel
   function unloadPluginPanel() {
-    root._loadGeneration++;
+    _settleOpen(_openRequest, "cancelled", false);
     root._releaseInstance();
     if (root.currentPluginId === "") {
       return;
@@ -251,10 +244,6 @@ SmartPanel {
 
     Logger.i("PluginPanelSlot", "Unloading panel from slot", root.slotNumber);
 
-    if (root.contentLoader) {
-      root.contentLoader.active = false;
-      root.contentLoader.sourceComponent = null;
-    }
     root.pluginInstance = null;
     root.currentPluginId = "";
     root.currentPluginApi = null;
@@ -266,16 +255,16 @@ SmartPanel {
   }
   Component.onDestruction: _releaseInstance()
 
-  // A late admission refusal clears isPanelOpen without emitting closed.
-  onIsPanelOpenChanged: {
-    if (!isPanelOpen)
-      _releaseInstance();
+  onOpened: _settleOpen(_openRequest, "opened", false)
+  onIsClosingChanged: {
+    if (isClosing)
+      _settleOpen(_openRequest, "cancelled", false);
   }
-
-  onClosed: {
-    root._loadGeneration++;
-    // Clear stale references when panel closes (content is destroyed by SmartPanel)
-    root.pluginInstance = null;
-    root.contentLoader = null;
+  onIsPanelOpenChanged: {
+    if (!isPanelOpen) {
+      _settleOpen(_openRequest, "cancelled", false);
+      _releaseInstance();
+      pluginInstance = null;
+    }
   }
 }
