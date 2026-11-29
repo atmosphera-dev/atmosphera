@@ -73,6 +73,10 @@ your-plugin/
 7. **Unloading** — Cleanly unloaded when disabled
 8. **Uninstallation** — Plugin folder removed from disk
 
+For plugin IPC, copy the exact selector from `plugin list`: `<source>:<id>` for
+a catalog install or `local:<id>` for a direct install without a source. A bare
+ID is shorthand only when it matches a single target for that command.
+
 ## Plugin API
 
 Every plugin component receives a `pluginApi` object. A bar, control-center or

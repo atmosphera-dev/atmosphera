@@ -136,7 +136,6 @@ ColumnLayout {
             baseSize: Style.baseWidgetSize * 0.7
             onToggled: checked => {
               Registry.setSourceEnabled(modelData.url, checked);
-              Service.refreshAvailablePlugins();
               ToastService.showNotice(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.refresh-refreshing"));
             }
           }
@@ -264,7 +263,6 @@ ColumnLayout {
             var success = sourceDialog.editingUrl ? Registry.editPluginSource(sourceDialog.editingUrl, sourceNameInput.text, url) : Registry.addPluginSource(sourceNameInput.text, url);
             if (success) {
               ToastService.showNotice(I18n.tr("panels.plugins.title"), sourceDialog.editingUrl ? I18n.tr("panels.plugins.sources-edit-dialog-success") : I18n.tr("panels.plugins.sources-add-dialog-success"));
-              Service.refreshAvailablePlugins();
               sourceDialog.close();
             } else {
               ToastService.showError(I18n.tr("panels.plugins.title"), sourceDialog.editingUrl ? I18n.tr("panels.plugins.sources-edit-dialog-error") : I18n.tr("panels.plugins.sources-add-dialog-error"));

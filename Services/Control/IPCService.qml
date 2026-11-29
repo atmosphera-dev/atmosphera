@@ -39,38 +39,24 @@ Singleton {
     if (!generic)
       return false;
     const screen = Quickshell.screens.find(output => output.name === screenName);
-    if (screen)
-      Service.invokePluginPanel(root._resolvePluginKey(generic[2]), generic[1], screen);
+    if (screen) {
+      const result = root._invokePluginPanel(generic[2], generic[1], screen);
+      if (result)
+        Logger.w("IPC", result);
+    }
     return true;
   }
 
-  // Resolve a bare plugin ID or a source-qualified key used by the registries.
-  function _resolvePluginKey(id) {
-    if (id.indexOf(":") !== -1 || Service.isPluginLoaded(id)) {
-      return id;
-    }
-    var installed = Registry.installedPlugins;
-    for (var key in installed) {
-      if (key.endsWith(":" + id)) {
-        return key;
-      }
-    }
-    var meta = root._findAvailablePlugin(id);
-    if (meta && meta.source && meta.source.url) {
-      return Registry.generateCompositeKey(id, meta.source.url);
-    }
-    return id;
+  function _pluginTargetError(id, target, missing) {
+    return target.choices.length ? "ambiguous plugin ID: " + id + " (use " + target.choices.join(", ") + ")" : missing + ": " + id;
   }
 
-  // Find a plugin's catalog metadata (from enabled sources) by bare id.
-  function _findAvailablePlugin(id) {
-    var avail = Service.availablePlugins || [];
-    for (var i = 0; i < avail.length; i++) {
-      if (avail[i].id === id) {
-        return avail[i];
-      }
-    }
-    return null;
+  function _invokePluginPanel(id, operation, screen) {
+    const target = Service.resolvePluginTarget(id, false);
+    if (!target.key)
+      return root._pluginTargetError(id, target, "plugin not found");
+    Service.invokePluginPanel(target.key, operation, screen);
+    return "";
   }
 
   // Helper for index-based notification lookups in IPC
@@ -924,47 +910,22 @@ Singleton {
     target: "plugin"
     // List installed + available plugins with state (JSON array)
     function list(): string {
-      var out = [];
-      var installed = Registry.installedPlugins;
-      var installedBare = {};
-      for (var key in installed) {
-        var m = installed[key] || {};
-        var bare = key.replace(/^[a-f0-9]{6}:/, "");
-        installedBare[bare] = true;
-        out.push({
-                   "id": key,
-                   "name": m.name || "",
-                   "version": m.version || "",
-                   "enabled": Registry.isPluginEnabled(key),
-                   "downloaded": Registry.isPluginDownloaded(key)
-                 });
-      }
-      var avail = Service.availablePlugins || [];
-      for (var i = 0; i < avail.length; i++) {
-        var a = avail[i];
-        if (a && a.id && !installedBare[a.id]) {
-          out.push({
-                     "id": a.id,
-                     "name": a.name || "",
-                     "version": a.version || "",
-                     "enabled": false,
-                     "downloaded": false
-                   });
-        }
-      }
-      return JSON.stringify(out);
+      return JSON.stringify(Service.listPluginTargets());
     }
 
     function enable(id: string): string {
-      var key = root._resolvePluginKey(id);
-      if (Registry.isPluginEnabled(key)) {
+      const target = Service.resolvePluginTarget(id, true);
+      const key = target.key;
+      if (!key)
+        return root._pluginTargetError(id, target, "plugin not found");
+      if (Registry.isPluginDownloaded(key) && Registry.isPluginEnabled(key)) {
         return "already enabled: " + key;
       }
       if (Registry.isPluginDownloaded(key)) {
         return Service.enablePlugin(key, false) ? "enabled: " + key : "enable failed: " + key;
       }
       // Not downloaded — install from its catalog source first (covers bundled plugins)
-      var meta = root._findAvailablePlugin(id);
+      var meta = Service.findAvailablePlugin(key);
       if (!meta) {
         return "plugin not found: " + id;
       }
@@ -979,7 +940,10 @@ Singleton {
     }
 
     function disable(id: string): string {
-      var key = root._resolvePluginKey(id);
+      const target = Service.resolvePluginTarget(id, false);
+      const key = target.key;
+      if (!key)
+        return root._pluginTargetError(id, target, "not enabled");
       if (!Registry.isPluginEnabled(key)) {
         return "not enabled: " + key;
       }
@@ -988,11 +952,14 @@ Singleton {
     }
 
     function install(id: string): string {
-      var key = root._resolvePluginKey(id);
+      const target = Service.resolvePluginTarget(id, true);
+      const key = target.key;
+      if (!key)
+        return root._pluginTargetError(id, target, "plugin not found");
       if (Registry.isPluginDownloaded(key)) {
         return "already installed: " + key;
       }
-      var meta = root._findAvailablePlugin(id);
+      var meta = Service.findAvailablePlugin(key);
       if (!meta) {
         return "plugin not found: " + id;
       }
@@ -1005,7 +972,10 @@ Singleton {
     }
 
     function uninstall(id: string): string {
-      var key = root._resolvePluginKey(id);
+      const target = Service.resolvePluginTarget(id, false);
+      const key = target.key;
+      if (!key)
+        return root._pluginTargetError(id, target, "not installed");
       if (!Registry.isPluginDownloaded(key)) {
         return "not installed: " + key;
       }
@@ -1017,31 +987,31 @@ Singleton {
       return "uninstalling (async): " + id;
     }
 
-    function openSettings(key: string) {
-      var manifest = Registry.getPluginManifest(key);
-      if (!manifest) {
-        Logger.w("IPC", "Plugin not found:", key);
-        return;
-      }
+    function openSettings(id: string): string {
+      const target = Service.resolvePluginTarget(id, false);
+      if (!target.key)
+        return root._pluginTargetError(id, target, "plugin not found");
+      const manifest = Registry.getPluginManifest(target.key);
       if (!manifest.entryPoints?.settings) {
-        Logger.w("IPC", "Plugin has no settings entry point:", key);
-        return;
+        Logger.w("IPC", "Plugin has no settings entry point:", target.key);
+        return "";
       }
       root.screenDetector.withCurrentScreen(screen => {
         BarService.openPluginSettings(screen, manifest);
       });
+      return "";
     }
 
-    function openPanel(key: string) {
-      Service.invokePluginPanel(root._resolvePluginKey(key), "open");
+    function openPanel(key: string): string {
+      return root._invokePluginPanel(key, "open");
     }
 
-    function closePanel(key: string) {
-      Service.invokePluginPanel(root._resolvePluginKey(key), "close");
+    function closePanel(key: string): string {
+      return root._invokePluginPanel(key, "close");
     }
 
-    function togglePanel(key: string) {
-      Service.invokePluginPanel(root._resolvePluginKey(key), "toggle");
+    function togglePanel(key: string): string {
+      return root._invokePluginPanel(key, "toggle");
     }
   }
 
