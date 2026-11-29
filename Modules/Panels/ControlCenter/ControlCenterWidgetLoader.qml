@@ -69,16 +69,14 @@ Item {
     };
   }
 
-  function _instanceApi() {
-    return PluginInstances.apiFor(root.widgetId.substring(7), _instancePlacement());
-  }
+  readonly property var _placedApi: _isPlugin ? PluginInstances.apiFor(root.widgetId.substring(7), _instancePlacement()) : null
+  on_PlacedApiChanged: _repointInstanceApi()
 
   function _repointInstanceApi() {
     if (!loader.item || !("pluginApi" in loader.item))
       return;
-    var api = _instanceApi();
-    if (api && loader.item.pluginApi !== api)
-      loader.item.pluginApi = api;
+    if (loader.item.pluginApi !== _placedApi)
+      loader.item.pluginApi = _placedApi;
   }
 
   onListSectionChanged: _repointInstanceApi()
@@ -101,7 +99,7 @@ Item {
       PluginLoader.recordLoadFailure(pluginKey, "controlCenterWidget", comp, _pluginUrl);
       return;
     }
-    _pluginInitial = PluginLoader.initialProperties("controlCenterWidget", _pluginUrl, _instanceApi(), _currentContext);
+    _pluginInitial = PluginLoader.initialProperties("controlCenterWidget", _pluginUrl, _placedApi, _currentContext);
     loader.setSource(_pluginUrl, _pluginInitial);
   }
 
@@ -133,6 +131,7 @@ Item {
 
       if (root._isPlugin) {
         PluginLoader.applyLateContext(item, "controlCenterWidget", root._currentContext, root._pluginInitial);
+        root._repointInstanceApi();
       } else {
         // Apply properties to loaded widget
         for (var prop in widgetProps) {

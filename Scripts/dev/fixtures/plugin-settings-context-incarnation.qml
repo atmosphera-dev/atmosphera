@@ -19,6 +19,8 @@ ShellRoot {
   property var next: null
   property string token: ""
   property var refusal: null
+  property bool mappingSaved: false
+  property bool placementRetired: false
   property var placement: family === "global" ? {
                                                   kind: "bar",
                                                   list: "global",
@@ -40,7 +42,7 @@ ShellRoot {
 }
 FileView {
   id: manifest
-  path: Settings.configDir + "plugins/catwalk/manifest.json"
+  path: Quickshell.env("PHA_INCARNATION_MANIFEST")
   blockLoading: true
 }
 function check(ok, label) {
@@ -94,6 +96,11 @@ function begin() {
         }
       };
       selected = PluginInstances.apiFor("catwalk", placement);
+      if (!original)
+        selected.settingsErrorChanged.connect(function () {
+          if (selected?.settingsError === "overlay-identity")
+            Qt.callLater(checkRetirement);
+        });
       phase = "ready";
     } catch (error) {
       fail(error);
@@ -104,6 +111,22 @@ function retired() {
   check(context.current() === false, "old incarnation explicitly false");
   var values = context.settingsView;
   check(Object.isFrozen(values) && Object.keys(values).length === 0, "old incarnation empty immutable read");
+}
+function checkRetirement() {
+  if (phase !== "mapping-save" || selected?.settingsError !== "overlay-identity")
+    return;
+  try {
+    retired();
+    check(!selected.settingsReady, "API readiness fences incarnation");
+    check(!selected.createSettingsEditor(true), "old editor cannot recapture index");
+    check(!selected.createSettingsPreview(), "old preview cannot recapture index");
+    check(selected.saveSettings(function (result) {
+      root.refusal = result;
+    }) === false, "old native save admission refuses");
+    placementRetired = true;
+  } catch (error) {
+    fail(error);
+  }
 }
 function drive() {
   check(Date.now() - since < 18000, "finite native operation");
@@ -153,13 +176,13 @@ function drive() {
     Settings.store.saveSelected([PluginInstances.address(placement).path], function (result) {
       try {
         check(result.status !== "failed", "owning mapping published");
-        phase = "changed";
+        mappingSaved = true;
       } catch (error) {
         fail(error);
       }
     });
-  } else if (phase === "changed" && selected.runtime.placementToken !== token) {
-    if (original && context.settingsView.minimumThreshold !== 40)
+  } else if (phase === "mapping-save" && original && mappingSaved && selected.runtime.placementToken !== token) {
+    if (context.settingsView.minimumThreshold !== 40)
       return;
     console.log("INCARNATION_OBSERVATION " + JSON.stringify({
                                                               family: family,
@@ -169,21 +192,10 @@ function drive() {
                                                               current: context.current(),
                                                               value: context.settingsView.minimumThreshold
                                                             }));
-    if (original) {
-      check(change === "remove" && context.current() === true && context.settingsView.minimumThreshold === 40, "original follows replacement sibling");
-      console.log("INCARNATION_RED: REPRODUCED " + family);
-      Qt.exit(0);
-      return;
-    }
-    retired();
-    check(!selected.settingsReady && selected.settingsError === "overlay-identity", "API readiness fences incarnation");
-    check(!selected.createSettingsEditor(true), "old editor cannot recapture index");
-    check(!selected.createSettingsPreview(), "old preview cannot recapture index");
-    check(selected.saveSettings(function (result) {
-      root.refusal = result;
-    }) === false, "old native save admission refuses");
-    phase = "refusal";
-  } else if (phase === "refusal" && refusal) {
+    check(change === "remove" && context.current() === true && context.settingsView.minimumThreshold === 40, "original follows replacement sibling");
+    console.log("INCARNATION_RED: REPRODUCED " + family);
+    Qt.exit(0);
+  } else if (phase === "mapping-save" && mappingSaved && placementRetired && refusal && selected === null) {
     retired();
     check(refusal.status === "failed" && refusal.error.code === "overlay-identity", "explicit old-save identity failure");
     if (change === "identity" || change === "absent") {

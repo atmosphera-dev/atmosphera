@@ -55,6 +55,7 @@ QtObject {
   // displayed address. Member/override/base edits keep this handle-local token.
   property string _placementToken: ""
   readonly property bool _placementReplaced: runtime !== null && runtime.placementToken !== _placementToken
+  property bool _retired: false
   property int _pendingSettingsSaves: 0
   property var _lastSettingsSave: null
   property var _settingsSaveWaiters: []
@@ -68,9 +69,9 @@ QtObject {
   property var _previewGeneration: null
   property bool _constructed: false
   readonly property var _sharedPreviewBase: base && base.settingsPreviewOwner ? base.settingsPreviewOwner.baseScope : null
-  readonly property bool settingsReady: placement ? runtime !== null && runtime.ready && !_placementReplaced : !!base?.settingsReady
-  readonly property string settingsError: _openError || (_placementReplaced ? "overlay-identity" : (runtime ? runtime.error : ""))
-  readonly property var pluginSettings: placement ? (runtime && !_placementReplaced ? runtime.values : null) : base?.pluginSettings ?? null
+  readonly property bool settingsReady: !_retired && (placement ? runtime !== null && runtime.ready && !_placementReplaced : !!base?.settingsReady)
+  readonly property string settingsError: _openError || (_placementReplaced || (_retired && placement) ? "overlay-identity" : (runtime ? runtime.error : ""))
+  readonly property var pluginSettings: placement ? (runtime && !_placementReplaced && !_retired ? runtime.values : null) : base?.pluginSettings ?? null
   readonly property var settingsView: placement ? settingsPreviewOwner.values : base?.settingsView ?? null
   readonly property var settingsReadOwner: placement ? settingsPreviewOwner.readOwner : base?.settingsReadOwner ?? null
   function readContextValues(source) {
@@ -84,7 +85,7 @@ QtObject {
   }, function () {
     return root.readContextValues(root.pluginSettings);
   }, function () {
-    return Service.getPluginAPI(root.pluginId) === root.base && root.settingsReady;
+    return !root._placementReplaced && !root._retired && Service.getPluginAPI(root.pluginId) === root.base && root.settingsReady;
   })
   property PluginSettingsPreview settingsPreviewOwner: PluginSettingsPreview {
     draftFactory: function () {
@@ -117,7 +118,7 @@ QtObject {
       _inheritedPreview.detach();
       _inheritedPreview = null;
     }
-    if (!_sharedPreviewBase || _placementReplaced)
+    if (!_sharedPreviewBase || _placementReplaced || _retired)
       return;
     _cancelPreviewOpen = PluginInstances.openPreviewView(base, placement, _sharedPreviewBase, function (result) {
       if (!lifetime.alive || root._previewGeneration !== token) {
@@ -130,6 +131,7 @@ QtObject {
     });
   }
   on_SharedPreviewBaseChanged: _refreshPreviewView()
+  on_RetiredChanged: _refreshPreviewView()
 
   Component.onCompleted: {
     if (!placement)
@@ -209,7 +211,7 @@ QtObject {
   function createSettingsEditor(fieldIntent) {
     if (!placement)
       return base?.createSettingsEditor(fieldIntent);
-    if (_placementReplaced)
+    if (_placementReplaced || _retired || _openError)
       return null;
     return PluginInstances.createSettingsEditor(pluginId, placement, base, fieldIntent === true);
   }

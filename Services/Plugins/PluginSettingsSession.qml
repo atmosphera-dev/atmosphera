@@ -19,7 +19,8 @@ QtObject {
   property var currentPlugin: null
   property var currentPluginApi: null
   property var currentInstanceApi: null
-  readonly property bool isInstance: currentInstanceApi !== null
+  readonly property bool isInstance: _instanceSession
+  property bool _instanceSession: false
   property var editor: null
   property var pageApi: null
   property var fields: null
@@ -115,6 +116,7 @@ QtObject {
     }
     settingsUrl = "file://" + directory + "/" + entry;
     currentPlugin = manifest;
+    _instanceSession = instanceApi !== null && instanceApi !== undefined;
     currentInstanceApi = instanceApi || null;
     currentPluginApi = instanceApi || Service.getPluginAPI(key);
     if (!currentPluginApi) {
@@ -193,9 +195,10 @@ QtObject {
   }
   function _capability(base, selected, selectedFields) {
     var result = Object.create(null);
+    var lifetime = base._lifetime ?? base._contextLifetime;
     for (var name of ["pluginId", "pluginDir", "manifest", "mainInstance", "barWidget", "desktopWidget", "launcherProvider", "controlCenterWidget", "panelOpenScreen", "ipcHandlers", "pluginTranslations", "pluginFallbackTranslations", "currentLanguage", "translationVersion", "state", "stateLoaded", "saveState", "getConfig", "openPanel", "closePanel", "togglePanel",
                       "openLauncher", "closeLauncher", "toggleLauncher", "withCurrentScreen", "tr", "trp", "hasTranslation"])
-      _forward(result, base, name);
+      _forward(result, base, lifetime, name);
     Object.assign(result, {
                     scopeKind: selectedFields.scopeKind,
                     runtimeContext: base.settingsContext,
@@ -228,6 +231,8 @@ QtObject {
                         return selectedFields.configurationKeys.indexOf(key) !== -1;
                       }))
                         return false;
+                      if (!lifetime.alive)
+                        return false;
                       if (!root._preview)
                         root._preview = base.createSettingsPreview(selected);
                       return !!root._preview && root._preview.update(patch, function (edits, publish) {
@@ -237,10 +242,10 @@ QtObject {
                   });
     return Object.freeze(result);
   }
-  function _forward(target, source, name) {
+  function _forward(target, source, lifetime, name) {
     Object.defineProperty(target, name, {
                             get: function () {
-                              return source[name];
+                              return lifetime.alive ? source[name] : undefined;
                             },
                             enumerable: true
                           });
@@ -514,6 +519,7 @@ QtObject {
     resetInputs();
     currentPluginApi = null;
     currentInstanceApi = null;
+    _instanceSession = false;
   }
   Component.onDestruction: {
     _lifetime.alive = false;

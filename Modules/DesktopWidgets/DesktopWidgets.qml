@@ -444,16 +444,14 @@ Variants {
               };
             }
 
-            function _instanceApi() {
-              return PluginInstances.apiFor(modelData.id.replace("plugin:", ""), _instancePlacement());
-            }
+            readonly property var _placedApi: _isPlugin ? PluginInstances.apiFor(modelData.id.substring(7), _instancePlacement()) : null
+            on_PlacedApiChanged: _repointInstanceApi()
 
             function _repointInstanceApi() {
               if (!item || !("pluginApi" in item))
                 return;
-              var api = _instanceApi();
-              if (api && item.pluginApi !== api)
-                item.pluginApi = api;
+              if (item.pluginApi !== _placedApi)
+                item.pluginApi = _placedApi;
             }
 
             PluginInvocationPlacement {
@@ -474,7 +472,7 @@ Variants {
                   PluginLoader.recordLoadFailure(pluginKey, "desktopWidget", comp, _pluginUrl);
                   return;
                 }
-                _pluginInitial = PluginLoader.initialProperties("desktopWidget", _pluginUrl, _instanceApi(), _currentContext);
+                _pluginInitial = PluginLoader.initialProperties("desktopWidget", _pluginUrl, _placedApi, _currentContext);
                 setSource(_pluginUrl, _pluginInitial);
               } else {
                 // Core widgets: use explicit URL (inline Component.url
@@ -498,6 +496,7 @@ Variants {
               if (item) {
                 if (_isPlugin) {
                   PluginLoader.applyLateContext(item, "desktopWidget", _currentContext, _pluginInitial);
+                  _repointInstanceApi();
                 }
                 item.parent = widgetsContainer;
               }
