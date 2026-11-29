@@ -38,6 +38,19 @@ ShellRoot {
   property var failedReceipt: null
   property var unloadReceipt: null
   property string directoryMode: ""
+  property bool probeActive: false
+  property var savedOwner: null
+  property int probeChanges: 0
+  readonly property var retryPlacement: ({
+                                           kind: "controlCenter",
+                                           section: "right",
+                                           index: 0
+                                         })
+  readonly property var probeApi: probeActive ? PluginInstances.apiFor(pluginKey, retryPlacement) : null
+  onProbeApiChanged: {
+    if (probeApi && ++probeChanges > 2)
+      fail("PLACEMENT_LIFETIME_ASSERT: failed open churns without a native publication");
+  }
 
   Component {
     id: controlFactory
@@ -218,6 +231,22 @@ ShellRoot {
       });
     } else if (phase === "recovered" && moved === null) {
       check(PluginInstances.entryFor(placement).instanceSettings.label === "global", "recovery did not leak the retired value into the shifted sibling");
+      savedOwner = base.settingsOwner;
+      base.settingsOwner = null;
+      probeActive = true;
+      phase = "open-refusal";
+    } else if (phase === "open-refusal" && probeApi?.settingsError === "overlay-owner") {
+      submit(placement, {
+               op: "set",
+               index: 0,
+               field: "tag",
+               value: "unrelated-publication"
+             }, "unrelated-publication");
+    } else if (phase === "unrelated-publication") {
+      phase = "waiting-for-churn";
+      retryBoundary.start();
+    } else if (phase === "retry-publication" && probeApi?.settingsReady) {
+      check(probeChanges === 2 && probeApi.settingsView.label === "control-right", "new native publication permits exactly one live retry");
       console.log("PLACEMENT_LIFETIME: PASS");
       Qt.exit(0);
     }
@@ -230,6 +259,24 @@ ShellRoot {
     onTriggered: {
       try {
         root.drive();
+      } catch (error) {
+        root.fail(error);
+      }
+    }
+  }
+  Timer {
+    id: retryBoundary
+    interval: 200
+    onTriggered: {
+      try {
+        root.check(root.probeChanges === 1 && root.probeApi.settingsError === "overlay-owner", "failed open is cached until inputs change");
+        root.base.settingsOwner = root.savedOwner;
+        root.submit(root.retryPlacement, {
+                      op: "set",
+                      index: 0,
+                      field: "tag",
+                      value: "retry-publication"
+                    }, "retry-publication");
       } catch (error) {
         root.fail(error);
       }

@@ -49,11 +49,15 @@ Singleton {
   function apiFor(pluginKey, placement) {
     void root.revision;
     var base = Service.getPluginAPI(pluginKey);
-    if (!base || !placement || entryFor(placement)?.id !== "plugin:" + base.pluginId)
+    var selected = address(placement);
+    if (!base || !selected || entryFor(placement)?.id !== "plugin:" + base.pluginId)
       return null;
+    var generation = Settings.store.info(selected.path).publicationGeneration;
     var key = _cacheKey(base, placement);
     var cached = _cache[key];
-    if (cached && cached.base === base && !cached.api._placementReplaced && !cached.api._openError)
+    // An open failure is terminal for this input. Re-evaluation (including
+    // our own retirement notification) cannot authorize another open.
+    if (cached && cached.base === base && !cached.api._placementReplaced && (!cached.api._openError || cached.openGeneration === generation))
       return cached.api;
     if (cached)
       _retire(cached);
@@ -64,6 +68,7 @@ Singleton {
     if (!api)
       return null;
     var record = _remember(key, base, api, 0);
+    record.openGeneration = generation;
     api._placementReplacedChanged.connect(function () {
       if (api._placementReplaced)
         root._retire(record);
