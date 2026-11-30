@@ -16,6 +16,8 @@ from urllib.parse import urlsplit
 import action_catalog
 
 VERSION = re.compile(r"^\d+\.\d+\.\d+$")
+MINIMUM_FIELDS = ("minAtmospheraVersion", "minNoctaliaVersion")
+NOCTALIA_CATALOG_MAJOR = 4
 SHELL_ROOT = Path(__file__).resolve().parents[2]
 RETIRED = {
     "NIcon": "AtmoIcon", "NIconButton": "AtmoIconButton",
@@ -61,6 +63,29 @@ def version(value):
     if not isinstance(value, str) or not VERSION.fullmatch(value):
         return None
     return tuple(map(int, value.split(".")))
+
+
+def catalog_errors(path, manifests):
+    entries = json.loads(path.read_text())["plugins"]
+    ids = [entry["id"] for entry in entries]
+    if len(ids) != len(set(ids)):
+        yield f"{path}: duplicate plugin IDs"
+    for missing in sorted(set(manifests) ^ set(ids)):
+        yield f"{path}: {missing}: manifest/catalog membership mismatch"
+    for entry in entries:
+        plugin = entry["id"]
+        manifest = manifests.get(plugin)
+        for key in ("version", *MINIMUM_FIELDS):
+            if manifest is not None and ((key in entry) != (key in manifest) or entry.get(key) != manifest.get(key)):
+                yield f"{path}: {plugin}: {key} differs from manifest"
+        for key in MINIMUM_FIELDS:
+            if key not in entry:
+                continue
+            minimum = version(entry[key])
+            if minimum is None:
+                yield f"{path}: {plugin}: {key} must be plain x.y.z"
+            elif key == "minNoctaliaVersion" and minimum[0] > NOCTALIA_CATALOG_MAJOR:
+                yield f"{path}: {plugin}: {key} major {minimum[0]} exceeds {NOCTALIA_CATALOG_MAJOR}"
 
 
 def directory_types(directory, lexer):
@@ -258,19 +283,8 @@ def lint(root, shell=SHELL_ROOT, changes=None, qml_dir="/usr/lib/qt6/qml", paths
             errors.append(f"{path}: AtmoColor requires minAtmospheraVersion >= 0.8.0")
 
     registry_path = catalog if catalog is not None else root / "registry.json"
-    if registry_path.exists():
-        registry = json.loads(registry_path.read_text())["plugins"]
-        ids = [entry["id"] for entry in registry]
-        if len(ids) != len(set(ids)):
-            errors.append(f"{registry_path}: duplicate plugin IDs")
-        for missing in sorted(set(manifests) ^ set(ids)):
-            errors.append(f"{registry_path}: {missing}: manifest/catalog membership mismatch")
-        for entry in registry:
-            manifest = manifests.get(entry["id"])
-            if manifest:
-                for key in ("version", "minAtmospheraVersion", "minNoctaliaVersion"):
-                    if entry.get(key) != manifest.get(key):
-                        errors.append(f"{registry_path}: {entry['id']}: {key} differs from manifest")
+    if catalog is not None or registry_path.exists():
+        errors.extend(catalog_errors(registry_path, manifests))
 
     for plugin, old in (changes or {}).get("previous_versions", {}).items():
         if plugin in manifests:
@@ -325,7 +339,7 @@ def changes_from_git(root, base):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--catalog", type=Path, help="catalog JSON (default: ROOT/registry.json)")
+    parser.add_argument("--catalog", type=Path, help="required catalog JSON (default: check ROOT/registry.json if present)")
     base = parser.add_mutually_exclusive_group()
     base.add_argument("--base-root", type=Path, help="base plugin snapshot for changed-plugin/version checks")
     base.add_argument("--base-ref", help="CI: lint changed plugins and require version bumps relative to this Git commit")
