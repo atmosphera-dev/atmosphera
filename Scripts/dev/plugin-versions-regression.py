@@ -304,8 +304,21 @@ class Probe:
             self.wait("fixture catalog", lambda s: s["catalog"] == "1.0.0" and not s["fetching"], required=True)
             self.action("install")
             self.wait("installed A", lambda s: s["version"] == "1.0.0", required=True)
-            self.action("enable")
-            self.wait("enabled A", lambda s: s["loaded"], required=True)
+            schema_cache = Path(self.env["XDG_CACHE_HOME"]) / "atmosphera" / "plugin-schemas"
+            schema_cache.mkdir(parents=True, exist_ok=True)
+            mode = schema_cache.stat().st_mode & 0o777
+            schema_cache.chmod(0o500)
+            try:
+                self.action("enable")
+                self.wait("settings owner failure keeps the selected version and enabled flag",
+                          lambda s: s["enabled"] and s["version"] == "1.0.0" and not s["loaded"] and s["loadError"],
+                          required=True)
+            finally:
+                schema_cache.chmod(mode)
+            self.action("reload")
+            self.wait("same-version reload recovers a missing runtime after settings repair",
+                      lambda s: (s["last"] or [None])[0] == "reload" and s["last"][1]["status"] == "completed"
+                      and s["loaded"] and s["version"] == "1.0.0" and not s["loadError"], required=True)
             self.action("place")
             self.wait("widget placed", lambda s: bool(s["widget"]), required=True)
             self.versions("1.0.0")

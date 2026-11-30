@@ -2596,12 +2596,19 @@ Singleton {
                                                                             }));
                                                                               return;
                                                                             }
-                                                                              operation.version = candidate.version;
-                                                                              if (developmentReload && operation.version === manifest?.version) {
+                                                                              if (developmentReload && candidate.version === manifest?.version) {
+                                                                              // An unchanged selection is a no-op only when it already has
+                                                                              // a healthy runtime. Otherwise retry loading the selected bytes
+                                                                              // through retirement, without publishing the same version again.
+                                                                              const runtime = root.loadedPlugins[pluginId];
+                                                                              if (runtime?.manifest === manifest && !root._pluginLoads[pluginId] && !root._retiringPlugins[pluginId] && !root.hasPluginError(pluginId)) {
                                                                               root._finishPluginReplacement(pluginId, operation, {
                                                                               status: "unchanged"
                                                                             });
                                                                               return;
+                                                                            }
+                                                                            } else {
+                                                                              operation.version = candidate.version;
                                                                             }
                                                                               root._retirePluginPresentations(pluginId, operation);
                                                                             });
