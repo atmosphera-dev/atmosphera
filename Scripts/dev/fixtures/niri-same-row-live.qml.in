@@ -1,0 +1,37 @@
+import QtQuick
+import Quickshell
+import Quickshell.Wayland
+import qs.Services.Compositor
+
+ShellRoot {
+  PanelWindow {
+    visible: !@CONTROL@
+    implicitWidth: 32
+    implicitHeight: 32
+    WlrLayershell.layer: WlrLayer.Overlay
+    WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
+  }
+
+  Timer {
+    interval: 30
+    repeat: true
+    running: true
+    onTriggered: {
+      const test = @CASE@;
+      const state = CompositorService.snapshot;
+      if (!state.ready || state.focusedWindowId !== test.keyboardBefore)
+        return;
+      stop();
+      CompositorService.moveWindowWithinWorkspace(test.windowId, test.target, (ok, error, observed) => {
+        console.info("NIRI_LIVE_ROW|" + JSON.stringify({ ok, error, observed, keyboardAfter: CompositorService.snapshot.focusedWindowId }));
+        Qt.exit(ok ? 0 : 3);
+      });
+    }
+  }
+
+  Timer {
+    interval: 12000
+    running: true
+    onTriggered: Qt.exit(4)
+  }
+}

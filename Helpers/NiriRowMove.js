@@ -52,15 +52,15 @@ function destination(columns, windowId, target) {
 
 // Return one action and the exact postcondition to verify before proceeding.
 // All indices here are zero-based; only moveColumn's IPC argument converts.
-function nextStep(columns, focusedId, windowId, target, final) {
+function nextStep(columns, activeId, windowId, target, final) {
   const [col, row] = locate(columns, windowId);
   const [finalCol, finalRow] = locate(final, windowId);
   const targetCol = target.kind === "stack" ? locate(columns, target.anchorId)[0] : -1;
   const stacked = columns[col].length > 1;
-  const focus = {action: "focus", columns, focusedId: windowId};
+  const activate = {action: "activate", columns, activeId: windowId};
   const next = columns.map(c => c.slice());
   function result(action, index) {
-    return {action, columns: next, focusedId, index};
+    return {action, columns: next, activeId, index};
   }
   function shift(direction) {
     next[col].splice(row, 1);
@@ -73,27 +73,27 @@ function nextStep(columns, focusedId, windowId, target, final) {
     return result(direction < 0 ? "left" : "right");
   }
   function moveColumn(index) {
-    if (focusedId !== windowId)
-      return focus;
+    if (activeId !== windowId)
+      return activate;
     next.splice(index, 0, next.splice(col, 1)[0]);
     return result("column", index + 1);
   }
 
   if (sameLayout(columns, final))
-    return focusedId === windowId ? null : focus;
+    return activeId === windowId ? null : activate;
   if (target.kind === "gap")
     return stacked ? shift(finalCol <= col ? -1 : 1) : moveColumn(finalCol);
   if (col === targetCol) {
-    if (focusedId !== windowId)
-      return focus;
+    if (activeId !== windowId)
+      return activate;
     const swap = row + Math.sign(finalRow - row);
     [next[col][row], next[col][swap]] = [next[col][swap], next[col][row]];
     return result(swap < row ? "up" : "down");
   }
 
-  // The focus-based consume shortcut takes precisely the top tile of the
+  // The selection-based consume shortcut takes precisely the top tile of the
   // active column's right neighbor. Use it only when no setup focus is needed.
-  if (stacked && row === 0 && targetCol === col - 1 && columns[targetCol].includes(focusedId)) {
+  if (stacked && row === 0 && targetCol === col - 1 && columns[targetCol].includes(activeId)) {
     next[col].shift();
     next[targetCol].push(windowId);
     return result("consume");
