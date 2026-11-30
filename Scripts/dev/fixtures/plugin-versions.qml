@@ -16,6 +16,14 @@ Item {
   readonly property string key: Registry.generateCompositeKey("generation-probe", url)
   readonly property var screen: Quickshell.screens[0]
   property var last: null
+  property string lastNotice: ""
+  Connections {
+    target: ToastService
+    function onNotify(title, description, icon, type) {
+      if (title === I18n.tr("panels.plugins.title") && type === "notice")
+        probe.lastNotice = description;
+    }
+  }
   InstalledSubTab {
     id: installed
     width: 800
@@ -87,6 +95,7 @@ Item {
     const checkResult = search(installed, x => x.objectName === "plugin-update-check-result");
     return JSON.stringify({
                             last,
+                            lastNotice,
                             key,
                             version: m?.version || null,
                             enabled: Registry.isPluginEnabled(key),

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Disk operations for the plugin lifecycle. Only install selection is mutable."""
 import json
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import re
@@ -8,11 +9,16 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from urllib.parse import urlsplit
 
 
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 KEY = re.compile(r"(?:(?:[a-f0-9]{6}|builtin):)?[a-zA-Z0-9_-]+")
 SELECTION = ".versions.json"
+FILE_ENTRIES = {
+    "main", "barWidget", "desktopWidget", "controlCenterWidget", "launcherProvider",
+    "lockScreen", "panel", "settings", "desktopWidgetSettings", "icons",
+}
 
 
 def read_json(file):
@@ -29,6 +35,59 @@ def payload_manifest(path, key, version=None):
     if any(not manifest.get(field) for field in ("name", "author", "description")) or not isinstance(manifest.get("entryPoints"), dict):
         raise ValueError(f"Incomplete manifest for {key}")
     return manifest
+
+
+def admitted_manifest(path, key, version=None):
+    manifest = payload_manifest(path, key, version)
+    root = path.resolve()
+    for entry, relative in manifest["entryPoints"].items():
+        if entry not in FILE_ENTRIES and entry != "wallpapers":
+            continue  # Unknown entry points belong to newer/different shells.
+        expected = "directory" if entry == "wallpapers" else "file"
+        if not isinstance(relative, str) or not relative.strip() or "\x00" in relative:
+            raise ValueError(f"{key}: {entry} must name a relative {expected}")
+        target = Path(relative)
+        if target.is_absolute() or ".." in target.parts:
+            raise ValueError(f"{key}: {entry} must name a relative {expected} inside its version")
+        target = root / target
+        if not target.resolve().is_relative_to(root) or not (target.is_dir() if entry == "wallpapers" else target.is_file()):
+            raise ValueError(f"{key}: {entry} is not a {expected} inside its version: {relative}")
+    return manifest
+
+
+@contextmanager
+def acquired_source(source, entry, scratch_root=None):
+    if not source or not source.strip():
+        raise ValueError("Missing URL for plugin source")
+    if source.startswith("file://"):
+        # This is the shell's literal local-path spelling, not URI decoding.
+        path = Path(source[7:])
+        if not path.is_absolute() or not path.is_dir():
+            raise ValueError("Missing URL or invalid local plugin source directory")
+        yield path / entry
+        return
+    source = source.strip()
+    if any(ord(char) < 32 or ord(char) == 127 for char in source):
+        raise ValueError("Invalid plugin source URL")
+    if "://" in source:
+        url = urlsplit(source)
+        valid = url.scheme in ("https", "http", "ssh", "git", "git+ssh", "ssh+git") and bool(url.hostname and url.path)
+    else:
+        # Git supports scp-like SSH syntax and on-disk repositories as well.
+        valid = not source.startswith("-") and (
+            Path(source).is_dir() or re.fullmatch(r"(?:[^\s/@:]+@)?(?:[^\s/:]+|\[[0-9a-fA-F:]+\]):[^:].*", source))
+    if not valid:
+        raise ValueError("Unsupported plugin source URL")
+    with tempfile.TemporaryDirectory(dir=scratch_root, prefix=".plugin-source-") as scratch:
+        repo = Path(scratch) / "repo"
+        env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+        subprocess.run(["git", "-c", "protocol.allow=never", "-c", "protocol.file.allow=always", "-c", "protocol.http.allow=always",
+                        "-c", "protocol.https.allow=always", "-c", "protocol.ssh.allow=always", "-c", "protocol.git.allow=always",
+                        "clone", "--filter=blob:none", "--sparse", "--depth=1", "--quiet", "--", source, repo],
+                       env=env, check=True, timeout=45)
+        if entry != "registry.json":
+            subprocess.run(["git", "-C", repo, "sparse-checkout", "set", "--", entry], env=env, check=True, timeout=30)
+        yield repo / entry
 
 
 def version_path(folder, version):
@@ -104,41 +163,37 @@ def stage(folder, source):
     staged = folder / ".stage"
     if staged.exists():
         shutil.rmtree(staged)
-    # Git and local installs take the same validation/publication route. The
-    # download and unpublished copy live beneath the install root, on one FS.
-    with tempfile.TemporaryDirectory(dir=folder, prefix=".download-") as scratch:
-        plugin_id = folder.name.split(":")[-1]
-        if source.startswith("file://"):
-            payload = Path(source[7:]) / plugin_id
-        else:
-            repo = Path(scratch) / "repo"
-            env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
-            subprocess.run(["git", "clone", "--filter=blob:none", "--sparse", "--depth=1", "--quiet", "--", source, repo],
-                           env=env, check=True, timeout=45)
-            subprocess.run(["git", "-C", repo, "sparse-checkout", "set", "--", plugin_id], env=env, check=True, timeout=30)
-            payload = repo / plugin_id
-        manifest = payload_manifest(payload, folder.name)
-        target = Path(scratch) / "payload"
-        shutil.copytree(payload, target, symlinks=True, ignore=lambda path, names: {"settings.json"} if Path(path) == payload else set())
-        # An absolute or escaping link defeats the version-root identity.
-        for file in target.rglob("*"):
-            if file.is_symlink() and (os.path.isabs(file.readlink()) or not file.resolve().is_relative_to(target.resolve())):
-                raise ValueError(f"Plugin resource symlink escapes its version: {file.relative_to(target)}")
-        manifest = payload_manifest(target, folder.name, manifest["version"])
-        target.rename(staged)
-    return manifest
+    plugin_id = folder.name.split(":")[-1]
+    with acquired_source(source, plugin_id, folder) as payload:
+        version = payload_manifest(payload, folder.name)["version"]
+        retained = version_path(folder, version)
+        # No copy of candidate bytes is needed when activation will keep an
+        # immutable version, but still validate those exact retained bytes.
+        if retained.exists():
+            return admitted_manifest(retained, folder.name, version)
+        with tempfile.TemporaryDirectory(dir=folder, prefix=".download-") as scratch:
+            target = Path(scratch) / "payload"
+            shutil.copytree(payload, target, symlinks=True, ignore=lambda path, names: {"settings.json"} if Path(path) == payload else set())
+            # An absolute or escaping link defeats the version-root identity.
+            for file in target.rglob("*"):
+                if file.is_symlink() and (os.path.isabs(file.readlink()) or not file.resolve().is_relative_to(target.resolve())):
+                    raise ValueError(f"Plugin resource symlink escapes its version: {file.relative_to(target)}")
+            manifest = admitted_manifest(target, folder.name, version)
+            target.rename(staged)
+            return manifest
 
 
 def select_staged(folder, version, *, bundled=False):
     selected = selection(folder)
     staged = folder / ".stage"
-    payload_manifest(staged, folder.name, version)
     target = version_path(folder, version)
-    if target.exists():
-        payload_manifest(target, folder.name, version)
-        shutil.rmtree(staged)
-    else:
+    if staged.exists():
+        if target.exists():
+            raise ValueError(f"Version selection changed after staging: {folder.name} {version}")
+        admitted_manifest(staged, folder.name, version)
         staged.rename(target)
+    else:
+        admitted_manifest(target, folder.name, version)
     if selected["active"] != version:
         selected.update(active=version, previous=selected["active"])
     if bundled:
@@ -185,8 +240,8 @@ def refresh_bundled(folder, builtin, selected):
     version = payload_manifest(shipped, folder.name)["version"]
     seen = selected.get("bundled") or selected["active"]
     if tuple(map(int, version.split("."))) > tuple(map(int, seen.split("."))):
-        stage(folder, "file://" + builtin)
-        select_staged(folder, version, bundled=True)
+        manifest = stage(folder, "file://" + builtin)
+        select_staged(folder, manifest["version"], bundled=True)
 
 
 def scan(root, builtin, keys, cold):
@@ -222,6 +277,9 @@ def scan(root, builtin, keys, cold):
 
 def main(action, directory, *args):
     root = Path(directory)
+    if action == "catalog":
+        with acquired_source(args[0], "registry.json") as catalog:
+            return read_json(catalog)
     if action in ("scan", "bootstrap"):
         return scan(root, args[0], args[1:], action == "bootstrap")
     key, *args = args
