@@ -10,5 +10,6 @@ LockAuth {
   allowPasswordWithFingerprint: Settings.data.general.allowPasswordWithFprintd
   passwordPrompt: I18n.tr("lock-screen.password")
   failureMessage: I18n.tr("authentication.failed")
+  timeoutMessage: I18n.tr("authentication.timed-out")
   onDiagnostic: message => Logger.i("LockContext", message)
 }
