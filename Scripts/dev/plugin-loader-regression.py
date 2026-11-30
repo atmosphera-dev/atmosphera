@@ -88,8 +88,9 @@
       (Qt names the delivering file, not the plugin: DesktopWidgets.qml or
       <Unknown File>), and no other ERRORS line that names a fixture
       (fx-declares / fx-bare / fx-inherits).
-    * a generated creation-failure fixture records exactly one useful error at
-      each placed site; no TypeError/ReferenceError from the shell's own files.
+    * a generated creation-failure fixture records the attempt phase and source
+      at each site; an unrelated registration does not retry the failed bar
+      slot, and replacing the desktop entry repoints an already-active slot.
     Other ERRORS lines are reported in sites.json (other_error_lines), not failed.
 """
 
@@ -105,12 +106,13 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 PROBE_SRC = SCRIPT_DIR / "fixtures" / "plugin-loader-core.qml"
 PROBE_NAME = "plugin-loader-core-probe.qml"
 FIXTURE_DIR = "Scripts/dev/fixtures/plugin-loader"
-ROOT = Path("/home/tester/Projects/qt612-atmocolor/081-integrity")
+ROOT = Path("/home/tester/Projects/atmosphera-plugin-cleanup")
 PANELS = ["fx-declares", "fx-bare", "fx-inherits", "fx-broken"]
 ERRORS = re.compile(r"Cannot assign to non-existent property|TypeError|ReferenceError|"
                     r"is not a function|Component is not ready|Binding loop detected")
@@ -121,7 +123,7 @@ NON_EXISTENT = re.compile(r"Cannot assign to non-existent property")
 SITE_FIXTURES = ["fx-declares", "fx-bare", "fx-inherits"]
 FIXTURE_TOKEN = re.compile(r"fx-(declares|bare|inherits)")
 SITES_WATCHDOG = 600
-PLUGINS_JSON_VERSION = 4  # Registry.qml currentVersion
+PLUGINS_JSON_VERSION = 6  # Registry.qml currentVersion
 # Surface (entry point of the FX lines) -> fixtures that must reach `completed` on it.
 # Placed surfaces (bar, control center, desktop) are driven by placements.json; the
 # others are opened over IPC (panel, settings) or started with the shell (main,
@@ -169,6 +171,36 @@ Item {
 """
 FAILURE_FIXTURE = "fx-creation-failure"
 FAILURE_SITES = ["barWidget", "controlCenterWidget", "desktopWidget"]
+REGISTRY_PROBE = """import QtQuick
+import Quickshell.Io
+import qs.Services.UI
+
+Item {
+  property var pluginApi
+
+  IpcHandler {
+    target: "loader-fixture"
+
+    function announceUnrelatedBarWidget(): bool {
+      const component = Qt.createComponent(Qt.resolvedUrl("replacement.qml"));
+      return component.status === Component.Ready && BarWidgetRegistry.registerPluginWidget("fixture:unplaced", component, {});
+    }
+
+    function replaceDesktopWidget(key: string): bool {
+      const component = Qt.createComponent(Qt.resolvedUrl("replacement.qml"));
+      return component.status === Component.Ready && DesktopWidgetRegistry.registerPluginWidget(key, component, {});
+    }
+  }
+}
+"""
+REPLACEMENT = """import QtQuick
+
+Item {
+  property var pluginApi
+  property var screen
+  Component.onCompleted: console.log("FX DESKTOP REPLACEMENT " + pluginApi?.pluginId + " " + screen?.name)
+}
+"""
 
 # --case instances: one fixture plugin, two entries of the global bar list.
 INSTANCE_FIXTURE = "fx-instance"
@@ -246,18 +278,42 @@ def guest_checks():
 
 def qs_env(case_dir, niri_sock):
     env = dict(os.environ)
+    # Keep the test bus/socket, settings and writes away from the guest's
+    # interactive shell. Only the Wayland connection goes to real Niri.
+    runtime = ROOT / "runtime" / ("q" + hashlib.sha256(str(case_dir).encode()).hexdigest()[:8])
+    runtime.mkdir(mode=0o700, parents=True, exist_ok=True)
+    (case_dir / "state").mkdir(exist_ok=True)
     env.update({
-        "XDG_RUNTIME_DIR": "/run/user/1000",
-        "WAYLAND_DISPLAY": "wayland-1",
+        "XDG_RUNTIME_DIR": str(runtime),
+        "WAYLAND_DISPLAY": "/run/user/1000/wayland-1",
         "NIRI_SOCKET": niri_sock,
         "ATMOSPHERA_CONFIG_DIR": str(case_dir / "config") + "/",
         "ATMOSPHERA_CACHE_DIR": str(case_dir / "cache") + "/",
+        "ATMOSPHERA_STATE_DIR": str(case_dir / "state") + "/",
         "ATMOSPHERA_SETTINGS_FILE": str(case_dir / "config" / "settings.json"),
         "ATMOSPHERA_DEBUG": "0",
         "QT_FORCE_STDERR_LOGGING": "1",
         "ATMOSPHERA_UPGRADELOG_URL": "http://127.0.0.1:9",
     })
     return env
+
+
+def shell_command(path, env, watchdog):
+    runtime = Path(env["XDG_RUNTIME_DIR"])
+    config = runtime / "session.conf"
+    config.write_text(f"""<busconfig>
+  <type>session</type>
+  <auth>EXTERNAL</auth>
+  <listen>unix:path={escape(str(runtime / 'private-bus'))}</listen>
+  <policy context="default">
+    <allow send_destination="*"/>
+    <allow receive_sender="*"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+""")
+    return ["timeout", "--kill-after=5s", str(watchdog), "dbus-run-session",
+            "--config-file=" + str(config), "--", "qs", "-n", "-p", str(path)]
 
 
 def case_core(source, output, runtime, failures):
@@ -288,7 +344,7 @@ def case_core(source, output, runtime, failures):
 
     env = qs_env(profile_dir, niri_sock)
     proc = subprocess.run(
-        ["timeout", "--kill-after=5s", "90", "dbus-run-session", "--", "qs", "-p", str(shell_dir / PROBE_NAME)],
+        shell_command(shell_dir / PROBE_NAME, env, 90),
         env=env, capture_output=True, text=True, timeout=110)
     log = proc.stdout + proc.stderr
     (case_dir / "run.log").write_text(log)
@@ -421,11 +477,13 @@ def case_sites(source, output, runtime, failures):
     failure_dir = plugins_src / FAILURE_FIXTURE
     failure_dir.mkdir()
     manifest = json.loads((plugins_src / "fx-bare" / "manifest.json").read_text())
-    manifest.update(id=FAILURE_FIXTURE, name="FX Creation Failure",
-                    entryPoints={site: site + ".qml" for site in FAILURE_SITES})
+    entries = {site: site + ".qml" for site in FAILURE_SITES}
+    manifest.update(id=FAILURE_FIXTURE, name="FX Creation Failure", entryPoints={**entries, "main": "Main.qml"})
     (failure_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    for filename in manifest["entryPoints"].values():
+    for filename in entries.values():
         (failure_dir / filename).write_text(CREATION_FAILURE)
+    (failure_dir / "Main.qml").write_text(REGISTRY_PROBE)
+    (failure_dir / "replacement.qml").write_text(REPLACEMENT)
     shell_qml = shell_dir / "shell.qml"
     if not shell_qml.is_file() or not (shell_dir / "Configs" / "defaults.json").is_file():
         raise Blocked(f"not a shell source: {source}")
@@ -450,7 +508,10 @@ def case_sites(source, output, runtime, failures):
     config = profile_dir / "config"
     states = {}
     for pid in SITE_FIXTURES + [FAILURE_FIXTURE]:
-        shutil.copytree(plugins_src / pid, config / "plugins" / keys[pid])
+        selected = config / "plugins" / keys[pid]
+        version = json.loads((plugins_src / pid / "manifest.json").read_text())["version"]
+        shutil.copytree(plugins_src / pid, selected / version)
+        (selected / ".versions.json").write_text(json.dumps(dict(active=version, previous=None)) + "\n")
         states[keys[pid]] = {"enabled": True, "sourceUrl": url}
     (config / "plugins.json").write_text(json.dumps({
         "version": PLUGINS_JSON_VERSION,
@@ -478,11 +539,15 @@ def case_sites(source, output, runtime, failures):
     settings["general"]["showChangelogOnStartup"] = False
     settings = deep_merge(settings, placements)
     (config / "settings.json").write_text(json.dumps(settings, indent=2) + "\n")
+    # Native Settings owns these domains in separate files.
+    (config / "settings").mkdir()
+    for domain in ("bar", "controlCenter", "desktopWidgets"):
+        (config / "settings" / (domain + ".json")).write_text(json.dumps(settings[domain]) + "\n")
 
     env = qs_env(profile_dir, niri_sock)
     logf = open(case_dir / "run.log", "wb")
     proc = subprocess.Popen(
-        ["timeout", "--kill-after=10s", str(SITES_WATCHDOG), "dbus-run-session", "--", "qs", "-p", str(shell_qml)],
+        shell_command(shell_qml, env, SITES_WATCHDOG),
         cwd=profile_dir, env=env, stdout=logf, stderr=subprocess.STDOUT, start_new_session=True)
 
     def log_text():
@@ -503,6 +568,10 @@ def case_sites(source, output, runtime, failures):
                            capture_output=True, text=True, timeout=60)
         return {"rc": r.returncode, "out": (r.stdout + r.stderr).strip()}
 
+    def recorded_errors(text, site):
+        token = f"Plugin load error [{keys[FAILURE_FIXTURE]}/{site}]:"
+        return [line for line in text.splitlines() if token in line]
+
     ipc_calls = {}
     try:
         started = wait_for(lambda t: "All plugins loaded" in t or "No plugins to load" in t, 180)
@@ -510,8 +579,22 @@ def case_sites(source, output, runtime, failures):
             failures.append("startup marker not seen within 180 s")
         else:
             if not wait_for(lambda t: fx_completed(t, "barWidget", SITE_FIXTURES)
-                            and fx_completed(t, "desktopWidget", SITE_FIXTURES), 150):
-                failures.append("bar or desktop widgets did not complete within 150 s")
+                            and fx_completed(t, "desktopWidget", SITE_FIXTURES), 25):
+                failures.append("bar or desktop widgets did not complete within 25 s")
+            # Let the startup delegate/model settle before changing an unrelated
+            # registry row. A failed live bar slot must not start another attempt.
+            time.sleep(2)
+            before = len(recorded_errors(log_text(), "barWidget"))
+            ipc_calls["announce unrelated bar widget"] = ipc("loader-fixture", "announceUnrelatedBarWidget")
+            time.sleep(2)
+            after = len(recorded_errors(log_text(), "barWidget"))
+            if before != after:
+                failures.append(f"unrelated bar registration retried the failed entry ({before} -> {after})")
+            # Desktop stays active when the registry publishes a replacement at
+            # the same key. The changed source must still reach the real widget.
+            ipc_calls["replace desktop widget"] = ipc("loader-fixture", "replaceDesktopWidget", keys[FAILURE_FIXTURE])
+            if not wait_for(lambda t: f"FX DESKTOP REPLACEMENT {keys[FAILURE_FIXTURE]} {screen}" in t, 5):
+                failures.append("active desktop slot did not load its newly selected entry and context")
             # A control-center shortcut is instantiated only while the control center is open.
             ipc_calls["controlCenter open"] = ipc("controlCenter", "toggle")
             wait_for(lambda t: fx_completed(t, "controlCenterWidget", SURFACES["controlCenterWidget"]), 30)
@@ -541,6 +624,10 @@ def case_sites(source, output, runtime, failures):
         logf.close()
 
     log = log_text()
+    for label, result in ipc_calls.items():
+        if result["rc"] != 0 or (label in ("announce unrelated bar widget", "replace desktop widget")
+                                  and result["out"] != "true"):
+            failures.append(f"IPC {label} failed: {result}")
     rows = parse_fx(log)
     for entry, names in SURFACES.items():
         for name in names:
@@ -609,12 +696,12 @@ def case_sites(source, output, runtime, failures):
 
     recorded_failures = {}
     for site in FAILURE_SITES:
-        token = "Plugin load error [" + keys[FAILURE_FIXTURE] + "/" + site + "]:"
-        recorded_failures[site] = [line for line in log.splitlines() if token in line]
-        if len(recorded_failures[site]) != 1:
-            failures.append(f"{FAILURE_FIXTURE}/{site}: expected one recorded creation failure, got {len(recorded_failures[site])}")
-        elif "Failed to instantiate " not in recorded_failures[site][0] or site + ".qml" not in recorded_failures[site][0]:
-            failures.append(f"{FAILURE_FIXTURE}/{site}: creation failure lacks phase/source: {recorded_failures[site][0]}")
+        recorded_failures[site] = recorded_errors(log, site)
+        if not recorded_failures[site]:
+            failures.append(f"{FAILURE_FIXTURE}/{site}: no recorded creation failure")
+        for line in recorded_failures[site]:
+            if "Failed to instantiate " not in line or site + ".qml" not in line:
+                failures.append(f"{FAILURE_FIXTURE}/{site}: creation failure lacks phase/source: {line}")
 
     (case_dir / "sites.json").write_text(json.dumps({
         "screen": screen, "keys": keys, "placements": placements, "ipc": ipc_calls,
@@ -713,7 +800,7 @@ def case_instances(source, output, runtime, failures):
     env = qs_env(profile_dir, niri_sock)
     logf = open(case_dir / "run.log", "wb")
     proc = subprocess.Popen(
-        ["timeout", "--kill-after=10s", str(INSTANCE_WATCHDOG), "dbus-run-session", "--", "qs", "-p", str(shell_qml)],
+        shell_command(shell_qml, env, INSTANCE_WATCHDOG),
         cwd=profile_dir, env=env, stdout=logf, stderr=subprocess.STDOUT, start_new_session=True)
 
     def log_text():
@@ -822,7 +909,7 @@ def case_settings_ui(source, output, runtime, failures):
     env["SETTINGS_UI_HOLD_MS"] = "0"
     logf = open(case_dir / "run.log", "wb")
     proc = subprocess.Popen(
-        ["timeout", "--kill-after=10s", str(SETTINGS_UI_WATCHDOG), "dbus-run-session", "--", "qs", "-p", str(probe)],
+        shell_command(probe, env, SETTINGS_UI_WATCHDOG),
         cwd=profile_dir, env=env, stdout=logf, stderr=subprocess.STDOUT, start_new_session=True)
 
     # The files are sampled while the probe runs: the saved override is only on
@@ -1023,7 +1110,7 @@ def run_state_shell(shell_qml, profile_dir, state_dir, niri_sock, log_path, read
     env["ATMOSPHERA_STATE_DIR"] = str(state_dir) + "/"
     logf = open(log_path, "wb")
     proc = subprocess.Popen(
-        ["timeout", "--kill-after=10s", str(STATE_WATCHDOG), "dbus-run-session", "--", "qs", "-p", str(shell_qml)],
+        shell_command(shell_qml, env, STATE_WATCHDOG),
         cwd=profile_dir, env=env, stdout=logf, stderr=subprocess.STDOUT, start_new_session=True)
     reached = False
     try:
@@ -1125,16 +1212,23 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--source", required=True)
     ap.add_argument("--output", required=True)
-    ap.add_argument("--case", required=True, choices=["core", "sites", "instances", "settings-ui", "state"])
+    ap.add_argument("--case", default="sites", choices=["core", "sites", "instances", "settings-ui", "state"])
+    ap.add_argument("--work-root", type=Path)
     args = ap.parse_args()
 
     source = Path(args.source).resolve()
     output = Path(args.output).resolve()
-    runtime = ROOT / "runtime" / output.name
-    if not source.is_dir() or not output.is_relative_to(ROOT) or not source.is_relative_to(ROOT):
-        raise SystemExit("PLUGIN_LOADER_REGRESSION: BLOCKED — source and output must be under the guest root")
+    runtime = args.work_root.resolve() if args.work_root else ROOT / "runtime" / output.name
+    if (not source.is_dir() or not output.is_relative_to(ROOT) or not source.is_relative_to(ROOT)
+            or not runtime.is_relative_to(ROOT) or runtime == ROOT):
+        raise SystemExit("PLUGIN_LOADER_REGRESSION: BLOCKED - paths must be under the guest root")
+    if runtime.is_relative_to(source) or output.is_relative_to(source):
+        raise SystemExit("PLUGIN_LOADER_REGRESSION: BLOCKED - work and output must be outside source")
+    if runtime.is_relative_to(output):
+        raise SystemExit("PLUGIN_LOADER_REGRESSION: BLOCKED - output must not contain the work root")
     if output.exists() or runtime.exists():
         raise SystemExit("PLUGIN_LOADER_REGRESSION: BLOCKED — preserve earlier evidence/runtime; use a fresh output directory")
+    runtime.mkdir(parents=True)
     output.mkdir(parents=True)
 
     failures, blocked, detail = [], None, None

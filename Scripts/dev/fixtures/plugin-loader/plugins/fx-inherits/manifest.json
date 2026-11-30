@@ -14,6 +14,10 @@
     "desktopWidget": "DesktopWidget.qml",
     "panel": "Panel.qml"
   },
+  "metadata": {
+    "defaultSettings": {},
+    "settingsSchema": {"version": 1, "fields": {}}
+  },
   "dependencies": {
     "plugins": []
   }

@@ -254,7 +254,7 @@ Variants {
         Repeater {
           model: screenLoader.screenWidgets
 
-          delegate: Loader {
+          delegate: PluginWidgetLoader {
             id: widgetLoader
             // Bind to registeredWidgets and pluginReloadCounter to re-evaluate when plugins register/unregister
             active: (modelData.id in root.registeredWidgets) && (root.pluginReloadCounter >= 0)
@@ -262,21 +262,22 @@ Variants {
             required property var modelData
             required property int index
             readonly property bool _isPlugin: DesktopWidgetRegistry.isPluginWidget(modelData.id)
+            entryPoint: "desktopWidget"
+            pluginKey: _isPlugin ? modelData.id.substring(7) : ""
+            pluginComponent: _isPlugin ? root.registeredWidgets[modelData.id] ?? null : null
+            pluginApi: _placedApi
+            pluginContext: _currentContext
 
             // Widgets use setSource() so that their context values are set as
             // initial properties, available during Component.onCompleted. This
             // prevents registration-key mismatches in widgets that build IDs
             // from screen.name.
-            Component.onCompleted: _loadWidget()
+            Component.onCompleted: _loadCoreWidget()
 
             onActiveChanged: {
               if (active)
-                _loadWidget();
+                _loadCoreWidget();
             }
-
-            // Initial properties handed to the plugin widget currently being loaded
-            property var _pluginInitial: null
-            property string _pluginUrl: ""
 
             // Context for a plugin widget (shared-loader design 3.1, desktopWidget)
             function _pluginContext() {
@@ -289,10 +290,8 @@ Variants {
 
             readonly property var _currentContext: _pluginContext()
             on_CurrentContextChanged: {
-              if (_isPlugin) {
-                PluginLoader.applyLateContext(item, "desktopWidget", _currentContext, {});
+              if (_isPlugin)
                 _repointInstanceApi();
-              }
             }
 
             // The plugin instance this widget is placed as (plugin-instances
@@ -320,44 +319,25 @@ Variants {
               api: _isPlugin ? item?.pluginApi ?? null : null
             }
 
-            function _loadWidget() {
-              var widgetId = modelData.id;
-              var comp = root.registeredWidgets[widgetId];
-              if (!comp)
+            function _loadCoreWidget() {
+              if (_isPlugin || !root.registeredWidgets[modelData.id])
                 return;
 
-              if (_isPlugin) {
-                var pluginKey = widgetId.replace("plugin:", "");
-                _pluginUrl = String(comp.url);
-                if (!_pluginUrl) {
-                  sourceComponent = null;
-                  PluginLoader.recordLoadFailure(pluginKey, "desktopWidget", comp, _pluginUrl);
-                  return;
-                }
-                _pluginInitial = PluginLoader.initialProperties("desktopWidget", _pluginUrl, _placedApi, _currentContext);
-                setSource(_pluginUrl, _pluginInitial);
-              } else {
-                // Core widgets: use explicit URL (inline Component.url
-                // returns the registry file, not the widget file)
-                var url = DesktopWidgetRegistry.widgetUrls[widgetId];
-                if (url)
-                  setSource(url, {
-                              "screen": window.screen,
-                              "widgetData": modelData,
-                              "widgetIndex": index
-                            });
-              }
-            }
-
-            onStatusChanged: {
-              if (status === Loader.Error && _isPlugin)
-                PluginLoader.recordLoadFailure(modelData.id.replace("plugin:", ""), "desktopWidget", sourceComponent, _pluginUrl);
+              // Core widgets use explicit URLs: inline Component.url points
+              // to the registry file rather than the widget file.
+              var url = DesktopWidgetRegistry.widgetUrls[modelData.id];
+              if (url)
+                setSource(url, {
+                            "screen": window.screen,
+                            "widgetData": modelData,
+                            "widgetIndex": index
+                          });
             }
 
             onLoaded: {
               if (item) {
                 if (_isPlugin) {
-                  PluginLoader.applyLateContext(item, "desktopWidget", _currentContext, _pluginInitial);
+                  syncPluginContext();
                   _repointInstanceApi();
                 }
                 item.parent = widgetsContainer;
