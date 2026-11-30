@@ -185,12 +185,13 @@ Scope {
   function _timeout(attempt) {
     if (!enabled || _attempt !== attempt)
       return;
-    const keepDraft = retainPendingEdits && attempt.submitted;
+    // The response belongs to the expired attempt; an unsubmitted draft
+    // belongs to the editor and may predate the first explicit submission.
     _endAttempt(attempt);
     // Clearing an expired attempt must not silently launch an automatic retry.
     _clearingAfterTimeout = true;
     infoMessage = "";
-    _fail(timeoutMessage, keepDraft);
+    _fail(timeoutMessage, retainPendingEdits);
     _clearingAfterTimeout = false;
     diagnostic("PAM authentication timed out");
   }

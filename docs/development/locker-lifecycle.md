@@ -49,11 +49,11 @@ Set it in the shell's launch environment for managed lockers, or in the
 standalone locker's environment. Empty or invalid values use the default.
 Each PAM prompt or message, and a reply to a prompt, renews the inactivity
 window. On expiry the locker aborts that PAM child, discards the expired
-response, and asks the user to try again without releasing the lock. A new
-draft typed while the default lock screen waits is retained for the next explicit
-submission. Only success from the current attempt can authorize unlock. This
-is a permanent safety net, including
-for installations running older Quickshell versions after an upstream fix.
+response, and asks the user to try again without releasing the lock. The default
+lock screen retains an unsubmitted draft for the next explicit submission.
+Only success from the current attempt can authorize unlock. This is a permanent
+safety net, including for installations running older Quickshell versions
+after an upstream fix.
 
 ## Opaque commands and Locker1
 
