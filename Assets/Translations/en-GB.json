@@ -28,7 +28,8 @@
   },
   "authentication": {
     "error": "Authentication error",
-    "failed": "Authentication failed"
+    "failed": "Authentication failed",
+    "timed-out": "Authentication timed out. Please try again."
   },
   "bar": {
     "active-window": {

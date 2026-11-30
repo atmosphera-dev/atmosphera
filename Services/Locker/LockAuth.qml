@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -16,8 +17,15 @@ Scope {
   property bool retainPendingEdits: false
   property string passwordPrompt: "Password"
   property string failureMessage: "Authentication failed"
+  property string timeoutMessage: "Authentication timed out. Please try again."
+  readonly property int inactivityTimeoutMs: {
+    const value = Number(Quickshell.env("ATMOSPHERA_PAM_INACTIVITY_TIMEOUT_MS"));
+    return Number.isInteger(value) && value > 0 && value <= 2147483647 ? value : 15000;
+  }
   property bool enabled: true
   property bool pamReady: false
+  property Attempt _attempt: null
+  property bool _clearingAfterTimeout: false
 
   property string passwordText: ""
   property bool waitingForPassword: false
@@ -27,23 +35,21 @@ Scope {
   property bool showInfo: false
   property string errorMessage: ""
   property string infoMessage: ""
-  property bool _submittedAttempt: false
-  property string _pendingResponse: ""
 
   signal unlocked
   signal failed
   signal diagnostic(string message)
 
   function startAutomaticAuth() {
-    if (enabled && pamReady && autoStartAuth && passwordText === "")
-      pam.start();
+    if (autoStartAuth && passwordText === "" && !_clearingAfterTimeout)
+      _startAttempt();
   }
 
   // Revocation precedes teardown/handover. Clearing text cannot restart PAM
   // after revocation, and a queued completion cannot authorize an unlock.
   function retire() {
     enabled = false;
-    pam.abort();
+    _endAttempt(_attempt);
     detectPamServiceProc.running = false;
     occupyFingerprintSensorProc.running = false;
     passwordText = "";
@@ -55,12 +61,10 @@ Scope {
     if (enabled)
       startAutomaticAuth();
     else {
-      pam.abort();
+      _endAttempt(_attempt);
       occupyFingerprintSensorProc.running = false;
       waitingForPassword = false;
       unlockInProgress = false;
-      _submittedAttempt = false;
-      _pendingResponse = "";
     }
   }
   onPamReadyChanged: startAutomaticAuth()
@@ -98,7 +102,7 @@ Scope {
       showInfo = false;
       showFailure = false;
       if (!waitingForPassword)
-        pam.abort();
+        _endAttempt(_attempt);
       if (allowPasswordWithFingerprint)
         occupyFingerprintSensorProc.running = true;
     } else {
@@ -110,29 +114,86 @@ Scope {
   function tryUnlock() {
     if (!enabled || !pamReady || unlockInProgress)
       return;
-    if (waitingForPassword) {
+    if (waitingForPassword && _attempt) {
       const response = passwordText;
-      unlockInProgress = true;
-      waitingForPassword = false;
-      showInfo = false;
-      if (retainPendingEdits) {
-        _submittedAttempt = true;
-        passwordText = "";
-      }
-      pam.respond(response);
+      _respond(_attempt, response, retainPendingEdits);
       return;
     }
-    root.diagnostic("Starting PAM authentication");
-    // PAM can refuse to start without a completion signal. In that case the
-    // draft still belongs to the editor, and a later submit can retry.
-    if (!pam.start())
-      return;
-    if (retainPendingEdits && passwordText !== "") {
-      _submittedAttempt = true;
-      _pendingResponse = passwordText;
+    diagnostic("Starting PAM authentication");
+    const attempt = _startAttempt();
+    if (attempt && retainPendingEdits && passwordText !== "") {
+      attempt.submitted = true;
+      attempt.pendingResponse = passwordText;
       unlockInProgress = true;
       passwordText = "";
     }
+  }
+
+  function _startAttempt() {
+    if (!enabled || !pamReady || _attempt)
+      return null;
+    const attempt = attemptFactory.createObject(root) as Attempt;
+    if (!attempt) {
+      _fail(failureMessage, retainPendingEdits);
+      return null;
+    }
+    _attempt = attempt;
+    attempt.watchdog.start();
+    if (!attempt.start()) {
+      // A draft not accepted by PAM still belongs to the editor.
+      if (_endAttempt(attempt))
+        _fail(failureMessage, retainPendingEdits);
+      return null;
+    }
+    return attempt;
+  }
+
+  function _endAttempt(attempt) {
+    if (!attempt || _attempt !== attempt)
+      return false;
+    // Revoke all callbacks before abort(), including queued completion.
+    _attempt = null;
+    attempt.watchdog.stop();
+    attempt.pendingResponse = "";
+    attempt.abort();
+    attempt.destroy();
+    waitingForPassword = false;
+    unlockInProgress = false;
+    return true;
+  }
+
+  function _respond(attempt, response, clearDraft) {
+    unlockInProgress = true;
+    waitingForPassword = false;
+    showInfo = false;
+    if (clearDraft) {
+      attempt.submitted = true;
+      passwordText = "";
+    }
+    attempt.watchdog.restart();
+    attempt.respond(response);
+  }
+
+  function _fail(message, keepDraft) {
+    if (!keepDraft)
+      passwordText = "";
+    errorMessage = message;
+    showFailure = true;
+    failed();
+  }
+
+  function _timeout(attempt) {
+    if (!enabled || _attempt !== attempt)
+      return;
+    // The response belongs to the expired attempt; an unsubmitted draft
+    // belongs to the editor and may predate the first explicit submission.
+    _endAttempt(attempt);
+    // Clearing an expired attempt must not silently launch an automatic retry.
+    _clearingAfterTimeout = true;
+    infoMessage = "";
+    _fail(timeoutMessage, retainPendingEdits);
+    _clearingAfterTimeout = false;
+    diagnostic("PAM authentication timed out");
   }
 
   Process {
@@ -140,23 +201,35 @@ Scope {
     command: ["fprintd-verify"]
   }
 
-  PamContext {
+  Component {
+    id: attemptFactory
+    Attempt {}
+  }
+
+  component Attempt: PamContext {
     id: pam
+    property bool submitted: false
+    property string pendingResponse: ""
+    property Timer watchdog: Timer {
+      interval: root.inactivityTimeoutMs
+      onTriggered: root._timeout(pam)
+    }
+
     configDirectory: root.pamConfigDirectory
     config: root.pamConfig
     user: root.username
 
     onPamMessage: {
-      if (!root.enabled)
+      if (!root.enabled || root._attempt !== pam)
         return;
+      watchdog.restart();
       if (responseRequired) {
-        if (root._pendingResponse !== "") {
-          const response = root._pendingResponse;
-          root._pendingResponse = "";
-          respond(response);
+        if (pendingResponse !== "") {
+          const response = pendingResponse;
+          pendingResponse = "";
+          root._respond(pam, response, false);
         } else if (!root.retainPendingEdits && root.passwordText !== "") {
-          respond(root.passwordText);
-          root.unlockInProgress = true;
+          root._respond(pam, root.passwordText, false);
         } else {
           root.unlockInProgress = false;
           root.waitingForPassword = true;
@@ -173,30 +246,22 @@ Scope {
     }
 
     onCompleted: result => {
-      if (!root.enabled)
+      const keepDraft = root.retainPendingEdits && submitted;
+      if (!root.enabled || !root._endAttempt(pam))
         return;
-      const hadSubmittedPassword = root._submittedAttempt;
-      root._submittedAttempt = false;
-      root._pendingResponse = "";
-      root.waitingForPassword = false;
-      root.unlockInProgress = false;
       if (result === PamResult.Success) {
         root.diagnostic("Authentication successful");
         root.unlocked();
       } else {
-        if (!root.retainPendingEdits || !hadSubmittedPassword)
-          root.passwordText = "";
-        root.errorMessage = root.failureMessage;
-        root.showFailure = true;
-        root.failed();
+        root._fail(root.failureMessage, keepDraft);
       }
     }
 
     onError: {
-      if (!root.enabled)
-        return;
-      root.errorMessage = message || "Authentication error";
-      root.showFailure = true;
+      const keepDraft = root.retainPendingEdits && submitted;
+      const detail = message || "Authentication error";
+      if (root.enabled && root._endAttempt(pam))
+        root._fail(detail, keepDraft);
     }
   }
 }

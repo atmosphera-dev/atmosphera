@@ -43,6 +43,18 @@ the login session, and an ineligible scope cannot fall back to the environment.
 Neither engaged client has a runtime expiry. The original startup deadline must
 not become a timer that kills a legitimate overnight lock.
 
+Both built-in lockers also bound each PAM attempt, not the lock itself.
+`ATMOSPHERA_PAM_INACTIVITY_TIMEOUT_MS` defaults to `15000` (15 seconds).
+Set it in the shell's launch environment for managed lockers, or in the
+standalone locker's environment. Empty or invalid values use the default.
+Each PAM prompt or message, and a reply to a prompt, renews the inactivity
+window. On expiry the locker aborts that PAM child, discards the expired
+response, and asks the user to try again without releasing the lock. The default
+lock screen retains an unsubmitted draft for the next explicit submission.
+Only success from the current attempt can authorize unlock. This is a permanent
+safety net, including for installations running older Quickshell versions
+after an upstream fix.
+
 ## Opaque commands and Locker1
 
 External shell syntax and selection precedence are preserved. Per-lock external
