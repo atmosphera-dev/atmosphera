@@ -14,6 +14,11 @@ Item {
 
   required property var lockContext
   required property var screen
+  required property TextInput passwordInput
+  readonly property bool countdownActive: panelComponent.timerActive
+  function cancelCountdown() {
+    panelComponent.cancelTimer();
+  }
   property var lockScreenApi: null
   property var pluginApi: null
   property bool compactMode: lockScreenApi?.compactMode ?? false
@@ -42,16 +47,6 @@ Item {
 
   Item {
     anchors.fill: parent
-
-    MouseArea {
-      anchors.fill: parent
-      hoverEnabled: true
-      acceptedButtons: Qt.NoButton
-      onEntered: {
-        if (passwordInput && !passwordInput.activeFocus)
-          passwordInput.forceActiveFocus();
-      }
-    }
 
     LockScreenHeader {
       id: headerComponent
@@ -193,47 +188,12 @@ Item {
       }
     }
 
-    TextInput {
-      id: passwordInput
-      width: 0
-      height: 0
-      visible: false
-      enabled: !lockContext.unlockInProgress
-      echoMode: TextInput.Password
-      passwordMaskDelay: 0
-
-      onTextChanged: {
-        if (lockContext.passwordText !== text)
-          lockContext.passwordText = text;
-      }
-      Connections {
-        target: lockContext
-        function onPasswordTextChanged() {
-          if (passwordInput.text !== lockContext.passwordText)
-            passwordInput.text = lockContext.passwordText;
-        }
-      }
-
-      Keys.onPressed: function (event) {
-        if (Keybinds.checkKey(event, 'enter', Settings)) {
-          lockContext.tryUnlock();
-          event.accepted = true;
-        }
-        if (Keybinds.checkKey(event, 'escape', Settings) && panelComponent.timerActive) {
-          panelComponent.cancelTimer();
-          event.accepted = true;
-        }
-      }
-
-      Component.onCompleted: forceActiveFocus()
-    }
-
     LockScreenPanel {
       id: panelComponent
       lockControl: lockContext
       batteryIndicator: batteryIndicator
       keyboardLayout: keyboardLayout
-      passwordInput: passwordInput
+      passwordInput: builtInLockScreen.passwordInput
     }
   }
 }

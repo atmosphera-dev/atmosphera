@@ -13,6 +13,7 @@ Scope {
   readonly property string pamConfigDirectory: "/etc/pam.d"
   property bool autoStartAuth: false
   property bool allowPasswordWithFingerprint: false
+  property bool retainPendingEdits: false
   property string passwordPrompt: "Password"
   property string failureMessage: "Authentication failed"
   property bool enabled: true
@@ -21,10 +22,13 @@ Scope {
   property string passwordText: ""
   property bool waitingForPassword: false
   property bool unlockInProgress: false
+  readonly property bool passwordEditable: retainPendingEdits || !unlockInProgress
   property bool showFailure: false
   property bool showInfo: false
   property string errorMessage: ""
   property string infoMessage: ""
+  property bool _submittedAttempt: false
+  property string _pendingResponse: ""
 
   signal unlocked
   signal failed
@@ -55,11 +59,15 @@ Scope {
       occupyFingerprintSensorProc.running = false;
       waitingForPassword = false;
       unlockInProgress = false;
+      _submittedAttempt = false;
+      _pendingResponse = "";
     }
   }
   onPamReadyChanged: startAutomaticAuth()
-  onShowInfoChanged: if (showInfo) showFailure = false
-  onShowFailureChanged: if (showFailure) showInfo = false
+  onShowInfoChanged: if (showInfo)
+                       showFailure = false
+  onShowFailureChanged: if (showFailure)
+                          showInfo = false
 
   Component.onCompleted: {
     if (Quickshell.env("ATMOSPHERA_PAM_SERVICE"))
@@ -71,7 +79,9 @@ Scope {
   Process {
     id: detectPamServiceProc
     command: ["sh", "-c", "if [ -f /etc/pam.d/login ]; then echo login; elif [ -f /etc/pam.d/system-auth ]; then echo system-auth; elif [ -f /etc/pam.d/common-auth ]; then echo common-auth; else echo login; fi"]
-    stdout: StdioCollector { id: pamServiceOutput }
+    stdout: StdioCollector {
+      id: pamServiceOutput
+    }
     onExited: function (code) {
       const service = String(pamServiceOutput.text || "").trim();
       if (code === 0 && service !== "")
@@ -82,7 +92,7 @@ Scope {
   }
 
   onPasswordTextChanged: {
-    if (!enabled)
+    if (!enabled || (retainPendingEdits && unlockInProgress))
       return;
     if (passwordText !== "") {
       showInfo = false;
@@ -101,14 +111,28 @@ Scope {
     if (!enabled || !pamReady || unlockInProgress)
       return;
     if (waitingForPassword) {
-      pam.respond(passwordText);
+      const response = passwordText;
       unlockInProgress = true;
       waitingForPassword = false;
       showInfo = false;
+      if (retainPendingEdits) {
+        _submittedAttempt = true;
+        passwordText = "";
+      }
+      pam.respond(response);
       return;
     }
     root.diagnostic("Starting PAM authentication");
-    pam.start();
+    // PAM can refuse to start without a completion signal. In that case the
+    // draft still belongs to the editor, and a later submit can retry.
+    if (!pam.start())
+      return;
+    if (retainPendingEdits && passwordText !== "") {
+      _submittedAttempt = true;
+      _pendingResponse = passwordText;
+      unlockInProgress = true;
+      passwordText = "";
+    }
   }
 
   Process {
@@ -126,10 +150,15 @@ Scope {
       if (!root.enabled)
         return;
       if (responseRequired) {
-        if (root.passwordText !== "") {
+        if (root._pendingResponse !== "") {
+          const response = root._pendingResponse;
+          root._pendingResponse = "";
+          respond(response);
+        } else if (!root.retainPendingEdits && root.passwordText !== "") {
           respond(root.passwordText);
           root.unlockInProgress = true;
         } else {
+          root.unlockInProgress = false;
           root.waitingForPassword = true;
           root.infoMessage = root.passwordPrompt;
           root.showInfo = true;
@@ -146,13 +175,17 @@ Scope {
     onCompleted: result => {
       if (!root.enabled)
         return;
+      const hadSubmittedPassword = root._submittedAttempt;
+      root._submittedAttempt = false;
+      root._pendingResponse = "";
       root.waitingForPassword = false;
       root.unlockInProgress = false;
       if (result === PamResult.Success) {
         root.diagnostic("Authentication successful");
         root.unlocked();
       } else {
-        root.passwordText = "";
+        if (!root.retainPendingEdits || !hadSubmittedPassword)
+          root.passwordText = "";
         root.errorMessage = root.failureMessage;
         root.showFailure = true;
         root.failed();
@@ -164,7 +197,6 @@ Scope {
         return;
       root.errorMessage = message || "Authentication error";
       root.showFailure = true;
-      root.unlockInProgress = false;
     }
   }
 }

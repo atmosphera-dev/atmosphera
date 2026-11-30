@@ -746,20 +746,6 @@ Item {
 
           property bool passwordVisible: false
 
-          // Ctrl + A to highlight the portion
-          Shortcut {
-            sequence: StandardKey.SelectAll
-            enabled: passwordInput.activeFocus
-            onActivated: passwordInput.selectAll()
-          }
-
-          // Esc to clear selection
-          Shortcut {
-            sequences: [StandardKey.Cancel]
-            enabled: passwordInput.activeFocus && passwordInput.selectionStart !== passwordInput.selectionEnd
-            onActivated: passwordInput.deselect()
-          }
-
           Row {
             anchors.left: parent.left
             anchors.leftMargin: 18

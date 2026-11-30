@@ -126,6 +126,22 @@ QtObject {
     return keyStr + keyName;
   }
 
+  function lockEditingBinding(key) {
+    const name = String(key).replace(/^(?:(?:Ctrl|Alt|Shift|Super)\+)+/, "");
+    const parts = String(key).slice(0, String(key).length - name.length).split("+").filter(Boolean);
+    const typing = parts.every(modifier => modifier === "Shift") && (name === "Space" || [...name].length === 1);
+    const cursor = ["Backspace", "Del", "Left", "Right", "Home", "End"].includes(name) && parts.every(modifier => modifier === "Shift" || modifier === "Ctrl");
+    return typing || cursor || ["Ctrl+A", "Ctrl+C", "Ctrl+X", "Ctrl+V", "Ctrl+Z", "Ctrl+Y", "Ctrl+Shift+Z", "Ctrl+Ins", "Shift+Ins"].includes(key);
+  }
+
+  function lockEditingEvent(event) {
+    const modifiers = event.modifiers;
+    const canType = !(modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) || !!(modifiers & Qt.GroupSwitchModifier);
+    const printable = event.text && event.text.charCodeAt(0) >= 32 && event.text.charCodeAt(0) !== 127;
+    const deadKey = event.key >= Qt.Key_Dead_Grave && event.key <= Qt.Key_Dead_Longsolidusoverlay;
+    return (canType && (printable || deadKey)) || lockEditingBinding(getKeybindString(event));
+  }
+
   function checkKey(event, settingName, settings) {
     // Accept both simplified names ("remove") and full property names ("keyRemove")
     // so callers are less error-prone.

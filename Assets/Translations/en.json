@@ -1325,6 +1325,8 @@
       "keybinds-down": "Move down",
       "keybinds-enter": "Confirm / Action",
       "keybinds-escape": "Close / Back",
+      "lock-keys-description": "Lock screen: keys that type characters or edit the password cannot be shortcuts. Enter always submits.",
+      "lock-keys-inactive": "Inactive on lock screen: {keys}",
       "keybinds-left": "Move left",
       "keybinds-modifier-description": "Shortcuts must include a modifier key (Ctrl or Alt).",
       "keybinds-modifier-title": "Modifier required",

@@ -113,6 +113,7 @@ Loader {
           lockContext.passwordText = "";
         }
       }
+      readonly property LockContext authContext: lockContext
 
       // Whether any monitor from the user's lockScreenMonitors list is currently connected.
       readonly property bool anyConfiguredMonitorConnected: {
@@ -145,6 +146,7 @@ Loader {
           }
 
           Loader {
+            id: uiLoader
             anchors.fill: parent
             active: true
             sourceComponent: (!lockContainer.anyConfiguredMonitorConnected || Settings.data.general.lockScreenMonitors.includes(lockSurface.screen?.name)) ? pluginLockScreenComponent : blackScreenComponent
@@ -156,6 +158,8 @@ Loader {
             Item {
               id: pluginWrapper
               anchors.fill: parent
+              property Item view: null
+              property bool builtin: false
 
               Component.onCompleted: {
                 var comp = LockScreenRegistry.selectedComponent();
@@ -176,21 +180,34 @@ Loader {
                     lockBlur: Settings.data.general.lockScreenBlur,
                     lockTint: Settings.data.general.lockScreenTint
                   };
-                  var inst = comp.createObject(pluginWrapper, {
-                                                 lockContext: lockContext,
-                                                 screen: lockSurface.screen,
-                                                 lockScreenApi: lockScreenApi,
-                                                 pluginApi: pluginApi
-                                               });
+                  const props = {
+                    lockContext: lockContext,
+                    screen: lockSurface.screen,
+                    lockScreenApi: lockScreenApi,
+                    pluginApi: pluginApi
+                  };
+                  builtin = comp === LockScreenRegistry.plugins["default"];
+                  if (builtin)
+                    props.passwordInput = previewInput;
+                  var inst = comp.createObject(pluginWrapper, props) as Item;
                   if (inst) {
                     inst.screen = Qt.binding(function () {
                       return lockSurface.screen;
                     });
                     inst.anchors.fill = pluginWrapper;
+                    view = inst;
                   }
                 }
               }
             }
+          }
+
+          LockPasswordInput {
+            id: previewInput
+            lockContext: lockContainer.authContext
+            ownsInput: (!uiLoader.item?.view || uiLoader.item.builtin) && !lockContext.unlockInProgress
+            countdownActive: uiLoader.item?.view?.countdownActive ?? false
+            onCancelCountdown: uiLoader.item?.view?.cancelCountdown()
           }
 
           Component {
@@ -200,44 +217,6 @@ Loader {
             Rectangle {
               anchors.fill: parent
               color: "black"
-
-              TextInput {
-                id: blackScreenPasswordInput
-                width: 0
-                height: 0
-                visible: false
-                enabled: !lockContext.unlockInProgress
-                echoMode: TextInput.Password
-                passwordMaskDelay: 0
-
-                onTextChanged: {
-                  if (lockContext.passwordText !== text)
-                    lockContext.passwordText = text;
-                }
-                Connections {
-                  target: lockContext
-                  function onPasswordTextChanged() {
-                    if (blackScreenPasswordInput.text !== lockContext.passwordText)
-                      blackScreenPasswordInput.text = lockContext.passwordText;
-                  }
-                }
-
-                Keys.onPressed: function (event) {
-                  if (Keybinds.checkKey(event, 'enter', Settings)) {
-                    lockContext.tryUnlock();
-                    event.accepted = true;
-                  }
-                }
-
-                Component.onCompleted: forceActiveFocus()
-              }
-
-              MouseArea {
-                anchors.fill: parent
-                hoverEnabled: true
-                acceptedButtons: Qt.NoButton
-                onPositionChanged: blackScreenPasswordInput.forceActiveFocus()
-              }
             }
           }
         }

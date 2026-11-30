@@ -41,6 +41,7 @@ Helpers/sha256.js
 Helpers/WallpaperSelection.js
 Modules/LockScreen/BuiltInLockScreen.qml
 Modules/LockScreen/LockContext.qml
+Modules/LockScreen/LockPasswordInput.qml
 Modules/LockScreen/LockScreenBackground.qml
 Modules/LockScreen/LockScreenHeader.qml
 Modules/LockScreen/LockScreenPanel.qml
@@ -107,6 +108,7 @@ Widgets/AudioSpectrum/NLinearSpectrum.qml
 Widgets/AudioSpectrum/NMirroredSpectrum.qml
 Widgets/AudioSpectrum/NWaveSpectrum.qml
 Widgets/NButton.qml
+Widgets/NKeyOwner.qml
 Widgets/NClock.qml
 Widgets/NImage.qml
 Widgets/NImageBackdrop.qml
