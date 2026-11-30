@@ -441,7 +441,10 @@ committed. Unmerged indexes and symlink/submodule plugin inputs are rejected.
 Code/assets/manifest changes need a higher plugin version; documentation-only
 changes do not. Catalog/manifest agreement is always checked. External plugin
 repositories call `Scripts/dev/plugin-lint-repo.sh <plugins-repo> [<base-rev>]`
-from a shell checkout at their pinned ref.
+from a shell checkout at their pinned ref. The shell checker requires the
+catalog in this path and owns membership, duplicate IDs, manifest/version
+agreement, plain version strings and the Noctalia major ceiling. This does not
+replace the downstream check against Atmosphera release tags.
 
 For a full audit or regressions inside the assigned test VM:
 
@@ -449,6 +452,13 @@ For a full audit or regressions inside the assigned test VM:
 python3 -B Scripts/dev/plugin-lint.py --root builtin/plugins --catalog builtin/plugins/registry.json
 python3 -B Scripts/dev/plugin-lint-selftest.py
 ```
+
+For `niri-windows-map` changes, also run the plugins repository's
+`.github/scripts/test-niri-map-geometry.py` with a fresh output path inside the
+assigned VM workspace. The geometry driver does not exercise compositor IPC.
+On a real Niri session, check same-row reordering and cross-workspace/output
+drops, including that an invalid drop leaves the window in place. These checks
+are manual gates for map changes, not substitutes for the normal CI lanes.
 
 The action catalog's guest-only regression checks schema parity, source IPC
 signatures, quoting/recognition and live loaded-plugin membership/unloading.

@@ -89,6 +89,12 @@ ColumnLayout {
     }
   }
 
+  NText {
+    Layout.fillWidth: true
+    wrapMode: Text.WordWrap
+    text: I18n.tr("panels.plugins.install-trust-warning")
+  }
+
   // Available plugins list
   ColumnLayout {
     spacing: Style.marginM

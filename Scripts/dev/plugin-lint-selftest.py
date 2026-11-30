@@ -176,6 +176,70 @@ NPluginSettingsField {
         self.assertEqual(self.errors({"checked_plugins": [], "previous_versions": {}}), [])
 
 
+class RegistryRegression(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.manifest = {"id": "example", "version": "1.2.3"}
+        (self.root / "example").mkdir()
+        self.catalog = self.root / "registry.json"
+
+    def errors(self, *entries):
+        (self.root / "example/manifest.json").write_text(json.dumps(self.manifest))
+        self.catalog.write_text(json.dumps({"plugins": entries}))
+        return lint.lint(self.root, catalog=self.catalog, changes={"checked_plugins": []})
+
+    def assert_problem(self, text, *entries):
+        errors = self.errors(*entries)
+        self.assertTrue(any(text in error for error in errors), errors)
+
+    def test_valid_catalog_with_and_without_minimums(self):
+        self.assertEqual(self.errors(self.manifest), [])
+        self.manifest.update(minAtmospheraVersion="0.10.0", minNoctaliaVersion="4.99.1")
+        self.assertEqual(self.errors(self.manifest), [])
+
+    def test_membership_in_both_directions(self):
+        self.assert_problem("example: manifest/catalog membership mismatch")
+        self.assert_problem("orphan: manifest/catalog membership mismatch", self.manifest,
+                            {"id": "orphan", "version": "1.0.0"})
+
+    def test_duplicate_id(self):
+        self.assert_problem("duplicate plugin IDs", self.manifest, self.manifest)
+
+    def test_versions_match_including_presence(self):
+        self.assert_problem("version differs from manifest", dict(self.manifest, version="1.2.2"))
+        for key in ("minAtmospheraVersion", "minNoctaliaVersion"):
+            with self.subTest(key=key):
+                present = dict(self.manifest, **{key: "1.0.0"})
+                self.assert_problem(f"{key} differs from manifest", present)
+                missing = self.manifest.copy()
+                self.manifest[key] = "1.0.0"
+                self.assert_problem(f"{key} differs from manifest", missing)
+                self.assert_problem(f"{key} differs from manifest", dict(missing, **{key: "2.0.0"}))
+                del self.manifest[key]
+
+    def test_matching_minimums_still_need_plain_versions(self):
+        for key in ("minAtmospheraVersion", "minNoctaliaVersion"):
+            for value in ("v4.0.0", "4.0", "4.0.0-rc1", None):
+                with self.subTest(key=key, value=value):
+                    self.manifest[key] = value
+                    self.assert_problem(f"{key} must be plain x.y.z", self.manifest)
+            del self.manifest[key]
+
+    def test_noctalia_ceiling_is_not_an_atmosphera_ceiling(self):
+        self.manifest["minAtmospheraVersion"] = "5.0.0"
+        self.assertEqual(self.errors(self.manifest), [])
+        self.manifest["minNoctaliaVersion"] = "5.0.0"
+        self.assert_problem("minNoctaliaVersion major 5 exceeds 4", self.manifest)
+
+    def test_explicit_catalog_cannot_be_missing(self):
+        result = subprocess.run([sys.executable, "-B", str(CHECKER), "--root", str(self.root),
+                                 "--catalog", str(self.catalog)], capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("registry.json", result.stdout)
+
+
 class ActionRegression(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

@@ -193,6 +193,12 @@ ColumnLayout {
         description: sourceDialog.editingUrl ? I18n.tr("panels.plugins.sources-edit-dialog-description") : I18n.tr("panels.plugins.sources-add-dialog-description")
       }
 
+      NText {
+        Layout.fillWidth: true
+        wrapMode: Text.WordWrap
+        text: I18n.tr("panels.plugins.source-trust-warning")
+      }
+
       NTextInput {
         id: sourceNameInput
         label: I18n.tr("panels.plugins.sources-add-dialog-name")

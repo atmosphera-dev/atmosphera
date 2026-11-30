@@ -2,6 +2,11 @@
 
 Atmosphera features a powerful plugin system that allows you to extend the shell with custom functionality. Plugins are written in QML and integrate seamlessly with the shell's UI and services.
 
+Only install plugins from sources you trust. Enabled plugin code runs as the
+shell user, with that user's access to files and processes. Scoped settings
+handles define what a settings editor can change through the shell; they do not
+sandbox the plugin.
+
 ## What Can Plugins Do?
 
 ### Bar Widgets
@@ -40,10 +45,27 @@ after uninstall and reinstall. Use relative resource paths or the current
 `pluginApi.pluginDir`; do not construct an installed path from the plugin ID.
 
 For local development, edit the catalog's source payload, bump its manifest
-version, and reload the installed plugin. Do not edit the installed copy.
+and catalog versions together, and reload the installed plugin. Do not edit the
+installed copy. A same-version reload can retry a failed runtime, but it still
+loads the installed bytes, not edits to the source payload.
 The plugin manager keeps one previous version and can roll back to it
 explicitly. A failed version is shown as failed, not reverted automatically.
 Preferences and placements belong to the stable install key, not a version.
+
+### Compatibility: runtime and repository checks
+
+For update discovery and admission of an incoming install, update or rollback,
+the shell checks a declared `minAtmospheraVersion` against its known version and
+a declared `minNoctaliaVersion` against its Noctalia compatibility major (4).
+An unknown shell version skips only the Atmosphera floor. Startup loads already
+selected versions without going through admission again.
+
+The repository checker does different work: `registry.json` must list every
+manifest directory exactly once, and `version` and any minimums must agree with
+the manifest. Use plain `x.y.z` version strings; the Noctalia floor cannot exceed
+major 4. The external plugins CI also checks declared Atmosphera minimums against
+released shell tags. Static checks do not prove that a plugin loads or works on
+its target compositor.
 
 ```
 your-plugin/
@@ -152,6 +174,10 @@ generic page construction. External pages must adopt the field contract.
 
 See [editor ownership](../development/plugin-settings-editors.md) and
 [field capabilities](../development/plugin-settings-field-capabilities.md).
+
+`desktopWidgetSettings` is a separate, dedicated live-field editor. Use its
+shell-provided live fields, not the runtime settings object or the generic
+page's buffered Apply and dismissal contract.
 
 ### Other runtime API members
 

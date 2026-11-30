@@ -55,9 +55,7 @@ fi
 ATMOSPHERA_PLUGIN_SNAPSHOT_DIR="$SNAPSHOT" \
   "$SHELL_ROOT/.devcontainer/container-run.sh" sh -c '
     set -eu
-    if [ -f /atmosphera-plugin-snapshot/index/.github/scripts/validate-registry.py ]; then
-      python3 -B /atmosphera-plugin-snapshot/index/.github/scripts/validate-registry.py
-    fi
-    python3 -B Scripts/dev/plugin-lint.py --root /atmosphera-plugin-snapshot/index --base-root /atmosphera-plugin-snapshot/base
-    python3 -B Scripts/dev/plugin-lint.py --root /atmosphera-plugin-snapshot/index
+    root=/atmosphera-plugin-snapshot/index
+    python3 -B Scripts/dev/plugin-lint.py --root "$root" --catalog "$root/registry.json" --base-root /atmosphera-plugin-snapshot/base
+    python3 -B Scripts/dev/plugin-lint.py --root "$root" --catalog "$root/registry.json"
   '
