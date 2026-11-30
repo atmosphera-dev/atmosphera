@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """Drive the real plugin menu and rendered surfaces in a private niri shell."""
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import selectors
 import shutil
 import subprocess
+import tempfile
 import time
+from xml.sax.saxutils import escape
 
 from qml_probe import inject_probe, probe_owner_path
 from workspace_guard import check_execution_paths
@@ -101,6 +104,51 @@ def check_store(workspace, source):
               lambda row: row["manifest"]["version"] == selected["active"] == "2.0.0" and row["previous"] == "1.0.0", result)
     finally:
         folder.chmod(0o700)
+
+    # An operation must inspect the manifest of the directory it will actually
+    # select; a same-number source commit cannot rewrite a retained version.
+    publish(catalog, "1.0.0", "candidate")
+    retained = folder / "1.0.0" / "manifest.json"
+    retained_data = json.loads(retained.read_text())
+    retained_data["minNoctaliaVersion"] = "99.0.0"
+    retained.write_text(json.dumps(retained_data))
+    check("stage reports the actual retained version's compatibility floor",
+          lambda row: row.get("minNoctaliaVersion") == "99.0.0", run("stage", key, catalog.as_uri()))
+
+    receipt = (folder / ".versions.json").read_bytes()
+    cases = (("panel", "missing.qml"), ("settings", "as-directory"),
+             ("wallpapers", "Panel.qml"), ("icons", "as-directory"),
+             ("desktopWidgetSettings", False))
+    for entry, value in cases:
+        manifest = publish(catalog, "3.0.0", "invalid")
+        (catalog / key / "as-directory").mkdir(exist_ok=True)
+        manifest["entryPoints"][entry] = value
+        (catalog / key / "manifest.json").write_text(json.dumps(manifest))
+        result = run("stage", key, catalog.as_uri())
+        ok = result.returncode != 0 and entry in result.stderr and (folder / ".versions.json").read_bytes() == receipt
+        print("PASS" if ok else "FAIL", "reject invalid declared", entry, result.stderr.strip(), flush=True)
+        if not ok:
+            errors.append("reject invalid declared " + entry)
+
+    literal_catalog = workspace / "source with 'quote' and %"
+    literal_manifest = publish(literal_catalog, "4.0.0", "literal")
+    literal_manifest["entryPoints"]["wallpapers"] = "."
+    literal_manifest["entryPoints"]["futureEntry"] = {"format": "unknown"}
+    (literal_catalog / key / "as-directory").mkdir()
+    (literal_catalog / key / "manifest.json").write_text(json.dumps(literal_manifest))
+    local_url = "file://" + str(literal_catalog)
+    check("valid directory entry and unknown entry preserved on a literal path",
+          lambda row: row["entryPoints"] == literal_manifest["entryPoints"], run("stage", key, local_url))
+    check("catalog and payload share literal local path handling",
+          lambda row: row["plugins"][0]["version"] == "4.0.0", run("catalog", local_url))
+    for args in (("catalog", ""), ("stage", key, ""),
+                 ("catalog", "file://"), ("stage", key, "file://")):
+        result = run(*args)
+        ok = result.returncode != 0 and "Missing URL" in result.stderr
+        print("PASS" if ok else "FAIL", args[0], "rejects empty acquisition input", flush=True)
+        if not ok:
+            errors.append(args[0] + " empty acquisition input")
+
     return errors
 
 
@@ -158,11 +206,61 @@ class Probe:
 
     @contextmanager
     def running(self, name):
-        with (self.work / (name + ".log")).open("w") as log:
-            self.proc = subprocess.Popen(["qs", "-p", str(self.shell / "shell.qml"), "--no-color"], env=self.env,
-                                         stdout=log, stderr=subprocess.STDOUT)
+        with ExitStack() as cleanup:
+            runtime = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="pv-", dir=os.environ["TMPDIR"])))
+            bus_conf = runtime / "session.conf"
+            bus_conf.write_text(f"""<busconfig>
+  <type>session</type><auth>EXTERNAL</auth>
+  <listen>unix:path={escape(str(runtime / 'bus'))}</listen>
+  <policy context="default"><allow own="*"/><allow send_destination="*"/><allow receive_sender="*"/></policy>
+</busconfig>""")
+
+            def launch(argv, log_name, stdout=None):
+                log = cleanup.enter_context((self.work / log_name).open("w"))
+                proc = subprocess.Popen(argv, env=self.env, stdout=log if stdout is None else stdout, stderr=log, text=True)
+
+                def stop():
+                    if proc.poll() is None:
+                        proc.terminate()
+                        try:
+                            proc.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
+                            proc.wait(timeout=5)
+                    if proc.stdout:
+                        proc.stdout.close()
+
+                cleanup.callback(stop)
+                return proc
+
+            daemon = launch(["dbus-daemon", "--nofork", f"--config-file={bus_conf}", "--print-address=1"],
+                            name + "-bus.log", subprocess.PIPE)
+            with selectors.DefaultSelector() as selector:
+                selector.register(daemon.stdout, selectors.EVENT_READ)
+                if not selector.select(8):
+                    raise RuntimeError("private D-Bus did not publish its address")
+                address = daemon.stdout.readline().strip()
+            if not address.startswith(f"unix:path={runtime / 'bus'},guid="):
+                raise RuntimeError("private D-Bus did not publish the owned socket")
+            self.env.update(DBUS_SESSION_BUS_ADDRESS=address, XDG_DESKTOP_PORTAL_DIR=str(self.shell / "Portals"),
+                            WAYLAND_DISPLAY=str(Path(self.env["XDG_RUNTIME_DIR"]) / self.env["WAYLAND_DISPLAY"]),
+                            XDG_RUNTIME_DIR=str(runtime), XDG_CURRENT_DESKTOP="niri")
+            config = self.config / "xdg-desktop-portal"
+            config.mkdir(parents=True, exist_ok=True)
+            (config / "niri-portals.conf").write_text("[preferred]\ndefault=atmosphera\n")
+            self.proc = launch(["qs", "-n", "-p", str(self.shell / "shell.qml"), "--no-color"], name + ".log")
+            self.wait("private shell ready", lambda s: s["ready"] and not s["fetching"], seconds=35, required=True)
+            if name == "lifecycle":
+                launch(["/usr/lib/xdg-desktop-portal", "--replace", "--verbose"], name + "-portal.log")
+                for _ in range(25):
+                    status = subprocess.run(["busctl", "--address=" + address, "status", "org.freedesktop.portal.Desktop"],
+                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+                    if status.returncode == 0:
+                        break
+                    time.sleep(0.2)
+                else:
+                    raise RuntimeError("private portal frontend did not acquire its name")
             try:
-                self.wait("private shell ready", lambda s: s["ready"] and not s["fetching"], seconds=35, required=True)
                 yield
             finally:
                 if self.proc.poll() is None:
@@ -212,6 +310,19 @@ class Probe:
             self.wait("widget placed", lambda s: bool(s["widget"]), required=True)
             self.versions("1.0.0")
             self.render("A")
+            original_widget = json.loads(self.ipc("snapshot"))["widget"]["id"]
+            publish(self.catalog, "1.0.0", "same-version-edit")
+            self.action("reload")
+            self.wait("same-version local reload reports unchanged and retains the runtime",
+                      lambda s: s["last"][0] == "reload" and s["last"][1]["status"] == "unchanged"
+                      and s["widget"] and s["widget"]["id"] == original_widget, seconds=5)
+            manifest = publish(self.catalog, "1.1.0", "missing-panel")
+            (self.catalog / manifest["id"] / "Panel.qml").unlink()
+            self.action("reload")
+            self.wait("missing entry rejected before replacing the running version",
+                      lambda s: s["last"][0] == "reload" and s["last"][1]["status"] == "failed"
+                      and "panel" in s["last"][1]["error"]["code"] and s["version"] == "1.0.0"
+                      and s["widget"] and s["widget"]["id"] == original_widget, seconds=5)
             self.action("instance")
             self.wait("instance editor open", lambda s: bool(s["page"] and s["page"]["label"]), required=True)
             self.action("save")
@@ -287,13 +398,23 @@ class Probe:
                           and s["widget"] and s["widget"]["label"] == "BarWidget-C|child-C|js-C", seconds=5)
             finally:
                 unavailable.rename(previous)
+            # The UI prefers an available update over incidental catalog errors.
+            # Clear the newer listing before checking the no-update error routes.
+            publish(self.catalog, "3.0.0", "C")
+            self.action("refresh")
+            self.wait("catalog returns to selected version",
+                      lambda s: s["catalog"] == "3.0.0" and not s["fetching"], required=True)
             self.action("invalid-source")
-            self.action("check")
+            self.wait("automatic source-add refresh settles before opening the manual check",
+                      lambda s: not s["fetching"], required=True)
+            self.check("manual check starts after source add", self.action("check") == "ok")
             self.wait("missing source URL settles with a visible result",
                       lambda s: "Missing URL" in (s["checkResult"] or "") and not s["fetching"], seconds=4)
             self.action("remove-invalid-source")
             (self.catalog / "registry.json").unlink()
-            self.action("check")
+            self.wait("automatic source-remove refresh settles before the manual check",
+                      lambda s: not s["fetching"], required=True)
+            self.check("manual check starts after source removal", self.action("check") == "ok")
             self.wait("manual fetch error shown", lambda s: s["checkResult"] and re.search("fail|error|unable|could not", s["checkResult"], re.I), seconds=4)
 
     def migrate(self):
@@ -311,12 +432,15 @@ class Probe:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", type=Path, required=True)
+    parser.add_argument("--case", choices=("store", "full"), default="full")
     args = parser.parse_args()
     workspace = args.workspace.resolve()
     source = Path(__file__).resolve().parents[2]
     check_execution_paths(parser, workspace, source=source)
     workspace.mkdir(parents=True)
     errors = check_store(workspace / "store", source)
+    if args.case == "store":
+        return bool(errors)
     lifecycle = Probe(workspace / "live", source)
     lifecycle.run()
     migration = Probe(workspace / "flat", source)

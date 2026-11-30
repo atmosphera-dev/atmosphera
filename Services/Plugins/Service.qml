@@ -751,22 +751,10 @@ Singleton {
       if (--batch.pending === 0)
         root._finishCatalogBatch(batch);
     }
-    if (typeof url !== "string" || !url.trim() || url === "file://") {
-      settle("Missing catalog URL");
-      return;
-    }
-    var command = url.startsWith("file://") ? ["timeout", "45", "cat", "--", url.substring(7) + "/registry.json"] : ["timeout", "45", "sh", "-c", `
-      temp_dir=$(mktemp -d) || exit 1
-      trap 'rm -rf -- "$temp_dir"' EXIT
-      GIT_TERMINAL_PROMPT=0 git clone --filter=blob:none --sparse --depth=1 --quiet -- "$1" "$temp_dir" &&
-      git -C "$temp_dir" sparse-checkout set --no-cone /registry.json &&
-      cat -- "$temp_dir/registry.json"
-    `, "plugin-catalog", url];
-    OwnedProcess.run(root, command, null, function (result) {
+    Registry._runInstallStore(["catalog", typeof url === "string" ? url : ""], function (catalog, error) {
       try {
-        if (!result.success)
-          throw new Error(result.error);
-        const catalog = JSON.parse(result.stdout);
+        if (error)
+          throw new Error(error);
         const ids = new Set();
         if (!Array.isArray(catalog.plugins) || catalog.plugins.some(plugin => {
           if (!plugin || !Registry.isValidPluginId(plugin.id) || typeof plugin.version !== "string" || ids.has(plugin.id))
@@ -827,13 +815,9 @@ Singleton {
     };
   }
 
-  // Download and install a plugin using git sparse-checkout
-  // skipCollisionCheck: set to true when updating an existing plugin
-  // SINGLE SOURCE OF TRUTH for plugin version compatibility. Two tracks:
-  //   Atmosphera-native → minAtmospheraVersion vs the real fork version
-  //   Noctalia/upstream → major(minNoctaliaVersion) <= noctaliaCompatMajor
-  // installPlugin() and performUpdateCheck() MUST both route through this. They
-  // previously held duplicate copies, and a refactor updated one and broke the other.
+  // Update discovery and incoming payload admission share this gate. Startup
+  // does not re-admit selected versions; unknown shell versions skip only the
+  // Atmosphera floor. A declared Noctalia floor checks its major separately.
   function checkPluginCompatibility(metadata) {
     var minAtmo = metadata.minAtmospheraVersion;
     if (minAtmo) {
@@ -2545,6 +2529,11 @@ Singleton {
                                                                               name: operation.name,
                                                                               error: result.error?.code || String(result.error)
                                                                             }));
+                                                                            } else if (operation.kind === "reload" && result.status === "unchanged") {
+                                                                              ToastService.showNotice(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.reload-unchanged", {
+                                                                              name: operation.name,
+                                                                              version: operation.version
+                                                                            }));
                                                                             } else if (operation.kind === "reload" && result.status === "completed") {
                                                                               root.pluginReloaded(pluginId);
                                                                               ToastService.showNotice(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.hot-reloaded", {
@@ -2600,6 +2589,7 @@ Singleton {
                                                                             }
                                                                               const compatible = root.checkPluginCompatibility(candidate);
                                                                               if (!compatible.compatible) {
+                                                                              Logger.w("PluginService", "Selected payload does not meet compatibility floor:", pluginId, compatible.track, compatible.requiredVersion);
                                                                               root._replacementFailed(pluginId, operation, I18n.tr(compatible.track === "noctalia" ? "panels.plugins.install-incompatible-noctalia" : "panels.plugins.install-incompatible", {
                                                                               plugin: candidate.name,
                                                                               version: compatible.requiredVersion
@@ -2607,6 +2597,12 @@ Singleton {
                                                                               return;
                                                                             }
                                                                               operation.version = candidate.version;
+                                                                              if (developmentReload && operation.version === manifest?.version) {
+                                                                              root._finishPluginReplacement(pluginId, operation, {
+                                                                              status: "unchanged"
+                                                                            });
+                                                                              return;
+                                                                            }
                                                                               root._retirePluginPresentations(pluginId, operation);
                                                                             });
                                                                             } else {
