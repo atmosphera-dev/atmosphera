@@ -57,9 +57,11 @@ Preferences and placements belong to the stable install key, not a version.
 For update discovery, installs, updates, and development reloads from local
 sources, the shell checks a declared `minAtmospheraVersion` against its known
 version and a declared `minNoctaliaVersion` against its Noctalia compatibility
-major (4). An unknown shell version skips only the Atmosphera floor. Startup
-loads the selected version without re-admission; rollback selects the retained
-version without rechecking its floors.
+major (4). If the shell version is unknown, the shell warns and skips the
+Atmosphera floor. If a Noctalia minimum is unparseable, it warns and skips that
+floor; neither exception bypasses the other check. Startup loads the selected
+version without re-admission; rollback selects the retained version without
+rechecking its floors.
 
 The repository checker does different work: `registry.json` must list every
 manifest directory exactly once, and `version` and any minimums must agree with
