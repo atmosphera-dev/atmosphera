@@ -329,6 +329,8 @@ class Probe:
             self.wait("same-version local reload reports unchanged and retains the runtime",
                       lambda s: s["last"][0] == "reload" and s["last"][1]["status"] == "unchanged"
                       and s["widget"] and s["widget"]["id"] == original_widget, seconds=5)
+            self.wait("unchanged reload notice names the selected version",
+                      lambda s: "1.0.0" in s["lastNotice"], seconds=2)
             manifest = publish(self.catalog, "1.1.0", "missing-panel")
             (self.catalog / manifest["id"] / "Panel.qml").unlink()
             self.action("reload")

@@ -2532,7 +2532,7 @@ Singleton {
                                                                             } else if (operation.kind === "reload" && result.status === "unchanged") {
                                                                               ToastService.showNotice(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.reload-unchanged", {
                                                                               name: operation.name,
-                                                                              version: operation.version
+                                                                              version: result.version
                                                                             }));
                                                                             } else if (operation.kind === "reload" && result.status === "completed") {
                                                                               root.pluginReloaded(pluginId);
@@ -2603,7 +2603,8 @@ Singleton {
                                                                               const runtime = root.loadedPlugins[pluginId];
                                                                               if (runtime?.manifest === manifest && !root._pluginLoads[pluginId] && !root._retiringPlugins[pluginId] && !root.hasPluginError(pluginId)) {
                                                                               root._finishPluginReplacement(pluginId, operation, {
-                                                                              status: "unchanged"
+                                                                              status: "unchanged",
+                                                                              version: candidate.version
                                                                             });
                                                                               return;
                                                                             }
