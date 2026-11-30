@@ -37,7 +37,8 @@ SmartPanel {
   }
 
   readonly property var _pluginContext: ({
-                                           "screen": root.screen
+                                           "screen": root.screen,
+                                           "panelWorkArea": root.panelWorkArea
                                          })
   on_PluginContextChanged: {
     PluginLoader.applyLateContext(pluginInstance, "panel", _pluginContext, {});
@@ -62,6 +63,7 @@ SmartPanel {
   exclusiveKeyboard: pluginInstance?.exclusiveKeyboard ?? true
   flattenScreenCorners: pluginInstance?.flattenScreenCorners ?? false
   exclusiveOpen: pluginInstance?.exclusiveOpen ?? true
+  respectPanelWorkArea: pluginInstance?.respectPanelWorkArea ?? false
   blurEnabled: pluginInstance?.blurEnabled ?? true
 
   // Panel background color

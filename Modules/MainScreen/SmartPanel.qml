@@ -18,6 +18,31 @@ Item {
   // Dynamic hosts construct content before its modality is known. They must
   // supply the final behavior before claiming input or excluding other panels.
   property bool panelBehaviorReady: true
+  // A detached panel can opt into the same bounds for sizing and placement.
+  property bool respectPanelWorkArea: false
+  readonly property rect panelWorkArea: {
+    const edges = _placementEdges();
+    let left = edges.marginL;
+    let right = width - edges.marginR;
+    let top = edges.marginT;
+    let bottom = height - edges.marginB;
+    if (barHeight > 0) {
+      if (barPosition === "left")
+        left = Math.max(left, edges.left + attachmentOverlap + Style.marginL);
+      else if (barPosition === "right")
+        right = Math.min(right, edges.right - attachmentOverlap - Style.marginL);
+      else if (barPosition === "top")
+        top = Math.max(top, edges.top + attachmentOverlap + Style.marginL);
+      else if (barPosition === "bottom")
+        bottom = Math.min(bottom, edges.bottom - attachmentOverlap - Style.marginL);
+    }
+    return Qt.rect(left, top, Math.max(0, right - left), Math.max(0, bottom - top));
+  }
+  onRespectPanelWorkAreaChanged: _repositionIfOpen()
+  onPanelWorkAreaChanged: {
+    if (respectPanelWorkArea)
+      _repositionIfOpen();
+  }
   onPanelBehaviorReadyChanged: {
     if (!panelBehaviorReady && root._requestedOpen && root.isPanelOpen && !root.isClosing) {
       root.isPanelVisible = false;
@@ -486,9 +511,9 @@ Item {
     else {
       w = root.preferredWidth;
     }
-    var panelWidth = Math.min(w, root.width - e.marginL - e.marginR);
+    var panelWidth = Math.min(w, root.respectPanelWorkArea ? root.panelWorkArea.width : root.width - e.marginL - e.marginR);
     // For floating bars, additionally clamp to available space accounting for corner insets
-    if (root.barFloating && !root.barIsVertical) {
+    if (!root.respectPanelWorkArea && root.barFloating && !root.barIsVertical) {
       var floatCornerInset = Style.radiusL * 2;
       panelWidth = Math.min(panelWidth, root.width - 2 * (root.barMarginH + floatCornerInset));
     }
@@ -504,9 +529,9 @@ Item {
     else {
       h = root.preferredHeight;
     }
-    var panelHeight = Math.min(h, root.height - root.barHeight - e.marginT - e.marginB);
+    var panelHeight = Math.min(h, root.respectPanelWorkArea ? root.panelWorkArea.height : root.height - root.barHeight - e.marginT - e.marginB);
     // For vertical floating bars, clamp panelHeight to available space accounting for corner insets
-    if (root.barFloating && root.barIsVertical) {
+    if (!root.respectPanelWorkArea && root.barFloating && root.barIsVertical) {
       var floatCornerInset = Style.radiusL * 2;
       panelHeight = Math.min(panelHeight, root.height - 2 * (root.barMarginV + floatCornerInset));
     }
@@ -564,6 +589,16 @@ Item {
   // Horizontal placement of a panel of the given width. A pure function of
   // the width, so the fixed point under a width change can be measured.
   function placeX(panelWidth, e) {
+    if (root.respectPanelWorkArea) {
+      const area = root.panelWorkArea;
+      if (root.panelAnchorHorizontalCenter)
+        return area.x + (area.width - panelWidth) / 2;
+      if (root.panelAnchorLeft)
+        return area.x;
+      if (root.panelAnchorRight)
+        return area.x + area.width - panelWidth;
+      return area.x + (area.width - panelWidth) / 2;
+    }
     var calculatedX;
 
     // ===== X POSITIONING =====
@@ -718,6 +753,16 @@ Item {
 
   // Vertical placement of a panel of the given height (see placeX).
   function placeY(panelHeight, e) {
+    if (root.respectPanelWorkArea) {
+      const area = root.panelWorkArea;
+      if (root.panelAnchorVerticalCenter)
+        return area.y + (area.height - panelHeight) / 2;
+      if (root.panelAnchorTop)
+        return area.y;
+      if (root.panelAnchorBottom)
+        return area.y + area.height - panelHeight;
+      return area.y + (area.height - panelHeight) / 2;
+    }
     var calculatedY;
 
     // ===== Y POSITIONING =====
@@ -1063,6 +1108,8 @@ Item {
     // Screen-dependent attachment properties
     // Allow panel content to override allowAttach (e.g., plugin panels)
     readonly property bool allowAttach: {
+      if (root.respectPanelWorkArea)
+        return false;
       if (contentLoader.item && contentLoader.item.allowAttach !== undefined) {
         return contentLoader.item.allowAttach;
       }

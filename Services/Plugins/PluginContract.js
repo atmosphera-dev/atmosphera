@@ -18,7 +18,7 @@ var CONTEXT_NAMES = {
     "barWidget": ["screen", "widgetId", "section", "sectionWidgetIndex", "sectionWidgetsCount"],
     "controlCenterWidget": ["screen", "widgetId", "section", "sectionWidgetIndex", "sectionWidgetsCount", "widgetSettings"],
     "desktopWidget": ["screen", "widgetData", "widgetIndex"],
-    "panel": ["screen"],
+    "panel": ["screen", "panelWorkArea"],
     "settings": [],
     "desktopWidgetSettings": ["widgetSettings"],
     "launcherProvider": []
