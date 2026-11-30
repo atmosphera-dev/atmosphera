@@ -423,21 +423,29 @@ Item {
         const raw = Array.from(rows);
         const wins = raw.map(root.extractWindow);
         const focusedId = raw.find(w => w.isFocused)?.id ?? null;
-        receive({
-                  columns: NiriRowMove.columnsFor(wins, workspaceId),
-                  focusedId,
-                  observed: observation(wins.find(w => w.id === windowId), focusedId)
-                }, "");
+        // Relative actions use the selected tile of the active layout workspace.
+        // A layer surface can hold keyboard focus even after FocusWindow selects it.
+        root.request("Confirm same-workspace selection", () => NiriRequests.workspaces(), (ok, error, workspaces) => {
+          if (!ok) {
+            receive(null, error);
+            return;
+          }
+          receive({
+                    columns: NiriRowMove.columnsFor(wins, workspaceId),
+                    activeId: Array.from(workspaces).find(ws => ws.isFocused)?.activeWindowId ?? null,
+                    observed: observation(wins.find(w => w.id === windowId), focusedId)
+                  }, "");
+        }, current);
       }, current);
     }
     function advance(state) {
-      const step = NiriRowMove.nextStep(state.columns, state.focusedId, windowId, intent, final);
+      const step = NiriRowMove.nextStep(state.columns, state.activeId, windowId, intent, final);
       if (!step) {
         finish(true, "", state.observed);
         return;
       }
       const actions = {
-        focus: () => NiriActions.focusWindow(windowId),
+        activate: () => NiriActions.focusWindow(windowId),
         left: () => NiriActions.consumeOrExpelWindowLeft(windowId),
         right: () => NiriActions.consumeOrExpelWindowRight(windowId),
         consume: () => NiriActions.consumeWindowIntoColumn(),
@@ -450,16 +458,21 @@ Item {
           snapshot(observed => finish(false, error, observed ? observed.observed : streamed()));
           return;
         }
-        // v26.04 sends Handled from its action idle callback and refreshes
-        // its window view separately. Wait briefly only while it is unchanged.
+        // The two queries can straddle niri's publication of this action.
+        // Accept only the complete postcondition; poll without redoing the
+        // action if each query still shows either its old or expected value.
         const deadline = Date.now() + 1000;
         function confirm() {
           snapshot((after, queryError) => {
             if (!after) {
               finish(false, queryError, streamed());
-            } else if (NiriRowMove.sameLayout(after.columns, step.columns) && after.focusedId === step.focusedId) {
+              return;
+            }
+            const layoutReached = NiriRowMove.sameLayout(after.columns, step.columns);
+            const selectionReached = after.activeId === step.activeId;
+            if (layoutReached && selectionReached) {
               advance(after);
-            } else if (Date.now() < deadline && NiriRowMove.sameLayout(after.columns, state.columns) && after.focusedId === state.focusedId) {
+            } else if (Date.now() < deadline && (layoutReached || NiriRowMove.sameLayout(after.columns, state.columns)) && (selectionReached || after.activeId === state.activeId)) {
               rowMoveRefresh.retry = confirm;
               rowMoveRefresh.start();
             } else {

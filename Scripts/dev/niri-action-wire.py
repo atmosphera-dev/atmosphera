@@ -83,6 +83,12 @@ class Peer(socketserver.StreamRequestHandler):
                 self.send({'Ok': {'Outputs': {}}})
                 continue
             if request == 'Workspaces':
+                if same_row:
+                    with self.server.lock:
+                        active = self.server.layout[1]
+                    self.send({'Ok': {'Workspaces': [dict(workspace(LO, 1), active_window_id=active),
+                                                     workspace(0, 2)]}})
+                    continue
                 if not self.server.retire.is_set():
                     self.server.retire.set()
                     if self.server.scenario == 'edge':
