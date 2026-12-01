@@ -1,5 +1,93 @@
 # Changelog
 
+## [0.13.0] - 2026-12-01
+
+### 2026-11-30
+
+**Fixes**
+
+Dragging a window in the niri map can now reorder it in the same workspace,
+even while the map has keyboard focus.
+
+- Fix drag-reordering within a niri workspace (`d512c5b5a`)
+
+### 2026-11-29
+
+**Fixes**
+
+The lock screen keeps typing in the password field and lets you try again if
+authentication stalls for 15 seconds. Desktop shortcuts follow the main screen,
+and the widget grid lines up with icon tiles. Atmosphera can start after a crash
+even if another process reuses its old process ID.
+
+- Keep keyboard focus in the lock screen password field (`4f79cdaf9`)
+- Preserve keyboard input while authentication starts (`bef9e652c`)
+- Recover from stalled authentication (`0d81484cd`)
+- Preserve text that was not submitted when authentication times out (`8b9efad3d`)
+- Align desktop widgets and shortcuts with the grid (`bc4e1c56d`)
+- Keep shortcuts on the main screen after restart (`800355e1d`)
+- Ignore stale process records after crashes (`d681b0540`)
+
+**Features**
+
+Plugins install into a separate folder for each version, with a Roll back
+button when an older copy is available. "Check for updates" stays visible and
+reports what it found, including when no updates are available or a source
+could not be checked. The niri map can fit inside the space left by the bar
+and screen margins.
+
+- Install, check and roll back plugin versions (`8fe6315b7`)
+- Let panels such as the niri map fit the available space (`dfcbce086`)
+
+**Plugin fixes**
+
+Hot corners, shortcuts and the bar now reach the same plugin panel instead of
+opening separate copies. Plugin names from different sources no longer get
+mixed up. Failed installs and reloads keep the selected version and provide a
+clearer result; removing a plugin placement also cleans up its old state.
+
+- Keep the selected version through plugin failures (`c8f0dca0a`)
+- Tell plugins with the same name apart by source (`cbde35407`)
+- Keep local plugin selectors intact (`490eb57a0`)
+- Share plugin panels and report when they cannot open (`8739d6352`)
+- Report plugin settings that cannot open (`de576eeb0`)
+- Clean up plugin state when placements go away (`5d673755d`)
+- Prevent stale plugin panel retries (`d3128bf7d`)
+- Clean up failed panel opens after removal (`1d1ed9e29`)
+- Keep translations tied to the current plugin load (`2e9314f77`)
+- Manage each placed plugin load in one place (`1c166d694`)
+- Check the selected plugin files before switching (`0bea5a10f`)
+- Retry an unhealthy selected plugin (`5e71d0168`)
+- Show the current version when reloading changes nothing (`c24cb618f`)
+- Validate plugin registry entries in the shell (`2921d3991`)
+
+### 2026-11-28
+
+**Fixes**
+
+Shell version checks follow GitHub redirects so they keep working after the
+repository move.
+
+- Follow GitHub redirects for version checks (`2b8ff0569`)
+
+**Project move**
+
+Atmosphera now lives at [atmosphera-dev/atmosphera](https://github.com/atmosphera-dev/atmosphera).
+Existing clones can update their Git remote to the new address.
+
+- Move repository links to atmosphera-dev (`4cf16b2ff`)
+- Document how to update an older clone (`91eb01cf8`)
+
+### 2026-11-27
+
+**Features**
+
+Plugins that only show a panel can declare their own actions for shortcuts
+and hot corners. Existing niri map shortcuts keep working.
+
+- Add actions for panel-only plugins (`3b6289b99`)
+- Keep old panel shortcuts working (`528a9d660`)
+
 ## [0.12.0] - 2026-11-26
 
 ### 2026-11-26
