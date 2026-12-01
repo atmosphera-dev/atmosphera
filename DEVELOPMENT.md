@@ -502,6 +502,18 @@ the guest-marked `Scripts/dev/plugin-*.py` checks, `builtin-catalog-regression.p
 and `desktop-widget-regression.py`, with all their cases. Compare per-case
 failures and warnings, and cold-load both trees in private profiles.
 
+`Scripts/dev/plugin-working-copy-regression.py` checks selecting, changing and
+clearing a working copy in one stock-Quickshell session. It also checks invalid
+paths and isolation from another installed plugin. In `atmosphera-plugin-overlay`
+on ark.home, as `tester`, use a checkout in `/home/tester/Projects/plugin-overlay`
+and a fresh output directory:
+
+```bash
+W=/home/tester/Projects/plugin-overlay
+TMPDIR="$W/tmp" timeout 90 python3 -B Scripts/dev/plugin-working-copy-regression.py \
+  --source "$PWD" --output "$W/working-copy-fresh"
+```
+
 ### GitHub QML lint
 
 The QML workflow runs the project container's Qt/Quickshell toolchain, rather

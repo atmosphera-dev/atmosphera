@@ -156,6 +156,7 @@ Singleton {
 
   // Signals
   signal pluginsChanged
+  property var _pluginWorkingCopies: Object.create(null)
   property var _reloadCallback: null
   property var _registryRead: ({
                                  callback: null
@@ -163,6 +164,12 @@ Singleton {
   property bool _registryWriting: false
   property bool _registryWritePending: false
   property int _scanGeneration: 0
+
+  FileView {
+    id: workingCopyManifest
+    blockLoading: true
+    printErrors: false
+  }
 
   function reloadFromDisk(callback) {
     if (_reloadCallback || !pluginsFileView.path) {
@@ -1167,6 +1174,10 @@ Singleton {
         }
         root.previousVersions = previous;
         root.installedPlugins = installed;
+        for (const key of Object.keys(root._pluginWorkingCopies)) {
+          if (!root.isPluginDownloaded(key))
+            root.selectPluginWorkingCopy(key, "");
+        }
         root.pluginsChanged();
       }
       if (callback)
@@ -1248,6 +1259,7 @@ Singleton {
     } else {
       delete installed[pluginId];
       delete previous[pluginId];
+      root.selectPluginWorkingCopy(pluginId, "");
       if (root.pluginStates[pluginId])
         root.pluginStates[pluginId].uninstalled = true;
     }
@@ -1261,6 +1273,7 @@ Singleton {
   function removePluginState(pluginId) {
     delete root.pluginStates[pluginId];
     delete root.installedPlugins[pluginId];
+    root.selectPluginWorkingCopy(pluginId, "");
     save();
     root.pluginsChanged();
     Logger.i("PluginRegistry", "Removed plugin state:", pluginId);
@@ -1390,15 +1403,62 @@ Singleton {
     return enabledSources;
   }
 
-  // Get plugin directory path
-  function getPluginDir(pluginId) {
+  // The install store remains the authority for the selected version and manifest.
+  function getInstalledPluginDir(pluginId) {
     const manifest = root.getPluginManifest(pluginId);
     return manifest ? root.pluginsDir + "/" + pluginId + "/" + manifest.version : "";
   }
 
+  function pluginWorkingCopy(pluginId) {
+    return root._pluginWorkingCopies[pluginId] || "";
+  }
+
+  function validatePluginWorkingCopy(pluginId, dir) {
+    const installed = root.isPluginDownloaded(pluginId) ? root.getPluginManifest(pluginId) : null;
+    if (!installed || typeof dir !== "string" || !dir.startsWith("/")) {
+      Logger.w("PluginRegistry", "Rejected working copy for", pluginId, "- expected an installed plugin and an absolute directory");
+      return "";
+    }
+    dir = dir.replace(/\/+$/, "") || "/";
+    let manifest = null;
+    // Discard the previous read, so a missing file cannot reuse its contents.
+    workingCopyManifest.path = "";
+    workingCopyManifest.path = dir + "/manifest.json";
+    try {
+      manifest = JSON.parse(workingCopyManifest.text());
+    } catch (error) {
+      // Missing, unreadable or invalid JSON; report once below.
+    }
+    if (manifest?.id !== installed.id) {
+      Logger.w("PluginRegistry", "Rejected working copy for", pluginId, "- missing manifest or mismatched id:", dir);
+      return "";
+    }
+    return dir;
+  }
+
+  function selectPluginWorkingCopy(pluginId, dir) {
+    if (root.pluginWorkingCopy(pluginId) === dir)
+      return;
+    const copies = Object.assign(Object.create(null), root._pluginWorkingCopies);
+    if (dir)
+      copies[pluginId] = dir;
+    else
+      delete copies[pluginId];
+    root._pluginWorkingCopies = copies;
+  }
+
+  // The serving directory is independent of the installed version directory.
+  function getPluginDir(pluginId) {
+    return root.pluginWorkingCopy(pluginId) || root.getInstalledPluginDir(pluginId);
+  }
+
   // Location for Qt to load plugin code and assets.
   function pluginFileUrl(pluginId, relPath, pluginDir) {
-    return "file://" + root.pluginFilePath(pluginId, relPath, pluginDir);
+    const path = root.pluginFilePath(pluginId, relPath, pluginDir);
+    const workingCopy = root.pluginWorkingCopy(pluginId);
+    if (workingCopy && (pluginDir === undefined || pluginDir === workingCopy))
+      return "file://" + path.replace(/[%?#]/g, character => encodeURIComponent(character));
+    return "file://" + path;
   }
 
   // Location for shell readers (FileView, processes, and other filesystem APIs).

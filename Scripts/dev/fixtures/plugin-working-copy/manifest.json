@@ -1,0 +1,9 @@
+{
+  "id": "working-copy-fixture",
+  "name": "Working copy regression fixture",
+  "description": "Exercises QML, JavaScript and image loading across plugin revisions.",
+  "author": "Atmosphera",
+  "version": "1.0.0",
+  "entryPoints": { "main": "Main.qml" },
+  "metadata": { "settingsSchema": { "version": 1, "fields": {} } }
+}

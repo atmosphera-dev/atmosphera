@@ -35,6 +35,31 @@ Singleton {
   property int _pluginSaveSequence: 0
   property var _pluginReplacements: Object.create(null)
 
+  function setPluginWorkingCopy(pluginId, dir) {
+    const directory = Registry.validatePluginWorkingCopy(pluginId, dir);
+    return directory ? root._requestPluginWorkingCopy(pluginId, directory) : false;
+  }
+
+  function clearPluginWorkingCopy(pluginId) {
+    return root._requestPluginWorkingCopy(pluginId, "");
+  }
+
+  // True means accepted (or already selected). A live runtime changes selection
+  // only after its normal retirement, not while a presentation can still cancel.
+  function _requestPluginWorkingCopy(pluginId, dir) {
+    if (Registry.pluginWorkingCopy(pluginId) === dir)
+      return true;
+    const selectDirectory = function () {
+      Registry.selectPluginWorkingCopy(pluginId, dir);
+    };
+    if (!Registry.isPluginEnabled(pluginId) && !root._pluginReplacements[pluginId] && !root._retiringPlugins[pluginId] && !root._settingsOwners[pluginId] && !root._pluginLoads[pluginId] && !root.isPluginLoaded(pluginId)) {
+      selectDirectory();
+      return true;
+    }
+    // A directory selection is a reload, not a request to stage a local catalog.
+    return root._requestPluginReplacement(pluginId, "reload", null, null, selectDirectory);
+  }
+
   // Entry points outlive registry removal and destroy() returns. Keep their
   // preference APIs until the actual QObject destruction stacks have unwound.
   function retainPluginEntry(item) {
@@ -2548,7 +2573,7 @@ Singleton {
                                                                             });
                                                                             }
 
-                                                                              function _requestPluginReplacement(pluginId, kind, sourceUrl, callback) {
+                                                                              function _requestPluginReplacement(pluginId, kind, sourceUrl, callback, selectDirectory) {
                                                                               if (root._pluginReplacements[pluginId]) {
                                                                               if (callback)
                                                                               Qt.callLater(callback, {
@@ -2567,7 +2592,8 @@ Singleton {
                                                                               phase: "prepare",
                                                                               name: manifest?.name || pluginId,
                                                                               version: null,
-                                                                              published: false
+                                                                              published: false,
+                                                                              selectDirectory: selectDirectory
                                                                             };
                                                                               root._pluginReplacements[pluginId] = operation;
                                                                               if (kind === "install") {
@@ -2635,6 +2661,8 @@ Singleton {
                                                                             }
                                                                               operation.phase = "publish";
                                                                               if (operation.kind === "reload" && !operation.version) {
+                                                                              if (operation.selectDirectory)
+                                                                              operation.selectDirectory();
                                                                               root._loadSelectedVersion(pluginId, operation);
                                                                               return;
                                                                             }
@@ -2828,7 +2856,8 @@ Singleton {
                                                                               return;
                                                                             }
 
-                                                                              var pluginDir = Registry.getPluginDir(pluginId);
+                                                                              // Watch the install (or development catalog), not immutable revisions.
+                                                                              var pluginDir = Registry.getInstalledPluginDir(pluginId);
 
                                                                               const source = Registry.getPluginSourceUrl(pluginId);
                                                                               if (source?.startsWith("file://"))

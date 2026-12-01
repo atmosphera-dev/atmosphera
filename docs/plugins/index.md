@@ -56,6 +56,14 @@ Shell code resolves plugin file locations through `Registry.pluginFileUrl` for
 Qt loads and `Registry.pluginFilePath` for filesystem reads. The standalone
 locker has no plugin Registry and continues to use its installed icon paths.
 
+The shell can temporarily serve an installed plugin from a working copy: a
+full copy of that plugin in a separate absolute directory with the same
+manifest ID. `Service.setPluginWorkingCopy` and `Service.clearPluginWorkingCopy`
+use the normal plugin reload;
+each edit needs its own directory to give Qt fresh URLs. The installed
+version and manifest still govern installation and rollback, and settings
+and state still use the install key. The selection is not persisted.
+
 ### Compatibility: runtime and repository checks
 
 For update discovery, installs, updates, and development reloads from local
