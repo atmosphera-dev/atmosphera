@@ -124,6 +124,26 @@ def user_base(destination, configured, previous):
     return fallback
 
 
+def include_argument(tokens):
+    index = 0
+    positional = []
+    while index < len(tokens):
+        disabled = tokens[index] == '/-'
+        if disabled:
+            index += 1
+            if index == len(tokens):
+                break
+        if index + 1 < len(tokens) and tokens[index + 1] == '=':
+            index += 3  # Property name, separator, value; niri validates their types.
+        else:
+            if not disabled:
+                positional.append(tokens[index])
+            index += 1
+    if len(positional) != 1 or not positional[0].startswith('"'):
+        raise ValueError('unsupported include argument')
+    return Path(json.loads(positional[0]))
+
+
 def scan_includes(path, destination, seen, stack=()):
     # niri validates syntax and semantics, but a sibling temporary name can
     # hide a cycle through the final name (including an optional missing file).
@@ -145,9 +165,7 @@ def scan_includes(path, destination, seen, stack=()):
         for name, args, _, _ in kdl_nodes(content.decode('utf-8')):
             if name != 'include':
                 continue
-            if not args or not args[0].startswith('"'):
-                raise ValueError('unsupported include argument')
-            target = Path(json.loads(args[0]))
+            target = include_argument(args)
             if target.parts[:1] == ('~',):
                 target = Path.home().joinpath(*target.parts[1:])
             scan_includes(path.parent / target, destination, seen, (*stack, path))

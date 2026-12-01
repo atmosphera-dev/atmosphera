@@ -121,6 +121,16 @@ class SessionConfig(unittest.TestCase):
         self.assert_ok(self.setup())
         self.assert_valid()
 
+    def test_include_properties_before_path(self):
+        self.base.write_text('include "optional"=true "user-layer.kdl"\n')
+        self.assert_ok(self.command('niri', 'validate', '--config', str(self.base)))
+        self.assert_ok(self.setup())
+        self.assert_valid()
+        previous = self.wrapper.read_bytes()
+        self.base.write_text('include "optional"=true "atmosphera-session.kdl"\n')
+        self.assertIn('An include points back', self.setup().stderr)
+        self.assertEqual(self.wrapper.read_bytes(), previous)
+
     def test_preserves_symlinked_wrapper_and_validates_referent(self):
         self.base.write_text('prefer-no-csd\n')
         self.assert_ok(self.setup())
