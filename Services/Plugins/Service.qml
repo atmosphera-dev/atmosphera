@@ -1366,6 +1366,24 @@ Singleton {
       return;
     }
 
+    Registry._runInstallStore(["ensure-data", pluginId], function (_receipt, error) {
+      if (!root._pluginLoadCurrent(pluginId, operation))
+        return;
+      if (error) {
+        root.recordPluginError(pluginId, "dataDir", error);
+        root._finishPluginLoad(pluginId, operation, {
+                                 status: "failed",
+                                 error: {
+                                   code: "plugin-data-directory"
+                                 }
+                               });
+        return;
+      }
+      root._loadPluginRuntime(pluginId, operation, manifest);
+    });
+  }
+
+  function _loadPluginRuntime(pluginId, operation, manifest) {
     var pluginDir = Registry.getPluginDir(pluginId);
 
     Logger.i("PluginService", "Loading plugin:", pluginId);
@@ -1746,6 +1764,7 @@ Singleton {
       required property string selectedPluginDir
       readonly property string pluginId: selectedPluginId
       readonly property string pluginDir: selectedPluginDir
+      readonly property string dataDir: Registry.getPluginDataDir(selectedPluginId)
       property var settingsOwner: null
       property int _pendingSettingsSaves: 0
       property var _lastSettingsSave: null

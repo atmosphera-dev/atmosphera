@@ -156,6 +156,9 @@ same table is the source of truth in `Services/Plugins/PluginContract.js`.
 **Identity and manifest**
 - **`pluginId`** — Unique plugin identifier
 - **`pluginDir`** — Plugin directory path
+- **`dataDir`** - Private writable directory for plugin-owned files. Created
+  before the first runtime API is built, shared by all instances, and kept
+  across updates and rollbacks. Uninstalling the plugin deletes it.
 - **`manifest`** — Plugin manifest data
 
 **Settings**

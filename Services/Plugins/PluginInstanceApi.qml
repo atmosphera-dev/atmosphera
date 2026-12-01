@@ -17,6 +17,7 @@ QtObject {
 
   readonly property string pluginId: base ? base.pluginId : ""
   readonly property string pluginDir: base ? base.pluginDir : ""
+  readonly property string dataDir: base ? base.dataDir : ""
   property var manifest: base ? base.manifest : ({})
 
   // Instance references (the plugin's own pieces, set by the shell)

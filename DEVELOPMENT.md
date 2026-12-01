@@ -514,6 +514,10 @@ TMPDIR="$W/tmp" timeout 90 python3 -B Scripts/dev/plugin-working-copy-regression
   --source "$PWD" --output "$W/working-copy-fresh"
 ```
 
+`Scripts/dev/plugin-data-dir-regression.py` uses the same guest and arguments.
+It checks the runtime API's private directory and the install store's update,
+rollback and remove behavior, including isolation from other plugins.
+
 ### GitHub QML lint
 
 The QML workflow runs the project container's Qt/Quickshell toolchain, rather

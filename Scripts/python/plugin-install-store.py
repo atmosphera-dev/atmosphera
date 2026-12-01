@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Disk operations for the plugin lifecycle. Only install selection is mutable."""
-import json
+"""Disk operations for installed plugin versions and per-plugin data."""
 from contextlib import contextmanager
+import fcntl
+import json
 import os
 from pathlib import Path
 import re
@@ -158,6 +159,42 @@ def commit_selection(folder, selected):
     return receipt
 
 
+@contextmanager
+def data_lifetime(folder):
+    # A canceled runtime load may still have an ensure process in flight.
+    # Serialize it with remove without creating another persistent file.
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield folder / "data"
+    finally:
+        os.close(fd)
+
+
+def ensure_data(folder):
+    with data_lifetime(folder) as data:
+        if selection(folder)["active"] is None:
+            raise ValueError(f"No installed version for {folder.name}")
+        if data.is_symlink():
+            raise ValueError(f"Plugin data directory is not an owned directory: {data}")
+        data.mkdir(mode=0o700, exist_ok=True)
+
+
+def remove(folder):
+    with data_lifetime(folder) as data:
+        selected = selection(folder)
+        selected.update(active=None, previous=None)
+        receipt = commit_selection(folder, selected)
+        try:
+            if data.is_symlink() or not data.is_dir():
+                data.unlink(missing_ok=True)
+            else:
+                shutil.rmtree(data)
+        except OSError as err:
+            print(f"Could not remove plugin data directory {data}: {err}", file=sys.stderr)
+        return receipt
+
+
 def stage(folder, source):
     folder.mkdir(parents=True, exist_ok=True)
     staged = folder / ".stage"
@@ -297,6 +334,10 @@ def main(action, directory, *args):
         return select_staged(folder, manifest["version"], bundled=True)
     if action == "activate":
         return select_staged(folder, args[0], bundled=args[1] == "builtin")
+    if action == "ensure-data":
+        return ensure_data(folder)
+    if action == "remove":
+        return remove(folder)
     selected = selection(folder)
     if action == "read":
         return row(folder, selected)
@@ -304,8 +345,6 @@ def main(action, directory, *args):
         previous = selected["previous"]
         payload_manifest(version_path(folder, previous), key, previous)
         selected.update(active=previous, previous=selected["active"])
-    elif action == "remove":
-        selected.update(active=None, previous=None)
     else:
         raise ValueError(f"Unknown install operation: {action}")
     return commit_selection(folder, selected)

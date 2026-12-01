@@ -1409,6 +1409,10 @@ Singleton {
     return manifest ? root.pluginsDir + "/" + pluginId + "/" + manifest.version : "";
   }
 
+  function getPluginDataDir(pluginId) {
+    return root.pluginsDir + "/" + pluginId + "/data";
+  }
+
   function pluginWorkingCopy(pluginId) {
     return root._pluginWorkingCopies[pluginId] || "";
   }
