@@ -97,29 +97,109 @@ Singleton {
     }
   }
 
-  function setPluginWorkingCopy(pluginId, dir) {
+  function setPluginWorkingCopy(pluginId, dir, ownerPluginId = "", callback = null) {
+    const ownerOperation = root._pluginReplacements[ownerPluginId];
+    if (ownerPluginId && (!Registry.isPluginEnabled(ownerPluginId) || !Registry.isPluginDownloaded(ownerPluginId) || ownerOperation?.kind === "disable" || ownerOperation?.kind === "remove"))
+      return root._completeWorkingCopy(callback, "plugin-owner-unavailable");
     const directory = Registry.validatePluginWorkingCopy(pluginId, dir);
-    return directory ? root._requestPluginWorkingCopy(pluginId, directory) : false;
+    return directory ? root._requestPluginWorkingCopy(pluginId, directory, ownerPluginId, callback) : root._completeWorkingCopy(callback, "plugin-working-copy-invalid");
   }
 
-  function clearPluginWorkingCopy(pluginId) {
-    return root._requestPluginWorkingCopy(pluginId, "");
+  function clearPluginWorkingCopy(pluginId, callback = null) {
+    return root._requestPluginWorkingCopy(pluginId, "", "", callback);
   }
 
-  // True means accepted (or already selected). A live runtime changes selection
-  // only after its normal retirement, not while a presentation can still cancel.
-  function _requestPluginWorkingCopy(pluginId, dir) {
-    if (Registry.pluginWorkingCopy(pluginId) === dir)
-      return true;
-    const selectDirectory = function () {
-      Registry.selectPluginWorkingCopy(pluginId, dir);
-    };
-    if (!Registry.isPluginEnabled(pluginId) && !root._pluginReplacements[pluginId] && !root._retiringPlugins[pluginId] && !root._settingsOwners[pluginId] && !root._pluginLoads[pluginId] && !root.isPluginLoaded(pluginId)) {
-      selectDirectory();
-      return true;
+  function _completeWorkingCopy(callback, error) {
+    if (typeof callback === "function") {
+      try {
+        callback({
+                   ok: !error,
+                   error: error || null
+                 });
+      } catch (exception) {
+        Logger.e("PluginService", "Working copy callback failed:", exception);
+      }
+    }
+    return !error;
+  }
+
+  // True means accepted; the receipt attests that the runtime is serving.
+  function _requestPluginWorkingCopy(pluginId, dir, owner, callback, releaseInactive = false) {
+    if (root._pluginReplacements[pluginId] || root._retiringPlugins[pluginId])
+      return root._completeWorkingCopy(callback, "plugin-replacement-in-progress");
+    const previous = Registry.workingCopySelection(pluginId);
+    if (!Registry.isPluginEnabled(pluginId)) {
+      // Legacy callers can still select bytes for the next enable. An owner
+      // teardown can also release an inactive selection with no consumers.
+      if ((callback && !releaseInactive) || root._settingsOwners[pluginId] || root._pluginLoads[pluginId] || root.isPluginLoaded(pluginId))
+        return root._completeWorkingCopy(callback, "plugin-not-enabled");
+      Registry.selectPluginWorkingCopy(pluginId, dir, owner);
+      return root._completeWorkingCopy(callback, null);
+    }
+    if ((previous?.dir || "") === dir && root.getPluginAPI(pluginId)?.pluginDir === Registry.getPluginDir(pluginId) && !root._pluginLoads[pluginId] && !root.hasPluginError(pluginId)) {
+      Registry.selectPluginWorkingCopy(pluginId, dir, owner);
+      return root._completeWorkingCopy(callback, null);
     }
     // A directory selection is a reload, not a request to stage a local catalog.
-    return root._requestPluginReplacement(pluginId, "reload", null, null, selectDirectory);
+    return root._requestPluginReplacement(pluginId, "reload", null, callback, {
+                                            previous,
+                                            dir,
+                                            owner
+                                          });
+  }
+
+  function _ownedWorkingCopyTargets(owner) {
+    const targets = new Set(Registry.ownedWorkingCopyTargets(owner));
+    // A transition can publish before it completes, or restore its old
+    // selection on failure. Reserve both owners until it settles.
+    for (const key of Object.keys(root._pluginReplacements)) {
+      const change = root._pluginReplacements[key].workingCopy;
+      if (change && (change.owner === owner || change.previous?.owner === owner))
+        targets.add(key);
+    }
+    return Array.from(targets);
+  }
+
+  function hasOwnedPluginWorkingCopies(owner) {
+    return root._pluginReplacements[owner]?.kind === "disable" || root._ownedWorkingCopyTargets(owner).length > 0;
+  }
+
+  function _releaseOwnedWorkingCopies(owner, operation, done) {
+    const targets = root._ownedWorkingCopyTargets(owner);
+    const busy = targets.find(key => root._pluginReplacements[key] || root._retiringPlugins[key] || root._pluginLoads[key]);
+    const fail = (key, error) => {
+      operation.teardownFailed = true;
+      root._replacementFailed(owner, operation, key + ": " + error);
+    };
+    if (busy) {
+      fail(busy, "plugin-replacement-in-progress");
+      return;
+    }
+    function releaseNext() {
+      const key = targets.shift();
+      if (key === undefined) {
+        // An independent clear can temporarily publish a different selection.
+        // Do not proceed if it could still restore an owned copy.
+        const remaining = root._ownedWorkingCopyTargets(owner);
+        if (remaining.length)
+          fail(remaining[0], "plugin-replacement-in-progress");
+        else
+          done();
+        return;
+      }
+      if (Registry.workingCopySelection(key)?.owner !== owner) {
+        // It may have been released independently while another target closed.
+        Qt.callLater(releaseNext);
+        return;
+      }
+      root._requestPluginWorkingCopy(key, "", "", result => {
+        if (result.ok)
+          Qt.callLater(releaseNext);
+        else
+          fail(key, result.error);
+      }, true);
+    }
+    releaseNext();
   }
 
   // Entry points outlive registry removal and destroy() returns. Keep their
@@ -1122,6 +1202,17 @@ Singleton {
       return true;
     }
 
+    if (root.hasOwnedPluginWorkingCopies(compositeKey)) {
+      if (root._pluginReplacements[compositeKey]) {
+        root._reportPluginOperationFailure(Registry.getPluginManifest(compositeKey)?.name || compositeKey, "plugin-replacement-in-progress");
+        return false;
+      }
+      return root._requestPluginReplacement(compositeKey, "disable", null, null);
+    }
+    return root._disablePlugin(compositeKey);
+  }
+
+  function _disablePlugin(compositeKey) {
     // Remove plugin widget from bar before unloading
     var widgetId = "plugin:" + compositeKey;
     removeWidgetFromBar(widgetId);
@@ -2619,18 +2710,17 @@ Singleton {
                                                                               if (root._pluginReplacements[pluginId] !== operation)
                                                                               return;
                                                                               delete root._pluginReplacements[pluginId];
+                                                                              if (operation.workingCopy)
+                                                                              root._completeWorkingCopy(operation.callback, result.status === "completed" ? null : result.error?.code || "plugin-working-copy-failed");
                                                                               if (operation.kind === "install") {
                                                                               var pending = Object.assign({}, root.installingPlugins);
                                                                               delete pending[pluginId];
                                                                               root.installingPlugins = pending;
                                                                             }
                                                                               if (result.status === "failed") {
-                                                                              if (!root.hasPluginError(pluginId) || !operation.published)
+                                                                              if (!operation.workingCopy && !operation.teardownFailed && (!root.hasPluginError(pluginId) || !operation.published))
                                                                               root.recordPluginError(pluginId, operation.kind, result.error?.code || "Plugin operation failed");
-                                                                              ToastService.showError(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.operation-failed", {
-                                                                              name: operation.name,
-                                                                              error: result.error?.code || String(result.error)
-                                                                            }));
+                                                                              root._reportPluginOperationFailure(operation.name, result.error?.code || String(result.error));
                                                                             } else if (operation.kind === "reload" && result.status === "unchanged") {
                                                                               ToastService.showNotice(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.reload-unchanged", {
                                                                               name: operation.name,
@@ -2642,7 +2732,7 @@ Singleton {
                                                                               name: operation.name
                                                                             }));
                                                                             }
-                                                                              if (operation.callback)
+                                                                              if (operation.callback && !operation.workingCopy)
                                                                               Qt.callLater(operation.callback, result);
                                                                             }
 
@@ -2655,8 +2745,17 @@ Singleton {
                                                                             });
                                                                             }
 
-                                                                              function _requestPluginReplacement(pluginId, kind, sourceUrl, callback, selectDirectory) {
+                                                                              function _reportPluginOperationFailure(name, error) {
+                                                                              ToastService.showError(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.operation-failed", {
+                                                                              name,
+                                                                              error
+                                                                            }));
+                                                                            }
+
+                                                                              function _requestPluginReplacement(pluginId, kind, sourceUrl, callback, workingCopy = null) {
                                                                               if (root._pluginReplacements[pluginId]) {
+                                                                              if (workingCopy)
+                                                                              return root._completeWorkingCopy(callback, "plugin-replacement-in-progress");
                                                                               if (callback)
                                                                               Qt.callLater(callback, {
                                                                               status: "failed",
@@ -2675,9 +2774,22 @@ Singleton {
                                                                               name: manifest?.name || pluginId,
                                                                               version: null,
                                                                               published: false,
-                                                                              selectDirectory: selectDirectory
+                                                                              workingCopy: workingCopy
                                                                             };
                                                                               root._pluginReplacements[pluginId] = operation;
+                                                                              if (kind === "disable" || kind === "remove") {
+                                                                              root._releaseOwnedWorkingCopies(pluginId, operation, function () {
+                                                                              if (kind === "disable") {
+                                                                              root._disablePlugin(pluginId);
+                                                                              root._finishPluginReplacement(pluginId, operation, {
+                                                                              status: "completed"
+                                                                            });
+                                                                            } else {
+                                                                              root._retirePluginPresentations(pluginId, operation);
+                                                                            }
+                                                                            });
+                                                                              return true;
+                                                                            }
                                                                               if (kind === "install") {
                                                                               var pending = Object.assign({}, root.installingPlugins);
                                                                               pending[pluginId] = true;
@@ -2757,8 +2869,9 @@ Singleton {
                                                                               function _publishPluginReplacement(pluginId, operation, claim) {
                                                                               operation.phase = "publish";
                                                                               if (operation.kind === "reload" && !operation.version) {
-                                                                              if (operation.selectDirectory)
-                                                                              operation.selectDirectory();
+                                                                              const copy = operation.workingCopy;
+                                                                              if (copy)
+                                                                              Registry.selectPluginWorkingCopy(pluginId, copy.dir, copy.owner);
                                                                               root._loadSelectedVersion(pluginId, operation);
                                                                               return;
                                                                             }
@@ -2826,6 +2939,11 @@ Singleton {
                                                                               function _loadSelectedVersion(pluginId, operation, failure) {
                                                                               operation.phase = "load";
                                                                               if (!Registry.isPluginDownloaded(pluginId) || !Registry.isPluginEnabled(pluginId)) {
+                                                                              if (operation.workingCopy && !failure) {
+                                                                              root._restoreWorkingCopy(pluginId, operation);
+                                                                              root._replacementFailed(pluginId, operation, "plugin-not-enabled");
+                                                                              return;
+                                                                            }
                                                                               root._finishPluginReplacement(pluginId, operation, failure || {
                                                                               status: "completed"
                                                                             });
@@ -2839,11 +2957,24 @@ Singleton {
                                                                               return;
                                                                             }
                                                                               // A partially loaded new version must not leave runtime surfaces up.
-                                                                              // Keep its selection and error though; only the user can roll back.
-                                                                              root.unloadPlugin(pluginId, true, function () {
+                                                                              // Installed versions retain the failed selection. Working copies
+                                                                              // restore their previous selection before reporting failure.
+                                                                              root.unloadPlugin(pluginId, true, function (retired) {
+                                                                              if (operation.workingCopy && !failure) {
+                                                                              root._restoreWorkingCopy(pluginId, operation);
+                                                                              if (retired.status !== "failed") {
+                                                                              root._loadSelectedVersion(pluginId, operation, result);
+                                                                              return;
+                                                                            }
+                                                                            }
                                                                               root._finishPluginReplacement(pluginId, operation, failure || result);
                                                                             });
                                                                             }, false, operation);
+                                                                            }
+
+                                                                              function _restoreWorkingCopy(pluginId, operation) {
+                                                                              const previous = operation.workingCopy.previous;
+                                                                              Registry.selectPluginWorkingCopy(pluginId, previous?.dir || "", previous?.owner || "");
                                                                             }
 
                                                                               // Get plugin API for a loaded plugin
