@@ -139,6 +139,26 @@ timeout 270 python3 -B Scripts/dev/shell-recovery-regression.py --case exit-hang
 timeout 30 python3 -B Scripts/dev/shell-owner-regression.py
 ```
 
+## Niri session config
+
+The setup CLI and the elected shell use the same wrapper generator.
+It resolves the user base independently of the generated session file, validates
+the proposed config with niri, and does not replace the previous wrapper on
+validation failure. Recover a 0.12.0 self-include by rerunning `atmosphera setup
+niri` after upgrade. Keep the original user base when checking the upgrade.
+
+In the owned `atmosphera-release-0130` VM on ark.home, using its disk-backed
+workspace and `TMPDIR`:
+
+```sh
+python3 -B Scripts/dev/niri-session-config-regression.py --source "$PWD" \
+  --work "$TMPDIR/niri-session-check"
+```
+
+The regression uses real niri validation with private profiles. Also check two
+consecutive boots with niri launched from the generated wrapper, to exercise
+the elected shell's path and the next boot's actual consumer.
+
 ## AUR packaging
 
 Edit AUR recipes in **this repository**, under `packaging/aur/`, rather than in
