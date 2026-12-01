@@ -13,17 +13,18 @@ Singleton {
   property var resolved: ({})
 
   // Register a plugin's icon set
-  function register(pluginId, manifestData, pluginDir) {
+  function register(pluginId, manifestData, pluginDir, urlFor) {
     var entry = {
       pluginId: pluginId,
       manifest: manifestData,
       dir: pluginDir,
+      urlFor: urlFor,
       fontName: ""
     };
 
     // Load the plugin's font if declared
     if (manifestData && manifestData.font && manifestData.font.file) {
-      var fontPath = "file://" + pluginDir + "/" + manifestData.font.file;
+      var fontPath = root._assetUrl(entry, manifestData.font.file);
       entry._fontLoader = Qt.createQmlObject('import QtQuick; FontLoader { source: "' + fontPath + '" }', root, "font_" + pluginId);
       entry._fontLoader.statusChanged.connect(function () {
         if (entry._fontLoader.status === FontLoader.Ready) {
@@ -39,6 +40,13 @@ Singleton {
     root._rebuildOrder();
     root.rebuildResolved();
     Logger.i("IconRegistry", "Registered icon set:", pluginId);
+  }
+
+  function _assetUrl(set, relPath) {
+    if (set.urlFor)
+      return set.urlFor(relPath);
+    // Standalone locker and fixture registrations use a local directory.
+    return "file://" + set.dir + "/" + relPath;
   }
 
   // Unregister a plugin's icon set
@@ -129,7 +137,7 @@ Singleton {
     if (entry.filename) {
       return {
         type: "svg",
-        source: "file://" + p.dir + "/" + entry.filename
+        source: root._assetUrl(p, entry.filename)
       };
     }
 

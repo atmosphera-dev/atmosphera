@@ -54,7 +54,7 @@ ShellRoot {
       api: api
     };
     Service.loadedPlugins = loaded;
-    var component = Qt.createComponent("file://" + Registry.getPluginDir(name) + "/Main.qml");
+    var component = Qt.createComponent(Registry.pluginFileUrl(name, "Main.qml"));
     check(component.status === Component.Ready, component.errorString());
     var main = component.createObject(scene, {
                                         pluginApi: api

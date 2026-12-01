@@ -366,7 +366,7 @@ ShellRoot {
   }
   function registerOpened(item, owner) {
     manifest = item.manifest;
-    var component = Qt.createComponent("file://" + Registry.getPluginDir(manifest.id) + "/" + manifest.entryPoints.settings.split("?", 1)[0]);
+    var component = Qt.createComponent(Registry.pluginFileUrl(manifest.id, manifest.entryPoints.settings.split("?", 1)[0]));
     check(component.status === Component.Ready, "actual page component ready: " + component.errorString());
     api = Service.createPluginAPI(manifest.id, manifest, owner, {}, {}, {});
     var plugins = Object.assign({}, Service.loadedPlugins);
@@ -396,7 +396,7 @@ ShellRoot {
   }
 
   function createMain(base) {
-    var component = Qt.createComponent("file://" + Registry.getPluginDir("catwalk") + "/Main.qml");
+    var component = Qt.createComponent(Registry.pluginFileUrl("catwalk", "Main.qml"));
     check(component.status === Component.Ready, "actual Catwalk Main component");
     var main = component.createObject(root, {
                                         pluginApi: base

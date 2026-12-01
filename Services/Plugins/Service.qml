@@ -1142,7 +1142,7 @@ Singleton {
         // rather than registering an API with a mixed or already stale bundle.
         function readInitial() {
           const language = I18n.langCode;
-          root._readPluginTranslationBundle(pluginDir, language, function (bundle) {
+          root._readPluginTranslationBundle(pluginId, pluginDir, language, function (bundle) {
             if (!root._pluginLoadCurrent(pluginId, operation))
               return;
             if (language !== I18n.langCode) {
@@ -1379,7 +1379,7 @@ Singleton {
       for (const entry of ["settings", "desktopWidgetSettings", "panel"]) {
         const file = manifest.entryPoints?.[entry];
         if (file) {
-          const component = Qt.createComponent("file://" + pluginDir + "/" + file);
+          const component = Qt.createComponent(Registry.pluginFileUrl(pluginId, file, pluginDir));
           if (component.status === Component.Error)
             root.recordPluginError(pluginId, entry, component.errorString());
           component.destroy();
@@ -1388,8 +1388,7 @@ Singleton {
 
       // Load Main.qml entry point if it exists
       if (manifest.entryPoints && manifest.entryPoints.main) {
-        var mainPath = pluginDir + "/" + manifest.entryPoints.main;
-        var mainComponent = Qt.createComponent("file://" + mainPath);
+        var mainComponent = Qt.createComponent(Registry.pluginFileUrl(pluginId, manifest.entryPoints.main, pluginDir));
 
         if (mainComponent.status === Component.Ready) {
           // Get the plugin container from shell.qml (must be in graphics scene)
@@ -1427,8 +1426,7 @@ Singleton {
       if (manifest.entryPoints && manifest.entryPoints.barWidget) {
         if (!root._pluginLoadCurrent(pluginId, operation))
           return;
-        var widgetPath = pluginDir + "/" + manifest.entryPoints.barWidget;
-        var widgetComponent = Qt.createComponent("file://" + widgetPath);
+        var widgetComponent = Qt.createComponent(Registry.pluginFileUrl(pluginId, manifest.entryPoints.barWidget, pluginDir));
 
         if (widgetComponent.status === Component.Ready) {
           root.loadedPlugins[pluginId].barWidget = widgetComponent;
@@ -1451,8 +1449,7 @@ Singleton {
       if (manifest.entryPoints && manifest.entryPoints.desktopWidget) {
         if (!root._pluginLoadCurrent(pluginId, operation))
           return;
-        var desktopWidgetPath = pluginDir + "/" + manifest.entryPoints.desktopWidget;
-        var desktopWidgetComponent = Qt.createComponent("file://" + desktopWidgetPath);
+        var desktopWidgetComponent = Qt.createComponent(Registry.pluginFileUrl(pluginId, manifest.entryPoints.desktopWidget, pluginDir));
 
         if (desktopWidgetComponent.status === Component.Ready) {
           root.loadedPlugins[pluginId].desktopWidget = desktopWidgetComponent;
@@ -1470,8 +1467,7 @@ Singleton {
       if (manifest.entryPoints && manifest.entryPoints.launcherProvider) {
         if (!root._pluginLoadCurrent(pluginId, operation))
           return;
-        var launcherProviderPath = pluginDir + "/" + manifest.entryPoints.launcherProvider;
-        var launcherProviderComponent = Qt.createComponent("file://" + launcherProviderPath);
+        var launcherProviderComponent = Qt.createComponent(Registry.pluginFileUrl(pluginId, manifest.entryPoints.launcherProvider, pluginDir));
 
         if (launcherProviderComponent.status === Component.Ready) {
           root.loadedPlugins[pluginId].launcherProvider = launcherProviderComponent;
@@ -1489,8 +1485,7 @@ Singleton {
       if (manifest.entryPoints && manifest.entryPoints.controlCenterWidget) {
         if (!root._pluginLoadCurrent(pluginId, operation))
           return;
-        var ccWidgetPath = pluginDir + "/" + manifest.entryPoints.controlCenterWidget;
-        var ccWidgetComponent = Qt.createComponent("file://" + ccWidgetPath);
+        var ccWidgetComponent = Qt.createComponent(Registry.pluginFileUrl(pluginId, manifest.entryPoints.controlCenterWidget, pluginDir));
 
         if (ccWidgetComponent.status === Component.Ready) {
           root.loadedPlugins[pluginId].controlCenterWidget = ccWidgetComponent;
@@ -1508,8 +1503,7 @@ Singleton {
       if (manifest.entryPoints && manifest.entryPoints.lockScreen) {
         if (!root._pluginLoadCurrent(pluginId, operation))
           return;
-        var lockScreenPath = pluginDir + "/" + manifest.entryPoints.lockScreen;
-        var lockScreenComponent = Qt.createComponent("file://" + lockScreenPath);
+        var lockScreenComponent = Qt.createComponent(Registry.pluginFileUrl(pluginId, manifest.entryPoints.lockScreen, pluginDir));
 
         if (lockScreenComponent.status === Component.Ready) {
           root.loadedPlugins[pluginId].lockScreen = lockScreenComponent;
@@ -1525,7 +1519,7 @@ Singleton {
         if (!root._pluginLoadCurrent(pluginId, operation))
           return;
         operation.parts++;
-        var iconsPath = pluginDir + "/" + manifest.entryPoints.icons;
+        var iconsPath = Registry.pluginFilePath(pluginId, manifest.entryPoints.icons, pluginDir);
         Logger.i("PluginService", "Loading icon set via readFile for plugin:", pluginId, "from:", iconsPath);
         var readProc = Qt.createQmlObject('import QtQuick; import Quickshell.Io; Process { command: ["cat", "' + iconsPath + '"]; stdout: StdioCollector {} }', root, "iconRead_" + pluginId);
         readProc.exited.connect(function () {
@@ -1536,7 +1530,7 @@ Singleton {
           var iconText = readProc.stdout.text;
           try {
             var iconsData = JSON.parse(iconText);
-            IconRegistry.register(pluginId, iconsData, pluginDir);
+            IconRegistry.register(pluginId, iconsData, pluginDir, relPath => Registry.pluginFileUrl(pluginId, relPath, pluginDir));
             Logger.i("PluginService", "Loaded icon set for plugin:", pluginId);
           } catch (e) {
             Logger.e("PluginService", "Failed to parse icons.json for plugin:", pluginId, e);
@@ -1553,6 +1547,7 @@ Singleton {
         if (!root._pluginLoadCurrent(pluginId, operation))
           return;
         operation.parts++;
+        // Wallpaper pack discovery scans the installed directory.
         var packDir = pluginDir + "/" + manifest.entryPoints.wallpapers;
         root._registerWallpaperPacks(pluginId, packDir, manifest, operation);
       }
@@ -2055,15 +2050,15 @@ Singleton {
                                                                               }
                                                                             }
 
-                                                                            function _readPluginTranslation(pluginDir, language, callback) {
+                                                                            function _readPluginTranslation(pluginId, pluginDir, language, callback) {
                                                                               const reader = translationReader.createObject(root, {
                                                                                                                               finished: callback
                                                                                                                             });
-                                                                              reader.path = pluginDir + "/i18n/" + language + ".json";
+                                                                              reader.path = Registry.pluginFilePath(pluginId, "i18n/" + language + ".json", pluginDir);
                                                                             }
 
-                                                                            function _readPluginTranslationBundle(pluginDir, language, callback, current = null) {
-                                                                              root._readPluginTranslation(pluginDir, language, function (primary) {
+                                                                            function _readPluginTranslationBundle(pluginId, pluginDir, language, callback, current = null) {
+                                                                              root._readPluginTranslation(pluginId, pluginDir, language, function (primary) {
                                                                                 if (current && !current())
                                                                                   return;
                                                                                 function finish(fallback) {
@@ -2076,7 +2071,7 @@ Singleton {
                                                                                 if (language === "en")
                                                                                   finish(null);
                                                                                 else
-                                                                                  root._readPluginTranslation(pluginDir, "en", finish);
+                                                                                  root._readPluginTranslation(pluginId, pluginDir, "en", finish);
                                                                               });
                                                                             }
 
@@ -2091,7 +2086,7 @@ Singleton {
                                                                               function current() {
                                                                                 return root.loadedPlugins[pluginId] === plugin && plugin.api === api && !root._retiringPlugins[pluginId] && plugin.translationRequest === request && I18n.langCode === language;
                                                                               }
-                                                                              root._readPluginTranslationBundle(api.pluginDir, language, function (bundle, primaryLoaded) {
+                                                                              root._readPluginTranslationBundle(pluginId, api.pluginDir, language, function (bundle, primaryLoaded) {
                                                                                 if (!current())
                                                                                   return;
                                                                                 api._translationBundle = bundle;
@@ -2861,14 +2856,14 @@ Singleton {
                                                                               var manifestWatcher = Qt.createQmlObject(`
       import Quickshell.Io
       FileView {
-        path: "${pluginDir}/manifest.json"
+        path: "${Registry.pluginFilePath(pluginId, "manifest.json", pluginDir)}"
         watchChanges: true
       }
     `, root, "ManifestWatcher_" + pluginId);
 
                                                                               var watchers = [manifestWatcher];
 
-                                                                              // Only watch .qml and .js files, also follow symlinks since some of the plugins might have been symlinked in.
+                                                                              // Scan the installed directory (or local development source) for QML and JS, following symlinks.
                                                                               var qmlWatcher = Qt.createQmlObject(`
         import QtQuick
         import Quickshell.Io
@@ -2945,7 +2940,7 @@ Singleton {
 
                                                                               // Create a translation file watcher for a specific language
                                                                               function createTranslationWatcher(pluginId, pluginDir, language, debounceTimer) {
-                                                                              var translationFile = pluginDir + "/i18n/" + language + ".json";
+                                                                              var translationFile = Registry.pluginFilePath(pluginId, "i18n/" + language + ".json", pluginDir);
 
                                                                               var watcher = Qt.createQmlObject(`
       import Quickshell.Io

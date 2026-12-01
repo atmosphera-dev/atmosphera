@@ -130,7 +130,7 @@ ShellRoot {
   }
   function create(entry, parent, context) {
     var directory = presentationBaseline && ["barWidget", "desktopWidget"].indexOf(entry) !== -1 ? Quickshell.env("PHA_GIT_CASE") + "/baseline-widgets" : api.pluginDir;
-    var component = Qt.createComponent("file://" + directory + "/" + api.manifest.entryPoints[entry]);
+    var component = Qt.createComponent(Registry.pluginFileUrl(api.pluginId, api.manifest.entryPoints[entry], directory));
     check(component.status === Component.Ready, component.errorString());
     var item = PluginLoader.createObject("git-companion", entry, component, parent, context, {
                                            screen: Quickshell.screens[0],

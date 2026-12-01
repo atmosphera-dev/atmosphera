@@ -52,6 +52,10 @@ The plugin manager keeps one previous version and can roll back to it
 explicitly. A failed version is shown as failed, not reverted automatically.
 Preferences and placements belong to the stable install key, not a version.
 
+Shell code resolves plugin file locations through `Registry.pluginFileUrl` for
+Qt loads and `Registry.pluginFilePath` for filesystem reads. The standalone
+locker has no plugin Registry and continues to use its installed icon paths.
+
 ### Compatibility: runtime and repository checks
 
 For update discovery, installs, updates, and development reloads from local

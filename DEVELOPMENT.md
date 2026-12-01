@@ -496,6 +496,12 @@ timeout 1800 python3 -B Scripts/dev/hot-corners-e2e.py --source "$PWD" --workspa
 setup and the container hook share the source-backed metadata boundary described
 in `Scripts/dev/native-metadata/README.md`; no installed runtime module is edited.
 
+For changes to plugin file locations, compare the same stock-Quickshell plugin
+regression matrix before and after the change in the assigned guest. Include
+the guest-marked `Scripts/dev/plugin-*.py` checks, `builtin-catalog-regression.py`,
+and `desktop-widget-regression.py`, with all their cases. Compare per-case
+failures and warnings, and cold-load both trees in private profiles.
+
 ### GitHub QML lint
 
 The QML workflow runs the project container's Qt/Quickshell toolchain, rather

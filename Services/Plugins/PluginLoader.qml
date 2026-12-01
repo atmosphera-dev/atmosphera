@@ -29,21 +29,6 @@ Singleton {
     return obj !== null && obj !== undefined && Object.prototype.hasOwnProperty.call(obj, name);
   }
 
-  // file:///x/Main.qml?v=3 -> /x/Main.qml
-  function _pathOf(url) {
-    var s = String(url);
-    var q = s.indexOf("?");
-    if (q >= 0)
-      s = s.substring(0, q);
-    if (s.indexOf("file://") === 0)
-      s = s.substring("file://".length);
-    try {
-      return decodeURIComponent(s);
-    } catch (e) {
-      return s;
-    }
-  }
-
   // Names declared on the root object of the entry file at `url`. Cached per
   // full url (including the ?v= cache-bust), so a reload re-reads the file.
   function declaredNames(url) {
@@ -53,7 +38,7 @@ Singleton {
     // Changing path keeps the previous text until the load completes
     // (FileView.blockLoading), so unload first and wait for the new file.
     reader.path = "";
-    reader.path = _pathOf(url);
+    reader.path = Registry.pluginPathForUrl(url);
     reader.waitForJob();
     var names = RootDeclarations.rootPropertyNames(reader.text());
     _declaredCache[key] = names;

@@ -64,7 +64,7 @@ ShellRoot {
           return Object.getOwnPropertyDescriptor(api.pluginSettings.monitors || {}, name)?.value;
         }
         function component(path, properties) {
-          var source = Qt.createComponent("file://" + directory + "/" + path, Component.PreferSynchronous);
+          var source = Qt.createComponent(Registry.pluginFileUrl("video-wallpaper", path, directory), Component.PreferSynchronous);
           check(source.status === Component.Ready, path + " loads: " + source.errorString());
           var item = source.createObject(root, properties);
           check(item !== null, path + " constructed");

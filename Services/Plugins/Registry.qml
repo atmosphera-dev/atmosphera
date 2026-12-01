@@ -1396,6 +1396,32 @@ Singleton {
     return manifest ? root.pluginsDir + "/" + pluginId + "/" + manifest.version : "";
   }
 
+  // Location for Qt to load plugin code and assets.
+  function pluginFileUrl(pluginId, relPath, pluginDir) {
+    return "file://" + root.pluginFilePath(pluginId, relPath, pluginDir);
+  }
+
+  // Location for shell readers (FileView, processes, and other filesystem APIs).
+  function pluginFilePath(pluginId, relPath, pluginDir) {
+    const dir = pluginDir === undefined ? root.getPluginDir(pluginId) : pluginDir;
+    return dir + "/" + relPath;
+  }
+
+  // file:///x/Main.qml?v=3 -> /x/Main.qml
+  function pluginPathForUrl(url) {
+    let path = String(url);
+    const query = path.indexOf("?");
+    if (query >= 0)
+      path = path.substring(0, query);
+    if (path.startsWith("file://"))
+      path = path.substring("file://".length);
+    try {
+      return decodeURIComponent(path);
+    } catch (error) {
+      return path;
+    }
+  }
+
   // Get plugin settings file path (user-owned area: survives plugin
   // uninstall/reinstall, which wipes only the plugin's code dir)
   function getPluginSettingsFile(pluginId) {

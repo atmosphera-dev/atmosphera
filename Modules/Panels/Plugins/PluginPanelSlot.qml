@@ -151,7 +151,7 @@ SmartPanel {
       _failOpen(request, "No panel entry for the selected plugin");
       return;
     }
-    request.url = "file://" + Registry.getPluginDir(id) + "/" + entry;
+    request.url = Registry.pluginFileUrl(id, entry);
     const probe = Qt.createComponent(request.url, Component.PreferSynchronous, root);
     request.probe = probe;
     function probeReady() {

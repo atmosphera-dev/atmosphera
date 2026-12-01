@@ -188,6 +188,7 @@ ShellRoot {
   }
 
   function _loadIconSet(pluginId, pluginDir, iconsFile) {
+    // The standalone locker cannot import the plugin Registry; keep reading the installed path here.
     var proc = Qt.createQmlObject('import QtQuick; import Quickshell.Io; Process { command: ["cat", "' + pluginDir + "/" + iconsFile + '"]; stdout: StdioCollector {} }', root, "iconRead_" + pluginId);
     proc.exited.connect(function () {
       try {
