@@ -947,8 +947,9 @@ Singleton {
       if (!Registry.isPluginEnabled(key)) {
         return "not enabled: " + key;
       }
+      const ownerTeardown = Service.hasOwnedPluginWorkingCopies(key);
       Service.disablePlugin(key);
-      return "disabled: " + key;
+      return (ownerTeardown ? "disabling (async): " : "disabled: ") + key;
     }
 
     function install(id: string): string {

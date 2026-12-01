@@ -523,6 +523,11 @@ It exercises a local catalog update and rollback with a live working copy,
 Keep Editing after a declined or throwing claim, owner unload, and a normal
 update with no working copy.
 
+`Scripts/dev/plugin-owner-teardown-regression.py` uses the same guest and
+arguments. It checks IPC disable replies, release before owner disable or
+uninstall, data retention when a target is busy or keeps editing, unchanged
+working copies on owner reload, and set/clear completion receipts.
+
 ### GitHub QML lint
 
 The QML workflow runs the project container's Qt/Quickshell toolchain, rather

@@ -64,6 +64,22 @@ each edit needs its own directory to give Qt fresh URLs. The installed
 version and manifest still govern installation and rollback, and settings
 and state still use the install key. The selection is not persisted.
 
+To serve a copy you own, call
+`Service.setPluginWorkingCopy(targetKey, absoluteDir, pluginApi.pluginId, callback)`.
+To return to the installed version, call
+`Service.clearPluginWorkingCopy(targetKey, callback)`. The return value only
+means the request was accepted. Use the once-only callback `({ok, error})` to
+know when the selected version is serving. An invalid request, a busy or
+disabled target, Keep Editing, or a load failure reports `ok: false` and keeps
+the previous selection. Wait for `ok` before deleting an old revision.
+Existing calls without an owner or callback still work.
+
+Disabling or uninstalling the owner first releases all its working copies.
+If a target refuses to switch, the owner operation is cancelled and reported;
+the owner's data is retained. Targets already released stay on their installed
+versions. Reloading or updating the owner does not release its copies. Let the
+shell do this teardown instead of clearing copies in `Component.onDestruction`.
+
 ### Compatibility: runtime and repository checks
 
 For update discovery, installs, updates, and development reloads from local
@@ -136,6 +152,9 @@ your-plugin/
 For plugin IPC, copy the exact selector from `plugin list`: `<source>:<id>` for
 a catalog install or `local:<id>` for a direct install without a source. A bare
 ID is shorthand only when it matches a single target for that command.
+`plugin disable` replies `disabling (async): <key>` for owners with working
+copies and reports a cancelled disable via a notification. Other disables
+still reply `disabled: <key>`.
 
 ## Plugin API
 

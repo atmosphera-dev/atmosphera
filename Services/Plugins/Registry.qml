@@ -1414,7 +1414,15 @@ Singleton {
   }
 
   function pluginWorkingCopy(pluginId) {
-    return root._pluginWorkingCopies[pluginId] || "";
+    return root.workingCopySelection(pluginId)?.dir || "";
+  }
+
+  function workingCopySelection(pluginId) {
+    return root._pluginWorkingCopies[pluginId] || null;
+  }
+
+  function ownedWorkingCopyTargets(owner) {
+    return Object.keys(root._pluginWorkingCopies).filter(key => root._pluginWorkingCopies[key].owner === owner);
   }
 
   function validatePluginWorkingCopy(pluginId, dir) {
@@ -1440,14 +1448,18 @@ Singleton {
     return dir;
   }
 
-  function selectPluginWorkingCopy(pluginId, dir) {
-    if (root.pluginWorkingCopy(pluginId) === dir)
+  function selectPluginWorkingCopy(pluginId, dir, owner = "") {
+    const current = root.workingCopySelection(pluginId);
+    if (dir ? current?.dir === dir && current.owner === owner : !current)
       return;
     const copies = Object.assign(Object.create(null), root._pluginWorkingCopies);
     if (dir)
-      copies[pluginId] = dir;
+      copies[pluginId] = {
+        dir,
+        owner
+      };
     else
-      delete copies[pluginId];
+    delete copies[pluginId];
     root._pluginWorkingCopies = copies;
   }
 
