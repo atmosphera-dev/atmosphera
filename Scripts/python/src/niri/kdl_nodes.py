@@ -2,6 +2,20 @@
 import json
 import re
 
+NEWLINE = re.compile(r'\r\n|[\n\r\f\u0085\u2028\u2029]')
+RAW = re.compile(r'(?:r\#*|\#+)"')
+ESCAPE = re.compile(r'\\(?:u\{([0-9a-fA-F]+)\}|.)', re.DOTALL)
+
+
+def quoted_value(token):
+    def decode(match):
+        if match[1] is not None:
+            return chr(int(match[1], 16))
+        if match[0] == r'\s':
+            return ' '
+        return json.loads('"' + match[0] + '"')
+    return ESCAPE.sub(decode, token[1:-1])
+
 
 def kdl_nodes(text):
     """Preserve strings, comments, /- and line numbers; fail on unknown syntax."""
@@ -11,9 +25,10 @@ def kdl_nodes(text):
         start = i
         c = text[i]
         if text.startswith('//', i):
-            i = text.find('\n', i)
-            if i < 0:
+            match = NEWLINE.search(text, i)
+            if match is None:
                 break
+            i = match.start()
         elif text.startswith('/*', i):
             depth = 1
             i += 2
@@ -36,8 +51,8 @@ def kdl_nodes(text):
             m = re.match(r'\\[ \t]*(?://[^\n]*)?\n', text[i:])
             i += len(m[0])
             line += 1
-        elif re.match(r'(?:r\#*|\#+)"', text[i:]):
-            opening = re.match(r'(?:r\#*|\#+)"', text[i:])[0]
+        elif match := RAW.match(text, i):
+            opening = match[0]
             ending = '"' + opening.count('#') * '#'
             content = i + len(opening)
             end = text.find(ending, content)
@@ -58,12 +73,15 @@ def kdl_nodes(text):
                 else:
                     i += 1
             token = text[start:i]
-            decoded = json.loads(re.sub(r'\\u\{([0-9a-fA-F]+)\}', lambda m: chr(int(m[1], 16)), token))
+            decoded = quoted_value(token)
             tokens.append((json.dumps(decoded), line))
             line += token.count('\n')
-        elif c in '{};=\n':
+        elif match := NEWLINE.match(text, i):
+            tokens.append(('\n', line))
+            line += 1
+            i = match.end()
+        elif c in '{};=':
             tokens.append((c, line))
-            line += c == '\n'
             i += 1
         elif c.isspace():
             i += 1

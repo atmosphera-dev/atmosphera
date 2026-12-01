@@ -24,7 +24,25 @@ install -m 0644 "$ATMOSPHERA_KDL_SRC" "${NIRI_DIR}/atmosphera.kdl"
 # A subsequent shell start may migrate and retire the legacy i18n layer.
 # Do not resurrect it on a rerun or overwrite a user's existing copy.
 if [ ! -e "$SESSION_FILE" ] && [ ! -e "${NIRI_DIR}/atmosphera-i18n.kdl" ] && [ ! -L "${NIRI_DIR}/atmosphera-i18n.kdl" ]; then
-  install -m 0644 "$ATMOSPHERA_I18N_SRC" "${NIRI_DIR}/atmosphera-i18n.kdl"
+  retired=$(python3 -B - "${SETTINGS_FILE%/*}/settings/inputMethod.json" "$SETTINGS_FILE" <<'PY'
+import json
+import sys
+
+for path, section in zip(sys.argv[1:], (None, 'inputMethod')):
+    try:
+        with open(path) as stream:
+            data = json.load(stream)
+        data = data if section is None else data.get(section, {})
+        if 'legacyI18nChecked' in data:
+            print('yes' if data['legacyI18nChecked'] is True else 'no')
+            break
+    except (OSError, ValueError, TypeError, AttributeError):
+        continue
+PY
+)
+  if [ "$retired" != yes ]; then
+    install -m 0644 "$ATMOSPHERA_I18N_SRC" "${NIRI_DIR}/atmosphera-i18n.kdl"
+  fi
 fi
 echo "Installed: ${NIRI_DIR}/atmosphera.kdl"
 

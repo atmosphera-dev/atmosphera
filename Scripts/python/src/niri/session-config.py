@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Compose and validate the Atmosphera-owned niri wrapper for both callers."""
 import argparse
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -62,12 +63,12 @@ def boot_config(peer_pid, default):
         if arg.startswith('--config='):
             value = arg.split('=', 1)[1]
             break
+    env = dict(os.fsdecode(entry).split('=', 1) for entry in (proc / 'environ').read_bytes().split(b'\0') if b'=' in entry)
     if not value:
-        value = next((os.fsdecode(env.split(b'=', 1)[1]) for env in
-                      (proc / 'environ').read_bytes().split(b'\0') if env.startswith(b'NIRI_CONFIG=')), '')
+        value = env.get('NIRI_CONFIG', '')
     if not value:
-        system = Path('/etc/niri/config.kdl')
-        return system if not default.exists() and system.is_file() else default
+        config_home = Path(env.get('XDG_CONFIG_HOME') or (Path(env['HOME']) / '.config' if env.get('HOME') else default.parent.parent))
+        return default_base(config_home / 'niri' / 'config.kdl')
     path = Path(value)
     return path if path.is_absolute() else (proc / 'cwd').resolve(strict=True) / path
 
@@ -91,6 +92,18 @@ def observed_file(path):
     return (info.st_dev, info.st_ino, info.st_mode, info.st_mtime_ns, path.read_bytes())
 
 
+def default_base(user):
+    system = Path('/etc/niri/config.kdl')
+    return system if not user.exists() and system.is_file() else user
+
+
+def wrapper_target(destination):
+    target = destination.resolve()
+    if destination.is_symlink() and not target.is_file():
+        raise ConfigError(f'Generated config link must point to an existing regular file: {destination}')
+    return target
+
+
 def user_base(destination, configured, previous):
     if configured is not None and not same_path(configured, destination):
         return configured
@@ -105,7 +118,7 @@ def user_base(destination, configured, previous):
                 old_base = Path(value)
                 if old_base.is_absolute() and not same_path(old_base, destination):
                     return old_base
-    fallback = destination.parent / 'config.kdl'
+    fallback = default_base(destination.parent / 'config.kdl')
     if same_path(fallback, destination):
         raise ConfigError(f'The default niri config aliases {destination.name}')
     return fallback
@@ -160,10 +173,11 @@ def seed(path, value):
 
 
 def generate(args):
-    directory = args.directory.absolute()
+    directory = args.directory.resolve()
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     destination = directory / 'atmosphera-session.kdl'
-    previous = observed_file(destination)
+    target = wrapper_target(destination)
+    previous = observed_file(target)
     configured = boot_config(args.peer_pid, directory / 'config.kdl')
     base = user_base(destination, configured, previous)
     have_base = base.exists()
@@ -188,46 +202,60 @@ def generate(args):
     seen = {}
     for path in includes:
         scan_includes(path, destination, seen)
-    if args.exclude_i18n and any(same_path(i18n, path) for path in seen):
-        raise ConfigError(f'The user config still includes {i18n.name}; remove that include before retiring the layer')
     for layer in layers:
         # Preserve existing user includes rather than rewriting config.kdl.
         if not any(same_path(layer, included) for included in seen):
             includes.append(layer)
             scan_includes(layer, destination, seen)
+    if args.exclude_i18n and any(same_path(i18n, path) for path in seen):
+        raise ConfigError(f'The niri config still includes {i18n.name}; remove that include before retiring the layer')
 
     if any(ord(char) < 32 for char in str(base)):
         raise ConfigError('Niri base path cannot contain control characters')
-    body = '\n'.join([HEADER, MARKER + str(base), *(include_line(path, directory) for path in includes), ''])
+    # A linked wrapper can be opened by either path. Across directories all
+    # includes must be absolute so the temporary file and deployed file agree.
+    relative_to = directory if directory == target.parent else None
+    body = '\n'.join([HEADER, MARKER + str(base), *(include_line(path, relative_to) for path in includes), ''])
     rendered = body.encode('utf-8')
-    with tempfile.NamedTemporaryFile(prefix='.atmosphera-session-', suffix='.kdl', dir=directory, delete=False) as stream:
-        candidate = Path(stream.name)
-        stream.write(rendered)
+    candidate = None
     try:
+        with tempfile.NamedTemporaryFile(prefix='.atmosphera-session-', suffix='.kdl', dir=target.parent, delete=False) as stream:
+            candidate = Path(stream.name)
+            stream.write(rendered)
         result = subprocess.run(['niri', 'validate', '--config', str(candidate)], capture_output=True,
                                 text=True, timeout=10, env=os.environ | {'NO_COLOR': '1'})
         if result.returncode:
             diagnostic = next((line.strip() for line in reversed(result.stderr.splitlines())
                                if line.startswith('Error:')), 'niri rejected the proposed config')
             raise ConfigError(f'Niri validation failed for {base}: {diagnostic[:240]}')
-        if observed_file(destination) != previous:
-            raise ConfigError(f'The previous config changed during validation: {destination}')
-        for path, value in seen.items():
+        lockfile = target.with_name('.' + target.name + '.atmosphera.lock')
+        fd = os.open(lockfile, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, 0o600)
+        with os.fdopen(fd, 'rb+') as lock:
+            if not stat.S_ISREG(os.fstat(lock.fileno()).st_mode):
+                raise ConfigError(f'Not a regular lock file: {lockfile}')
             try:
-                after = path.read_bytes()
-            except FileNotFoundError:
-                after = None
-            if after != value:
-                raise ConfigError(f'Niri include changed during validation: {path}')
-        if observed_file(candidate)[-1] != rendered:
-            raise ConfigError('Prepared niri config changed during validation')
-        if previous is None or previous[-1] != rendered:
-            os.replace(candidate, destination)
-        confirmed = observed_file(destination)
-        if confirmed is None or confirmed[-1] != rendered:
-            raise ConfigError(f'Niri config changed during publication: {destination}')
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as error:
+                raise ConfigError('Another Atmosphera operation is publishing the niri config; retry') from error
+            if wrapper_target(destination) != target or observed_file(target) != previous:
+                raise ConfigError(f'The previous config changed during validation: {destination}')
+            for path, value in seen.items():
+                try:
+                    after = path.read_bytes()
+                except FileNotFoundError:
+                    after = None
+                if after != value or same_path(path, target):
+                    raise ConfigError(f'Niri include changed during validation: {path}')
+            if observed_file(candidate)[-1] != rendered:
+                raise ConfigError('Prepared niri config changed during validation')
+            if previous is None or previous[-1] != rendered:
+                os.replace(candidate, target)
+            confirmed = observed_file(target)
+            if wrapper_target(destination) != target or confirmed is None or confirmed[-1] != rendered:
+                raise ConfigError(f'Niri config changed during publication: {destination}')
     finally:
-        candidate.unlink(missing_ok=True)
+        if candidate is not None:
+            candidate.unlink(missing_ok=True)
 
 
 if __name__ == '__main__':
