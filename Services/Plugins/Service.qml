@@ -34,6 +34,68 @@ Singleton {
   property var _pluginSaveStores: []
   property int _pluginSaveSequence: 0
   property var _pluginReplacements: Object.create(null)
+  property var _updateInterceptor: null
+
+  function registerUpdateInterceptor(ownerPluginId, handler) {
+    const owner = root.loadedPlugins[ownerPluginId];
+    if (!owner || root._retiringPlugins[ownerPluginId] || typeof handler?.claim !== "function" || typeof handler?.updated !== "function")
+      return false;
+    if (root._updateInterceptor)
+      Logger.w("PluginService", "Replacing update interceptor:", root._updateInterceptor.ownerPluginId, "->", ownerPluginId);
+    root._updateInterceptor = {
+      ownerPluginId,
+      owner,
+      handler
+    };
+    return true;
+  }
+
+  function unregisterUpdateInterceptor(ownerPluginId) {
+    if (root._updateInterceptor?.ownerPluginId === ownerPluginId)
+      root._updateInterceptor = null;
+  }
+
+  function _isCurrentUpdateInterceptor(interceptor) {
+    return !!interceptor && root._updateInterceptor === interceptor && root.loadedPlugins[interceptor.ownerPluginId] === interceptor.owner;
+  }
+
+  function _claimPluginUpdate(pluginId, newVersion) {
+    const interceptor = root._updateInterceptor;
+    const oldVersion = Registry.getPluginManifest(pluginId)?.version;
+    if (!root._isCurrentUpdateInterceptor(interceptor) || !oldVersion || !newVersion || oldVersion === newVersion || !Registry.pluginWorkingCopy(pluginId))
+      return null;
+    try {
+      if (interceptor.handler.claim({
+                                      pluginId,
+                                      oldVersion,
+                                      newVersion
+                                    }) === true && root._isCurrentUpdateInterceptor(interceptor))
+        return {
+          interceptor,
+          oldVersion
+        };
+      Logger.w("PluginService", "Update not claimed:", pluginId);
+    } catch (error) {
+      Logger.w("PluginService", "Update claim failed:", pluginId, error);
+    }
+    return null;
+  }
+
+  function _notifyPluginUpdate(pluginId, claim, receipt) {
+    const interceptor = claim.interceptor;
+    if (!root._isCurrentUpdateInterceptor(interceptor))
+      return;
+    try {
+      interceptor.handler.updated({
+                                    pluginId: pluginId,
+                                    oldVersion: claim.oldVersion,
+                                    newVersion: receipt.manifest.version,
+                                    installedDir: Registry.getInstalledPluginDir(pluginId)
+                                  });
+    } catch (error) {
+      Logger.w("PluginService", "Update notification failed:", pluginId, error);
+    }
+  }
 
   function setPluginWorkingCopy(pluginId, dir) {
     const directory = Registry.validatePluginWorkingCopy(pluginId, dir);
@@ -1669,6 +1731,7 @@ Singleton {
   // Unload a plugin
   // preserveSettings: if true, don't remove desktop widget settings (used for hot reload)
   function unloadPlugin(pluginId, preserveSettings, callback) {
+    root.unregisterUpdateInterceptor(pluginId);
     root._cancelPluginLoad(pluginId);
     if (_retiringPlugins[pluginId]) {
       _retiringPlugins[pluginId].retry = _retiringPlugins[pluginId].failed === true;
@@ -2648,15 +2711,24 @@ Singleton {
                                                                             });
                                                                               return;
                                                                             }
+                                                                              root._retirePluginPresentations(pluginId, operation);
                                                                             } else {
                                                                               operation.version = candidate.version;
+                                                                              root._preparePluginVersionChange(pluginId, operation, candidate.version);
                                                                             }
-                                                                              root._retirePluginPresentations(pluginId, operation);
                                                                             });
                                                                             } else {
-                                                                              root._retirePluginPresentations(pluginId, operation);
+                                                                              root._preparePluginVersionChange(pluginId, operation, kind === "rollback" ? Registry.previousVersions[pluginId] : null);
                                                                             }
                                                                               return true;
+                                                                            }
+
+                                                                              function _preparePluginVersionChange(pluginId, operation, newVersion) {
+                                                                              const claim = root._claimPluginUpdate(pluginId, newVersion);
+                                                                              if (claim)
+                                                                              root._publishPluginReplacement(pluginId, operation, claim);
+                                                                              else
+                                                                              root._retirePluginPresentations(pluginId, operation);
                                                                             }
 
                                                                               function _retirePluginPresentations(pluginId, operation) {
@@ -2678,6 +2750,11 @@ Singleton {
                                                                               root._finishPluginReplacement(pluginId, operation, result);
                                                                               return;
                                                                             }
+                                                                              root._publishPluginReplacement(pluginId, operation, null);
+                                                                            });
+                                                                            }
+
+                                                                              function _publishPluginReplacement(pluginId, operation, claim) {
                                                                               operation.phase = "publish";
                                                                               if (operation.kind === "reload" && !operation.version) {
                                                                               if (operation.selectDirectory)
@@ -2688,21 +2765,25 @@ Singleton {
                                                                               const args = operation.version ? ["activate", pluginId, operation.version, operation.sourceUrl === Registry.builtinSourceUrl ? "builtin" : ""] : [operation.kind, pluginId];
                                                                               Registry._runInstallStore(args, function (receipt, error) {
                                                                               if (error) {
-                                                                              // Retirement already happened. A failed transport does not tell us
-                                                                              // whether the disk selection changed. Never write an old selection
-                                                                              // back or load it from a stale manifest.
+                                                                              // A failed transport does not tell us whether the disk selection
+                                                                              // changed. Never restore or load from a stale manifest. A claimed
+                                                                              // operation still has its working-copy runtime and never reloads it.
                                                                               Registry._runInstallStore(["read", pluginId], function (selected, readError) {
                                                                               if (readError) {
                                                                               root._replacementFailed(pluginId, operation, error + "; " + readError);
                                                                               return;
                                                                             }
                                                                               root._publishPluginSelection(pluginId, operation, selected);
-                                                                              root._loadSelectedVersion(pluginId, operation, {
+                                                                              const failure = {
                                                                               status: "failed",
                                                                               error: {
                                                                               code: error
                                                                             }
-                                                                            });
+                                                                            };
+                                                                              if (claim)
+                                                                              root._finishPluginReplacement(pluginId, operation, failure);
+                                                                              else
+                                                                              root._loadSelectedVersion(pluginId, operation, failure);
                                                                             });
                                                                               return;
                                                                             }
@@ -2714,8 +2795,16 @@ Singleton {
                                                                               delete updates[pluginId];
                                                                               root.pluginUpdates = updates;
                                                                             }
-                                                                              root._loadSelectedVersion(pluginId, operation);
+                                                                              if (claim) {
+                                                                              // Release serialization before notifying so the owner can serve
+                                                                              // a new working-copy directory with the normal replacement API.
+                                                                              root._finishPluginReplacement(pluginId, operation, {
+                                                                              status: "completed"
                                                                             });
+                                                                              root._notifyPluginUpdate(pluginId, claim, receipt);
+                                                                            } else {
+                                                                              root._loadSelectedVersion(pluginId, operation);
+                                                                            }
                                                                             });
                                                                             }
 

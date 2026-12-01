@@ -518,6 +518,11 @@ TMPDIR="$W/tmp" timeout 90 python3 -B Scripts/dev/plugin-working-copy-regression
 It checks the runtime API's private directory and the install store's update,
 rollback and remove behavior, including isolation from other plugins.
 
+`Scripts/dev/plugin-update-hook-regression.py` uses the same guest and arguments.
+It exercises a local catalog update and rollback with a live working copy,
+Keep Editing after a declined or throwing claim, owner unload, and a normal
+update with no working copy.
+
 ### GitHub QML lint
 
 The QML workflow runs the project container's Qt/Quickshell toolchain, rather

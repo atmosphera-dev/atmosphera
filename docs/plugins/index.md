@@ -82,6 +82,29 @@ major 4. The external plugins CI also checks declared Atmosphera minimums agains
 released shell tags. Static checks do not prove that a plugin loads or works on
 its target compositor.
 
+### Intercepting updates of working copies
+
+From a running plugin, call `Service.registerUpdateInterceptor(pluginApi.pluginId,
+{claim, updated})` (`import qs.Services.Plugins`). The most recent registration
+replaces the previous one with a warning. Call
+`Service.unregisterUpdateInterceptor(pluginApi.pluginId)` to release it;
+unloading the owner also releases it.
+
+For an installed version change of a plugin with a working copy, the shell
+calls `claim({pluginId, oldVersion, newVersion})` before closing presentations
+or retiring the runtime. Return `true` synchronously only for a working copy
+you serve. A false return or throw leaves normal replacement behavior in place.
+This applies to updates, install-over, local-catalog reloads and rollbacks, not
+the built-in catalog refresh at startup.
+
+If claimed, the shell activates the new installed version without closing
+presentations or replacing the working-copy runtime. After activation it calls
+`updated({pluginId, oldVersion, newVersion, installedDir})` on the same
+registration, if still current. `installedDir` is the newly selected installed
+directory, not the working copy. This callback can schedule a replacement
+working copy. A failed activation reports the normal install error and does not
+call `updated`. The callback does not change the outcome of activation.
+
 ```
 your-plugin/
 ├── manifest.json              # Plugin metadata (required)
