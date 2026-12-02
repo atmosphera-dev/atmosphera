@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -83,6 +85,18 @@ Item {
   readonly property real barHeight: Style.getBarHeightForDensity(barDensity, barIsVertical)
   readonly property real capsuleHeight: Style.getCapsuleHeightForDensity(barDensity, barHeight)
   readonly property real barFontSize: Style.getBarFontSizeForDensity(barHeight, capsuleHeight, barIsVertical)
+
+  readonly property QtObject widgetLayout: QtObject {
+    readonly property string barPosition: root.barPosition
+    readonly property string barDensity: root.barDensity
+    readonly property real barHeight: root.barHeight
+    readonly property real capsuleHeight: root.capsuleHeight
+    readonly property real barFontSize: root.barFontSize
+    readonly property real availableWidth: Math.max(0, (root.screen?.width ?? 0) - (root.barFloating ? 2 * Math.ceil(Settings.data.bar.marginHorizontal) : 0))
+    readonly property bool showCapsule: Settings.data.bar.showCapsule
+    readonly property bool showOutline: Settings.data.bar.showOutline
+    readonly property int capsuleBorderWidth: Style.capsuleBorderWidth
+  }
 
   // Bar widgets (per-screen) - initial configuration
   // Note: Updates are handled via Connections to BarService.widgetsRevisionChanged
@@ -595,6 +609,7 @@ Item {
 
             widgetId: model.id || ""
             widgetScreen: root.screen
+            hostLayout: root.widgetLayout
             widgetProps: ({
                             "widgetId": model.id,
                             "section": "left",
@@ -620,6 +635,7 @@ Item {
 
             widgetId: model.id || ""
             widgetScreen: root.screen
+            hostLayout: root.widgetLayout
             widgetProps: ({
                             "widgetId": model.id,
                             "section": "center",
@@ -646,6 +662,7 @@ Item {
 
             widgetId: model.id || ""
             widgetScreen: root.screen
+            hostLayout: root.widgetLayout
             widgetProps: ({
                             "widgetId": model.id,
                             "section": "right",
@@ -718,6 +735,7 @@ Item {
 
             widgetId: model.id || ""
             widgetScreen: root.screen
+            hostLayout: root.widgetLayout
             widgetProps: ({
                             "widgetId": model.id,
                             "section": "left",
@@ -745,6 +763,7 @@ Item {
 
             widgetId: model.id || ""
             widgetScreen: root.screen
+            hostLayout: root.widgetLayout
             widgetProps: ({
                             "widgetId": model.id,
                             "section": "center",
@@ -773,6 +792,7 @@ Item {
 
             widgetId: model.id || ""
             widgetScreen: root.screen
+            hostLayout: root.widgetLayout
             widgetProps: ({
                             "widgetId": model.id,
                             "section": "right",

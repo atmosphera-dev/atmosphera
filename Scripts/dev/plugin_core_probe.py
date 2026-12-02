@@ -17,9 +17,11 @@ def put_json(path, value):
     path.write_text(json.dumps(value) + "\n", encoding="utf-8")
 
 
-def run_probe(source, work, output, fixture, env):
+def run_probe(source, work, output, fixture, env, replacements=None):
     shell = work / "shell"
     shutil.copytree(source, shell, ignore=shutil.ignore_patterns(".git"))
+    for destination, fixture_source in (replacements or {}).items():
+        shutil.copyfile(fixture_source, shell / destination)
     probe = shell / "plugin-core-probe.qml"
     shutil.copyfile(FIXTURES / fixture, probe)
     runtime = work / "r"

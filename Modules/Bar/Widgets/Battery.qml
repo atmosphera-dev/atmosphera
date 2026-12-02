@@ -14,6 +14,9 @@ Item {
   id: root
 
   property ShellScreen screen
+  property var pluginApi
+
+  readonly property var layout: pluginApi?.layoutFor(root)
 
   // Widget properties passed from Bar.qml for per-instance settings
   property string widgetId: ""
@@ -34,9 +37,9 @@ Item {
     return {};
   }
 
-  readonly property string barPosition: Settings.getBarPositionForScreen(screenName)
-  readonly property bool isBarVertical: barPosition === "left" || barPosition === "right"
-  readonly property real capsuleHeight: Style.getCapsuleHeightForScreen(screenName)
+  readonly property string barPosition: layout?.barPosition ?? "none"
+  readonly property bool isBarVertical: layout?.barIsVertical ?? false
+  readonly property real capsuleHeight: layout?.capsuleHeight ?? 0
 
   readonly property string displayMode: widgetSettings.displayMode !== undefined ? widgetSettings.displayMode : widgetMetadata.displayMode
   readonly property bool useGraphicMode: displayMode === "graphic" || displayMode === "graphic-clean"
@@ -165,7 +168,7 @@ Item {
     radius: Math.min(Style.radiusL, width / 2)
     color: graphicMouseArea.containsMouse ? AtmoColor.mHover : Style.capsuleColor
     border.color: Style.capsuleBorderColor
-    border.width: Style.capsuleBorderWidth
+    border.width: root.layout?.capsuleBorderWidth ?? 0
 
     Behavior on color {
       enabled: !AtmoColor.isTransitioning
@@ -180,7 +183,7 @@ Item {
     id: nBattery
     visible: root.useGraphicMode
     anchors.centerIn: parent
-    baseSize: (Style.getBarHeightForScreen(root.screenName) / root.capsuleHeight) * Style.fontSizeXXS
+    baseSize: root.capsuleHeight > 0 ? (root.layout.barHeight / root.capsuleHeight) * Style.fontSizeXXS : Style.fontSizeXXS
     showPercentageText: root.displayMode !== "graphic-clean"
     vertical: root.isBarVertical
     percentage: root.percent
@@ -203,7 +206,7 @@ Item {
     cursorShape: Qt.PointingHandCursor
     onEntered: {
       if (!getBatteryPanel()?.isPanelOpen && root.tooltipContent) {
-        TooltipService.show(root, root.tooltipContent, BarService.getTooltipDirection(root.screen?.name));
+        TooltipService.show(root, root.tooltipContent, (root.layout?.tooltipDirection ?? "bottom"));
         tooltipRefreshTimer.start();
       }
     }
@@ -236,9 +239,10 @@ Item {
 
   BarPill {
     id: pill
+    barLayout: root.layout
     visible: !root.useGraphicMode
     screen: root.screen
-    oppositeDirection: BarService.getPillDirection(root)
+    oppositeDirection: root.layout?.pillOppositeDirection ?? false
     icon: BatteryService.getIcon(root.percent, root.isCharging, root.isPluggedIn, root.isReady)
     text: root.isReady ? root.percent : "-"
     suffix: "%"

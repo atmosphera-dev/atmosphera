@@ -12,6 +12,9 @@ Item {
   id: root
 
   property ShellScreen screen
+  property var pluginApi
+
+  readonly property var layout: pluginApi?.layoutFor(root)
 
   // Widget properties passed from Bar.qml for per-instance settings
   property string widgetId: ""
@@ -21,9 +24,9 @@ Item {
 
   // Explicit screenName property ensures reactive binding when screen changes
   readonly property string screenName: screen ? screen.name : ""
-  readonly property string barPosition: Settings.getBarPositionForScreen(screenName)
-  readonly property bool isVerticalBar: barPosition === "left" || barPosition === "right"
-  readonly property real capsuleHeight: Style.getCapsuleHeightForScreen(screenName)
+  readonly property string barPosition: layout?.barPosition ?? "none"
+  readonly property bool isVerticalBar: layout?.barIsVertical ?? false
+  readonly property real capsuleHeight: layout?.capsuleHeight ?? 0
 
   property var widgetMetadata: BarWidgetRegistry.widgetMetadata[widgetId] ?? {}
   property var widgetSettings: {
@@ -96,7 +99,7 @@ Item {
     radius: Style.radiusS
     color: Style.capsuleColor
     border.color: Style.capsuleBorderColor
-    border.width: Style.capsuleBorderWidth
+    border.width: root.layout?.capsuleBorderWidth ?? 0
 
     // When visualizer type or playback changes, shouldShow updates automatically
     // The Loader dynamically loads the appropriate visualizer based on settings

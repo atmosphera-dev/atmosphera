@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Effects
@@ -16,6 +18,9 @@ Item {
   id: root
 
   property ShellScreen screen
+  property var pluginApi
+
+  readonly property var layout: pluginApi?.layoutFor(root)
 
   // Widget properties passed from Bar.qml for per-instance settings
   property string widgetId: ""
@@ -36,11 +41,11 @@ Item {
     return {};
   }
 
-  readonly property string barPosition: Settings.getBarPositionForScreen(screenName)
-  readonly property bool isVertical: barPosition === "left" || barPosition === "right"
-  readonly property real barHeight: Style.getBarHeightForScreen(screenName)
-  readonly property real capsuleHeight: Style.getCapsuleHeightForScreen(screenName)
-  readonly property real barFontSize: Style.getBarFontSizeForScreen(screenName)
+  readonly property string barPosition: layout?.barPosition ?? "none"
+  readonly property bool isVertical: layout?.barIsVertical ?? false
+  readonly property real barHeight: layout?.barHeight ?? 0
+  readonly property real capsuleHeight: layout?.capsuleHeight ?? 0
+  readonly property real barFontSize: layout?.barFontSize ?? 0
 
   readonly property string labelMode: (widgetSettings.labelMode !== undefined) ? widgetSettings.labelMode : widgetMetadata.labelMode
   readonly property bool hasLabel: (labelMode !== "none")
@@ -536,7 +541,7 @@ Item {
     radius: Style.radiusM
     color: Style.capsuleColor
     border.color: Style.capsuleBorderColor
-    border.width: Style.capsuleBorderWidth
+    border.width: root.layout?.capsuleBorderWidth ?? 0
 
     x: isVertical ? Style.pixelAlignCenter(parent.width, width) : 0
     y: isVertical ? 0 : Style.pixelAlignCenter(parent.height, height)
@@ -724,7 +729,7 @@ Item {
       height: Style.toOdd((hasWindows ? groupedIconsFlow.implicitHeight : root.iconSize) + (root.isVertical ? Style.marginL : (root.baseItemSize - root.iconSize + Style.marginXS)))
       color: Style.capsuleColor
       radius: Style.radiusS
-      border.color: Settings.data.bar.showOutline ? Style.capsuleBorderColor : Qt.alpha((workspaceModel.isFocused ? AtmoColor.mPrimary : (groupHoverHandler.hovered ? AtmoColor.mHover : AtmoColor.mOutline)), root.groupedBorderOpacity)
+      border.color: (root.layout?.showOutline ?? false) ? Style.capsuleBorderColor : Qt.alpha((workspaceModel.isFocused ? AtmoColor.mPrimary : (groupHoverHandler.hovered ? AtmoColor.mHover : AtmoColor.mOutline)), root.groupedBorderOpacity)
       border.width: Style.borderS
 
       Behavior on width {
@@ -777,6 +782,7 @@ Item {
           delegate: Item {
             id: groupedTaskbarItem
 
+            required property var modelData
             readonly property bool isFocused: modelData?.isFocused ?? false
 
             width: root.iconSize
@@ -841,7 +847,7 @@ Item {
               onEntered: {
                 if (!modelData)
                   return;
-                TooltipService.show(groupedTaskbarItem, modelData.title || modelData.appId || "Unknown app.", BarService.getTooltipDirection(root.screenName));
+                TooltipService.show(groupedTaskbarItem, modelData.title || modelData.appId || "Unknown app.", (root.layout?.tooltipDirection ?? "bottom"));
               }
               onExited: {
                 TooltipService.hide();

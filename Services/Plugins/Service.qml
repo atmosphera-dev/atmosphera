@@ -6,6 +6,7 @@ import Quickshell.Io
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import "../../Helpers/SettingsListCommands.js" as Lists
 import "PluginSettingsRead.js" as SettingsRead
+import "PluginViewLayout.js" as ViewLayout
 import qs.Commons
 import qs.Modules.Panels.Settings
 import qs.Services
@@ -1919,6 +1920,9 @@ Singleton {
       readonly property string pluginId: selectedPluginId
       readonly property string pluginDir: selectedPluginDir
       readonly property string dataDir: Registry.getPluginDataDir(selectedPluginId)
+      function layoutFor(item: Item): var {
+        return ViewLayout.layoutFor(item);
+      }
       property var settingsOwner: null
       property int _pendingSettingsSaves: 0
       property var _lastSettingsSave: null

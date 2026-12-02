@@ -33,6 +33,9 @@ Item {
   }
 
   property ShellScreen screen
+  property var pluginApi
+
+  readonly property var layout: pluginApi?.layoutFor(root)
 
   // Widget properties passed from Bar.qml for per-instance settings
   property string widgetId: ""
@@ -53,8 +56,8 @@ Item {
     return {};
   }
 
-  readonly property string barPosition: Settings.getBarPositionForScreen(screenName)
-  readonly property bool isVerticalBar: barPosition === "left" || barPosition === "right"
+  readonly property string barPosition: layout?.barPosition ?? "none"
+  readonly property bool isVerticalBar: layout?.barIsVertical ?? false
 
   readonly property string customIcon: widgetSettings.icon || widgetMetadata.icon
   readonly property string iconPosition: widgetSettings.iconPosition || widgetMetadata.iconPosition
@@ -225,11 +228,12 @@ Item {
 
   BarPill {
     id: pill
+    barLayout: root.layout
 
     visible: _pillVisible
     opacity: _pillOpacity
     screen: root.screen
-    oppositeDirection: BarService.getPillDirection(root)
+    oppositeDirection: root.layout?.pillOppositeDirection ?? false
     iconPosition: root.iconPosition
     icon: _pillIcon
     text: _pillText

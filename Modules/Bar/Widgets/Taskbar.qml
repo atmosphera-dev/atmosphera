@@ -14,6 +14,9 @@ Item {
   id: root
 
   property ShellScreen screen
+  property var pluginApi
+
+  readonly property var layout: pluginApi?.layoutFor(root)
 
   // Widget properties passed from Bar.qml for per-instance settings
   property string widgetId: ""
@@ -23,11 +26,11 @@ Item {
 
   // Explicit screenName property ensures reactive binding when screen changes
   readonly property string screenName: screen ? screen.name : ""
-  readonly property string barPosition: Settings.getBarPositionForScreen(screenName)
-  readonly property bool isVerticalBar: barPosition === "left" || barPosition === "right"
-  readonly property real barHeight: Style.getBarHeightForScreen(screenName)
-  readonly property real capsuleHeight: Style.getCapsuleHeightForScreen(screenName)
-  readonly property real barFontSize: Style.getBarFontSizeForScreen(screenName)
+  readonly property string barPosition: layout?.barPosition ?? "none"
+  readonly property bool isVerticalBar: layout?.barIsVertical ?? false
+  readonly property real barHeight: layout?.barHeight ?? 0
+  readonly property real capsuleHeight: layout?.capsuleHeight ?? 0
+  readonly property real barFontSize: layout?.barFontSize ?? 0
 
   property var widgetMetadata: BarWidgetRegistry.widgetMetadata[widgetId] ?? {}
   property var widgetSettings: {
@@ -54,10 +57,7 @@ Item {
   readonly property real maxTaskbarWidth: {
     if (!screen || isVerticalBar || !smartWidth || maxTaskbarWidthPercent <= 0)
       return 0;
-    var barFloating = Settings.data.bar.barType === "floating";
-    var barMarginH = barFloating ? Math.ceil(Settings.data.bar.marginHorizontal) : 0;
-    var availableWidth = screen.width - (barMarginH * 2);
-    return Math.round(availableWidth * (maxTaskbarWidthPercent / 100));
+    return Math.round((layout?.availableWidth ?? 0) * (maxTaskbarWidthPercent / 100));
   }
 
   readonly property int titleWidth: {
@@ -652,7 +652,7 @@ Item {
     radius: Style.radiusM
     color: Style.capsuleColor
     border.color: Style.capsuleBorderColor
-    border.width: Style.capsuleBorderWidth
+    border.width: root.layout?.capsuleBorderWidth ?? 0
 
     GridLayout {
       id: taskbarLayout
@@ -953,7 +953,7 @@ Item {
             }
             onEntered: {
               root.hoveredWindowId = taskbarItem.modelData.id;
-              TooltipService.show(taskbarItem, taskbarItem.title, BarService.getTooltipDirection(root.screen?.name));
+              TooltipService.show(taskbarItem, taskbarItem.title, (root.layout?.tooltipDirection ?? "bottom"));
             }
             onExited: {
               root.hoveredWindowId = "";

@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -11,6 +13,9 @@ Item {
   id: root
 
   property ShellScreen screen
+  property var pluginApi
+
+  readonly property var layout: pluginApi?.layoutFor(root)
 
   // Widget properties passed from Bar.qml for per-instance settings
   property string widgetId: ""
@@ -31,10 +36,10 @@ Item {
     return {};
   }
 
-  readonly property string barPosition: Settings.getBarPositionForScreen(screenName)
-  readonly property bool isBarVertical: barPosition === "left" || barPosition === "right"
-  readonly property real capsuleHeight: Style.getCapsuleHeightForScreen(screenName)
-  readonly property real barFontSize: Style.getBarFontSizeForScreen(screenName)
+  readonly property string barPosition: layout?.barPosition ?? "none"
+  readonly property bool isBarVertical: layout?.barIsVertical ?? false
+  readonly property real capsuleHeight: layout?.capsuleHeight ?? 0
+  readonly property real barFontSize: layout?.barFontSize ?? 0
   readonly property var now: Time.now
 
   // Resolve settings: try user settings or defaults from BarWidgetRegistry
@@ -66,7 +71,7 @@ Item {
     radius: Style.radiusL
     color: Style.capsuleColor
     border.color: Style.capsuleBorderColor
-    border.width: Style.capsuleBorderWidth
+    border.width: root.layout?.capsuleBorderWidth ?? 0
 
     Item {
       id: clockContainer
@@ -79,11 +84,14 @@ Item {
         anchors.centerIn: parent
         sourceComponent: ColumnLayout {
           anchors.centerIn: parent
-          spacing: Settings.data.bar.showCapsule ? -5 : -3
+          spacing: (root.layout?.showCapsule ?? false) ? -5 : -3
           Repeater {
             id: repeater
             model: I18n.locale.toString(now, formatHorizontal.trim()).split("\\n")
             NText {
+              required property string modelData
+              required property int index
+
               visible: text !== ""
               text: modelData
               family: useCustomFont && customFont ? customFont : Settings.data.ui.fontDefault
@@ -124,6 +132,8 @@ Item {
           Repeater {
             model: I18n.locale.toString(now, formatVertical.trim()).split(" ")
             delegate: NText {
+              required property string modelData
+
               visible: text !== ""
               text: modelData
               family: useCustomFont && customFont ? customFont : Settings.data.ui.fontDefault
@@ -186,7 +196,7 @@ Item {
     acceptedButtons: Qt.LeftButton | Qt.RightButton
     onEntered: {
       if (!PanelService.getPanel("clockPanel", screen)?.isPanelOpen) {
-        TooltipService.show(root, buildTooltipText(), BarService.getTooltipDirection(root.screen?.name));
+        TooltipService.show(root, buildTooltipText(), (root.layout?.tooltipDirection ?? "bottom"));
         tooltipRefreshTimer.start();
       }
     }
