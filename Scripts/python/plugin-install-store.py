@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -16,6 +17,8 @@ from urllib.parse import urlsplit
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 KEY = re.compile(r"(?:(?:[a-f0-9]{6}|builtin):)?[a-zA-Z0-9_-]+")
 SELECTION = ".versions.json"
+STAGE = ".stage"
+RETAINED_STAGE = ".stage-retained"
 FILE_ENTRIES = {
     "main", "barWidget", "desktopWidget", "controlCenterWidget", "launcherProvider",
     "lockScreen", "panel", "settings", "desktopWidgetSettings", "icons",
@@ -128,8 +131,37 @@ def publish(folder, selected):
         raise
 
 
+def process_start(pid):
+    try:
+        # comm may contain spaces and parentheses; starttime is field 22.
+        fields = Path(f"/proc/{pid}/stat").read_text(errors="surrogateescape").rsplit(")", 1)[1].split()
+    except (FileNotFoundError, ProcessLookupError):
+        return None
+    return None if fields[0] in ("Z", "X") else fields[19]
+
+
+def boot_id():
+    return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+
+
+def kept_versions(selected):
+    return {selected["active"], selected["previous"]} | {
+        record["version"] for record in selected.get("captures", {}).values() if record["held"]
+    }
+
+
+def live_captures(folder, selected):
+    captures = selected.get("captures", {})
+    if not captures:
+        return {}
+    boot = boot_id()
+    return {token: record for token, record in captures.items()
+            if record["boot"] == boot and process_start(record["pid"]) == record["start"]
+            and version_path(folder, record["version"]).is_dir()}
+
+
 def collect(folder, selected):
-    keep = (selected.get("active"), selected.get("previous"))
+    keep = kept_versions(selected)
     try:
         paths = list(folder.iterdir())
     except OSError as err:
@@ -150,29 +182,61 @@ def row(folder, selected):
     return {"manifest": payload_manifest(version_path(folder, active), folder.name, active), "previous": previous}
 
 
-def commit_selection(folder, selected):
+def capture_receipt(folder, selected, token):
+    record = selected.get("captures", {}).get(token)
+    if not record:
+        return None
+    return {"activationId": record["activationId"], "oldVersion": record["old"], "newVersion": record["version"],
+            "installedDir": str(version_path(folder, record["version"])), "held": record["held"]}
+
+
+def expire_captures(folder, selected):
+    if "captures" not in selected:
+        return False
+    previous = selected["captures"]
+    selected["captures"] = live_captures(folder, selected)
+    keep = kept_versions(selected)
+    # Expire released records before deleting any of their bytes. A later
+    # install of the same version string is not the same captured payload.
+    captures = {token: record for token, record in selected.pop("captures").items() if record["version"] in keep}
+    if captures:
+        selected["captures"] = captures
+    return not previous or previous != captures
+
+
+def commit_selection(folder, selected, token=None):
     # Build the receipt before the commit point. Maintenance after that point
     # must never turn a successful selection write into a failed operation.
+    expire_captures(folder, selected)
     receipt = row(folder, selected)
+    if token is not None:
+        receipt["capture"] = capture_receipt(folder, selected, token)
     publish(folder, selected)
     collect(folder, selected)
     return receipt
 
 
 @contextmanager
-def data_lifetime(folder):
-    # A canceled runtime load may still have an ensure process in flight.
-    # Serialize it with remove without creating another persistent file.
-    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+def install_transaction(folder):
+    # This inode belongs to the key, not to a particular layout or payload.
+    # Keep it across removals and migrations; locking does not require listing
+    # the payload directory, which is only needed for best-effort collection.
+    lock = folder.with_name(".lock-" + folder.name)
+    fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError(f"Install lock is not a regular file: {lock}")
         fcntl.flock(fd, fcntl.LOCK_EX)
-        yield folder / "data"
+        if folder.is_symlink():
+            raise ValueError(f"Install key is not an owned directory: {folder.name}")
+        yield
     finally:
         os.close(fd)
 
 
 def ensure_data(folder):
-    with data_lifetime(folder) as data:
+    with install_transaction(folder):
+        data = folder / "data"
         if selection(folder)["active"] is None:
             raise ValueError(f"No installed version for {folder.name}")
         if data.is_symlink():
@@ -181,9 +245,11 @@ def ensure_data(folder):
 
 
 def remove(folder):
-    with data_lifetime(folder) as data:
+    with install_transaction(folder):
+        data = folder / "data"
         selected = selection(folder)
         selected.update(active=None, previous=None)
+        selected.pop("captures", None)
         receipt = commit_selection(folder, selected)
         try:
             if data.is_symlink() or not data.is_dir():
@@ -195,47 +261,91 @@ def remove(folder):
         return receipt
 
 
-def stage(folder, source):
-    folder.mkdir(parents=True, exist_ok=True)
-    staged = folder / ".stage"
-    if staged.exists():
-        shutil.rmtree(staged)
-    plugin_id = folder.name.split(":")[-1]
-    with acquired_source(source, plugin_id, folder) as payload:
-        version = payload_manifest(payload, folder.name)["version"]
-        retained = version_path(folder, version)
-        # No copy of candidate bytes is needed when activation will keep an
-        # immutable version, but still validate those exact retained bytes.
-        if retained.exists():
-            return admitted_manifest(retained, folder.name, version)
-        with tempfile.TemporaryDirectory(dir=folder, prefix=".download-") as scratch:
-            target = Path(scratch) / "payload"
-            shutil.copytree(payload, target, symlinks=True, ignore=lambda path, names: {"settings.json"} if Path(path) == payload else set())
-            # An absolute or escaping link defeats the version-root identity.
-            for file in target.rglob("*"):
-                if file.is_symlink() and (os.path.isabs(file.readlink()) or not file.resolve().is_relative_to(target.resolve())):
-                    raise ValueError(f"Plugin resource symlink escapes its version: {file.relative_to(target)}")
-            manifest = admitted_manifest(target, folder.name, version)
-            target.rename(staged)
+def stage_payload(folder, payload, selected):
+    for name in (STAGE, RETAINED_STAGE):
+        staged = folder / name
+        if staged.exists():
+            shutil.rmtree(staged)
+    version = payload_manifest(payload, folder.name)["version"]
+    retained = version_path(folder, version)
+    staged, source = folder / STAGE, payload
+    if retained.exists():
+        manifest = admitted_manifest(retained, folder.name, version)
+        # Active and previous are protected independently of captures. No
+        # copy is needed at all for them (reload may not call activate).
+        if version in (selected["active"], selected["previous"]) or version not in kept_versions(selected):
             return manifest
+        # Only a version kept solely by a capture needs a snapshot across
+        # acknowledgement. Distinguish this from staging a fresh install.
+        staged, source = folder / RETAINED_STAGE, retained
+    with tempfile.TemporaryDirectory(dir=folder, prefix=".download-") as scratch:
+        target = Path(scratch) / "payload"
+        shutil.copytree(source, target, symlinks=True, ignore=lambda path, names: {"settings.json"} if source == payload and Path(path) == source else set())
+        # An absolute or escaping link defeats the version-root identity.
+        for file in target.rglob("*"):
+            if file.is_symlink() and (os.path.isabs(file.readlink()) or not file.resolve().is_relative_to(target.resolve())):
+                raise ValueError(f"Plugin resource symlink escapes its version: {file.relative_to(target)}")
+        manifest = admitted_manifest(target, folder.name, version)
+        target.rename(staged)
+        return manifest
 
 
-def select_staged(folder, version, *, bundled=False):
-    selected = selection(folder)
-    staged = folder / ".stage"
+def select_version(selected, version, capture=()):
+    token = None
+    if capture:
+        token, raw_pid, old, new = capture
+        if (selected["active"], version) != (old, new) or old == new:
+            raise ValueError("Installed selection changed after update claim")
+        pid = int(raw_pid)
+        start = process_start(pid)
+        if start is None:
+            raise ValueError("Update claim belongs to an exited shell")
+    if selected["active"] != version:
+        # The selection and capture share one commit point. Removal keeps
+        # this counter so reinstall never reuses an earlier activation ID.
+        activation_id = selected.get("activationId", 0) + 1
+        selected.update(active=version, previous=selected["active"], activationId=activation_id)
+        if token is not None:
+            selected.setdefault("captures", {})[token] = {
+                "activationId": activation_id, "old": old, "version": version,
+                "pid": pid, "boot": boot_id(), "start": start, "held": True,
+            }
+    return token
+
+
+def select_staged(folder, selected, version, *, bundled=False, capture=()):
+    token = select_version(selected, version, capture)
+    staged = folder / STAGE
+    snapshot = folder / RETAINED_STAGE
     target = version_path(folder, version)
     if staged.exists():
         if target.exists():
             raise ValueError(f"Version selection changed after staging: {folder.name} {version}")
         admitted_manifest(staged, folder.name, version)
         staged.rename(target)
+    elif snapshot.exists():
+        admitted_manifest(snapshot, folder.name, version)
+        if target.exists():
+            admitted_manifest(target, folder.name, version)
+            shutil.rmtree(snapshot)
+        else:
+            snapshot.rename(target)
     else:
         admitted_manifest(target, folder.name, version)
-    if selected["active"] != version:
-        selected.update(active=version, previous=selected["active"])
     if bundled:
         selected["bundled"] = version
-    return commit_selection(folder, selected)
+    return commit_selection(folder, selected, token)
+
+
+def change_capture(folder, selected, action, token):
+    captures = selected["captures"] = live_captures(folder, selected)
+    if token not in captures:
+        return None
+    if action == "capture-ack":
+        del captures[token]
+    else:
+        captures[token]["held"] = action == "capture-hold"
+    return commit_selection(folder, selected, token)["capture"]
 
 
 def migrate(root, key):
@@ -246,9 +356,13 @@ def migrate(root, key):
         payload_manifest(folder, key)
         folder.rename(legacy)
     folder.mkdir(exist_ok=True)
+    migrate_payload(folder, legacy)
+
+
+def migrate_payload(folder, legacy):
     selected = selection(folder)
     if legacy.exists():
-        version = payload_manifest(legacy, key)["version"]
+        version = payload_manifest(legacy, folder.name)["version"]
         target = version_path(folder, version)
         # Copy into a scratch sibling and rename whole, so a crash never
         # treats a partially migrated payload as a completed version.
@@ -260,9 +374,9 @@ def migrate(root, key):
                 if old_settings.exists():
                     old_settings.replace(folder / "settings.json")
                 payload.rename(target)
-        payload_manifest(target, key, version)
+        payload_manifest(target, folder.name, version)
         if selected["active"] is None:
-            selected["active"] = version
+            select_version(selected, version)
             publish(folder, selected)
         if legacy.is_symlink():
             legacy.unlink()
@@ -277,8 +391,8 @@ def refresh_bundled(folder, builtin, selected):
     version = payload_manifest(shipped, folder.name)["version"]
     seen = selected.get("bundled") or selected["active"]
     if tuple(map(int, version.split("."))) > tuple(map(int, seen.split("."))):
-        manifest = stage(folder, "file://" + builtin)
-        select_staged(folder, manifest["version"], bundled=True)
+        manifest = stage_payload(folder, shipped, selected)
+        select_staged(folder, selected, manifest["version"], bundled=True)
 
 
 def scan(root, builtin, keys, cold):
@@ -291,22 +405,27 @@ def scan(root, builtin, keys, cold):
     for key in sorted(folders):
         folder = root / key
         try:
-            if folder.is_symlink():
-                raise ValueError(f"Install key is not an owned directory: {key}")
-            if cold:
-                try:
-                    migrate(root, key)
+            with install_transaction(folder):
+                if cold:
+                    try:
+                        migrate(root, key)
+                    except (OSError, ValueError, RuntimeError) as error:
+                        print(f"Could not prepare plugin {key}: {error}", file=sys.stderr)
+                if cold and key in keys:
                     selected = selection(folder)
-                    if key in keys and selected["active"]:
-                        refresh_bundled(folder, builtin, selected)
-                except (OSError, ValueError, RuntimeError) as error:
-                    print(f"Could not prepare plugin {key}: {error}", file=sys.stderr)
-            selected = selection(folder)
-            item = row(folder, selected)
-            if item["manifest"] or (folder / SELECTION).is_file():
-                output[key] = item
-            if cold:
-                collect(folder, selected)
+                    if selected["active"]:
+                        try:
+                            refresh_bundled(folder, builtin, selected)
+                        except (OSError, ValueError, RuntimeError) as error:
+                            print(f"Could not refresh bundled plugin {key}: {error}", file=sys.stderr)
+                selected = selection(folder)
+                item = row(folder, selected)
+                if item["manifest"] or (folder / SELECTION).is_file():
+                    output[key] = item
+                if cold:
+                    if expire_captures(folder, selected):
+                        publish(folder, selected)
+                    collect(folder, selected)
         except (OSError, ValueError, KeyError, TypeError) as error:
             print(f"Could not read plugin {key}: {error}", file=sys.stderr)
     return output
@@ -323,31 +442,41 @@ def main(action, directory, *args):
     if not KEY.fullmatch(key):
         raise ValueError(f"Invalid install key: {key}")
     folder = root / key
-    if folder.is_symlink():
-        raise ValueError(f"Install key is not an owned directory: {key}")
-    if action == "stage":
-        return stage(folder, args[0])
-    if action == "seed":
-        if (folder / SELECTION).exists() or (folder / "manifest.json").exists():
-            return None
-        manifest = stage(folder, args[0])
-        return select_staged(folder, manifest["version"], bundled=True)
-    if action == "activate":
-        return select_staged(folder, args[0], bundled=args[1] == "builtin")
+    if action in ("seed", "stage"):
+        root.mkdir(parents=True, exist_ok=True)
+        # Source acquisition does not touch installed state and must not hold
+        # up activation or capture acknowledgements while a clone is in flight.
+        with acquired_source(args[0], key.split(":")[-1], root) as payload, install_transaction(folder):
+            folder.mkdir(exist_ok=True)
+            if action == "seed" and ((folder / SELECTION).exists() or (folder / "manifest.json").exists()):
+                return None
+            selected = selection(folder)
+            manifest = stage_payload(folder, payload, selected)
+            if action == "stage":
+                return manifest
+            return select_staged(folder, selected, manifest["version"], bundled=True)
     if action == "ensure-data":
         return ensure_data(folder)
     if action == "remove":
         return remove(folder)
-    selected = selection(folder)
-    if action == "read":
-        return row(folder, selected)
-    if action == "rollback":
-        previous = selected["previous"]
-        payload_manifest(version_path(folder, previous), key, previous)
-        selected.update(active=previous, previous=selected["active"])
-    else:
+    with install_transaction(folder):
+        selected = selection(folder)
+        if action == "activate":
+            return select_staged(folder, selected, args[0], bundled=args[1] == "builtin", capture=args[2:])
+        if action == "read":
+            receipt = row(folder, selected)
+            if args:
+                expire_captures(folder, selected)
+                receipt["capture"] = capture_receipt(folder, selected, args[0])
+            return receipt
+        if action == "rollback":
+            previous = selected["previous"]
+            payload_manifest(version_path(folder, previous), key, previous)
+            token = select_version(selected, previous, args)
+            return commit_selection(folder, selected, token)
+        if action in ("capture-hold", "capture-release", "capture-ack"):
+            return change_capture(folder, selected, action, args[0])
         raise ValueError(f"Unknown install operation: {action}")
-    return commit_selection(folder, selected)
 
 
 if __name__ == "__main__":

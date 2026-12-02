@@ -240,6 +240,9 @@ order of support depth.
     it — the unit and the spawn would otherwise race at session start.
   - **non-systemd sessions:** the layer keeps
     `spawn-at-startup "qs" "-n" "-c" "atmosphera"`.
+    If niri reports a recursive include after upgrading from Atmosphera 0.12.0,
+    run `atmosphera setup niri` again from a terminal or TTY before restarting
+    niri. Setup validates the new wrapper and does not edit your base config.
 - **Manual equivalent** (if you prefer your own config): include
   `Configs/niri/atmosphera.kdl` and either add the spawn line above to
   your niri config, or `systemctl --user add-wants niri.service

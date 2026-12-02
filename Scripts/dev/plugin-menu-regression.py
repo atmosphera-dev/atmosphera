@@ -12,7 +12,7 @@ import subprocess as sp
 import tempfile
 import time
 
-from plugin_core_probe import FIXTURES, manifest, parse_guest_args, put_json, require
+from plugin_core_probe import FIXTURES, copy_shell_tree, manifest, parse_guest_args, put_json, require
 
 
 def run(args, **kwargs):
@@ -51,8 +51,7 @@ def pointer(source, work, env):
 
 
 def setup(source, work, displays):
-    shell = work / "shell"
-    shutil.copytree(source, shell, ignore=shutil.ignore_patterns(".git"))
+    shell = copy_shell_tree(source, work)
     entry = shell / "shell.qml"
     entry.write_text(entry.read_text().replace("ShellRoot {", "ShellRoot {\n  PluginMenuObserver {}", 1))
     shutil.copyfile(FIXTURES / "plugin-menu-observer.qml", shell / "PluginMenuObserver.qml")

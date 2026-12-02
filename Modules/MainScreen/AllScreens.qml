@@ -134,7 +134,7 @@ Variants {
       }
       delegate: Loader {
         id: exclusionLoader
-        required property int modelData
+        required property string modelData
         active: {
           if (!windowItem.windowLoaded || !windowItem.shouldBeActive)
             return false;
