@@ -94,7 +94,7 @@ ShellRoot {
       api: api
     };
     Service.loadedPlugins = loaded;
-    var component = Qt.createComponent("file://" + Registry.getPluginDir(item.manifest.id) + "/Main.qml");
+    var component = Qt.createComponent(Registry.pluginFileUrl(item.manifest.id, "Main.qml"));
     check(component.status === Component.Ready, "actual Main ready: " + component.errorString());
     main = component.createObject(root, {
                                     pluginApi: api

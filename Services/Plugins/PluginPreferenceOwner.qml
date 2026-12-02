@@ -2,6 +2,7 @@ import ConfigQml 1.0
 import QtQuick
 import Quickshell
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
+import qs.Services.Plugins
 
 // Dynamic schema construction is separate from preference ownership. Only
 // authored descriptors/defaults reach the compiler; ConfigStore owns all user
@@ -33,8 +34,9 @@ QtObject {
     settled();
   }
   function load() {
-    OwnedProcess.run(root, ["python3", "-B", Quickshell.shellDir + "/Scripts/python/src/settings/plugin-schema.py", "--manifest", pluginDirectory + "/manifest.json", "--overlays", Quickshell.shellDir + "/Configs/plugin-settings-overlays.json", "--runtime-store", cacheDirectory, "--plugin-directory", pluginDirectory, "--user-file", userFile, "--legacy-file", legacyFile,
-                            "--config-file", configFile, "--evidence-directory", evidenceDirectory], null, function (result) {
+    // Directory-level schema inputs are read from the installed plugin directory.
+    OwnedProcess.run(root, ["python3", "-B", Quickshell.shellDir + "/Scripts/python/src/settings/plugin-schema.py", "--manifest", Registry.pluginFilePath(pluginId, "manifest.json", pluginDirectory), "--overlays", Quickshell.shellDir + "/Configs/plugin-settings-overlays.json", "--runtime-store", cacheDirectory, "--plugin-directory", pluginDirectory, "--user-file",
+                            userFile, "--legacy-file", legacyFile, "--config-file", configFile, "--evidence-directory", evidenceDirectory], null, function (result) {
                               if (root.closed)
                                 return;
                               var file;

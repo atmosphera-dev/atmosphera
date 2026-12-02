@@ -12,25 +12,38 @@ Singleton {
   property var activeOrder: []
   property var resolved: ({})
 
+  Component {
+    id: pluginFont
+
+    FontLoader {}
+  }
+
   // Register a plugin's icon set
-  function register(pluginId, manifestData, pluginDir) {
+  function register(pluginId, manifestData, pluginDir, urlFor) {
     var entry = {
       pluginId: pluginId,
       manifest: manifestData,
       dir: pluginDir,
+      urlFor: urlFor,
       fontName: ""
     };
 
     // Load the plugin's font if declared
     if (manifestData && manifestData.font && manifestData.font.file) {
-      var fontPath = "file://" + pluginDir + "/" + manifestData.font.file;
-      entry._fontLoader = Qt.createQmlObject('import QtQuick; FontLoader { source: "' + fontPath + '" }', root, "font_" + pluginId);
+      var fontPath = root._assetUrl(entry, manifestData.font.file);
+      entry._fontLoader = pluginFont.createObject(root, {
+                                                    source: fontPath
+                                                  });
+      if (!entry._fontLoader)
+        throw new Error("Could not create plugin font loader");
       entry._fontLoader.statusChanged.connect(function () {
-        if (entry._fontLoader.status === FontLoader.Ready) {
+        if (root.iconSets[pluginId] === entry && entry._fontLoader.status === FontLoader.Ready) {
           entry.fontName = entry._fontLoader.name;
           root.rebuildResolved();
         }
       });
+      if (entry._fontLoader.status === FontLoader.Ready)
+        entry.fontName = entry._fontLoader.name;
     }
 
     var nextIconSets = Object.assign({}, root.iconSets);
@@ -39,6 +52,13 @@ Singleton {
     root._rebuildOrder();
     root.rebuildResolved();
     Logger.i("IconRegistry", "Registered icon set:", pluginId);
+  }
+
+  function _assetUrl(set, relPath) {
+    if (set.urlFor)
+      return set.urlFor(relPath);
+    // Standalone locker and fixture registrations use a local directory.
+    return "file://" + set.dir + "/" + relPath;
   }
 
   // Unregister a plugin's icon set
@@ -129,7 +149,7 @@ Singleton {
     if (entry.filename) {
       return {
         type: "svg",
-        source: "file://" + p.dir + "/" + entry.filename
+        source: root._assetUrl(p, entry.filename)
       };
     }
 

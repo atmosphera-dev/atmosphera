@@ -15,6 +15,9 @@ Item {
   id: root
 
   property ShellScreen screen
+  property var pluginApi
+
+  readonly property var layout: pluginApi?.layoutFor(root)
   property string widgetId: ""
   property string section: ""
   property int sectionWidgetIndex: -1
@@ -34,13 +37,13 @@ Item {
     return {};
   }
 
-  readonly property string barPosition: Settings.getBarPositionForScreen(screenName)
-  readonly property bool isVertical: barPosition === "left" || barPosition === "right"
-  readonly property real capsuleHeight: Style.getCapsuleHeightForScreen(screenName)
+  readonly property string barPosition: layout?.barPosition ?? "none"
+  readonly property bool isVertical: layout?.barIsVertical ?? false
+  readonly property real capsuleHeight: layout?.capsuleHeight ?? 0
 
   // Content dimensions for implicit sizing
-  readonly property real contentWidth: isVertical ? capsuleHeight : Math.round(layout.implicitWidth + Style.margin2M)
-  readonly property real contentHeight: isVertical ? Math.round(layout.implicitHeight + Style.margin2M) : capsuleHeight
+  readonly property real contentWidth: isVertical ? capsuleHeight : Math.round(iconLayout.implicitWidth + Style.margin2M)
+  readonly property real contentHeight: isVertical ? Math.round(iconLayout.implicitHeight + Style.margin2M) : capsuleHeight
 
   readonly property bool hideWhenOff: (widgetSettings.hideWhenOff !== undefined) ? widgetSettings.hideWhenOff : (widgetMetadata.hideWhenOff !== undefined ? widgetMetadata.hideWhenOff : false)
 
@@ -59,26 +62,6 @@ Item {
   implicitHeight: contentHeight
   implicitWidth: contentWidth
 
-  NPopupContextMenu {
-    id: contextMenu
-
-    model: [
-      {
-        "label": I18n.tr("actions.widget-settings"),
-        "action": "widget-settings"
-      },
-    ]
-
-    onTriggered: action => {
-      contextMenu.close();
-      PanelService.closeContextMenu(screen);
-
-      if (action === "widget-settings") {
-        BarService.openWidgetSettings(screen, section, sectionWidgetIndex, widgetId, widgetSettings);
-      }
-    }
-  }
-
   // Visual capsule centered in parent
   Rectangle {
     id: visualCapsule
@@ -88,10 +71,10 @@ Item {
     height: root.contentHeight
     radius: Style.radiusM
     border.color: Style.capsuleBorderColor
-    border.width: Style.capsuleBorderWidth
+    border.width: root.layout?.capsuleBorderWidth ?? 0
 
     Item {
-      id: layout
+      id: iconLayout
 
       anchors.horizontalCenter: parent.horizontalCenter
       anchors.verticalCenter: parent.verticalCenter
@@ -157,7 +140,7 @@ Item {
 
     onClicked: mouse => {
       if (mouse.button === Qt.RightButton) {
-        PanelService.showContextMenu(contextMenu, root, screen);
+        root.pluginApi?.showContextMenu(root, []);
       }
     }
   }

@@ -947,8 +947,9 @@ Singleton {
       if (!Registry.isPluginEnabled(key)) {
         return "not enabled: " + key;
       }
+      const ownerTeardown = Service.hasOwnedPluginWorkingCopies(key);
       Service.disablePlugin(key);
-      return "disabled: " + key;
+      return (ownerTeardown ? "disabling (async): " : "disabled: ") + key;
     }
 
     function install(id: string): string {
@@ -972,16 +973,13 @@ Singleton {
     }
 
     function uninstall(id: string): string {
-      const target = Service.resolvePluginTarget(id, false);
+      const target = Service.resolvePluginTarget(id, false, true);
       const key = target.key;
       if (!key)
         return root._pluginTargetError(id, target, "not installed");
-      if (!Registry.isPluginDownloaded(key)) {
-        return "not installed: " + key;
-      }
-      Service.uninstallPlugin(key, function (success) {
+      Service.uninstallPlugin(key, function (success, error) {
         if (!success) {
-          Logger.w("IPC", "plugin uninstall failed:", id);
+          Logger.w("IPC", "plugin uninstall failed:", id, error);
         }
       });
       return "uninstalling (async): " + id;

@@ -427,7 +427,7 @@ Popup {
 
       const entry = manifest?.entryPoints?.desktopWidgetSettings;
       if (Service.canPresentPlugin(pluginId) && api && pluginDir && typeof entry === "string" && entry.trim()) {
-        var settingsUrl = "file://" + pluginDir + "/" + entry;
+        var settingsUrl = Registry.pluginFileUrl(pluginId, entry, pluginDir);
 
         _releasePluginPresentation = Service.registerPluginPresentation(pluginId, function () {
           root._retiringPlugin = pluginId;

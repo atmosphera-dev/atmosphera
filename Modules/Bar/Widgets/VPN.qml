@@ -11,6 +11,9 @@ Item {
   id: root
 
   property ShellScreen screen
+  property var pluginApi
+
+  readonly property var layout: pluginApi?.layoutFor(root)
 
   property string widgetId: ""
   property string section: ""
@@ -30,8 +33,8 @@ Item {
     return {};
   }
 
-  readonly property string barPosition: Settings.getBarPositionForScreen(screenName)
-  readonly property bool isBarVertical: barPosition === "left" || barPosition === "right"
+  readonly property string barPosition: layout?.barPosition ?? "none"
+  readonly property bool isBarVertical: layout?.barIsVertical ?? false
   readonly property string displayMode: widgetSettings.displayMode !== undefined ? widgetSettings.displayMode : widgetMetadata.displayMode
   readonly property string iconColorKey: widgetSettings.iconColor !== undefined ? widgetSettings.iconColor : widgetMetadata.iconColor
   readonly property string textColorKey: widgetSettings.textColor !== undefined ? widgetSettings.textColor : widgetMetadata.textColor
@@ -39,10 +42,8 @@ Item {
   implicitWidth: pill.width
   implicitHeight: pill.height
 
-  NPopupContextMenu {
-    id: contextMenu
-
-    model: {
+  function openWidgetMenu(item) {
+    root.pluginApi?.showContextMenu(item, () => {
       const items = [];
       const active = VPNService.activeConnections;
       for (let i = 0; i < active.length; ++i) {
@@ -51,7 +52,7 @@ Item {
                      "label": I18n.tr("actions.disconnect-vpn", {
                                         "name": conn.name
                                       }),
-                     "action": "disconnect:" + conn.uuid,
+                     "id": "disconnect:" + conn.uuid,
                      "icon": "shield-off"
                    });
       }
@@ -62,26 +63,13 @@ Item {
                      "label": I18n.tr("actions.connect-vpn", {
                                         "name": conn.name
                                       }),
-                     "action": "connect:" + conn.uuid,
+                     "id": "connect:" + conn.uuid,
                      "icon": "shield-lock"
                    });
       }
-      items.push({
-                   "label": I18n.tr("actions.widget-settings"),
-                   "action": "widget-settings"
-                 });
       return items;
-    }
-
-    onTriggered: action => {
-      contextMenu.close();
-      PanelService.closeContextMenu(screen);
-
+    }, action => {
       if (!action) {
-        return;
-      }
-      if (action === "widget-settings") {
-        BarService.openWidgetSettings(screen, section, sectionWidgetIndex, widgetId, widgetSettings);
         return;
       }
       if (action.startsWith("connect:")) {
@@ -93,14 +81,15 @@ Item {
         const uuid = action.substring("disconnect:".length);
         VPNService.disconnect(uuid);
       }
-    }
+    });
   }
 
   BarPill {
     id: pill
+    barLayout: root.layout
 
     screen: root.screen
-    oppositeDirection: BarService.getPillDirection(root)
+    oppositeDirection: root.layout?.pillOppositeDirection ?? false
     customIconColor: AtmoColor.resolveColorKeyOptional(root.iconColorKey)
     customTextColor: AtmoColor.resolveColorKeyOptional(root.textColorKey)
     icon: VPNService.hasActiveConnection ? "shield-lock" : "shield"
@@ -126,7 +115,7 @@ Item {
     forceOpen: !isBarVertical && root.displayMode === "alwaysShow"
     forceClose: isBarVertical || root.displayMode === "alwaysHide" || !pill.text
     onRightClicked: {
-      PanelService.showContextMenu(contextMenu, pill, screen);
+      root.openWidgetMenu(pill);
     }
     tooltipText: {
       if (pill.text !== "") {

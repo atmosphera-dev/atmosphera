@@ -114,7 +114,7 @@ QtObject {
       _openingRefused("settings-entry-unavailable");
       return false;
     }
-    settingsUrl = "file://" + directory + "/" + entry;
+    settingsUrl = Registry.pluginFileUrl(key, entry, directory);
     currentPlugin = manifest;
     _instanceSession = instanceApi !== null && instanceApi !== undefined;
     currentInstanceApi = instanceApi || null;

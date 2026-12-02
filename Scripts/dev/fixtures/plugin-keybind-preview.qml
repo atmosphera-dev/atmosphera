@@ -42,7 +42,7 @@ ShellRoot {
       throw new Error("I4_KEYBIND_PREVIEW_ASSERT: " + phase + " " + label);
   }
   function create(filename, properties) {
-    var component = Qt.createComponent("file://" + Registry.getPluginDir("keybind-cheatsheet") + "/" + filename);
+    var component = Qt.createComponent(Registry.pluginFileUrl("keybind-cheatsheet", filename));
     check(component.status === Component.Ready, component.errorString());
     var item = component.createObject(scene, properties);
     check(item !== null, filename + " created");

@@ -712,6 +712,10 @@ Singleton {
       return;
     }
 
+    return openPluginSettingsIn(popupMenuWindow, screen, pluginManifest);
+  }
+
+  function openPluginSettingsIn(popupMenuWindow, screen, pluginManifest, current = null, onPresented = null) {
     // Close any existing dialogs first to prevent stacking
     if (!closeExistingDialogs(popupMenuWindow))
       return false;
@@ -720,6 +724,8 @@ Singleton {
     var component = Qt.createComponent(Quickshell.shellDir + "/Widgets/NPluginSettingsPopup.qml");
 
     function instantiateAndOpen() {
+      if (!popupMenuWindow || (current && !current()))
+        return;
       var dialog = component.createObject(popupMenuWindow.dialogParent, {
                                             "showToastOnSave": true,
                                             "screen": screen
@@ -731,6 +737,18 @@ Singleton {
           return;
         }
         dialog.presentationClosed.connect(() => dialog.destroy());
+        if (onPresented) {
+          // The host window is already visible, but the editor and its page
+          // may still be loading. Only notify once the actual popup opens.
+          function presented() {
+            if (!dialog.opened)
+              return;
+            dialog.openedChanged.disconnect(presented);
+            if (popupMenuWindow?.visible && popupMenuWindow.popupContentItem === dialog)
+              onPresented();
+          }
+          dialog.openedChanged.connect(presented);
+        }
         dialog.openPluginSettings(pluginManifest);
       } else {
         Logger.e("BarService", "Failed to create plugin settings dialog");
@@ -750,5 +768,6 @@ Singleton {
         }
       });
     }
+    return true;
   }
 }

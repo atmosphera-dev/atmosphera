@@ -516,6 +516,38 @@ timeout 1800 python3 -B Scripts/dev/hot-corners-e2e.py --source "$PWD" --workspa
 setup and the container hook share the source-backed metadata boundary described
 in `Scripts/dev/native-metadata/README.md`; no installed runtime module is edited.
 
+For changes to plugin file locations, compare the same stock-Quickshell plugin
+regression matrix before and after the change in the assigned guest. Include
+the guest-marked `Scripts/dev/plugin-*.py` checks, `builtin-catalog-regression.py`,
+and `desktop-widget-regression.py`, with all their cases. Compare per-case
+failures and warnings, and cold-load both trees in private profiles.
+
+`Scripts/dev/plugin-working-copy-regression.py` checks selecting, changing and
+clearing a working copy in one stock-Quickshell session. It also checks invalid
+paths and isolation from another installed plugin. In `atmosphera-plugin-overlay`
+on ark.home, as `tester`, use a checkout in `/home/tester/Projects/plugin-overlay`
+and a fresh output directory:
+
+```bash
+W=/home/tester/Projects/plugin-overlay
+TMPDIR="$W/tmp" timeout 90 python3 -B Scripts/dev/plugin-working-copy-regression.py \
+  --source "$PWD" --output "$W/working-copy-fresh"
+```
+
+`Scripts/dev/plugin-data-dir-regression.py` uses the same guest and arguments.
+It checks the runtime API's private directory and the install store's update,
+rollback and remove behavior, including isolation from other plugins.
+
+`Scripts/dev/plugin-update-hook-regression.py` uses the same guest and arguments.
+It exercises a local catalog update and rollback with a live working copy,
+Keep Editing after a declined or throwing claim, owner unload, and a normal
+update with no working copy.
+
+`Scripts/dev/plugin-owner-teardown-regression.py` uses the same guest and
+arguments. It checks IPC disable replies, release before owner disable or
+uninstall, data retention when a target is busy or keeps editing, unchanged
+working copies on owner reload, and set/clear completion receipts.
+
 ### GitHub QML lint
 
 The QML workflow runs the project container's Qt/Quickshell toolchain, rather

@@ -15,6 +15,9 @@ Item {
   id: root
 
   property ShellScreen screen
+  property var pluginApi
+
+  readonly property var layout: pluginApi?.layoutFor(root)
 
   property string widgetId: ""
   property string section: ""
@@ -33,8 +36,8 @@ Item {
     return {};
   }
 
-  readonly property string barPosition: Settings.getBarPositionForScreen(screenName)
-  readonly property bool isBarVertical: barPosition === "left" || barPosition === "right"
+  readonly property string barPosition: layout?.barPosition ?? "none"
+  readonly property bool isBarVertical: layout?.barIsVertical ?? false
 
   readonly property string displayMode: (widgetSettings.displayMode !== undefined) ? widgetSettings.displayMode : widgetMetadata.displayMode
   readonly property bool showIcon: (widgetSettings.showIcon !== undefined) ? widgetSettings.showIcon : widgetMetadata.showIcon
@@ -79,84 +82,57 @@ Item {
   implicitWidth: pill.width
   implicitHeight: pill.height
 
-  NPopupContextMenu {
-    id: contextMenu
-
-    model: [
-      {
-        "label": I18n.tr("actions.widget-settings"),
-        "action": "widget-settings"
-      }
-    ]
-
-    onTriggered: action => {
-      contextMenu.close();
-      PanelService.closeContextMenu(screen);
-
-      if (action === "widget-settings") {
-        BarService.openWidgetSettings(screen, section, sectionWidgetIndex, widgetId, widgetSettings);
-      }
-    }
-  }
-
-  NPopupContextMenu {
-    id: switcherMenu
-    minWidth: 180
-
-    property var switcherModel: []
-    model: switcherModel
-
-    onTriggered: (action, item) => {
-      switcherMenu.close();
-      PanelService.closeContextMenu(screen);
-
-      if (action === "xkb-cycle") {
-        CompositorService.cycleKeyboardLayout();
-      } else if (action === "fctix5-select" && item) {
-        InputMethodService.switchTo(item.uniqueName || "");
-      }
-    }
-
-    function buildModel() {
-      var items = [];
-
-      var code = root.currentLayout;
-      var lc = code.toLowerCase();
-      var flag = InputMethodService.flagFor("keyboard-" + lc, lc);
-      items.push({
-                   "label": (flag ? flag + "  " : "") + code.toUpperCase(),
-                   "action": "xkb-cycle",
-                   "enabled": true
-                 });
-
-      if (InputMethodService.availableIMs && InputMethodService.availableIMs.length > 0) {
+  function openSwitcher() {
+    const imPrefix = "im:";
+    root.pluginApi?.showContextMenu(pill, () => {
+      const code = root.currentLayout;
+      const lower = code.toLowerCase();
+      const flag = InputMethodService.flagFor("keyboard-" + lower, lower);
+      const items = [
+              {
+                id: "xkb-cycle",
+                label: (flag ? flag + "  " : "") + code.toUpperCase(),
+                action: "xkb-cycle"
+              }
+            ];
+      const methods = InputMethodService.availableIMs;
+      if (methods?.length) {
         items.push({
-                     "label": "──────────",
-                     "action": "",
-                     "enabled": false
+                     id: "line",
+                     label: "──────────",
+                     action: "",
+                     enabled: false
                    });
-        for (var j = 0; j < InputMethodService.availableIMs.length; j++) {
-          var im = InputMethodService.availableIMs[j];
-          var imFlag = InputMethodService.flagFor(im.uniqueName, im.language);
-          var imLabel = imFlag ? (imFlag + "  " + (im.name || im.uniqueName)) : (im.name || im.uniqueName);
+        for (const im of methods) {
+          const imFlag = InputMethodService.flagFor(im.uniqueName, im.language);
+          const name = im.name || im.uniqueName;
           items.push({
-                       "label": imLabel,
-                       "action": "fctix5-select",
-                       "uniqueName": im.uniqueName,
-                       "enabled": !root.imeActive || im.uniqueName !== InputMethodService.currentIMUniqueName
+                       id: imPrefix + (im.uniqueName || ""),
+                       label: imFlag ? imFlag + "  " + name : name,
+                       action: "fctix5-select",
+                       enabled: !root.imeActive || im.uniqueName !== InputMethodService.currentIMUniqueName
                      });
         }
       }
-
-      switcherModel = items;
-    }
+      return items;
+    }, action => {
+      if (action === "xkb-cycle") {
+        CompositorService.cycleKeyboardLayout();
+      } else if (action.startsWith(imPrefix)) {
+        InputMethodService.switchTo(action.substring(imPrefix.length));
+      }
+    }, {
+      kind: "content",
+      _minWidth: 180
+    });
   }
 
   BarPill {
     id: pill
+    barLayout: root.layout
     anchors.verticalCenter: parent.verticalCenter
     screen: root.screen
-    oppositeDirection: BarService.getPillDirection(root)
+    oppositeDirection: root.layout?.pillOppositeDirection ?? false
     customIconColor: AtmoColor.resolveColorKeyOptional(root.iconColorKey)
     customTextColor: AtmoColor.resolveColorKeyOptional(root.textColorKey)
     icon: root.showIcon ? "keyboard" : ""
@@ -178,18 +154,13 @@ Item {
     tooltipText: root.displayName
     forceOpen: !root.showIcon || root.displayMode === "forceOpen"
     forceClose: root.showIcon && root.displayMode === "alwaysHide"
-    onClicked: {
-      switcherMenu.buildModel();
-      PanelService.showContextMenu(switcherMenu, pill, screen);
-    }
+    onClicked: root.openSwitcher()
     onMiddleClicked: {
       if (root.imeActive) {
         InputMethodService.toggle();
       }
       CompositorService.cycleKeyboardLayout();
     }
-    onRightClicked: {
-      PanelService.showContextMenu(contextMenu, pill, screen);
-    }
+    onRightClicked: root.pluginApi?.showContextMenu(pill, [])
   }
 }

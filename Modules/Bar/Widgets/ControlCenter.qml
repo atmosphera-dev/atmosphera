@@ -13,6 +13,10 @@ AtmoIconButton {
   id: root
 
   property ShellScreen screen
+  property var pluginApi
+
+  // Standalone uses have no bar host.
+  readonly property var layout: pluginApi?.layoutFor(root)
 
   // Widget properties passed from Bar.qml for per-instance settings
   property string widgetId: ""
@@ -55,8 +59,8 @@ AtmoIconButton {
       return I18n.tr("tooltips.open-control-center");
     }
   }
-  tooltipDirection: BarService.getTooltipDirection(screen?.name)
-  baseSize: Style.getCapsuleHeightForScreen(screen?.name)
+  tooltipDirection: layout?.tooltipDirection ?? BarService.getTooltipDirection(screen?.name)
+  baseSize: layout?.capsuleHeight ?? Style.getCapsuleHeightForScreen(screen?.name)
   applyUiScale: false
   customRadius: Style.radiusL
   colorBg: Style.capsuleColor
@@ -66,39 +70,27 @@ AtmoIconButton {
   colorBorder: Style.capsuleBorderColor
   colorBorderHover: Style.capsuleBorderColor
 
-  NPopupContextMenu {
-    id: contextMenu
-
-    model: [
-      {
-        "label": I18n.tr("actions.open-launcher"),
-        "action": "open-launcher"
-      },
-      {
-        "label": I18n.tr("actions.open-settings"),
-        "action": "open-settings",
-        "icon": "adjustments"
-      },
-      {
-        "label": I18n.tr("actions.widget-settings"),
-        "action": "widget-settings"
-      },
-    ]
-
-    onTriggered: action => {
-      contextMenu.close();
-      PanelService.closeContextMenu(screen);
-
+  function openWidgetMenu(item) {
+    root.pluginApi?.showContextMenu(item, () => [
+    {
+      "label": I18n.tr("actions.open-launcher"),
+      "id": "open-launcher",
+      "action": "open-launcher"
+    },
+    {
+      "label": I18n.tr("actions.open-settings"),
+      "id": "open-settings",
+      "icon": "adjustments"
+    },
+    ], action => {
       if (action === "open-launcher") {
         PanelService.toggleLauncher(screen);
       } else if (action === "open-settings") {
         var panel = PanelService.getPanel("settingsPanel", screen);
         panel.requestedTab = SettingsPanel.Tab.General;
         panel.toggle();
-      } else if (action === "widget-settings") {
-        BarService.openWidgetSettings(screen, section, sectionWidgetIndex, widgetId, widgetSettings);
       }
-    }
+    });
   }
 
   onClicked: {
@@ -111,7 +103,7 @@ AtmoIconButton {
     }
   }
   onRightClicked: {
-    PanelService.showContextMenu(contextMenu, root, screen);
+    root.openWidgetMenu(root);
   }
   onMiddleClicked: PanelService.toggleLauncher(screen)
 

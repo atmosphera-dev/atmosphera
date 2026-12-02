@@ -12,27 +12,10 @@ import qs.Widgets
 Item {
   id: root
 
-  NPopupContextMenu {
-    id: contextMenu
-
-    model: [
-      {
-        "label": I18n.tr("actions.widget-settings"),
-        "action": "widget-settings"
-      },
-    ]
-
-    onTriggered: action => {
-      contextMenu.close();
-      PanelService.closeContextMenu(screen);
-
-      if (action === "widget-settings") {
-        BarService.openWidgetSettings(screen, section, sectionWidgetIndex, widgetId, widgetSettings);
-      }
-    }
-  }
-
   property ShellScreen screen
+  property var pluginApi
+
+  readonly property var layout: pluginApi?.layoutFor(root)
 
   // Widget properties passed from Bar.qml for per-instance settings
   property string widgetId: ""
@@ -53,8 +36,8 @@ Item {
     return {};
   }
 
-  readonly property string barPosition: Settings.getBarPositionForScreen(screenName)
-  readonly property bool isVerticalBar: barPosition === "left" || barPosition === "right"
+  readonly property string barPosition: layout?.barPosition ?? "none"
+  readonly property bool isVerticalBar: layout?.barIsVertical ?? false
 
   readonly property string customIcon: widgetSettings.icon || widgetMetadata.icon
   readonly property string iconPosition: widgetSettings.iconPosition || widgetMetadata.iconPosition
@@ -225,11 +208,12 @@ Item {
 
   BarPill {
     id: pill
+    barLayout: root.layout
 
     visible: _pillVisible
     opacity: _pillOpacity
     screen: root.screen
-    oppositeDirection: BarService.getPillDirection(root)
+    oppositeDirection: root.layout?.pillOppositeDirection ?? false
     iconPosition: root.iconPosition
     icon: _pillIcon
     text: _pillText
@@ -566,7 +550,7 @@ Item {
       Quickshell.execDetached(["sh", "-lc", leftClickExec]);
       Logger.i("CustomButton", `Executing command: ${leftClickExec}`);
     } else if (!leftClickUpdateText) {
-      BarService.openWidgetSettings(screen, section, sectionWidgetIndex, widgetId, widgetSettings);
+      root.pluginApi?.openSettings(root);
     }
     if (!textStream && leftClickUpdateText) {
       runTextCommand();
@@ -578,7 +562,7 @@ Item {
       Quickshell.execDetached(["sh", "-lc", rightClickExec]);
       Logger.i("CustomButton", `Executing command: ${rightClickExec}`);
     } else {
-      PanelService.showContextMenu(contextMenu, pill, screen);
+      root.pluginApi?.showContextMenu(pill, []);
     }
     if (!textStream && rightClickUpdateText) {
       runTextCommand();
@@ -590,7 +574,7 @@ Item {
       Quickshell.execDetached(["sh", "-lc", middleClickExec]);
       Logger.i("CustomButton", `Executing command: ${middleClickExec}`);
     } else if (!middleClickUpdateText) {
-      BarService.openWidgetSettings(screen, section, sectionWidgetIndex, widgetId, widgetSettings);
+      root.pluginApi?.openSettings(root);
     }
     if (!textStream && middleClickUpdateText) {
       runTextCommand();

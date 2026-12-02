@@ -54,7 +54,7 @@ ShellRoot {
       throw new Error("I4_CLIPPER_PREVIEW_ASSERT: " + phase + " " + label);
   }
   function create(filename, parent, properties) {
-    var component = Qt.createComponent("file://" + Registry.getPluginDir("clipper") + "/" + filename);
+    var component = Qt.createComponent(Registry.pluginFileUrl("clipper", filename));
     check(component.status === Component.Ready, component.errorString());
     var item = component.createObject(parent, properties);
     check(item !== null, filename + " created");

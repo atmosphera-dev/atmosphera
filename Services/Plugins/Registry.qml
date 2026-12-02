@@ -156,6 +156,7 @@ Singleton {
 
   // Signals
   signal pluginsChanged
+  property var _pluginWorkingCopies: Object.create(null)
   property var _reloadCallback: null
   property var _registryRead: ({
                                  callback: null
@@ -163,6 +164,12 @@ Singleton {
   property bool _registryWriting: false
   property bool _registryWritePending: false
   property int _scanGeneration: 0
+
+  FileView {
+    id: workingCopyManifest
+    blockLoading: true
+    printErrors: false
+  }
 
   function reloadFromDisk(callback) {
     if (_reloadCallback || !pluginsFileView.path) {
@@ -184,9 +191,20 @@ Singleton {
       return;
     if (_registryWritePending) {
       _registryWritePending = false;
-      _registryWriting = true;
-      pluginsFileView.writeAdapter();
-    } else if (_reloadCallback) {
+      // Capture the latest registry at dispatch, not while another read or
+      // write owns the FileView. Identical writes emit no completion signal.
+      const snapshot = JSON.stringify({
+                                        version: (root._v5Pending || root._v6Pending) ? root._loadedVersion : root.currentVersion,
+                                        states: root.pluginStates,
+                                        sources: root.pluginSources
+                                      }, null, 2) + "\n";
+      if (snapshot !== pluginsFileView.text()) {
+        _registryWriting = true;
+        pluginsFileView.setText(snapshot);
+        return;
+      }
+    }
+    if (_reloadCallback) {
       _registryRead = {
         callback: _reloadCallback
       };
@@ -246,18 +264,12 @@ Singleton {
   property var pluginSources: [] // Array of { name, url }
   property bool _initialPluginScan: true
   property var previousVersions: ({})
+  property var _pendingDataCleanup: ({})
 
   // File storage (minimal - only states and sources)
   property FileView pluginsFileView: FileView {
     id: pluginsFileView
     path: ""
-
-    adapter: JsonAdapter {
-      id: pluginStateAdapter
-      property int version: root.currentVersion
-      property var states: ({})
-      property list<var> sources: []
-    }
 
     onLoaded: {
       const operation = root._registryRead;
@@ -1151,8 +1163,11 @@ Singleton {
         root._initialPluginScan = false;
         var installed = {};
         var previous = {};
+        var pending = {};
         for (var key in rows) {
           if (!rows[key].manifest) {
+            if (rows[key].cleanupPending)
+              pending[key] = true;
             if (root.pluginStates[key])
               root.pluginStates[key].uninstalled = true;
             continue;
@@ -1165,8 +1180,13 @@ Singleton {
             };
           delete root.pluginStates[key].uninstalled;
         }
+        root._pendingDataCleanup = pending;
         root.previousVersions = previous;
         root.installedPlugins = installed;
+        for (const key of Object.keys(root._pluginWorkingCopies)) {
+          if (!root.isPluginDownloaded(key))
+            root.selectPluginWorkingCopy(key, "");
+        }
         root.pluginsChanged();
       }
       if (callback)
@@ -1175,10 +1195,6 @@ Singleton {
   }
 
   function save() {
-    pluginStateAdapter.version = (root._v5Pending || root._v6Pending) ? root._loadedVersion : root.currentVersion;
-    pluginStateAdapter.states = root.pluginStates;
-    pluginStateAdapter.sources = root.pluginSources;
-
     root._registryWritePending = true;
     Qt.callLater(root._pumpRegistry);
   }
@@ -1223,6 +1239,10 @@ Singleton {
     return Object.keys(root.installedPlugins);
   }
 
+  function getPendingPluginUninstalls() {
+    return Object.keys(root._pendingDataCleanup);
+  }
+
   // Get enabled plugin IDs only
   function getEnabledPluginIds() {
     return Object.keys(root.pluginStates).filter(function (id) {
@@ -1235,6 +1255,11 @@ Singleton {
     ++root._scanGeneration;
     var installed = Object.assign({}, root.installedPlugins);
     var previous = Object.assign({}, root.previousVersions);
+    var pending = Object.assign({}, root._pendingDataCleanup);
+    if (receipt.cleanupPending)
+      pending[pluginId] = true;
+    else
+      delete pending[pluginId];
     if (receipt.manifest) {
       installed[pluginId] = root._manifestForKey(receipt.manifest, pluginId);
       previous[pluginId] = receipt.previous;
@@ -1248,9 +1273,11 @@ Singleton {
     } else {
       delete installed[pluginId];
       delete previous[pluginId];
+      root.selectPluginWorkingCopy(pluginId, "");
       if (root.pluginStates[pluginId])
         root.pluginStates[pluginId].uninstalled = true;
     }
+    root._pendingDataCleanup = pending;
     root.previousVersions = previous;
     root.installedPlugins = installed;
     root.save();
@@ -1261,6 +1288,7 @@ Singleton {
   function removePluginState(pluginId) {
     delete root.pluginStates[pluginId];
     delete root.installedPlugins[pluginId];
+    root.selectPluginWorkingCopy(pluginId, "");
     save();
     root.pluginsChanged();
     Logger.i("PluginRegistry", "Removed plugin state:", pluginId);
@@ -1390,10 +1418,99 @@ Singleton {
     return enabledSources;
   }
 
-  // Get plugin directory path
-  function getPluginDir(pluginId) {
+  // The install store remains the authority for the selected version and manifest.
+  function getInstalledPluginDir(pluginId) {
     const manifest = root.getPluginManifest(pluginId);
     return manifest ? root.pluginsDir + "/" + pluginId + "/" + manifest.version : "";
+  }
+
+  function getPluginDataDir(pluginId) {
+    return root.pluginsDir + "/" + pluginId + "/data";
+  }
+
+  function pluginWorkingCopy(pluginId) {
+    return root.workingCopySelection(pluginId)?.dir || "";
+  }
+
+  function workingCopySelection(pluginId) {
+    return root._pluginWorkingCopies[pluginId] || null;
+  }
+
+  function ownedWorkingCopyTargets(owner) {
+    return Object.keys(root._pluginWorkingCopies).filter(key => root._pluginWorkingCopies[key].owner === owner);
+  }
+
+  function validatePluginWorkingCopy(pluginId, dir) {
+    const installed = root.isPluginDownloaded(pluginId) ? root.getPluginManifest(pluginId) : null;
+    if (!installed || typeof dir !== "string" || !dir.startsWith("/")) {
+      Logger.w("PluginRegistry", "Rejected working copy for", pluginId, "- expected an installed plugin and an absolute directory");
+      return "";
+    }
+    dir = dir.replace(/\/+$/, "") || "/";
+    let manifest = null;
+    // Discard the previous read, so a missing file cannot reuse its contents.
+    workingCopyManifest.path = "";
+    workingCopyManifest.path = dir + "/manifest.json";
+    try {
+      manifest = JSON.parse(workingCopyManifest.text());
+    } catch (error) {
+      // Missing, unreadable or invalid JSON; report once below.
+    }
+    if (manifest?.id !== installed.id) {
+      Logger.w("PluginRegistry", "Rejected working copy for", pluginId, "- missing manifest or mismatched id:", dir);
+      return "";
+    }
+    return dir;
+  }
+
+  function selectPluginWorkingCopy(pluginId, dir, owner = "") {
+    const current = root.workingCopySelection(pluginId);
+    if (dir ? current?.dir === dir && current.owner === owner : !current)
+      return;
+    const copies = Object.assign(Object.create(null), root._pluginWorkingCopies);
+    if (dir)
+      copies[pluginId] = {
+        dir,
+        owner
+      };
+    else
+    delete copies[pluginId];
+    root._pluginWorkingCopies = copies;
+  }
+
+  // The serving directory is independent of the installed version directory.
+  function getPluginDir(pluginId) {
+    return root.pluginWorkingCopy(pluginId) || root.getInstalledPluginDir(pluginId);
+  }
+
+  // Location for Qt to load plugin code and assets.
+  function pluginFileUrl(pluginId, relPath, pluginDir) {
+    const path = root.pluginFilePath(pluginId, relPath, pluginDir);
+    const workingCopy = root.pluginWorkingCopy(pluginId);
+    if (workingCopy && (pluginDir === undefined || pluginDir === workingCopy))
+      return "file://" + path.replace(/[%?#]/g, character => encodeURIComponent(character));
+    return "file://" + path;
+  }
+
+  // Location for shell readers (FileView, processes, and other filesystem APIs).
+  function pluginFilePath(pluginId, relPath, pluginDir) {
+    const dir = pluginDir === undefined ? root.getPluginDir(pluginId) : pluginDir;
+    return dir + "/" + relPath;
+  }
+
+  // file:///x/Main.qml?v=3 -> /x/Main.qml
+  function pluginPathForUrl(url) {
+    let path = String(url);
+    const query = path.indexOf("?");
+    if (query >= 0)
+      path = path.substring(0, query);
+    if (path.startsWith("file://"))
+      path = path.substring("file://".length);
+    try {
+      return decodeURIComponent(path);
+    } catch (error) {
+      return path;
+    }
   }
 
   // Get plugin settings file path (user-owned area: survives plugin

@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Quickshell
 import Quickshell.Wayland
@@ -199,12 +201,14 @@ PanelWindow {
   implicitWidth: barIsVertical ? barHeight : barWindow.screen.width
   implicitHeight: barIsVertical ? barWindow.screen.height : barHeight
 
+  readonly property point screenOrigin: Qt.point(barPosition === "right" ? screen.width - width - margins.right : margins.left, barPosition === "bottom" ? screen.height - height - margins.bottom : margins.top)
+
   // The bar has its own surface above MainScreen. Observe its part of the same
   // screen-local zones as well, so its outer row works without an input overlay.
   ScreenZoneSensors {
     observationItem: barWindow.contentItem
-    originX: barWindow.barPosition === "right" ? barWindow.screen.width - barWindow.width - barWindow.margins.right : barWindow.margins.left
-    originY: barWindow.barPosition === "bottom" ? barWindow.screen.height - barWindow.height - barWindow.margins.bottom : barWindow.margins.top
+    originX: barWindow.screenOrigin.x
+    originY: barWindow.screenOrigin.y
     zones: ScreenZonesService.edgeZonesForScreen(barWindow.screen?.name || "")
     active: EdgeScrollService.enabled && barWindow.visible
     includeInputRegions: false
@@ -237,6 +241,7 @@ PanelWindow {
         id: barContent
         anchors.fill: parent
         screen: barWindow.screen
+        screenOrigin: barWindow.screenOrigin
 
         // Hover detection using HoverHandler (doesn't block child hover events)
         HoverHandler {

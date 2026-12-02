@@ -5,6 +5,7 @@ import fcntl
 import importlib.util
 import json
 from pathlib import Path
+import re
 import shutil
 
 from fixture_receipts import receipt_run, stage_receipt
@@ -24,9 +25,13 @@ def instrument(install):
     # install is changed, and the fileview case uses a separate pristine copy.
     service = install / 'Services/Plugins/Service.qml'
     original = service.read_text()
-    signatures = ('function loadPluginTranslationsAsync(pluginId, manifest, language, callback) {',
-                  'function _readPluginTranslation(pluginDir, language, callback) {')
-    needle, = (signature for signature in signatures if original.count(signature) == 1)
+    # Bind to the delivery callback, not to the preceding location inputs.
+    matches = re.findall(
+        r'^\s*(function (?:loadPluginTranslationsAsync|_readPluginTranslation)'
+        r'\((?:[A-Za-z_]\w*, )*language, callback\) \{)', original, re.MULTILINE)
+    if len(matches) != 1:
+        raise RuntimeError(f'expected one translation delivery hook, found {len(matches)}')
+    needle, = matches
     service.write_text(original.replace(needle, 'property var _fixtureTranslationDelivery: null\n\n  ' + needle + '''
     const deliver = callback;
     callback = function (...result) {

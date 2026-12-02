@@ -52,6 +52,34 @@ The plugin manager keeps one previous version and can roll back to it
 explicitly. A failed version is shown as failed, not reverted automatically.
 Preferences and placements belong to the stable install key, not a version.
 
+Shell code resolves plugin file locations through `Registry.pluginFileUrl` for
+Qt loads and `Registry.pluginFilePath` for filesystem reads. The standalone
+locker has no plugin Registry and continues to use its installed icon paths.
+
+The shell can temporarily serve an installed plugin from a working copy: a
+full copy of that plugin in a separate absolute directory with the same
+manifest ID. `Service.setPluginWorkingCopy` and `Service.clearPluginWorkingCopy`
+use the normal plugin reload;
+each edit needs its own directory to give Qt fresh URLs. The installed
+version and manifest still govern installation and rollback, and settings
+and state still use the install key. The selection is not persisted.
+
+To serve a copy you own, call
+`Service.setPluginWorkingCopy(targetKey, absoluteDir, pluginApi.pluginId, callback)`.
+To return to the installed version, call
+`Service.clearPluginWorkingCopy(targetKey, callback)`. The return value only
+means the request was accepted. Use the once-only callback `({ok, error})` to
+know when the selected version is serving. An invalid request, a busy or
+disabled target, Keep Editing, or a load failure reports `ok: false` and keeps
+the previous selection. Wait for `ok` before deleting an old revision.
+Existing calls without an owner or callback still work.
+
+Disabling or uninstalling the owner first releases all its working copies.
+If a target refuses to switch, the owner operation is cancelled and reported;
+the owner's data is retained. Targets already released stay on their installed
+versions. Reloading or updating the owner does not release its copies. Let the
+shell do this teardown instead of clearing copies in `Component.onDestruction`.
+
 ### Compatibility: runtime and repository checks
 
 For update discovery, installs, updates, and development reloads from local
@@ -69,6 +97,44 @@ the manifest. Use plain `x.y.z` version strings; the Noctalia floor cannot excee
 major 4. The external plugins CI also checks declared Atmosphera minimums against
 released shell tags. Static checks do not prove that a plugin loads or works on
 its target compositor.
+
+### Intercepting updates of working copies
+
+From a running plugin, call `Service.registerUpdateInterceptor(pluginApi.pluginId,
+{claim, updated, replayComplete})` (`import qs.Services.Plugins`). The most recent registration
+replaces the previous one with a warning. Call
+`Service.unregisterUpdateInterceptor(pluginApi.pluginId)` to release it;
+unloading the owner also releases it.
+
+For an installed version change of a plugin with a working copy, the shell
+calls `claim({pluginId, oldVersion, newVersion})` before closing presentations
+or retiring the runtime. Return `true` synchronously only for a working copy
+you serve. A false return or throw leaves normal replacement behavior in place.
+This applies to updates, install-over, local-catalog reloads and rollbacks, not
+the built-in catalog refresh at startup.
+
+If claimed, the shell activates the new installed version without closing
+presentations or replacing the working-copy runtime. After activation it calls
+`updated(event)` with `pluginId`, `activationId`, `oldVersion`, `newVersion`,
+`installedDir`, and `acknowledge()`. `activationId` is a monotonically increasing
+integer for that install key. It is unchanged on replay and differs on a fresh
+activation, even if a rollback or update selects the same version again.
+`installedDir` is the exact installed payload for that
+event, not the working copy. Call `event.acknowledge()` only after capturing
+the payload durably. The store keeps that version even across later updates
+until acknowledgement, owner unregistration (including unload or replacement),
+or target removal. The usual active/previous retention applies after release.
+
+If the owner registers again in the same shell session, unacknowledged events
+are redelivered only if their original payloads still exist. Events are emitted
+in activation order per target, without waiting for acknowledgement or for
+other targets. The optional `replayComplete()` callback fires once per current
+registration, asynchronously, after available pending events have been emitted
+or expired. Wait for it before reconciling against the current installed
+manifest. It does not mean the owner has finished capturing those events.
+Acknowledgements from an earlier registration do nothing. The callback can schedule a
+replacement working copy and does not change the outcome of activation. If
+the store did not commit the activation, no `updated` event is delivered.
 
 ```
 your-plugin/
@@ -101,6 +167,9 @@ your-plugin/
 For plugin IPC, copy the exact selector from `plugin list`: `<source>:<id>` for
 a catalog install or `local:<id>` for a direct install without a source. A bare
 ID is shorthand only when it matches a single target for that command.
+`plugin disable` replies `disabling (async): <key>` for owners with working
+copies and reports a cancelled disable via a notification. Other disables
+still reply `disabled: <key>`.
 
 ## Plugin API
 
@@ -109,6 +178,52 @@ desktop widget receives the runtime API of its **instance** (see
 [Instances](#instances)); Main and launcher providers use the plugin runtime API.
 A generic settings page receives a distinct selected editor API: plugin scope
 from Settings -> Plugins, instance scope from a placed widget's Settings route.
+
+### Context menus and Settings
+
+In a bar, control-center, panel, or desktop view, pass the requesting `Item`
+to the runtime API. The host finds that view through its visual parent chain;
+it doesn't infer the view from the plugin, placement, or current screen.
+
+```qml
+onRightClicked: pluginApi.showContextMenu(root, () => [
+  { id: "pin", label: pluginApi.tr("pin"), checked: root.pinned },
+  { id: "clear", label: pluginApi.tr("clear"), enabled: root.hasEntries }
+], action => root.applyAction(action))
+
+// For a gear button or other explicit shortcut:
+onClicked: pluginApi.openSettings(root)
+```
+
+Pass an array or a builder called once per open. Rows are flat and snapshotted:
+`id` (string or number), `label`, optional `icon`, `enabled`, `visible`,
+`checked`, `isSeparator`, and `reserveIconSpace`. Supplying a Boolean `checked`
+makes a row checkable; the callback owns changes to plugin state. A separator
+does not need an ID or label. The callback receives only the selected ID, once
+and after the host closes the menu. Dismissal and stale views don't dispatch.
+
+`icon` accepts an icon registry key or a resolved icon descriptor, including a
+glyph or `{ type: "svg", source: url }`. When `icon` is omitted, optional
+`action` selects the standard action icon (for example, `"open-calendar"`).
+An explicit icon overrides the fallback; `null` suppresses it. `action` does
+not change the ID delivered to the callback.
+
+The menu defaults to the requesting item. `options.anchor` can be a visible
+item in the same view or a point/rect in the requesting item's coordinates,
+for example `{ anchor: tile, kind: "content" }`. `kind: "content"` omits the
+host's standard entries. Don't pass a screen or window. The host uses the bar
+edge or the panel work area and also supports panels on barless outputs.
+
+In a desktop widget using `DraggableDesktopWidget`, the host composes the
+widget actions with the wrapper's existing menu, including one placed Settings
+row where supported. Elsewhere the standard Settings row opens the plugin-wide
+editor. Explicit `openSettings(item, options)` always requests the plugin-wide
+editor. From a plugin panel, use `pluginApi.openSettings(item, { closeSource: true })`
+to have the host close that panel only after the editor is presented. A refused
+request or cancelling a dirty dialog's discard prompt leaves the panel open.
+With the option omitted (or on other surfaces), `openSettings` does not close
+the source view. Main, settings pages, retired views and items outside a
+compatible host cannot use these requests.
 
 ### What each entry point receives
 
@@ -122,7 +237,7 @@ same table is the source of truth in `Services/Plugins/PluginContract.js`.
 | `barWidget` | `screen`, `widgetId`, `section`, `sectionWidgetIndex`, `sectionWidgetsCount` |
 | `controlCenterWidget` | `screen`, `widgetId`, `section`, `sectionWidgetIndex`, `sectionWidgetsCount`, `widgetSettings` |
 | `desktopWidget` | `screen`, `widgetData`, `widgetIndex` |
-| `panel` | `screen` |
+| `panel` | `screen`, `panelWorkArea` |
 | `settings` | none |
 | `desktopWidgetSettings` | `widgetSettings` |
 | `launcherProvider` | none |
@@ -141,9 +256,47 @@ same table is the source of truth in `Services/Plugins/PluginContract.js`.
 
 ### Members of the runtime `pluginApi`
 
+**Host layout (since 0.14)**
+
+Use `pluginApi.layoutFor(item)` with your root Item, or another Item inside
+the same view. It returns the nearest bar widget or plugin panel host's
+read-only layout. Bind to the returned properties: they update while that
+view lives. Do not store the layout in Main or use it as an instance key.
+Two views can share the exact same settings and panel API while receiving
+different layouts. A panel gets its own output's layout, not its opener's.
+Items outside these hosts (including control center and desktop widgets)
+get `null`; existing layout routes remain available.
+
+```qml
+Item {
+  id: root
+  required property var pluginApi
+  readonly property var layout: pluginApi.layoutFor(root)
+  implicitWidth: layout?.capsuleHeight ?? 0
+  implicitHeight: implicitWidth
+}
+```
+
+| Host | Layout properties |
+|---|---|
+| Bar | `barPosition` (`top`, `bottom`, `left`, `right`, or `none`), `barIsVertical`, `barDensity` (`mini`, `compact`, `default`, `comfortable`, `spacious`), `barHeight` and `capsuleHeight` (cross-axis thickness), `barFontSize` (points), `tooltipDirection`, `pillOppositeDirection`, `availableWidth` (output width less floating horizontal margins), `showCapsule`, `showOutline`, `capsuleBorderWidth` |
+| Panel | `workArea` (the same live rect as `panelWorkArea`), `barPosition`, `capsuleHeight`, `tooltipDirection` |
+
+`tooltipDirection` is the side opposite the bar. With `barPosition: "none"`
+it is `bottom`, bar sizes, font size, available width and border width are
+zero, and bar booleans are false. A panel without a bar still has its own
+work area.
+
 **Identity and manifest**
 - **`pluginId`** — Unique plugin identifier
 - **`pluginDir`** — Plugin directory path
+- **`dataDir`** - Private writable directory for plugin-owned files. Created
+  before the first runtime API is built, shared by all instances, and kept
+  across updates and rollbacks. Uninstall first stops the plugin, then deletes
+  its data directory. If cleanup fails, uninstall reports the error and the
+  plugin stays inactive. Fix the reported filesystem error and retry
+  `qs ipc call plugin uninstall <id>` or reinstall; reinstall must finish
+  cleanup before starting the plugin with a fresh data directory.
 - **`manifest`** — Plugin manifest data
 
 **Settings**

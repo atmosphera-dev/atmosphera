@@ -12,6 +12,9 @@ Item {
   id: root
 
   property ShellScreen screen
+  property var pluginApi
+
+  readonly property var layout: pluginApi?.layoutFor(root)
 
   // Widget properties passed from Bar.qml for per-instance settings
   property string widgetId: ""
@@ -32,8 +35,8 @@ Item {
     return {};
   }
 
-  readonly property string barPosition: Settings.getBarPositionForScreen(screenName)
-  readonly property bool isBarVertical: barPosition === "left" || barPosition === "right"
+  readonly property string barPosition: layout?.barPosition ?? "none"
+  readonly property bool isBarVertical: layout?.barIsVertical ?? false
   readonly property string displayMode: widgetSettings.displayMode !== undefined ? widgetSettings.displayMode : widgetMetadata.displayMode
   readonly property string iconColorKey: widgetSettings.iconColor !== undefined ? widgetSettings.iconColor : widgetMetadata.iconColor
   readonly property string textColorKey: widgetSettings.textColor !== undefined ? widgetSettings.textColor : widgetMetadata.textColor
@@ -41,44 +44,33 @@ Item {
   implicitWidth: pill.width
   implicitHeight: pill.height
 
-  NPopupContextMenu {
-    id: contextMenu
-
-    model: [
-      {
-        "label": NetworkService.wifiEnabled ? I18n.tr("actions.disable-wifi") : I18n.tr("actions.enable-wifi"),
-        "action": "toggle-wifi",
-        "icon": NetworkService.wifiEnabled ? "wifi-off" : "wifi",
-        "enabled": !NetworkService.airplaneModeEnabled && NetworkService.wifiAvailable
-      },
-      {
-        "label": I18n.tr("common.wifi") + " " + I18n.tr("tooltips.open-settings"),
-        "action": "wifi-settings"
-      },
-      {
-        "label": I18n.tr("actions.widget-settings"),
-        "action": "widget-settings"
-      },
-    ]
-
-    onTriggered: action => {
-      contextMenu.close();
-      PanelService.closeContextMenu(screen);
-
+  function openWidgetMenu(item) {
+    root.pluginApi?.showContextMenu(item, () => [
+    {
+      "label": NetworkService.wifiEnabled ? I18n.tr("actions.disable-wifi") : I18n.tr("actions.enable-wifi"),
+      "id": "toggle-wifi",
+      "icon": NetworkService.wifiEnabled ? "wifi-off" : "wifi",
+      "enabled": !NetworkService.airplaneModeEnabled && NetworkService.wifiAvailable
+    },
+    {
+      "label": I18n.tr("common.wifi") + " " + I18n.tr("tooltips.open-settings"),
+      "id": "wifi-settings",
+      "action": "wifi-settings"
+    },
+    ], action => {
       if (action === "toggle-wifi") {
         NetworkService.setWifiEnabled(!NetworkService.wifiEnabled);
       } else if (action === "wifi-settings") {
         SettingsPanelService.openToTab(SettingsPanel.Tab.Connections, 0, screen);
-      } else if (action === "widget-settings") {
-        BarService.openWidgetSettings(screen, section, sectionWidgetIndex, widgetId, widgetSettings);
       }
-    }
+    });
   }
 
   BarPill {
     id: pill
+    barLayout: root.layout
     screen: root.screen
-    oppositeDirection: BarService.getPillDirection(root)
+    oppositeDirection: root.layout?.pillOppositeDirection ?? false
     customIconColor: AtmoColor.resolveColorKeyOptional(root.iconColorKey)
     customTextColor: AtmoColor.resolveColorKeyOptional(root.textColorKey)
     icon: NetworkService.getIcon()
@@ -91,7 +83,7 @@ Item {
       panel?.toggle(this);
     }
     onRightClicked: {
-      PanelService.showContextMenu(contextMenu, pill, screen);
+      root.openWidgetMenu(pill);
     }
     tooltipText: {
       if (PanelService.getPanel("networkPanel", screen)?.isPanelOpen) {

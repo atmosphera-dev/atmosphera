@@ -11,6 +11,9 @@ AtmoIconButton {
   id: root
 
   property ShellScreen screen
+  property var pluginApi
+
+  readonly property var layout: pluginApi?.layoutFor(root)
 
   // Widget properties passed from Bar.qml for per-instance settings
   property string widgetId: ""
@@ -33,7 +36,7 @@ AtmoIconButton {
   readonly property string iconColorKey: widgetSettings.iconColor !== undefined ? widgetSettings.iconColor : widgetMetadata.iconColor
 
   enabled: Settings.data.wallpaper.enabled
-  baseSize: Style.getCapsuleHeightForScreen(screen?.name)
+  baseSize: layout?.capsuleHeight ?? 0
   applyUiScale: false
   customRadius: Style.radiusL
   icon: Icon.wallpaperSelector
@@ -44,37 +47,24 @@ AtmoIconButton {
       return I18n.tr("tooltips.wallpaper-selector");
     }
   }
-  tooltipDirection: BarService.getTooltipDirection(screen?.name)
+  tooltipDirection: layout?.tooltipDirection ?? "bottom"
   colorBg: Style.capsuleColor
   colorFg: AtmoColor.resolveColorKey(iconColorKey)
   border.color: Style.capsuleBorderColor
-  border.width: Style.capsuleBorderWidth
+  border.width: root.layout?.capsuleBorderWidth ?? 0
 
-  NPopupContextMenu {
-    id: contextMenu
-
-    model: [
-      {
-        "label": I18n.tr("actions.random-wallpaper"),
-        "action": "random-wallpaper",
-        "icon": "dice"
-      },
-      {
-        "label": I18n.tr("actions.widget-settings"),
-        "action": "widget-settings"
-      },
-    ]
-
-    onTriggered: action => {
-      contextMenu.close();
-      PanelService.closeContextMenu(screen);
-
+  function openWidgetMenu(item) {
+    root.pluginApi?.showContextMenu(item, () => [
+    {
+      "label": I18n.tr("actions.random-wallpaper"),
+      "id": "random-wallpaper",
+      "icon": "dice"
+    },
+    ], action => {
       if (action === "random-wallpaper") {
         WallpaperService.setRandomWallpaper();
-      } else if (action === "widget-settings") {
-        BarService.openWidgetSettings(screen, section, sectionWidgetIndex, widgetId, widgetSettings);
       }
-    }
+    });
   }
 
   onClicked: {
@@ -86,6 +76,6 @@ AtmoIconButton {
     }
   }
   onRightClicked: {
-    PanelService.showContextMenu(contextMenu, root, screen);
+    root.openWidgetMenu(root);
   }
 }

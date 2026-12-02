@@ -205,7 +205,7 @@ ShellRoot {
   function register(row, owner) {
     api = Service.createPluginAPI(row.plugin, row.manifest, owner, {}, {}, {});
     if (row.plugin !== "weather-indicator") {
-      var component = Qt.createComponent("file://" + Registry.getPluginDir(row.plugin) + "/Main.qml");
+      var component = Qt.createComponent(Registry.pluginFileUrl(row.plugin, "Main.qml"));
       check(component.status === Component.Ready, "actual Main ready: " + component.errorString());
       actualMain = component.createObject(root, {
                                             pluginApi: api

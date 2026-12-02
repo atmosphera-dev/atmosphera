@@ -92,7 +92,7 @@ ShellRoot {
     return input.value === low ? high : low;
   }
   function register(item, owner) {
-    var component = Qt.createComponent("file://" + Registry.getPluginDir(item.id) + "/" + item.manifest.entryPoints.settings.split("?", 1)[0]);
+    var component = Qt.createComponent(Registry.pluginFileUrl(item.id, item.manifest.entryPoints.settings.split("?", 1)[0]));
     check(component.status === Component.Ready, "actual page component ready: " + component.errorString());
     api = Service.createPluginAPI(item.id, item.manifest, owner, {}, {}, {});
     var loaded = Object.assign({}, Service.loadedPlugins);

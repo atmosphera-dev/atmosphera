@@ -12,6 +12,9 @@ Item {
   id: root
 
   property ShellScreen screen
+  property var pluginApi
+
+  readonly property var layout: pluginApi?.layoutFor(root)
 
   // Widget properties passed from Bar.qml for per-instance settings
   property string widgetId: ""
@@ -21,9 +24,9 @@ Item {
 
   // Explicit screenName property ensures reactive binding when screen changes
   readonly property string screenName: screen ? screen.name : ""
-  readonly property string barPosition: Settings.getBarPositionForScreen(screenName)
-  readonly property bool isVerticalBar: barPosition === "left" || barPosition === "right"
-  readonly property real capsuleHeight: Style.getCapsuleHeightForScreen(screenName)
+  readonly property string barPosition: layout?.barPosition ?? "none"
+  readonly property bool isVerticalBar: layout?.barIsVertical ?? false
+  readonly property real capsuleHeight: layout?.capsuleHeight ?? 0
 
   property var widgetMetadata: BarWidgetRegistry.widgetMetadata[widgetId] ?? {}
   property var widgetSettings: {
@@ -96,7 +99,7 @@ Item {
     radius: Style.radiusS
     color: Style.capsuleColor
     border.color: Style.capsuleBorderColor
-    border.width: Style.capsuleBorderWidth
+    border.width: root.layout?.capsuleBorderWidth ?? 0
 
     // When visualizer type or playback changes, shouldShow updates automatically
     // The Loader dynamically loads the appropriate visualizer based on settings
@@ -122,36 +125,21 @@ Item {
     }
   }
 
-  NPopupContextMenu {
-    id: contextMenu
-
-    model: [
-      {
-        "label": I18n.tr("actions.cycle-visualizer"),
-        "action": "cycle-visualizer",
-        "icon": "chart-column"
-      },
-      {
-        "label": I18n.tr("actions.widget-settings"),
-        "action": "widget-settings"
-      },
-    ]
-
-    onTriggered: action => {
-      contextMenu.close();
-      if (screen) {
-        PanelService.closeContextMenu(screen);
-      }
-
+  function openWidgetMenu(item) {
+    root.pluginApi?.showContextMenu(item, () => [
+    {
+      "label": I18n.tr("actions.cycle-visualizer"),
+      "id": "cycle-visualizer",
+      "icon": "chart-column"
+    },
+    ], action => {
       if (action === "cycle-visualizer") {
         const types = ["linear", "mirrored", "wave"];
         const currentIndex = types.indexOf(currentVisualizerType);
         const nextIndex = (currentIndex + 1) % types.length;
         Settings.data.audio.visualizerType = types[nextIndex];
-      } else if (action === "widget-settings" && screen) {
-        BarService.openWidgetSettings(screen, section, sectionWidgetIndex, widgetId, widgetSettings);
       }
-    }
+    });
   }
 
   // Click to cycle through visualizer types
@@ -165,7 +153,7 @@ Item {
     onClicked: mouse => {
       if (mouse.button === Qt.RightButton) {
         if (screen) {
-          PanelService.showContextMenu(contextMenu, root, screen);
+          root.openWidgetMenu(root);
         }
       } else {
         const types = ["linear", "mirrored", "wave"];

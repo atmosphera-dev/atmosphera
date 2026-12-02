@@ -14,6 +14,9 @@ Item {
   id: root
 
   property ShellScreen screen
+  property var pluginApi
+
+  readonly property var layout: pluginApi?.layoutFor(root)
 
   // Widget properties passed from Bar.qml for per-instance settings
   property string widgetId: ""
@@ -34,10 +37,10 @@ Item {
     return {};
   }
 
-  readonly property string barPosition: Settings.getBarPositionForScreen(screenName)
-  readonly property bool isVertical: barPosition === "left" || barPosition === "right"
-  readonly property real capsuleHeight: Style.getCapsuleHeightForScreen(screenName)
-  readonly property real barFontSize: Style.getBarFontSizeForScreen(screenName)
+  readonly property string barPosition: layout?.barPosition ?? "none"
+  readonly property bool isVertical: layout?.barIsVertical ?? false
+  readonly property real capsuleHeight: layout?.capsuleHeight ?? 0
+  readonly property real barFontSize: layout?.barFontSize ?? 0
 
   readonly property bool compactMode: widgetSettings.compactMode !== undefined ? widgetSettings.compactMode : widgetMetadata.compactMode
   readonly property string iconColorKey: widgetSettings.iconColor !== undefined ? widgetSettings.iconColor : widgetMetadata.iconColor
@@ -168,24 +171,14 @@ Item {
   readonly property bool diskWarning: showDiskUsage && SystemStatService.isDiskWarning(diskPath)
   readonly property bool diskCritical: showDiskUsage && SystemStatService.isDiskCritical(diskPath)
 
-  NPopupContextMenu {
-    id: contextMenu
-
-    model: [
-      {
-        "label": I18n.tr("system-monitor.title"),
-        "action": "sysmon-settings"
-      },
-      {
-        "label": I18n.tr("actions.widget-settings"),
-        "action": "widget-settings"
-      },
-    ]
-
-    onTriggered: action => {
-      contextMenu.close();
-      PanelService.closeContextMenu(screen);
-
+  function openWidgetMenu(item) {
+    root.pluginApi?.showContextMenu(item, () => [
+    {
+      "label": I18n.tr("system-monitor.title"),
+      "id": "sysmon-settings",
+      "action": "sysmon-settings"
+    },
+    ], action => {
       if (action === "sysmon-settings") {
         let monitorCmd = Settings.data.systemMonitor.externalMonitor;
         if (monitorCmd && monitorCmd.trim() !== "") {
@@ -193,10 +186,8 @@ Item {
         } else {
           SettingsPanelService.openToTab(SettingsPanel.Tab.System, 0, screen);
         }
-      } else if (action === "widget-settings") {
-        BarService.openWidgetSettings(screen, section, sectionWidgetIndex, widgetId, widgetSettings);
       }
-    }
+    });
   }
 
   // Visual capsule centered in parent
@@ -208,7 +199,7 @@ Item {
     radius: Style.radiusM
     color: Style.capsuleColor
     border.color: Style.capsuleBorderColor
-    border.width: Style.capsuleBorderWidth
+    border.width: root.layout?.capsuleBorderWidth ?? 0
 
     // Mini gauge component for compact mode, vertical gauge that fills from bottom
     Component {
@@ -948,7 +939,7 @@ Item {
         TooltipService.hide();
       } else if (mouse.button === Qt.RightButton) {
         TooltipService.hide();
-        PanelService.showContextMenu(contextMenu, root, screen);
+        root.openWidgetMenu(root);
       } else if (mouse.button === Qt.MiddleButton) {
         TooltipService.hide();
         openExternalMonitor();
@@ -956,7 +947,7 @@ Item {
     }
     onEntered: {
       if (!PanelService.getPanel("systemStatsPanel", screen).isPanelOpen) {
-        TooltipService.show(root, buildTooltipContent(), BarService.getTooltipDirection(root.screen?.name));
+        TooltipService.show(root, buildTooltipContent(), (root.layout?.tooltipDirection ?? "bottom"));
         tooltipRefreshTimer.start();
       }
     }
