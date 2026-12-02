@@ -9,6 +9,9 @@ Item {
   id: root
 
   property ShellScreen screen
+  property var pluginApi
+
+  readonly property var layout: pluginApi?.layoutFor(root)
 
   // Widget properties passed from Bar.qml for per-instance settings
   property string widgetId: ""
@@ -29,9 +32,9 @@ Item {
     return {};
   }
 
-  readonly property string barPosition: Settings.getBarPositionForScreen(screenName)
-  readonly property bool isBarVertical: barPosition === "left" || barPosition === "right"
-  readonly property real barHeight: Style.getBarHeightForScreen(screenName)
+  readonly property string barPosition: layout?.barPosition ?? "none"
+  readonly property bool isBarVertical: layout?.barIsVertical ?? false
+  readonly property real barHeight: layout?.barHeight ?? 0
   readonly property int spacerSize: widgetSettings.width !== undefined ? widgetSettings.width : widgetMetadata.width
 
   implicitWidth: isBarVertical ? barHeight : spacerSize

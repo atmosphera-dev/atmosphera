@@ -15,6 +15,9 @@ Item {
   id: root
 
   property ShellScreen screen
+  property var pluginApi
+
+  readonly property var layout: pluginApi?.layoutFor(root)
 
   property string widgetId: ""
   property string section: ""
@@ -33,8 +36,8 @@ Item {
     return {};
   }
 
-  readonly property string barPosition: Settings.getBarPositionForScreen(screenName)
-  readonly property bool isBarVertical: barPosition === "left" || barPosition === "right"
+  readonly property string barPosition: layout?.barPosition ?? "none"
+  readonly property bool isBarVertical: layout?.barIsVertical ?? false
 
   readonly property string displayMode: (widgetSettings.displayMode !== undefined) ? widgetSettings.displayMode : widgetMetadata.displayMode
   readonly property bool showIcon: (widgetSettings.showIcon !== undefined) ? widgetSettings.showIcon : widgetMetadata.showIcon
@@ -154,9 +157,10 @@ Item {
 
   BarPill {
     id: pill
+    barLayout: root.layout
     anchors.verticalCenter: parent.verticalCenter
     screen: root.screen
-    oppositeDirection: BarService.getPillDirection(root)
+    oppositeDirection: root.layout?.pillOppositeDirection ?? false
     customIconColor: AtmoColor.resolveColorKeyOptional(root.iconColorKey)
     customTextColor: AtmoColor.resolveColorKeyOptional(root.textColorKey)
     icon: root.showIcon ? "keyboard" : ""

@@ -13,6 +13,9 @@ AtmoIconButton {
   id: root
 
   property ShellScreen screen
+  property var pluginApi
+
+  readonly property var layout: pluginApi?.layoutFor(root)
 
   // Widget properties passed from Bar.qml for per-instance settings
   property string widgetId: ""
@@ -55,7 +58,7 @@ AtmoIconButton {
 
   readonly property int count: computeUnreadCount()
 
-  baseSize: Style.getCapsuleHeightForScreen(screen?.name)
+  baseSize: layout?.capsuleHeight ?? 0
   applyUiScale: false
   customRadius: Style.radiusL
   icon: NotificationService.doNotDisturb ? "bell-off" : "bell"
@@ -66,11 +69,11 @@ AtmoIconButton {
       return I18n.tr("tooltips.open-notification-history-enable-dnd");
     }
   }
-  tooltipDirection: BarService.getTooltipDirection(screen?.name)
+  tooltipDirection: layout?.tooltipDirection ?? "bottom"
   colorBg: Style.capsuleColor
   colorFg: AtmoColor.resolveColorKey(iconColorKey)
   border.color: Style.capsuleBorderColor
-  border.width: Style.capsuleBorderWidth
+  border.width: root.layout?.capsuleBorderWidth ?? 0
   visible: !((hideWhenZero && NotificationService.historyModel.count === 0) || (hideWhenZeroUnread && count === 0))
   opacity: !((hideWhenZero && NotificationService.historyModel.count === 0) || (hideWhenZeroUnread && count === 0)) ? 1.0 : 0.0
 

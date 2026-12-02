@@ -13,6 +13,10 @@ AtmoIconButton {
   id: root
 
   property ShellScreen screen
+  property var pluginApi
+
+  // Standalone uses have no bar host.
+  readonly property var layout: pluginApi?.layoutFor(root)
 
   // Widget properties passed from Bar.qml for per-instance settings
   property string widgetId: ""
@@ -55,8 +59,8 @@ AtmoIconButton {
       return I18n.tr("tooltips.open-control-center");
     }
   }
-  tooltipDirection: BarService.getTooltipDirection(screen?.name)
-  baseSize: Style.getCapsuleHeightForScreen(screen?.name)
+  tooltipDirection: layout?.tooltipDirection ?? BarService.getTooltipDirection(screen?.name)
+  baseSize: layout?.capsuleHeight ?? Style.getCapsuleHeightForScreen(screen?.name)
   applyUiScale: false
   customRadius: Style.radiusL
   colorBg: Style.capsuleColor

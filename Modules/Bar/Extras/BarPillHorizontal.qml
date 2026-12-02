@@ -10,6 +10,8 @@ Item {
 
   required property ShellScreen screen
 
+  property var barLayout: null
+
   property string icon: ""
   property string text: ""
   property string suffix: ""
@@ -44,8 +46,8 @@ Item {
   property bool showPill: false
   property bool shouldAnimateHide: false
 
-  readonly property int pillHeight: Style.getCapsuleHeightForScreen(screen?.name)
-  readonly property real barFontSize: Style.getBarFontSizeForScreen(screen?.name)
+  readonly property int pillHeight: barLayout?.capsuleHeight ?? Style.getCapsuleHeightForScreen(screen?.name)
+  readonly property real barFontSize: barLayout?.barFontSize ?? Style.getBarFontSizeForScreen(screen?.name)
   readonly property int pillPaddingHorizontal: Math.round(pillHeight * 0.2)
   readonly property int pillOverlap: Math.round(pillHeight * 0.5)
   readonly property int pillMaxWidth: Math.max(1, Math.round(textItem.implicitWidth + pillPaddingHorizontal * 2 + pillOverlap))
@@ -92,7 +94,7 @@ Item {
     color: root.bgColor
     anchors.verticalCenter: parent.verticalCenter
     border.color: Style.capsuleBorderColor
-    border.width: Style.capsuleBorderWidth
+    border.width: root.barLayout?.capsuleBorderWidth ?? Style.capsuleBorderWidth
 
     Behavior on color {
       enabled: !AtmoColor.isTransitioning
@@ -285,7 +287,7 @@ Item {
     onEntered: {
       hovered = true;
       root.entered();
-      TooltipService.show(root, root.tooltipText, BarService.getTooltipDirection(root.screen?.name), (forceOpen || forceClose) ? Style.tooltipDelay : Style.tooltipDelayLong);
+      TooltipService.show(root, root.tooltipText, root.barLayout?.tooltipDirection ?? BarService.getTooltipDirection(root.screen?.name), (forceOpen || forceClose) ? Style.tooltipDelay : Style.tooltipDelayLong);
       if (forceClose) {
         return;
       }

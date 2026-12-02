@@ -7,6 +7,9 @@ AtmoIconButton {
   id: root
 
   property ShellScreen screen
+  property var pluginApi
+
+  readonly property var layout: pluginApi?.layoutFor(root)
 
   // Widget properties passed from Bar.qml for per-instance settings
   property string widgetId: ""
@@ -30,8 +33,8 @@ AtmoIconButton {
 
   icon: Icon.darkMode
   tooltipText: Settings.data.colorSchemes.darkMode ? I18n.tr("tooltips.switch-to-light-mode") : I18n.tr("tooltips.switch-to-dark-mode")
-  tooltipDirection: BarService.getTooltipDirection(screen?.name)
-  baseSize: Style.getCapsuleHeightForScreen(screen?.name)
+  tooltipDirection: layout?.tooltipDirection ?? "bottom"
+  baseSize: layout?.capsuleHeight ?? 0
   applyUiScale: false
   customRadius: Style.radiusL
   colorBg: Style.capsuleColor
@@ -39,7 +42,7 @@ AtmoIconButton {
   onClicked: Settings.data.colorSchemes.darkMode = !Settings.data.colorSchemes.darkMode
 
   border.color: Style.capsuleBorderColor
-  border.width: Style.capsuleBorderWidth
+  border.width: root.layout?.capsuleBorderWidth ?? 0
 
   NPopupContextMenu {
     id: contextMenu

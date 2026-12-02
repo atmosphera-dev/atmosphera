@@ -12,12 +12,15 @@ import qs.Widgets
 
 Item {
   id: root
-  Layout.preferredHeight: isVerticalBar ? -1 : Style.getBarHeightForScreen(screenName)
-  Layout.preferredWidth: isVerticalBar ? Style.getBarHeightForScreen(screenName) : -1
+  Layout.preferredHeight: isVerticalBar ? -1 : (layout?.barHeight ?? 0)
+  Layout.preferredWidth: isVerticalBar ? (layout?.barHeight ?? 0) : -1
   Layout.fillHeight: false
   Layout.fillWidth: false
 
   property ShellScreen screen
+  property var pluginApi
+
+  readonly property var layout: pluginApi?.layoutFor(root)
 
   // Widget properties passed from Bar.qml for per-instance settings
   property string widgetId: ""
@@ -50,11 +53,11 @@ Item {
   readonly property string textColorKey: (widgetSettings.textColor !== undefined) ? widgetSettings.textColor : widgetMetadata.textColor
   readonly property color textColor: AtmoColor.resolveColorKey(textColorKey)
 
-  readonly property string barPosition: Settings.getBarPositionForScreen(screenName)
-  readonly property bool isVerticalBar: barPosition === "left" || barPosition === "right"
-  readonly property real barHeight: Style.getBarHeightForScreen(screenName)
-  readonly property real capsuleHeight: Style.getCapsuleHeightForScreen(screenName)
-  readonly property real barFontSize: Style.getBarFontSizeForScreen(screenName)
+  readonly property string barPosition: layout?.barPosition ?? "none"
+  readonly property bool isVerticalBar: layout?.barIsVertical ?? false
+  readonly property real barHeight: layout?.barHeight ?? 0
+  readonly property real capsuleHeight: layout?.capsuleHeight ?? 0
+  readonly property real barFontSize: layout?.barFontSize ?? 0
   readonly property bool hasFocusedWindow: CompositorService.getFocusedWindow() !== null
   readonly property string windowTitle: CompositorService.getFocusedWindowTitle() || "No active window"
   readonly property string fallbackIcon: "user-desktop"
@@ -200,7 +203,7 @@ Item {
     radius: Style.radiusM
     color: Style.capsuleColor
     border.color: Style.capsuleBorderColor
-    border.width: Style.capsuleBorderWidth
+    border.width: root.layout?.capsuleBorderWidth ?? 0
 
     // Smooth width transition
     Behavior on width {
@@ -341,7 +344,7 @@ Item {
     acceptedButtons: Qt.LeftButton | Qt.RightButton
     onEntered: {
       if ((windowTitle !== "") && isVerticalBar || (scrollingMode === "never")) {
-        TooltipService.show(root, windowTitle, BarService.getTooltipDirection(root.screen?.name));
+        TooltipService.show(root, windowTitle, (root.layout?.tooltipDirection ?? "bottom"));
       }
     }
     onExited: {

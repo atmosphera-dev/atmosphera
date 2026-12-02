@@ -10,6 +10,8 @@ Item {
 
   required property ShellScreen screen
 
+  property var barLayout: null
+
   property string icon: ""
   property string text: ""
   property string suffix: ""
@@ -42,8 +44,8 @@ Item {
   property bool shouldAnimateHide: false
 
   // Sizing logic for vertical bars
-  readonly property int buttonSize: Style.getCapsuleHeightForScreen(screen?.name)
-  readonly property real barFontSize: Style.getBarFontSizeForScreen(screen?.name)
+  readonly property int buttonSize: barLayout?.capsuleHeight ?? Style.getCapsuleHeightForScreen(screen?.name)
+  readonly property real barFontSize: barLayout?.barFontSize ?? Style.getBarFontSizeForScreen(screen?.name)
   readonly property int pillHeight: buttonSize
   readonly property int pillOverlap: Math.round(buttonSize * 0.5)
   readonly property int maxPillWidth: rotateText ? Math.max(buttonSize, Math.round(textItem.implicitHeight + Style.margin2M)) : buttonSize
@@ -102,7 +104,7 @@ Item {
     radius: Style.radiusM
     color: root.bgColor
     border.color: Style.capsuleBorderColor
-    border.width: Style.capsuleBorderWidth
+    border.width: root.barLayout?.capsuleBorderWidth ?? Style.capsuleBorderWidth
 
     anchors.verticalCenter: parent.verticalCenter
     anchors.horizontalCenter: parent.horizontalCenter
@@ -309,7 +311,7 @@ Item {
     onEntered: {
       hovered = true;
       root.entered();
-      TooltipService.show(root, root.tooltipText, BarService.getTooltipDirection(root.screen?.name), (forceOpen || forceClose) ? Style.tooltipDelay : Style.tooltipDelayLong);
+      TooltipService.show(root, root.tooltipText, root.barLayout?.tooltipDirection ?? BarService.getTooltipDirection(root.screen?.name), (forceOpen || forceClose) ? Style.tooltipDelay : Style.tooltipDelayLong);
       if (forceClose) {
         return;
       }

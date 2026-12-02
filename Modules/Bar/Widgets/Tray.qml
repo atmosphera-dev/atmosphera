@@ -13,6 +13,10 @@ Item {
   id: root
 
   property ShellScreen screen
+  property var pluginApi
+
+  // Standalone uses have no bar host.
+  readonly property var layout: pluginApi?.layoutFor(root)
 
   // Trigger re-evaluation when window is registered
   property int popupMenuUpdateTrigger: 0
@@ -54,11 +58,10 @@ Item {
     return {};
   }
 
-  readonly property string barPosition: Settings.getBarPositionForScreen(screenName)
-  readonly property bool isVertical: barPosition === "left" || barPosition === "right"
-  readonly property real barHeight: Style.getBarHeightForScreen(screenName)
-  readonly property real capsuleHeight: Style.getCapsuleHeightForScreen(screenName)
-  readonly property bool density: Settings.data.bar.density
+  readonly property string barPosition: layout?.barPosition ?? Settings.getBarPositionForScreen(screenName)
+  readonly property bool isVertical: layout?.barIsVertical ?? (barPosition === "left" || barPosition === "right")
+  readonly property real barHeight: layout?.barHeight ?? Style.getBarHeightForScreen(screenName)
+  readonly property real capsuleHeight: layout?.capsuleHeight ?? Style.getCapsuleHeightForScreen(screenName)
   readonly property int iconSize: Style.toOdd(capsuleHeight * 0.65)
 
   property var blacklist: widgetSettings.blacklist || widgetMetadata.blacklist || [] // Read from settings
@@ -309,7 +312,7 @@ Item {
     radius: Style.radiusM
     color: Style.capsuleColor
     border.color: Style.capsuleBorderColor
-    border.width: Style.capsuleBorderWidth
+    border.width: root.layout?.capsuleBorderWidth ?? Style.capsuleBorderWidth
   }
 
   NPopupContextMenu {
@@ -343,7 +346,7 @@ Item {
     // Drawer opener (before items if opposite direction)
     AtmoIconButton {
       id: chevronIconBefore
-      visible: root.drawerEnabled && dropdownItems.length > 0 && BarService.getPillDirection(root)
+      visible: root.drawerEnabled && dropdownItems.length > 0 && (root.layout?.pillOppositeDirection ?? BarService.getPillDirection(root))
       width: isVertical ? barHeight : capsuleHeight
       height: isVertical ? capsuleHeight : barHeight
       tooltipText: {
@@ -353,7 +356,7 @@ Item {
           return I18n.tr("tooltips.open-tray-dropdown");
         }
       }
-      tooltipDirection: BarService.getTooltipDirection(root.screen?.name)
+      tooltipDirection: root.layout?.tooltipDirection ?? BarService.getTooltipDirection(root.screen?.name)
       baseSize: capsuleHeight
       applyUiScale: false
       customRadius: Style.radiusL
@@ -519,7 +522,7 @@ Item {
                 popupMenuWindow.close();
               }
               root.hoveredItemIndex = trayDelegate.index;
-              TooltipService.show(tooltipAnchor, modelData.tooltipTitle || modelData.name || modelData.id || "Tray Item", BarService.getTooltipDirection(root.screen?.name));
+              TooltipService.show(tooltipAnchor, modelData.tooltipTitle || modelData.name || modelData.id || "Tray Item", (root.layout?.tooltipDirection ?? BarService.getTooltipDirection(root.screen?.name)));
             } else if (root.hoveredItemIndex === trayDelegate.index) {
               root.hoveredItemIndex = -1;
               TooltipService.hide(tooltipAnchor);
@@ -559,11 +562,11 @@ Item {
     // Drawer opener (after items if normal direction)
     AtmoIconButton {
       id: chevronIconAfter
-      visible: root.drawerEnabled && dropdownItems.length > 0 && !BarService.getPillDirection(root)
+      visible: root.drawerEnabled && dropdownItems.length > 0 && !(root.layout?.pillOppositeDirection ?? BarService.getPillDirection(root))
       width: isVertical ? barHeight : capsuleHeight
       height: isVertical ? capsuleHeight : barHeight
       tooltipText: I18n.tr("tooltips.open-tray-dropdown")
-      tooltipDirection: BarService.getTooltipDirection(root.screen?.name)
+      tooltipDirection: root.layout?.tooltipDirection ?? BarService.getTooltipDirection(root.screen?.name)
       baseSize: capsuleHeight
       applyUiScale: false
       customRadius: Style.radiusL
