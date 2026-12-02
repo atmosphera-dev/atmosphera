@@ -292,7 +292,11 @@ work area.
 - **`pluginDir`** — Plugin directory path
 - **`dataDir`** - Private writable directory for plugin-owned files. Created
   before the first runtime API is built, shared by all instances, and kept
-  across updates and rollbacks. Uninstalling the plugin deletes it.
+  across updates and rollbacks. Uninstall first stops the plugin, then deletes
+  its data directory. If cleanup fails, uninstall reports the error and the
+  plugin stays inactive. Fix the reported filesystem error and retry
+  `qs ipc call plugin uninstall <id>` or reinstall; reinstall must finish
+  cleanup before starting the plugin with a fresh data directory.
 - **`manifest`** — Plugin manifest data
 
 **Settings**

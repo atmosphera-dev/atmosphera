@@ -264,6 +264,7 @@ Singleton {
   property var pluginSources: [] // Array of { name, url }
   property bool _initialPluginScan: true
   property var previousVersions: ({})
+  property var _pendingDataCleanup: ({})
 
   // File storage (minimal - only states and sources)
   property FileView pluginsFileView: FileView {
@@ -1162,8 +1163,11 @@ Singleton {
         root._initialPluginScan = false;
         var installed = {};
         var previous = {};
+        var pending = {};
         for (var key in rows) {
           if (!rows[key].manifest) {
+            if (rows[key].cleanupPending)
+              pending[key] = true;
             if (root.pluginStates[key])
               root.pluginStates[key].uninstalled = true;
             continue;
@@ -1176,6 +1180,7 @@ Singleton {
             };
           delete root.pluginStates[key].uninstalled;
         }
+        root._pendingDataCleanup = pending;
         root.previousVersions = previous;
         root.installedPlugins = installed;
         for (const key of Object.keys(root._pluginWorkingCopies)) {
@@ -1234,6 +1239,10 @@ Singleton {
     return Object.keys(root.installedPlugins);
   }
 
+  function getPendingPluginUninstalls() {
+    return Object.keys(root._pendingDataCleanup);
+  }
+
   // Get enabled plugin IDs only
   function getEnabledPluginIds() {
     return Object.keys(root.pluginStates).filter(function (id) {
@@ -1246,6 +1255,11 @@ Singleton {
     ++root._scanGeneration;
     var installed = Object.assign({}, root.installedPlugins);
     var previous = Object.assign({}, root.previousVersions);
+    var pending = Object.assign({}, root._pendingDataCleanup);
+    if (receipt.cleanupPending)
+      pending[pluginId] = true;
+    else
+      delete pending[pluginId];
     if (receipt.manifest) {
       installed[pluginId] = root._manifestForKey(receipt.manifest, pluginId);
       previous[pluginId] = receipt.previous;
@@ -1263,6 +1277,7 @@ Singleton {
       if (root.pluginStates[pluginId])
         root.pluginStates[pluginId].uninstalled = true;
     }
+    root._pendingDataCleanup = pending;
     root.previousVersions = previous;
     root.installedPlugins = installed;
     root.save();

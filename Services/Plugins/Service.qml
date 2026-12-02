@@ -2595,8 +2595,12 @@ Singleton {
                                                                                         return key.includes(":") ? key : "local:" + key;
                                                                                       }
 
-                                                                                      function resolvePluginTarget(id, includeAvailable) {
+                                                                                      function resolvePluginTarget(id, includeAvailable, includePendingUninstalls = false) {
                                                                                         const candidates = new Set(Registry.getAllInstalledPluginIds());
+                                                                                        if (includePendingUninstalls) {
+                                                                                          for (const key of Registry.getPendingPluginUninstalls())
+                                                                                            candidates.add(key);
+                                                                                        }
                                                                                         if (includeAvailable) {
                                                                                           for (const row of root.availablePlugins)
                                                                                             candidates.add(row.key);
@@ -3005,8 +3009,9 @@ Singleton {
                                                                                         args.push(capture.token, String(Quickshell.processId), claim.oldVersion, operation.version || Registry.previousVersions[pluginId]);
                                                                                         Registry._runInstallStore(args, function (receipt, error) {
                                                                                         if (error) {
-                                                                                        // A failed transport does not tell us whether the disk selection
-                                                                                        // changed. Never restore or load from a stale manifest. A claimed
+                                                                                        // A failed operation may already have changed the disk selection
+                                                                                        // (e.g. uninstall with pending data cleanup). Never restore or
+                                                                                        // load from a stale manifest. A claimed
                                                                                         // operation still has its working-copy runtime and never reloads it.
                                                                                         const readArgs = capture ? ["read", pluginId, capture.token] : ["read", pluginId];
                                                                                         Registry._runInstallStore(readArgs, function (selected, readError) {

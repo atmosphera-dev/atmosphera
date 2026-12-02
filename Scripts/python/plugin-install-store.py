@@ -113,6 +113,8 @@ def selection(folder):
     for field in ("active", "previous", "bundled"):
         if data.get(field) is not None:
             version_path(folder, data[field])
+    if "cleanupPending" in data and (data["cleanupPending"] is not True or data["active"] is not None or data["previous"] is not None):
+        raise ValueError(f"Invalid pending uninstall for {folder.name}")
     return data
 
 
@@ -178,7 +180,7 @@ def collect(folder, selected):
 def row(folder, selected):
     active, previous = selected["active"], selected["previous"]
     if active is None:
-        return {"manifest": None, "previous": None}
+        return {"manifest": None, "previous": None, "cleanupPending": selected.get("cleanupPending", False)}
     return {"manifest": payload_manifest(version_path(folder, active), folder.name, active), "previous": previous}
 
 
@@ -205,8 +207,8 @@ def expire_captures(folder, selected):
 
 
 def commit_selection(folder, selected, token=None):
-    # Build the receipt before the commit point. Maintenance after that point
-    # must never turn a successful selection write into a failed operation.
+    # Build the receipt before the commit point. Best-effort payload
+    # collection is independent of the successful selection write.
     expire_captures(folder, selected)
     receipt = row(folder, selected)
     if token is not None:
@@ -244,21 +246,37 @@ def ensure_data(folder):
         data.mkdir(mode=0o700, exist_ok=True)
 
 
+def finish_removal(folder, selected):
+    if not selected.get("cleanupPending"):
+        return
+    data = folder / "data"
+    try:
+        try:
+            mode = data.lstat().st_mode
+        except FileNotFoundError:
+            pass  # A previous attempt may have deleted it already.
+        else:
+            if stat.S_ISDIR(mode):
+                shutil.rmtree(data)
+            else:
+                data.unlink()
+    except OSError as err:
+        raise RuntimeError(f"Could not remove plugin data directory {data}: {err}") from err
+    del selected["cleanupPending"]
+    publish(folder, selected)
+
+
 def remove(folder):
     with install_transaction(folder):
-        data = folder / "data"
         selected = selection(folder)
-        selected.update(active=None, previous=None)
-        selected.pop("captures", None)
-        receipt = commit_selection(folder, selected)
-        try:
-            if data.is_symlink() or not data.is_dir():
-                data.unlink(missing_ok=True)
-            else:
-                shutil.rmtree(data)
-        except OSError as err:
-            print(f"Could not remove plugin data directory {data}: {err}", file=sys.stderr)
-        return receipt
+        if not selected.get("cleanupPending"):
+            # Retire the runtime selection before deleting data. Persist the
+            # intent in that same write so any interruption leaves a retry.
+            selected.update(active=None, previous=None, cleanupPending=True)
+            selected.pop("captures", None)
+            commit_selection(folder, selected)
+        finish_removal(folder, selected)
+        return row(folder, selected)
 
 
 def stage_payload(folder, payload, selected):
@@ -290,7 +308,7 @@ def stage_payload(folder, payload, selected):
         return manifest
 
 
-def select_version(selected, version, capture=()):
+def select_version(folder, selected, version, capture=()):
     token = None
     if capture:
         token, raw_pid, old, new = capture
@@ -301,6 +319,9 @@ def select_version(selected, version, capture=()):
         if start is None:
             raise ValueError("Update claim belongs to an exited shell")
     if selected["active"] != version:
+        # All paths that select a new lifetime (including migrations) must
+        # finish a prior uninstall before exposing any runtime data path.
+        finish_removal(folder, selected)
         # The selection and capture share one commit point. Removal keeps
         # this counter so reinstall never reuses an earlier activation ID.
         activation_id = selected.get("activationId", 0) + 1
@@ -314,7 +335,7 @@ def select_version(selected, version, capture=()):
 
 
 def select_staged(folder, selected, version, *, bundled=False, capture=()):
-    token = select_version(selected, version, capture)
+    token = select_version(folder, selected, version, capture)
     staged = folder / STAGE
     snapshot = folder / RETAINED_STAGE
     target = version_path(folder, version)
@@ -376,7 +397,7 @@ def migrate_payload(folder, legacy):
                 payload.rename(target)
         payload_manifest(target, folder.name, version)
         if selected["active"] is None:
-            select_version(selected, version)
+            select_version(folder, selected, version)
             publish(folder, selected)
         if legacy.is_symlink():
             legacy.unlink()
@@ -472,7 +493,7 @@ def main(action, directory, *args):
         if action == "rollback":
             previous = selected["previous"]
             payload_manifest(version_path(folder, previous), key, previous)
-            token = select_version(selected, previous, args)
+            token = select_version(folder, selected, previous, args)
             return commit_selection(folder, selected, token)
         if action in ("capture-hold", "capture-release", "capture-ack"):
             return change_capture(folder, selected, action, args[0])
