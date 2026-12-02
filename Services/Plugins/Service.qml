@@ -1717,26 +1717,23 @@ Singleton {
           return;
         operation.parts++;
         var iconsPath = Registry.pluginFilePath(pluginId, manifest.entryPoints.icons, pluginDir);
-        Logger.i("PluginService", "Loading icon set via readFile for plugin:", pluginId, "from:", iconsPath);
-        var readProc = Qt.createQmlObject('import QtQuick; import Quickshell.Io; Process { command: ["cat", "' + iconsPath + '"]; stdout: StdioCollector {} }', root, "iconRead_" + pluginId);
-        readProc.exited.connect(function () {
-          if (!root._pluginLoadCurrent(pluginId, operation)) {
-            readProc.destroy();
+        Logger.i("PluginService", "Loading icon set for plugin:", pluginId, "from:", iconsPath);
+        OwnedProcess.run(root, ["cat", "--", iconsPath], null, function (result) {
+          if (!root._pluginLoadCurrent(pluginId, operation))
             return;
-          }
-          var iconText = readProc.stdout.text;
           try {
-            var iconsData = JSON.parse(iconText);
+            if (!result.success)
+              throw new Error(result.error);
+            var iconsData = JSON.parse(result.stdout);
             IconRegistry.register(pluginId, iconsData, pluginDir, relPath => Registry.pluginFileUrl(pluginId, relPath, pluginDir));
             Logger.i("PluginService", "Loaded icon set for plugin:", pluginId);
           } catch (e) {
-            Logger.e("PluginService", "Failed to parse icons.json for plugin:", pluginId, e);
+            Logger.e("PluginService", "Failed to load icons.json for plugin:", pluginId, e);
             root.recordPluginError(pluginId, "icons", e.toString());
+          } finally {
+            root._completePluginLoadPart(pluginId, operation);
           }
-          readProc.destroy();
-          root._completePluginLoadPart(pluginId, operation);
         });
-        readProc.running = true;
       }
 
       // Register wallpaper pools if provided (data-only)
@@ -1744,8 +1741,8 @@ Singleton {
         if (!root._pluginLoadCurrent(pluginId, operation))
           return;
         operation.parts++;
-        // Wallpaper pack discovery scans the installed directory.
-        var packDir = pluginDir + "/" + manifest.entryPoints.wallpapers;
+        // Wallpaper pack discovery scans the serving directory.
+        var packDir = Registry.pluginFilePath(pluginId, manifest.entryPoints.wallpapers, pluginDir);
         root._registerWallpaperPacks(pluginId, packDir, manifest, operation);
       }
 
@@ -1756,68 +1753,46 @@ Singleton {
   // Register wallpaper pools from a pack plugin
   // Scans the pack directory: subdirectories = multiple packs; flat = single pack
   function _registerWallpaperPacks(pluginId, packDir, manifest, operation) {
-    var scanProc = Qt.createQmlObject('import QtQuick; import Quickshell.Io; Process { command: ["find", "' + packDir + '", "-maxdepth", "1", "-mindepth", "1", "-type", "d"]; stdout: StdioCollector {} }', root, "wpScan_" + pluginId);
-    scanProc.exited.connect(function () {
-      if (operation && !root._pluginLoadCurrent(pluginId, operation)) {
-        scanProc.destroy();
+    function complete(result, directories) {
+      if (!root._pluginLoadCurrent(pluginId, operation))
         return;
-      }
-      var output = scanProc.stdout.text.trim();
-      var dirs = output ? output.split('\n').filter(function (l) {
-        return l.length > 0;
-      }) : [];
-
-      var pluginName = manifest.metadata?.name ?? manifest.name;
-
-      if (dirs.length > 0) {
-        // Subdirectories = one pack per subfolder
-        for (var i = 0; i < dirs.length; i++) {
-          var packLabel = dirs[i].split('/').pop();
-          var packKey = pluginId + ":" + packLabel;
-          WallpaperProviderRegistry.registerPool(packKey, {
-                                                   id: packKey,
-                                                   label: packLabel,
-                                                   dir: dirs[i],
+      try {
+        if (!result.success) {
+          Logger.w("PluginService", "Wallpaper pack scan failed:", packDir, result.error, result.stderr.trim());
+          return;
+        }
+        if (!directories.length) {
+          Logger.w("PluginService", "No wallpaper images found in pack:", packDir);
+          return;
+        }
+        for (const directory of directories) {
+          const label = directory === packDir ? manifest.metadata?.name ?? manifest.name : directory.split("/").pop();
+          const key = pluginId + ":" + label;
+          WallpaperProviderRegistry.registerPool(key, {
+                                                   id: key,
+                                                   label: label,
+                                                   dir: directory,
                                                    source: "plugin",
                                                    pluginId: pluginId
                                                  });
         }
-      } else {
-        // Flat directory = single pack (check for image files to confirm)
-        var imgCheck = Qt.createQmlObject('import QtQuick; import Quickshell.Io; Process { command: ["find", "' + packDir + '", "-maxdepth", "1", "-type", "f", "-iname", "*.jpg", "-o", "-iname", "*.png", "-o", "-iname", "*.jpeg"]; stdout: StdioCollector {} }', root, "wpImg_" + pluginId);
-        imgCheck.exited.connect(function () {
-          if (operation && !root._pluginLoadCurrent(pluginId, operation)) {
-            imgCheck.destroy();
-            return;
-          }
-          var imgOutput = imgCheck.stdout.text.trim();
-          if (!imgOutput) {
-            Logger.w("PluginService", "No wallpaper images found in pack:", packDir);
-            imgCheck.destroy();
-            if (operation)
-              root._completePluginLoadPart(pluginId, operation);
-            return;
-          }
-          var packKey = pluginId + ":" + pluginName;
-          WallpaperProviderRegistry.registerPool(packKey, {
-                                                   id: packKey,
-                                                   label: pluginName,
-                                                   dir: packDir,
-                                                   source: "plugin",
-                                                   pluginId: pluginId
-                                                 });
-          Logger.i("PluginService", "Registered wallpaper pool for plugin:", pluginId, "-", pluginName);
-          imgCheck.destroy();
-          if (operation)
-            root._completePluginLoadPart(pluginId, operation);
-        });
-        imgCheck.running = true;
-      }
-      scanProc.destroy();
-      if (dirs.length > 0 && operation)
+      } finally {
         root._completePluginLoadPart(pluginId, operation);
+      }
+    }
+
+    OwnedProcess.run(root, ["find", packDir, "-maxdepth", "1", "-mindepth", "1", "-type", "d", "-print0"], null, function (scan) {
+      if (!root._pluginLoadCurrent(pluginId, operation))
+        return;
+      const directories = scan.stdout.split("\0").filter(path => path.length > 0);
+      if (!scan.success || directories.length) {
+        complete(scan, directories);
+        return;
+      }
+      OwnedProcess.run(root, ["find", packDir, "-maxdepth", "1", "-type", "f", "(", "-iname", "*.jpg", "-o", "-iname", "*.png", "-o", "-iname", "*.jpeg", ")", "-print", "-quit"], null, function (images) {
+        complete(images, images.stdout ? [packDir] : []);
+      });
     });
-    scanProc.running = true;
   }
 
   // Unload a plugin
