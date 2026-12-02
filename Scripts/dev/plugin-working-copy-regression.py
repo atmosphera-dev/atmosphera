@@ -18,6 +18,8 @@ from collections import Counter
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from plugin_core_probe import copy_shell_tree
+
 
 ROOT = Path("/home/tester/Projects/plugin-overlay")
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -32,8 +34,7 @@ def put_json(path, value):
 
 
 def prepare(source, work):
-    shell = work / "shell"
-    shutil.copytree(source, shell, ignore=shutil.ignore_patterns(".git"))
+    shell = copy_shell_tree(source, work)
     probe = shell / "working-copy-probe.qml"
     shutil.copyfile(FIXTURES / "plugin-working-copy-probe.qml", probe)
     fixture = FIXTURES / "plugin-working-copy"
