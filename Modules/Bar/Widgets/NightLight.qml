@@ -13,6 +13,9 @@ AtmoIconButton {
   id: root
 
   property ShellScreen screen
+  property var pluginApi
+
+  readonly property var layout: pluginApi?.layoutFor(root)
 
   // Widget properties passed from Bar.qml for per-instance settings
   property string widgetId: ""
@@ -34,17 +37,17 @@ AtmoIconButton {
 
   readonly property string iconColorKey: widgetSettings.iconColor !== undefined ? widgetSettings.iconColor : widgetMetadata.iconColor
 
-  baseSize: Style.getCapsuleHeightForScreen(screen?.name)
+  baseSize: layout?.capsuleHeight ?? 0
   applyUiScale: false
   customRadius: Style.radiusL
   colorBg: Settings.data.nightLight.enabled ? AtmoColor.mPrimary : Style.capsuleColor
   colorFg: Settings.data.nightLight.enabled ? AtmoColor.mOnPrimary : AtmoColor.resolveColorKey(iconColorKey)
   border.color: Style.capsuleBorderColor
-  border.width: Style.capsuleBorderWidth
+  border.width: root.layout?.capsuleBorderWidth ?? 0
 
   icon: Settings.data.nightLight.enabled ? (Settings.data.nightLight.forced ? "nightlight-forced" : "nightlight-on") : "nightlight-off"
   tooltipText: Settings.data.nightLight.enabled ? (Settings.data.nightLight.forced ? I18n.tr("common.night-light") : I18n.tr("common.night-light")) : I18n.tr("common.night-light")
-  tooltipDirection: BarService.getTooltipDirection(screen?.name)
+  tooltipDirection: layout?.tooltipDirection ?? "bottom"
   onClicked: {
     // Check if wlsunset is available before enabling night light
     if (!ProgramCheckerService.wlsunsetAvailable) {
@@ -63,27 +66,7 @@ AtmoIconButton {
     }
   }
 
-  NPopupContextMenu {
-    id: contextMenu
-
-    model: [
-      {
-        "label": I18n.tr("actions.widget-settings"),
-        "action": "widget-settings"
-      },
-    ]
-
-    onTriggered: action => {
-      contextMenu.close();
-      PanelService.closeContextMenu(screen);
-
-      if (action === "widget-settings") {
-        BarService.openWidgetSettings(screen, section, sectionWidgetIndex, widgetId, widgetSettings);
-      }
-    }
-  }
-
   onRightClicked: {
-    PanelService.showContextMenu(contextMenu, root, screen);
+    root.pluginApi?.showContextMenu(root, []);
   }
 }

@@ -1691,7 +1691,7 @@ class Runner:
     def fifo(self, generation=False):
         self.start("fifo-generation" if generation else "fifo-deployment")
         if generation:
-            marker, fifo = self.gate("fifo-generation", "sh", '[[ "${2:-}" == *"Base config detected at niri boot"* ]]')
+            marker, fifo = self.gate("fifo-generation", "python3", '[[ "${2:-}" == */niri/session-config.py ]]')
         else:
             marker, fifo = self.gate("fifo-deploy", "atmosphera-bindings-apply", "true")
         wrapper = self.tree / "Scripts/bash/atmosphera-bindings-apply"
@@ -3425,8 +3425,8 @@ class Runner:
 
     def generation_fault(self):
         self.start("generation-fault")
-        marker, fifo = self.gate("generation-failed", "sh", '[[ "${2:-}" == *"Base config detected at niri boot"* ]]')
-        wrapper = self.tree / "Scripts/bash/sh"
+        marker, fifo = self.gate("generation-failed", "python3", '[[ "${2:-}" == */niri/session-config.py ]]')
+        wrapper = self.tree / "Scripts/bash/python3"
         wrapper.write_text(wrapper.read_text().replace("fi\nexec", "  exit 17\nfi\nexec"))
         try:
             self.ipc("request", "macos", "generation-head")

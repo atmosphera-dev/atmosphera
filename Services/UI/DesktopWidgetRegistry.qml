@@ -466,7 +466,7 @@ Singleton {
   property var currentSettingsDialog: null
   property bool _settingsOpening: false
 
-  function openWidgetSettings(screen, widgetIndex, widgetId, widgetData, onCloseCallback, anchorX, anchorY, anchorW, anchorH, capturedEditor) {
+  function openWidgetSettings(screen, widgetIndex, widgetId, widgetData, onCloseCallback, anchorX, anchorY, anchorW, anchorH, capturedEditor, presentationHost) {
     // Capture before any presentation refusal: insert-and-open callers also
     // need their row's cleanup owner when they did not inject an editor.
     var editor = capturedEditor || (widgetId && screen ? root.createWidgetSettingsEditor(root.ownerForScreen(screen.name), widgetIndex) : null);
@@ -527,7 +527,8 @@ Singleton {
       return refused(editor);
     }
 
-    var popupMenuWindow = PanelService.getPopupMenuWindow(screen);
+    // A composed menu already owns a screen-local host, even where legacy menus are unavailable.
+    var popupMenuWindow = presentationHost ?? PanelService.getPopupMenuWindow(screen);
     if (!popupMenuWindow) {
       if (genericEditor)
         genericEditor.release();

@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import Quickshell
@@ -8,6 +10,9 @@ Item {
   id: root
 
   required property ShellScreen screen
+
+  // Optional for plugins that still use the screen-based defaults.
+  property var barLayout: null
 
   property string icon: ""
   property string iconPosition: ""
@@ -25,8 +30,8 @@ Item {
   property color customIconColor: "transparent"
   property color customTextColor: "transparent"
 
-  readonly property string barPosition: Settings.getBarPositionForScreen(screen?.name)
-  readonly property bool isVerticalBar: barPosition === "left" || barPosition === "right"
+  readonly property string barPosition: barLayout?.barPosition ?? Settings.getBarPositionForScreen(screen?.name)
+  readonly property bool isVerticalBar: barLayout?.barIsVertical ?? (barPosition === "left" || barPosition === "right")
 
   signal shown
   signal hidden
@@ -55,6 +60,7 @@ Item {
       id: verticalPillComponent
       BarPillVertical {
         screen: root.screen
+        barLayout: root.barLayout
         icon: root.icon
         iconPosition: root.iconPosition
         text: root.text
@@ -85,6 +91,7 @@ Item {
       id: horizontalPillComponent
       BarPillHorizontal {
         screen: root.screen
+        barLayout: root.barLayout
         icon: root.icon
         iconPosition: root.iconPosition
         text: root.text

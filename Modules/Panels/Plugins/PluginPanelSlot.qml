@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import "../../../Services/Plugins/PluginViewLayout.js" as ViewLayout
 import qs.Commons
 import qs.Modules.MainScreen
 import qs.Services.Plugins
@@ -42,6 +43,23 @@ SmartPanel {
                                          })
   on_PluginContextChanged: {
     PluginLoader.applyLateContext(pluginInstance, "panel", _pluginContext, {});
+  }
+
+  readonly property QtObject _pluginViewLayout: QtObject {
+    readonly property rect workArea: root.panelWorkArea
+    readonly property string barPosition: root.hasBar ? root.barPosition : "none"
+    readonly property real capsuleHeight: barPosition === "none" ? 0 : Style.getCapsuleHeightForScreen(root.screen?.name)
+    readonly property string tooltipDirection: ViewLayout.tooltipDirection(barPosition)
+  }
+
+  readonly property PluginViewPresentation _pluginPresentation: PluginViewPresentation {
+    view: root.pluginInstance as Item
+    api: root.currentPluginApi
+    screen: root.screen
+    available: root.isPanelVisible && !root.isClosing
+    placementKey: root.presentationGeneration
+    workArea: root.panelWorkArea
+    closeSourcePanel: () => root.close()
   }
 
   // Pass through anchor properties from plugin panel content.

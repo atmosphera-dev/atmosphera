@@ -18,6 +18,8 @@ from collections import Counter
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from plugin_core_probe import copy_shell_tree
+
 
 ROOT = Path("/home/tester/Projects/plugin-overlay")
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -31,9 +33,22 @@ def put_json(path, value):
     path.write_text(json.dumps(value) + "\n", encoding="utf-8")
 
 
+def prepare_assets(source, directory, codepoint, nested=False):
+    put_json(directory / "icons.json", {"font": {"file": "icons.ttf"},
+             "icons": {"working-copy-test": {"codepoint": codepoint}}})
+    shutil.copyfile(source / "Assets/Fonts/tabler/atmosphera-tabler-icons.ttf", directory / "icons.ttf")
+    pool = directory / "wallpapers"
+    if nested:
+        pool /= "Nested"
+    pool.mkdir(parents=True)
+    # 1x1 transparent PNG
+    (pool / "sample.png").write_bytes(bytes.fromhex(
+        "89504e470d0a1a0a0000000d4948445200000001000000010804000000b51c0c02"
+        "0000000b4944415478da6364f80f00010501012718e3660000000049454e44ae426082"))
+
+
 def prepare(source, work):
-    shell = work / "shell"
-    shutil.copytree(source, shell, ignore=shutil.ignore_patterns(".git"))
+    shell = copy_shell_tree(source, work)
     probe = shell / "working-copy-probe.qml"
     shutil.copyfile(FIXTURES / "plugin-working-copy-probe.qml", probe)
     fixture = FIXTURES / "plugin-working-copy"
@@ -50,19 +65,24 @@ def prepare(source, work):
         version = config / "plugins" / plugin_key / "1.0.0"
         shutil.copytree(fixture, version)
         manifest = version / "manifest.json"
-        put_json(manifest, dict(json.loads(manifest.read_text()), id=pid))
+        data = dict(json.loads(manifest.read_text()), id=pid)
+        if plugin_key == key:
+            data["entryPoints"].update(icons="icons.json", wallpapers="wallpapers")
+            prepare_assets(source, version, "ea03")
+        put_json(manifest, data)
         selection = version.parent / ".versions.json"
         put_json(selection, {"active": "1.0.0", "previous": None})
         selections.extend((selection, manifest))
     put_json(config / "plugins.json", {"version": 6, "states": states, "sources": []})
 
     revisions = work / "revisions"
-    for folder, label in (("revision A#1", "kid"), ("revision B", "kid2")):
+    for folder, label in (('revision "A"#1', "kid"), ('revision "B"', "kid2")):
         revision = revisions / folder
         shutil.copytree(fixture, revision)
         for name in ("Label.qml", "util.js"):
             path = revision / name
             path.write_text(path.read_text().replace("base", label))
+        prepare_assets(source, revision, "ea01" if label == "kid" else "ea02", nested=label == "kid")
     (revisions / "no-manifest").mkdir()
     (revisions / "wrong-id").mkdir()
     put_json(revisions / "wrong-id" / "manifest.json", {"id": CONTROL})

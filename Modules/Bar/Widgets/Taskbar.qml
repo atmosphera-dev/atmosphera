@@ -14,6 +14,9 @@ Item {
   id: root
 
   property ShellScreen screen
+  property var pluginApi
+
+  readonly property var layout: pluginApi?.layoutFor(root)
 
   // Widget properties passed from Bar.qml for per-instance settings
   property string widgetId: ""
@@ -23,11 +26,11 @@ Item {
 
   // Explicit screenName property ensures reactive binding when screen changes
   readonly property string screenName: screen ? screen.name : ""
-  readonly property string barPosition: Settings.getBarPositionForScreen(screenName)
-  readonly property bool isVerticalBar: barPosition === "left" || barPosition === "right"
-  readonly property real barHeight: Style.getBarHeightForScreen(screenName)
-  readonly property real capsuleHeight: Style.getCapsuleHeightForScreen(screenName)
-  readonly property real barFontSize: Style.getBarFontSizeForScreen(screenName)
+  readonly property string barPosition: layout?.barPosition ?? "none"
+  readonly property bool isVerticalBar: layout?.barIsVertical ?? false
+  readonly property real barHeight: layout?.barHeight ?? 0
+  readonly property real capsuleHeight: layout?.capsuleHeight ?? 0
+  readonly property real barFontSize: layout?.barFontSize ?? 0
 
   property var widgetMetadata: BarWidgetRegistry.widgetMetadata[widgetId] ?? {}
   property var widgetSettings: {
@@ -54,10 +57,7 @@ Item {
   readonly property real maxTaskbarWidth: {
     if (!screen || isVerticalBar || !smartWidth || maxTaskbarWidthPercent <= 0)
       return 0;
-    var barFloating = Settings.data.bar.barType === "floating";
-    var barMarginH = barFloating ? Math.ceil(Settings.data.bar.marginHorizontal) : 0;
-    var availableWidth = screen.width - (barMarginH * 2);
-    return Math.round(availableWidth * (maxTaskbarWidthPercent / 100));
+    return Math.round((layout?.availableWidth ?? 0) * (maxTaskbarWidthPercent / 100));
   }
 
   readonly property int titleWidth: {
@@ -79,23 +79,18 @@ Item {
   }
   readonly property bool showPinnedApps: (widgetSettings.showPinnedApps !== undefined) ? widgetSettings.showPinnedApps : widgetMetadata.showPinnedApps
 
-  // Context menu state - store ID instead of object reference to avoid stale references
-  property string selectedWindowId: ""
-  property string selectedAppId: ""
-
   // Helper to get the current window object from ID
-  function getSelectedWindow() {
-    if (!selectedWindowId)
+  function getWindowById(windowId) {
+    if (!windowId)
       return null;
     for (var i = 0; i < combinedModel.length; i++) {
       // Using loose equality on purpose (==)
-      if (combinedModel[i].id == selectedWindowId && combinedModel[i].window) {
+      if (combinedModel[i].id == windowId && combinedModel[i].window) {
         return combinedModel[i].window;
       }
     }
     return null;
   }
-  property int modelUpdateTrigger: 0  // Dummy property to force model re-evaluation
 
   // Hover state
   property var hoveredWindowId: ""
@@ -444,81 +439,6 @@ Item {
     }
   }
 
-  NPopupContextMenu {
-    id: contextMenu
-    model: {
-      // Reference modelUpdateTrigger to make binding reactive
-      const _ = root.modelUpdateTrigger;
-
-      var items = [];
-      if (root.selectedWindowId) {
-        // Focus item (for running apps)
-        items.push({
-                     "label": I18n.tr("common.focus"),
-                     "action": "focus"
-                   });
-
-        // Pin/Unpin item (always available when right-clicking an app)
-        const isPinned = root.isAppPinned(root.selectedAppId);
-        items.push({
-                     "label": !isPinned ? I18n.tr("common.pin") : I18n.tr("common.unpin"),
-                     "action": "pin",
-                     "icon": !isPinned ? "pin" : "unpin"
-                   });
-
-        // Close item (for running apps)
-        items.push({
-                     "label": I18n.tr("common.close"),
-                     "action": "close"
-                   });
-
-        // Add desktop entry actions (like "New Window", "Private Window", etc.)
-        if (typeof DesktopEntries !== 'undefined' && DesktopEntries.byId && root.selectedAppId) {
-          const entry = (DesktopEntries.heuristicLookup) ? DesktopEntries.heuristicLookup(root.selectedAppId) : DesktopEntries.byId(root.selectedAppId);
-          if (entry != null && entry.actions) {
-            entry.actions.forEach(function (action) {
-              items.push({
-                           "label": action.name,
-                           "action": "desktop-action-" + action.name,
-                           "desktopAction": action
-                         });
-            });
-          }
-        }
-      }
-      items.push({
-                   "label": I18n.tr("actions.widget-settings"),
-                   "action": "widget-settings"
-                 });
-      return items;
-    }
-    onTriggered: (action, item) => {
-      contextMenu.close();
-      PanelService.closeContextMenu(root.screen);
-
-      // Look up the window fresh each time to avoid stale references
-      const selectedWindow = root.getSelectedWindow();
-
-      if (action === "focus" && selectedWindow) {
-        CompositorService.focusWindow(selectedWindow);
-      } else if (action === "pin" && root.selectedAppId) {
-        root.toggleAppPin(root.selectedAppId);
-      } else if (action === "close" && selectedWindow) {
-        CompositorService.closeWindow(selectedWindow);
-      } else if (action === "widget-settings") {
-        BarService.openWidgetSettings(root.screen, root.section, root.sectionWidgetIndex, root.widgetId, root.widgetSettings);
-      } else if (action.startsWith("desktop-action-") && item && item.desktopAction) {
-        if (item.desktopAction.command && item.desktopAction.command.length > 0) {
-          Quickshell.execDetached(item.desktopAction.command);
-        } else if (item.desktopAction.execute) {
-          item.desktopAction.execute();
-        }
-      }
-      root.selectedWindowId = "";
-      root.selectedAppId = "";
-    }
-  }
-
   function updateHasWindow() {
     // Check if we have any items in the combined model (windows or pinned apps)
     hasWindow = combinedModel.length > 0;
@@ -652,7 +572,7 @@ Item {
     radius: Style.radiusM
     color: Style.capsuleColor
     border.color: Style.capsuleBorderColor
-    border.width: Style.capsuleBorderWidth
+    border.width: root.layout?.capsuleBorderWidth ?? 0
 
     GridLayout {
       id: taskbarLayout
@@ -945,15 +865,13 @@ Item {
                 TooltipService.hide();
                 // Only show context menu for running apps
                 if (isRunning && modelData.window) {
-                  root.selectedWindowId = modelData.id;
-                  root.selectedAppId = modelData.appId;
-                  root.openTaskbarContextMenu(taskbarItem);
+                  root.openTaskbarContextMenu(taskbarItem, modelData.id, modelData.appId);
                 }
               }
             }
             onEntered: {
               root.hoveredWindowId = taskbarItem.modelData.id;
-              TooltipService.show(taskbarItem, taskbarItem.title, BarService.getTooltipDirection(root.screen?.name));
+              TooltipService.show(taskbarItem, taskbarItem.title, (root.layout?.tooltipDirection ?? "bottom"));
             }
             onExited: {
               root.hoveredWindowId = "";
@@ -965,53 +883,62 @@ Item {
     }
   }
 
-  function openTaskbarContextMenu(item) {
-    // Build menu model directly
-    var items = [];
-    if (root.selectedWindowId) {
-      // Focus item (for running apps)
-      items.push({
-                   "label": I18n.tr("common.focus"),
-                   "action": "focus"
-                 });
-
-      // Pin/Unpin item
-      const isPinned = root.isAppPinned(root.selectedAppId);
-      items.push({
-                   "label": !isPinned ? I18n.tr("common.pin") : I18n.tr("common.unpin"),
-                   "action": "pin",
-                   "icon": !isPinned ? "pin" : "unpin"
-                 });
-
-      // Close item
-      items.push({
-                   "label": I18n.tr("common.close"),
-                   "action": "close"
-                 });
-
-      // Add desktop entry actions (like "New Window", "Private Window", etc.)
-      if (typeof DesktopEntries !== 'undefined' && DesktopEntries.byId && root.selectedAppId) {
-        const entry = (DesktopEntries.heuristicLookup) ? DesktopEntries.heuristicLookup(root.selectedAppId) : DesktopEntries.byId(root.selectedAppId);
-        if (entry != null && entry.actions) {
-          entry.actions.forEach(function (action) {
-            items.push({
-                         "label": action.name,
-                         "action": "desktop-action-" + action.name,
-                         "desktopAction": action
-                       });
-          });
+  function openTaskbarContextMenu(item, windowId, appId) {
+    // Capture the clicked identity and the desktop actions with the row snapshot.
+    const desktopActions = [];
+    root.pluginApi?.showContextMenu(root, () => {
+      if (!windowId)
+        return [];
+      const pinned = root.isAppPinned(appId);
+      const rows = [
+              {
+                id: "focus",
+                label: I18n.tr("common.focus"),
+                action: "focus"
+              },
+              {
+                id: "pin",
+                label: I18n.tr(pinned ? "common.unpin" : "common.pin"),
+                icon: pinned ? "unpin" : "pin"
+              },
+              {
+                id: "close",
+                label: I18n.tr("common.close"),
+                action: "close"
+              }
+            ];
+      if (appId && DesktopEntries.byId) {
+        const entry = DesktopEntries.heuristicLookup ? DesktopEntries.heuristicLookup(appId) : DesktopEntries.byId(appId);
+        for (const action of entry?.actions ?? []) {
+          rows.push({
+                      id: desktopActions.length,
+                      label: action.name,
+                      action: "desktop-action-" + action.name
+                    });
+          desktopActions.push(action);
         }
       }
-    }
-    items.push({
-                 "label": I18n.tr("actions.widget-settings"),
-                 "action": "widget-settings"
-               });
-
-    // Set the model directly
-    contextMenu.model = items;
-
-    // Anchor to root (stable) but center horizontally on the clicked item
-    PanelService.showContextMenu(contextMenu, root, screen, item);
+      return rows;
+    }, action => {
+      if (action === "focus" || action === "close") {
+        const window = root.getWindowById(windowId);
+        if (window) {
+          if (action === "focus")
+            CompositorService.focusWindow(window);
+          else
+            CompositorService.closeWindow(window);
+        }
+      } else if (action === "pin" && appId) {
+        root.toggleAppPin(appId);
+      } else if (typeof action === "number") {
+        const desktopAction = desktopActions[action];
+        if (desktopAction?.command?.length)
+          Quickshell.execDetached(desktopAction.command);
+        else
+          desktopAction?.execute?.();
+      }
+    }, {
+      anchor: item
+    });
   }
 }

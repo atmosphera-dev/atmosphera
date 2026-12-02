@@ -13,6 +13,10 @@ Item {
   id: root
 
   property ShellScreen screen
+  property var pluginApi
+
+  // Standalone uses have no bar host.
+  readonly property var layout: pluginApi?.layoutFor(root)
   property string widgetId: ""
   property string section: ""
   property int sectionWidgetIndex: -1
@@ -33,10 +37,10 @@ Item {
   }
 
   // Bar orientation (per-screen)
-  readonly property string barPosition: Settings.getBarPositionForScreen(screenName)
-  readonly property bool isVertical: barPosition === "left" || barPosition === "right"
-  readonly property real capsuleHeight: Style.getCapsuleHeightForScreen(screenName)
-  readonly property real barFontSize: Style.getBarFontSizeForScreen(screenName)
+  readonly property string barPosition: layout?.barPosition ?? Settings.getBarPositionForScreen(screenName)
+  readonly property bool isVertical: layout?.barIsVertical ?? (barPosition === "left" || barPosition === "right")
+  readonly property real capsuleHeight: layout?.capsuleHeight ?? Style.getCapsuleHeightForScreen(screenName)
+  readonly property real barFontSize: layout?.barFontSize ?? Style.getBarFontSizeForScreen(screenName)
 
   // Widget settings
   readonly property string hideMode: widgetSettings.hideMode !== undefined ? widgetSettings.hideMode : widgetMetadata.hideMode
@@ -77,8 +81,8 @@ Item {
   readonly property string spectrumComponentId: "bar:mediamini:" + root.screen?.name + ":" + root.section + ":" + root.sectionWidgetIndex
   readonly property bool needsSpectrum: root.showVisualizer && root.visualizerType !== "" && root.visualizerType !== "none" && !root.isHidden
 
-  Layout.preferredHeight: isVertical ? -1 : Style.getBarHeightForScreen(screenName)
-  Layout.preferredWidth: isVertical ? Style.getBarHeightForScreen(screenName) : -1
+  Layout.preferredHeight: isVertical ? -1 : (layout?.barHeight ?? Style.getBarHeightForScreen(screenName))
+  Layout.preferredWidth: isVertical ? (layout?.barHeight ?? Style.getBarHeightForScreen(screenName)) : -1
   Layout.fillHeight: false
   Layout.fillWidth: false
 
@@ -159,26 +163,27 @@ Item {
   }
 
   // Context menu
-  NPopupContextMenu {
-    id: contextMenu
-    model: {
+  function openWidgetMenu(item) {
+    root.pluginApi?.showContextMenu(item, () => {
       var items = [];
       if (hasPlayer && MediaService.canPlay) {
         items.push({
                      "label": MediaService.isPlaying ? I18n.tr("common.pause") : I18n.tr("common.play"),
-                     "action": "play-pause",
+                     "id": "play-pause",
                      "icon": MediaService.isPlaying ? "media-pause" : "media-play"
                    });
       }
       if (hasPlayer && MediaService.canGoPrevious) {
         items.push({
                      "label": I18n.tr("common.previous"),
+                     "id": "previous",
                      "action": "previous"
                    });
       }
       if (hasPlayer && MediaService.canGoNext) {
         items.push({
                      "label": I18n.tr("common.next"),
+                     "id": "next",
                      "action": "next"
                    });
       }
@@ -190,7 +195,7 @@ Item {
           var isCurrent = (i === MediaService.selectedPlayerIndex);
           items.push({
                        "label": players[i].identity,
-                       "action": "player-" + i,
+                       "id": "player-" + i,
                        "icon": isCurrent ? "check" : "disc",
                        "enabled": true,
                        "visible": true
@@ -198,17 +203,8 @@ Item {
         }
       }
 
-      items.push({
-                   "label": I18n.tr("actions.widget-settings"),
-                   "action": "widget-settings"
-                 });
       return items;
-    }
-
-    onTriggered: action => {
-      contextMenu.close();
-      PanelService.closeContextMenu(screen);
-
+    }, action => {
       if (action === "play-pause")
         MediaService.playPause();
       else if (action === "previous")
@@ -220,10 +216,8 @@ Item {
         if (!isNaN(idx)) {
           MediaService.switchToPlayer(idx);
         }
-      } else if (action === "widget-settings") {
-        BarService.openWidgetSettings(screen, section, sectionWidgetIndex, widgetId, widgetSettings);
       }
-    }
+    });
   }
 
   // Main container - stays at content size, pixel-perfect centered in parent
@@ -236,7 +230,7 @@ Item {
     radius: Style.radiusM
     color: Style.capsuleColor
     border.color: Style.capsuleBorderColor
-    border.width: Style.capsuleBorderWidth
+    border.width: root.layout?.capsuleBorderWidth ?? Style.capsuleBorderWidth
 
     Behavior on width {
       NumberAnimation {
@@ -394,7 +388,7 @@ Item {
       if (mouse.button === Qt.LeftButton) {
         PanelService.getPanel("mediaPlayerPanel", screen)?.toggle(container);
       } else if (mouse.button === Qt.RightButton) {
-        PanelService.showContextMenu(contextMenu, container, screen);
+        root.openWidgetMenu(container);
       } else if (mouse.button === Qt.MiddleButton && hasPlayer) {
         MediaService.playPause();
       } else if (mouse.button === Qt.ForwardButton && hasPlayer) {
@@ -412,7 +406,7 @@ Item {
       if ((isVertical || scrollMode === "never")) {
         var panel = PanelService.getPanel("mediaPlayerPanel", screen);
         if (panel && !panel.isPanelOpen) {
-          TooltipService.show(root, title, BarService.getTooltipDirection(root.screen?.name));
+          TooltipService.show(root, title, (root.layout?.tooltipDirection ?? BarService.getTooltipDirection(root.screen?.name)));
         }
       }
     }

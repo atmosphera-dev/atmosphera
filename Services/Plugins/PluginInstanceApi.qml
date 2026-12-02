@@ -1,5 +1,6 @@
 import QtQuick
 import "PluginSettingsRead.js" as Read
+import "PluginViewLayout.js" as ViewLayout
 import qs.Commons
 import qs.Services.Plugins
 
@@ -215,6 +216,18 @@ QtObject {
     if (_placementReplaced || _retired || _openError)
       return null;
     return PluginInstances.createSettingsEditor(pluginId, placement, base, fieldIntent === true);
+  }
+
+  function layoutFor(item: Item): var {
+    return ViewLayout.layoutFor(item);
+  }
+
+  function showContextMenu(item: Item, itemsOrBuilder, onTriggered, options): bool {
+    return ViewLayout.showContextMenu(root, item, itemsOrBuilder, onTriggered, options);
+  }
+
+  function openSettings(item: Item, options = null): bool {
+    return ViewLayout.openSettings(root, item, options);
   }
 
   function openPanel(screen, buttonItem) {

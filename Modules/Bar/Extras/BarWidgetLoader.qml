@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import "../../../Services/Plugins/PluginViewLayout.js" as ViewLayout
 import qs.Commons
 import qs.Services.Plugins
 import qs.Services.UI
@@ -11,6 +12,53 @@ Item {
   required property string widgetId
   required property var widgetScreen
   required property var widgetProps
+  property var hostLayout: null
+
+  readonly property PluginViewPresentation _pluginPresentation: PluginViewPresentation {
+    view: loader.item as Item
+    api: root._isPlugin ? root._placedApi : coreApi
+    screen: root.widgetScreen
+    placementKey: root.section + ":" + root.sectionIndex + ":" + PluginInstances.barList(screen?.name ?? "") + ":" + root.widgetId
+    barEdge: layout.barPosition
+    barRect: root.hostLayout?.screenRect ?? Qt.rect(0, 0, 0, 0)
+    screenOrigin: root.hostLayout?.screenOrigin ?? Qt.point(0, 0)
+    openNativeSettings: root._isPlugin ? null : () => BarService.openWidgetSettings(root.widgetScreen, root.section, root.sectionIndex, root.widgetId, null)
+  }
+
+  readonly property QtObject _pluginViewLayout: QtObject {
+    id: layout
+    readonly property string barPosition: root.hostLayout?.barPosition ?? "none"
+    readonly property bool barIsVertical: barPosition === "left" || barPosition === "right"
+    readonly property string barDensity: root.hostLayout?.barDensity ?? "default"
+    readonly property real barHeight: barPosition === "none" ? 0 : root.hostLayout.barHeight
+    readonly property real capsuleHeight: barPosition === "none" ? 0 : root.hostLayout.capsuleHeight
+    readonly property real barFontSize: barPosition === "none" ? 0 : root.hostLayout.barFontSize
+    readonly property string tooltipDirection: ViewLayout.tooltipDirection(barPosition)
+    readonly property bool pillOppositeDirection: barPosition !== "none" && (root.section === "right" || (root.section === "center" && root.sectionIndex < root._currentContext.sectionWidgetsCount / 2))
+    readonly property real availableWidth: barPosition === "none" ? 0 : root.hostLayout.availableWidth
+    readonly property bool showCapsule: barPosition !== "none" && !!root.hostLayout.showCapsule
+    readonly property bool showOutline: barPosition !== "none" && !!root.hostLayout.showOutline
+    readonly property int capsuleBorderWidth: barPosition === "none" ? 0 : root.hostLayout.capsuleBorderWidth
+  }
+
+  QtObject {
+    id: coreApi
+
+    // Native Workspace keeps hover-only tiles alive while their menu owns the popup.
+    readonly property bool _contextMenuOpen: PanelService.getPluginPopupMenuWindow(root.widgetScreen)?.ownsPluginMenu(root._pluginPresentation) ?? false
+
+    function layoutFor(item: Item): var {
+      return ViewLayout.layoutFor(item);
+    }
+
+    function showContextMenu(item: Item, itemsOrBuilder, onTriggered, options): bool {
+      return ViewLayout.showContextMenu(coreApi, item, itemsOrBuilder, onTriggered, options);
+    }
+
+    function openSettings(item: Item, options = null): bool {
+      return ViewLayout.openSettings(coreApi, item, options);
+    }
+  }
 
   // Extract section info from widgetProps
   readonly property string section: widgetProps ? (widgetProps.section || "") : ""
@@ -31,9 +79,9 @@ Item {
   }
 
   // Bar orientation and height for extended click areas
-  readonly property string barPosition: Settings.getBarPositionForScreen(widgetScreen?.name)
+  readonly property string barPosition: hostLayout ? layout.barPosition : Settings.getBarPositionForScreen(widgetScreen?.name)
   readonly property bool isVerticalBar: barPosition === "left" || barPosition === "right"
-  readonly property real barHeight: Style.getBarHeightForScreen(widgetScreen?.name)
+  readonly property real barHeight: hostLayout ? layout.barHeight : Style.getBarHeightForScreen(widgetScreen?.name)
 
   // Request full bar dimension from layout to extend click areas above/below widgets
   // For horizontal bars: full bar height, widget's content width
@@ -128,8 +176,13 @@ Item {
   function _loadWidget() {
     if (_isPlugin)
       root._loadPlaceholder();
-    else if (_registeredComponent)
-      loader.setSource(_barWidgetsDir + root.widgetId + ".qml", _contextProps());
+    else if (_registeredComponent) {
+      const url = _barWidgetsDir + root.widgetId + ".qml";
+      const props = _contextProps();
+      if (PluginLoader.declaredNames(url).includes("pluginApi"))
+        props.pluginApi = coreApi;
+      loader.setSource(url, props);
+    }
   }
 
   // Placeholder for an installed-but-unloadable plugin's widget

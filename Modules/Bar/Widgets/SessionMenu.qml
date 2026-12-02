@@ -11,6 +11,9 @@ AtmoIconButton {
   id: root
 
   property ShellScreen screen
+  property var pluginApi
+
+  readonly property var layout: pluginApi?.layoutFor(root)
 
   // Widget properties passed from Bar.qml for per-instance settings
   property string widgetId: ""
@@ -33,7 +36,7 @@ AtmoIconButton {
 
   readonly property string iconColorKey: (widgetSettings.iconColor !== undefined) ? widgetSettings.iconColor : widgetMetadata.iconColor
 
-  baseSize: Style.getCapsuleHeightForScreen(screenName)
+  baseSize: layout?.capsuleHeight ?? 0
   applyUiScale: false
   customRadius: Style.radiusL
   icon: Icon.sessionControl
@@ -43,34 +46,14 @@ AtmoIconButton {
     else
       return I18n.tr("tooltips.session-menu");
   }
-  tooltipDirection: BarService.getTooltipDirection(screenName)
+  tooltipDirection: layout?.tooltipDirection ?? "bottom"
   colorBg: Style.capsuleColor
   colorFg: AtmoColor.resolveColorKey(iconColorKey)
   border.color: Style.capsuleBorderColor
-  border.width: Style.capsuleBorderWidth
-
-  NPopupContextMenu {
-    id: contextMenu
-
-    model: [
-      {
-        "label": I18n.tr("actions.widget-settings"),
-        "action": "widget-settings"
-      },
-    ]
-
-    onTriggered: action => {
-      contextMenu.close();
-      PanelService.closeContextMenu(screen);
-
-      if (action === "widget-settings") {
-        BarService.openWidgetSettings(screen, section, sectionWidgetIndex, widgetId, widgetSettings);
-      }
-    }
-  }
+  border.width: root.layout?.capsuleBorderWidth ?? 0
 
   onClicked: PanelService.getPanel("sessionMenuPanel", screen)?.toggle()
   onRightClicked: {
-    PanelService.showContextMenu(contextMenu, root, screen);
+    root.pluginApi?.showContextMenu(root, []);
   }
 }
