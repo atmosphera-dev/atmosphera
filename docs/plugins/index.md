@@ -176,7 +176,7 @@ same table is the source of truth in `Services/Plugins/PluginContract.js`.
 | `barWidget` | `screen`, `widgetId`, `section`, `sectionWidgetIndex`, `sectionWidgetsCount` |
 | `controlCenterWidget` | `screen`, `widgetId`, `section`, `sectionWidgetIndex`, `sectionWidgetsCount`, `widgetSettings` |
 | `desktopWidget` | `screen`, `widgetData`, `widgetIndex` |
-| `panel` | `screen` |
+| `panel` | `screen`, `panelWorkArea` |
 | `settings` | none |
 | `desktopWidgetSettings` | `widgetSettings` |
 | `launcherProvider` | none |
@@ -194,6 +194,37 @@ same table is the source of truth in `Services/Plugins/PluginContract.js`.
   logged. Do not reference such a name without declaring it.
 
 ### Members of the runtime `pluginApi`
+
+**Host layout (since 0.14)**
+
+Use `pluginApi.layoutFor(item)` with your root Item, or another Item inside
+the same view. It returns the nearest bar widget or plugin panel host's
+read-only layout. Bind to the returned properties: they update while that
+view lives. Do not store the layout in Main or use it as an instance key.
+Two views can share the exact same settings and panel API while receiving
+different layouts. A panel gets its own output's layout, not its opener's.
+Items outside these hosts (including control center and desktop widgets)
+get `null`; existing layout routes remain available.
+
+```qml
+Item {
+  id: root
+  required property var pluginApi
+  readonly property var layout: pluginApi.layoutFor(root)
+  implicitWidth: layout?.capsuleHeight ?? 0
+  implicitHeight: implicitWidth
+}
+```
+
+| Host | Layout properties |
+|---|---|
+| Bar | `barPosition` (`top`, `bottom`, `left`, `right`, or `none`), `barIsVertical`, `barDensity` (`mini`, `compact`, `default`, `comfortable`, `spacious`), `barHeight` and `capsuleHeight` (cross-axis thickness), `barFontSize` (points), `tooltipDirection`, `pillOppositeDirection`, `availableWidth` (output width less floating horizontal margins), `showCapsule`, `showOutline`, `capsuleBorderWidth` |
+| Panel | `workArea` (the same live rect as `panelWorkArea`), `barPosition`, `capsuleHeight`, `tooltipDirection` |
+
+`tooltipDirection` is the side opposite the bar. With `barPosition: "none"`
+it is `bottom`, bar sizes, font size, available width and border width are
+zero, and bar booleans are false. A panel without a bar still has its own
+work area.
 
 **Identity and manifest**
 - **`pluginId`** — Unique plugin identifier
