@@ -115,11 +115,18 @@ the built-in catalog refresh at startup.
 
 If claimed, the shell activates the new installed version without closing
 presentations or replacing the working-copy runtime. After activation it calls
-`updated({pluginId, oldVersion, newVersion, installedDir})` on the same
-registration, if still current. `installedDir` is the newly selected installed
-directory, not the working copy. This callback can schedule a replacement
-working copy. A failed activation reports the normal install error and does not
-call `updated`. The callback does not change the outcome of activation.
+`updated(event)` with `pluginId`, `oldVersion`, `newVersion`, `installedDir`,
+and `acknowledge()`. `installedDir` is the exact installed payload for that
+event, not the working copy. Call `event.acknowledge()` only after capturing
+the payload durably. The store keeps that version even across later updates
+until acknowledgement, owner unregistration (including unload or replacement),
+or target removal. The usual active/previous retention applies after release.
+
+If the owner registers again in the same shell session, unacknowledged events
+are redelivered only if their original payloads still exist. Acknowledgements
+from an earlier registration do nothing. The callback can schedule a
+replacement working copy and does not change the outcome of activation. If
+the store did not commit the activation, no `updated` event is delivered.
 
 ```
 your-plugin/

@@ -36,24 +36,48 @@ Singleton {
   property int _pluginSaveSequence: 0
   property var _pluginReplacements: Object.create(null)
   property var _updateInterceptor: null
+  property var _pluginCaptures: Object.create(null)
+  readonly property string _captureNamespace: Quickshell.instanceId + ":" + Date.now() + ":" + Math.random()
+  property int _captureSequence: 0
+
+  Timer {
+    id: captureRetry
+    interval: 2000
+    onTriggered: {
+      for (const capture of Object.values(root._pluginCaptures))
+        capture.retry = false;
+      root._drivePluginCaptures();
+    }
+  }
 
   function registerUpdateInterceptor(ownerPluginId, handler) {
     const owner = root.loadedPlugins[ownerPluginId];
     if (!owner || root._retiringPlugins[ownerPluginId] || typeof handler?.claim !== "function" || typeof handler?.updated !== "function")
       return false;
-    if (root._updateInterceptor)
+    if (root._updateInterceptor) {
       Logger.w("PluginService", "Replacing update interceptor:", root._updateInterceptor.ownerPluginId, "->", ownerPluginId);
+      root.unregisterUpdateInterceptor(root._updateInterceptor.ownerPluginId);
+    }
     root._updateInterceptor = {
       ownerPluginId,
       owner,
       handler
     };
+    root._drivePluginCaptures();
     return true;
   }
 
   function unregisterUpdateInterceptor(ownerPluginId) {
-    if (root._updateInterceptor?.ownerPluginId === ownerPluginId)
-      root._updateInterceptor = null;
+    if (root._updateInterceptor?.ownerPluginId !== ownerPluginId)
+      return;
+    root._updateInterceptor = null;
+    for (const capture of Object.values(root._pluginCaptures)) {
+      if (capture.ownerPluginId === ownerPluginId && !capture.acknowledged) {
+        capture.delivery = null;
+        capture.release = true;
+      }
+    }
+    root._drivePluginCaptures();
   }
 
   function _isCurrentUpdateInterceptor(interceptor) {
@@ -82,19 +106,99 @@ Singleton {
     return null;
   }
 
-  function _notifyPluginUpdate(pluginId, claim, receipt) {
-    const interceptor = claim.interceptor;
-    if (!root._isCurrentUpdateInterceptor(interceptor))
+  function _queuePluginCapture(pluginId, claim, token, receipt) {
+    const capture = {
+      pluginId,
+      token,
+      ownerPluginId: claim.interceptor.ownerPluginId,
+      receipt,
+      release: !root._isCurrentUpdateInterceptor(claim.interceptor),
+      delivery: null,
+      acknowledged: false,
+      busy: false,
+      retry: false
+    };
+    root._pluginCaptures[token] = capture;
+    root._drivePluginCapture(capture);
+  }
+
+  function _drivePluginCaptures() {
+    for (const capture of Object.values(root._pluginCaptures))
+      root._drivePluginCapture(capture);
+  }
+
+  function _drivePluginCapture(capture) {
+    if (root._pluginCaptures[capture.token] !== capture || capture.busy || capture.retry)
       return;
+    const interceptor = root._updateInterceptor;
+    const ownerReady = root._isCurrentUpdateInterceptor(interceptor) && interceptor.ownerPluginId === capture.ownerPluginId;
+    if (!capture.receipt)
+      root._changePluginCapture(capture, "read");
+    else if (capture.acknowledged)
+      root._changePluginCapture(capture, "capture-ack");
+    else if (capture.release) {
+      capture.release = false;
+      root._changePluginCapture(capture, "capture-release");
+    } else if (ownerReady && !capture.delivery && !root._pluginReplacements[capture.pluginId]) {
+      if (capture.receipt.held)
+        root._deliverPluginCapture(capture, interceptor);
+      else
+        root._changePluginCapture(capture, "capture-hold");
+    }
+  }
+
+  function _changePluginCapture(capture, action) {
+    // A release/reacquire must never race another command for the same event.
+    capture.busy = true;
+    Registry._runInstallStore([action, capture.pluginId, capture.token], function (result, error) {
+      if (root._pluginCaptures[capture.token] !== capture)
+        return;
+      capture.busy = false;
+      if (error) {
+        Logger.w("PluginService", "Update capture store operation failed:", capture.pluginId, action, error);
+        if (action === "capture-release")
+          capture.release = true;
+        capture.retry = true;
+        captureRetry.start();
+        return;
+      }
+      capture.receipt = action === "read" ? result.capture : result;
+      if (!capture.receipt) {
+        delete root._pluginCaptures[capture.token];
+        return;
+      }
+      root._drivePluginCapture(capture);
+    });
+  }
+
+  function _deliverPluginCapture(capture, interceptor) {
+    const delivery = {};
+    capture.delivery = delivery;
+    const receipt = capture.receipt;
+    const acknowledge = () => {
+      if (root._pluginCaptures[capture.token] !== capture || capture.delivery !== delivery || !root._isCurrentUpdateInterceptor(interceptor))
+        return;
+      capture.delivery = null;
+      capture.acknowledged = true;
+      root._drivePluginCapture(capture);
+    };
     try {
       interceptor.handler.updated({
-                                    pluginId: pluginId,
-                                    oldVersion: claim.oldVersion,
-                                    newVersion: receipt.manifest.version,
-                                    installedDir: Registry.getInstalledPluginDir(pluginId)
+                                    pluginId: capture.pluginId,
+                                    oldVersion: receipt.oldVersion,
+                                    newVersion: receipt.newVersion,
+                                    installedDir: receipt.installedDir,
+                                    acknowledge
                                   });
     } catch (error) {
-      Logger.w("PluginService", "Update notification failed:", pluginId, error);
+      Logger.w("PluginService", "Update notification failed:", capture.pluginId, error);
+    }
+  }
+
+  function _forgetPluginCaptures(pluginId) {
+    for (const capture of Object.values(root._pluginCaptures)) {
+      if (capture.pluginId === pluginId)
+        delete root._pluginCaptures[capture.token];
     }
   }
 
@@ -2710,6 +2814,7 @@ Singleton {
                                                                                         if (root._pluginReplacements[pluginId] !== operation)
                                                                                         return;
                                                                                         delete root._pluginReplacements[pluginId];
+                                                                                        Qt.callLater(root._drivePluginCaptures);
                                                                                         if (operation.workingCopy)
                                                                                         root._completeWorkingCopy(operation.callback, result.status === "completed" ? null : result.error?.code || "plugin-working-copy-failed");
                                                                                         if (operation.kind === "install") {
@@ -2876,14 +2981,24 @@ Singleton {
                                                                                         return;
                                                                                       }
                                                                                         const args = operation.version ? ["activate", pluginId, operation.version, operation.sourceUrl === Registry.builtinSourceUrl ? "builtin" : ""] : [operation.kind, pluginId];
+                                                                                        const token = claim ? root._captureNamespace + ":" + (++root._captureSequence) : null;
+                                                                                        if (claim)
+                                                                                        args.push(token, String(Quickshell.processId), claim.oldVersion, operation.version || Registry.previousVersions[pluginId]);
                                                                                         Registry._runInstallStore(args, function (receipt, error) {
                                                                                         if (error) {
                                                                                         // A failed transport does not tell us whether the disk selection
                                                                                         // changed. Never restore or load from a stale manifest. A claimed
                                                                                         // operation still has its working-copy runtime and never reloads it.
-                                                                                        Registry._runInstallStore(["read", pluginId], function (selected, readError) {
+                                                                                        const readArgs = claim ? ["read", pluginId, token] : ["read", pluginId];
+                                                                                        Registry._runInstallStore(readArgs, function (selected, readError) {
                                                                                         if (readError) {
                                                                                         root._replacementFailed(pluginId, operation, error + "; " + readError);
+                                                                                        if (claim)
+                                                                                        root._queuePluginCapture(pluginId, claim, token, null);
+                                                                                        return;
+                                                                                      }
+                                                                                        if (selected.capture) {
+                                                                                        root._completePluginPublication(pluginId, operation, selected, claim, token);
                                                                                         return;
                                                                                       }
                                                                                         root._publishPluginSelection(pluginId, operation, selected);
@@ -2900,6 +3015,11 @@ Singleton {
                                                                                       });
                                                                                         return;
                                                                                       }
+                                                                                        root._completePluginPublication(pluginId, operation, receipt, claim, token);
+                                                                                      });
+                                                                                      }
+
+                                                                                        function _completePluginPublication(pluginId, operation, receipt, claim, token) {
                                                                                         operation.published = true;
                                                                                         root._publishPluginSelection(pluginId, operation, receipt);
                                                                                         root.clearPluginError(pluginId);
@@ -2914,14 +3034,15 @@ Singleton {
                                                                                         root._finishPluginReplacement(pluginId, operation, {
                                                                                         status: "completed"
                                                                                       });
-                                                                                        root._notifyPluginUpdate(pluginId, claim, receipt);
+                                                                                        root._queuePluginCapture(pluginId, claim, token, receipt.capture);
                                                                                       } else {
                                                                                         root._loadSelectedVersion(pluginId, operation);
                                                                                       }
-                                                                                      });
                                                                                       }
 
                                                                                         function _publishPluginSelection(pluginId, operation, receipt) {
+                                                                                        if (!receipt.manifest)
+                                                                                        root._forgetPluginCaptures(pluginId);
                                                                                         Registry.publishInstall(pluginId, receipt, operation.kind === "install" && receipt.manifest ? operation.sourceUrl : undefined);
                                                                                       }
 
