@@ -22,8 +22,8 @@ function showContextMenu(api, item, itemsOrBuilder, onTriggered, options) {
   return presentationFor(api, item)?.showMenu(item, itemsOrBuilder, onTriggered, options) ?? false;
 }
 
-function openSettings(api, item) {
-  return presentationFor(api, item)?.openSettings(item) ?? false;
+function openSettings(api, item, options) {
+  return presentationFor(api, item)?.openSettings(item, options) ?? false;
 }
 
 function tooltipDirection(edge) {

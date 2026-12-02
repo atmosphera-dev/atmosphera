@@ -67,7 +67,8 @@ def setup(source, work, displays):
     # PluginLoader supplies initial screen context only for declarations on
     # the entry file's root. An inherited required screen fails creation.
     pages = {
-        "Main": 'import QtQuick\nQtObject { property var views: ({}); property int dispatches: 0 }\n',
+        "Main": ('import QtQuick\nQtObject { property var views: ({}); property int dispatches: 0; '
+                 'property int panelGearGestures: 0; property bool panelGearAdmitted: false }\n'),
         "Bar": widget,
         "CC": widget.replace('property string site: "bar"', 'property string site: "cc"').replace(": 75", ": 45"),
         "Panel": widget.replace('property string site: "bar"', 'property string site: "panel"\n'
@@ -78,8 +79,10 @@ def setup(source, work, displays):
                      'height: tile.implicitHeight + 2 * contentPadding; '
                      'Bar { id: tile; site: "desktop"; pluginApi: owner.pluginApi; screen: owner.screen; '
                     'width: implicitWidth; height: implicitHeight } }\n'),
-        "Settings": ('import QtQuick\nItem { required property var pluginApi; '
-                     'property bool settingsDirty: false; implicitHeight: 100 }\n'),
+        "Settings": ('import QtQuick\nimport qs.Widgets\nItem { id: page; required property var pluginApi; '
+                     'property bool settingsDirty: false; implicitHeight: 100; '
+                     'NButton { anchors.centerIn: parent; text: "Toggle fixture draft"; '
+                     'onClicked: page.settingsDirty = !page.settingsDirty } }\n'),
     }
     for name, page in pages.items():
         (plugin / f"{name}.qml").write_text(page)
@@ -102,10 +105,13 @@ def setup(source, work, displays):
 
 
 def check(source, output, work, session_env):
+    close_source_only = os.environ.get("MENU_CLOSE_SOURCE_ONLY") == "1"
     displays = {key: value["logical"] for key, value in sorted(json.loads(run(
         ["niri", "msg", "--json", "outputs"], env=session_env, capture_output=True).stdout).items()) if value["logical"]}
-    require(len(displays) == 2, f"need two active outputs, got {displays}")
-    first, second = displays
+    require(len(displays) == 2 or (close_source_only and len(displays) == 1),
+            f"need two active outputs (one is enough for close-source only), got {displays}")
+    first, *others = displays
+    second = others[0] if others else None
     width = max(d["x"] + d["width"] for d in displays.values())
     height = max(d["y"] + d["height"] for d in displays.values())
     require(min(d["x"] for d in displays.values()) == min(d["y"] for d in displays.values()) == 0,
@@ -127,6 +133,8 @@ def check(source, output, work, session_env):
                            capture_output=True, text=True).stdout.strip()
 
             def state(display, site="bar"):
+                if site == "closeSource":
+                    return json.loads(call("closeSourceState", display))
                 return json.loads(call("state", display, next(n for n in displays if n != display), site))
 
             def wait(display, predicate, reason, site="bar"):
@@ -144,14 +152,21 @@ def check(source, output, work, session_env):
                     time.sleep(0.10)
                 raise AssertionError(f"{display}: {reason}; last={last}")
 
-            def click(rect, button=272):
+            def move(rect, dx=0):
                 x, y, w, h = rect
-                px, py = round(x + w / 2), round(y + h / 2)
+                px, py = round(x + w / 2) + dx, round(y + h / 2)
                 send(f"move {px} {py} {width} {height}")
-                time.sleep(0.12)
+                return px, py
+
+            def press(button=272):
                 send(f"button {button} 1")
                 send(f"button {button} 0")
-                return px, py
+
+            def click(rect, button=272):
+                pos = move(rect)
+                time.sleep(0.12)
+                press(button)
+                return pos
 
             def point(rect, fx, fy):
                 x, y, w, h = rect
@@ -219,7 +234,74 @@ def check(source, output, work, session_env):
                     (y + h / 2) - (ay + ah / 2))
                 require(inward[edge] and centered <= 3, (edge, menu["menu"], menu["inputWidget"], anchor))
 
+            def check_close_source():
+                def observe(predicate, reason):
+                    return wait(first, predicate, reason, "closeSource")
+
+                def click_button(key, rect):
+                    # Always move after a modal transition; hover by itself can
+                    # describe the previous surface/position. Poll for real
+                    # input delivery, but issue the actual click exactly once.
+                    aimed = rect
+                    dx = 0
+                    move(aimed)
+                    time.sleep(0.12)
+
+                    def aim(row):
+                        nonlocal aimed, dx
+                        if not row[key]:
+                            return False
+                        if row[key + "Hovered"] and row[key] == aimed:
+                            return True
+                        aimed = row[key]
+                        dx = 1 - dx
+                        move(aimed, dx)
+                        return False
+
+                    observe(aim, f"physical pointer did not reach {key}")
+                    press()
+
+                expected = {"plugin": "menu-fixture", "instance": False}
+                observe(lambda row: row["ready"], "plugin bar fixture not ready")
+                require(call("panel", first, first) == "true", "panel request was refused")
+                panel = observe(lambda row: row["panelSettled"] and row["gear"], "panel gear did not settle")
+                click_button("gear", panel["gear"])
+                editor = observe(lambda row: row["editor"] and row["edit"], "default gear did not present Settings")
+                require(editor["gearGestures"] == panel["gearGestures"] + 1 and editor["admitted"]
+                        and editor["panelSettled"] and editor["editor"] == expected, editor)
+                print("CLOSE_SOURCE_CONTROL: physical default gear presented the editor and kept the panel open", flush=True)
+
+                click_button("edit", editor["edit"])
+                observe(lambda row: row["dirty"], "physical edit did not make the editor dirty")
+                call("armPanelGear", first, "true")
+                require(call("requestPanelSettings", first) == "false", "dirty editor did not refuse replacement")
+                refused = observe(lambda row: row["discardPending"] and row["cancel"], "no discard prompt")
+                require(refused["panelSettled"] and refused["editor"] == expected and not refused["atClose"]
+                        and refused["gearGestures"] == editor["gearGestures"] + 1 and not refused["admitted"], refused)
+                click_button("cancel", refused["cancel"])
+                cancelled = observe(lambda row: not row["discardPending"], "physical Cancel did not dismiss the prompt")
+                require(cancelled["dirty"] and cancelled["panelSettled"] and cancelled["editor"] == expected
+                        and not cancelled["atClose"], cancelled)
+                print("CLOSE_SOURCE_CONTROL: dirty refusal and physical Cancel kept the panel and draft", flush=True)
+
+                click_button("edit", cancelled["edit"])
+                observe(lambda row: not row["dirty"], "fixture draft did not clear")
+                require(call("closePopup", first) == "true", "could not close the clean control editor")
+                panel = observe(lambda row: row["panelSettled"] and row["gear"] and not row["editor"],
+                                "panel not ready for opt-in gear")
+                click_button("gear", panel["gear"])
+                editor = observe(lambda row: row["editor"] == expected, "physical opt-in gear did not present Settings")
+                require(editor["gearGestures"] == panel["gearGestures"] + 1 and editor["admitted"], editor)
+                print("CLOSE_SOURCE_PRESENTED: physical opt-in gear presented the plugin-wide editor", flush=True)
+                closed = observe(lambda row: not row["panelOpen"], "presented editor did not close the requesting panel")
+                require(closed["atClose"] == expected and closed["editor"] == expected,
+                        f"panel began closing before its editor was opened, or closure dismissed the editor: {closed}")
+                print("CLOSE_SOURCE_PASS: editor was already opened when panel closure began and stayed open", flush=True)
+
             try:
+                if close_source_only:
+                    check_close_source()
+                    return
                 for display in displays:
                     ready = wait(display, lambda row: row["widget"] and row["clock"] and row["shared"],
                                  "two views did not share their placed API")
