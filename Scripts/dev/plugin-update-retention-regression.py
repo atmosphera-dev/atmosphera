@@ -15,10 +15,12 @@ CASES = {
     "slow-owner": ("both payloads survive successive updates", "acknowledgement prunes only the unselected payload",
                    "released capture expires before version reuse", "target removal releases outstanding captures"),
     "owner-reload": ("owner unloaded before activation receipt", "pending event redelivered", "old callback cannot release redelivery"),
+    "ordered-replay": ("empty replay completes asynchronously", "replay precedes rollback and fresh reselect", "replay complete follows ordered delivery",
+                       "acknowledging replay leaves newer records intact"),
 }
 
-# Only the copied store entry point is wrapped. The real helper publishes to
-# disk, then this barrier delays stdout/process exit until the probe lets go.
+# Only the copied store entry point is wrapped. Delay the initial receipt or
+# reacquisition before its store transaction; neither changes the real store.
 STORE_BARRIER = '''
 import os
 from pathlib import Path
@@ -27,16 +29,22 @@ import sys
 import time
 
 work = Path(os.environ["RETENTION_WORK"])
+case, action = os.environ["RETENTION_CASE"], sys.argv[1]
+target = len(sys.argv) > 3 and sys.argv[3] == os.environ["RETENTION_TARGET"]
+
+def barrier(ready, release):
+    (work / ready).touch()
+    deadline = time.monotonic() + 12
+    while not (work / release).exists():
+        if time.monotonic() >= deadline:
+            sys.exit("fixture did not signal " + release)
+        time.sleep(.025)
+
+if case == "ordered-replay" and action == "capture-hold" and target:
+    barrier("hold-started", "release-hold")
 result = subprocess.run([sys.executable, work / "store.py", *sys.argv[1:]], capture_output=True)
-if result.returncode == 0 and sys.argv[1] == "activate" and sys.argv[3] == os.environ["RETENTION_TARGET"]:
-    ready = work / "activation-written"
-    if not ready.exists():
-        ready.touch()
-        deadline = time.monotonic() + 12
-        while not (work / "release-receipt").exists():
-            if time.monotonic() >= deadline:
-                sys.exit("fixture did not release activation receipt")
-            time.sleep(.025)
+if case == "owner-reload" and action == "activate" and target and result.returncode == 0 and not (work / "activation-written").exists():
+    barrier("activation-written", "release-receipt")
 sys.stdout.buffer.write(result.stdout)
 sys.stderr.buffer.write(result.stderr)
 sys.exit(result.returncode)
@@ -80,7 +88,7 @@ def check(source, work, output, env, case):
     put_json(github, {"version": "0.0.0", "qsVersion": "0.0.0", "timestamp": int(time.time())})
     (work / "next-version.py").write_text(NEXT_VERSION)
     replacements = None
-    if case == "owner-reload":
+    if case in ("owner-reload", "ordered-replay"):
         entry = "Scripts/python/plugin-install-store.py"
         (work / "store.py").write_bytes((source / entry).read_bytes())
         wrapper = work / "barrier.py"

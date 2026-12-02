@@ -101,7 +101,7 @@ its target compositor.
 ### Intercepting updates of working copies
 
 From a running plugin, call `Service.registerUpdateInterceptor(pluginApi.pluginId,
-{claim, updated})` (`import qs.Services.Plugins`). The most recent registration
+{claim, updated, replayComplete})` (`import qs.Services.Plugins`). The most recent registration
 replaces the previous one with a warning. Call
 `Service.unregisterUpdateInterceptor(pluginApi.pluginId)` to release it;
 unloading the owner also releases it.
@@ -115,16 +115,24 @@ the built-in catalog refresh at startup.
 
 If claimed, the shell activates the new installed version without closing
 presentations or replacing the working-copy runtime. After activation it calls
-`updated(event)` with `pluginId`, `oldVersion`, `newVersion`, `installedDir`,
-and `acknowledge()`. `installedDir` is the exact installed payload for that
+`updated(event)` with `pluginId`, `activationId`, `oldVersion`, `newVersion`,
+`installedDir`, and `acknowledge()`. `activationId` is a monotonically increasing
+integer for that install key. It is unchanged on replay and differs on a fresh
+activation, even if a rollback or update selects the same version again.
+`installedDir` is the exact installed payload for that
 event, not the working copy. Call `event.acknowledge()` only after capturing
 the payload durably. The store keeps that version even across later updates
 until acknowledgement, owner unregistration (including unload or replacement),
 or target removal. The usual active/previous retention applies after release.
 
 If the owner registers again in the same shell session, unacknowledged events
-are redelivered only if their original payloads still exist. Acknowledgements
-from an earlier registration do nothing. The callback can schedule a
+are redelivered only if their original payloads still exist. Events are emitted
+in activation order per target, without waiting for acknowledgement or for
+other targets. The optional `replayComplete()` callback fires once per current
+registration, asynchronously, after available pending events have been emitted
+or expired. Wait for it before reconciling against the current installed
+manifest. It does not mean the owner has finished capturing those events.
+Acknowledgements from an earlier registration do nothing. The callback can schedule a
 replacement working copy and does not change the outcome of activation. If
 the store did not commit the activation, no `updated` event is delivered.
 

@@ -186,7 +186,7 @@ def capture_receipt(folder, selected, token):
     record = selected.get("captures", {}).get(token)
     if not record:
         return None
-    return {"oldVersion": record["old"], "newVersion": record["version"],
+    return {"activationId": record["activationId"], "oldVersion": record["old"], "newVersion": record["version"],
             "installedDir": str(version_path(folder, record["version"])), "held": record["held"]}
 
 
@@ -300,11 +300,16 @@ def select_version(selected, version, capture=()):
         start = process_start(pid)
         if start is None:
             raise ValueError("Update claim belongs to an exited shell")
-        selected.setdefault("captures", {})[token] = {
-            "old": old, "version": version, "pid": pid, "boot": boot_id(), "start": start, "held": True,
-        }
     if selected["active"] != version:
-        selected.update(active=version, previous=selected["active"])
+        # The selection and capture share one commit point. Removal keeps
+        # this counter so reinstall never reuses an earlier activation ID.
+        activation_id = selected.get("activationId", 0) + 1
+        selected.update(active=version, previous=selected["active"], activationId=activation_id)
+        if token is not None:
+            selected.setdefault("captures", {})[token] = {
+                "activationId": activation_id, "old": old, "version": version,
+                "pid": pid, "boot": boot_id(), "start": start, "held": True,
+            }
     return token
 
 
@@ -371,7 +376,7 @@ def migrate_payload(folder, legacy):
                 payload.rename(target)
         payload_manifest(target, folder.name, version)
         if selected["active"] is None:
-            selected["active"] = version
+            select_version(selected, version)
             publish(folder, selected)
         if legacy.is_symlink():
             legacy.unlink()

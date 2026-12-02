@@ -12,10 +12,13 @@ ShellRoot {
   readonly property string target: Quickshell.env("RETENTION_TARGET")
   readonly property string owner: "retention-owner"
   readonly property bool reloadCase: Quickshell.env("RETENTION_CASE") === "owner-reload"
+  readonly property bool orderCase: Quickshell.env("RETENTION_CASE") === "ordered-replay"
   property string step: "startup"
   property var notices: []
   property var stale: null
   property var originalOwner: null
+  property int replayCompleteCount: 0
+  property int deliveriesAtReplayComplete: 0
 
   FixtureCommons.SettingsBootstrap {}
 
@@ -62,11 +65,53 @@ ShellRoot {
     });
   }
 
-  function register(updated) {
+  function register(updated, replayComplete = null) {
     return root.check(Service.registerUpdateInterceptor(root.owner, {
                                                           claim: event => event.pluginId === root.target,
-                                                          updated: updated
+                                                          updated: updated,
+                                                          replayComplete: replayComplete
                                                         }), "interceptor registration failed");
+  }
+
+  function startOrderedReplay() {
+    root.step = "ordered-first";
+    let registered = false;
+    if (!root.register(function (event) {
+      root.stale = event;
+      root.originalOwner = Service.getPluginAPI(root.owner);
+      Qt.callLater(() => root.check(Service.reloadPlugin(root.owner, function (receipt) {
+        if (!root.check(receipt.status === "completed" && Service.getPluginAPI(root.owner) !== root.originalOwner, "owner did not really reload"))
+          return;
+        root.step = "ordered-hold";
+        root.register(event => root.notices.push(event), function () {
+          root.replayCompleteCount++;
+          root.deliveriesAtReplayComplete = root.notices.length;
+        });
+      }), "owner reload not admitted"));
+    }, function () {
+      // Start the update even on a baseline without the callback, so the
+      // ordering assertion still witnesses the original regression.
+      if (root.check(registered, "replay completion was synchronous"))
+        root.pass("empty replay completes asynchronously");
+    }))
+      return;
+    registered = true;
+    root.update("1.1.0", function () {});
+  }
+
+  function verifyOrderedReplay() {
+    const [replay, rollback, reselect] = root.notices;
+    if (!root.check(root.notices.map(e => e.newVersion).join() === "1.1.0,1.0.0,1.1.0", "replay arrived out of activation order: " + root.notices.map(e => e.newVersion).join()))
+      return;
+    if (!root.check(Number.isSafeInteger(replay.activationId) && replay.activationId === root.stale.activationId && replay.activationId < rollback.activationId && rollback.activationId < reselect.activationId && replay.oldVersion === reselect.oldVersion && replay.installedDir === reselect.installedDir,
+                    "replay ID was not stable or fresh reselect was not distinct"))
+      return;
+    root.pass("replay precedes rollback and fresh reselect");
+    if (!root.check(root.replayCompleteCount === 1 && root.deliveriesAtReplayComplete === 3, "missing, premature or repeated replay completion"))
+      return;
+    root.pass("replay complete follows ordered delivery");
+    root.step = "ordered-ack";
+    replay.acknowledge();
   }
 
   function capture(events, after) {
@@ -172,6 +217,10 @@ ShellRoot {
         root.step = "working";
         root.check(Service.setPluginWorkingCopy(root.target, root.work + "/working"), "working copy not admitted");
       } else if (root.step === "working" && root.main(root.target)?.pluginApi.pluginDir === root.work + "/working" && Service.canPresentPlugin(root.target)) {
+        if (root.orderCase) {
+          root.startOrderedReplay();
+          return;
+        }
         root.step = root.reloadCase ? "wait-for-write" : "slow-owner";
         if (!root.register(event => root.notices.push(event)))
           return;
@@ -184,6 +233,40 @@ ShellRoot {
         } else {
           root.slowOwner();
         }
+      } else if (root.step === "ordered-hold") {
+        root.step = "checking-ordered-hold";
+        root.run(["test", "-f", root.work + "/hold-started"], function (result) {
+          if (result.success) {
+            root.step = "ordered-rollback";
+            root.check(Service.rollbackPlugin(root.target), "rollback not admitted");
+          } else {
+            root.step = "ordered-hold";
+          }
+        });
+      } else if (root.step === "ordered-rollback" && Registry.getPluginManifest(root.target)?.version === "1.0.0" && Service.canPresentPlugin(root.target)) {
+        root.step = "ordered-reselect";
+        root.update("1.1.0", function () {
+          if (!root.check(root.replayCompleteCount === 0, "completion overtook the held replay"))
+            return;
+          root.step = "ordered-delivery";
+          root.run(["touch", root.work + "/release-hold"], result => root.check(result.success, "could not release hold"));
+        });
+      } else if (root.step === "ordered-delivery" && root.notices.length >= 3) {
+        root.verifyOrderedReplay();
+      } else if (root.step === "ordered-ack") {
+        root.step = "checking-ordered-ack";
+        const store = root.stale.installedDir.replace(/\/1\.1\.0$/, "/.versions.json");
+        root.run(["cat", store], function (result) {
+          if (!root.check(result.success, "could not read on-disk records"))
+            return;
+          const ids = Object.values(JSON.parse(result.stdout).captures || {}).map(record => record.activationId);
+          if (ids.includes(root.stale.activationId)) {
+            root.step = "ordered-ack";
+          } else if (root.check(ids.sort((a, b) => a - b).join() === root.notices.slice(1).map(e => e.activationId).join(), "old acknowledgement changed newer records")) {
+            root.pass("acknowledging replay leaves newer records intact");
+            Qt.exit(0);
+          }
+        });
       } else if (root.step === "wait-for-write") {
         root.step = "checking-write";
         root.run(["test", "-f", root.work + "/activation-written"], function (result) {
