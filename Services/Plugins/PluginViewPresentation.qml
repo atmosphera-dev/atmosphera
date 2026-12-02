@@ -148,7 +148,8 @@ QtObject {
       if (extraRows) {
         rows.push(...extraRows);
       } else if (canOpenSettings) {
-        if (rows.length && !rows[rows.length - 1].isSeparator)
+        // Native bar menus already include Settings without a separator.
+        if (!openNativeSettings && rows.length && !rows[rows.length - 1].isSeparator)
           rows.push({
                       isSeparator: true
                     });
@@ -160,7 +161,8 @@ QtObject {
     }
     if (!rows.length)
       return false;
-    return popup.showPluginMenu(root, requester, item, target.item, target.rect, rows, generation, (action, row) => {
+    const minWidth = openNativeSettings ? options?._minWidth ?? 120 : 120;
+    return popup.showPluginMenu(root, requester, item, target.item, target.rect, rows, generation, minWidth, (action, row) => {
       if (row.pluginId !== undefined) {
         if (typeof onTriggered === "function")
           onTriggered(row.pluginId);

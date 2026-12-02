@@ -136,26 +136,6 @@ Item {
   implicitWidth: useGraphicMode ? capsule.width : pill.width
   implicitHeight: useGraphicMode ? capsule.height : pill.height
 
-  NPopupContextMenu {
-    id: contextMenu
-
-    model: [
-      {
-        "label": I18n.tr("actions.widget-settings"),
-        "action": "widget-settings"
-      },
-    ]
-
-    onTriggered: action => {
-      contextMenu.close();
-      PanelService.closeContextMenu(screen);
-
-      if (action === "widget-settings") {
-        BarService.openWidgetSettings(screen, section, sectionWidgetIndex, widgetId, widgetSettings);
-      }
-    }
-  }
-
   // ==================== GRAPHIC MODE ====================
 
   // Capsule background (graphic mode only)
@@ -217,7 +197,7 @@ Item {
     onClicked: mouse => {
       TooltipService.hide();
       if (mouse.button === Qt.RightButton) {
-        PanelService.showContextMenu(contextMenu, nBattery, screen);
+        root.pluginApi?.showContextMenu(nBattery, []);
       } else {
         toggleBatteryPanel();
       }
@@ -253,7 +233,7 @@ Item {
     customTextIconColor: root.isCharging ? AtmoColor.mOnPrimary : ((root.isLowBattery || root.isCriticalBattery) ? AtmoColor.mOnError : "transparent")
     tooltipText: !getBatteryPanel()?.isPanelOpen ? root.tooltipContent : ""
     onClicked: toggleBatteryPanel()
-    onRightClicked: PanelService.showContextMenu(contextMenu, pill, screen)
+    onRightClicked: root.pluginApi?.showContextMenu(pill, [])
   }
 
   // ==================== SHARED ====================

@@ -197,7 +197,11 @@ PanelWindow {
     }
   }
 
-  function showPluginMenu(host, api, source, target, localRect, rows, generation, callback) {
+  function ownsPluginMenu(host: PluginViewPresentation): bool {
+    return visible && popupContentItem === pluginMenu && pluginRequest.host === host;
+  }
+
+  function showPluginMenu(host, api, source, target, localRect, rows, generation, minWidth, callback) {
     if (generation !== presentationGeneration || popupContentItem)
       return false;
     pluginRequest.invalidated = false;
@@ -218,6 +222,7 @@ PanelWindow {
       return false;
     }
     pluginRequest.callback = callback;
+    pluginMenu.minWidth = minWidth;
     pluginMenu.model = rows;
     pluginMenu.calculateWidth();
     popupContentItem = pluginMenu;

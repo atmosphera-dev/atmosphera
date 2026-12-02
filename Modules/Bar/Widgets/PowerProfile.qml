@@ -50,27 +50,7 @@ AtmoIconButton {
   border.width: root.layout?.capsuleBorderWidth ?? 0
   onClicked: PowerProfileService.cycleProfile()
 
-  NPopupContextMenu {
-    id: contextMenu
-
-    model: [
-      {
-        "label": I18n.tr("actions.widget-settings"),
-        "action": "widget-settings"
-      },
-    ]
-
-    onTriggered: action => {
-      contextMenu.close();
-      PanelService.closeContextMenu(screen);
-
-      if (action === "widget-settings") {
-        BarService.openWidgetSettings(screen, section, sectionWidgetIndex, widgetId, widgetSettings);
-      }
-    }
-  }
-
   onRightClicked: {
-    PanelService.showContextMenu(contextMenu, root, screen);
+    root.pluginApi?.showContextMenu(root, []);
   }
 }

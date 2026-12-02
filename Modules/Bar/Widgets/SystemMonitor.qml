@@ -171,24 +171,14 @@ Item {
   readonly property bool diskWarning: showDiskUsage && SystemStatService.isDiskWarning(diskPath)
   readonly property bool diskCritical: showDiskUsage && SystemStatService.isDiskCritical(diskPath)
 
-  NPopupContextMenu {
-    id: contextMenu
-
-    model: [
-      {
-        "label": I18n.tr("system-monitor.title"),
-        "action": "sysmon-settings"
-      },
-      {
-        "label": I18n.tr("actions.widget-settings"),
-        "action": "widget-settings"
-      },
-    ]
-
-    onTriggered: action => {
-      contextMenu.close();
-      PanelService.closeContextMenu(screen);
-
+  function openWidgetMenu(item) {
+    root.pluginApi?.showContextMenu(item, () => [
+    {
+      "label": I18n.tr("system-monitor.title"),
+      "id": "sysmon-settings",
+      "action": "sysmon-settings"
+    },
+    ], action => {
       if (action === "sysmon-settings") {
         let monitorCmd = Settings.data.systemMonitor.externalMonitor;
         if (monitorCmd && monitorCmd.trim() !== "") {
@@ -196,10 +186,8 @@ Item {
         } else {
           SettingsPanelService.openToTab(SettingsPanel.Tab.System, 0, screen);
         }
-      } else if (action === "widget-settings") {
-        BarService.openWidgetSettings(screen, section, sectionWidgetIndex, widgetId, widgetSettings);
       }
-    }
+    });
   }
 
   // Visual capsule centered in parent
@@ -951,7 +939,7 @@ Item {
         TooltipService.hide();
       } else if (mouse.button === Qt.RightButton) {
         TooltipService.hide();
-        PanelService.showContextMenu(contextMenu, root, screen);
+        root.openWidgetMenu(root);
       } else if (mouse.button === Qt.MiddleButton) {
         TooltipService.hide();
         openExternalMonitor();

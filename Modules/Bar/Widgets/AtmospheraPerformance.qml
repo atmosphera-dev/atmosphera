@@ -50,27 +50,7 @@ AtmoIconButton {
   tooltipDirection: layout?.tooltipDirection ?? "bottom"
   onClicked: PowerProfileService.toggleAtmospheraPerformance()
 
-  NPopupContextMenu {
-    id: contextMenu
-
-    model: [
-      {
-        "label": I18n.tr("actions.widget-settings"),
-        "action": "widget-settings"
-      },
-    ]
-
-    onTriggered: action => {
-      contextMenu.close();
-      PanelService.closeContextMenu(screen);
-
-      if (action === "widget-settings") {
-        BarService.openWidgetSettings(screen, section, sectionWidgetIndex, widgetId, widgetSettings);
-      }
-    }
-  }
-
   onRightClicked: {
-    PanelService.showContextMenu(contextMenu, root, screen);
+    root.pluginApi?.showContextMenu(root, []);
   }
 }

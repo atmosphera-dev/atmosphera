@@ -44,6 +44,9 @@ Item {
   QtObject {
     id: coreApi
 
+    // Native Workspace keeps hover-only tiles alive while their menu owns the popup.
+    readonly property bool _contextMenuOpen: PanelService.getPluginPopupMenuWindow(root.widgetScreen)?.ownsPluginMenu(root._pluginPresentation) ?? false
+
     function layoutFor(item: Item): var {
       return ViewLayout.layoutFor(item);
     }

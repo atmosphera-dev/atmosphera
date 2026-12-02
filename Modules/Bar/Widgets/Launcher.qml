@@ -59,39 +59,26 @@ AtmoIconButton {
   colorBorder: Style.capsuleBorderColor
   colorBorderHover: Style.capsuleBorderColor
 
-  NPopupContextMenu {
-    id: contextMenu
-
-    model: [
-      {
-        "label": I18n.tr("actions.launcher-settings"),
-        "action": "launcher-settings",
-        "icon": "adjustments"
-      },
-      {
-        "label": I18n.tr("actions.widget-settings"),
-        "action": "widget-settings"
-      }
-    ]
-
-    onTriggered: action => {
-      contextMenu.close();
-      PanelService.closeContextMenu(screen);
-
+  function openWidgetMenu(item) {
+    root.pluginApi?.showContextMenu(item, () => [
+    {
+      "label": I18n.tr("actions.launcher-settings"),
+      "id": "launcher-settings",
+      "icon": "adjustments"
+    },
+    ], action => {
       if (action === "launcher-settings") {
         var panel = PanelService.getPanel("settingsPanel", screen);
         panel.requestedTab = SettingsPanel.Tab.Launcher;
         panel.toggle();
-      } else if (action === "widget-settings") {
-        BarService.openWidgetSettings(screen, section, sectionWidgetIndex, widgetId, widgetSettings);
       }
-    }
+    });
   }
 
   onClicked: PanelService.toggleLauncher(screen)
   onMiddleClicked: PanelService.toggleLauncher(screen)
   onRightClicked: {
-    PanelService.showContextMenu(contextMenu, root, screen);
+    root.openWidgetMenu(root);
   }
 
   NImageIcon {
