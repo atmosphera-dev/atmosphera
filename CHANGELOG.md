@@ -2,6 +2,17 @@
 
 ## [0.13.0] - 2026-12-01
 
+### 2026-12-01
+
+**Fixes**
+
+Niri sessions launched with Atmosphera's generated config no longer overwrite
+that config with a recursive include. Atmosphera validates the replacement
+before installing it and leaves your base config untouched. If 0.12.0 left a
+recursive config, run `atmosphera setup niri` after upgrading, then restart niri.
+
+- Validate niri session config before replacing it (`5e5d8a140`)
+
 ### 2026-11-30
 
 **Fixes**
