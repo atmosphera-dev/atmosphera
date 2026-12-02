@@ -7,6 +7,10 @@ import qs.Widgets
 
 RowLayout {
   id: root
+  property alias tooltipApi: tooltipHost.api
+  HostTooltip {
+    id: tooltipHost
+  }
 
   property real minimumWidth: 200
   property real popupHeight: 180
@@ -215,12 +219,12 @@ RowLayout {
         acceptedButtons: Qt.NoButton
         onEntered: {
           if (root.tooltip != "") {
-            TooltipService.show(root, root.tooltip);
+            tooltipHost.show(root, root.tooltip);
           }
         }
         onExited: {
           if (root.tooltip != "") {
-            TooltipService.hide();
+            tooltipHost.hide(root);
           }
         }
       }

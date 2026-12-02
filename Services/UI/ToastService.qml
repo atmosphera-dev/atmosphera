@@ -5,6 +5,7 @@ import Quickshell
 
 Singleton {
   id: root
+  readonly property HostToastDispatcher host: HostToastDispatcher {}
 
   // Simple signal-based notification system
   // actionLabel: optional label for clickable action link

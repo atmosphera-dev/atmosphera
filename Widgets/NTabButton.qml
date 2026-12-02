@@ -7,6 +7,10 @@ import qs.Widgets
 
 Rectangle {
   id: root
+  property alias tooltipApi: tooltipHost.api
+  HostTooltip {
+    id: tooltipHost
+  }
   opacity: enabled ? 1.0 : 0.4
 
   // Public properties
@@ -96,7 +100,7 @@ Rectangle {
     interval: 500
     onTriggered: {
       if (root.isHovered && root.tooltipText && (!Array.isArray(root.tooltipText) || root.tooltipText.length > 0)) {
-        TooltipService.show(root, root.tooltipText);
+        tooltipHost.show(root, root.tooltipText);
       }
     }
   }
@@ -116,12 +120,14 @@ Rectangle {
       root.isHovered = false;
       tooltipTimer.stop();
       if (root.tooltipText && (!Array.isArray(root.tooltipText) || root.tooltipText.length > 0)) {
-        TooltipService.hide();
+        tooltipHost.hide(root);
       }
     }
     onClicked: {
       if (root.selectTab)
-        root.selectTab(root.tabIndex, function () { root.clicked(); });
+        root.selectTab(root.tabIndex, function () {
+          root.clicked();
+        });
       else
         root.clicked();
     }

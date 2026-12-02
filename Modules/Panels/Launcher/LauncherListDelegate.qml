@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -16,6 +18,10 @@ NBox {
   required property var launcher
   // The launcher's result object for this row (refreshed in place by a keyed update).
   readonly property var row: modelData && modelData.row ? modelData.row : ({})
+
+  function triggerRowAction(action): void {
+    action(launcher.resultHost(row.provider || launcher.currentProvider));
+  }
 
   readonly property bool isSelected: index === launcher.selectedIndex
 
@@ -294,7 +300,7 @@ NBox {
             handleWheel: true
             onClicked: {
               if (modelData.action) {
-                modelData.action();
+                entry.triggerRowAction(modelData.action);
               }
             }
           }

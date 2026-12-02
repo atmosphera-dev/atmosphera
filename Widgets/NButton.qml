@@ -6,6 +6,10 @@ import qs.Services.UI
 
 Item {
   id: root
+  property alias tooltipApi: tooltipHost.api
+  HostTooltip {
+    id: tooltipHost
+  }
 
   // Public properties
   property string text: ""
@@ -173,19 +177,19 @@ Item {
         root.hovered = root.enabled ? true : false;
         root.entered();
         if (root.hovered && root.tooltipText && (!Array.isArray(root.tooltipText) || root.tooltipText.length > 0)) {
-          TooltipService.show(root, root.tooltipText);
+          tooltipHost.show(root, root.tooltipText);
         }
       }
       onExited: {
         root.hovered = false;
         root.exited();
         if (root.tooltipText && (!Array.isArray(root.tooltipText) || root.tooltipText.length > 0)) {
-          TooltipService.hide();
+          tooltipHost.hide(root);
         }
       }
       onPressed: mouse => {
         if (root.tooltipText && (!Array.isArray(root.tooltipText) || root.tooltipText.length > 0)) {
-          TooltipService.hide();
+          tooltipHost.hide(root);
         }
         if (mouse.button === Qt.LeftButton) {
           root.activate();
@@ -199,7 +203,7 @@ Item {
       onCanceled: {
         root.hovered = false;
         if (root.tooltipText && (!Array.isArray(root.tooltipText) || root.tooltipText.length > 0)) {
-          TooltipService.hide();
+          tooltipHost.hide(root);
         }
       }
     }

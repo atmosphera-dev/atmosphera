@@ -15,6 +15,7 @@ Item {
   property int duration: 3000
   property string actionLabel: ""
   property var actionCallback: null
+  property bool dismissBeforeAction: false
   readonly property real initialScale: 0.7
 
   signal hidden
@@ -355,8 +356,12 @@ Item {
 
         onClicked: {
           if (root.actionCallback) {
-            root.actionCallback();
-            root.hide();
+            const trigger = root.actionCallback;
+            if (root.dismissBeforeAction)
+              root.hide();
+            trigger();
+            if (!root.dismissBeforeAction)
+              root.hide();
           }
         }
       }

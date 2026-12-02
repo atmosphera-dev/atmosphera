@@ -1,4 +1,5 @@
 import QtQuick
+import "PluginViewLayout.js" as ViewLayout
 
 // Only closure-bound field capabilities cross into a generic page. Neither the
 // live base API nor the native editor/namespace is an input to this component.
@@ -46,6 +47,19 @@ QtObject {
   readonly property var tr: capability.tr
   readonly property var trp: capability.trp
   readonly property var hasTranslation: capability.hasTranslation
+
+  function showToast(item: Item, request): bool {
+    return ViewLayout.showToast(root, item, request);
+  }
+  function showTooltip(item: Item, content, options = null): bool {
+    return ViewLayout.showTooltip(root, item, content, options);
+  }
+  function updateTooltip(item: Item, content, anchor = null): bool {
+    return ViewLayout.updateTooltip(root, item, content, anchor);
+  }
+  function hideTooltip(item: Item, anchor = null, options = null): bool {
+    return ViewLayout.hideTooltip(root, item, anchor, options);
+  }
 
   function field(key) {
     return capability.field(key);

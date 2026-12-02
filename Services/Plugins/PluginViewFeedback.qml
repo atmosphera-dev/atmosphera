@@ -1,0 +1,126 @@
+import QtQuick
+import Quickshell
+import qs.Commons
+import qs.Modules.Tooltip
+import qs.Services.UI
+
+// Native adapter owned by one visual host, not by a cached pluginApi.
+QtObject {
+  id: root
+  required property Item view
+  required property QtObject api
+  required property ShellScreen screen
+  property bool available: true
+  property var generation: null
+  property string side: "auto"
+  property rect bounds: Qt.rect(0, 0, screen?.width ?? 0, screen?.height ?? 0)
+  readonly property bool current: available && !!screen && !!api && !!view?.visible && apiCurrent(api)
+  property Tooltip tip: null
+  property Item requester: null
+  property Item anchor: null
+  property var anchorIdentity: null
+  readonly property bool tipCurrent: current && Settings.data.ui.tooltipsEnabled && accepts(api, requester) && contains(anchor) && identity(anchor) === anchorIdentity
+  onTipCurrentChanged: if (!tipCurrent)
+                         retireTip()
+  onViewChanged: retireTip()
+  onApiChanged: retireTip()
+  onScreenChanged: retireTip()
+  onGenerationChanged: retireTip()
+
+  property Component renderer: Component {
+    Tooltip {}
+  }
+
+  function identity(item): var {
+    return item && "presentationIdentity" in item ? item.presentationIdentity : null;
+  }
+
+  function apiCurrent(requesterApi): bool {
+    return requesterApi?._feedbackCurrent?.() ?? true;
+  }
+
+  function contains(item): bool {
+    if (!(item instanceof Item) || !item.visible)
+      return false;
+    for (let candidate = item; candidate; candidate = candidate.parent) {
+      if (candidate === view)
+        return true;
+    }
+    return false;
+  }
+
+  function accepts(requesterApi, item): bool {
+    return current && requesterApi === api && contains(item);
+  }
+
+  function showToast(item, request): bool {
+    const owner = root;
+    const origin = {
+      view: view,
+      api: api,
+      screen: screen,
+      generation: generation
+    };
+    return ToastService.host.show(request, () => !!owner && owner.view === origin.view && owner.screen === origin.screen && owner.generation === origin.generation && owner.accepts(origin.api, item));
+  }
+
+  function validContent(content): bool {
+    return (typeof content === "string" && content.length > 0) || (Array.isArray(content) && content.length > 0 && content.every(row => Array.isArray(row)));
+  }
+
+  function showTooltip(item, content, options): bool {
+    const target = options?.anchor ?? item;
+    if (!Settings.data.ui.tooltipsEnabled || !contains(target) || !validContent(content))
+      return false;
+    if (tip && requester === item && anchor === target && tipCurrent) {
+      tip.updateContent(content);
+      return true;
+    }
+    retireTip();
+    requester = item;
+    anchor = target;
+    anchorIdentity = identity(target);
+    const popup = renderer.createObject(root, {
+                                          hostBounds: Qt.binding(() => root.bounds),
+                                          hostScreen: Qt.binding(() => root.screen)
+                                        });
+    if (!popup)
+      return false;
+    tip = popup;
+    popup.visibleChanged.connect(() => {
+      if (tip === popup && !popup.visible)
+        retireTip();
+    });
+    const direction = ["auto", "top", "bottom", "left", "right"].includes(options?.side) ? options.side : side;
+    const delay = Number.isInteger(options?.delayMs) && options.delayMs >= 0 ? options.delayMs : Style.tooltipDelay;
+    popup.show(target, content, direction, delay, options?.fontFamily);
+    return true;
+  }
+
+  function updateTooltip(item, content, target): bool {
+    if (!tip || !tipCurrent || requester !== item || anchor !== (target ?? item) || !validContent(content))
+      return false;
+    tip.updateContent(content);
+    return true;
+  }
+
+  function hideTooltip(item, target, options): bool {
+    if (!tip || requester !== item || anchor !== (target ?? item))
+      return false;
+    if (options?.immediate || !tip.visible)
+      retireTip();
+    else
+      tip.hide();
+    return true;
+  }
+
+  function retireTip(): void {
+    const popup = tip;
+    tip = null;
+    requester = null;
+    anchor = null;
+    anchorIdentity = null;
+    if (popup)
+      popup.retire();
+  }
+}

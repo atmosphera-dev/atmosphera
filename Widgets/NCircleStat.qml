@@ -7,6 +7,10 @@ import qs.Widgets
 // Compact circular statistic display using Layout management
 Item {
   id: root
+  property alias tooltipApi: tooltipHost.api
+  HostTooltip {
+    id: tooltipHost
+  }
 
   property real ratio: 0 // 0..1 range
   property var icon: ""
@@ -152,12 +156,12 @@ Item {
     hoverEnabled: true
     onEntered: {
       if (root.tooltipText && (!Array.isArray(root.tooltipText) || root.tooltipText.length > 0)) {
-        TooltipService.show(root, root.tooltipText, root.tooltipDirection);
+        tooltipHost.show(root, root.tooltipText, root.tooltipDirection);
       }
     }
     onExited: {
       if (root.tooltipText && (!Array.isArray(root.tooltipText) || root.tooltipText.length > 0)) {
-        TooltipService.hide();
+        tooltipHost.hide(root);
       }
     }
   }

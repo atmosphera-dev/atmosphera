@@ -21,6 +21,7 @@ Rectangle {
   // External interface - set by parent
   property var screen: null
   property bool isOpen: false
+  property int _feedbackGeneration: 0
   property var actionSession: null
   enabled: isOpen && visible
   signal requestClose
@@ -280,6 +281,7 @@ Rectangle {
 
   // Lifecycle
   onIsOpenChanged: {
+    _feedbackGeneration++;
     if (isOpen) {
       onOpened();
     } else {
@@ -598,14 +600,36 @@ Rectangle {
       // Check if auto-paste is enabled and provider/item supports it
       if (Settings.data.appLauncher.autoPasteClipboard && provider && provider.supportsAutoPaste && item.autoPasteText) {
         if (item.onAutoPaste)
-          item.onAutoPaste();
+          item.onAutoPaste(resultHost(provider));
         pasteText(item.autoPasteText);
         return;
       }
 
       if (item.onActivate)
-        item.onActivate();
+        item.onActivate(resultHost(provider));
     }
+  }
+
+  function resultHost(provider): var {
+    const id = Object.keys(pluginProviderInstances).find(key => pluginProviderInstances[key] === provider);
+    if (!id)
+      return undefined;
+    const launcher = root;
+    const display = screen;
+    const generation = _feedbackGeneration;
+    const current = () => !!launcher && launcher.isOpen && !!display && launcher.screen === display && launcher._feedbackGeneration === generation && LauncherProviderRegistry.getProviderInstance(id) === provider;
+    let warned = false;
+    return Object.freeze({
+                           showToast: request => {
+                             if (current())
+                               return ToastService.host.show(request, current, display);
+                             if (!warned) {
+                               warned = true;
+                               Logger.w("Launcher", "Ignoring feedback from a retired result host", id);
+                             }
+                             return false;
+                           }
+                         });
   }
 
   function keyboardSelection(action) {

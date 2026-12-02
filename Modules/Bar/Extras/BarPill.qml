@@ -13,6 +13,7 @@ Item {
 
   // Optional for plugins that still use the screen-based defaults.
   property var barLayout: null
+  property var tooltipApi: null
 
   property string icon: ""
   property string iconPosition: ""
@@ -61,6 +62,7 @@ Item {
       BarPillVertical {
         screen: root.screen
         barLayout: root.barLayout
+        tooltipApi: root.tooltipApi
         icon: root.icon
         iconPosition: root.iconPosition
         text: root.text
@@ -92,6 +94,7 @@ Item {
       BarPillHorizontal {
         screen: root.screen
         barLayout: root.barLayout
+        tooltipApi: root.tooltipApi
         icon: root.icon
         iconPosition: root.iconPosition
         text: root.text

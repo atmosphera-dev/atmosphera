@@ -8,17 +8,26 @@ Item {
   id: root
 
   required property ShellScreen screen
+  property bool notificationsOutput: true
+  onNotificationsOutputChanged: {
+    if (!notificationsOutput) {
+      messageQueue = messageQueue.filter(entry => entry.output === screen);
+      if (activeToast && activeToast.output !== screen)
+        dismissToast();
+    }
+  }
 
   // Local queue for this screen only (bounded to prevent memory issues)
   property var messageQueue: []
   property int maxQueueSize: 10
   property bool isShowingToast: false
+  property var activeToast: null
 
   // If true, immediately show new toasts
   property bool replaceOnNew: true
 
   Connections {
-    target: ToastService
+    target: root.notificationsOutput ? ToastService : null
 
     function onNotify(title, description, icon, type, duration, actionLabel, actionCallback) {
       root.enqueueToast({
@@ -35,6 +44,19 @@ Item {
 
     function onDismiss() {
       root.dismissToast();
+    }
+  }
+
+  Connections {
+    target: ToastService.host
+    function onRequested(toast) {
+      if (toast.output ? toast.output === root.screen : root.notificationsOutput)
+        root.enqueueToast(toast);
+    }
+    function onConsumed(toast) {
+      root.messageQueue = root.messageQueue.filter(entry => entry !== toast);
+      if (root.activeToast === toast)
+        root.dismissToast();
     }
   }
 
@@ -93,7 +115,12 @@ Item {
       return;
     }
 
-    var data = messageQueue.shift();
+    let data = messageQueue.shift();
+    while (data?.current && !data.current())
+      data = messageQueue.shift();
+    if (!data)
+      return;
+    activeToast = data;
     isShowingToast = true;
 
     // Store the toast data for when loader is ready
@@ -105,6 +132,7 @@ Item {
 
   function onToastHidden() {
     isShowingToast = false;
+    activeToast = null;
 
     // Deactivate the loader to completely remove the window and free memory
     windowLoader.active = false;
@@ -131,7 +159,7 @@ Item {
     onStatusChanged: {
       // When loader becomes ready, show the pending toast
       if (status === Loader.Ready && pendingToast !== null) {
-        item.showToast(pendingToast.title, pendingToast.description, pendingToast.icon, pendingToast.type, pendingToast.duration, pendingToast.actionLabel, pendingToast.actionCallback);
+        item.showToast(pendingToast);
         pendingToast = null;
       }
     }
@@ -229,8 +257,9 @@ Item {
         }
       }
 
-      function showToast(title, description, icon, type, duration, actionLabel, actionCallback) {
-        toastItem.show(title, description, icon, type, duration, actionLabel, actionCallback);
+      function showToast(toast): void {
+        toastItem.dismissBeforeAction = !!toast.current;
+        toastItem.show(toast.title, toast.description, toast.icon, toast.type, toast.duration, toast.actionLabel, toast.actionCallback);
       }
 
       function hideToast() {
