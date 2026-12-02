@@ -1927,8 +1927,8 @@ Singleton {
       function showContextMenu(item: Item, itemsOrBuilder, onTriggered, options): bool {
         return ViewLayout.showContextMenu(api, item, itemsOrBuilder, onTriggered, options);
       }
-      function openSettings(item: Item): bool {
-        return ViewLayout.openSettings(api, item);
+      function openSettings(item: Item, options = null): bool {
+        return ViewLayout.openSettings(api, item, options);
       }
       property var settingsOwner: null
       property int _pendingSettingsSaves: 0

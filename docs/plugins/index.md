@@ -202,9 +202,13 @@ edge or the panel work area and also supports panels on barless outputs.
 In a desktop widget using `DraggableDesktopWidget`, the host composes the
 widget actions with the wrapper's existing menu, including one placed Settings
 row where supported. Elsewhere the standard Settings row opens the plugin-wide
-editor. Explicit `openSettings(item)` always requests the plugin-wide editor;
-it won't replace a dirty dialog that refuses to close. Main, settings pages,
-retired views and items outside a compatible host cannot open a menu this way.
+editor. Explicit `openSettings(item, options)` always requests the plugin-wide
+editor. From a plugin panel, use `pluginApi.openSettings(item, { closeSource: true })`
+to have the host close that panel only after the editor is presented. A refused
+request or cancelling a dirty dialog's discard prompt leaves the panel open.
+With the option omitted (or on other surfaces), `openSettings` does not close
+the source view. Main, settings pages, retired views and items outside a
+compatible host cannot use these requests.
 
 ### What each entry point receives
 

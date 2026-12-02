@@ -19,6 +19,7 @@ QtObject {
   property var extraRows: null
   property var triggerExtra: null
   property var openNativeSettings: null
+  property var closeSourcePanel: null
 
   // The native bar adapter has no plugin manifest or settings context.
   readonly property PluginInstanceApi _pluginApi: api as PluginInstanceApi
@@ -38,7 +39,7 @@ QtObject {
     return available && !!screen && !!api && api === requester && !!view?.visible && !!item?.visible && contains(item, view) && (_pluginApi?.settingsContext?.current() ?? true);
   }
 
-  function openSettings(item: Item): bool {
+  function openSettings(item: Item, options = null): bool {
     const requester = api;
     if (!accepts(requester, item) || !canOpenSettings)
       return false;
@@ -46,9 +47,18 @@ QtObject {
     if (!popup)
       return false;
     const key = placementKey;
+    const host = root;
+    const sourceView = view;
+    const sourceScreen = screen;
+    const current = () => !!host && host.view === sourceView && host.screen === sourceScreen && host.placementKey === key && host.accepts(requester, item);
     if (openNativeSettings)
       return openNativeSettings() !== false;
-    return BarService.openPluginSettingsIn(popup, screen, _pluginApi?.manifest, () => root.accepts(requester, item) && root.placementKey === key);
+    const closePanel = options?.closeSource === true ? closeSourcePanel : null;
+    const onPresented = closePanel ? () => {
+      if (current())
+        closePanel();
+    } : null;
+    return BarService.openPluginSettingsIn(popup, sourceScreen, _pluginApi?.manifest, current, onPresented);
   }
 
   function anchorFor(item, anchor): var {

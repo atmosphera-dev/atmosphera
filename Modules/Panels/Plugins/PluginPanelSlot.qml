@@ -59,6 +59,7 @@ SmartPanel {
     available: root.isPanelVisible && !root.isClosing
     placementKey: root.presentationGeneration
     workArea: root.panelWorkArea
+    closeSourcePanel: () => root.close()
   }
 
   // Pass through anchor properties from plugin panel content.

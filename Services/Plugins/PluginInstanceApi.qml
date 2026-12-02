@@ -226,8 +226,8 @@ QtObject {
     return ViewLayout.showContextMenu(root, item, itemsOrBuilder, onTriggered, options);
   }
 
-  function openSettings(item: Item): bool {
-    return ViewLayout.openSettings(root, item);
+  function openSettings(item: Item, options = null): bool {
+    return ViewLayout.openSettings(root, item, options);
   }
 
   function openPanel(screen, buttonItem) {

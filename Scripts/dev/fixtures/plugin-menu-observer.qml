@@ -6,7 +6,9 @@ import qs.Services.Plugins
 import qs.Services.UI
 
 IpcHandler {
+  id: root
   target: "menuFixture"
+  property var panelAtClose: null
 
   function quit(): void {
     Qt.quit();
@@ -88,6 +90,78 @@ IpcHandler {
 
   function closePopup(output: string): bool {
     return PanelService.popupMenuWindows[output]?.close() ?? false;
+  }
+
+  function armPanelGear(output: string, closeSource: bool): void {
+    const item = view(output, "panel");
+    item.panelGear.closeSource = closeSource;
+    const panel = PanelService.openedPanel;
+    panelAtClose = null;
+    function closing() {
+      if (!panel.isClosing)
+        return;
+      panel.isClosingChanged.disconnect(closing);
+      root.panelAtClose = root.presentedEditor(output);
+    }
+    panel.isClosingChanged.connect(closing);
+  }
+
+  function requestPanelSettings(output: string): bool {
+    // An existing modal covers the source gear. Exercise the same plugin
+    // handler without bypassing the view API or the popup's close admission.
+    return view(output, "panel").requestPanelSettings(true);
+  }
+
+  function presentedEditor(output): var {
+    const popup = PanelService.popupMenuWindows[output];
+    const dialog = popup?.popupContentItem;
+    return popup?.visible && popup.hasDialog && dialog?.opened && dialog.loadedPage() ? {
+                                                                                          plugin: dialog.currentPlugin?.id,
+                                                                                          instance: dialog.isInstance
+                                                                                        } : null;
+  }
+
+  function findButton(item, label): var {
+    if (!item?.visible)
+      return null;
+    if (item.text === label && item.enabled && rect(item))
+      return item;
+    for (const child of item.children) {
+      const button = findButton(child, label);
+      if (button)
+        return button;
+    }
+    return null;
+  }
+
+  function closeSourceState(output: string): string {
+    const popup = PanelService.popupMenuWindows[output];
+    const dialog = popup?.hasDialog ? popup.popupContentItem : null;
+    const item = view(output, "panel");
+    const panel = PanelService.openedPanel;
+    const panelActive = panel?.screen?.name === output && panel.currentPluginId === "menu-fixture";
+    const discardPending = dialog?.discardPending ?? false;
+    const overlay = dialog?.contentItem?.parent?.parent;
+    const gear = panelActive ? item?.panelGear : null;
+    const edit = findButton(dialog?.loadedPage(), "Toggle fixture draft");
+    const cancel = discardPending ? findButton(overlay, I18n.tr("common.cancel")) : null;
+    return JSON.stringify({
+                            ready: !!bar(output, 0)?.pluginApi?.settingsReady,
+                            gear: rect(gear),
+                            gearHovered: gear?.hovered ?? false,
+                            gearGestures: main()?.panelGearGestures,
+                            admitted: main()?.panelGearAdmitted,
+                            panelOpen: panelActive && panel.isPanelOpen,
+                            panelSettled: panelActive && panel.isPanelVisible && !panel.isClosing && !panel.openWatchdogActive,
+                            editor: presentedEditor(output),
+                            atClose: panelAtClose,
+                            dirty: dialog?.dirty ?? false,
+                            discardPending,
+                            edit: rect(edit),
+                            editHovered: edit?.hovered ?? false,
+                            cancel: rect(cancel),
+                            cancelHovered: cancel?.hovered ?? false
+                          });
   }
 
   function reload(): void {

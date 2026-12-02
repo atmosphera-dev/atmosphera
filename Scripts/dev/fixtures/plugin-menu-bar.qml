@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import qs.Commons
 import qs.Services.UI
+import qs.Widgets
 
 Rectangle {
   id: root
@@ -17,6 +18,7 @@ Rectangle {
   property real contentPreferredHeight: 130
   readonly property alias tile: tile
   readonly property alias gestureArea: gestureArea
+  readonly property alias panelGear: panelGearButton
   implicitWidth: 75
   implicitHeight: 75
   color: "steelblue"
@@ -36,6 +38,15 @@ Rectangle {
   }
   Component.onCompleted: registerView()
   onFixtureMainChanged: registerView()
+
+  function requestPanelSettings(closeSource): bool {
+    const main = fixtureMain;
+    main.panelGearGestures++;
+    main.panelGearAdmitted = closeSource ? pluginApi.openSettings(panelGearButton, {
+                                                                    closeSource: true
+                                                                  }) : pluginApi.openSettings(panelGearButton);
+    return main.panelGearAdmitted;
+  }
 
   Item {
     id: tile
@@ -143,5 +154,16 @@ Rectangle {
         root.closedAtDispatch = !PanelService.popupMenuWindows[root.screen.name]?.visible;
       }, options);
     }
+  }
+
+  NButton {
+    id: panelGearButton
+    visible: root.site === "panel"
+    anchors.top: parent.top
+    anchors.right: parent.right
+    icon: Icon.settings
+    text: "Settings"
+    property bool closeSource: false
+    onClicked: root.requestPanelSettings(closeSource)
   }
 }

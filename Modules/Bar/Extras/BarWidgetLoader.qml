@@ -55,8 +55,8 @@ Item {
       return ViewLayout.showContextMenu(coreApi, item, itemsOrBuilder, onTriggered, options);
     }
 
-    function openSettings(item: Item): bool {
-      return ViewLayout.openSettings(coreApi, item);
+    function openSettings(item: Item, options = null): bool {
+      return ViewLayout.openSettings(coreApi, item, options);
     }
   }
 
