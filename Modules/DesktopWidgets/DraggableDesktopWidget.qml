@@ -13,6 +13,16 @@ Item {
   property ShellScreen screen
   property var widgetData: null
   property int widgetIndex: -1
+  property QtObject _menuApi: null
+
+  readonly property PluginViewPresentation _pluginPresentation: PluginViewPresentation {
+    view: root
+    api: root._menuApi
+    screen: root.screen
+    placementKey: root.layoutOwner + ":" + root.widgetIndex + ":" + (root.widgetData?.id ?? "")
+    extraRows: root.contextMenuModel
+    triggerExtra: (action, popup) => root.captureContextMenuAction(popup)(action)
+  }
 
   property real defaultX: 100
   property real defaultY: 100
@@ -111,7 +121,7 @@ Item {
   }
 
   // The popup callback survives delegate replacement without looking up a new row.
-  function captureContextMenuAction() {
+  function captureContextMenuAction(popup) {
     var capturedScreen = root.screen;
     var index = root.widgetIndex;
     var owner = root.layoutOwner;
@@ -136,7 +146,7 @@ Item {
       }
       if (action === "widget-settings") {
         interaction.detach();
-        DesktopWidgetRegistry.openWidgetSettings(capturedScreen, index, editor.initialValue.id, editor.initialValue, undefined, anchor.x, anchor.y, anchor.width, anchor.height, editor);
+        DesktopWidgetRegistry.openWidgetSettings(capturedScreen, index, editor.initialValue.id, editor.initialValue, undefined, anchor.x, anchor.y, anchor.width, anchor.height, editor, popup);
         return true;
       }
       if (action === "reset") {

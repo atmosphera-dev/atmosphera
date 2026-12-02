@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Quickshell
 import Quickshell.Wayland
@@ -131,6 +133,8 @@ Variants {
         return Settings.data.bar.barType === "framed" ? ["top", "bottom", "left", "right"] : [pos];
       }
       delegate: Loader {
+        id: exclusionLoader
+        required property int modelData
         active: {
           if (!windowItem.windowLoaded || !windowItem.shouldBeActive)
             return false;
@@ -143,7 +147,7 @@ Variants {
 
         sourceComponent: BarExclusionZone {
           screen: windowItem.modelData
-          edge: modelData
+          edge: exclusionLoader.modelData
         }
 
         onLoaded: {
@@ -156,7 +160,16 @@ Variants {
     // Stays alive when bar is hidden to avoid Wayland surface churn crashes.
     // PopupMenuWindow manages its own visibility internally.
     Loader {
-      active: {
+      id: popupLoader
+      // A desktop placement can remain on an output where MainScreen is disabled.
+      active: windowItem.shouldBeActive || legacyAvailable || desktopAvailable
+      readonly property bool desktopAvailable: {
+        if (!Settings.data.desktopWidgets.enabled || !windowItem.modelData?.name)
+          return false;
+        const owner = DesktopWidgetRegistry.ownerForScreen(windowItem.modelData.name);
+        return DesktopWidgetRegistry.getWidgetsForMonitor(owner).length > 0;
+      }
+      readonly property bool legacyAvailable: {
         // Desktop widgets edit mode needs popup window on ALL screens
         if (DesktopWidgetRegistry.editMode && Settings.data.desktopWidgets.enabled) {
           return true;
@@ -173,9 +186,14 @@ Variants {
       asynchronous: false
 
       sourceComponent: PopupMenuWindow {
-        shellScreen: modelData
+        shellScreen: windowItem.modelData
+        legacyAvailable: popupLoader.legacyAvailable
       }
 
+      onLegacyAvailableChanged: {
+        if (legacyAvailable && item)
+          PanelService.popupMenuWindowRegistered(windowItem.modelData);
+      }
       onLoaded: {
         Logger.d("AllScreens", "PopupMenuWindow created for", modelData?.name);
       }

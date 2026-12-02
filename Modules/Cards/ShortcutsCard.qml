@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -7,12 +9,16 @@ import qs.Modules.Panels.ControlCenter
 import qs.Widgets
 
 RowLayout {
+  id: card
+  required property ShellScreen screen
+  required property real shortcutsHeight
+  property rect menuWorkArea
   Layout.fillWidth: true
   spacing: Style.marginL
 
   NBox {
     Layout.fillWidth: true
-    Layout.preferredHeight: root.shortcutsHeight
+    Layout.preferredHeight: card.shortcutsHeight
     visible: Settings.data.controlCenter.shortcuts.left.length > 0
 
     RowLayout {
@@ -32,7 +38,8 @@ RowLayout {
 
           Layout.fillWidth: false
           widgetId: (modelData.id !== undefined ? modelData.id : "")
-          widgetScreen: root.screen
+          widgetScreen: card.screen
+          menuWorkArea: card.menuWorkArea
           listSection: "left"
           widgetProps: {
             "widgetId": modelData.id,
@@ -53,7 +60,7 @@ RowLayout {
 
   NBox {
     Layout.fillWidth: true
-    Layout.preferredHeight: root.shortcutsHeight
+    Layout.preferredHeight: card.shortcutsHeight
     visible: Settings.data.controlCenter.shortcuts.right.length > 0
 
     RowLayout {
@@ -73,7 +80,8 @@ RowLayout {
 
           Layout.fillWidth: false
           widgetId: (modelData.id !== undefined ? modelData.id : "")
-          widgetScreen: root.screen
+          widgetScreen: card.screen
+          menuWorkArea: card.menuWorkArea
           listSection: "right"
           widgetProps: {
             "widgetId": modelData.id,

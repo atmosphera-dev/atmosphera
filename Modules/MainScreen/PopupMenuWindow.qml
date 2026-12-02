@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Wayland
 import qs.Commons
 import qs.Services.Compositor
+import qs.Services.Plugins
 import qs.Services.UI
 import qs.Widgets
 
@@ -14,6 +15,8 @@ PanelWindow {
   id: root
 
   required property ShellScreen shellScreen
+  screen: shellScreen
+  property bool legacyAvailable: true
   property string windowType: "popupmenu"  // Used for namespace and registration
   property int presentationGeneration: 0
   property int _contentGeneration: 0
@@ -93,12 +96,134 @@ PanelWindow {
   // Load TrayMenu as the default content
   Loader {
     id: trayMenuLoader
+    active: root.legacyAvailable
     source: Quickshell.shellDir + "/Modules/Bar/Extras/TrayMenu.qml"
     onLoaded: {
       if (item) {
         item.shellScreen = root.shellScreen;
       }
     }
+  }
+
+  // An owned request snapshots its screen-local placement and its live view.
+  // The target guard also fences reused delegates at unchanged coordinates.
+  QtObject {
+    id: pluginRequest
+    property PluginViewPresentation host: null
+    property QtObject api: null
+    property Item view: null
+    property Item source: null
+    property Item target: null
+    property var localRect: null
+    property rect targetRect
+    property rect workArea
+    property rect barRect
+    property string barEdge
+    property var key: null
+    property var callback: null
+    property bool invalidated: false
+    readonly property bool current: !!host && host.view === view && host.screen === root.shellScreen && key === host.placementKey && host.accepts(api, source) && !!target?.visible && host.contains(target, view) && host.anchorRect(target, localRect) === targetRect && host.workArea === workArea && host.barRect === barRect && host.barEdge === barEdge
+                                    && pluginAnchor.valid
+    onCurrentChanged: {
+      if (current || invalidated || root._closing || root.popupContentItem !== pluginMenu)
+        return;
+      // Revoke dispatch now; closing here would clear inputs of this binding
+      // while it is still evaluating. Only end the presentation we revoked.
+      invalidated = true;
+      const contentGeneration = root._contentGeneration;
+      Qt.callLater(function () {
+        if (root.popupContentItem === pluginMenu && root._contentGeneration === contentGeneration)
+          root.close();
+      });
+    }
+    function clear() {
+      pluginAnchor.cancel();
+      callback = null;
+      host = null;
+      api = null;
+      view = null;
+      source = null;
+      target = null;
+      localRect = null;
+      key = null;
+      pluginMenu.model = [];
+    }
+  }
+
+  NPresentationAnchor {
+    id: pluginAnchor
+  }
+
+  Item {
+    id: pluginOrigin
+  }
+
+  NPopupContextMenu {
+    id: pluginMenu
+    shellScreen: root.shellScreen
+    anchorItem: pluginOrigin
+    maxWidth: Math.max(1, pluginRequest.workArea.width - Style.margin2M)
+    maxHeight: Math.max(1, pluginRequest.workArea.height - Style.margin2M)
+    anchor.rect.x: {
+      const target = pluginRequest.targetRect;
+      const edge = pluginRequest.barEdge;
+      const bar = pluginRequest.barRect;
+      const bounds = pluginRequest.workArea;
+      const left = bounds.x + Style.marginM;
+      const right = bounds.x + bounds.width - Style.marginM - implicitWidth;
+      const x = edge === "left" ? bar.x + bar.width + Style.marginM : edge === "right" ? bar.x - implicitWidth - Style.marginM : target.x + (target.width - implicitWidth) / 2;
+      return Math.max(left, Math.min(right, x));
+    }
+    anchor.rect.y: {
+      const target = pluginRequest.targetRect;
+      const edge = pluginRequest.barEdge;
+      const bar = pluginRequest.barRect;
+      const bounds = pluginRequest.workArea;
+      const top = bounds.y + Style.marginM;
+      const bottom = bounds.y + bounds.height - Style.marginM;
+      let y = target.y + (target.height - implicitHeight) / 2;
+      if (edge === "top")
+        y = bar.y + bar.height + Style.marginS;
+      else if (edge === "bottom")
+        y = bar.y - implicitHeight - Style.marginS;
+      else if (edge === "none")
+        y = target.y + target.height + Style.marginS + implicitHeight <= bottom ? target.y + target.height + Style.marginS : target.y - implicitHeight - Style.marginS;
+      return Math.max(top, Math.min(bottom - implicitHeight, y));
+    }
+    onTriggered: (action, row) => {
+      const callback = pluginRequest.current && !pluginRequest.invalidated ? pluginRequest.callback : null;
+      if (root.popupContentItem === pluginMenu && root.close() && callback)
+        callback(action, row);
+    }
+  }
+
+  function showPluginMenu(host, api, source, target, localRect, rows, generation, callback) {
+    if (generation !== presentationGeneration || popupContentItem)
+      return false;
+    pluginRequest.invalidated = false;
+    pluginRequest.api = api;
+    pluginRequest.view = host.view;
+    pluginRequest.source = source;
+    pluginRequest.target = target;
+    pluginRequest.localRect = localRect;
+    pluginRequest.targetRect = host.anchorRect(target, localRect);
+    pluginRequest.workArea = host.workArea;
+    pluginRequest.barRect = host.barRect;
+    pluginRequest.barEdge = host.barEdge;
+    pluginRequest.key = host.placementKey;
+    pluginAnchor.request(target, undefined, source);
+    pluginRequest.host = host;
+    if (!pluginRequest.current) {
+      pluginRequest.clear();
+      return false;
+    }
+    pluginRequest.callback = callback;
+    pluginMenu.model = rows;
+    pluginMenu.calculateWidth();
+    popupContentItem = pluginMenu;
+    pluginMenu.visible = true;
+    open();
+    return true;
   }
 
   // Dynamic context menu - created as child of this window (Top layer) so input works correctly
@@ -217,6 +342,8 @@ PanelWindow {
     popupContentItem = null;
     hasDialog = false;
     dynamicMenuCallback = null;
+    if (content === pluginMenu)
+      pluginRequest.clear();
     if (dynamicMenu !== content)
       dynamicMenu.close();
     _closing = false;

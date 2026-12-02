@@ -52,6 +52,15 @@ SmartPanel {
     readonly property string tooltipDirection: ViewLayout.tooltipDirection(barPosition)
   }
 
+  readonly property PluginViewPresentation _pluginPresentation: PluginViewPresentation {
+    view: root.pluginInstance as Item
+    api: root.currentPluginApi
+    screen: root.screen
+    available: root.isPanelVisible && !root.isClosing
+    placementKey: root.presentationGeneration
+    workArea: root.panelWorkArea
+  }
+
   // Pass through anchor properties from plugin panel content.
   // If the plugin exposes a single `corner` position string, derive all
   // four anchors from it (same pattern as ControlCenter/Dock/Launcher —

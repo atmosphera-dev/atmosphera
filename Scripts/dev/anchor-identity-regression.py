@@ -48,6 +48,14 @@ PROBE = r'''
     }
     DockMenu { id: identityDock }
     NPopupContextMenu { id: identityContext; model: [{label: "Context A"}] }
+    Repeater {
+      id: identityRows
+      model: [{id: "row-a"}]
+      delegate: Item {
+        required property var modelData
+        width: 100; height: 40
+      }
+    }
   }
   Timer {
     interval: 100; running: true; repeat: true
@@ -109,10 +117,19 @@ PROBE = r'''
         identityContext.close(); identitySlot.item.modelData = a;
         identityDock.show(identitySlot.item.dockAnchor, {appId: a.id}, screen);
         identitySlot.item.modelData = b;
-      } else {
+      } else if (shellRoot._identityPhase === 8) {
         if (shellRoot._identityTicks < 8) return;
         console.log("IDENTITY_RESULT " + JSON.stringify({case: "dock-reused", menuVisible: identityDock.visible}));
-        identityDock.hide(); identityFixture.running = false; Qt.quit();
+        identityDock.hide();
+        PanelService.showContextMenu(identityContext, identitySlot.item, screen, identityRows.itemAt(0));
+      } else if (shellRoot._identityPhase === 9) {
+        const row = identityRows.itemAt(0);
+        console.log("IDENTITY_RESULT " + JSON.stringify({case: "model-role-open", popupVisible: popup.visible,
+          rowVisible: identityContext.visible && shellRoot._identityText(identityContext.contentItem, "Context A")}));
+        row.modelData = {id: "row-b"};
+        console.log("IDENTITY_RESULT " + JSON.stringify({case: "model-role-reused", sameDelegate: row === identityRows.itemAt(0),
+          popupVisible: popup.visible, menuVisible: identityContext.visible}));
+        identityFixture.running = false; Qt.quit();
       }
       shellRoot._identityPhase++;
       shellRoot._identityTicks = 0;
@@ -151,7 +168,9 @@ def main():
                 dict(case='destroyed-pending', pending=True, popupVisible=False, menuVisible=False),
                 dict(case='normal-b', popupVisible=True, menuVisible=True, textVisible=True),
                 dict(case='normal-delayed-a', pending=True, popupVisible=True, menuVisible=True, textVisible=True),
-                dict(case='context-reused', menuVisible=False), dict(case='dock-reused', menuVisible=False)]
+                 dict(case='context-reused', menuVisible=False), dict(case='dock-reused', menuVisible=False),
+                 dict(case='model-role-open', popupVisible=True, rowVisible=True),
+                 dict(case='model-role-reused', sameDelegate=True, popupVisible=False, menuVisible=False)]
     receipt = dict(passed=not errors and rows == expected, cases=rows, qml_errors=errors)
     write_receipt(work, receipt, execution)
     print(json.dumps(receipt, indent=2))

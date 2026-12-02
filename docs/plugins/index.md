@@ -164,6 +164,48 @@ desktop widget receives the runtime API of its **instance** (see
 A generic settings page receives a distinct selected editor API: plugin scope
 from Settings -> Plugins, instance scope from a placed widget's Settings route.
 
+### Context menus and Settings
+
+In a bar, control-center, panel, or desktop view, pass the requesting `Item`
+to the runtime API. The host finds that view through its visual parent chain;
+it doesn't infer the view from the plugin, placement, or current screen.
+
+```qml
+onRightClicked: pluginApi.showContextMenu(root, () => [
+  { id: "pin", label: pluginApi.tr("pin"), checked: root.pinned },
+  { id: "clear", label: pluginApi.tr("clear"), enabled: root.hasEntries }
+], action => root.applyAction(action))
+
+// For a gear button or other explicit shortcut:
+onClicked: pluginApi.openSettings(root)
+```
+
+Pass an array or a builder called once per open. Rows are flat and snapshotted:
+`id` (string or number), `label`, optional `icon`, `enabled`, `visible`,
+`checked`, `isSeparator`, and `reserveIconSpace`. Supplying a Boolean `checked`
+makes a row checkable; the callback owns changes to plugin state. A separator
+does not need an ID or label. The callback receives only the selected ID, once
+and after the host closes the menu. Dismissal and stale views don't dispatch.
+
+`icon` accepts an icon registry key or a resolved icon descriptor, including a
+glyph or `{ type: "svg", source: url }`. When `icon` is omitted, optional
+`action` selects the standard action icon (for example, `"open-calendar"`).
+An explicit icon overrides the fallback; `null` suppresses it. `action` does
+not change the ID delivered to the callback.
+
+The menu defaults to the requesting item. `options.anchor` can be a visible
+item in the same view or a point/rect in the requesting item's coordinates,
+for example `{ anchor: tile, kind: "content" }`. `kind: "content"` omits the
+host's standard entries. Don't pass a screen or window. The host uses the bar
+edge or the panel work area and also supports panels on barless outputs.
+
+In a desktop widget using `DraggableDesktopWidget`, the host composes the
+widget actions with the wrapper's existing menu, including one placed Settings
+row where supported. Elsewhere the standard Settings row opens the plugin-wide
+editor. Explicit `openSettings(item)` always requests the plugin-wide editor;
+it won't replace a dirty dialog that refuses to close. Main, settings pages,
+retired views and items outside a compatible host cannot open a menu this way.
+
 ### What each entry point receives
 
 Every entry point receives `pluginApi`. The table lists the other values the

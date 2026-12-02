@@ -81,6 +81,11 @@ Singleton {
 
   // Get popup menu window for a screen
   function getPopupMenuWindow(screen) {
+    const popup = getPluginPopupMenuWindow(screen);
+    return popup?.legacyAvailable === false ? null : popup;
+  }
+
+  function getPluginPopupMenuWindow(screen) {
     if (!screen)
       return null;
     return popupMenuWindows[screen.name] || null;

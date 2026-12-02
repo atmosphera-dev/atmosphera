@@ -222,6 +222,14 @@ QtObject {
     return ViewLayout.layoutFor(item);
   }
 
+  function showContextMenu(item: Item, itemsOrBuilder, onTriggered, options): bool {
+    return ViewLayout.showContextMenu(root, item, itemsOrBuilder, onTriggered, options);
+  }
+
+  function openSettings(item: Item): bool {
+    return ViewLayout.openSettings(root, item);
+  }
+
   function openPanel(screen, buttonItem) {
     return Service.invokePluginPanel(pluginId, "open", screen, buttonItem, root);
   }

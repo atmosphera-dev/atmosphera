@@ -1914,6 +1914,7 @@ Singleton {
   Component {
     id: pluginApiFactory
     QtObject {
+      id: api
       // Plugin-specific
       required property string selectedPluginId
       required property string selectedPluginDir
@@ -1922,6 +1923,12 @@ Singleton {
       readonly property string dataDir: Registry.getPluginDataDir(selectedPluginId)
       function layoutFor(item: Item): var {
         return ViewLayout.layoutFor(item);
+      }
+      function showContextMenu(item: Item, itemsOrBuilder, onTriggered, options): bool {
+        return ViewLayout.showContextMenu(api, item, itemsOrBuilder, onTriggered, options);
+      }
+      function openSettings(item: Item): bool {
+        return ViewLayout.openSettings(api, item);
       }
       property var settingsOwner: null
       property int _pendingSettingsSaves: 0

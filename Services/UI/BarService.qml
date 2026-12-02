@@ -712,6 +712,10 @@ Singleton {
       return;
     }
 
+    return openPluginSettingsIn(popupMenuWindow, screen, pluginManifest);
+  }
+
+  function openPluginSettingsIn(popupMenuWindow, screen, pluginManifest, current) {
     // Close any existing dialogs first to prevent stacking
     if (!closeExistingDialogs(popupMenuWindow))
       return false;
@@ -720,6 +724,8 @@ Singleton {
     var component = Qt.createComponent(Quickshell.shellDir + "/Widgets/NPluginSettingsPopup.qml");
 
     function instantiateAndOpen() {
+      if (!popupMenuWindow || (current && !current()))
+        return;
       var dialog = component.createObject(popupMenuWindow.dialogParent, {
                                             "showToastOnSave": true,
                                             "screen": screen
@@ -750,5 +756,6 @@ Singleton {
         }
       });
     }
+    return true;
   }
 }
