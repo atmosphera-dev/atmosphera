@@ -12,6 +12,12 @@ Singleton {
   property var activeOrder: []
   property var resolved: ({})
 
+  Component {
+    id: pluginFont
+
+    FontLoader {}
+  }
+
   // Register a plugin's icon set
   function register(pluginId, manifestData, pluginDir, urlFor) {
     var entry = {
@@ -25,13 +31,19 @@ Singleton {
     // Load the plugin's font if declared
     if (manifestData && manifestData.font && manifestData.font.file) {
       var fontPath = root._assetUrl(entry, manifestData.font.file);
-      entry._fontLoader = Qt.createQmlObject('import QtQuick; FontLoader { source: "' + fontPath + '" }', root, "font_" + pluginId);
+      entry._fontLoader = pluginFont.createObject(root, {
+                                                    source: fontPath
+                                                  });
+      if (!entry._fontLoader)
+        throw new Error("Could not create plugin font loader");
       entry._fontLoader.statusChanged.connect(function () {
-        if (entry._fontLoader.status === FontLoader.Ready) {
+        if (root.iconSets[pluginId] === entry && entry._fontLoader.status === FontLoader.Ready) {
           entry.fontName = entry._fontLoader.name;
           root.rebuildResolved();
         }
       });
+      if (entry._fontLoader.status === FontLoader.Ready)
+        entry.fontName = entry._fontLoader.name;
     }
 
     var nextIconSets = Object.assign({}, root.iconSets);

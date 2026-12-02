@@ -42,10 +42,8 @@ Item {
   implicitWidth: pill.width
   implicitHeight: pill.height
 
-  NPopupContextMenu {
-    id: contextMenu
-
-    model: {
+  function openWidgetMenu(item) {
+    root.pluginApi?.showContextMenu(item, () => {
       const items = [];
       const active = VPNService.activeConnections;
       for (let i = 0; i < active.length; ++i) {
@@ -54,7 +52,7 @@ Item {
                      "label": I18n.tr("actions.disconnect-vpn", {
                                         "name": conn.name
                                       }),
-                     "action": "disconnect:" + conn.uuid,
+                     "id": "disconnect:" + conn.uuid,
                      "icon": "shield-off"
                    });
       }
@@ -65,26 +63,13 @@ Item {
                      "label": I18n.tr("actions.connect-vpn", {
                                         "name": conn.name
                                       }),
-                     "action": "connect:" + conn.uuid,
+                     "id": "connect:" + conn.uuid,
                      "icon": "shield-lock"
                    });
       }
-      items.push({
-                   "label": I18n.tr("actions.widget-settings"),
-                   "action": "widget-settings"
-                 });
       return items;
-    }
-
-    onTriggered: action => {
-      contextMenu.close();
-      PanelService.closeContextMenu(screen);
-
+    }, action => {
       if (!action) {
-        return;
-      }
-      if (action === "widget-settings") {
-        BarService.openWidgetSettings(screen, section, sectionWidgetIndex, widgetId, widgetSettings);
         return;
       }
       if (action.startsWith("connect:")) {
@@ -96,7 +81,7 @@ Item {
         const uuid = action.substring("disconnect:".length);
         VPNService.disconnect(uuid);
       }
-    }
+    });
   }
 
   BarPill {
@@ -130,7 +115,7 @@ Item {
     forceOpen: !isBarVertical && root.displayMode === "alwaysShow"
     forceClose: isBarVertical || root.displayMode === "alwaysHide" || !pill.text
     onRightClicked: {
-      PanelService.showContextMenu(contextMenu, pill, screen);
+      root.openWidgetMenu(pill);
     }
     tooltipText: {
       if (pill.text !== "") {

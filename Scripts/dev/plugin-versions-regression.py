@@ -114,13 +114,35 @@ def check_store(workspace, source):
     retained.write_text(json.dumps(retained_data))
     check("stage reports the actual retained version's compatibility floor",
           lambda row: row.get("minNoctaliaVersion") == "99.0.0", run("stage", key, catalog.as_uri()))
+    check("stage leaves protected previous version in place without a snapshot",
+          lambda row: row["version"] == "1.0.0" and not list(folder.glob(".stage*")),
+          run("stage", key, catalog.as_uri()))
+
+    # A capture beyond the active/previous pair can be collected while the
+    # runtime is retiring. Activation must still use the exact staged bytes.
+    publish(catalog, "3.0.0", "captured")
+    run("stage", key, catalog.as_uri()).check_returncode()
+    active = json.loads((folder / ".versions.json").read_text())["active"]
+    run("activate", key, "3.0.0", "", "retained", str(os.getpid()), active, "3.0.0").check_returncode()
+    for version in ("4.0.0", "5.0.0"):
+        publish(catalog, version, version)
+        run("stage", key, catalog.as_uri()).check_returncode()
+        run("activate", key, version, "").check_returncode()
+    publish(catalog, "3.0.0", "different")
+    run("stage", key, catalog.as_uri()).check_returncode()
+    run("capture-ack", key, "retained").check_returncode()
+    pruned = not (folder / "3.0.0").exists()
+    check("activation restores the staged immutable bytes after capture pruning",
+          lambda row: pruned and row["manifest"]["version"] == "3.0.0"
+          and '"child-captured"' in (folder / "3.0.0" / "Child.qml").read_text()
+          and not list(folder.glob(".stage*")), run("activate", key, "3.0.0", ""))
 
     receipt = (folder / ".versions.json").read_bytes()
     cases = (("panel", "missing.qml"), ("settings", "as-directory"),
              ("wallpapers", "Panel.qml"), ("icons", "as-directory"),
              ("desktopWidgetSettings", False))
     for entry, value in cases:
-        manifest = publish(catalog, "3.0.0", "invalid")
+        manifest = publish(catalog, "6.0.0", "invalid")
         (catalog / key / "as-directory").mkdir(exist_ok=True)
         manifest["entryPoints"][entry] = value
         (catalog / key / "manifest.json").write_text(json.dumps(manifest))
@@ -131,7 +153,7 @@ def check_store(workspace, source):
             errors.append("reject invalid declared " + entry)
 
     literal_catalog = workspace / "source with 'quote' and %"
-    literal_manifest = publish(literal_catalog, "4.0.0", "literal")
+    literal_manifest = publish(literal_catalog, "7.0.0", "literal")
     literal_manifest["entryPoints"]["wallpapers"] = "."
     literal_manifest["entryPoints"]["futureEntry"] = {"format": "unknown"}
     (literal_catalog / key / "as-directory").mkdir()
@@ -140,7 +162,7 @@ def check_store(workspace, source):
     check("valid directory entry and unknown entry preserved on a literal path",
           lambda row: row["entryPoints"] == literal_manifest["entryPoints"], run("stage", key, local_url))
     check("catalog and payload share literal local path handling",
-          lambda row: row["plugins"][0]["version"] == "4.0.0", run("catalog", local_url))
+          lambda row: row["plugins"][0]["version"] == "7.0.0", run("catalog", local_url))
     for args in (("catalog", ""), ("stage", key, ""),
                  ("catalog", "file://"), ("stage", key, "file://")):
         result = run(*args)

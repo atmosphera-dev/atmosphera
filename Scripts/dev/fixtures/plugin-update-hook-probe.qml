@@ -76,12 +76,31 @@ ShellRoot {
       return;
     console.log("PLUGIN_UPDATE_HOOK_PASS: claimed " + root.step);
     if (updating) {
-      root.step = "rollback";
-      root.check(Service.rollbackPlugin(root.target), "notification ran with the replacement still locked");
+      root.step = "clear";
+      root.releasePresentation();
+      root.check(Service.clearPluginWorkingCopy(root.target, function (result) {
+        const api = Service.getPluginAPI(root.target);
+        if (!root.check(!result.ok && root.installed("1.1.0") && Registry.pluginWorkingCopy(root.target) === root.work + "working", "failed clear changed the installed or working selection"))
+          return;
+        if (!root.check(api?.mainInstance && api.pluginDir === root.work + "working" && api.manifest.version === "1.0.0" && api.manifest.entryPoints.main === "Main.qml", "failed clear did not recover the working runtime with its serving manifest"))
+          return;
+        console.log("PLUGIN_UPDATE_HOOK_PASS: failed clear restores the serving runtime, not the installed manifest");
+        root.liveMain = api.mainInstance;
+        root.watchPresentation();
+        root.step = "rollback";
+        root.check(Service.rollbackPlugin(root.target), "rollback after recovery was rejected");
+      }), "notification ran with the replacement still locked");
     } else {
       root.step = "unload";
       Service.disablePlugin(root.owner);
     }
+  }
+
+  function watchPresentation() {
+    root.releasePresentation = Service.registerPluginPresentation(root.target, function () {
+      ++root.closeCount;
+      Service.cancelPluginRetirement(root.target); // Keep Editing
+    });
   }
 
   function expectCancellation(vote, then) {
@@ -132,10 +151,7 @@ ShellRoot {
         if (!main?.pluginApi.pluginDir.endsWith("/working") || !Service.canPresentPlugin(root.target))
           return;
         root.liveMain = main;
-        root.releasePresentation = Service.registerPluginPresentation(root.target, function () {
-          ++root.closeCount;
-          Service.cancelPluginRetirement(root.target); // Keep Editing
-        });
+        root.watchPresentation();
         root.step = "decline";
         root.expectCancellation("false", function () {
           root.expectCancellation("throw", function () {
@@ -149,7 +165,13 @@ ShellRoot {
       } else if (root.step === "unload" && !root.main(root.owner)) {
         root.expectCancellation("true", function () {
           root.releasePresentation();
-          Qt.exit(0);
+          root.check(Service.clearPluginWorkingCopy(root.target, function (result) {
+            const api = Service.getPluginAPI(root.target);
+            if (!root.check(result.ok && !Registry.pluginWorkingCopy(root.target) && api?.mainInstance && api.pluginDir === Registry.getInstalledPluginDir(root.target) && api.manifest.version === "1.0.0", "clear retry after selecting a healthy version did not serve the installed runtime"))
+              return;
+            console.log("PLUGIN_UPDATE_HOOK_PASS: clear retry serves the installed runtime");
+            Qt.exit(0);
+          }), "clear retry was rejected");
         });
         // The cancellation callback must still check that the owner was gone.
         poll.stop();

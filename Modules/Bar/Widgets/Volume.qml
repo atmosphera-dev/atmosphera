@@ -109,38 +109,25 @@ Item {
     }
   }
 
-  NPopupContextMenu {
-    id: contextMenu
-
-    model: [
-      {
-        "label": I18n.tr("actions.toggle-mute"),
-        "action": "toggle-mute",
-        "icon": AudioService.muted ? "volume-off" : "volume"
-      },
-      {
-        "label": I18n.tr("actions.run-custom-command"),
-        "action": "custom-command",
-        "icon": "adjustments"
-      },
-      {
-        "label": I18n.tr("actions.widget-settings"),
-        "action": "widget-settings"
-      },
-    ]
-
-    onTriggered: action => {
-      contextMenu.close();
-      PanelService.closeContextMenu(screen);
-
+  function openWidgetMenu(item) {
+    root.pluginApi?.showContextMenu(item, () => [
+    {
+      "label": I18n.tr("actions.toggle-mute"),
+      "id": "toggle-mute",
+      "icon": AudioService.muted ? "volume-off" : "volume"
+    },
+    {
+      "label": I18n.tr("actions.run-custom-command"),
+      "id": "custom-command",
+      "icon": "adjustments"
+    },
+    ], action => {
       if (action === "toggle-mute") {
         AudioService.setOutputMuted(!AudioService.muted);
       } else if (action === "custom-command") {
         Quickshell.execDetached(["sh", "-c", middleClickCommand]);
-      } else if (action === "widget-settings") {
-        BarService.openWidgetSettings(screen, section, sectionWidgetIndex, widgetId, widgetSettings);
       }
-    }
+    });
   }
 
   BarPill {
@@ -197,7 +184,7 @@ Item {
       PanelService.getPanel("audioPanel", screen)?.toggle(this);
     }
     onRightClicked: {
-      PanelService.showContextMenu(contextMenu, pill, screen);
+      root.openWidgetMenu(pill);
     }
     onMiddleClicked: {
       Quickshell.execDetached(["sh", "-c", middleClickCommand]);

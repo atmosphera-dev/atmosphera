@@ -20,6 +20,8 @@ PopupWindow {
   property var anchorItem: null
   property ShellScreen shellScreen: null
   property real minWidth: 120
+  property real maxWidth: Infinity
+  property real maxHeight: 600
   property real calculatedWidth: 180
   property int presentationGeneration: 0
   property int widthGeneration: 0
@@ -59,8 +61,8 @@ PopupWindow {
     }
   }
 
-  implicitWidth: calculatedWidth
-  implicitHeight: Math.min(600, flickable.contentHeight + Style.margin2S)
+  implicitWidth: Math.min(maxWidth, calculatedWidth)
+  implicitHeight: Math.min(maxHeight, flickable.contentHeight + Style.margin2S)
   visible: false
   color: "transparent"
 
@@ -98,7 +100,7 @@ PopupWindow {
 
           let itemWidth = textMeasure.contentWidth + 8;
 
-          if (item.icon !== undefined) {
+          if (item.icon !== undefined || item.reserveIconSpace === true || item.checked !== undefined) {
             itemWidth += iconMeasure.width + Style.marginS;
           }
 
@@ -368,6 +370,15 @@ PopupWindow {
                     duration: Style.animationFast
                   }
                 }
+              }
+
+              AtmoIcon {
+                visible: menuItem.modelData.checked !== undefined
+                opacity: menuItem.modelData.checked === true ? 1.0 : 0.0
+                icon: Icon.check
+                pointSize: Style.fontSizeS
+                applyUiScale: false
+                color: AtmoColor.mOnSurface
               }
             }
 

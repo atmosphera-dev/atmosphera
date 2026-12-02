@@ -190,52 +190,13 @@
       "path": "Services/Plugins/Service.qml",
       "rule": "dynamic-qml",
       "node": "createQmlObject",
-      "nodeSha256": "cb784aa43e2266dfa90a08d60790165bd4fdaf121eeca39fb295051c3a084c4e",
-      "line": 1712,
-      "constructor": "\"iconRead_\" + pluginId",
-      "expressionSha256": "ff74189bae6e70815f9efae272da12fbb2adf14eb52dab113154bac6e3cad03e",
-      "disposition": "reviewed-construction",
-      "reason": "generated QML with interpolated values: injection class parked by the user, tracked in todos/command-injection-findings.md",
-      "key": "shell:Services/Plugins/Service.qml:dynamic-qml:createQmlObject:4"
-    },
-    {
-      "repository": "shell",
-      "path": "Services/Plugins/Service.qml",
-      "rule": "dynamic-qml",
-      "node": "createQmlObject",
-      "nodeSha256": "a7367e9160c9ed8aab332ee6cc2ea10350f2eda3e7292da1eec60ebb77d2ed33",
-      "line": 1749,
-      "constructor": "\"wpScan_\" + pluginId",
-      "expressionSha256": "0ef79b72be97004d28685e7334743ca03c919b0ee93bc7ce50873a8e650295b6",
-      "disposition": "reviewed-construction",
-      "reason": "generated QML with interpolated values: injection class parked by the user, tracked in todos/command-injection-findings.md",
-      "key": "shell:Services/Plugins/Service.qml:dynamic-qml:createQmlObject:5"
-    },
-    {
-      "repository": "shell",
-      "path": "Services/Plugins/Service.qml",
-      "rule": "dynamic-qml",
-      "node": "createQmlObject",
-      "nodeSha256": "b3684c23bd44cf396277b30801e6a4ce9023abcf481fb0a02354d1d5b382f188",
-      "line": 1777,
-      "constructor": "\"wpImg_\" + pluginId",
-      "expressionSha256": "c58ed8482de6894e60d5ba9322c41e97938d205b4f5f562d0c7e18e99a77bc32",
-      "disposition": "reviewed-construction",
-      "reason": "generated QML with interpolated values: injection class parked by the user, tracked in todos/command-injection-findings.md",
-      "key": "shell:Services/Plugins/Service.qml:dynamic-qml:createQmlObject:6"
-    },
-    {
-      "repository": "shell",
-      "path": "Services/Plugins/Service.qml",
-      "rule": "dynamic-qml",
-      "node": "createQmlObject",
       "nodeSha256": "bf5de6d42b31e644ef2eee59cce8056a915682995175282b21453d2341329f45",
       "line": 2244,
       "constructor": "\"ReadState_\" + Math.random().toString(36).substr(2, 9)",
       "expressionSha256": "597a123ea48965be331bba19daaa928d36f7f3f02f16470805cc5bfe5cc0b2c1",
       "disposition": "reviewed-construction",
       "reason": "generated QML with interpolated values: injection class parked by the user, tracked in todos/command-injection-findings.md",
-      "key": "shell:Services/Plugins/Service.qml:dynamic-qml:createQmlObject:9"
+      "key": "shell:Services/Plugins/Service.qml:dynamic-qml:createQmlObject:6"
     },
     {
       "repository": "shell",
@@ -248,7 +209,7 @@
       "expressionSha256": "ee7a3ae8e06000a07156dc35585b96ddb6814a718f85fc6c0db0463efba0df6d",
       "disposition": "reviewed-construction",
       "reason": "generated QML with interpolated values: injection class parked by the user, tracked in todos/command-injection-findings.md",
-      "key": "shell:Services/Plugins/Service.qml:dynamic-qml:createQmlObject:10"
+      "key": "shell:Services/Plugins/Service.qml:dynamic-qml:createQmlObject:7"
     },
     {
       "repository": "shell",
@@ -261,20 +222,20 @@
       "expressionSha256": "75462ad6ad3e20ecec687fa991f6e3806b12214b924ae3ff095f667fc75528fb",
       "disposition": "reviewed-construction",
       "reason": "generated QML with interpolated values: injection class parked by the user, tracked in todos/command-injection-findings.md",
-      "key": "shell:Services/Plugins/Service.qml:dynamic-qml:createQmlObject:11"
+      "key": "shell:Services/Plugins/Service.qml:dynamic-qml:createQmlObject:8"
     },
     {
       "repository": "shell",
       "path": "Services/Plugins/Service.qml",
       "rule": "dynamic-qml",
       "node": "createQmlObject",
-      "nodeSha256": "937de062547319c6dc7200f92e88a9327701c6a29ded1372ffd243f4c443c0e2",
-      "line": 2917,
+      "nodeSha256": "9262c10ce9809ad9a221ab787cc760208592b4364d74aa76faf3221caa549988",
+      "line": 3135,
       "constructor": "\"ManifestWatcher_\" + pluginId",
-      "expressionSha256": "82e389dd08ceeaec77f88f174ea80efe2d01df4abca917d739e0ebc37a4c86f6",
+      "expressionSha256": "05832c102d7cb4107ceafad01d63c2bf8c536f2fe8fe2d355024755be5242f56",
       "disposition": "reviewed-construction",
       "reason": "generated QML with interpolated values: injection class parked by the user, tracked in todos/command-injection-findings.md",
-      "key": "shell:Services/Plugins/Service.qml:dynamic-qml:createQmlObject:12"
+      "key": "shell:Services/Plugins/Service.qml:dynamic-qml:createQmlObject:9"
     },
     {
       "repository": "shell",
@@ -287,7 +248,7 @@
       "expressionSha256": "d257be53597184a396cc6f7aeaac7c4684eaf9b51dac3b897f36faab23c1ef94",
       "disposition": "reviewed-construction",
       "reason": "generated QML with interpolated values: injection class parked by the user, tracked in todos/command-injection-findings.md",
-      "key": "shell:Services/Plugins/Service.qml:dynamic-qml:createQmlObject:13"
+      "key": "shell:Services/Plugins/Service.qml:dynamic-qml:createQmlObject:10"
     },
     {
       "repository": "shell",
@@ -300,20 +261,7 @@
       "expressionSha256": "4ef13f61f736e84c4531871790ac1b4fe264213d880ad2b2fc7c877c3a597907",
       "disposition": "reviewed-construction",
       "reason": "generated QML with interpolated values: injection class parked by the user, tracked in todos/command-injection-findings.md",
-      "key": "shell:Services/Plugins/Service.qml:dynamic-qml:createQmlObject:14"
-    },
-    {
-      "repository": "shell",
-      "path": "Services/UI/IconRegistry.qml",
-      "rule": "dynamic-qml",
-      "node": "createQmlObject",
-      "nodeSha256": "7b33984f6dec94358442f81fed1ce4612d91ea820d096d528f12e192435ae159",
-      "line": 27,
-      "constructor": "\"font_\" + pluginId",
-      "expressionSha256": "1a8911f347f9fd739bec6f6a193ff853139a0a23399158780ac420987ce6a93c",
-      "disposition": "reviewed-construction",
-      "reason": "generated QML with interpolated values: injection class parked by the user, tracked in todos/command-injection-findings.md",
-      "key": "shell:Services/UI/IconRegistry.qml:dynamic-qml:createQmlObject:1"
+      "key": "shell:Services/Plugins/Service.qml:dynamic-qml:createQmlObject:11"
     },
     {
       "repository": "shell",

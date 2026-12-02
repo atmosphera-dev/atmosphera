@@ -152,31 +152,18 @@ Item {
     }
   }
 
-  NPopupContextMenu {
-    id: contextMenu
-
-    model: [
-      {
-        "label": I18n.tr("actions.open-calendar"),
-        "action": "open-calendar"
-      },
-      {
-        "label": I18n.tr("actions.widget-settings"),
-        "action": "widget-settings"
-      },
-    ]
-
-    onTriggered: action => {
-      // Close the context menu
-      contextMenu.close();
-      PanelService.closeContextMenu(screen);
-
+  function openWidgetMenu(item) {
+    root.pluginApi?.showContextMenu(item, () => [
+    {
+      "label": I18n.tr("actions.open-calendar"),
+      "id": "open-calendar",
+      "action": "open-calendar"
+    },
+    ], action => {
       if (action === "open-calendar") {
         PanelService.getPanel("clockPanel", screen)?.toggle(root);
-      } else if (action === "widget-settings") {
-        BarService.openWidgetSettings(screen, section, sectionWidgetIndex, widgetId, widgetSettings);
       }
-    }
+    });
   }
 
   // Build tooltip text with formatted time/date
@@ -207,7 +194,7 @@ Item {
     onClicked: mouse => {
       TooltipService.hide();
       if (mouse.button === Qt.RightButton) {
-        PanelService.showContextMenu(contextMenu, root, screen);
+        root.openWidgetMenu(root);
       } else {
         PanelService.getPanel("clockPanel", screen)?.toggle(this);
       }

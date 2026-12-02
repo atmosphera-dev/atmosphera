@@ -315,26 +315,6 @@ Item {
     border.width: root.layout?.capsuleBorderWidth ?? Style.capsuleBorderWidth
   }
 
-  NPopupContextMenu {
-    id: chevronContextMenu
-
-    model: [
-      {
-        "label": I18n.tr("actions.widget-settings"),
-        "action": "widget-settings"
-      },
-    ]
-
-    onTriggered: action => {
-      chevronContextMenu.close();
-      PanelService.closeContextMenu(screen);
-
-      if (action === "widget-settings") {
-        BarService.openWidgetSettings(screen, section, sectionWidgetIndex, widgetId, widgetSettings);
-      }
-    }
-  }
-
   Flow {
     id: trayFlow
     spacing: 0
@@ -378,7 +358,7 @@ Item {
         }
       }
       onClicked: toggleDrawer(this)
-      onRightClicked: PanelService.showContextMenu(chevronContextMenu, this, screen)
+      onRightClicked: root.pluginApi?.showContextMenu(chevronIconBefore, [])
     }
 
     // Pinned items
@@ -588,7 +568,7 @@ Item {
         }
       }
       onClicked: toggleDrawer(this)
-      onRightClicked: PanelService.showContextMenu(chevronContextMenu, this, screen)
+      onRightClicked: root.pluginApi?.showContextMenu(chevronIconAfter, [])
     }
   } // closes Flow
 }

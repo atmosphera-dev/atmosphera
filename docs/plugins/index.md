@@ -101,7 +101,7 @@ its target compositor.
 ### Intercepting updates of working copies
 
 From a running plugin, call `Service.registerUpdateInterceptor(pluginApi.pluginId,
-{claim, updated})` (`import qs.Services.Plugins`). The most recent registration
+{claim, updated, replayComplete})` (`import qs.Services.Plugins`). The most recent registration
 replaces the previous one with a warning. Call
 `Service.unregisterUpdateInterceptor(pluginApi.pluginId)` to release it;
 unloading the owner also releases it.
@@ -115,11 +115,26 @@ the built-in catalog refresh at startup.
 
 If claimed, the shell activates the new installed version without closing
 presentations or replacing the working-copy runtime. After activation it calls
-`updated({pluginId, oldVersion, newVersion, installedDir})` on the same
-registration, if still current. `installedDir` is the newly selected installed
-directory, not the working copy. This callback can schedule a replacement
-working copy. A failed activation reports the normal install error and does not
-call `updated`. The callback does not change the outcome of activation.
+`updated(event)` with `pluginId`, `activationId`, `oldVersion`, `newVersion`,
+`installedDir`, and `acknowledge()`. `activationId` is a monotonically increasing
+integer for that install key. It is unchanged on replay and differs on a fresh
+activation, even if a rollback or update selects the same version again.
+`installedDir` is the exact installed payload for that
+event, not the working copy. Call `event.acknowledge()` only after capturing
+the payload durably. The store keeps that version even across later updates
+until acknowledgement, owner unregistration (including unload or replacement),
+or target removal. The usual active/previous retention applies after release.
+
+If the owner registers again in the same shell session, unacknowledged events
+are redelivered only if their original payloads still exist. Events are emitted
+in activation order per target, without waiting for acknowledgement or for
+other targets. The optional `replayComplete()` callback fires once per current
+registration, asynchronously, after available pending events have been emitted
+or expired. Wait for it before reconciling against the current installed
+manifest. It does not mean the owner has finished capturing those events.
+Acknowledgements from an earlier registration do nothing. The callback can schedule a
+replacement working copy and does not change the outcome of activation. If
+the store did not commit the activation, no `updated` event is delivered.
 
 ```
 your-plugin/
@@ -163,6 +178,52 @@ desktop widget receives the runtime API of its **instance** (see
 [Instances](#instances)); Main and launcher providers use the plugin runtime API.
 A generic settings page receives a distinct selected editor API: plugin scope
 from Settings -> Plugins, instance scope from a placed widget's Settings route.
+
+### Context menus and Settings
+
+In a bar, control-center, panel, or desktop view, pass the requesting `Item`
+to the runtime API. The host finds that view through its visual parent chain;
+it doesn't infer the view from the plugin, placement, or current screen.
+
+```qml
+onRightClicked: pluginApi.showContextMenu(root, () => [
+  { id: "pin", label: pluginApi.tr("pin"), checked: root.pinned },
+  { id: "clear", label: pluginApi.tr("clear"), enabled: root.hasEntries }
+], action => root.applyAction(action))
+
+// For a gear button or other explicit shortcut:
+onClicked: pluginApi.openSettings(root)
+```
+
+Pass an array or a builder called once per open. Rows are flat and snapshotted:
+`id` (string or number), `label`, optional `icon`, `enabled`, `visible`,
+`checked`, `isSeparator`, and `reserveIconSpace`. Supplying a Boolean `checked`
+makes a row checkable; the callback owns changes to plugin state. A separator
+does not need an ID or label. The callback receives only the selected ID, once
+and after the host closes the menu. Dismissal and stale views don't dispatch.
+
+`icon` accepts an icon registry key or a resolved icon descriptor, including a
+glyph or `{ type: "svg", source: url }`. When `icon` is omitted, optional
+`action` selects the standard action icon (for example, `"open-calendar"`).
+An explicit icon overrides the fallback; `null` suppresses it. `action` does
+not change the ID delivered to the callback.
+
+The menu defaults to the requesting item. `options.anchor` can be a visible
+item in the same view or a point/rect in the requesting item's coordinates,
+for example `{ anchor: tile, kind: "content" }`. `kind: "content"` omits the
+host's standard entries. Don't pass a screen or window. The host uses the bar
+edge or the panel work area and also supports panels on barless outputs.
+
+In a desktop widget using `DraggableDesktopWidget`, the host composes the
+widget actions with the wrapper's existing menu, including one placed Settings
+row where supported. Elsewhere the standard Settings row opens the plugin-wide
+editor. Explicit `openSettings(item, options)` always requests the plugin-wide
+editor. From a plugin panel, use `pluginApi.openSettings(item, { closeSource: true })`
+to have the host close that panel only after the editor is presented. A refused
+request or cancelling a dirty dialog's discard prompt leaves the panel open.
+With the option omitted (or on other surfaces), `openSettings` does not close
+the source view. Main, settings pages, retired views and items outside a
+compatible host cannot use these requests.
 
 ### What each entry point receives
 

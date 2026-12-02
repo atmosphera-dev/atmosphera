@@ -191,9 +191,20 @@ Singleton {
       return;
     if (_registryWritePending) {
       _registryWritePending = false;
-      _registryWriting = true;
-      pluginsFileView.writeAdapter();
-    } else if (_reloadCallback) {
+      // Capture the latest registry at dispatch, not while another read or
+      // write owns the FileView. Identical writes emit no completion signal.
+      const snapshot = JSON.stringify({
+                                        version: (root._v5Pending || root._v6Pending) ? root._loadedVersion : root.currentVersion,
+                                        states: root.pluginStates,
+                                        sources: root.pluginSources
+                                      }, null, 2) + "\n";
+      if (snapshot !== pluginsFileView.text()) {
+        _registryWriting = true;
+        pluginsFileView.setText(snapshot);
+        return;
+      }
+    }
+    if (_reloadCallback) {
       _registryRead = {
         callback: _reloadCallback
       };
@@ -258,13 +269,6 @@ Singleton {
   property FileView pluginsFileView: FileView {
     id: pluginsFileView
     path: ""
-
-    adapter: JsonAdapter {
-      id: pluginStateAdapter
-      property int version: root.currentVersion
-      property var states: ({})
-      property list<var> sources: []
-    }
 
     onLoaded: {
       const operation = root._registryRead;
@@ -1186,10 +1190,6 @@ Singleton {
   }
 
   function save() {
-    pluginStateAdapter.version = (root._v5Pending || root._v6Pending) ? root._loadedVersion : root.currentVersion;
-    pluginStateAdapter.states = root.pluginStates;
-    pluginStateAdapter.sources = root.pluginSources;
-
     root._registryWritePending = true;
     Qt.callLater(root._pumpRegistry);
   }
