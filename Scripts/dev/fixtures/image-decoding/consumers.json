@@ -268,10 +268,10 @@
       "path": "Services/Plugins/Service.qml",
       "rule": "dynamic-qml",
       "node": "createQmlObject",
-      "nodeSha256": "937de062547319c6dc7200f92e88a9327701c6a29ded1372ffd243f4c443c0e2",
-      "line": 2917,
+      "nodeSha256": "9262c10ce9809ad9a221ab787cc760208592b4364d74aa76faf3221caa549988",
+      "line": 3135,
       "constructor": "\"ManifestWatcher_\" + pluginId",
-      "expressionSha256": "82e389dd08ceeaec77f88f174ea80efe2d01df4abca917d739e0ebc37a4c86f6",
+      "expressionSha256": "05832c102d7cb4107ceafad01d63c2bf8c536f2fe8fe2d355024755be5242f56",
       "disposition": "reviewed-construction",
       "reason": "generated QML with interpolated values: injection class parked by the user, tracked in todos/command-injection-findings.md",
       "key": "shell:Services/Plugins/Service.qml:dynamic-qml:createQmlObject:12"
