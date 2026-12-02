@@ -44,38 +44,26 @@ Item {
   implicitWidth: pill.width
   implicitHeight: pill.height
 
-  NPopupContextMenu {
-    id: contextMenu
-
-    model: [
-      {
-        "label": BluetoothService.enabled ? I18n.tr("actions.disable-bluetooth") : I18n.tr("actions.enable-bluetooth"),
-        "action": "toggle-bluetooth",
-        "icon": BluetoothService.enabled ? "bluetooth-off" : "bluetooth",
-        "enabled": !NetworkService.airplaneModeEnabled && BluetoothService.bluetoothAvailable
-      },
-      {
-        "label": I18n.tr("common.bluetooth") + " " + I18n.tr("tooltips.open-settings"),
-        "action": "bluetooth-settings"
-      },
-      {
-        "label": I18n.tr("actions.widget-settings"),
-        "action": "widget-settings"
-      },
-    ]
-
-    onTriggered: action => {
-      contextMenu.close();
-      PanelService.closeContextMenu(screen);
-
+  function openWidgetMenu(item) {
+    root.pluginApi?.showContextMenu(item, () => [
+    {
+      "label": BluetoothService.enabled ? I18n.tr("actions.disable-bluetooth") : I18n.tr("actions.enable-bluetooth"),
+      "id": "toggle-bluetooth",
+      "icon": BluetoothService.enabled ? "bluetooth-off" : "bluetooth",
+      "enabled": !NetworkService.airplaneModeEnabled && BluetoothService.bluetoothAvailable
+    },
+    {
+      "label": I18n.tr("common.bluetooth") + " " + I18n.tr("tooltips.open-settings"),
+      "id": "bluetooth-settings",
+      "action": "bluetooth-settings"
+    },
+    ], action => {
       if (action === "toggle-bluetooth") {
         BluetoothService.setBluetoothEnabled(!BluetoothService.enabled);
       } else if (action === "bluetooth-settings") {
         SettingsPanelService.openToTab(SettingsPanel.Tab.Connections, 1, screen);
-      } else if (action === "widget-settings") {
-        BarService.openWidgetSettings(screen, section, sectionWidgetIndex, widgetId, widgetSettings);
       }
-    }
+    });
   }
 
   BarPill {
@@ -109,7 +97,7 @@ Item {
         p.toggle(this);
     }
     onRightClicked: {
-      PanelService.showContextMenu(contextMenu, pill, screen);
+      root.openWidgetMenu(pill);
     }
     tooltipText: {
       if (PanelService.getPanel("bluetoothPanel", screen)?.isPanelOpen) {

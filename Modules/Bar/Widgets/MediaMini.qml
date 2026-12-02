@@ -163,26 +163,27 @@ Item {
   }
 
   // Context menu
-  NPopupContextMenu {
-    id: contextMenu
-    model: {
+  function openWidgetMenu(item) {
+    root.pluginApi?.showContextMenu(item, () => {
       var items = [];
       if (hasPlayer && MediaService.canPlay) {
         items.push({
                      "label": MediaService.isPlaying ? I18n.tr("common.pause") : I18n.tr("common.play"),
-                     "action": "play-pause",
+                     "id": "play-pause",
                      "icon": MediaService.isPlaying ? "media-pause" : "media-play"
                    });
       }
       if (hasPlayer && MediaService.canGoPrevious) {
         items.push({
                      "label": I18n.tr("common.previous"),
+                     "id": "previous",
                      "action": "previous"
                    });
       }
       if (hasPlayer && MediaService.canGoNext) {
         items.push({
                      "label": I18n.tr("common.next"),
+                     "id": "next",
                      "action": "next"
                    });
       }
@@ -194,7 +195,7 @@ Item {
           var isCurrent = (i === MediaService.selectedPlayerIndex);
           items.push({
                        "label": players[i].identity,
-                       "action": "player-" + i,
+                       "id": "player-" + i,
                        "icon": isCurrent ? "check" : "disc",
                        "enabled": true,
                        "visible": true
@@ -202,17 +203,8 @@ Item {
         }
       }
 
-      items.push({
-                   "label": I18n.tr("actions.widget-settings"),
-                   "action": "widget-settings"
-                 });
       return items;
-    }
-
-    onTriggered: action => {
-      contextMenu.close();
-      PanelService.closeContextMenu(screen);
-
+    }, action => {
       if (action === "play-pause")
         MediaService.playPause();
       else if (action === "previous")
@@ -224,10 +216,8 @@ Item {
         if (!isNaN(idx)) {
           MediaService.switchToPlayer(idx);
         }
-      } else if (action === "widget-settings") {
-        BarService.openWidgetSettings(screen, section, sectionWidgetIndex, widgetId, widgetSettings);
       }
-    }
+    });
   }
 
   // Main container - stays at content size, pixel-perfect centered in parent
@@ -398,7 +388,7 @@ Item {
       if (mouse.button === Qt.LeftButton) {
         PanelService.getPanel("mediaPlayerPanel", screen)?.toggle(container);
       } else if (mouse.button === Qt.RightButton) {
-        PanelService.showContextMenu(contextMenu, container, screen);
+        root.openWidgetMenu(container);
       } else if (mouse.button === Qt.MiddleButton && hasPlayer) {
         MediaService.playPause();
       } else if (mouse.button === Qt.ForwardButton && hasPlayer) {

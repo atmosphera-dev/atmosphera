@@ -19,6 +19,7 @@ import qs.Widgets
 // Bar Component
 Item {
   id: root
+  property point screenOrigin: Qt.point(0, 0)
 
   // This property will be set by MainScreen
   property ShellScreen screen: null
@@ -87,6 +88,8 @@ Item {
   readonly property real barFontSize: Style.getBarFontSizeForDensity(barHeight, capsuleHeight, barIsVertical)
 
   readonly property QtObject widgetLayout: QtObject {
+    readonly property point screenOrigin: root.screenOrigin
+    readonly property rect screenRect: Qt.rect(screenOrigin.x, screenOrigin.y, root.width, root.height)
     readonly property string barPosition: root.barPosition
     readonly property string barDensity: root.barDensity
     readonly property real barHeight: root.barHeight

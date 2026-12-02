@@ -77,37 +77,25 @@ AtmoIconButton {
   visible: !((hideWhenZero && NotificationService.historyModel.count === 0) || (hideWhenZeroUnread && count === 0))
   opacity: !((hideWhenZero && NotificationService.historyModel.count === 0) || (hideWhenZeroUnread && count === 0)) ? 1.0 : 0.0
 
-  NPopupContextMenu {
-    id: contextMenu
-
-    model: [
-      {
-        "label": NotificationService.doNotDisturb ? I18n.tr("actions.disable-dnd") : I18n.tr("actions.enable-dnd"),
-        "action": "toggle-dnd",
-        "icon": NotificationService.doNotDisturb ? "bell" : "bell-off"
-      },
-      {
-        "label": I18n.tr("actions.clear-history"),
-        "action": "clear-history"
-      },
-      {
-        "label": I18n.tr("actions.widget-settings"),
-        "action": "widget-settings"
-      },
-    ]
-
-    onTriggered: action => {
-      contextMenu.close();
-      PanelService.closeContextMenu(screen);
-
+  function openWidgetMenu(item) {
+    root.pluginApi?.showContextMenu(item, () => [
+    {
+      "label": NotificationService.doNotDisturb ? I18n.tr("actions.disable-dnd") : I18n.tr("actions.enable-dnd"),
+      "id": "toggle-dnd",
+      "icon": NotificationService.doNotDisturb ? "bell" : "bell-off"
+    },
+    {
+      "label": I18n.tr("actions.clear-history"),
+      "id": "clear-history",
+      "action": "clear-history"
+    },
+    ], action => {
       if (action === "toggle-dnd") {
         NotificationService.doNotDisturb = !NotificationService.doNotDisturb;
       } else if (action === "clear-history") {
         NotificationService.clearHistory();
-      } else if (action === "widget-settings") {
-        BarService.openWidgetSettings(screen, section, sectionWidgetIndex, widgetId, widgetSettings);
       }
-    }
+    });
   }
 
   onClicked: {
@@ -116,7 +104,7 @@ AtmoIconButton {
   }
 
   onRightClicked: {
-    PanelService.showContextMenu(contextMenu, root, screen);
+    root.openWidgetMenu(root);
   }
 
   Loader {

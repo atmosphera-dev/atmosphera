@@ -339,6 +339,9 @@ Variants {
                 if (_isPlugin) {
                   syncPluginContext();
                   _repointInstanceApi();
+                  const wrapper = item as DraggableDesktopWidget;
+                  if (wrapper)
+                    wrapper._menuApi = Qt.binding(() => widgetLoader._placedApi);
                 }
                 item.parent = widgetsContainer;
               }

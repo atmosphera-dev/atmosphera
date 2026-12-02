@@ -44,38 +44,26 @@ Item {
   implicitWidth: pill.width
   implicitHeight: pill.height
 
-  NPopupContextMenu {
-    id: contextMenu
-
-    model: [
-      {
-        "label": NetworkService.wifiEnabled ? I18n.tr("actions.disable-wifi") : I18n.tr("actions.enable-wifi"),
-        "action": "toggle-wifi",
-        "icon": NetworkService.wifiEnabled ? "wifi-off" : "wifi",
-        "enabled": !NetworkService.airplaneModeEnabled && NetworkService.wifiAvailable
-      },
-      {
-        "label": I18n.tr("common.wifi") + " " + I18n.tr("tooltips.open-settings"),
-        "action": "wifi-settings"
-      },
-      {
-        "label": I18n.tr("actions.widget-settings"),
-        "action": "widget-settings"
-      },
-    ]
-
-    onTriggered: action => {
-      contextMenu.close();
-      PanelService.closeContextMenu(screen);
-
+  function openWidgetMenu(item) {
+    root.pluginApi?.showContextMenu(item, () => [
+    {
+      "label": NetworkService.wifiEnabled ? I18n.tr("actions.disable-wifi") : I18n.tr("actions.enable-wifi"),
+      "id": "toggle-wifi",
+      "icon": NetworkService.wifiEnabled ? "wifi-off" : "wifi",
+      "enabled": !NetworkService.airplaneModeEnabled && NetworkService.wifiAvailable
+    },
+    {
+      "label": I18n.tr("common.wifi") + " " + I18n.tr("tooltips.open-settings"),
+      "id": "wifi-settings",
+      "action": "wifi-settings"
+    },
+    ], action => {
       if (action === "toggle-wifi") {
         NetworkService.setWifiEnabled(!NetworkService.wifiEnabled);
       } else if (action === "wifi-settings") {
         SettingsPanelService.openToTab(SettingsPanel.Tab.Connections, 0, screen);
-      } else if (action === "widget-settings") {
-        BarService.openWidgetSettings(screen, section, sectionWidgetIndex, widgetId, widgetSettings);
       }
-    }
+    });
   }
 
   BarPill {
@@ -95,7 +83,7 @@ Item {
       panel?.toggle(this);
     }
     onRightClicked: {
-      PanelService.showContextMenu(contextMenu, pill, screen);
+      root.openWidgetMenu(pill);
     }
     tooltipText: {
       if (PanelService.getPanel("networkPanel", screen)?.isPanelOpen) {

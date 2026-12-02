@@ -10,6 +10,15 @@ Item {
   required property string widgetId
   required property var widgetScreen
   required property var widgetProps
+  property rect menuWorkArea: Qt.rect(0, 0, widgetScreen?.width ?? 0, widgetScreen?.height ?? 0)
+
+  readonly property PluginViewPresentation _pluginPresentation: PluginViewPresentation {
+    view: loader.item as Item
+    api: root._placedApi
+    screen: root.widgetScreen
+    placementKey: root.listSection + ":" + root.sectionIndex + ":" + root.widgetId
+    workArea: root.menuWorkArea
+  }
   // Shortcut list the widget is placed in ("left" or "right"); the placement
   // of a plugin instance (plugin-instances design, 4).
   property string listSection: ""

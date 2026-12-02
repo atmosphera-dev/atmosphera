@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -148,7 +150,11 @@ SmartPanel {
 
     Component {
       id: shortcutsCard
-      ShortcutsCard {}
+      ShortcutsCard {
+        screen: root.screen
+        shortcutsHeight: root.shortcutsHeight
+        menuWorkArea: root.panelWorkArea
+      }
     }
 
     Component {

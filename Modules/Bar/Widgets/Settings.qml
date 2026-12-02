@@ -55,26 +55,6 @@ AtmoIconButton {
   colorBorder: Style.capsuleBorderColor
   colorBorderHover: Style.capsuleBorderColor
 
-  NPopupContextMenu {
-    id: contextMenu
-
-    model: [
-      {
-        "label": I18n.tr("actions.widget-settings"),
-        "action": "widget-settings"
-      },
-    ]
-
-    onTriggered: action => {
-      contextMenu.close();
-      PanelService.closeContextMenu(screen);
-
-      if (action === "widget-settings") {
-        BarService.openWidgetSettings(screen, section, sectionWidgetIndex, widgetId, widgetSettings);
-      }
-    }
-  }
-
   onClicked: {
     if (Settings.data.ui.settingsPanelMode === "attached") {
       PanelService.getPanel("settingsPanel", screen)?.toggle(this);
@@ -83,6 +63,6 @@ AtmoIconButton {
     }
   }
   onRightClicked: {
-    PanelService.showContextMenu(contextMenu, root, screen);
+    root.pluginApi?.showContextMenu(root, []);
   }
 }

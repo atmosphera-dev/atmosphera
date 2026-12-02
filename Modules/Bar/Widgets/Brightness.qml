@@ -109,32 +109,19 @@ Item {
     onTriggered: pill.hide()
   }
 
-  NPopupContextMenu {
-    id: contextMenu
-
-    model: [
-      {
-        "label": I18n.tr("actions.open-display-settings"),
-        "action": "open-display-settings",
-        "icon": "sun"
-      },
-      {
-        "label": I18n.tr("actions.widget-settings"),
-        "action": "widget-settings"
-      },
-    ]
-
-    onTriggered: action => {
-      contextMenu.close();
-      PanelService.closeContextMenu(screen);
-
+  function openWidgetMenu(item) {
+    root.pluginApi?.showContextMenu(item, () => [
+    {
+      "label": I18n.tr("actions.open-display-settings"),
+      "id": "open-display-settings",
+      "icon": "sun"
+    },
+    ], action => {
       if (action === "open-display-settings") {
         var settingsPanel = PanelService.getPanel("settingsPanel", screen);
         settingsPanel.openToTab(SettingsPanel.Tab.Display, -1);
-      } else if (action === "widget-settings") {
-        BarService.openWidgetSettings(screen, section, sectionWidgetIndex, widgetId, widgetSettings);
       }
-    }
+    });
   }
 
   BarPill {
@@ -196,7 +183,7 @@ Item {
     onClicked: PanelService.getPanel("brightnessPanel", screen)?.toggle(this)
 
     onRightClicked: {
-      PanelService.showContextMenu(contextMenu, pill, screen);
+      root.openWidgetMenu(pill);
     }
   }
 }

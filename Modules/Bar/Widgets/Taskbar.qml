@@ -79,23 +79,18 @@ Item {
   }
   readonly property bool showPinnedApps: (widgetSettings.showPinnedApps !== undefined) ? widgetSettings.showPinnedApps : widgetMetadata.showPinnedApps
 
-  // Context menu state - store ID instead of object reference to avoid stale references
-  property string selectedWindowId: ""
-  property string selectedAppId: ""
-
   // Helper to get the current window object from ID
-  function getSelectedWindow() {
-    if (!selectedWindowId)
+  function getWindowById(windowId) {
+    if (!windowId)
       return null;
     for (var i = 0; i < combinedModel.length; i++) {
       // Using loose equality on purpose (==)
-      if (combinedModel[i].id == selectedWindowId && combinedModel[i].window) {
+      if (combinedModel[i].id == windowId && combinedModel[i].window) {
         return combinedModel[i].window;
       }
     }
     return null;
   }
-  property int modelUpdateTrigger: 0  // Dummy property to force model re-evaluation
 
   // Hover state
   property var hoveredWindowId: ""
@@ -441,81 +436,6 @@ Item {
       }
     } catch (e) {
       Logger.e("Taskbar", "Failed to launch app: " + e);
-    }
-  }
-
-  NPopupContextMenu {
-    id: contextMenu
-    model: {
-      // Reference modelUpdateTrigger to make binding reactive
-      const _ = root.modelUpdateTrigger;
-
-      var items = [];
-      if (root.selectedWindowId) {
-        // Focus item (for running apps)
-        items.push({
-                     "label": I18n.tr("common.focus"),
-                     "action": "focus"
-                   });
-
-        // Pin/Unpin item (always available when right-clicking an app)
-        const isPinned = root.isAppPinned(root.selectedAppId);
-        items.push({
-                     "label": !isPinned ? I18n.tr("common.pin") : I18n.tr("common.unpin"),
-                     "action": "pin",
-                     "icon": !isPinned ? "pin" : "unpin"
-                   });
-
-        // Close item (for running apps)
-        items.push({
-                     "label": I18n.tr("common.close"),
-                     "action": "close"
-                   });
-
-        // Add desktop entry actions (like "New Window", "Private Window", etc.)
-        if (typeof DesktopEntries !== 'undefined' && DesktopEntries.byId && root.selectedAppId) {
-          const entry = (DesktopEntries.heuristicLookup) ? DesktopEntries.heuristicLookup(root.selectedAppId) : DesktopEntries.byId(root.selectedAppId);
-          if (entry != null && entry.actions) {
-            entry.actions.forEach(function (action) {
-              items.push({
-                           "label": action.name,
-                           "action": "desktop-action-" + action.name,
-                           "desktopAction": action
-                         });
-            });
-          }
-        }
-      }
-      items.push({
-                   "label": I18n.tr("actions.widget-settings"),
-                   "action": "widget-settings"
-                 });
-      return items;
-    }
-    onTriggered: (action, item) => {
-      contextMenu.close();
-      PanelService.closeContextMenu(root.screen);
-
-      // Look up the window fresh each time to avoid stale references
-      const selectedWindow = root.getSelectedWindow();
-
-      if (action === "focus" && selectedWindow) {
-        CompositorService.focusWindow(selectedWindow);
-      } else if (action === "pin" && root.selectedAppId) {
-        root.toggleAppPin(root.selectedAppId);
-      } else if (action === "close" && selectedWindow) {
-        CompositorService.closeWindow(selectedWindow);
-      } else if (action === "widget-settings") {
-        BarService.openWidgetSettings(root.screen, root.section, root.sectionWidgetIndex, root.widgetId, root.widgetSettings);
-      } else if (action.startsWith("desktop-action-") && item && item.desktopAction) {
-        if (item.desktopAction.command && item.desktopAction.command.length > 0) {
-          Quickshell.execDetached(item.desktopAction.command);
-        } else if (item.desktopAction.execute) {
-          item.desktopAction.execute();
-        }
-      }
-      root.selectedWindowId = "";
-      root.selectedAppId = "";
     }
   }
 
@@ -945,9 +865,7 @@ Item {
                 TooltipService.hide();
                 // Only show context menu for running apps
                 if (isRunning && modelData.window) {
-                  root.selectedWindowId = modelData.id;
-                  root.selectedAppId = modelData.appId;
-                  root.openTaskbarContextMenu(taskbarItem);
+                  root.openTaskbarContextMenu(taskbarItem, modelData.id, modelData.appId);
                 }
               }
             }
@@ -965,53 +883,62 @@ Item {
     }
   }
 
-  function openTaskbarContextMenu(item) {
-    // Build menu model directly
-    var items = [];
-    if (root.selectedWindowId) {
-      // Focus item (for running apps)
-      items.push({
-                   "label": I18n.tr("common.focus"),
-                   "action": "focus"
-                 });
-
-      // Pin/Unpin item
-      const isPinned = root.isAppPinned(root.selectedAppId);
-      items.push({
-                   "label": !isPinned ? I18n.tr("common.pin") : I18n.tr("common.unpin"),
-                   "action": "pin",
-                   "icon": !isPinned ? "pin" : "unpin"
-                 });
-
-      // Close item
-      items.push({
-                   "label": I18n.tr("common.close"),
-                   "action": "close"
-                 });
-
-      // Add desktop entry actions (like "New Window", "Private Window", etc.)
-      if (typeof DesktopEntries !== 'undefined' && DesktopEntries.byId && root.selectedAppId) {
-        const entry = (DesktopEntries.heuristicLookup) ? DesktopEntries.heuristicLookup(root.selectedAppId) : DesktopEntries.byId(root.selectedAppId);
-        if (entry != null && entry.actions) {
-          entry.actions.forEach(function (action) {
-            items.push({
-                         "label": action.name,
-                         "action": "desktop-action-" + action.name,
-                         "desktopAction": action
-                       });
-          });
+  function openTaskbarContextMenu(item, windowId, appId) {
+    // Capture the clicked identity and the desktop actions with the row snapshot.
+    const desktopActions = [];
+    root.pluginApi?.showContextMenu(root, () => {
+      if (!windowId)
+        return [];
+      const pinned = root.isAppPinned(appId);
+      const rows = [
+              {
+                id: "focus",
+                label: I18n.tr("common.focus"),
+                action: "focus"
+              },
+              {
+                id: "pin",
+                label: I18n.tr(pinned ? "common.unpin" : "common.pin"),
+                icon: pinned ? "unpin" : "pin"
+              },
+              {
+                id: "close",
+                label: I18n.tr("common.close"),
+                action: "close"
+              }
+            ];
+      if (appId && DesktopEntries.byId) {
+        const entry = DesktopEntries.heuristicLookup ? DesktopEntries.heuristicLookup(appId) : DesktopEntries.byId(appId);
+        for (const action of entry?.actions ?? []) {
+          rows.push({
+                      id: desktopActions.length,
+                      label: action.name,
+                      action: "desktop-action-" + action.name
+                    });
+          desktopActions.push(action);
         }
       }
-    }
-    items.push({
-                 "label": I18n.tr("actions.widget-settings"),
-                 "action": "widget-settings"
-               });
-
-    // Set the model directly
-    contextMenu.model = items;
-
-    // Anchor to root (stable) but center horizontally on the clicked item
-    PanelService.showContextMenu(contextMenu, root, screen, item);
+      return rows;
+    }, action => {
+      if (action === "focus" || action === "close") {
+        const window = root.getWindowById(windowId);
+        if (window) {
+          if (action === "focus")
+            CompositorService.focusWindow(window);
+          else
+            CompositorService.closeWindow(window);
+        }
+      } else if (action === "pin" && appId) {
+        root.toggleAppPin(appId);
+      } else if (typeof action === "number") {
+        const desktopAction = desktopActions[action];
+        if (desktopAction?.command?.length)
+          Quickshell.execDetached(desktopAction.command);
+        else
+          desktopAction?.execute?.();
+      }
+    }, {
+      anchor: item
+    });
   }
 }

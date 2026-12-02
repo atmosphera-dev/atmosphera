@@ -12,26 +12,6 @@ import qs.Widgets
 Item {
   id: root
 
-  NPopupContextMenu {
-    id: contextMenu
-
-    model: [
-      {
-        "label": I18n.tr("actions.widget-settings"),
-        "action": "widget-settings"
-      },
-    ]
-
-    onTriggered: action => {
-      contextMenu.close();
-      PanelService.closeContextMenu(screen);
-
-      if (action === "widget-settings") {
-        BarService.openWidgetSettings(screen, section, sectionWidgetIndex, widgetId, widgetSettings);
-      }
-    }
-  }
-
   property ShellScreen screen
   property var pluginApi
 
@@ -570,7 +550,7 @@ Item {
       Quickshell.execDetached(["sh", "-lc", leftClickExec]);
       Logger.i("CustomButton", `Executing command: ${leftClickExec}`);
     } else if (!leftClickUpdateText) {
-      BarService.openWidgetSettings(screen, section, sectionWidgetIndex, widgetId, widgetSettings);
+      root.pluginApi?.openSettings(root);
     }
     if (!textStream && leftClickUpdateText) {
       runTextCommand();
@@ -582,7 +562,7 @@ Item {
       Quickshell.execDetached(["sh", "-lc", rightClickExec]);
       Logger.i("CustomButton", `Executing command: ${rightClickExec}`);
     } else {
-      PanelService.showContextMenu(contextMenu, pill, screen);
+      root.pluginApi?.showContextMenu(pill, []);
     }
     if (!textStream && rightClickUpdateText) {
       runTextCommand();
@@ -594,7 +574,7 @@ Item {
       Quickshell.execDetached(["sh", "-lc", middleClickExec]);
       Logger.i("CustomButton", `Executing command: ${middleClickExec}`);
     } else if (!middleClickUpdateText) {
-      BarService.openWidgetSettings(screen, section, sectionWidgetIndex, widgetId, widgetSettings);
+      root.pluginApi?.openSettings(root);
     }
     if (!textStream && middleClickUpdateText) {
       runTextCommand();

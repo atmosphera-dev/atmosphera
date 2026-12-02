@@ -14,6 +14,17 @@ Item {
   required property var widgetProps
   property var hostLayout: null
 
+  readonly property PluginViewPresentation _pluginPresentation: PluginViewPresentation {
+    view: loader.item as Item
+    api: root._isPlugin ? root._placedApi : coreApi
+    screen: root.widgetScreen
+    placementKey: root.section + ":" + root.sectionIndex + ":" + PluginInstances.barList(screen?.name ?? "") + ":" + root.widgetId
+    barEdge: layout.barPosition
+    barRect: root.hostLayout?.screenRect ?? Qt.rect(0, 0, 0, 0)
+    screenOrigin: root.hostLayout?.screenOrigin ?? Qt.point(0, 0)
+    openNativeSettings: root._isPlugin ? null : () => BarService.openWidgetSettings(root.widgetScreen, root.section, root.sectionIndex, root.widgetId, null)
+  }
+
   readonly property QtObject _pluginViewLayout: QtObject {
     id: layout
     readonly property string barPosition: root.hostLayout?.barPosition ?? "none"
@@ -33,8 +44,19 @@ Item {
   QtObject {
     id: coreApi
 
+    // Native Workspace keeps hover-only tiles alive while their menu owns the popup.
+    readonly property bool _contextMenuOpen: PanelService.getPluginPopupMenuWindow(root.widgetScreen)?.ownsPluginMenu(root._pluginPresentation) ?? false
+
     function layoutFor(item: Item): var {
       return ViewLayout.layoutFor(item);
+    }
+
+    function showContextMenu(item: Item, itemsOrBuilder, onTriggered, options): bool {
+      return ViewLayout.showContextMenu(coreApi, item, itemsOrBuilder, onTriggered, options);
+    }
+
+    function openSettings(item: Item): bool {
+      return ViewLayout.openSettings(coreApi, item);
     }
   }
 

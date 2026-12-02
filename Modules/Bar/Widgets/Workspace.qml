@@ -95,19 +95,15 @@ Item {
   readonly property int iconSize: Style.toOdd(baseItemSize * iconScale)
   readonly property real textRatio: 0.50
 
-  // Context menu state for grouped mode - store IDs instead of object references to avoid stale references
-  property string selectedWindowId: ""
-  property string selectedAppId: ""
-
   // Helper to get the current window object from ID
-  function getSelectedWindow() {
-    if (!selectedWindowId)
+  function getWindowById(windowId) {
+    if (!windowId)
       return null;
     // Search directly in CompositorService to get the live window object
     for (var i = 0; i < CompositorService.windows.count; i++) {
       var win = CompositorService.windows.get(i);
       // Using loose equality on purpose (==)
-      if (win && (win.id == selectedWindowId || win.address == selectedWindowId)) {
+      if (win && (win.id == windowId || win.address == windowId)) {
         return win;
       }
     }
@@ -138,6 +134,15 @@ Item {
   signal workspaceChanged(var workspaceId, color accentColor)
 
   property bool isHovered: false
+  readonly property bool _contextMenuOpen: pluginApi?._contextMenuOpen ?? false
+  on_ContextMenuOpenChanged: {
+    if (_contextMenuOpen) {
+      hoverEval.stop();
+      isHovered = true;
+    } else {
+      hoverEval.restart();
+    }
+  }
 
   HoverHandler {
     id: workspaceHoverHandler
@@ -157,7 +162,7 @@ Item {
     interval: 150
     repeat: false
     onTriggered: {
-      isHovered = workspaceHoverHandler.hovered || contextMenu.visible;
+      isHovered = workspaceHoverHandler.hovered || root._contextMenuOpen;
     }
   }
 
@@ -451,88 +456,6 @@ Item {
     }
   }
 
-  NPopupContextMenu {
-    id: contextMenu
-
-    onVisibleChanged: {
-      if (visible) {
-        hoverEval.stop();
-        root.isHovered = true;
-      } else {
-        hoverEval.restart();
-      }
-    }
-
-    model: {
-      var items = [];
-      if (root.selectedWindowId) {
-        // Focus item
-        items.push({
-                     "label": I18n.tr("common.focus"),
-                     "action": "focus"
-                   });
-
-        // Pin/Unpin item
-        const isPinned = root.isAppPinned(root.selectedAppId);
-        items.push({
-                     "label": !isPinned ? I18n.tr("common.pin") : I18n.tr("common.unpin"),
-                     "action": "pin",
-                     "icon": !isPinned ? "pin" : "pinned-off"
-                   });
-
-        // Close item
-        items.push({
-                     "label": I18n.tr("common.close"),
-                     "action": "close"
-                   });
-
-        // Add desktop entry actions
-        if (typeof DesktopEntries !== 'undefined' && DesktopEntries.byId && root.selectedAppId) {
-          const entry = (DesktopEntries.heuristicLookup) ? DesktopEntries.heuristicLookup(root.selectedAppId) : DesktopEntries.byId(root.selectedAppId);
-          if (entry != null && entry.actions) {
-            entry.actions.forEach(function (action) {
-              items.push({
-                           "label": action.name,
-                           "action": "desktop-action-" + action.name,
-                           "desktopAction": action
-                         });
-            });
-          }
-        }
-      }
-      items.push({
-                   "label": I18n.tr("actions.widget-settings"),
-                   "action": "widget-settings"
-                 });
-      return items;
-    }
-
-    onTriggered: (action, item) => {
-      contextMenu.close();
-      PanelService.closeContextMenu(screen);
-
-      const selectedWindow = root.getSelectedWindow();
-
-      if (action === "focus" && selectedWindow) {
-        CompositorService.focusWindow(selectedWindow);
-      } else if (action === "pin" && selectedAppId) {
-        root.toggleAppPin(selectedAppId);
-      } else if (action === "close" && selectedWindow) {
-        CompositorService.closeWindow(selectedWindow);
-      } else if (action === "widget-settings") {
-        BarService.openWidgetSettings(screen, section, sectionWidgetIndex, widgetId, widgetSettings);
-      } else if (action.startsWith("desktop-action-") && item && item.desktopAction) {
-        if (item.desktopAction.command && item.desktopAction.command.length > 0) {
-          Quickshell.execDetached(item.desktopAction.command);
-        } else if (item.desktopAction.execute) {
-          item.desktopAction.execute();
-        }
-      }
-      selectedWindowId = "";
-      selectedAppId = "";
-    }
-  }
-
   Rectangle {
     id: workspaceBackground
     visible: !appVisible
@@ -551,7 +474,7 @@ Item {
       acceptedButtons: Qt.RightButton
       onClicked: mouse => {
         if (mouse.button === Qt.RightButton) {
-          PanelService.showContextMenu(contextMenu, workspaceBackground, screen);
+          root.pluginApi?.showContextMenu(workspaceBackground, []);
         }
       }
     }
@@ -761,9 +684,7 @@ Item {
           if (mouse.button === Qt.RightButton) {
             mouse.accepted = true;
             TooltipService.hide();
-            root.selectedWindowId = "";
-            root.selectedAppId = "";
-            openGroupedContextMenu(groupedContainer);
+            root.openGroupedContextMenu(groupedContainer);
           }
         }
       }
@@ -839,9 +760,7 @@ Item {
                 if (mouse.button === Qt.RightButton && modelData) {
                   mouse.accepted = true;
                   TooltipService.hide();
-                  root.selectedWindowId = modelData.id || modelData.address || "";
-                  root.selectedAppId = modelData.appId;
-                  openGroupedContextMenu(groupedTaskbarItem);
+                  root.openGroupedContextMenu(groupedTaskbarItem, modelData.id || modelData.address, modelData.appId);
                 }
               }
               onEntered: {
@@ -1000,8 +919,62 @@ Item {
     }
   }
 
-  function openGroupedContextMenu(item) {
-    // Anchor to root (stable) but center horizontally on the clicked item
-    PanelService.showContextMenu(contextMenu, root, screen, item);
+  function openGroupedContextMenu(item, windowId, appId) {
+    // Capture the clicked identity and the desktop actions with the row snapshot.
+    const desktopActions = [];
+    root.pluginApi?.showContextMenu(root, () => {
+      if (!windowId)
+        return [];
+      const pinned = root.isAppPinned(appId);
+      const rows = [
+              {
+                id: "focus",
+                label: I18n.tr("common.focus"),
+                action: "focus"
+              },
+              {
+                id: "pin",
+                label: I18n.tr(pinned ? "common.unpin" : "common.pin"),
+                icon: pinned ? "pinned-off" : "pin"
+              },
+              {
+                id: "close",
+                label: I18n.tr("common.close"),
+                action: "close"
+              }
+            ];
+      if (appId && DesktopEntries.byId) {
+        const entry = DesktopEntries.heuristicLookup ? DesktopEntries.heuristicLookup(appId) : DesktopEntries.byId(appId);
+        for (const action of entry?.actions ?? []) {
+          rows.push({
+                      id: desktopActions.length,
+                      label: action.name,
+                      action: "desktop-action-" + action.name
+                    });
+          desktopActions.push(action);
+        }
+      }
+      return rows;
+    }, action => {
+      if (action === "focus" || action === "close") {
+        const window = root.getWindowById(windowId);
+        if (window) {
+          if (action === "focus")
+            CompositorService.focusWindow(window);
+          else
+            CompositorService.closeWindow(window);
+        }
+      } else if (action === "pin" && appId) {
+        root.toggleAppPin(appId);
+      } else if (typeof action === "number") {
+        const desktopAction = desktopActions[action];
+        if (desktopAction?.command?.length)
+          Quickshell.execDetached(desktopAction.command);
+        else
+          desktopAction?.execute?.();
+      }
+    }, {
+      anchor: item
+    });
   }
 }

@@ -125,36 +125,21 @@ Item {
     }
   }
 
-  NPopupContextMenu {
-    id: contextMenu
-
-    model: [
-      {
-        "label": I18n.tr("actions.cycle-visualizer"),
-        "action": "cycle-visualizer",
-        "icon": "chart-column"
-      },
-      {
-        "label": I18n.tr("actions.widget-settings"),
-        "action": "widget-settings"
-      },
-    ]
-
-    onTriggered: action => {
-      contextMenu.close();
-      if (screen) {
-        PanelService.closeContextMenu(screen);
-      }
-
+  function openWidgetMenu(item) {
+    root.pluginApi?.showContextMenu(item, () => [
+    {
+      "label": I18n.tr("actions.cycle-visualizer"),
+      "id": "cycle-visualizer",
+      "icon": "chart-column"
+    },
+    ], action => {
       if (action === "cycle-visualizer") {
         const types = ["linear", "mirrored", "wave"];
         const currentIndex = types.indexOf(currentVisualizerType);
         const nextIndex = (currentIndex + 1) % types.length;
         Settings.data.audio.visualizerType = types[nextIndex];
-      } else if (action === "widget-settings" && screen) {
-        BarService.openWidgetSettings(screen, section, sectionWidgetIndex, widgetId, widgetSettings);
       }
-    }
+    });
   }
 
   // Click to cycle through visualizer types
@@ -168,7 +153,7 @@ Item {
     onClicked: mouse => {
       if (mouse.button === Qt.RightButton) {
         if (screen) {
-          PanelService.showContextMenu(contextMenu, root, screen);
+          root.openWidgetMenu(root);
         }
       } else {
         const types = ["linear", "mirrored", "wave"];
