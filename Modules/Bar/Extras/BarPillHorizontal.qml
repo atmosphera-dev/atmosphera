@@ -291,7 +291,7 @@ Item {
     onEntered: {
       hovered = true;
       root.entered();
-      tooltipHost.show(root, root.tooltipText, root.barLayout?.tooltipDirection ?? (root.tooltipApi ? undefined : BarService.getTooltipDirection(root.screen?.name)), (forceOpen || forceClose) ? Style.tooltipDelay : Style.tooltipDelayLong);
+      tooltipHost.show(root, root.tooltipText, BarService.pillTooltipSide(root.barLayout, root.tooltipApi, root.screen), (forceOpen || forceClose) ? Style.tooltipDelay : Style.tooltipDelayLong);
       if (forceClose) {
         return;
       }

@@ -7,6 +7,17 @@ QtObject {
   signal requested(var toast)
   signal consumed(var toast)
 
+  function consumeAction(toast, current, trigger): void {
+    root.consumed(toast);
+    if (current()) {
+      try {
+        trigger();
+      } catch (error) {
+        Logger.w("HostToast", "Action failed:", String(error));
+      }
+    }
+  }
+
   function show(request, current, output = null): bool {
     if (!current() || typeof request?.title !== "string" || !request.title)
       return false;
@@ -28,19 +39,12 @@ QtObject {
       duration: Number.isInteger(request.durationMs) && request.durationMs > 0 ? request.durationMs : defaults[kind],
       actionLabel: callback && typeof request.action.label === "string" ? request.action.label : "",
       current: current,
-      actionCallback: callback ? () => {
+      actionCallback: callback ? function triggerOnce() {
         if (!callback)
           return;
         const trigger = callback;
         callback = null;
-        root.consumed(toast);
-        if (current()) {
-          try {
-            trigger();
-          } catch (error) {
-            Logger.w("HostToast", "Action failed:", String(error));
-          }
-        }
+        root.consumeAction(toast, current, trigger);
       } : null
     };
     requested(toast);

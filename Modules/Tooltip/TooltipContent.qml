@@ -14,15 +14,27 @@ Item {
   property int gridPaddingVertical: Style.marginXS
   property int maxWidth: 340
   property string family: Settings.data.ui.fontFixed
-  readonly property bool isGridMode: Array.isArray(rows) && rows.length > 0
+  readonly property bool isGridMode: hasRows()
   readonly property int columnCount: isGridMode ? rows[0].length : 0
   property real _gridTextWidth: 0
   readonly property real gridWidth: _gridTextWidth + Math.max(0, columnCount - 1) * Style.marginM
   readonly property int extraPadding: padding + (isGridMode ? gridPaddingVertical : 0)
-  implicitWidth: Math.ceil(Math.min((isGridMode ? gridWidth : tooltipText.implicitWidth) + 2 * extraPadding, maxWidth))
-  implicitHeight: Math.ceil((isGridMode ? rowHeightMeasure.implicitHeight * rows.length : tooltipText.implicitHeight) + 2 * extraPadding)
+  implicitWidth: contentWidth()
+  implicitHeight: contentHeight()
   onRowsChanged: measureGridWidth()
   Component.onCompleted: measureGridWidth()
+
+  function hasRows(): bool {
+    return Array.isArray(rows) && rows.length > 0;
+  }
+
+  function contentWidth(): real {
+    return Math.ceil(Math.min((isGridMode ? gridWidth : tooltipText.implicitWidth) + 2 * extraPadding, maxWidth));
+  }
+
+  function contentHeight(): real {
+    return Math.ceil((isGridMode ? rowHeightMeasure.implicitHeight * rows.length : tooltipText.implicitHeight) + 2 * extraPadding);
+  }
 
   // TextMetrics measures one cell at a time; updating its text inside a
   // binding to width would invalidate the binding while it is evaluating.

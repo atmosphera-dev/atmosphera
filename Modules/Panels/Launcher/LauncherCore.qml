@@ -631,7 +631,7 @@ Rectangle {
     const launcher = root;
     const display = screen;
     const generation = _feedbackGeneration;
-    const current = () => !!launcher && launcher.isOpen && !!display && launcher.screen === display && launcher._feedbackGeneration === generation && (calculator || LauncherProviderRegistry.getProviderInstance(id) === provider);
+    const current = () => !!launcher && launcher.isResultHostCurrent(display, generation, id, provider, calculator);
     let warned = false;
     return Object.freeze({
                            showToast: request => {
@@ -648,6 +648,10 @@ Rectangle {
                              return false;
                            }
                          });
+  }
+
+  function isResultHostCurrent(display, generation, id, provider, calculator): bool {
+    return isOpen && !!display && screen === display && _feedbackGeneration === generation && (calculator || LauncherProviderRegistry.getProviderInstance(id) === provider);
   }
 
   function keyboardSelection(action) {

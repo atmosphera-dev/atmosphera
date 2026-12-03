@@ -14,14 +14,13 @@ QtObject {
   property var generation: null
   property string side: "auto"
   property rect bounds: Qt.rect(0, 0, screen?.width ?? 0, screen?.height ?? 0)
-  readonly property bool current: available && !!screen && !!api && !!view?.visible && apiCurrent(api)
+  readonly property bool current: isCurrent()
   property Tooltip tip: null
   property Item requester: null
   property Item anchor: null
   property var anchorIdentity: null
-  readonly property bool tipCurrent: current && Settings.data.ui.tooltipsEnabled && accepts(api, requester) && contains(anchor) && identity(anchor) === anchorIdentity
-  onTipCurrentChanged: if (!tipCurrent)
-                         retireTip()
+  readonly property bool tipCurrent: isTipCurrent()
+  onTipCurrentChanged: retireStaleTip()
   onViewChanged: retireTip()
   onApiChanged: retireTip()
   onScreenChanged: retireTip()
@@ -39,6 +38,19 @@ QtObject {
     return requesterApi?._feedbackCurrent?.() ?? true;
   }
 
+  function isCurrent(): bool {
+    return available && !!screen && !!api && !!view?.visible && apiCurrent(api);
+  }
+
+  function isTipCurrent(): bool {
+    return current && Settings.data.ui.tooltipsEnabled && accepts(api, requester) && contains(anchor) && identity(anchor) === anchorIdentity;
+  }
+
+  function retireStaleTip(): void {
+    if (!tipCurrent)
+      retireTip();
+  }
+
   function contains(item): bool {
     if (!(item instanceof Item) || !item.visible)
       return false;
@@ -53,6 +65,10 @@ QtObject {
     return current && requesterApi === api && contains(item);
   }
 
+  function acceptsToastOrigin(origin, item): bool {
+    return view === origin.view && screen === origin.screen && generation === origin.generation && accepts(origin.api, item);
+  }
+
   function showToast(item, request): bool {
     if (!accepts(api, item))
       return false;
@@ -63,11 +79,24 @@ QtObject {
       screen: screen,
       generation: generation
     };
-    return ToastService.host.show(request, () => !!owner && owner.view === origin.view && owner.screen === origin.screen && owner.generation === origin.generation && owner.accepts(origin.api, item));
+    return ToastService.host.show(request, () => !!owner && owner.acceptsToastOrigin(origin, item));
   }
 
   function validContent(content): bool {
     return (typeof content === "string" && content.length > 0) || (Array.isArray(content) && content.length > 0 && content.every(row => Array.isArray(row)));
+  }
+
+  function tooltipSide(options): string {
+    return ["auto", "top", "bottom", "left", "right"].includes(options?.side) ? options.side : side;
+  }
+
+  function tooltipDelay(options): var {
+    return Number.isInteger(options?.delayMs) && options.delayMs >= 0 ? options.delayMs : Style.tooltipDelay;
+  }
+
+  function retireHiddenTip(popup): void {
+    if (tip === popup && !popup.visible)
+      retireTip();
   }
 
   function showTooltip(item, content, options: var): bool {
@@ -89,12 +118,9 @@ QtObject {
     if (!popup)
       return false;
     tip = popup;
-    popup.visibleChanged.connect(() => {
-      if (tip === popup && !popup.visible)
-        retireTip();
-    });
-    const direction = ["auto", "top", "bottom", "left", "right"].includes(options?.side) ? options.side : side;
-    const delay = Number.isInteger(options?.delayMs) && options.delayMs >= 0 ? options.delayMs : Style.tooltipDelay;
+    popup.visibleChanged.connect(() => retireHiddenTip(popup));
+    const direction = tooltipSide(options);
+    const delay = tooltipDelay(options);
     popup.show(target, content, direction, delay, options?.fontFamily);
     return true;
   }
