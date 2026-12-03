@@ -1,11 +1,13 @@
 import Niri 1.0
 import QtQuick
 import "../../Helpers/NiriReply.js" as NiriReply
+import "../../Helpers/NiriStateApi.js" as NiriStateApi
 import qs.Commons
 
 Item {
   id: root
-  readonly property bool stateApiAvailable: typeof NiriState !== "undefined" && typeof NiriState.initialStateReceived === "boolean" && typeof NiriState.windowsSnapshot === "function"
+  readonly property bool stateApiAvailable: _stateApiAvailable
+  property bool _stateApiAvailable: false
   property int peerPid: -1
   property var _pendingReplies: new Map()
   property var _retireHandoff: null
@@ -73,6 +75,9 @@ Item {
         Logger.e("NiriReload", "niri reported a generic configuration reload failure; not correlated to a bindings request");
     }
   }
-  Component.onCompleted: root.readPeerPid()
+  Component.onCompleted: {
+    _stateApiAvailable = NiriStateApi.hasStateApi(typeof NiriState === "undefined" ? null : NiriState);
+    root.readPeerPid();
+  }
   Component.onDestruction: NiriReply.cancel(_pendingReplies)
 }

@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Niri 1.0
 import "Services/Compositor"
+import "Helpers/NiriStateApi.js" as NiriStateApi
 
 ShellRoot {
   id: test
@@ -77,6 +78,14 @@ ShellRoot {
     interval: 15
     running: true
     onTriggered: {
+      run("native API shape is independent of stream readiness", b => {
+        eq(NiriStateApi.hasStateApi(null), false);
+        eq(NiriStateApi.hasStateApi({initialStateReceived: false}), false);
+        eq(NiriStateApi.hasStateApi({windowsSnapshot: () => []}), false);
+        eq([b.stateApiAvailable, b.ready], [true, false]);
+        publish([], [], null, null);
+        eq([b.stateApiAvailable, b.ready], [true, true]);
+      });
       run("no competing seeds", b => {
         eq(Object.keys(NiriRequests.counts), ["outputs"]);
       });

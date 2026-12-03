@@ -3,15 +3,15 @@ import QtQuick
 import "../../Helpers/NiriEdgeNavigation.js" as EdgeNavigation
 import "../../Helpers/NiriReply.js" as NiriReply
 import "../../Helpers/NiriRowMove.js" as NiriRowMove
+import "../../Helpers/NiriStateApi.js" as NiriStateApi
 import qs.Commons
 import qs.Services.Keyboard
 
 Item {
   id: root
 
-  // The module kept Niri 1.0 as its URI in 0.3.0; import success is not
-  // evidence that the current-state and checked reply APIs exist.
-  readonly property bool stateApiAvailable: typeof NiriState !== "undefined" && typeof NiriState.initialStateReceived === "boolean" && typeof NiriState.windowsSnapshot === "function"
+  readonly property bool stateApiAvailable: _stateApiAvailable
+  property bool _stateApiAvailable: false
   property bool ready: false
   readonly property real floatingWindowPosition: Number.MAX_SAFE_INTEGER
 
@@ -268,6 +268,7 @@ Item {
   }
 
   Component.onCompleted: {
+    _stateApiAvailable = NiriStateApi.hasStateApi(typeof NiriState === "undefined" ? null : NiriState);
     publishState();
     bootstrap();
   }
