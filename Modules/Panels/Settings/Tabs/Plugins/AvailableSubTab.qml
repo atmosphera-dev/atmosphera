@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Layouts
 import qs.Commons
@@ -7,6 +9,8 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
+
+  property var feedback: null
   spacing: Style.marginL
   Layout.fillWidth: true
 
@@ -78,13 +82,18 @@ ColumnLayout {
     }
 
     AtmoIconButton {
+      tooltipApi: root.feedback
       icon: Icon.refresh
       tooltipText: I18n.tr("panels.plugins.refresh-tooltip")
       baseSize: Style.baseWidgetSize * 0.9
       onClicked: {
         Service.refreshAvailablePlugins();
         checkUpdatesTimer.restart();
-        ToastService.showNotice(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.refresh-refreshing"));
+        root.feedback?.showToast(root, {
+                                   kind: "notice",
+                                   title: I18n.tr("panels.plugins.title"),
+                                   description: I18n.tr("panels.plugins.refresh-refreshing")
+                                 });
       }
     }
   }
@@ -177,6 +186,7 @@ ColumnLayout {
 
       delegate: NBox {
         id: pluginBox
+        required property var modelData
 
         Layout.fillWidth: true
         Layout.leftMargin: Style.borderS
@@ -241,6 +251,7 @@ ColumnLayout {
 
             // Open plugin page button
             AtmoIconButton {
+              tooltipApi: root.feedback
               icon: Icon.externalLink
               baseSize: Style.baseWidgetSize * 0.7
               tooltipText: I18n.tr("panels.plugins.open-plugin-page")
@@ -260,6 +271,7 @@ ColumnLayout {
 
             // Install button (only shown when not downloaded and not installing)
             AtmoIconButton {
+              tooltipApi: root.feedback
               visible: modelData.downloaded === false && !Service.installingPlugins[modelData.key]
               icon: Icon.download
               baseSize: Style.baseWidgetSize * 0.7
@@ -362,21 +374,33 @@ ColumnLayout {
   }
 
   function installPlugin(pluginMetadata) {
-    ToastService.showNotice(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.installing", {
-                                                                       "plugin": pluginMetadata.name
-                                                                     }));
+    root.feedback?.showToast(root, {
+                               kind: "notice",
+                               title: I18n.tr("panels.plugins.title"),
+                               description: I18n.tr("panels.plugins.installing", {
+                                                      "plugin": pluginMetadata.name
+                                                    })
+                             });
 
     Service.installPlugin(pluginMetadata, false, function (success, error, registeredKey) {
       if (success) {
-        ToastService.showNotice(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.install-success", {
-                                                                           "plugin": pluginMetadata.name
-                                                                         }));
+        root.feedback?.showToast(root, {
+                                   kind: "notice",
+                                   title: I18n.tr("panels.plugins.title"),
+                                   description: I18n.tr("panels.plugins.install-success", {
+                                                          "plugin": pluginMetadata.name
+                                                        })
+                                 });
         // Auto-enable the plugin after installation (use registered key which may be composite)
         Service.enablePlugin(registeredKey);
       } else {
-        ToastService.showError(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.install-error", {
-                                                                          "error": error || "Unknown error"
-                                                                        }));
+        root.feedback?.showToast(root, {
+                                   kind: "error",
+                                   title: I18n.tr("panels.plugins.title"),
+                                   description: I18n.tr("panels.plugins.install-error", {
+                                                          "error": error || "Unknown error"
+                                                        })
+                                 });
       }
     });
   }

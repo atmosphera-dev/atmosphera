@@ -605,6 +605,7 @@ SmartPanel {
         id: dockContent
         anchors.fill: parent
         dockRoot: root
+        tooltipApi: root.panelFeedback
         extraTop: 0
         extraBottom: 0
         extraLeft: 0

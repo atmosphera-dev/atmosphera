@@ -19,10 +19,6 @@ NBox {
   // The launcher's result object for this row (refreshed in place by a keyed update).
   readonly property var row: modelData && modelData.row ? modelData.row : ({})
 
-  function triggerRowAction(action): void {
-    action(launcher.resultHost(row.provider || launcher.currentProvider));
-  }
-
   readonly property bool isSelected: index === launcher.selectedIndex
 
   width: ListView.view.width
@@ -295,12 +291,13 @@ NBox {
             required property var modelData
             icon: modelData.icon
             baseSize: Style.baseWidgetSize * 0.75
+            tooltipApi: entry.launcher.tooltipApi
             tooltipText: modelData.tooltip
             z: 1
             handleWheel: true
             onClicked: {
               if (modelData.action) {
-                entry.triggerRowAction(modelData.action);
+                entry.launcher.invokeResultAction(entry.row, modelData.action);
               }
             }
           }

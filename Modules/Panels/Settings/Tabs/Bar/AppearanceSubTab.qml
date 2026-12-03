@@ -7,6 +7,8 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
+
+  property var feedback: null
   spacing: Style.marginL
   Layout.fillWidth: true
 
@@ -204,6 +206,7 @@ ColumnLayout {
   }
 
   NColorChoice {
+    tooltipApi: root.feedback
     Layout.fillWidth: true
     visible: Settings.data.bar.showCapsule
     label: I18n.tr("panels.bar.appearance-capsule-color-label")

@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import qs.Commons
 import qs.Services.Files
@@ -5,6 +7,7 @@ import qs.Widgets
 
 FileListColumns {
   id: root
+  property var tooltipApi: null
   required property string name
   required property string path
   required property bool directory
@@ -28,6 +31,7 @@ FileListColumns {
       // The slot owns sizing; the artwork itself stays square and centered.
       FileEntryArtwork {
         id: artwork
+        tooltipApi: root.tooltipApi
         anchors.centerIn: parent
         width: root.iconSize
         height: width

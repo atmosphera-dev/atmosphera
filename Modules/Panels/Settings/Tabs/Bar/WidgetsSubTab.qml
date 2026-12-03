@@ -8,6 +8,8 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
+
+  property var feedback: null
   spacing: Style.marginL
   Layout.fillWidth: true
 
@@ -45,6 +47,7 @@ ColumnLayout {
 
   // Left Section
   NSectionEditor {
+    tooltipApi: root.feedback
     sectionName: root.barIsVertical ? I18n.tr("positions.top") : I18n.tr("positions.left")
     sectionId: "left"
     captureWidgetInteraction: root.captureWidgetInteraction
@@ -65,6 +68,7 @@ ColumnLayout {
 
   // Center Section
   NSectionEditor {
+    tooltipApi: root.feedback
     sectionName: I18n.tr("positions.center")
     sectionId: "center"
     captureWidgetInteraction: root.captureWidgetInteraction
@@ -85,6 +89,7 @@ ColumnLayout {
 
   // Right Section
   NSectionEditor {
+    tooltipApi: root.feedback
     sectionName: root.barIsVertical ? I18n.tr("positions.bottom") : I18n.tr("positions.right")
     sectionId: "right"
     captureWidgetInteraction: root.captureWidgetInteraction

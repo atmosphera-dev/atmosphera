@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -8,6 +10,8 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
+
+  property var feedback: null
   spacing: Style.marginL
   Layout.fillWidth: true
 
@@ -86,7 +90,11 @@ ColumnLayout {
       function updateNext() {
         if (currentIndex >= pluginIds.length) {
           isUpdating = false;
-          ToastService.showNotice(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.update-all-success"));
+          root.feedback?.showToast(root, {
+                                     kind: "notice",
+                                     title: I18n.tr("panels.plugins.title"),
+                                     description: I18n.tr("panels.plugins.update-all-success")
+                                   });
           return;
         }
 
@@ -149,6 +157,7 @@ ColumnLayout {
       }
 
       delegate: NBox {
+        required property var modelData
         Layout.fillWidth: true
         Layout.leftMargin: Style.borderS
         Layout.rightMargin: Style.borderS
@@ -221,6 +230,7 @@ ColumnLayout {
             }
 
             AtmoIconButton {
+              tooltipApi: root.feedback
               icon: Icon.settings
               tooltipText: I18n.tr("panels.plugins.settings-tooltip")
               baseSize: Style.baseWidgetSize * 0.7
@@ -232,6 +242,7 @@ ColumnLayout {
             }
 
             AtmoIconButton {
+              tooltipApi: root.feedback
               icon: Icon.externalLink
               tooltipText: I18n.tr("panels.plugins.open-plugin-page")
               baseSize: Style.baseWidgetSize * 0.7
@@ -243,6 +254,7 @@ ColumnLayout {
             }
 
             AtmoIconButton {
+              tooltipApi: root.feedback
               icon: Icon.trash
               tooltipText: I18n.tr("common.uninstall")
               baseSize: Style.baseWidgetSize * 0.7
@@ -280,15 +292,23 @@ ColumnLayout {
                   rootRef.updatingPlugins = updates2;
 
                   if (success) {
-                    ToastService.showNotice(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.update-success", {
-                                                                                       "plugin": pname,
-                                                                                       "version": pversion
-                                                                                     }));
+                    root.feedback?.showToast(root, {
+                                               kind: "notice",
+                                               title: I18n.tr("panels.plugins.title"),
+                                               description: I18n.tr("panels.plugins.update-success", {
+                                                                      "plugin": pname,
+                                                                      "version": pversion
+                                                                    })
+                                             });
                   } else {
-                    ToastService.showError(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.update-error", {
-                                                                                      "plugin": pname,
-                                                                                      "error": error || "Unknown error"
-                                                                                    }));
+                    root.feedback?.showToast(root, {
+                                               kind: "error",
+                                               title: I18n.tr("panels.plugins.title"),
+                                               description: I18n.tr("panels.plugins.update-error", {
+                                                                      "plugin": pname,
+                                                                      "error": error || "Unknown error"
+                                                                    })
+                                             });
                   }
                 });
               }
@@ -504,6 +524,8 @@ ColumnLayout {
   // Plugin settings popup
   NPluginSettingsPopup {
     id: pluginSettingsDialog
+    feedback: root.feedback
+    feedbackOrigin: root
     registerPresentation: SettingsPanelService.registerEditorPresentation
     parent: Overlay.overlay
     showToastOnSave: true
@@ -515,19 +537,31 @@ ColumnLayout {
 
     BarService.widgetsRevision++;
 
-    ToastService.showNotice(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.uninstalling", {
-                                                                       "plugin": pluginName
-                                                                     }));
+    root.feedback?.showToast(root, {
+                               kind: "notice",
+                               title: I18n.tr("panels.plugins.title"),
+                               description: I18n.tr("panels.plugins.uninstalling", {
+                                                      "plugin": pluginName
+                                                    })
+                             });
 
     Service.uninstallPlugin(pluginId, function (success, error) {
       if (success) {
-        ToastService.showNotice(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.uninstall-success", {
-                                                                           "plugin": pluginName
-                                                                         }));
+        root.feedback?.showToast(root, {
+                                   kind: "notice",
+                                   title: I18n.tr("panels.plugins.title"),
+                                   description: I18n.tr("panels.plugins.uninstall-success", {
+                                                          "plugin": pluginName
+                                                        })
+                                 });
       } else {
-        ToastService.showError(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.uninstall-error", {
-                                                                          "error": error || "Unknown error"
-                                                                        }));
+        root.feedback?.showToast(root, {
+                                   kind: "error",
+                                   title: I18n.tr("panels.plugins.title"),
+                                   description: I18n.tr("panels.plugins.uninstall-error", {
+                                                          "error": error || "Unknown error"
+                                                        })
+                                 });
       }
     });
   }

@@ -3,7 +3,6 @@ import Quickshell
 import "../../../../Helpers/AdvancedMath.js" as AdvancedMath
 import qs.Commons
 import qs.Services.Keyboard
-import qs.Services.UI
 
 Item {
   id: root
@@ -40,10 +39,14 @@ Item {
               "isTablerIcon": true,
               "isImage": false,
               "provider": root,
-              "onActivate": function () {
+              "onActivate": function (host) {
                 // Copy result to clipboard via xclip
                 Quickshell.execDetached(["sh", "-c", "echo -n '" + formattedResult.replace(/'/g, "'\\''") + "' | wl-copy"]);
-                ToastService.showNotice(I18n.tr("common.copied-to-clipboard"), formattedResult);
+                host?.showToast({
+                                  kind: "notice",
+                                  title: I18n.tr("common.copied-to-clipboard"),
+                                  description: formattedResult
+                                });
                 if (launcher)
                   launcher.close();
               }

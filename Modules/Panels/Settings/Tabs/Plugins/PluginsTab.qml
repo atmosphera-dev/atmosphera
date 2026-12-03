@@ -7,11 +7,13 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
+
+  property var feedback: null
   spacing: 0
 
   NTabBar {
-    changeAdmission: SettingsPanelService.admitPresentationChange
     id: subTabBar
+    changeAdmission: SettingsPanelService.admitPresentationChange
     Layout.fillWidth: true
     Layout.bottomMargin: Style.marginM
     distributeEvenly: true
@@ -43,8 +45,14 @@ ColumnLayout {
     id: tabView
     currentIndex: subTabBar.currentIndex
 
-    InstalledSubTab {}
-    AvailableSubTab {}
-    SourcesSubTab {}
+    InstalledSubTab {
+      feedback: root.feedback
+    }
+    AvailableSubTab {
+      feedback: root.feedback
+    }
+    SourcesSubTab {
+      feedback: root.feedback
+    }
   }
 }

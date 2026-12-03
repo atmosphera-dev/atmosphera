@@ -145,7 +145,9 @@ SmartPanel {
 
     Component {
       id: profileCard
-      ProfileCard {}
+      ProfileCard {
+        tooltipApi: root.panelFeedback
+      }
     }
 
     Component {
@@ -154,17 +156,22 @@ SmartPanel {
         screen: root.screen
         shortcutsHeight: root.shortcutsHeight
         menuWorkArea: root.panelWorkArea
+        tooltipApi: root.panelFeedback
       }
     }
 
     Component {
       id: audioCard
-      AudioCard {}
+      AudioCard {
+        tooltipApi: root.panelFeedback
+      }
     }
 
     Component {
       id: brightnessCard
-      BrightnessCard {}
+      BrightnessCard {
+        tooltipApi: root.panelFeedback
+      }
     }
 
     Component {

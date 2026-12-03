@@ -1,10 +1,19 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
-import QtQuick.Controls
 import qs.Commons
 import qs.Services.Files
+import qs.Widgets
 
 Rectangle {
   id: root
+  property alias tooltipApi: tooltipRoute.api
+  property bool inPool: false
+  // A pooled item can survive while its file and tooltip lease change.
+  readonly property string presentationIdentity: inPool ? "" : path
+  HostTooltip {
+    id: tooltipRoute
+  }
   required property string name
   required property string path
   required property bool directory
@@ -69,6 +78,7 @@ Rectangle {
   Component {
     id: gridVisual
     FileEntryGrid {
+      tooltipApi: root.tooltipApi
       name: root.name
       path: root.path
       directory: root.directory
@@ -82,6 +92,7 @@ Rectangle {
   Component {
     id: listVisual
     FileEntryList {
+      tooltipApi: root.tooltipApi
       name: root.name
       path: root.path
       directory: root.directory
@@ -97,6 +108,7 @@ Rectangle {
   Component {
     id: compactVisual
     FileEntryCompact {
+      tooltipApi: root.tooltipApi
       name: root.name
       path: root.path
       directory: root.directory
@@ -125,10 +137,10 @@ Rectangle {
   MouseArea {
     id: pointer
     anchors.fill: parent
+    enabled: !root.inPool
     hoverEnabled: true
     acceptedButtons: Qt.NoButton
+    onEntered: tooltipRoute.show(root, root.name, "top", 700)
+    onExited: tooltipRoute.hide(root, root)
   }
-  ToolTip.visible: pointer.containsMouse
-  ToolTip.text: root.name
-  ToolTip.delay: 700
 }

@@ -6,6 +6,7 @@ import qs.Widgets
 
 Item {
   id: root
+  property alias tooltipApi: button.tooltipApi
 
   property string widgetId: "CustomButton"
   property var widgetSettings: null

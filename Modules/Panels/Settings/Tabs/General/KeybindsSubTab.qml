@@ -6,6 +6,7 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
+  property var feedback: null
   spacing: Style.marginL
   width: parent.width
 
@@ -24,6 +25,7 @@ ColumnLayout {
   }
 
   NKeybindRecorder {
+    feedback: root.feedback
     Layout.fillWidth: true
     label: I18n.tr("panels.general.keybinds-up")
     currentKeybinds: Settings.data.general.keybinds.keyUp
@@ -33,6 +35,7 @@ ColumnLayout {
   }
 
   NKeybindRecorder {
+    feedback: root.feedback
     Layout.fillWidth: true
     label: I18n.tr("panels.general.keybinds-down")
     currentKeybinds: Settings.data.general.keybinds.keyDown
@@ -42,6 +45,7 @@ ColumnLayout {
   }
 
   NKeybindRecorder {
+    feedback: root.feedback
     Layout.fillWidth: true
     label: I18n.tr("panels.general.keybinds-left")
     currentKeybinds: Settings.data.general.keybinds.keyLeft
@@ -51,6 +55,7 @@ ColumnLayout {
   }
 
   NKeybindRecorder {
+    feedback: root.feedback
     Layout.fillWidth: true
     label: I18n.tr("panels.general.keybinds-right")
     currentKeybinds: Settings.data.general.keybinds.keyRight
@@ -60,6 +65,7 @@ ColumnLayout {
   }
 
   NKeybindRecorder {
+    feedback: root.feedback
     Layout.fillWidth: true
     label: I18n.tr("panels.general.keybinds-enter")
     description: root.lockConflicts(currentKeybinds)
@@ -70,6 +76,7 @@ ColumnLayout {
   }
 
   NKeybindRecorder {
+    feedback: root.feedback
     Layout.fillWidth: true
     label: I18n.tr("panels.general.keybinds-escape")
     description: root.lockConflicts(currentKeybinds)
@@ -80,6 +87,7 @@ ColumnLayout {
   }
 
   NKeybindRecorder {
+    feedback: root.feedback
     Layout.fillWidth: true
     label: I18n.tr("panels.general.keybinds-remove")
     currentKeybinds: Settings.data.general.keybinds.keyRemove

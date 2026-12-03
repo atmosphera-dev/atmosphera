@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -5,11 +7,13 @@ import Quickshell
 import Quickshell.Io
 import qs.Commons
 import qs.Portals
+import qs.Services.Plugins
 import qs.Services.UI
 import qs.Widgets
 
 ColumnLayout {
   id: root
+  property var tooltipApi: null
   spacing: Style.marginM
 
   property var widgetData: null
@@ -232,6 +236,7 @@ ColumnLayout {
   // ==================== APPLICATION PICKER (App mode) ====================
 
   NHeader {
+    tooltipApi: root.tooltipApi
     visible: !terminalToggle.checked
     label: I18n.tr("panels.desktop-widgets.app-shortcut-application-label")
     description: I18n.tr("panels.desktop-widgets.app-shortcut-application-description")
@@ -239,6 +244,7 @@ ColumnLayout {
 
   NSearchableComboBox {
     id: appCombo
+    tooltipApi: root.tooltipApi
     stacked: true
     Layout.fillWidth: true
     visible: !terminalToggle.checked
@@ -259,6 +265,7 @@ ColumnLayout {
   // ==================== TERMINAL PICKER (Command mode) ====================
 
   NHeader {
+    tooltipApi: root.tooltipApi
     visible: terminalToggle.checked
     label: I18n.tr("panels.desktop-widgets.app-shortcut-terminal-label")
     description: I18n.tr("panels.desktop-widgets.app-shortcut-terminal-description")
@@ -266,6 +273,7 @@ ColumnLayout {
 
   NSearchableComboBox {
     id: terminalCombo
+    tooltipApi: root.tooltipApi
     stacked: true
     Layout.fillWidth: true
     visible: terminalToggle.checked
@@ -295,12 +303,14 @@ ColumnLayout {
   // ==================== PARAMS EDITOR ====================
 
   NHeader {
+    tooltipApi: root.tooltipApi
     visible: terminalToggle.checked
     label: I18n.tr("panels.desktop-widgets.app-shortcut-params-label")
     description: I18n.tr("panels.desktop-widgets.app-shortcut-params-description")
   }
 
   NLabel {
+    tooltipApi: root.tooltipApi
     visible: root.isCreateMode && root.valueTerminalMode && TerminalRegistry.workingDirectoryArg(root.valueAppId)
     label: "Working directory"
     labelColor: AtmoColor.mOnSurface
@@ -308,6 +318,7 @@ ColumnLayout {
   }
 
   NHeader {
+    tooltipApi: root.tooltipApi
     visible: !terminalToggle.checked
     label: I18n.tr("panels.desktop-widgets.app-shortcut-params-label")
     description: I18n.tr("panels.desktop-widgets.app-shortcut-params-app-description")
@@ -317,10 +328,13 @@ ColumnLayout {
     model: paramsModel
 
     delegate: RowLayout {
+      required property int index
+      required property var model
       width: parent.width
       spacing: Style.marginS
 
       NTextInput {
+        tooltipApi: root.tooltipApi
         Layout.fillWidth: true
         placeholderText: I18n.tr("panels.desktop-widgets.app-shortcut-params-placeholder")
         text: model.value
@@ -335,6 +349,7 @@ ColumnLayout {
 
       NButton {
         icon: Icon.trash
+        tooltipApi: root.tooltipApi
         tooltipText: I18n.tr("common.remove")
         onClicked: {
           paramsModel.remove(index);
@@ -359,6 +374,7 @@ ColumnLayout {
   // ==================== ICON PICKER ====================
 
   NHeader {
+    tooltipApi: root.tooltipApi
     label: I18n.tr("panels.desktop-widgets.app-shortcut-icon-label")
     description: I18n.tr("panels.desktop-widgets.app-shortcut-icon-description")
   }
@@ -404,6 +420,15 @@ ColumnLayout {
   // Icons picker — merged SVGs from hicolor/scalable/apps
   Popup {
     id: iconsPicker
+    readonly property var tooltipApi: root.tooltipApi ? iconPickerFeedback : null
+
+    PluginViewFeedback {
+      id: iconPickerFeedback
+      view: iconsPicker.contentItem
+      api: iconsPicker
+      screen: root.tooltipApi?.screen ?? null
+      available: iconsPicker.visible && (root.tooltipApi?.current ?? false)
+    }
     modal: true
     parent: Overlay.overlay
     width: Math.round(900 * Style.uiScaleRatio)
@@ -454,6 +479,7 @@ ColumnLayout {
           Layout.fillWidth: true
         }
         AtmoIconButton {
+          tooltipApi: iconsPicker.tooltipApi
           icon: Icon.close
           tooltipText: I18n.tr("common.close")
           onClicked: iconsPicker.close()
@@ -466,6 +492,7 @@ ColumnLayout {
 
       NTextInput {
         id: searchInput
+        tooltipApi: iconsPicker.tooltipApi
         Layout.fillWidth: true
         label: I18n.tr("common.search")
         placeholderText: I18n.tr("placeholders.search-icons")
@@ -485,6 +512,7 @@ ColumnLayout {
         gradientColor: AtmoColor.mSurface
 
         delegate: Rectangle {
+          required property var modelData
           width: grid.cellWidth
           height: grid.cellHeight
           radius: Style.iRadiusS
@@ -586,6 +614,7 @@ ColumnLayout {
   // ==================== CUSTOM LABEL ====================
 
   NTextInput {
+    tooltipApi: root.tooltipApi
     Layout.fillWidth: true
     label: I18n.tr("panels.desktop-widgets.app-shortcut-custom-label")
     description: I18n.tr("panels.desktop-widgets.app-shortcut-custom-label-description")
@@ -656,6 +685,7 @@ ColumnLayout {
   }
 
   NHeader {
+    tooltipApi: root.tooltipApi
     label: I18n.tr("panels.desktop-widgets.app-shortcut-environment-vars-label")
     description: I18n.tr("panels.desktop-widgets.app-shortcut-environment-vars-description")
   }
@@ -664,10 +694,13 @@ ColumnLayout {
     model: envVarsModel
 
     delegate: RowLayout {
+      required property int index
+      required property var model
       width: parent.width
       spacing: Style.marginS
 
       NTextInput {
+        tooltipApi: root.tooltipApi
         Layout.fillWidth: true
         placeholderText: I18n.tr("panels.desktop-widgets.app-shortcut-env-var-key-placeholder")
         text: model.key
@@ -680,6 +713,7 @@ ColumnLayout {
       }
 
       NTextInput {
+        tooltipApi: root.tooltipApi
         Layout.fillWidth: true
         placeholderText: I18n.tr("panels.desktop-widgets.app-shortcut-env-var-value-placeholder")
         text: model.value
@@ -693,6 +727,7 @@ ColumnLayout {
 
       NButton {
         icon: Icon.trash
+        tooltipApi: root.tooltipApi
         tooltipText: I18n.tr("common.remove")
         onClicked: {
           envVarsModel.remove(index);

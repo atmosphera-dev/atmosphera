@@ -6,6 +6,8 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
+
+  property var feedback: null
   spacing: 0
 
   NTabBar {
@@ -36,7 +38,9 @@ ColumnLayout {
     id: tabView
     currentIndex: subTabBar.currentIndex
 
-    AppearanceSubTab {}
+    AppearanceSubTab {
+      feedback: root.feedback
+    }
     MonitorsSubTab {}
   }
 }

@@ -3,11 +3,22 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
 import qs.Commons
+import qs.Services.Plugins
 import qs.Services.UI
 import qs.Widgets
 
 Popup {
   id: root
+  property PluginViewFeedback feedback: null
+  readonly property var tooltipApi: feedback ? popupFeedback : null
+
+  PluginViewFeedback {
+    id: popupFeedback
+    view: root.contentItem
+    api: root
+    screen: root.feedback?.screen ?? null
+    available: root.visible && (root.feedback?.current ?? false)
+  }
 
   property ShellScreen screen
 
@@ -113,6 +124,7 @@ Popup {
       }
 
       AtmoIconButton {
+        tooltipApi: root.tooltipApi
         icon: Icon.close
         tooltipText: I18n.tr("common.close")
         baseSize: Style.baseWidgetSize * 0.8
@@ -137,6 +149,7 @@ Popup {
 
       NTextInput {
         id: apiKeyInput
+        tooltipApi: root.tooltipApi
         Layout.fillWidth: true
         enabled: !WallhavenService.apiKeyManagedByEnv
         placeholderText: WallhavenService.apiKeyManagedByEnv ? I18n.tr("wallpaper.panel.apikey-managed-by-env") : I18n.tr("wallpaper.panel.apikey-placeholder")
@@ -183,6 +196,7 @@ Popup {
 
       NComboBox {
         id: sortingComboBox
+        tooltipApi: root.tooltipApi
         Layout.fillWidth: true
         Layout.minimumWidth: 200
         model: [
@@ -237,6 +251,7 @@ Popup {
 
       NComboBox {
         id: orderComboBox
+        tooltipApi: root.tooltipApi
         Layout.fillWidth: true
         Layout.minimumWidth: 200
         model: [
@@ -511,6 +526,7 @@ Popup {
 
       NComboBox {
         id: ratioComboBox
+        tooltipApi: root.tooltipApi
         Layout.fillWidth: true
         Layout.minimumWidth: 200
         model: [
@@ -840,6 +856,7 @@ Popup {
 
         NComboBox {
           id: resolutionModeComboBox
+          tooltipApi: root.tooltipApi
           Layout.fillWidth: true
           Layout.minimumWidth: 200
           model: [
@@ -876,6 +893,7 @@ Popup {
 
         NTextInput {
           id: resolutionWidthInput
+          tooltipApi: root.tooltipApi
           Layout.preferredWidth: 80
           placeholderText: I18n.tr("common.width")
           inputMethodHints: Qt.ImhDigitsOnly
@@ -920,6 +938,7 @@ Popup {
 
         NTextInput {
           id: resolutionHeightInput
+          tooltipApi: root.tooltipApi
           Layout.preferredWidth: 80
           placeholderText: I18n.tr("common.height")
           inputMethodHints: Qt.ImhDigitsOnly
@@ -963,6 +982,7 @@ Popup {
     }
 
     NButton {
+      tooltipApi: root.tooltipApi
       Layout.fillWidth: true
       text: I18n.tr("common.apply")
       onClicked: {

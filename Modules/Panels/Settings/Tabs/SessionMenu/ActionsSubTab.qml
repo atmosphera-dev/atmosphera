@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -6,6 +8,8 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
+
+  property var feedback: null
   spacing: Style.marginL
   Layout.fillWidth: true
 
@@ -185,6 +189,7 @@ ColumnLayout {
 
           // Countdown toggle (only shown when global countdown is enabled)
           AtmoIconButtonHot {
+            tooltipApi: root.feedback
             visible: Settings.data.sessionMenu.enableCountdown
             icon: Icon.clock
             hot: modelData.countdownEnabled !== undefined ? modelData.countdownEnabled : true
@@ -198,6 +203,7 @@ ColumnLayout {
 
           // Settings button (cogwheel)
           AtmoIconButton {
+            tooltipApi: root.feedback
             icon: Icon.settings
             tooltipText: I18n.tr("panels.session-menu.entry-settings-tooltip")
             baseSize: Style.baseWidgetSize * 0.8

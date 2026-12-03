@@ -11,6 +11,8 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
+
+  property var feedback: null
   spacing: 0
 
   property list<var> cardsModel: []
@@ -133,8 +135,8 @@ ColumnLayout {
   }
 
   NTabBar {
-    changeAdmission: SettingsPanelService.admitPresentationChange
     id: subTabBar
+    changeAdmission: SettingsPanelService.admitPresentationChange
     Layout.fillWidth: true
     Layout.bottomMargin: Style.marginM
     distributeEvenly: true
@@ -176,6 +178,7 @@ ColumnLayout {
     }
 
     ShortcutsSubTab {
+      feedback: root.feedback
       availableWidgets: availableWidgets
       captureWidgetInteraction: root.captureWidgetInteraction
       captureWidgetSettings: root.captureWidgetSettings
@@ -331,8 +334,10 @@ ColumnLayout {
 
   // Shared Plugin Settings Popup
   NPluginSettingsPopup {
-    registerPresentation: SettingsPanelService.registerEditorPresentation
     id: pluginSettingsDialog
+    feedback: root.feedback
+    feedbackOrigin: root
+    registerPresentation: SettingsPanelService.registerEditorPresentation
     parent: Overlay.overlay
     showToastOnSave: false
   }

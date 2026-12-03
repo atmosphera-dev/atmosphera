@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQml.Models
 import QtQuick
 import QtQuick.Controls
@@ -7,6 +9,7 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
+  property var tooltipApi: null
   spacing: Style.marginM
   Layout.preferredWidth: Math.round(600 * Style.uiScaleRatio)
   implicitWidth: Layout.preferredWidth
@@ -64,7 +67,9 @@ ColumnLayout {
       }
       _settings.stateChecksJson = JSON.stringify(savedStateChecksArray);
 
-      root.saveSettings({stateChecksJson: _settings.stateChecksJson});
+      root.saveSettings({
+                          stateChecksJson: _settings.stateChecksJson
+                        });
     }
   }
 
@@ -98,6 +103,7 @@ ColumnLayout {
     spacing: Style?.marginM ?? 8
 
     NLabel {
+      tooltipApi: root.tooltipApi
       label: I18n.tr("common.icon")
       description: I18n.tr("panels.control-center.shortcuts-custom-button-icon-description")
     }
@@ -120,11 +126,14 @@ ColumnLayout {
     initialIcon: _settings.icon
     onIconSelected: function (iconName) {
       _settings.icon = iconName;
-      saveSettings({icon: _settings.icon});
+      saveSettings({
+                     icon: _settings.icon
+                   });
     }
   }
 
   NTextInput {
+    tooltipApi: root.tooltipApi
     Layout.fillWidth: true
     label: I18n.tr("bar.custom-button.general-tooltip-text-label")
     description: I18n.tr("bar.custom-button.general-tooltip-text-description")
@@ -132,7 +141,9 @@ ColumnLayout {
     text: _settings.generalTooltipText
     onTextEdited: {
       _settings.generalTooltipText = text;
-      saveSettings({generalTooltipText: _settings.generalTooltipText});
+      saveSettings({
+                     generalTooltipText: _settings.generalTooltipText
+                   });
     }
     defaultValue: widgetMetadata.generalTooltipText
   }
@@ -144,12 +155,15 @@ ColumnLayout {
     checked: _settings.showExecTooltip
     onToggled: checked => {
       _settings.showExecTooltip = checked;
-      saveSettings({showExecTooltip: _settings.showExecTooltip});
+      saveSettings({
+                     showExecTooltip: _settings.showExecTooltip
+                   });
     }
     defaultValue: widgetMetadata.showExecTooltip
   }
 
   NTextInput {
+    tooltipApi: root.tooltipApi
     Layout.fillWidth: true
     label: I18n.tr("bar.custom-button.left-click-label")
     description: I18n.tr("bar.custom-button.left-click-description")
@@ -157,12 +171,15 @@ ColumnLayout {
     text: _settings.onClicked
     onTextEdited: {
       _settings.onClicked = text;
-      saveSettings({onClicked: _settings.onClicked});
+      saveSettings({
+                     onClicked: _settings.onClicked
+                   });
     }
     defaultValue: widgetMetadata.onClicked
   }
 
   NTextInput {
+    tooltipApi: root.tooltipApi
     Layout.fillWidth: true
     label: I18n.tr("bar.custom-button.right-click-label")
     description: I18n.tr("bar.custom-button.right-click-description")
@@ -170,12 +187,15 @@ ColumnLayout {
     text: _settings.onRightClicked
     onTextEdited: {
       _settings.onRightClicked = text;
-      saveSettings({onRightClicked: _settings.onRightClicked});
+      saveSettings({
+                     onRightClicked: _settings.onRightClicked
+                   });
     }
     defaultValue: widgetMetadata.onRightClicked
   }
 
   NTextInput {
+    tooltipApi: root.tooltipApi
     Layout.fillWidth: true
     label: I18n.tr("bar.custom-button.middle-click-label")
     description: I18n.tr("bar.custom-button.middle-click-description")
@@ -183,7 +203,9 @@ ColumnLayout {
     text: _settings.onMiddleClicked
     onTextEdited: {
       _settings.onMiddleClicked = text;
-      saveSettings({onMiddleClicked: _settings.onMiddleClicked});
+      saveSettings({
+                     onMiddleClicked: _settings.onMiddleClicked
+                   });
     }
     defaultValue: widgetMetadata.onMiddleClicked
   }
@@ -198,7 +220,9 @@ ColumnLayout {
     checked: _settings.enableOnStateLogic
     onToggled: checked => {
       _settings.enableOnStateLogic = checked;
-      saveSettings({enableOnStateLogic: _settings.enableOnStateLogic});
+      saveSettings({
+                     enableOnStateLogic: _settings.enableOnStateLogic
+                   });
     }
     defaultValue: widgetMetadata.enableOnStateLogic
   }
@@ -209,12 +233,15 @@ ColumnLayout {
     spacing: Style?.marginM ?? 8
 
     NLabel {
+      tooltipApi: root.tooltipApi
       label: I18n.tr("panels.control-center.shortcuts-custom-button-state-checks-label")
     }
 
     Repeater {
       model: root.rootSettings ? root.rootSettings._stateChecksListModel : null
       delegate: Item {
+        required property int index
+        required property var model
         property int currentIndex: index
 
         implicitHeight: contentRow.implicitHeight
@@ -226,6 +253,7 @@ ColumnLayout {
           spacing: Style?.marginM ?? 8
 
           NTextInput {
+            tooltipApi: root.tooltipApi
             Layout.fillWidth: true
             placeholderText: I18n.tr("panels.control-center.shortcuts-custom-button-state-checks-command")
             text: model.command
@@ -245,6 +273,7 @@ ColumnLayout {
             }
 
             AtmoIconButton {
+              tooltipApi: root.tooltipApi
               icon: Icon.folder
               tooltipText: I18n.tr("common.browse")
               baseSize: 24
@@ -252,6 +281,7 @@ ColumnLayout {
             }
 
             AtmoIconButton {
+              tooltipApi: root.tooltipApi
               icon: Icon.close
               tooltipText: I18n.tr("panels.control-center.shortcuts-custom-button-state-checks-remove")
               baseSize: 24

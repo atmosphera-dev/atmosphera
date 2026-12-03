@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtMultimedia
 import QtQuick
 import QtQuick.Controls
@@ -9,6 +11,7 @@ import qs.Widgets
 
 ChooserFocusScope {
   id: root
+  property var tooltipApi: null
   required property var preview
   property bool opened: false
   property Item keyFocusOwner: null
@@ -201,6 +204,7 @@ ChooserFocusScope {
           elide: Text.ElideMiddle
         }
         ChooserButton {
+          tooltipApi: root.tooltipApi
           icon: Icon.close
           tooltipText: I18n.tr("common.close")
           onClicked: root.closeRequested()
@@ -227,6 +231,7 @@ ChooserFocusScope {
         active: root.opened && root.media
         visible: active
         sourceComponent: FileMediaControls {
+          tooltipApi: root.tooltipApi
           playback: mediaPlayback
         }
       }

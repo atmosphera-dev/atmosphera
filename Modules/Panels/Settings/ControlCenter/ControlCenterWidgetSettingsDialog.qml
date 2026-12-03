@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import qs.Commons
+import qs.Services.Plugins
 import qs.Services.UI
 import qs.Widgets
 
@@ -10,6 +11,15 @@ Popup {
   id: root
   property var feedback: null
   property Item feedbackOrigin: null
+  readonly property var tooltipApi: feedback || screen ? popupFeedback : null
+
+  PluginViewFeedback {
+    id: popupFeedback
+    view: root.contentItem
+    api: root
+    screen: root.feedback?.screen ?? root.screen
+    available: root.visible && (!root.feedback || root.feedback.current)
+  }
 
   property int widgetIndex: -1
   property var widgetData: null
@@ -88,6 +98,7 @@ Popup {
         Layout.preferredHeight: closeButton.implicitHeight
         AtmoIconButton {
           id: closeButton
+          tooltipApi: root.tooltipApi
           anchors.fill: parent
           icon: Icon.close
           tooltipText: I18n.tr("common.close")
@@ -223,10 +234,13 @@ Popup {
 
     const source = widgetSettingsMap[widgetId];
     if (source) {
-      settingsLoader.setSource(source, {
-                                 "widgetData": widgetData,
-                                 "widgetMetadata": ControlCenterWidgetRegistry.widgetMetadata[widgetId]
-                               });
+      const properties = {
+        "widgetData": widgetData,
+        "widgetMetadata": ControlCenterWidgetRegistry.widgetMetadata[widgetId]
+      };
+      if (widgetId === "CustomButton")
+        properties.tooltipApi = Qt.binding(() => root.tooltipApi);
+      settingsLoader.setSource(source, properties);
     }
   }
 }
