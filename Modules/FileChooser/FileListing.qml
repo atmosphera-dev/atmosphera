@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -7,6 +9,7 @@ import qs.Widgets
 
 FocusScope {
   id: root
+  property var tooltipApi: null
   NInputGuard {
     target: root
   }
@@ -36,6 +39,7 @@ FocusScope {
   }
   FileActionsMenu {
     id: contextMenu
+    tooltipApi: root.tooltipApi
     parent: root
     request: root.request
     returnFocus: viewportScope
@@ -510,7 +514,7 @@ FocusScope {
     horizontal: root.compact
   }
     delegate: FileEntry {
-    property bool inPool: false
+    tooltipApi: root.tooltipApi
     GridView.onPooled: inPool = true
     GridView.onReused: inPool = false
     required property int index
@@ -564,7 +568,7 @@ FocusScope {
     lineHeight: wheelTypography.implicitHeight
   }
     delegate: FileEntry {
-    property bool inPool: false
+    tooltipApi: root.tooltipApi
     ListView.onPooled: inPool = true
     ListView.onReused: inPool = false
     required property int index

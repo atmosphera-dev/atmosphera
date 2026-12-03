@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Layouts
 import qs.Commons
@@ -5,6 +7,11 @@ import qs.Services.UI
 
 RowLayout {
   id: root
+
+  property alias tooltipApi: tooltipRoute.api
+  HostTooltip {
+    id: tooltipRoute
+  }
 
   property string label: I18n.tr("common.select-color")
   property string description: I18n.tr("common.select-color-description")
@@ -43,6 +50,7 @@ RowLayout {
 
       Rectangle {
         id: colorCircle
+        required property var modelData
 
         property bool isSelected: root.currentKey === modelData.key
         property bool isHovered: circleMouseArea.containsMouse
@@ -61,8 +69,8 @@ RowLayout {
           anchors.fill: parent
           hoverEnabled: true
           cursorShape: Qt.PointingHandCursor
-          onEntered: TooltipService.show(parent, modelData.name)
-          onExited: TooltipService.hide()
+          onEntered: tooltipRoute.show(colorCircle, modelData.name)
+          onExited: tooltipRoute.hide(colorCircle)
           onClicked: {
             root.currentKey = modelData.key;
             root.selected(modelData.key);

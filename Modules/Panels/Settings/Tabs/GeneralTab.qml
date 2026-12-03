@@ -11,6 +11,8 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
+
+  property var feedback: null
   spacing: 0
 
   NTabBar {
@@ -50,9 +52,15 @@ ColumnLayout {
   NTabView {
     id: tabView
     currentIndex: subTabBar.currentIndex
-    BasicsSubTab {}
-    KeybindsSubTab {}
-    ShortcutsSubTab {}
+    BasicsSubTab {
+      feedback: root.feedback
+    }
+    KeybindsSubTab {
+      feedback: root.feedback
+    }
+    ShortcutsSubTab {
+      feedback: root.feedback
+    }
     HotCornersSubTab {}
   }
 }

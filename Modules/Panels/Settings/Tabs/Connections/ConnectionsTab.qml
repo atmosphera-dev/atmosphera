@@ -7,6 +7,8 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
+
+  property var feedback: null
   spacing: 0
 
   NTabBar {
@@ -37,7 +39,11 @@ ColumnLayout {
     id: tabView
     currentIndex: subTabBar.currentIndex
 
-    WifiSubTab {}
-    BluetoothSubTab {}
+    WifiSubTab {
+      feedback: root.feedback
+    }
+    BluetoothSubTab {
+      feedback: root.feedback
+    }
   }
 }

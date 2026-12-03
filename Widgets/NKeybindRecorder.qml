@@ -7,6 +7,15 @@ import qs.Widgets
 
 Item {
   id: root
+  property var feedback: null
+
+  function warn(title, description) {
+    root.feedback?.showToast(root, {
+                               kind: "warning",
+                               title: title,
+                               description: description
+                             });
+  }
 
   property string label: ""
   property string description: ""
@@ -50,9 +59,9 @@ Item {
     for (let i = 0; i < root.currentKeybinds.length; i++) {
       if (i !== root.recordingIndex && String(root.currentKeybinds[i]).toLowerCase() === keyStr.toLowerCase()) {
         hasConflict = true;
-        ToastService.showWarning(I18n.tr("panels.general.keybinds-conflict-title"), I18n.tr("panels.general.keybinds-conflict-description", {
-                                                                                              "action": root.label || "This action"
-                                                                                            }));
+        root.warn(I18n.tr("panels.general.keybinds-conflict-title"), I18n.tr("panels.general.keybinds-conflict-description", {
+                                                                               "action": root.label || "This action"
+                                                                             }));
         conflictTimer.restart();
         return;
       }
@@ -62,9 +71,9 @@ Item {
     const conflict = Keybinds.getKeybindConflict(keyStr, root.settingsPath, Settings.data);
     if (conflict) {
       hasConflict = true;
-      ToastService.showWarning(I18n.tr("panels.general.keybinds-conflict-title"), I18n.tr("panels.general.keybinds-conflict-description", {
-                                                                                            "action": conflict
-                                                                                          }));
+      root.warn(I18n.tr("panels.general.keybinds-conflict-title"), I18n.tr("panels.general.keybinds-conflict-description", {
+                                                                             "action": conflict
+                                                                           }));
       conflictTimer.restart();
       return;
     }
@@ -73,7 +82,7 @@ Item {
     const refusal = root.conflictCheck ? root.conflictCheck(keyStr) : "";
     if (refusal) {
       hasConflict = true;
-      ToastService.showWarning(I18n.tr("panels.general.keybinds-conflict-title"), refusal);
+      root.warn(I18n.tr("panels.general.keybinds-conflict-title"), refusal);
       conflictTimer.restart();
       return;
     }
@@ -105,6 +114,7 @@ Item {
     // Label and Description (optional)
     NLabel {
       id: labelContainer
+      tooltipApi: root.feedback
       label: root.label
       description: root.description
       labelColor: root.labelColor
@@ -253,7 +263,7 @@ Item {
 
           if (root.requireModifierForNormalKeys && !hasModifier && !isSpecialKey) {
             hasConflict = true;
-            ToastService.showWarning(I18n.tr("panels.general.keybinds-modifier-title"), I18n.tr("panels.general.keybinds-modifier-description"));
+            root.warn(I18n.tr("panels.general.keybinds-modifier-title"), I18n.tr("panels.general.keybinds-modifier-description"));
             conflictTimer.restart();
             return;
           }

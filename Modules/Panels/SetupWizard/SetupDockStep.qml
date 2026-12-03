@@ -8,6 +8,9 @@ import qs.Widgets
 
 // Setup wizard — Dock step content (chrome comes from WizardPanel)
 ColumnLayout {
+  id: root
+  property var feedback: null
+
   spacing: Style.marginL
 
   NToggle {
@@ -20,6 +23,7 @@ ColumnLayout {
 
   // Display behavior
   NComboBox {
+    tooltipApi: root.feedback
     visible: Settings.data.dock.enabled
     Layout.fillWidth: true
     label: I18n.tr("panels.display.title")
@@ -48,10 +52,12 @@ ColumnLayout {
     spacing: Style.marginXXS
     Layout.fillWidth: true
     NLabel {
+      tooltipApi: root.feedback
       label: I18n.tr("panels.osd.background-opacity-label")
       description: I18n.tr("panels.dock.appearance-background-opacity-description")
     }
     NValueSlider {
+      tooltipApi: root.feedback
       Layout.fillWidth: true
       from: 0
       to: 1
@@ -68,10 +74,12 @@ ColumnLayout {
     spacing: Style.marginXXS
     Layout.fillWidth: true
     NLabel {
+      tooltipApi: root.feedback
       label: I18n.tr("panels.dock.appearance-floating-distance-label")
       description: I18n.tr("panels.dock.appearance-floating-distance-description")
     }
     NValueSlider {
+      tooltipApi: root.feedback
       Layout.fillWidth: true
       from: 0
       to: 4
@@ -88,10 +96,12 @@ ColumnLayout {
     spacing: Style.marginXXS
     Layout.fillWidth: true
     NLabel {
+      tooltipApi: root.feedback
       label: I18n.tr("panels.dock.appearance-icon-size-label")
       description: I18n.tr("panels.dock.appearance-icon-size-description")
     }
     NValueSlider {
+      tooltipApi: root.feedback
       Layout.fillWidth: true
       from: 0
       to: 2
@@ -121,6 +131,7 @@ ColumnLayout {
   }
 
   NHeader {
+    tooltipApi: root.feedback
     visible: Settings.data.dock.enabled
     label: I18n.tr("panels.dock.monitors-title")
     description: I18n.tr("panels.dock.monitors-desc")

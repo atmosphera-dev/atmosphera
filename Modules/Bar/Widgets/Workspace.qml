@@ -683,7 +683,6 @@ Item {
         onReleased: mouse => {
           if (mouse.button === Qt.RightButton) {
             mouse.accepted = true;
-            TooltipService.hide();
             root.openGroupedContextMenu(groupedContainer);
           }
         }
@@ -704,6 +703,7 @@ Item {
             id: groupedTaskbarItem
 
             required property var modelData
+            readonly property var presentationIdentity: modelData
             readonly property bool isFocused: modelData?.isFocused ?? false
 
             width: root.iconSize
@@ -759,17 +759,17 @@ Item {
               onReleased: mouse => {
                 if (mouse.button === Qt.RightButton && modelData) {
                   mouse.accepted = true;
-                  TooltipService.hide();
+                  root.pluginApi?.hideTooltip(groupedTaskbarItem);
                   root.openGroupedContextMenu(groupedTaskbarItem, modelData.id || modelData.address, modelData.appId);
                 }
               }
               onEntered: {
                 if (!modelData)
                   return;
-                TooltipService.show(groupedTaskbarItem, modelData.title || modelData.appId || "Unknown app.", (root.layout?.tooltipDirection ?? "bottom"));
+                root.pluginApi?.showTooltip(groupedTaskbarItem, modelData.title || modelData.appId || "Unknown app.");
               }
               onExited: {
-                TooltipService.hide();
+                root.pluginApi?.hideTooltip(groupedTaskbarItem);
               }
             }
           }

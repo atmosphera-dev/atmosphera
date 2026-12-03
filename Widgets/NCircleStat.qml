@@ -7,6 +7,10 @@ import qs.Widgets
 // Compact circular statistic display using Layout management
 Item {
   id: root
+  property alias tooltipApi: tooltipHost.api
+  HostTooltip {
+    id: tooltipHost
+  }
 
   property real ratio: 0 // 0..1 range
   property var icon: ""
@@ -14,7 +18,13 @@ Item {
   property real contentScale: 1.0
   property color fillColor: AtmoColor.mPrimary
   property var tooltipText
+  onTooltipTextChanged: updateTooltipText()
   property string tooltipDirection: "top"
+
+  function updateTooltipText(): void {
+    if (tooltipApi && tooltipText)
+      tooltipHost.update(root, tooltipText);
+  }
 
   // Arc geometry constants
   readonly property real _gaugeSize: 60 * contentScale
@@ -152,12 +162,12 @@ Item {
     hoverEnabled: true
     onEntered: {
       if (root.tooltipText && (!Array.isArray(root.tooltipText) || root.tooltipText.length > 0)) {
-        TooltipService.show(root, root.tooltipText, root.tooltipDirection);
+        tooltipHost.show(root, root.tooltipText, root.tooltipDirection);
       }
     }
     onExited: {
       if (root.tooltipText && (!Array.isArray(root.tooltipText) || root.tooltipText.length > 0)) {
-        TooltipService.hide();
+        tooltipHost.hide(root);
       }
     }
   }

@@ -7,6 +7,10 @@ import qs.Widgets
 
 Item {
   id: root
+  property alias tooltipApi: tooltipHost.api
+  HostTooltip {
+    id: tooltipHost
+  }
 
   required property ShellScreen screen
 
@@ -91,7 +95,7 @@ Item {
     target: root
     function onTooltipTextChanged() {
       if (hovered) {
-        TooltipService.updateText(root.tooltipText);
+        tooltipHost.update(root, root.tooltipText);
       }
     }
   }
@@ -311,7 +315,7 @@ Item {
     onEntered: {
       hovered = true;
       root.entered();
-      TooltipService.show(root, root.tooltipText, root.barLayout?.tooltipDirection ?? BarService.getTooltipDirection(root.screen?.name), (forceOpen || forceClose) ? Style.tooltipDelay : Style.tooltipDelayLong);
+      tooltipHost.show(root, root.tooltipText, BarService.pillTooltipSide(root.barLayout, root.tooltipApi, root.screen), (forceOpen || forceClose) ? Style.tooltipDelay : Style.tooltipDelayLong);
       if (forceClose) {
         return;
       }
@@ -325,10 +329,10 @@ Item {
       if (!forceOpen && !forceClose) {
         hide();
       }
-      TooltipService.hide();
+      tooltipHost.hide(root);
     }
     onClicked: mouse => {
-      TooltipService.hide();
+      tooltipHost.hide(root);
       if (mouse.button === Qt.LeftButton) {
         root.clicked();
       } else if (mouse.button === Qt.RightButton) {
@@ -338,6 +342,10 @@ Item {
       }
     }
     onWheel: wheel => root.wheel(wheel.angleDelta.y)
+  }
+
+  function hideTooltip(): void {
+    tooltipHost.hide(root);
   }
 
   function show() {

@@ -4,6 +4,7 @@ import qs.Commons
 
 ColumnLayout {
   id: root
+  property var tooltipApi: null
 
   property string label: ""
   property string description: ""
@@ -34,6 +35,7 @@ ColumnLayout {
   // Rich descriptions (for example from a plugin) present their images
   // through the shared owner.
   NImageText {
+    tooltipApi: root.tooltipApi
     text: root.enableDescriptionRichText ? root.description : ""
     format: "rich"
     pointSize: Style.fontSizeM

@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -8,6 +10,7 @@ import qs.Widgets
 
 Popup {
   id: root
+  property var feedback: null
   modal: true
   closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
   dim: true
@@ -25,7 +28,9 @@ Popup {
 
   Component {
     id: pickerComponent
-    NColorPickerDialog {}
+    NColorPickerDialog {
+      feedback: root.feedback
+    }
   }
 
   background: Rectangle {
@@ -199,16 +204,19 @@ Popup {
             }
 
             NButton {
+              tooltipApi: root.feedback
               icon: Icon.colorPicker
               Layout.preferredWidth: 28 * Style.uiScaleRatio
               Layout.preferredHeight: 28 * Style.uiScaleRatio
               buttonRadius: 14 * Style.uiScaleRatio
               onClicked: {
                 Logger.i("ColorCustomizer", `Picker clicked for key=${colorKey}, color=${swatch.color}, screen=${root.screen}`);
-                var picker = pickerComponent.createObject(Overlay.overlay, {
-                                                            selectedColor: swatch.color,
-                                                            screen: root.screen
-                                                          });
+                const picker = pickerComponent.createObject(Overlay.overlay, {
+                                                              selectedColor: swatch.color,
+                                                              screen: root.screen
+                                                            }) as NColorPickerDialog;
+                if (!picker)
+                  return;
                 picker.colorSelected.connect(function (color) {
                   root.setColor(colorKey, color.toString());
                   swatch.color = color;
@@ -270,6 +278,7 @@ Popup {
       }
 
       AtmoIconButton {
+        tooltipApi: root.feedback
         icon: Icon.close
         tooltipText: I18n.tr("common.close")
         onClicked: root.close()
@@ -317,6 +326,7 @@ Popup {
       spacing: Style.marginM
 
       NButton {
+        tooltipApi: root.feedback
         text: I18n.tr("common.reset")
         icon: Icon.refresh
         outlined: true
@@ -328,12 +338,14 @@ Popup {
       }
 
       NButton {
+        tooltipApi: root.feedback
         text: I18n.tr("common.apply")
         icon: Icon.check
         onClicked: root.applyColors()
       }
 
       NButton {
+        tooltipApi: root.feedback
         text: I18n.tr("common.close")
         outlined: true
         onClicked: root.close()

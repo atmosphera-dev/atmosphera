@@ -11,6 +11,11 @@ import qs.Widgets
 // Calendar month grid with navigation
 NBox {
   id: root
+  property var tooltipApi: null
+  HostTooltip {
+    id: tooltip
+    api: root.tooltipApi
+  }
   Layout.fillWidth: true
   implicitHeight: calendarContent.implicitHeight + Style.margin2M
 
@@ -404,7 +409,7 @@ NBox {
                         return `${startFormatted}-${endFormatted} ${event.summary}`;
                       }
                     }).join('\n');
-                    TooltipService.show(parent, summaries, "auto", Style.tooltipDelay, Settings.data.ui.fontFixed);
+                    tooltip.show(parent, summaries, "auto", Style.tooltipDelay, Settings.data.ui.fontFixed);
                   }
                 }
 
@@ -416,7 +421,7 @@ NBox {
                 }
 
                 onExited: {
-                  TooltipService.hide();
+                  tooltip.hide(parent);
                 }
               }
 

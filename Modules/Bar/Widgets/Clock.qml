@@ -183,16 +183,16 @@ Item {
     acceptedButtons: Qt.LeftButton | Qt.RightButton
     onEntered: {
       if (!PanelService.getPanel("clockPanel", screen)?.isPanelOpen) {
-        TooltipService.show(root, buildTooltipText(), (root.layout?.tooltipDirection ?? "bottom"));
+        root.pluginApi?.showTooltip(root, buildTooltipText());
         tooltipRefreshTimer.start();
       }
     }
     onExited: {
       tooltipRefreshTimer.stop();
-      TooltipService.hide();
+      root.pluginApi?.hideTooltip(root);
     }
     onClicked: mouse => {
-      TooltipService.hide();
+      root.pluginApi?.hideTooltip(root);
       if (mouse.button === Qt.RightButton) {
         root.openWidgetMenu(root);
       } else {
@@ -207,7 +207,7 @@ Item {
     repeat: true
     onTriggered: {
       if (clockMouseArea.containsMouse && !PanelService.getPanel("clockPanel", screen)?.isPanelOpen) {
-        TooltipService.updateText(buildTooltipText());
+        root.pluginApi?.updateTooltip(root, buildTooltipText());
       }
     }
   }

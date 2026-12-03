@@ -13,6 +13,7 @@ RowLayout {
   required property ShellScreen screen
   required property real shortcutsHeight
   property rect menuWorkArea
+  property var tooltipApi: null
   Layout.fillWidth: true
   spacing: Style.marginL
 
@@ -40,6 +41,7 @@ RowLayout {
           widgetId: (modelData.id !== undefined ? modelData.id : "")
           widgetScreen: card.screen
           menuWorkArea: card.menuWorkArea
+          tooltipApi: card.tooltipApi
           listSection: "left"
           widgetProps: {
             "widgetId": modelData.id,
@@ -82,6 +84,7 @@ RowLayout {
           widgetId: (modelData.id !== undefined ? modelData.id : "")
           widgetScreen: card.screen
           menuWorkArea: card.menuWorkArea
+          tooltipApi: card.tooltipApi
           listSection: "right"
           widgetProps: {
             "widgetId": modelData.id,

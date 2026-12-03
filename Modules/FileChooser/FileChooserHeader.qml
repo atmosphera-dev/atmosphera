@@ -4,6 +4,7 @@ import qs.Commons
 
 RowLayout {
   id: root
+  property var tooltipApi: null
   required property var request
   readonly property bool editingText: pathField.inputItem.activeFocus || filterField.inputItem.activeFocus
   readonly property bool compactPath: crumbs.compact
@@ -73,18 +74,21 @@ RowLayout {
 
   ChooserButton {
     icon: Icon.chevronLeft
+    tooltipApi: root.tooltipApi
     tooltipText: I18n.tr("widgets.file-picker.back")
     visible: root.request.browser.canBack
     onClicked: root.request.browser.back()
   }
   ChooserButton {
     icon: Icon.chevronRight
+    tooltipApi: root.tooltipApi
     tooltipText: I18n.tr("widgets.file-picker.forward")
     visible: root.request.browser.canForward
     onClicked: root.request.browser.forward()
   }
   ChooserButton {
     icon: Icon.filepickerArrowUp
+    tooltipApi: root.tooltipApi
     tooltipText: I18n.tr("widgets.file-picker.parent-folder")
     visible: root.request.browser.currentPath !== "" && root.request.browser.currentPath !== "/"
     onClicked: root.request.browser.up()
@@ -95,6 +99,7 @@ RowLayout {
     implicitHeight: Style.baseWidgetSize * 1.1 * Style.uiScaleRatio
     FileBreadcrumbs {
       id: crumbs
+      tooltipApi: root.tooltipApi
       anchors.fill: parent
       visible: !root.editing
       browser: root.request.browser
@@ -133,11 +138,13 @@ RowLayout {
              type: "svg",
              source: Qt.resolvedUrl("folder-plus.svg")
            })
+    tooltipApi: root.tooltipApi
     tooltipText: I18n.tr("widgets.file-picker.new-folder")
     onClicked: root.request.beginCreateFolder()
   }
   ChooserButton {
     icon: Icon.filepickerRefresh
+    tooltipApi: root.tooltipApi
     tooltipText: I18n.tr("widgets.file-picker.refresh")
     onClicked: root.request.browser.refresh()
   }
@@ -171,29 +178,34 @@ RowLayout {
   }
   ChooserButton {
     icon: root.request.browser.sortDescending ? "sort-descending" : "sort-ascending"
+    tooltipApi: root.tooltipApi
     tooltipText: I18n.tr("widgets.file-picker.reverse-sort")
     onClicked: root.request.browser.sortDescending = !root.request.browser.sortDescending
   }
   ChooserButton {
     icon: Icon.filepickerEye
+    tooltipApi: root.tooltipApi
     tooltipText: I18n.tr("widgets.file-picker.show-hidden")
     textColor: root.request.browser.showHidden ? AtmoColor.mPrimary : AtmoColor.mOnSurfaceVariant
     onClicked: root.request.browser.showHidden = !root.request.browser.showHidden
   }
   ChooserButton {
     icon: Icon.filepickerLayoutGrid
+    tooltipApi: root.tooltipApi
     tooltipText: I18n.tr("widgets.file-picker.grid-view")
     textColor: root.request.viewMode === "grid" ? AtmoColor.mPrimary : AtmoColor.mOnSurfaceVariant
     onClicked: root.request.viewMode = "grid"
   }
   ChooserButton {
     icon: "columns-3"
+    tooltipApi: root.tooltipApi
     tooltipText: I18n.tr("widgets.file-picker.compact-view")
     textColor: root.request.viewMode === "compact" ? AtmoColor.mPrimary : AtmoColor.mOnSurfaceVariant
     onClicked: root.request.viewMode = "compact"
   }
   ChooserButton {
     icon: Icon.filepickerList
+    tooltipApi: root.tooltipApi
     tooltipText: I18n.tr("widgets.file-picker.list-view")
     textColor: root.request.viewMode === "list" ? AtmoColor.mPrimary : AtmoColor.mOnSurfaceVariant
     onClicked: root.request.viewMode = "list"

@@ -21,6 +21,21 @@ QtObject {
   property var openNativeSettings: null
   property var closeSourcePanel: null
 
+  readonly property PluginViewFeedback feedback: PluginViewFeedback {
+    view: root.view
+    api: root.api
+    screen: root.screen
+    generation: root.placementKey
+    available: root.available
+    side: root.barEdge === "none" ? "auto" : ({
+                                                top: "bottom",
+                                                bottom: "top",
+                                                left: "right",
+                                                right: "left"
+                                              })[root.barEdge] ?? "auto"
+    bounds: root.workArea
+  }
+
   // The native bar adapter has no plugin manifest or settings context.
   readonly property PluginInstanceApi _pluginApi: api as PluginInstanceApi
   readonly property bool canOpenSettings: !!openNativeSettings || !!_pluginApi?.manifest?.entryPoints?.settings

@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -8,6 +10,8 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
+
+  property var feedback: null
   spacing: Style.marginL
   width: parent.width
 
@@ -31,6 +35,7 @@ ColumnLayout {
       }
     ]
     delegate: Rectangle {
+      required property var modelData
       Layout.fillWidth: true
       Layout.preferredHeight: 72
       radius: Style.radiusL
@@ -303,6 +308,7 @@ ColumnLayout {
           }
 
           NKeybindRecorder {
+            feedback: root.feedback
             Layout.fillWidth: true
             label: I18n.tr("panels.general.input-method-keys-label")
             currentKeybinds: switchCard.sw.keys
@@ -361,6 +367,7 @@ ColumnLayout {
     }
 
     NKeybindRecorder {
+      feedback: root.feedback
       Layout.fillWidth: true
       label: I18n.tr("panels.general.input-method-next-label")
       description: I18n.tr("panels.general.input-method-next-description")

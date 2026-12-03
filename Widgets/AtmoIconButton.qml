@@ -6,6 +6,10 @@ import qs.Services.UI
 
 Item {
   id: root
+  property alias tooltipApi: tooltipHost.api
+  HostTooltip {
+    id: tooltipHost
+  }
 
   property real baseSize: Style.baseWidgetSize
   property bool applyUiScale: true
@@ -97,20 +101,20 @@ Item {
     onEntered: {
       hovering = root.enabled ? true : false;
       if (hovering && tooltipText && (!Array.isArray(tooltipText) || tooltipText.length > 0)) {
-        TooltipService.show(root, tooltipText, tooltipDirection);
+        tooltipHost.show(root, tooltipText, tooltipDirection);
       }
       root.entered();
     }
     onExited: {
       hovering = false;
       if (tooltipText && (!Array.isArray(tooltipText) || tooltipText.length > 0)) {
-        TooltipService.hide(root);
+        tooltipHost.hide(root, root);
       }
       root.exited();
     }
     onClicked: mouse => {
       if (tooltipText && (!Array.isArray(tooltipText) || tooltipText.length > 0)) {
-        TooltipService.hide(root);
+        tooltipHost.hide(root, root);
       }
       if (!root.enabled && !allowClickWhenDisabled) {
         return;

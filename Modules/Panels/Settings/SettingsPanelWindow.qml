@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import Quickshell
 import Quickshell.Wayland
 import qs.Commons
+import qs.Services.Plugins
 import qs.Services.UI
 import qs.Widgets
 
@@ -25,6 +26,15 @@ FloatingWindow {
 
   property bool isInitialized: false
   property int navigationGeneration: 0
+
+  PluginViewFeedback {
+    id: settingsFeedback
+    view: settingsContent
+    api: root
+    screen: root.screen
+    available: root.visible
+    generation: root.navigationGeneration
+  }
 
   // Navigate to a specific tab and optional subtab.
   // Works whether the window is already visible or just becoming visible.
@@ -167,6 +177,7 @@ FloatingWindow {
     SettingsContent {
       id: settingsContent
       anchors.fill: parent
+      feedback: settingsFeedback
       onCloseRequested: SettingsPanelService.closeWindow()
     }
   }

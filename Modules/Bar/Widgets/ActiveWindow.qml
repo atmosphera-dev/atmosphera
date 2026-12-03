@@ -324,11 +324,11 @@ Item {
     acceptedButtons: Qt.LeftButton | Qt.RightButton
     onEntered: {
       if ((windowTitle !== "") && isVerticalBar || (scrollingMode === "never")) {
-        TooltipService.show(root, windowTitle, (root.layout?.tooltipDirection ?? "bottom"));
+        root.pluginApi?.showTooltip(root, windowTitle);
       }
     }
     onExited: {
-      TooltipService.hide();
+      root.pluginApi?.hideTooltip(root);
     }
     onClicked: mouse => {
       if (mouse.button === Qt.RightButton) {

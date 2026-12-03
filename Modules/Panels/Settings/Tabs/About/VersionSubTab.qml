@@ -12,6 +12,7 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
+  property var feedback: null
   opacity: 0
 
   onSystemInfoLoadingChanged: {
@@ -153,7 +154,11 @@ ColumnLayout {
     const payload = getTelemetryPayload();
     const json = JSON.stringify(payload, null, 2);
     Quickshell.execDetached(["wl-copy", json]);
-    ToastService.showNotice(I18n.tr("panels.about.privacy-title"), "System info copied to clipboard");
+    root.feedback?.showToast(root, {
+                               kind: "notice",
+                               title: I18n.tr("panels.about.privacy-title"),
+                               description: "System info copied to clipboard"
+                             });
   }
 
   function copyInfoToClipboard() {
@@ -210,7 +215,11 @@ ColumnLayout {
     info += "Default Font: " + (Settings.data.ui.fontDefault || "default") + " @ " + Settings.data.ui.fontDefaultScale + "x\n";
     info += "Fixed Font: " + (Settings.data.ui.fontFixed || "default") + " @ " + Settings.data.ui.fontFixedScale + "x\n";
     Quickshell.execDetached(["wl-copy", info]);
-    ToastService.showNotice(I18n.tr("panels.about.title"), I18n.tr("panels.about.info-copied"));
+    root.feedback?.showToast(root, {
+                               kind: "notice",
+                               title: I18n.tr("panels.about.title"),
+                               description: I18n.tr("panels.about.info-copied")
+                             });
   }
 
   Component.onCompleted: {
@@ -395,9 +404,17 @@ ColumnLayout {
             debugTapTimer.stop();
             Settings.isDebug = !Settings.isDebug;
             if (Settings.isDebug) {
-              ToastService.showNotice("Debug", I18n.tr("panels.about.debug-enabled"));
+              root.feedback?.showToast(root, {
+                                         kind: "notice",
+                                         title: "Debug",
+                                         description: I18n.tr("panels.about.debug-enabled")
+                                       });
             } else {
-              ToastService.showNotice("Debug", I18n.tr("panels.about.debug-disabled"));
+              root.feedback?.showToast(root, {
+                                         kind: "notice",
+                                         title: "Debug",
+                                         description: I18n.tr("panels.about.debug-disabled")
+                                       });
             }
           }
         }
@@ -447,10 +464,10 @@ ColumnLayout {
               cursorShape: root.commitDisplay ? Qt.PointingHandCursor : Qt.ArrowCursor
               onEntered: {
                 if (root.commitDisplay) {
-                  TooltipService.show(commitText, I18n.tr("panels.about.view-commit"));
+                  root.feedback?.showTooltip(commitText, I18n.tr("panels.about.view-commit"));
                 }
               }
-              onExited: TooltipService.hide()
+              onExited: root.feedback?.hideTooltip(commitText)
               onClicked: {
                 if (root.commitDisplay) {
                   Quickshell.execDetached(["xdg-open", "https://github.com/atmosphera-dev/atmosphera/commit/" + root.commitDisplay]);
@@ -470,8 +487,8 @@ ColumnLayout {
             MouseArea {
               anchors.fill: parent
               hoverEnabled: true
-              onEntered: TooltipService.show(upToDateIcon, I18n.tr("panels.about.up-to-date"))
-              onExited: TooltipService.hide()
+              onEntered: root.feedback?.showTooltip(upToDateIcon, I18n.tr("panels.about.up-to-date"))
+              onExited: root.feedback?.hideTooltip(upToDateIcon)
             }
           }
 
@@ -485,8 +502,8 @@ ColumnLayout {
             MouseArea {
               anchors.fill: parent
               hoverEnabled: true
-              onEntered: TooltipService.show(updateAvailableIcon, I18n.tr("panels.about.update-available"))
-              onExited: TooltipService.hide()
+              onEntered: root.feedback?.showTooltip(updateAvailableIcon, I18n.tr("panels.about.update-available"))
+              onExited: root.feedback?.hideTooltip(updateAvailableIcon)
             }
           }
         }
@@ -545,8 +562,8 @@ ColumnLayout {
               anchors.fill: parent
               hoverEnabled: true
               cursorShape: Qt.PointingHandCursor
-              onEntered: TooltipService.show(qsRevisionText, I18n.tr("panels.about.view-commit"))
-              onExited: TooltipService.hide()
+              onEntered: root.feedback?.showTooltip(qsRevisionText, I18n.tr("panels.about.view-commit"))
+              onExited: root.feedback?.hideTooltip(qsRevisionText)
               onClicked: {
                 Quickshell.execDetached(["xdg-open", "https://github.com/quickshell-mirror/quickshell/commit/" + root.qsRevision]);
               }
@@ -564,8 +581,8 @@ ColumnLayout {
             MouseArea {
               anchors.fill: parent
               hoverEnabled: true
-              onEntered: TooltipService.show(qsUpToDateIcon, I18n.tr("panels.about.up-to-date"))
-              onExited: TooltipService.hide()
+              onEntered: root.feedback?.showTooltip(qsUpToDateIcon, I18n.tr("panels.about.up-to-date"))
+              onExited: root.feedback?.hideTooltip(qsUpToDateIcon)
             }
           }
 
@@ -579,8 +596,8 @@ ColumnLayout {
             MouseArea {
               anchors.fill: parent
               hoverEnabled: true
-              onEntered: TooltipService.show(qsUpdateAvailableIcon, I18n.tr("panels.about.update-available"))
-              onExited: TooltipService.hide()
+              onEntered: root.feedback?.showTooltip(qsUpdateAvailableIcon, I18n.tr("panels.about.update-available"))
+              onExited: root.feedback?.hideTooltip(qsUpdateAvailableIcon)
             }
           }
         }

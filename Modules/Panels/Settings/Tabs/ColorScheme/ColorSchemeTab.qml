@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -12,6 +14,8 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
+
+  property var feedback: null
   spacing: 0
 
   // Time dropdown options (00:00 .. 23:30)
@@ -44,6 +48,7 @@ ColumnLayout {
     id: downloadPopupLoader
     active: false
     sourceComponent: SchemeDownloader {
+      feedback: root.feedback
       parent: Overlay.overlay
     }
 
@@ -100,10 +105,15 @@ ColumnLayout {
     currentIndex: subTabBar.currentIndex
 
     ColorsSubTab {
+      feedback: root.feedback
       timeOptions: timeOptions
       onOpenDownloadPopup: downloadPopupLoader.open()
     }
-    TemplatesSubTab {}
-    IconsSubTab {}
+    TemplatesSubTab {
+      feedback: root.feedback
+    }
+    IconsSubTab {
+      feedback: root.feedback
+    }
   }
 }

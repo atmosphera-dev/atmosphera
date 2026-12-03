@@ -1,13 +1,16 @@
 import QtQuick
 import QtQuick.Layouts
 import qs.Commons
-import qs.Services.UI
 import qs.Widgets
 
 // A place has separate icon and label roles. Selection colors its surface;
 // it never recolors the folder glyph through a shared button content color.
 Item {
   id: root
+  property alias tooltipApi: tooltipRoute.api
+  HostTooltip {
+    id: tooltipRoute
+  }
   NInputGuard {
     target: root
   }
@@ -16,7 +19,7 @@ Item {
   property bool selected: false
   property string tooltipText: ""
   signal clicked
-  signal contextRequested()
+  signal contextRequested
   implicitHeight: Style.baseWidgetSize * 1.1 * Style.uiScaleRatio
   activeFocusOnTab: true
   Accessible.role: Accessible.Button
@@ -28,7 +31,8 @@ Item {
   Keys.onSpacePressed: clicked()
   Keys.onPressed: event => {
     if (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier))) {
-      contextRequested(); event.accepted = true;
+      contextRequested();
+      event.accepted = true;
     }
   }
   Rectangle {
@@ -64,15 +68,17 @@ Item {
     acceptedButtons: Qt.LeftButton | Qt.RightButton
     cursorShape: Qt.PointingHandCursor
     onEntered: if (root.tooltipText)
-                 TooltipService.show(root, root.tooltipText)
+                 tooltipRoute.show(root, root.tooltipText)
     onExited: if (root.tooltipText)
-                TooltipService.hide()
+                tooltipRoute.hide(root, root)
     onClicked: mouse => {
       if (root.tooltipText)
-        TooltipService.hide();
+        tooltipRoute.hide(root, root);
       root.forceActiveFocus();
-      if (mouse.button === Qt.RightButton) root.contextRequested();
-      else root.clicked();
+      if (mouse.button === Qt.RightButton)
+        root.contextRequested();
+      else
+        root.clicked();
     }
   }
 }

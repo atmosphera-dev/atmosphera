@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Layouts
 import qs.Commons
@@ -5,6 +7,7 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
+  property var tooltipApi: null
 
   property string label: ""
   property string description: ""
@@ -52,6 +55,7 @@ ColumnLayout {
         sourceComponent: NSettingsIndicator {
           show: true
           tooltipText: root.indicatorTooltip || ""
+          tooltipApi: root.tooltipApi
         }
       }
     }
@@ -60,6 +64,7 @@ ColumnLayout {
   // Descriptions can come from plugins: light markup, images through the
   // shared owner.
   NImageText {
+    tooltipApi: root.tooltipApi
     visible: root.description !== ""
     Layout.fillWidth: true
     text: root.description

@@ -11,6 +11,7 @@ Item {
   required property var widgetScreen
   required property var widgetProps
   property rect menuWorkArea: Qt.rect(0, 0, widgetScreen?.width ?? 0, widgetScreen?.height ?? 0)
+  property var tooltipApi: null
 
   readonly property PluginViewPresentation _pluginPresentation: PluginViewPresentation {
     view: loader.item as Item
@@ -82,6 +83,13 @@ Item {
 
   PluginInvocationPlacement {
     api: root._isPlugin ? loader.item?.pluginApi ?? null : null
+  }
+
+  Binding {
+    target: loader.item
+    property: "tooltipApi"
+    value: root.tooltipApi
+    when: !root._isPlugin && !!loader.item && loader.item.hasOwnProperty("tooltipApi")
   }
 
   PluginWidgetLoader {

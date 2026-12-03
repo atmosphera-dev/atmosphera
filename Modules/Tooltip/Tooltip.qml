@@ -1,8 +1,6 @@
 import QtQuick
-import QtQuick.Layouts
 import Quickshell
 import qs.Commons
-import qs.Widgets
 
 PopupWindow {
   id: root
@@ -22,28 +20,6 @@ PopupWindow {
   property int animationDuration: Style.animationFast
   property real animationScale: 0.85
 
-  // Font scale calculation matching NText behavior
-  readonly property real gridFontScale: {
-    const baseScale = (tooltipText.family === Settings.data.ui.fontDefault ? Settings.data.ui.fontDefaultScale : Settings.data.ui.fontFixedScale);
-    return baseScale * Style.uiScaleRatio;
-  }
-
-  // For measuring grid cell widths - must match actual NText font
-  TextMetrics {
-    id: cellMetrics
-    font.family: tooltipText.family
-    font.pointSize: Math.max(1, Style.fontSizeS * gridFontScale)
-  }
-
-  // For measuring grid row height - hidden NText matches actual grid items exactly
-  NText {
-    id: rowHeightMeasure
-    visible: false
-    text: "Ag"  // Characters with ascenders and descenders
-    pointSize: Style.fontSizeS
-    family: tooltipText.family
-  }
-
   // Internal properties
   property Item targetItem: null
   onTargetItemChanged: if (!targetItem)
@@ -58,6 +34,8 @@ PopupWindow {
   property int screenHeight: 1080
   property int screenX: 0
   property int screenY: 0
+  property ShellScreen hostScreen: null
+  property rect hostBounds: Qt.rect(0, 0, 0, 0)
 
   visible: false
   color: "transparent"
@@ -172,9 +150,10 @@ PopupWindow {
     // Respect all screens positionning
     const targetGlobal = target.mapToGlobal(target.width / 2, target.height / 2);
     let foundScreen = false;
-    for (let i = 0; i < Quickshell.screens.length; i++) {
-      const s = Quickshell.screens[i];
-      if (targetGlobal.x >= s.x && targetGlobal.x < s.x + s.width && targetGlobal.y >= s.y && targetGlobal.y < s.y + s.height) {
+    const screens = hostScreen ? [hostScreen] : Quickshell.screens;
+    for (let i = 0; i < screens.length; i++) {
+      const s = screens[i];
+      if (hostScreen || (targetGlobal.x >= s.x && targetGlobal.x < s.x + s.width && targetGlobal.y >= s.y && targetGlobal.y < s.y + s.height)) {
         screenWidth = s.width;
         screenHeight = s.height;
         screenX = s.x;
@@ -200,74 +179,21 @@ PopupWindow {
       direction = "auto";
     }
 
-    tooltipText.family = fontFamily ? fontFamily : Settings.data.ui.fontDefault;
-  }
-
-  // Calculate grid dimensions using measurements that match actual NText rendering
-  function calculateGridSize() {
-    if (!rows || rows.length === 0)
-      return {
-        width: 0,
-        height: 0
-      };
-
-    const numCols = rows[0].length;
-    const numRows = rows.length;
-    let columnWidths = [];
-
-    // Find max width for each column using TextMetrics
-    for (let col = 0; col < numCols; col++) {
-      let maxWidth = 0;
-      for (let row = 0; row < numRows; row++) {
-        cellMetrics.text = rows[row][col] || "";
-        if (cellMetrics.width > maxWidth) {
-          maxWidth = cellMetrics.width;
-        }
-      }
-      columnWidths.push(maxWidth);
-    }
-
-    // Calculate total width: sum of columns + spacing between columns
-    let totalWidth = 0;
-    for (let i = 0; i < columnWidths.length; i++) {
-      totalWidth += columnWidths[i];
-    }
-    totalWidth += (numCols - 1) * Style.marginM; // columnSpacing
-
-    // Calculate total height using hidden NText for accurate row height
-    const rowHeight = rowHeightMeasure.implicitHeight;
-    const totalHeight = numRows * rowHeight;
-
-    return {
-      width: totalWidth,
-      height: totalHeight
-    };
+    tooltipContainer.family = fontFamily ? fontFamily : Settings.data.ui.fontDefault;
   }
 
   function _layoutTooltip(chooseDirection) {
-    // Calculate tooltip dimensions based on content mode
-    let contentWidth, contentHeight;
-    if (isGridMode) {
-      const gridSize = calculateGridSize();
-      contentWidth = gridSize.width;
-      contentHeight = gridSize.height;
-    } else {
-      contentWidth = tooltipText.implicitWidth;
-      contentHeight = tooltipText.implicitHeight;
-    }
-
-    const extraPad = isGridMode ? gridPaddingVertical : 0;
-    const tipWidth = Math.ceil(Math.min(contentWidth + ((padding + extraPad) * 2), maxWidth));
+    const tipWidth = tooltipContainer.implicitWidth;
+    const tipHeight = tooltipContainer.implicitHeight;
     root.implicitWidth = tipWidth;
-
-    const tipHeight = Math.ceil(contentHeight + ((padding + extraPad) * 2));
     root.implicitHeight = tipHeight;
 
     // Get target's global position and convert to screen-relative
     var targetGlobalAbs = targetItem.mapToGlobal(0, 0);
+    const bounds = hostBounds.width > 0 && hostBounds.height > 0 ? hostBounds : Qt.rect(0, 0, screenWidth, screenHeight);
     var targetGlobal = {
-      "x": targetGlobalAbs.x - screenX,
-      "y": targetGlobalAbs.y - screenY
+      "x": targetGlobalAbs.x - screenX - bounds.x,
+      "y": targetGlobalAbs.y - screenY - bounds.y
     };
     const targetWidth = targetItem.width;
     const targetHeight = targetItem.height;
@@ -278,9 +204,9 @@ PopupWindow {
     if (chooseDirection && direction === "auto") {
       // Calculate available space in each direction (screen-relative)
       const spaceLeft = targetGlobal.x;
-      const spaceRight = screenWidth - (targetGlobal.x + targetWidth);
+      const spaceRight = bounds.width - (targetGlobal.x + targetWidth);
       const spaceTop = targetGlobal.y;
-      const spaceBottom = screenHeight - (targetGlobal.y + targetHeight);
+      const spaceBottom = bounds.height - (targetGlobal.y + targetHeight);
 
       // Try positions in order of available space
       const positions = [
@@ -364,8 +290,8 @@ PopupWindow {
         if (!wouldOverlap)
           newAnchorX = adjustedX;
       }
-    } else if (globalX + tipWidth > screenWidth) {
-      const adjustedX = screenWidth - targetGlobal.x - tipWidth - margin;
+    } else if (globalX + tipWidth > bounds.width) {
+      const adjustedX = bounds.width - targetGlobal.x - tipWidth - margin;
       if (isHorizontalTooltip) {
         newAnchorX = adjustedX;
       } else {
@@ -390,8 +316,8 @@ PopupWindow {
         if (!wouldOverlap)
           newAnchorY = adjustedY;
       }
-    } else if (globalY + tipHeight > screenHeight) {
-      const adjustedY = screenHeight - targetGlobal.y - tipHeight - margin;
+    } else if (globalY + tipHeight > bounds.height) {
+      const adjustedY = bounds.height - targetGlobal.y - tipHeight - margin;
       if (isVerticalTooltip) {
         newAnchorY = adjustedY;
       } else {
@@ -473,7 +399,7 @@ PopupWindow {
 
   // Update content function (supports both text and rows)
   function updateContent(newContent) {
-    if (visible && targetItem) {
+    if ((visible || hostScreen) && targetItem) {
       if (Array.isArray(newContent)) {
         rows = newContent;
         text = "";
@@ -533,69 +459,17 @@ PopupWindow {
     tooltipContainer.scale = 1.0;
   }
 
-  // Tooltip content container for animations
-  Item {
+  TooltipContent {
     id: tooltipContainer
     anchors.fill: parent
-
-    // Animation properties
-    opacity: 1.0
-    scale: 1.0
+    text: root.text
+    rows: root.rows
+    padding: root.padding
+    gridPaddingVertical: root.gridPaddingVertical
+    maxWidth: root.maxWidth
     transformOrigin: Item.Center
-
-    Rectangle {
-      anchors.fill: parent
-      anchors.margins: border.width
-      color: AtmoColor.mSurface
-      border.color: AtmoColor.mOutline
-      border.width: Style.borderS
-      radius: Math.min(Style.radiusS, Math.min(width, height) / 3)
-
-      // Only show content when we have content
-      visible: root.text !== "" || root.isGridMode
-
-      // Text content (default mode). Tooltip text can come from plugins and
-      // other outside sources, so its images go through the shared owner.
-      // Images settle after the text: their size reflows the tooltip.
-      NImageText {
-        id: tooltipText
-        visible: !root.isGridMode
-        anchors.centerIn: parent
-        anchors.margins: root.padding
-        text: root.text
-        format: "rich"
-        pointSize: Style.fontSizeS
-        family: Settings.data.ui.fontFixed
-        color: AtmoColor.mOnSurfaceVariant
-        horizontalAlignment: Text.AlignHCenter
-        wrapMode: Text.WordWrap
-        width: Math.min(implicitWidth, root.maxWidth - (root.padding * 2))
-        onImplicitWidthChanged: Qt.callLater(root.updateContentDeferred)
-        onImplicitHeightChanged: Qt.callLater(root.updateContentDeferred)
-      }
-
-      // Grid content (grid mode)
-      GridLayout {
-        id: gridContent
-        visible: root.isGridMode
-        anchors.centerIn: parent
-        columns: root.columnCount
-        rowSpacing: 0
-        columnSpacing: Style.marginM
-
-        Repeater {
-          model: root.isGridMode ? [].concat.apply([], root.rows) : []
-
-          NText {
-            text: modelData
-            pointSize: Style.fontSizeS
-            family: tooltipText.family
-            color: AtmoColor.mOnSurfaceVariant
-            Layout.preferredHeight: rowHeightMeasure.implicitHeight
-          }
-        }
-      }
-    }
+    onImplicitWidthChanged: Qt.callLater(root.updateContentDeferred)
+    onImplicitHeightChanged: Qt.callLater(root.updateContentDeferred)
   }
 
   Component.onCompleted: {

@@ -6,6 +6,7 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
+  property var tooltipApi: null
   Layout.fillWidth: true
 
   property alias text: input.text
@@ -40,6 +41,7 @@ ColumnLayout {
 
     NTextInput {
       id: input
+      tooltipApi: root.tooltipApi
       inputIconName: root.inputIconName
       Layout.fillWidth: true
       Layout.alignment: Qt.AlignVCenter
@@ -52,6 +54,7 @@ ColumnLayout {
     // Button
     AtmoIconButton {
       id: button
+      tooltipApi: root.tooltipApi
       baseSize: Style.baseWidgetSize
       onClicked: root.buttonClicked()
     }

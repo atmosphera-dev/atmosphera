@@ -5,6 +5,10 @@ import qs.Services.UI
 
 Rectangle {
   id: root
+  property alias tooltipApi: tooltipHost.api
+  HostTooltip {
+    id: tooltipHost
+  }
 
   property bool show: false
   property var tooltipText
@@ -34,13 +38,13 @@ Rectangle {
 
     onEntered: {
       if (root.tooltipText && (!Array.isArray(root.tooltipText) || root.tooltipText.length > 0)) {
-        TooltipService.show(root, root.tooltipText);
+        tooltipHost.show(root, root.tooltipText);
       }
     }
 
     onExited: {
       if (root.tooltipText && (!Array.isArray(root.tooltipText) || root.tooltipText.length > 0)) {
-        TooltipService.hide();
+        tooltipHost.hide(root);
       }
     }
   }

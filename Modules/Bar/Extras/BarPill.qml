@@ -13,6 +13,7 @@ Item {
 
   // Optional for plugins that still use the screen-based defaults.
   property var barLayout: null
+  property var tooltipApi: null
 
   property string icon: ""
   property string iconPosition: ""
@@ -41,6 +42,7 @@ Item {
   signal rightClicked
   signal middleClicked
   signal wheel(int delta)
+  signal tooltipDismissRequested
 
   // Size based on content for the content dimension, fill parent for the extended dimension
   // Horizontal bars: width = content, height = fill parent (for extended click area)
@@ -59,8 +61,10 @@ Item {
     Component {
       id: verticalPillComponent
       BarPillVertical {
+        id: verticalPill
         screen: root.screen
         barLayout: root.barLayout
+        tooltipApi: root.tooltipApi
         icon: root.icon
         iconPosition: root.iconPosition
         text: root.text
@@ -84,14 +88,23 @@ Item {
         onRightClicked: root.rightClicked()
         onMiddleClicked: root.middleClicked()
         onWheel: delta => root.wheel(delta)
+
+        Connections {
+          target: root
+          function onTooltipDismissRequested() {
+            verticalPill.hideTooltip();
+          }
+        }
       }
     }
 
     Component {
       id: horizontalPillComponent
       BarPillHorizontal {
+        id: horizontalPill
         screen: root.screen
         barLayout: root.barLayout
+        tooltipApi: root.tooltipApi
         icon: root.icon
         iconPosition: root.iconPosition
         text: root.text
@@ -114,8 +127,19 @@ Item {
         onRightClicked: root.rightClicked()
         onMiddleClicked: root.middleClicked()
         onWheel: delta => root.wheel(delta)
+
+        Connections {
+          target: root
+          function onTooltipDismissRequested() {
+            horizontalPill.hideTooltip();
+          }
+        }
       }
     }
+  }
+
+  function hideTooltip(): void {
+    root.tooltipDismissRequested();
   }
 
   function show() {

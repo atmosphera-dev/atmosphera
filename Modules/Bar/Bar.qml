@@ -24,6 +24,14 @@ Item {
   // This property will be set by MainScreen
   property ShellScreen screen: null
 
+  readonly property PluginViewFeedback commandFeedback: PluginViewFeedback {
+    view: root
+    api: root
+    screen: root.screen
+    available: !root._destroyed
+    generation: root.barPosition
+  }
+
   // Filter widgets to only include those that exist in the registry
   // This prevents errors when plugins are missing or widgets are being cleaned up.
   // Installed-but-unloadable plugin widgets stay (a placeholder renders in
@@ -436,10 +444,14 @@ Item {
 
             processObj.exited.connect(function (exitCode) {
               if (exitCode !== 0) {
-                ToastService.showError(I18n.tr("toast.custom-command-failed.title"), I18n.tr("toast.custom-command-failed.description", {
-                                                                                               command: command,
-                                                                                               code: exitCode
-                                                                                             }));
+                root.commandFeedback.showToast(root, {
+                                                 kind: "error",
+                                                 title: I18n.tr("toast.custom-command-failed.title"),
+                                                 description: I18n.tr("toast.custom-command-failed.description", {
+                                                                        command: command,
+                                                                        code: exitCode
+                                                                      })
+                                               });
               }
               processObj.destroy();
             });
@@ -447,10 +459,14 @@ Item {
             processObj.running = true;
           } catch (e) {
             Logger.e("Bar", "Failed to start custom command:", e);
-            ToastService.showError(I18n.tr("toast.custom-command-failed.title"), I18n.tr("toast.custom-command-failed.description", {
-                                                                                           command: command,
-                                                                                           code: "start_error"
-                                                                                         }));
+            root.commandFeedback.showToast(root, {
+                                             kind: "error",
+                                             title: I18n.tr("toast.custom-command-failed.title"),
+                                             description: I18n.tr("toast.custom-command-failed.description", {
+                                                                    command: command,
+                                                                    code: "start_error"
+                                                                  })
+                                           });
           }
         }
 

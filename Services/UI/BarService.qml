@@ -494,6 +494,10 @@ Singleton {
     return true;
   }
 
+  function pillTooltipSide(layout, tooltipApi, screen): var {
+    return layout?.tooltipDirection ?? (tooltipApi ? undefined : getTooltipDirection(screen?.name));
+  }
+
   function getTooltipDirection(screenName) {
     const position = Settings.getBarPositionForScreen(screenName);
     switch (position) {

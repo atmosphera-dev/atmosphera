@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -142,6 +144,7 @@ SmartPanel {
 
       WizardPanel {
         id: wizard
+        tooltipApi: root.panelFeedback
         Layout.fillWidth: true
         Layout.fillHeight: true
         controlsLocked: root.workOutstanding
@@ -212,6 +215,7 @@ SmartPanel {
     Component {
       id: wallpaperContent
       SetupWallpaperStep {
+        feedback: root.panelFeedback
         selectedDirectory: root.selectedWallpaperDirectory
         selectedWallpaper: root.selectedWallpaper
         onDirectoryChanged: function (d) {
@@ -233,6 +237,7 @@ SmartPanel {
     Component {
       id: customizeContent
       SetupCustomizeStep {
+        feedback: root.panelFeedback
         selectedScaleRatio: root.selectedScaleRatio
         selectedBarPosition: root.selectedBarPosition
         onScaleRatioChanged: function (r) {
@@ -260,7 +265,9 @@ SmartPanel {
 
     Component {
       id: dockContent
-      SetupDockStep {}
+      SetupDockStep {
+        feedback: root.panelFeedback
+      }
     }
   }
 }

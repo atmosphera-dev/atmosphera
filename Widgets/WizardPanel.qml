@@ -19,6 +19,7 @@ import qs.Commons
 // Signals: finished() (primary button on the last step), skipped().
 ColumnLayout {
   id: root
+  property var tooltipApi: null
 
   property var steps: []
   property int currentStep: 0
@@ -194,6 +195,7 @@ ColumnLayout {
     NButton {
       icon: "restore"
       tooltipText: I18n.tr("common.reset-to-default")
+      tooltipApi: root.tooltipApi
       outlined: true
       Layout.preferredHeight: 44
       visible: (root.currentStepData.resetKey || "") !== ""

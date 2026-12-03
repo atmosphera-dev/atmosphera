@@ -9,6 +9,8 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
+
+  property var feedback: null
   spacing: 0
 
   // Time dropdown options (00:00 .. 23:30)
@@ -44,10 +46,19 @@ ColumnLayout {
       if (exitCode === 0) {
         Settings.data.nightLight.enabled = true;
         NightLightService.apply();
-        ToastService.showNotice(I18n.tr("common.night-light"), I18n.tr("common.enabled"), "nightlight-on");
+        root.feedback?.showToast(root, {
+                                   kind: "notice",
+                                   title: I18n.tr("common.night-light"),
+                                   description: I18n.tr("common.enabled"),
+                                   icon: "nightlight-on"
+                                 });
       } else {
         Settings.data.nightLight.enabled = false;
-        ToastService.showWarning(I18n.tr("common.night-light"), I18n.tr("toast.night-light.not-installed"));
+        root.feedback?.showToast(root, {
+                                   kind: "warning",
+                                   title: I18n.tr("common.night-light"),
+                                   description: I18n.tr("toast.night-light.not-installed")
+                                 });
       }
     }
 
@@ -85,6 +96,7 @@ ColumnLayout {
 
     BrightnessSubTab {}
     NightLightSubTab {
+      feedback: root.feedback
       timeOptions: timeOptions
       onCheckWlsunset: wlsunsetCheck.running = true
     }

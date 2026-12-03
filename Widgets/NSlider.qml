@@ -6,6 +6,10 @@ import qs.Services.UI
 
 Slider {
   id: root
+  property alias tooltipApi: tooltipHost.api
+  HostTooltip {
+    id: tooltipHost
+  }
 
   readonly property bool sliderActive: activeFocus || pressed
   property color fillColor: AtmoColor.mPrimary
@@ -239,14 +243,14 @@ Slider {
       onEntered: {
         root.hovering = true;
         if (root.tooltipText && (!Array.isArray(root.tooltipText) || root.tooltipText.length > 0)) {
-          TooltipService.show(knob, root.tooltipText, root.tooltipDirection);
+          tooltipHost.show(knob, root.tooltipText, root.tooltipDirection);
         }
       }
 
       onExited: {
         root.hovering = false;
         if (root.tooltipText && (!Array.isArray(root.tooltipText) || root.tooltipText.length > 0)) {
-          TooltipService.hide();
+          tooltipHost.hide(knob);
         }
       }
     }
@@ -256,7 +260,7 @@ Slider {
       target: root
       function onPressedChanged() {
         if (root.pressed && root.tooltipText && (!Array.isArray(root.tooltipText) || root.tooltipText.length > 0)) {
-          TooltipService.hide();
+          tooltipHost.hide(knob);
         }
       }
     }

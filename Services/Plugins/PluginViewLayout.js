@@ -26,6 +26,33 @@ function openSettings(api, item, options) {
   return presentationFor(api, item)?.openSettings(item, options) ?? false;
 }
 
+function feedbackFor(api, item) {
+  if (!api)
+    return null;
+  for (let host = item; host; host = host.parent) {
+    const feedback = host._pluginViewFeedback ?? host._pluginPresentation?.feedback;
+    if (feedback)
+      return feedback.accepts(api, item) ? feedback : null;
+  }
+  return null;
+}
+
+function showToast(api, item, request) {
+  return feedbackFor(api, item)?.showToast(item, request) ?? false;
+}
+
+function showTooltip(api, item, content, options) {
+  return feedbackFor(api, item)?.showTooltip(item, content, options) ?? false;
+}
+
+function updateTooltip(api, item, content, anchor) {
+  return feedbackFor(api, item)?.updateTooltip(item, content, anchor) ?? false;
+}
+
+function hideTooltip(api, item, anchor, options) {
+  return feedbackFor(api, item)?.hideTooltip(item, anchor, options) ?? false;
+}
+
 function tooltipDirection(edge) {
   switch (edge) {
   case "left": return "right";

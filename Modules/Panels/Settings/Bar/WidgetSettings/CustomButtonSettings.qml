@@ -8,6 +8,12 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
+  property var tooltipApi: null
+
+  HostTooltip {
+    id: updateTextTip
+    api: root.tooltipApi
+  }
   spacing: Style.marginM
 
   // Properties to receive data from parent
@@ -45,9 +51,12 @@ ColumnLayout {
   }
 
   function saveTextLength() {
-    saveSettings({maxTextLength: Object.assign(Object.create(null), widgetData.maxTextLength || {}, {
-      horizontal: valueMaxTextLengthHorizontal, vertical: valueMaxTextLengthVertical
-    })});
+    saveSettings({
+                   maxTextLength: Object.assign(Object.create(null), widgetData.maxTextLength || {}, {
+                                                  horizontal: valueMaxTextLengthHorizontal,
+                                                  vertical: valueMaxTextLengthVertical
+                                                })
+                 });
   }
 
   NTabBar {
@@ -90,12 +99,15 @@ ColumnLayout {
 
         NTextInput {
           id: leftClickExecInput
+          tooltipApi: root.tooltipApi
           Layout.fillWidth: true
           label: I18n.tr("bar.custom-button.left-click-label")
           description: I18n.tr("bar.custom-button.left-click-description")
           placeholderText: I18n.tr("placeholders.enter-command")
           text: widgetData?.leftClickExec || widgetMetadata.leftClickExec
-          onTextEdited: saveSettings({leftClickExec: text})
+          onTextEdited: saveSettings({
+                                       leftClickExec: text
+                                     })
           defaultValue: widgetMetadata.leftClickExec
         }
 
@@ -104,12 +116,14 @@ ColumnLayout {
           enabled: !valueTextStream
           Layout.alignment: Qt.AlignRight | Qt.AlignBottom
           Layout.bottomMargin: Style.marginS
-          onEntered: TooltipService.show(leftClickUpdateText, I18n.tr("bar.custom-button.left-click-update-text"))
-          onExited: TooltipService.hide()
+          onEntered: updateTextTip.show(leftClickUpdateText, I18n.tr("bar.custom-button.left-click-update-text"))
+          onExited: updateTextTip.hide(leftClickUpdateText)
           checked: widgetData?.leftClickUpdateText ?? widgetMetadata.leftClickUpdateText
           onToggled: isChecked => {
             checked = isChecked;
-            saveSettings({leftClickUpdateText: isChecked});
+            saveSettings({
+                           leftClickUpdateText: isChecked
+                         });
           }
           defaultValue: widgetMetadata.leftClickUpdateText
         }
@@ -120,12 +134,15 @@ ColumnLayout {
 
         NTextInput {
           id: rightClickExecInput
+          tooltipApi: root.tooltipApi
           Layout.fillWidth: true
           label: I18n.tr("bar.custom-button.right-click-label")
           description: I18n.tr("bar.custom-button.right-click-description")
           placeholderText: I18n.tr("placeholders.enter-command")
           text: widgetData?.rightClickExec || widgetMetadata.rightClickExec
-          onTextEdited: saveSettings({rightClickExec: text})
+          onTextEdited: saveSettings({
+                                       rightClickExec: text
+                                     })
           defaultValue: widgetMetadata.rightClickExec
         }
 
@@ -134,12 +151,14 @@ ColumnLayout {
           enabled: !valueTextStream
           Layout.alignment: Qt.AlignRight | Qt.AlignBottom
           Layout.bottomMargin: Style.marginS
-          onEntered: TooltipService.show(rightClickUpdateText, I18n.tr("bar.custom-button.right-click-update-text"))
-          onExited: TooltipService.hide()
+          onEntered: updateTextTip.show(rightClickUpdateText, I18n.tr("bar.custom-button.right-click-update-text"))
+          onExited: updateTextTip.hide(rightClickUpdateText)
           checked: widgetData?.rightClickUpdateText ?? widgetMetadata.rightClickUpdateText
           onToggled: isChecked => {
             checked = isChecked;
-            saveSettings({rightClickUpdateText: isChecked});
+            saveSettings({
+                           rightClickUpdateText: isChecked
+                         });
           }
           defaultValue: widgetMetadata.rightClickUpdateText
         }
@@ -150,12 +169,15 @@ ColumnLayout {
 
         NTextInput {
           id: middleClickExecInput
+          tooltipApi: root.tooltipApi
           Layout.fillWidth: true
           label: I18n.tr("bar.custom-button.middle-click-label")
           description: I18n.tr("bar.custom-button.middle-click-description")
           placeholderText: I18n.tr("placeholders.enter-command")
           text: widgetData?.middleClickExec || widgetMetadata.middleClickExec
-          onTextEdited: saveSettings({middleClickExec: text})
+          onTextEdited: saveSettings({
+                                       middleClickExec: text
+                                     })
           defaultValue: widgetMetadata.middleClickExec
         }
 
@@ -164,12 +186,14 @@ ColumnLayout {
           enabled: !valueTextStream
           Layout.alignment: Qt.AlignRight | Qt.AlignBottom
           Layout.bottomMargin: Style.marginS
-          onEntered: TooltipService.show(middleClickUpdateText, I18n.tr("bar.custom-button.middle-click-update-text"))
-          onExited: TooltipService.hide()
+          onEntered: updateTextTip.show(middleClickUpdateText, I18n.tr("bar.custom-button.middle-click-update-text"))
+          onExited: updateTextTip.hide(middleClickUpdateText)
           checked: widgetData?.middleClickUpdateText ?? widgetMetadata.middleClickUpdateText
           onToggled: isChecked => {
             checked = isChecked;
-            saveSettings({middleClickUpdateText: isChecked});
+            saveSettings({
+                           middleClickUpdateText: isChecked
+                         });
           }
           defaultValue: widgetMetadata.middleClickUpdateText
         }
@@ -184,7 +208,9 @@ ColumnLayout {
         checked: internalChecked
         onToggled: checked => {
           internalChecked = checked;
-          saveSettings({wheelMode: checked ? "separate" : "unified"});
+          saveSettings({
+                         wheelMode: checked ? "separate" : "unified"
+                       });
         }
         defaultValue: widgetMetadata.wheelMode === "separate"
       }
@@ -199,12 +225,15 @@ ColumnLayout {
 
           NTextInput {
             id: wheelExecInput
+            tooltipApi: root.tooltipApi
             Layout.fillWidth: true
             label: I18n.tr("bar.custom-button.wheel-label")
             description: I18n.tr("bar.custom-button.wheel-description")
             placeholderText: I18n.tr("placeholders.enter-command")
             text: widgetData?.wheelExec || widgetMetadata?.wheelExec
-            onTextEdited: saveSettings({wheelExec: text})
+            onTextEdited: saveSettings({
+                                         wheelExec: text
+                                       })
             defaultValue: widgetMetadata.wheelExec
           }
 
@@ -213,12 +242,14 @@ ColumnLayout {
             enabled: !valueTextStream
             Layout.alignment: Qt.AlignRight | Qt.AlignBottom
             Layout.bottomMargin: Style.marginS
-            onEntered: TooltipService.show(wheelUpdateText, I18n.tr("bar.custom-button.wheel-update-text"))
-            onExited: TooltipService.hide()
+            onEntered: updateTextTip.show(wheelUpdateText, I18n.tr("bar.custom-button.wheel-update-text"))
+            onExited: updateTextTip.hide(wheelUpdateText)
             checked: widgetData?.wheelUpdateText ?? widgetMetadata?.wheelUpdateText
             onToggled: isChecked => {
               checked = isChecked;
-              saveSettings({wheelUpdateText: isChecked});
+              saveSettings({
+                             wheelUpdateText: isChecked
+                           });
             }
             defaultValue: widgetMetadata.wheelUpdateText
           }
@@ -234,12 +265,15 @@ ColumnLayout {
 
             NTextInput {
               id: wheelUpExecInput
+              tooltipApi: root.tooltipApi
               Layout.fillWidth: true
               label: I18n.tr("bar.custom-button.wheel-up-label")
               description: I18n.tr("bar.custom-button.wheel-up-description")
               placeholderText: I18n.tr("placeholders.enter-command")
               text: widgetData?.wheelUpExec || widgetMetadata?.wheelUpExec
-              onTextEdited: saveSettings({wheelUpExec: text})
+              onTextEdited: saveSettings({
+                                           wheelUpExec: text
+                                         })
               defaultValue: widgetMetadata.wheelUpExec
             }
 
@@ -248,12 +282,14 @@ ColumnLayout {
               enabled: !valueTextStream
               Layout.alignment: Qt.AlignRight | Qt.AlignBottom
               Layout.bottomMargin: Style.marginS
-              onEntered: TooltipService.show(wheelUpUpdateText, I18n.tr("bar.custom-button.wheel-update-text"))
-              onExited: TooltipService.hide()
+              onEntered: updateTextTip.show(wheelUpUpdateText, I18n.tr("bar.custom-button.wheel-update-text"))
+              onExited: updateTextTip.hide(wheelUpUpdateText)
               checked: widgetData?.wheelUpUpdateText ?? widgetMetadata?.wheelUpUpdateText
               onToggled: isChecked => {
                 checked = isChecked;
-                saveSettings({wheelUpUpdateText: isChecked});
+                saveSettings({
+                               wheelUpUpdateText: isChecked
+                             });
               }
               defaultValue: widgetMetadata.wheelUpUpdateText
             }
@@ -264,12 +300,15 @@ ColumnLayout {
 
             NTextInput {
               id: wheelDownExecInput
+              tooltipApi: root.tooltipApi
               Layout.fillWidth: true
               label: I18n.tr("bar.custom-button.wheel-down-label")
               description: I18n.tr("bar.custom-button.wheel-down-description")
               placeholderText: I18n.tr("placeholders.enter-command")
               text: widgetData?.wheelDownExec || widgetMetadata?.wheelDownExec
-              onTextEdited: saveSettings({wheelDownExec: text})
+              onTextEdited: saveSettings({
+                                           wheelDownExec: text
+                                         })
               defaultValue: widgetMetadata.wheelDownExec
             }
 
@@ -278,12 +317,14 @@ ColumnLayout {
               enabled: !valueTextStream
               Layout.alignment: Qt.AlignRight | Qt.AlignBottom
               Layout.bottomMargin: Style.marginS
-              onEntered: TooltipService.show(wheelDownUpdateText, I18n.tr("bar.custom-button.wheel-update-text"))
-              onExited: TooltipService.hide()
+              onEntered: updateTextTip.show(wheelDownUpdateText, I18n.tr("bar.custom-button.wheel-update-text"))
+              onExited: updateTextTip.hide(wheelDownUpdateText)
               checked: widgetData?.wheelDownUpdateText ?? widgetMetadata?.wheelDownUpdateText
               onToggled: isChecked => {
                 checked = isChecked;
-                saveSettings({wheelDownUpdateText: isChecked});
+                saveSettings({
+                               wheelDownUpdateText: isChecked
+                             });
               }
               defaultValue: widgetMetadata.wheelDownUpdateText
             }
@@ -303,7 +344,9 @@ ColumnLayout {
         checked: valueShowIcon
         onToggled: checked => {
           valueShowIcon = checked;
-          saveSettings({showIcon: valueShowIcon});
+          saveSettings({
+                         showIcon: valueShowIcon
+                       });
         }
         visible: textCommandInput.text !== ""
         defaultValue: widgetMetadata.showIcon
@@ -314,6 +357,7 @@ ColumnLayout {
         visible: valueShowIcon
 
         NLabel {
+          tooltipApi: root.tooltipApi
           label: I18n.tr("common.icon")
           description: I18n.tr("bar.custom-button.icon-description")
         }
@@ -336,7 +380,9 @@ ColumnLayout {
         initialIcon: valueIcon
         onIconSelected: function (iconName) {
           valueIcon = iconName;
-          saveSettings({icon: valueIcon});
+          saveSettings({
+                         icon: valueIcon
+                       });
         }
       }
 
@@ -367,23 +413,29 @@ ColumnLayout {
         currentKey: valueIconPosition
         onSelected: key => {
           valueIconPosition = key;
-          saveSettings({iconPosition: valueIconPosition});
+          saveSettings({
+                         iconPosition: valueIconPosition
+                       });
         }
         defaultValue: widgetMetadata.iconPosition
       }
 
       NColorChoice {
+        tooltipApi: root.tooltipApi
         label: I18n.tr("common.select-icon-color")
         description: I18n.tr("bar.custom-button.icon-color-selection-description")
         currentKey: valueColorizeSystemIcon
         onSelected: key => {
           valueColorizeSystemIcon = key;
-          saveSettings({colorizeSystemIcon: valueColorizeSystemIcon});
+          saveSettings({
+                         colorizeSystemIcon: valueColorizeSystemIcon
+                       });
         }
         defaultValue: widgetMetadata.colorizeSystemIcon
       }
 
       NTextInput {
+        tooltipApi: root.tooltipApi
         Layout.fillWidth: true
         label: I18n.tr("bar.custom-button.general-tooltip-text-label")
         description: I18n.tr("bar.custom-button.general-tooltip-text-description")
@@ -391,7 +443,9 @@ ColumnLayout {
         text: valueGeneralTooltipText
         onTextEdited: {
           valueGeneralTooltipText = text;
-          saveSettings({generalTooltipText: valueGeneralTooltipText});
+          saveSettings({
+                         generalTooltipText: valueGeneralTooltipText
+                       });
         }
         defaultValue: widgetMetadata.generalTooltipText
       }
@@ -403,7 +457,9 @@ ColumnLayout {
         checked: valueShowExecTooltip
         onToggled: checked => {
           valueShowExecTooltip = checked;
-          saveSettings({showExecTooltip: valueShowExecTooltip});
+          saveSettings({
+                         showExecTooltip: valueShowExecTooltip
+                       });
         }
         defaultValue: widgetMetadata.showExecTooltip
       }
@@ -415,12 +471,15 @@ ColumnLayout {
         checked: valueShowTextTooltip
         onToggled: checked => {
           valueShowTextTooltip = checked;
-          saveSettings({showTextTooltip: valueShowTextTooltip});
+          saveSettings({
+                         showTextTooltip: valueShowTextTooltip
+                       });
         }
         defaultValue: widgetMetadata.showTextTooltip
       }
 
       NTextInput {
+        tooltipApi: root.tooltipApi
         Layout.fillWidth: true
         label: I18n.tr("bar.custom-button.ipc-identifier-label")
         description: I18n.tr("bar.custom-button.ipc-identifier-description")
@@ -428,7 +487,9 @@ ColumnLayout {
         text: valueIpcIdentifier
         onTextEdited: {
           valueIpcIdentifier = text;
-          saveSettings({ipcIdentifier: valueIpcIdentifier});
+          saveSettings({
+                         ipcIdentifier: valueIpcIdentifier
+                       });
         }
         defaultValue: widgetMetadata.ipcIdentifier
       }
@@ -439,12 +500,15 @@ ColumnLayout {
       spacing: Style.marginM
 
       NColorChoice {
+        tooltipApi: root.tooltipApi
         label: I18n.tr("common.select-text-color")
         description: I18n.tr("bar.custom-button.text-color-selection-description")
         currentKey: valueColorizeSystemText
         onSelected: key => {
           valueColorizeSystemText = key;
-          saveSettings({colorizeSystemText: valueColorizeSystemText});
+          saveSettings({
+                         colorizeSystemText: valueColorizeSystemText
+                       });
         }
         defaultValue: widgetMetadata.colorizeSystemText
       }
@@ -484,7 +548,9 @@ ColumnLayout {
         checked: valueTextStream
         onToggled: checked => {
           valueTextStream = checked;
-          saveSettings({textStream: valueTextStream});
+          saveSettings({
+                         textStream: valueTextStream
+                       });
         }
         defaultValue: widgetMetadata.textStream
       }
@@ -496,43 +562,54 @@ ColumnLayout {
         checked: valueParseJson
         onToggled: checked => {
           valueParseJson = checked;
-          saveSettings({parseJson: valueParseJson});
+          saveSettings({
+                         parseJson: valueParseJson
+                       });
         }
         defaultValue: widgetMetadata.parseJson
       }
 
       NTextInput {
         id: textCommandInput
+        tooltipApi: root.tooltipApi
         Layout.fillWidth: true
         label: I18n.tr("bar.custom-button.display-command-output-label")
         description: valueTextStream ? I18n.tr("bar.custom-button.display-command-output-stream-description") : I18n.tr("bar.custom-button.display-command-output-description")
         placeholderText: I18n.tr("placeholders.command-example")
         text: widgetData?.textCommand || widgetMetadata.textCommand
-        onTextEdited: saveSettings({textCommand: text})
+        onTextEdited: saveSettings({
+                                     textCommand: text
+                                   })
         defaultValue: widgetMetadata.textCommand
       }
 
       NTextInput {
         id: textCollapseInput
+        tooltipApi: root.tooltipApi
         Layout.fillWidth: true
         visible: valueTextStream
         label: I18n.tr("bar.custom-button.collapse-condition-label")
         description: I18n.tr("bar.custom-button.collapse-condition-description")
         placeholderText: I18n.tr("placeholders.enter-text-to-collapse")
         text: widgetData?.textCollapse || widgetMetadata.textCollapse
-        onTextEdited: saveSettings({textCollapse: text})
+        onTextEdited: saveSettings({
+                                     textCollapse: text
+                                   })
         defaultValue: widgetMetadata.textCollapse
       }
 
       NTextInput {
         id: textIntervalInput
+        tooltipApi: root.tooltipApi
         Layout.fillWidth: true
         visible: !valueTextStream
         label: I18n.tr("bar.custom-button.refresh-interval-label")
         description: I18n.tr("bar.custom-button.refresh-interval-description")
         placeholderText: String(widgetMetadata.textIntervalMs)
         text: widgetData && widgetData.textIntervalMs !== undefined ? String(widgetData.textIntervalMs) : ""
-        onTextEdited: saveSettings({textIntervalMs: parseInt(text || placeholderText, 10)})
+        onTextEdited: saveSettings({
+                                     textIntervalMs: parseInt(text || placeholderText, 10)
+                                   })
         defaultValue: String(widgetMetadata.textIntervalMs)
       }
 
@@ -557,7 +634,9 @@ ColumnLayout {
         currentKey: valueHideMode
         onSelected: key => {
           valueHideMode = key;
-          saveSettings({hideMode: valueHideMode});
+          saveSettings({
+                         hideMode: valueHideMode
+                       });
         }
         visible: textCommandInput.text !== "" && valueTextStream == true
         defaultValue: widgetMetadata.hideMode

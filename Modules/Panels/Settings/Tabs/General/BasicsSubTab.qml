@@ -12,6 +12,8 @@ import qs.Widgets
 ColumnLayout {
   id: root
 
+  property var feedback: null
+
   // Profile section
   RowLayout {
     Layout.fillWidth: true
@@ -19,6 +21,7 @@ ColumnLayout {
 
     // Avatar preview
     NImageRounded {
+      tooltipApi: root.feedback
       Layout.preferredWidth: 128 * Style.uiScaleRatio
       Layout.preferredHeight: width
       radius: width / 2
@@ -213,7 +216,10 @@ ColumnLayout {
         var plainData = QtObj2JS.qtObjectToPlainObject(Settings.data);
         var json = JSON.stringify(plainData, null, 2);
         Quickshell.execDetached(["wl-copy", json]);
-        ToastService.showNotice(I18n.tr("panels.general.settings-copied"));
+        root.feedback?.showToast(root, {
+                                   kind: "notice",
+                                   title: I18n.tr("panels.general.settings-copied")
+                                 });
       }
     }
   }

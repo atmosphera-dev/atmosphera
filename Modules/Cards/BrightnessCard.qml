@@ -8,6 +8,7 @@ import qs.Widgets
 // Brightness control card for the ControlCenter
 NBox {
   id: root
+  property var tooltipApi: null
 
   Layout.fillWidth: true
   clip: true
@@ -117,6 +118,7 @@ NBox {
       // Brightness Slider
       NSlider {
         id: brightnessSlider
+        tooltipApi: root.tooltipApi
         Layout.fillWidth: true
         from: 0
         to: 1

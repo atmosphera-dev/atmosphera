@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -62,6 +64,7 @@ SmartPanel {
   Component {
     id: calendarMonthCard
     CalendarMonthCard {
+      tooltipApi: root.panelFeedback
       Layout.fillWidth: true
     }
   }

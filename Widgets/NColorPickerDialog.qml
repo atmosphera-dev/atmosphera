@@ -1,16 +1,33 @@
+pragma ComponentBehavior: Bound
+
 import QtQml
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import "../Helpers/ColorList.js" as ColorList
 import qs.Commons
-import qs.Services.UI
+import qs.Services.Plugins
 import qs.Widgets
 
 Popup {
   id: root
 
   property var screen
+  property PluginViewFeedback feedback: null
+  readonly property var tooltipApi: feedback ? pickerFeedback : null
+
+  PluginViewFeedback {
+    id: pickerFeedback
+    view: root.contentItem
+    api: root
+    screen: root.feedback?.screen ?? null
+    available: root.visible && (root.feedback?.current ?? false)
+  }
+
+  HostTooltip {
+    id: swatchTooltip
+    api: root.tooltipApi
+  }
   property color selectedColor: "black"
 
   enum EditMode {
@@ -92,6 +109,7 @@ Popup {
       }
 
       AtmoIconButton {
+        tooltipApi: root.tooltipApi
         icon: Icon.close
         onClicked: root.close()
       }
@@ -376,6 +394,7 @@ Popup {
               }
 
               NTextInput {
+                tooltipApi: root.tooltipApi
                 text: root.selectedColor.toString().toUpperCase()
                 fontFamily: Settings.data.ui.fontFixed
                 Layout.fillWidth: true
@@ -670,6 +689,7 @@ Popup {
               ]
 
               Rectangle {
+                required property var modelData
                 width: 24
                 height: 24
                 radius: Style.iRadiusXXS
@@ -683,14 +703,14 @@ Popup {
                   hoverEnabled: true
 
                   onEntered: {
-                    TooltipService.show(parent, modelData.name + "\n" + parent.color.toString().toUpperCase());
+                    swatchTooltip.show(parent, modelData.name + "\n" + parent.color.toString().toUpperCase());
                   }
                   onExited: {
-                    TooltipService.hide();
+                    swatchTooltip.hide(parent);
                   }
                   onClicked: {
                     root.selectedColor = modelData.color;
-                    TooltipService.hide();
+                    swatchTooltip.hide(parent);
                   }
                 }
               }
@@ -713,6 +733,7 @@ Popup {
               model: ColorList.colors
 
               Rectangle {
+                required property var modelData
                 width: 24
                 height: 24
                 radius: Math.min(Style.iRadiusXS, width / 2)
@@ -726,14 +747,14 @@ Popup {
                   hoverEnabled: true
 
                   onEntered: {
-                    TooltipService.show(parent, modelData.name + "\n" + parent.color.toString().toUpperCase(), "auto");
+                    swatchTooltip.show(parent, modelData.name + "\n" + parent.color.toString().toUpperCase(), "auto");
                   }
                   onExited: {
-                    TooltipService.hide();
+                    swatchTooltip.hide(parent);
                   }
                   onClicked: {
                     root.selectedColor = modelData.color;
-                    TooltipService.hide();
+                    swatchTooltip.hide(parent);
                   }
                 }
               }

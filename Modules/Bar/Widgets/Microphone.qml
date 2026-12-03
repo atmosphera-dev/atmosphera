@@ -62,7 +62,7 @@ Item {
       } else {
         // If a tooltip is visible while we show the pill
         // hide it so it doesn't overlap the volume slider.
-        TooltipService.hide();
+        pill.hideTooltip();
         pill.show();
         externalHideTimer.restart();
       }
@@ -78,7 +78,7 @@ Item {
         // Ignore the first mute change
         firstInputVolumeReceived = true;
       } else {
-        TooltipService.hide();
+        pill.hideTooltip();
         pill.show();
         externalHideTimer.restart();
       }
@@ -118,6 +118,7 @@ Item {
   BarPill {
     id: pill
     barLayout: root.layout
+    tooltipApi: root.pluginApi
 
     screen: root.screen
     oppositeDirection: root.layout?.pillOppositeDirection ?? false
@@ -151,7 +152,7 @@ Item {
 
     onWheel: function (delta) {
       // As soon as we start scrolling to adjust volume, hide the tooltip
-      TooltipService.hide();
+      pill.hideTooltip();
 
       wheelAccumulator += delta;
       if (wheelAccumulator >= 120) {

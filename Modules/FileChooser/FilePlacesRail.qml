@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -7,6 +9,7 @@ import qs.Widgets
 
 Rectangle {
   id: root
+  property var tooltipApi: null
   required property var browser
   color: AtmoColor.mSurfaceVariant
   implicitWidth: 190 * Style.uiScaleRatio
@@ -106,6 +109,7 @@ Rectangle {
   }
   ChooserMenu {
     id: favoriteMenu
+    tooltipApi: root.tooltipApi
     title: I18n.tr("widgets.file-picker.favorites")
     onClosed: Qt.callLater(root.restorePlaceFocus)
     onTriggered: entry => {
@@ -178,6 +182,7 @@ Rectangle {
         id: standardRepeater
         model: FilePlaces.places.filter(entry => entry.kind !== "bookmark")
         FilePlaceButton {
+          tooltipApi: root.tooltipApi
           required property var modelData
           Layout.fillWidth: true
           text: modelData.name
@@ -198,6 +203,7 @@ Rectangle {
         }
         ChooserButton {
           id: addFavorite
+          tooltipApi: root.tooltipApi
           icon: Icon.add
           tooltipText: I18n.tr("widgets.file-picker.add-favorite")
           visible: root.browser.currentPath !== "" && !FilePlaces.isFavorite(root.browser.currentPath) && !FilePlaces.editing
@@ -212,6 +218,7 @@ Rectangle {
         model: FilePlaces.favorites
         FilePlaceButton {
           id: favorite
+          tooltipApi: root.tooltipApi
           required property var modelData
           required property int index
           Layout.fillWidth: true
@@ -250,6 +257,7 @@ Rectangle {
         id: recentRepeater
         model: FilePlaces.recentFolders
         FilePlaceButton {
+          tooltipApi: root.tooltipApi
           required property var modelData
           Layout.fillWidth: true
           text: modelData.name
@@ -293,6 +301,7 @@ Rectangle {
           }
           FilePlaceButton {
             id: volumePlace
+            tooltipApi: root.tooltipApi
             Layout.fillWidth: true
             text: volumeRow.modelData.name
             tooltipText: volumeRow.modelData.mounted ? volumeRow.modelData.path : I18n.tr("widgets.file-picker.mount")
@@ -315,6 +324,7 @@ Rectangle {
           }
           ChooserButton {
             id: volumeAction
+            tooltipApi: root.tooltipApi
             visible: !FileVolumes.busy && (volumeRow.modelData.mounted || volumeRow.modelData.ejectable)
             icon: Icon.filepickerEject
             tooltipText: I18n.tr(volumeRow.modelData.ejectable ? "widgets.file-picker.eject" : "widgets.file-picker.unmount") + " " + volumeRow.modelData.name

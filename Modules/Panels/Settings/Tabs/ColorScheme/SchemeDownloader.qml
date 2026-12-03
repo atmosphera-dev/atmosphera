@@ -4,12 +4,43 @@ import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Services.Plugins
 import qs.Services.Theming
 import qs.Services.UI
 import qs.Widgets
 
 Popup {
   id: root
+  property var feedback: null
+  property int presentationGeneration: 0
+
+  function isReceiptCurrent(generation, host, hostGeneration): bool {
+    return visible && presentationGeneration === generation && feedback === host && host?.generation === hostGeneration;
+  }
+
+  function captureReceipt() {
+    const generation = presentationGeneration;
+    const host = feedback;
+    const hostGeneration = host?.generation;
+    return function (request) {
+      if (root?.isReceiptCurrent(generation, host, hostGeneration))
+        popupFeedback.showToast(root.contentItem, request);
+    };
+  }
+  readonly property var tooltipApi: feedback ? popupFeedback : null
+
+  PluginViewFeedback {
+    id: popupFeedback
+    view: root.contentItem
+    api: root
+    screen: root.feedback?.screen ?? null
+    available: root.isTooltipAvailable()
+    generation: root.presentationGeneration
+  }
+
+  function isTooltipAvailable(): var {
+    return visible && (feedback?.current ?? false);
+  }
 
   property var availableSchemes: []
   property bool fetching: false
@@ -80,12 +111,15 @@ Popup {
       return;
     const version = ++_schemeReadVersion;
     _pendingReads[scheme.name] = version;
-    ColorSchemeService.normalizeScheme({dark: scheme.dark, light: scheme.light}, function (data) {
-      if (data && root._pendingReads[scheme.name] === version) {
-        root.schemeColorsCache[scheme.name] = data;
-        root.cacheVersion++;
-      }
-    });
+    ColorSchemeService.normalizeScheme({
+                                         dark: scheme.dark,
+                                         light: scheme.light
+                                       }, function (data) {
+                                         if (data && root._pendingReads[scheme.name] === version) {
+                                           root.schemeColorsCache[scheme.name] = data;
+                                           root.cacheVersion++;
+                                         }
+                                       });
   }
 
   function fetchSchemeColors(scheme) {
@@ -280,6 +314,7 @@ Popup {
       return;
     }
 
+    const receipt = captureReceipt();
     downloading = true;
     downloadingScheme = scheme.name;
     downloadError = "";
@@ -289,10 +324,10 @@ Popup {
     // Use cached branch/SHA if available, otherwise fetch
     if (cachedBranchSha) {
       // Use cached SHA directly
-      getSchemeTreeWithSha(scheme, cachedBranch, cachedBranchSha);
+      getSchemeTreeWithSha(scheme, cachedBranch, cachedBranchSha, receipt);
     } else if (cachedBranch) {
       // We have branch name, just need SHA
-      getSchemeTree(scheme, cachedBranch);
+      getSchemeTree(scheme, cachedBranch, receipt);
     } else {
       // Need to fetch branch info first
       var xhr = new XMLHttpRequest();
@@ -304,14 +339,14 @@ Popup {
               var defaultBranch = repoInfo.default_branch || "main";
               cachedBranch = defaultBranch;
               // Now get the tree for the scheme directory
-              getSchemeTree(scheme, defaultBranch);
+              getSchemeTree(scheme, defaultBranch, receipt);
             } catch (e) {
               // Fallback: try to get files directly
-              getSchemeFilesDirect(scheme);
+              getSchemeFilesDirect(scheme, receipt);
             }
           } else {
             // Fallback: try to get files directly
-            getSchemeFilesDirect(scheme);
+            getSchemeFilesDirect(scheme, receipt);
           }
         }
       };
@@ -320,7 +355,7 @@ Popup {
     }
   }
 
-  function getSchemeTree(scheme, branch) {
+  function getSchemeTree(scheme, branch, receipt) {
     // First get the SHA of the branch
     var xhr = new XMLHttpRequest();
     xhr.onreadystatechange = function () {
@@ -333,18 +368,18 @@ Popup {
               // Cache the SHA for future downloads
               cachedBranchSha = sha;
               // Now get the tree
-              getSchemeTreeWithSha(scheme, branch, sha);
+              getSchemeTreeWithSha(scheme, branch, sha, receipt);
             } else {
               // Fallback to direct method
-              getSchemeFilesDirect(scheme);
+              getSchemeFilesDirect(scheme, receipt);
             }
           } catch (e) {
             // Fallback to direct method
-            getSchemeFilesDirect(scheme);
+            getSchemeFilesDirect(scheme, receipt);
           }
         } else {
           // Fallback to direct method
-          getSchemeFilesDirect(scheme);
+          getSchemeFilesDirect(scheme, receipt);
         }
       }
     };
@@ -352,7 +387,7 @@ Popup {
     xhr.send();
   }
 
-  function getSchemeTreeWithSha(scheme, branch, sha) {
+  function getSchemeTreeWithSha(scheme, branch, sha, receipt) {
     // Use git trees API to get all files recursively
     var xhr = new XMLHttpRequest();
     xhr.onreadystatechange = function () {
@@ -373,10 +408,10 @@ Popup {
                              });
                 }
               }
-              downloadSchemeFiles(scheme.name, files);
+              downloadSchemeFiles(scheme.name, files, receipt);
             } else {
               // Fallback to direct method
-              getSchemeFilesDirect(scheme);
+              getSchemeFilesDirect(scheme, receipt);
             }
           } catch (e) {
             downloadError = I18n.tr("panels.color-scheme.download-error-parse-failed", {
@@ -388,7 +423,7 @@ Popup {
           }
         } else {
           // Fallback to direct method
-          getSchemeFilesDirect(scheme);
+          getSchemeFilesDirect(scheme, receipt);
         }
       }
     };
@@ -396,7 +431,7 @@ Popup {
     xhr.send();
   }
 
-  function getSchemeFilesDirect(scheme) {
+  function getSchemeFilesDirect(scheme, receipt) {
     // Fallback: get files directly using contents API (non-recursive, but works)
     var xhr = new XMLHttpRequest();
     xhr.onreadystatechange = function () {
@@ -406,7 +441,7 @@ Popup {
             var response = JSON.parse(xhr.responseText);
             if (Array.isArray(response)) {
               // Recursively get all files
-              getAllFilesRecursive(scheme, response, []);
+              getAllFilesRecursive(scheme, response, [], receipt);
             } else {
               downloadError = I18n.tr("panels.color-scheme.download-error-invalid-response");
               downloading = false;
@@ -435,10 +470,10 @@ Popup {
     xhr.send();
   }
 
-  function getAllFilesRecursive(scheme, items, allFiles, callback) {
+  function getAllFilesRecursive(scheme, items, allFiles, receipt, callback) {
     if (!callback) {
       callback = function () {
-        downloadSchemeFiles(scheme.name, allFiles);
+        downloadSchemeFiles(scheme.name, allFiles, receipt);
       };
     }
 
@@ -477,7 +512,7 @@ Popup {
                 try {
                   var dirResponse = JSON.parse(xhr.responseText);
                   if (Array.isArray(dirResponse)) {
-                    getAllFilesRecursive(scheme, dirResponse, allFiles, function () {
+                    getAllFilesRecursive(scheme, dirResponse, allFiles, receipt, function () {
                       checkComplete();
                     });
                   } else {
@@ -501,7 +536,7 @@ Popup {
     }
   }
 
-  function downloadSchemeFiles(schemeName, files) {
+  function downloadSchemeFiles(schemeName, files, receipt) {
     if (files.length === 0) {
       downloadError = I18n.tr("panels.color-scheme.download-error-no-files");
       downloading = false;
@@ -560,9 +595,14 @@ Popup {
     downloadProcess.exited.connect(function (exitCode) {
       if (exitCode === 0) {
         Logger.i("ColorSchemeDownload", "Scheme downloaded successfully:", schemeName);
-        ToastService.showNotice(I18n.tr("panels.color-scheme.download-success-title"), I18n.tr("panels.color-scheme.download-success-description", {
-                                                                                                 "scheme": schemeName
-                                                                                               }), "settings-color-scheme");
+        receipt({
+                  kind: "notice",
+                  title: I18n.tr("panels.color-scheme.download-success-title"),
+                  description: I18n.tr("panels.color-scheme.download-success-description", {
+                                         scheme: schemeName
+                                       }),
+                  icon: "settings-color-scheme"
+                });
         // Set pending scheme to apply after reload
         pendingApplyScheme = schemeName;
         // Reload color schemes
@@ -578,9 +618,13 @@ Popup {
                                   "code": exitCode
                                 }) + "\n" + errorDetails;
         Logger.e("ColorSchemeDownload", downloadError);
-        ToastService.showError(I18n.tr("panels.color-scheme.download-error-title"), I18n.tr("panels.color-scheme.download-error-description", {
-                                                                                              "scheme": schemeName
-                                                                                            }) + "\n" + errorDetails);
+        receipt({
+                  kind: "error",
+                  title: I18n.tr("panels.color-scheme.download-error-title"),
+                  description: I18n.tr("panels.color-scheme.download-error-description", {
+                                         scheme: schemeName
+                                       }) + "\n" + errorDetails
+                });
         // Clean up the partially downloaded directory on failure
         var cleanupScript = "rm -rf '" + targetDir + "'";
         var cleanupProcess = Qt.createQmlObject(`
@@ -639,6 +683,7 @@ Popup {
       return;
     }
 
+    const receipt = captureReceipt();
     Logger.i("ColorSchemeDownload", "Deleting scheme:", schemeName);
 
     // Check if the deleted scheme is the currently active one
@@ -662,9 +707,14 @@ Popup {
     deleteProcess.exited.connect(function (exitCode) {
       if (exitCode === 0) {
         Logger.i("ColorSchemeDownload", "Scheme deleted successfully:", schemeName);
-        ToastService.showNotice(I18n.tr("panels.color-scheme.delete-success-title"), I18n.tr("panels.color-scheme.delete-success-description", {
-                                                                                               "scheme": schemeName
-                                                                                             }), "settings-color-scheme");
+        receipt({
+                  kind: "notice",
+                  title: I18n.tr("panels.color-scheme.delete-success-title"),
+                  description: I18n.tr("panels.color-scheme.delete-success-description", {
+                                         scheme: schemeName
+                                       }),
+                  icon: "settings-color-scheme"
+                });
 
         // If the deleted scheme was the active one, reset to default BEFORE reloading
         if (needsReset) {
@@ -679,9 +729,13 @@ Popup {
         ColorSchemeService.loadColorSchemes();
       } else {
         Logger.e("ColorSchemeDownload", "Delete failed with exit code:", exitCode);
-        ToastService.showError(I18n.tr("panels.color-scheme.delete-error-title"), I18n.tr("panels.color-scheme.delete-error-description", {
-                                                                                            "scheme": schemeName
-                                                                                          }));
+        receipt({
+                  kind: "error",
+                  title: I18n.tr("panels.color-scheme.delete-error-title"),
+                  description: I18n.tr("panels.color-scheme.delete-error-description", {
+                                         scheme: schemeName
+                                       })
+                });
       }
       deleteProcess.destroy();
     });
@@ -733,6 +787,7 @@ Popup {
 
   onAvailableSchemesChanged: preFetchSchemeColors()
   onVisibleChanged: {
+    presentationGeneration++;
     preFetchSchemeColors();
 
     // Load schemes from ShellState when popup becomes visible
@@ -770,6 +825,7 @@ Popup {
       }
 
       AtmoIconButton {
+        tooltipApi: root.tooltipApi
         icon: Icon.refresh
         tooltipText: I18n.tr("common.refresh")
         enabled: !fetching && !downloading
@@ -787,6 +843,7 @@ Popup {
       }
 
       AtmoIconButton {
+        tooltipApi: root.tooltipApi
         icon: Icon.close
         tooltipText: I18n.tr("common.close")
         onClicked: root.close()
@@ -931,6 +988,7 @@ Popup {
 
               // Download/Delete button
               AtmoIconButton {
+                tooltipApi: root.tooltipApi
                 property bool isDownloading: downloading && downloadingScheme === schemeRow.schemeName
                 property bool isInstalled: root.isSchemeInstalled(schemeRow.schemeName)
                 property bool isDownloaded: root.isSchemeDownloaded(schemeRow.schemeName)

@@ -89,6 +89,11 @@ QtObject {
   }, function () {
     return !root._placementReplaced && !root._retired && Service.getPluginAPI(root.pluginId) === root.base && root.settingsReady;
   })
+  // Feedback belongs to the mounted view's revision, not to an open settings overlay.
+  function _feedbackCurrent(): bool {
+    return !_placementReplaced && !_retired && !_openError && (base?._feedbackCurrent() ?? false);
+  }
+
   property PluginSettingsPreview settingsPreviewOwner: PluginSettingsPreview {
     draftFactory: function () {
       return root.createSettingsEditor();
@@ -228,6 +233,22 @@ QtObject {
 
   function openSettings(item: Item, options = null): bool {
     return ViewLayout.openSettings(root, item, options);
+  }
+
+  function showToast(item: Item, request): bool {
+    return ViewLayout.showToast(root, item, request);
+  }
+
+  function showTooltip(item: Item, content, options = null): bool {
+    return ViewLayout.showTooltip(root, item, content, options);
+  }
+
+  function updateTooltip(item: Item, content, anchor = null): bool {
+    return ViewLayout.updateTooltip(root, item, content, anchor);
+  }
+
+  function hideTooltip(item: Item, anchor = null, options = null): bool {
+    return ViewLayout.hideTooltip(root, item, anchor, options);
   }
 
   function openPanel(screen, buttonItem) {

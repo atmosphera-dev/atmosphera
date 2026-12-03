@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -10,6 +12,12 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
+  property var feedback: null
+
+  HostTooltip {
+    id: warningTooltip
+    api: root.feedback
+  }
 
   property string selectedDirectory: ""
   property string selectedWallpaper: ""
@@ -84,6 +92,7 @@ ColumnLayout {
 
     // Image with rounded corners
     NImageRounded {
+      tooltipApi: root.feedback
       anchors.fill: parent
       visible: previewCachedPath !== ""
       imagePath: previewCachedPath
@@ -109,9 +118,9 @@ ColumnLayout {
       HoverHandler {
         onHoveredChanged: {
           if (hovered)
-            TooltipService.show(previewWarning, I18n.tr("widgets.file-picker.preview-unavailable") + ": " + root.errorReason);
+            warningTooltip.show(previewWarning, I18n.tr("widgets.file-picker.preview-unavailable") + ": " + root.errorReason);
           else
-            TooltipService.hide();
+            warningTooltip.hide(previewWarning);
         }
       }
     }
@@ -196,6 +205,7 @@ ColumnLayout {
           model: filteredWallpapers
           delegate: Item {
             id: thumbDelegate
+            required property var modelData
             readonly property int baseWidth: 120
             readonly property int baseHeight: 80
             readonly property int thumbRadius: Style.radiusM
@@ -206,6 +216,7 @@ ColumnLayout {
             // Static, lifetime-bound shared thumbnail; recognition is not success.
             NImageRounded {
               id: thumbImage
+              tooltipApi: root.feedback
               anchors.fill: parent
               imagePath: modelData
               animationIntent: "still"
@@ -338,6 +349,7 @@ ColumnLayout {
 
     NTextInputButton {
       id: wallpaperPathInput
+      tooltipApi: root.feedback
       label: I18n.tr("setup.wallpaper.dir-label")
       description: I18n.tr("setup.wallpaper.dir-description")
       text: selectedDirectory

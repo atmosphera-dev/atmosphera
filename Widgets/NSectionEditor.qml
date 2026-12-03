@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Effects
@@ -8,6 +10,7 @@ import qs.Widgets
 
 NBox {
   id: root
+  property var tooltipApi: null
 
   property string sectionName: ""
   property string sectionSubtitle: ""
@@ -162,7 +165,9 @@ NBox {
   // The entry's section and index identify the placement whose instance settings open.
   signal openPluginSettingsRequested(var pluginManifest, string settingsEntryPoint, string section, int index)
 
-  function _widgetAt(index): var { return widgetRepeater.itemAt(index); }
+  function _widgetAt(index): var {
+    return widgetRepeater.itemAt(index);
+  }
 
   function _submitWidgetInteraction(interaction, action, destination, section, index) {
     if (interaction) {
@@ -174,7 +179,14 @@ NBox {
       });
     }
     if (typeof root.captureWidgetInteraction === "function") {
-      Qt.callLater(function () { root.widgetCommandCompleted({status: "failed", error: {code: "list-edit-conflict"}}); });
+      Qt.callLater(function () {
+        root.widgetCommandCompleted({
+                                      status: "failed",
+                                      error: {
+                                        code: "list-edit-conflict"
+                                      }
+                                    });
+      });
       return false;
     }
     // Other caller classes retain their existing injected signals until ported.
@@ -205,16 +217,29 @@ NBox {
       var label = root.getSectionLabel(section);
       var position = root.barIsVertical && section === "left" ? "top" : root.barIsVertical && section === "right" ? "bottom" : section;
       var display = I18n.hasTranslation("positions." + position) ? I18n.tr("positions." + position) : label.charAt(0).toUpperCase() + label.slice(1);
-      items.push({label: I18n.tr("tooltips.move-to-section", {section: display}), action: section, icon: root.getSectionIcon(section), visible: true});
+      items.push({
+                   label: I18n.tr("tooltips.move-to-section", {
+                                    section: display
+                                  }),
+                   action: section,
+                   icon: root.getSectionIcon(section),
+                   visible: true
+                 });
     }
-    items.push({label: I18n.tr("tooltips.remove-widget"), action: "remove", visible: true});
+    items.push({
+                 label: I18n.tr("tooltips.remove-widget"),
+                 action: "remove",
+                 visible: true
+               });
     root._menuItems = items;
     widgetMenu.openAtItem(widget, x || 0, y || 0);
     return true;
   }
 
   function activateWidgetMenu(action) {
-    if (!widgetMenu.visible || !root._menuItems.some(function (entry) { return entry.action === action; }))
+    if (!widgetMenu.visible || !root._menuItems.some(function (entry) {
+      return entry.action === action;
+    }))
       return false;
     var interaction = root._menuInteraction;
     root._menuInteraction = null;
@@ -415,13 +440,16 @@ NBox {
 
       function instantiateAndOpen() {
         var properties = {
-                                              "widgetIndex": index,
-                                              "widgetData": editor ? editor.initialValue : widgetData,
-                                              "widgetId": widgetData.id,
-                                              "sectionId": root.sectionId,
-                                              "screen": root.screen,
-                                              "barIsVertical": root.barIsVertical
-                                            };
+          "widgetIndex": index,
+          "widgetData": editor ? editor.initialValue : widgetData,
+          "widgetId": widgetData.id,
+          "sectionId": root.sectionId,
+          "screen": root.screen,
+          "barIsVertical": root.barIsVertical,
+          "feedback": root.tooltipApi
+        };
+        if (widgetData.id.startsWith("plugin:"))
+          properties.feedbackOrigin = root;
         if (editor)
           properties.settingsEditor = editor;
         var dialog = component.createObject(Overlay.overlay, properties);
@@ -564,6 +592,7 @@ NBox {
       }
 
       AtmoIconButton {
+        tooltipApi: root.tooltipApi
         icon: Icon.add
         colorBg: AtmoColor.mPrimary
         colorFg: AtmoColor.mOnPrimary
@@ -743,6 +772,7 @@ NBox {
                 Loader {
                   active: root.widgetHasSettings(modelData.id) && root.enabled
                   sourceComponent: AtmoIconButton {
+                    tooltipApi: root.tooltipApi
                     icon: "settings"
                     tooltipText: I18n.tr("actions.widget-settings")
                     baseSize: miniButtonSize

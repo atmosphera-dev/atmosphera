@@ -936,24 +936,24 @@ Item {
     onClicked: mouse => {
       if (mouse.button === Qt.LeftButton) {
         PanelService.getPanel("systemStatsPanel", screen)?.toggle(root);
-        TooltipService.hide();
+        root.pluginApi?.hideTooltip(root);
       } else if (mouse.button === Qt.RightButton) {
-        TooltipService.hide();
+        root.pluginApi?.hideTooltip(root);
         root.openWidgetMenu(root);
       } else if (mouse.button === Qt.MiddleButton) {
-        TooltipService.hide();
+        root.pluginApi?.hideTooltip(root);
         openExternalMonitor();
       }
     }
     onEntered: {
       if (!PanelService.getPanel("systemStatsPanel", screen).isPanelOpen) {
-        TooltipService.show(root, buildTooltipContent(), (root.layout?.tooltipDirection ?? "bottom"));
+        root.pluginApi?.showTooltip(root, buildTooltipContent());
         tooltipRefreshTimer.start();
       }
     }
     onExited: {
       tooltipRefreshTimer.stop();
-      TooltipService.hide();
+      root.pluginApi?.hideTooltip(root);
     }
   }
 
@@ -963,7 +963,7 @@ Item {
     repeat: true
     onTriggered: {
       if (tooltipArea.containsMouse) {
-        TooltipService.updateText(buildTooltipContent());
+        root.pluginApi?.updateTooltip(root, buildTooltipContent());
       }
     }
   }

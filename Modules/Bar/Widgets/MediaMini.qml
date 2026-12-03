@@ -384,7 +384,7 @@ Item {
     acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton | Qt.ForwardButton | Qt.BackButton
 
     onClicked: mouse => {
-      TooltipService.hide();
+      root.pluginApi?.hideTooltip(root);
       if (mouse.button === Qt.LeftButton) {
         PanelService.getPanel("mediaPlayerPanel", screen)?.toggle(container);
       } else if (mouse.button === Qt.RightButton) {
@@ -406,11 +406,11 @@ Item {
       if ((isVertical || scrollMode === "never")) {
         var panel = PanelService.getPanel("mediaPlayerPanel", screen);
         if (panel && !panel.isPanelOpen) {
-          TooltipService.show(root, title, (root.layout?.tooltipDirection ?? BarService.getTooltipDirection(root.screen?.name)));
+          root.pluginApi?.showTooltip(root, title);
         }
       }
     }
-    onExited: TooltipService.hide()
+    onExited: root.pluginApi?.hideTooltip(root)
   }
 
   // Components

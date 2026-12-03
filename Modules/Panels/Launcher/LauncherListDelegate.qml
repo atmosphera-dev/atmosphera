@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -289,12 +291,13 @@ NBox {
             required property var modelData
             icon: modelData.icon
             baseSize: Style.baseWidgetSize * 0.75
+            tooltipApi: entry.launcher.tooltipApi
             tooltipText: modelData.tooltip
             z: 1
             handleWheel: true
             onClicked: {
               if (modelData.action) {
-                modelData.action();
+                entry.launcher.invokeResultAction(entry.row, modelData.action);
               }
             }
           }

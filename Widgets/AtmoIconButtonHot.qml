@@ -7,6 +7,10 @@ import qs.Services.UI
 
 Rectangle {
   id: root
+  property alias tooltipApi: tooltipHost.api
+  HostTooltip {
+    id: tooltipHost
+  }
 
   // Public properties
   property real baseSize: Style.baseWidgetSize
@@ -107,7 +111,7 @@ Rectangle {
     onEntered: {
       hovering = root.enabled ? true : false;
       if (hovering && tooltipText && (!Array.isArray(tooltipText) || tooltipText.length > 0)) {
-        TooltipService.show(parent, tooltipText, tooltipDirection);
+        tooltipHost.show(root, tooltipText, tooltipDirection);
       }
       root.entered();
     }
@@ -115,7 +119,7 @@ Rectangle {
     onExited: {
       hovering = false;
       if (tooltipText && (!Array.isArray(tooltipText) || tooltipText.length > 0)) {
-        TooltipService.hide();
+        tooltipHost.hide(root);
       }
       root.exited();
     }
@@ -125,7 +129,7 @@ Rectangle {
         root.pressed = true;
       }
       if (tooltipText && (!Array.isArray(tooltipText) || tooltipText.length > 0)) {
-        TooltipService.hide();
+        tooltipHost.hide(root);
       }
     }
 
@@ -154,7 +158,7 @@ Rectangle {
       root.pressed = false;
       root.scale = 1.0;
       if (tooltipText && (!Array.isArray(tooltipText) || tooltipText.length > 0)) {
-        TooltipService.hide();
+        tooltipHost.hide(root);
       }
     }
   }

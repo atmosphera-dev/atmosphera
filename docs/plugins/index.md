@@ -225,6 +225,36 @@ With the option omitted (or on other surfaces), `openSettings` does not close
 the source view. Main, settings pages, retired views and items outside a
 compatible host cannot use these requests.
 
+### Toasts and tooltips (since 0.14)
+
+Pass the requesting `Item` from a bar, control-center, desktop, plugin panel,
+or Settings view. Its host owns the presentation; a request outside a
+compatible current host returns `false`. No screen argument is needed.
+
+```qml
+onClicked: pluginApi.showToast(root, {
+  kind: "notice", title: "Saved", description: "Preferences are current"
+})
+onEntered: pluginApi.showTooltip(root, "Edit preferences", { anchor: button })
+onExited: pluginApi.hideTooltip(root, button)
+```
+
+Toasts support `notice` (3000 ms), `warning` (4000 ms) and `error` (6000 ms),
+with optional `description`, `icon`, `durationMs`, and `action: {label,
+onTriggered}`. The native shell uses the notification output preference; the
+action fires at most once across copies, and not after its owner retires.
+In Main only, omit the item: `pluginApi.showToast({ kind: "notice", title: "Done" })`.
+That request belongs to the loaded plugin revision, not to an open widget.
+
+Tooltips support rich text or a grid (array of rows). `anchor` defaults to the
+requesting item and must be in the same view. Optional `side`, `delayMs`, and
+`fontFamily` override the host defaults (normally 300 ms; bar pills use the long
+delay). Pair show with `hideTooltip(item, anchor, { immediate: true })` on
+leave (omit the options for animation). Use `updateTooltip(item, content,
+anchor)` to change the current tooltip without opening a new one. Update and
+hide must use the same requesting item and anchor as show. Shared controls like
+`BarPill`, `AtmoIconButton`, and `NSlider` accept `tooltipApi: pluginApi`.
+
 ### What each entry point receives
 
 Every entry point receives `pluginApi`. The table lists the other values the
@@ -504,6 +534,13 @@ Provider instances persist across launcher opens, while the live launcher and
 its signal subscriptions do not. A provider can finish loading with no launcher
 attached; its cached data is used on the next open. Existing providers that
 call `launcher.updateResults()` remain supported.
+
+A plugin result's `onActivate`, `onAutoPaste`, and row action callbacks may
+accept a `host` argument. Use `host.showToast({ kind: "notice", title: "Copied" })`
+to show feedback on the invoking launcher's output. The capability is revoked
+when that launcher closes or the provider is replaced. A revoked call returns
+`false` and warns once for that capability. Callbacks that don't need feedback
+can ignore the argument.
 
 ## Instances
 

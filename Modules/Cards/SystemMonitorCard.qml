@@ -3,12 +3,12 @@ import QtQuick.Layouts
 import Quickshell
 import qs.Commons
 import qs.Services.System
-import qs.Services.UI
 import qs.Widgets
 
 // Unified system card: monitors CPU, temp, memory, disk
 NBox {
   id: root
+  property var tooltipApi: null
 
   Component.onCompleted: SystemStatService.registerComponent("card-sysmonitor")
   Component.onDestruction: SystemStatService.unregisterComponent("card-sysmonitor")
@@ -29,22 +29,13 @@ NBox {
         height: parent.height / 4
 
         NCircleStat {
-          id: cpuUsageGauge
+          tooltipApi: root.tooltipApi
           anchors.centerIn: parent
           ratio: SystemStatService.cpuUsage / 100
           icon: Icon.cpuUsage
           contentScale: root.contentScale
           fillColor: SystemStatService.cpuColor
           tooltipText: I18n.tr("system-monitor.cpu-usage") + `: ${Math.round(SystemStatService.cpuUsage)}%`
-        }
-
-        Connections {
-          target: SystemStatService
-          function onCpuUsageChanged() {
-            if (TooltipService.activeTooltip && TooltipService.activeTooltip.targetItem === cpuUsageGauge) {
-              TooltipService.updateText(I18n.tr("system-monitor.cpu-usage") + `: ${Math.round(SystemStatService.cpuUsage)}%`);
-            }
-          }
         }
       }
 
@@ -53,7 +44,7 @@ NBox {
         height: parent.height / 4
 
         NCircleStat {
-          id: cpuTempGauge
+          tooltipApi: root.tooltipApi
           anchors.centerIn: parent
           ratio: SystemStatService.cpuTemp / 100
           suffix: "°C"
@@ -62,15 +53,6 @@ NBox {
           fillColor: SystemStatService.tempColor
           tooltipText: I18n.tr("system-monitor.cpu-temp") + `: ${Math.round(SystemStatService.cpuTemp)}°C`
         }
-
-        Connections {
-          target: SystemStatService
-          function onCpuTempChanged() {
-            if (TooltipService.activeTooltip && TooltipService.activeTooltip.targetItem === cpuTempGauge) {
-              TooltipService.updateText(I18n.tr("system-monitor.cpu-temp") + `: ${Math.round(SystemStatService.cpuTemp)}°C`);
-            }
-          }
-        }
       }
 
       Item {
@@ -78,7 +60,7 @@ NBox {
         height: parent.height / 4
 
         NCircleStat {
-          id: memPercentGauge
+          tooltipApi: root.tooltipApi
           anchors.centerIn: parent
           ratio: SystemStatService.memPercent / 100
           icon: Icon.systemMemory
@@ -86,15 +68,6 @@ NBox {
           fillColor: SystemStatService.memColor
           tooltipText: I18n.tr("common.memory") + `: ${Math.round(SystemStatService.memPercent)}%`
         }
-
-        Connections {
-          target: SystemStatService
-          function onMemPercentChanged() {
-            if (TooltipService.activeTooltip && TooltipService.activeTooltip.targetItem === memPercentGauge) {
-              TooltipService.updateText(I18n.tr("common.memory") + `: ${Math.round(SystemStatService.memPercent)}%`);
-            }
-          }
-        }
       }
 
       Item {
@@ -102,22 +75,13 @@ NBox {
         height: parent.height / 4
 
         NCircleStat {
-          id: diskPercentsGauge
+          tooltipApi: root.tooltipApi
           anchors.centerIn: parent
           ratio: (SystemStatService.diskPercents[root.diskPath] ?? 0) / 100
           icon: Icon.systemStorage
           contentScale: root.contentScale
           fillColor: SystemStatService.getDiskColor(root.diskPath)
           tooltipText: I18n.tr("system-monitor.disk") + `: ${SystemStatService.diskPercents[root.diskPath] || 0}%\n${root.diskPath}`
-        }
-
-        Connections {
-          target: SystemStatService
-          function onDiskPercentsChanged() {
-            if (TooltipService.activeTooltip && TooltipService.activeTooltip.targetItem === diskPercentsGauge) {
-              TooltipService.updateText(I18n.tr("system-monitor.disk") + `: ${SystemStatService.diskPercents[root.diskPath] || 0}%\n${root.diskPath}`);
-            }
-          }
         }
       }
     }

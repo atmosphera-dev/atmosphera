@@ -12,6 +12,7 @@ AtmoIconButton {
 
   property ShellScreen screen
   property var pluginApi
+  tooltipApi: root.pluginApi
 
   readonly property var layout: pluginApi?.layoutFor(root)
 

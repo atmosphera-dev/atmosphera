@@ -13,6 +13,7 @@ import qs.Widgets
 // Header card with avatar, user and quick actions
 NBox {
   id: root
+  property var tooltipApi: null
 
   property string uptimeText: "--"
 
@@ -63,6 +64,7 @@ NBox {
         Layout.fillWidth: true
       }
       AtmoIconButton {
+        tooltipApi: root.tooltipApi
         icon: Icon.settings
         tooltipText: I18n.tr("tooltips.open-settings")
         onClicked: {
@@ -76,6 +78,7 @@ NBox {
       }
 
       AtmoIconButton {
+        tooltipApi: root.tooltipApi
         icon: Icon.sessionControl
         tooltipText: I18n.tr("tooltips.session-menu")
         onClicked: {
@@ -85,6 +88,7 @@ NBox {
       }
 
       AtmoIconButton {
+        tooltipApi: root.tooltipApi
         icon: Icon.close
         tooltipText: I18n.tr("common.close")
         onClicked: {

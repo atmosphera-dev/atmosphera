@@ -246,7 +246,9 @@ Item {
   }
 
   function toggleDrawer(button) {
-    TooltipService.hideImmediately();
+    root.pluginApi?.hideTooltip(button, null, {
+                                  immediate: true
+                                });
 
     // Cancel pending intent too: the popup need not be visible yet.
     PanelService.closeContextMenu(root.screen);
@@ -326,6 +328,7 @@ Item {
     // Drawer opener (before items if opposite direction)
     AtmoIconButton {
       id: chevronIconBefore
+      tooltipApi: root.pluginApi
       visible: root.drawerEnabled && dropdownItems.length > 0 && (root.layout?.pillOppositeDirection ?? BarService.getPillDirection(root))
       width: isVertical ? barHeight : capsuleHeight
       height: isVertical ? capsuleHeight : barHeight
@@ -382,7 +385,9 @@ Item {
           menuRequestGeneration++;
           if (!modelData)
             return;
-          TooltipService.hideImmediately();
+          root.pluginApi?.hideTooltip(tooltipAnchor, null, {
+                                        immediate: true
+                                      });
           if (popupMenuWindow && popupMenuWindow.visible) {
             PanelService.closeContextMenu(root.screen);
             return;
@@ -502,10 +507,10 @@ Item {
                 popupMenuWindow.close();
               }
               root.hoveredItemIndex = trayDelegate.index;
-              TooltipService.show(tooltipAnchor, modelData.tooltipTitle || modelData.name || modelData.id || "Tray Item", (root.layout?.tooltipDirection ?? BarService.getTooltipDirection(root.screen?.name)));
+              root.pluginApi?.showTooltip(tooltipAnchor, modelData.tooltipTitle || modelData.name || modelData.id || "Tray Item");
             } else if (root.hoveredItemIndex === trayDelegate.index) {
               root.hoveredItemIndex = -1;
-              TooltipService.hide(tooltipAnchor);
+              root.pluginApi?.hideTooltip(tooltipAnchor);
             }
           }
           onClicked: mouse => {
@@ -542,6 +547,7 @@ Item {
     // Drawer opener (after items if normal direction)
     AtmoIconButton {
       id: chevronIconAfter
+      tooltipApi: root.pluginApi
       visible: root.drawerEnabled && dropdownItems.length > 0 && !(root.layout?.pillOppositeDirection ?? BarService.getPillDirection(root))
       width: isVertical ? barHeight : capsuleHeight
       height: isVertical ? capsuleHeight : barHeight

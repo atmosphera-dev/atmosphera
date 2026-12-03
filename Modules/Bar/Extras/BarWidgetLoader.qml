@@ -58,6 +58,18 @@ Item {
     function openSettings(item: Item, options = null): bool {
       return ViewLayout.openSettings(coreApi, item, options);
     }
+    function showToast(item: Item, request): bool {
+      return ViewLayout.showToast(coreApi, item, request);
+    }
+    function showTooltip(item: Item, content, options = null): bool {
+      return ViewLayout.showTooltip(coreApi, item, content, options);
+    }
+    function updateTooltip(item: Item, content, anchor = null): bool {
+      return ViewLayout.updateTooltip(coreApi, item, content, anchor);
+    }
+    function hideTooltip(item: Item, anchor = null, options = null): bool {
+      return ViewLayout.hideTooltip(coreApi, item, anchor, options);
+    }
   }
 
   // Extract section info from widgetProps

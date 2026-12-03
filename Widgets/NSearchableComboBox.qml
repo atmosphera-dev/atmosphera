@@ -1,11 +1,14 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../Services/Plugins/PluginViewLayout.js" as ViewLayout
 import qs.Commons
+import qs.Services.Plugins
 import qs.Widgets
 
 GridLayout {
   id: root
+  property var tooltipApi: null
 
   property real minimumWidth: 280
   property real popupHeight: 180
@@ -214,13 +217,21 @@ GridLayout {
 
   function rememberHighlight() {
     if (customEntry && _highlight === _choiceCount)
-      _highlightChoice = {kind: "footer"};
+      _highlightChoice = {
+        kind: "footer"
+      };
     else if (_runEntry && _highlight === 0)
-      _highlightChoice = {kind: "command", text: searchText.trim()};
+      _highlightChoice = {
+        kind: "command",
+        text: searchText.trim()
+      };
     else if (activeModel && _highlight >= 0 && _highlight < activeModel.count)
-      _highlightChoice = {kind: "row", key: activeModel.get(_highlight).key};
+      _highlightChoice = {
+        kind: "row",
+        key: activeModel.get(_highlight).key
+      };
     else
-      _highlightChoice = null;
+    _highlightChoice = null;
   }
 
   function scheduleFilter() {
@@ -412,6 +423,7 @@ GridLayout {
   }
 
   NLabel {
+    tooltipApi: root.tooltipApi
     Layout.fillWidth: true
     label: root.label
     description: root.description
@@ -520,6 +532,7 @@ GridLayout {
           anchors.centerIn: parent
           icon: Icon.close
           tooltipText: I18n.tr("common.clear")
+          tooltipApi: root.tooltipApi
           colorBg: "transparent"
           colorFg: AtmoColor.mOnSurface
           border.width: 0
@@ -541,6 +554,26 @@ GridLayout {
     indicator: Item {}
 
     popup: Popup {
+      id: dropdown
+      // The search field lives in Qt's overlay. Resolve the shell host from
+      // the still-mounted combo, then give the actual popup content its own
+      // lease. Do not admit the overlay as a descendant of the plugin view.
+      readonly property var originApi: root.tooltipApi
+      readonly property PluginViewFeedback originFeedback: {
+        const host = originApi instanceof PluginViewFeedback ? originApi : ViewLayout.feedbackFor(originApi, root);
+        return host instanceof PluginViewFeedback ? host : null;
+      }
+      PluginViewFeedback {
+        id: dropdownFeedback
+        view: dropdown.contentItem
+        screen: dropdown.originFeedback?.screen ?? null
+        api: dropdown
+        available: dropdown.visible && !!dropdown.originFeedback?.accepts(dropdown.originFeedback.api, root)
+        generation: dropdown.originFeedback?.generation ?? null
+        side: dropdown.originFeedback?.side ?? "auto"
+        bounds: dropdown.originFeedback?.bounds ?? Qt.rect(0, 0, 0, 0)
+        renderer: dropdown.originFeedback?.renderer ?? null
+      }
       y: combo.height + Style.marginS
       width: combo.width
       height: Math.round((root.popupHeight + 60) * Style.uiScaleRatio) + (titleBand.visible ? titleBand.implicitHeight : 0) + (customFooter.visible ? customFooter.implicitHeight : 0)
@@ -573,6 +606,7 @@ GridLayout {
         // Search input
         NTextInput {
           id: searchInput
+          tooltipApi: dropdown.originFeedback ? dropdownFeedback : root.tooltipApi
           visible: root.searchable
           NInputGuard {
             target: searchInput
@@ -602,7 +636,9 @@ GridLayout {
           id: runCommandRow
           visible: root._runEntry
           Layout.fillWidth: true
-          text: root.runCommandLabel.replace("%1", function () { return root.searchText.trim(); })
+          text: root.runCommandLabel.replace("%1", function () {
+            return root.searchText.trim();
+          })
           highlighted: root._highlight === 0
           leftPadding: Style.marginM
           rightPadding: Style.marginM
@@ -873,6 +909,7 @@ GridLayout {
       }
       NTextInput {
         id: customInput
+        tooltipApi: root.tooltipApi
         Layout.fillWidth: true
         fontFamily: Settings.data.ui.fontFixed
         onAccepted: root.commitCustomEditor()

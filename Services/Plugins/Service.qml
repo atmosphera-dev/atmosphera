@@ -2042,6 +2042,26 @@ Singleton {
                 function openSettings(item: Item, options = null): bool {
                   return ViewLayout.openSettings(api, item, options);
                 }
+                function _feedbackCurrent(): bool {
+                  return root.getPluginAPI(api.pluginId) === api && root.canPresentPlugin(api.pluginId);
+                }
+                function showToast(itemOrRequest, request = undefined): bool {
+                  if (itemOrRequest instanceof Item)
+                    return ViewLayout.showToast(api, itemOrRequest, request);
+                  if (request !== undefined)
+                    return false;
+                  const owner = api;
+                  return ToastService.host.show(itemOrRequest, () => !!owner && owner._feedbackCurrent());
+                }
+                function showTooltip(item: Item, content, options = null): bool {
+                  return ViewLayout.showTooltip(api, item, content, options);
+                }
+                function updateTooltip(item: Item, content, anchor = null): bool {
+                  return ViewLayout.updateTooltip(api, item, content, anchor);
+                }
+                function hideTooltip(item: Item, anchor = null, options = null): bool {
+                  return ViewLayout.hideTooltip(api, item, anchor, options);
+                }
                 property var settingsOwner: null
                 property int _pendingSettingsSaves: 0
                 property var _lastSettingsSave: null

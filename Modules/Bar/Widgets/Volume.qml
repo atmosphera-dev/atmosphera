@@ -61,7 +61,7 @@ Item {
         firstVolumeReceived = true;
       } else {
         // Hide any tooltip while the pill is visible / being updated
-        TooltipService.hide();
+        pill.hideTooltip();
         pill.show();
         externalHideTimer.restart();
       }
@@ -71,7 +71,7 @@ Item {
       if (!firstVolumeReceived) {
         firstVolumeReceived = true;
       } else {
-        TooltipService.hide();
+        pill.hideTooltip();
         pill.show();
         externalHideTimer.restart();
       }
@@ -82,7 +82,7 @@ Item {
         firstVolumeReceived = true;
       } else {
         // Hide any tooltip while the pill is visible / being updated
-        TooltipService.hide();
+        pill.hideTooltip();
         pill.show();
         externalHideTimer.restart();
       }
@@ -93,7 +93,7 @@ Item {
         firstVolumeReceived = true;
       } else {
         // Hide any tooltip while the pill is visible / being updated
-        TooltipService.hide();
+        pill.hideTooltip();
         pill.show();
         externalHideTimer.restart();
       }
@@ -133,6 +133,7 @@ Item {
   BarPill {
     id: pill
     barLayout: root.layout
+    tooltipApi: root.pluginApi
 
     screen: root.screen
     oppositeDirection: root.layout?.pillOppositeDirection ?? false
@@ -166,7 +167,7 @@ Item {
 
     onWheel: function (delta) {
       // Hide tooltip as soon as the user starts scrolling to adjust volume
-      TooltipService.hide();
+      pill.hideTooltip();
 
       if (root.reverseScroll)
         delta *= -1;

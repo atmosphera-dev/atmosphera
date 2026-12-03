@@ -15,6 +15,11 @@ import qs.Services.UI
 Item {
   id: root
 
+  property alias tooltipApi: tooltipRoute.api
+  HostTooltip {
+    id: tooltipRoute
+  }
+
   property string text: ""
   // "rich" (Qt's HTML subset), "markdown", "styled" (Qt's StyledText: light
   // markup, line breaks kept) or "plain". Styled text without images is
@@ -372,9 +377,9 @@ Item {
         HoverHandler {
           onHoveredChanged: {
             if (hovered)
-              TooltipService.show(parent, (slot.image.alt ? slot.image.alt + ": " : "") + (picture.errorReason || I18n.tr("widgets.file-picker.preview-unavailable")));
+              tooltipRoute.show(parent, (slot.image.alt ? slot.image.alt + ": " : "") + (picture.errorReason || I18n.tr("widgets.file-picker.preview-unavailable")));
             else
-              TooltipService.hide();
+              tooltipRoute.hide(parent);
           }
         }
       }

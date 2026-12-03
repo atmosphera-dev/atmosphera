@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -188,17 +190,16 @@ SmartPanel {
     // Wallhaven settings popup
     Loader {
       id: wallhavenSettingsPopup
-      source: "WallhavenSettingsPopup.qml"
-      onLoaded: {
-        if (item) {
-          item.screen = screen;
-        }
+      sourceComponent: WallhavenSettingsPopup {
+        screen: root.screen
+        feedback: root.panelFeedback
       }
     }
 
     // Solid color picker dialog
     NColorPickerDialog {
       id: solidColorPicker
+      feedback: root.panelFeedback
       screen: root.screen
       selectedColor: Settings.data.wallpaper.solidColor
       onColorSelected: color => WallpaperService.setSolidColor(color.toString())
@@ -298,6 +299,7 @@ SmartPanel {
             }
 
             AtmoIconButton {
+              tooltipApi: root.panelFeedback
               visible: Settings.data.wallpaper.enabled
               icon: Icon.darkMode
               tooltipText: Settings.data.wallpaper.linkLightAndDarkWallpapers ? I18n.tr("wallpaper.panel.header-separate-light-dark-tooltip") : I18n.tr("wallpaper.panel.header-link-light-dark-tooltip")
@@ -308,6 +310,7 @@ SmartPanel {
             }
 
             AtmoIconButton {
+              tooltipApi: root.panelFeedback
               visible: Settings.data.wallpaper.enabled && panelContent.headerDevicesButtonVisible
               icon: Icon.devices
               tooltipText: Settings.data.wallpaper.setWallpaperOnAllMonitors ? I18n.tr("wallpaper.panel.header-devices-apply-all-tooltip") : I18n.tr("wallpaper.panel.header-devices-per-monitor-tooltip")
@@ -318,6 +321,7 @@ SmartPanel {
             }
 
             AtmoIconButton {
+              tooltipApi: root.panelFeedback
               icon: Icon.palette
               tooltipText: I18n.tr("wallpaper.panel.solid-color-tooltip")
               baseSize: Style.baseWidgetSize * 0.8
@@ -327,6 +331,7 @@ SmartPanel {
             }
 
             AtmoIconButton {
+              tooltipApi: root.panelFeedback
               icon: Icon.settings
               tooltipText: I18n.tr("panels.wallpaper.settings-title")
               baseSize: Style.baseWidgetSize * 0.8
@@ -337,6 +342,7 @@ SmartPanel {
             }
 
             AtmoIconButton {
+              tooltipApi: root.panelFeedback
               icon: Icon.close
               tooltipText: I18n.tr("common.close")
               baseSize: Style.baseWidgetSize * 0.8
@@ -405,6 +411,7 @@ SmartPanel {
 
             NTextInput {
               id: searchInput
+              tooltipApi: root.panelFeedback
               placeholderText: Settings.data.wallpaper.useWallhaven ? I18n.tr("placeholders.search-wallhaven") : I18n.tr("placeholders.search-wallpapers")
               fontSize: Style.fontSizeM
               Layout.fillWidth: true
@@ -485,6 +492,7 @@ SmartPanel {
             }
 
             AtmoIconButton {
+              tooltipApi: root.panelFeedback
               icon: Icon.colorSwatch
               tooltipText: Settings.data.colorSchemes.useWallpaperColors ? I18n.tr("wallpaper.panel.color-extraction-enabled") : I18n.tr("wallpaper.panel.color-extraction-disabled")
               baseSize: Style.baseWidgetSize * 0.8
@@ -500,6 +508,7 @@ SmartPanel {
 
             NComboBox {
               id: colorSchemeComboBox
+              tooltipApi: root.panelFeedback
               Layout.fillWidth: false
               Layout.minimumWidth: 200
               minimumWidth: 200
@@ -558,6 +567,7 @@ SmartPanel {
 
             NComboBox {
               id: sourceComboBox
+              tooltipApi: root.panelFeedback
               Layout.fillWidth: false
 
               // Build model: local + pools + wallhaven
@@ -631,6 +641,7 @@ SmartPanel {
             // Settings button (only visible for Wallhaven)
             AtmoIconButton {
               id: wallhavenSettingsButton
+              tooltipApi: root.panelFeedback
               icon: Icon.settings
               tooltipText: I18n.tr("wallpaper.panel.wallhaven-settings-title")
               baseSize: Style.baseWidgetSize * 0.8
@@ -670,6 +681,7 @@ SmartPanel {
               id: screenRepeater
               model: Quickshell.screens
               delegate: WallpaperScreenView {
+                required property var modelData
                 targetScreen: modelData
               }
             }
@@ -983,6 +995,7 @@ SmartPanel {
 
         // Left side: navigation (back, home, path)
         AtmoIconButton {
+          tooltipApi: root.panelFeedback
           icon: Icon.navigateUp
           tooltipText: I18n.tr("wallpaper.browse.go-up")
           enabled: isBrowseMode && currentBrowsePath !== WallpaperService.getMonitorDirectory(targetScreen?.name ?? "")
@@ -991,6 +1004,7 @@ SmartPanel {
         }
 
         AtmoIconButton {
+          tooltipApi: root.panelFeedback
           icon: Icon.home
           tooltipText: I18n.tr("wallpaper.browse.go-root")
           enabled: isBrowseMode && currentBrowsePath !== WallpaperService.getMonitorDirectory(targetScreen?.name ?? "")
@@ -1013,6 +1027,7 @@ SmartPanel {
 
         // Right side: actions (view mode, hide filenames, refresh)
         AtmoIconButton {
+          tooltipApi: root.panelFeedback
           property string sortOrder: Settings.data.wallpaper.sortOrder || "name"
           icon: {
             if (sortOrder === "date_desc")
@@ -1063,6 +1078,7 @@ SmartPanel {
         }
 
         AtmoIconButton {
+          tooltipApi: root.panelFeedback
           icon: getViewModeIcon()
           tooltipText: getViewModeTooltip()
           baseSize: Style.baseWidgetSize * 0.8
@@ -1070,6 +1086,7 @@ SmartPanel {
         }
 
         AtmoIconButton {
+          tooltipApi: root.panelFeedback
           icon: Settings.data.wallpaper.hideWallpaperFilenames ? "id-off" : "id"
           tooltipText: Settings.data.wallpaper.hideWallpaperFilenames ? I18n.tr("panels.wallpaper.settings-hide-wallpaper-filenames-tooltip-show") : I18n.tr("panels.wallpaper.settings-hide-wallpaper-filenames-tooltip-hide")
           baseSize: Style.baseWidgetSize * 0.8
@@ -1077,6 +1094,7 @@ SmartPanel {
         }
 
         AtmoIconButton {
+          tooltipApi: root.panelFeedback
           icon: Settings.data.wallpaper.showHiddenFiles ? "eye" : "eye-closed"
           tooltipText: Settings.data.wallpaper.showHiddenFiles ? I18n.tr("panels.wallpaper.settings-show-hidden-files-tooltip-hide") : I18n.tr("panels.wallpaper.settings-show-hidden-files-tooltip-show")
           baseSize: Style.baseWidgetSize * 0.8
@@ -1084,6 +1102,7 @@ SmartPanel {
         }
 
         AtmoIconButton {
+          tooltipApi: root.panelFeedback
           icon: Icon.refresh
           tooltipText: I18n.tr("tooltips.refresh-wallpaper-list")
           baseSize: Style.baseWidgetSize * 0.8
@@ -1144,6 +1163,8 @@ SmartPanel {
 
         delegate: Item {
           id: wallpaperItemWrapper
+          required property int index
+          required property var model
           width: wallpaperGridView.cellWidth
           height: wallpaperGridView.cellHeight
 
@@ -1196,6 +1217,7 @@ SmartPanel {
               // Image display (for non-directories)
               NImageRounded {
                 id: img
+                tooltipApi: root.panelFeedback
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.top: parent.top
@@ -1380,6 +1402,7 @@ SmartPanel {
                     model: paletteRow.colors
 
                     Rectangle {
+                      required property var modelData
                       width: paletteRow.diameter
                       height: paletteRow.diameter
                       radius: width * 0.5
@@ -1622,6 +1645,8 @@ SmartPanel {
 
           delegate: Item {
             id: wallhavenItemWrapper
+            required property int index
+            required property var modelData
             width: wallhavenGridView.cellWidth
             height: wallhavenGridView.cellHeight
 
@@ -1644,6 +1669,7 @@ SmartPanel {
 
                 NImageRounded {
                   id: img
+                  tooltipApi: root.panelFeedback
                   anchors.left: parent.left
                   anchors.right: parent.right
                   anchors.top: parent.top
@@ -1868,6 +1894,7 @@ SmartPanel {
         }
 
         AtmoIconButton {
+          tooltipApi: root.panelFeedback
           icon: Icon.chevronLeft
           enabled: !loading && WallhavenService.currentPage > 1 && !WallhavenService.fetching
           onClicked: WallhavenService.previousPage()
@@ -1883,6 +1910,7 @@ SmartPanel {
 
           NTextInput {
             id: pageInput
+            tooltipApi: root.panelFeedback
             text: "" + WallhavenService.currentPage
             Layout.preferredWidth: 50 * Style.uiScaleRatio
             Layout.maximumWidth: 50 * Style.uiScaleRatio
@@ -1924,6 +1952,7 @@ SmartPanel {
         }
 
         AtmoIconButton {
+          tooltipApi: root.panelFeedback
           icon: Icon.chevronRight
           enabled: WallhavenService.currentPage < WallhavenService.lastPage && !WallhavenService.fetching
           onClicked: WallhavenService.nextPage()

@@ -1,10 +1,18 @@
 import QtQuick
+import Quickshell
 import qs.Services.Plugins
 
 // One construction attempt, distinct from native editor or popup lifetime.
 Loader {
   id: root
   property var _attempt: null
+  property QtObject selectedApi: null
+  readonly property PluginViewFeedback _pluginViewFeedback: PluginViewFeedback {
+    view: root.item as Item
+    api: root.selectedApi
+    screen: root.QsWindow.window?.screen ?? null
+    available: root.visible
+  }
 
   onLoaded: _settle(_attempt, item, "")
   onStatusChanged: {
@@ -14,6 +22,7 @@ Loader {
 
   function loadPage(entryPoint, url, api, context, complete) {
     clearPage();
+    selectedApi = api;
     const attempt = {
       url: url,
       context: context,
@@ -60,6 +69,7 @@ Loader {
 
   function clearPage() {
     _attempt = null;
+    selectedApi = null;
     source = "";
   }
 }

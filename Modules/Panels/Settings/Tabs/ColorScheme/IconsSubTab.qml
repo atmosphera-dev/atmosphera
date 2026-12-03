@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -9,6 +11,8 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
+
+  property var feedback: null
   spacing: Style.marginL
   Layout.fillWidth: true
 
@@ -289,8 +293,8 @@ ColumnLayout {
                   enabled: modelData.isFloor
                   cursorShape: Qt.ForbiddenCursor
                   hoverEnabled: true
-                  onEntered: TooltipService.show(setToggle, I18n.tr("panels.icons.floor-tooltip"))
-                  onExited: TooltipService.hide()
+                  onEntered: root.feedback?.showTooltip(setToggle, I18n.tr("panels.icons.floor-tooltip"))
+                  onExited: root.feedback?.hideTooltip(setToggle)
                 }
               }
 
@@ -476,6 +480,7 @@ ColumnLayout {
 
     delegate: Rectangle {
       id: cell
+      required property var modelData
       property string iconName: modelData
       width: iconGrid.cellWidth
       height: iconGrid.cellHeight
