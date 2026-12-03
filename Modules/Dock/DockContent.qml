@@ -14,7 +14,7 @@ import qs.Widgets
 
 Item {
   id: root
-  required property var tooltipApi
+  property var tooltipApi: null
   required property var dockRoot
   required property int extraTop
   required property int extraBottom
@@ -321,14 +321,14 @@ Item {
                   dockRoot.unloadTimer.stop();
                   dockRoot.hidden = false;
                 }
-                root.tooltipApi.showTooltip(launcherButton, I18n.tr("actions.open-launcher"), {
-                                              side: root.tooltipDirection
-                                            });
+                root.tooltipApi?.showTooltip(launcherButton, I18n.tr("actions.open-launcher"), {
+                                               side: root.tooltipDirection
+                                             });
               }
 
               onExited: {
                 dockRoot.anyAppHovered = false;
-                root.tooltipApi.hideTooltip(launcherButton);
+                root.tooltipApi?.hideTooltip(launcherButton);
                 if (dockRoot.autoHide && !dockRoot.dockHovered && !dockRoot.peekHovered && !dockRoot.menuHovered && dockRoot.dragSourceIndex === -1) {
                   dockRoot.hideTimer.restart();
                 }
@@ -346,9 +346,9 @@ Item {
                     return;
                   }
                   dockRoot.closeAllContextMenus();
-                  root.tooltipApi.hideTooltip(launcherButton, launcherButton, {
-                                                immediate: true
-                                              });
+                  root.tooltipApi?.hideTooltip(launcherButton, launcherButton, {
+                                                 immediate: true
+                                               });
                   launcherContextMenu.show(launcherButton, null, targetScreen);
                   return;
                 }
@@ -701,15 +701,15 @@ Item {
                   dockRoot.hidden = false; // Make sure dock is visible
                 }
                 if (!contextMenu.visible) {
-                  root.tooltipApi.showTooltip(appButton, tooltipText, {
-                                                side: root.tooltipDirection
-                                              });
+                  root.tooltipApi?.showTooltip(appButton, tooltipText, {
+                                                 side: root.tooltipDirection
+                                               });
                 }
               }
 
               onExited: {
                 dockRoot.anyAppHovered = false;
-                root.tooltipApi.hideTooltip(appButton);
+                root.tooltipApi?.hideTooltip(appButton);
                 // Clear menuHovered if no current menu or menu not visible
                 if (!dockRoot.currentContextMenu || !dockRoot.currentContextMenu.visible) {
                   dockRoot.menuHovered = false;
@@ -730,9 +730,9 @@ Item {
                   // Close any other existing context menu first
                   dockRoot.closeAllContextMenus();
                   // Hide tooltip when showing context menu
-                  root.tooltipApi.hideTooltip(appButton, appButton, {
-                                                immediate: true
-                                              });
+                  root.tooltipApi?.hideTooltip(appButton, appButton, {
+                                                 immediate: true
+                                               });
                   contextMenu.show(appButton, modelData, targetScreen);
                   return;
                 }
@@ -764,9 +764,9 @@ Item {
                   const clickAction = Settings.data.dock.groupClickAction || "cycle";
                   if (clickAction === "list") {
                     const targetScreen = dockRoot.modelData || dockRoot.screen || null;
-                    root.tooltipApi.hideTooltip(appButton, appButton, {
-                                                  immediate: true
-                                                });
+                    root.tooltipApi?.hideTooltip(appButton, appButton, {
+                                                   immediate: true
+                                                 });
                     // Left-click list should always open the grouped window list view.
                     contextMenu.show(appButton, modelData, targetScreen, "list");
                   } else {

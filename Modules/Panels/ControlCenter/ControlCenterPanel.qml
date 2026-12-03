@@ -191,6 +191,7 @@ SmartPanel {
         SystemMonitorCard {
           Layout.preferredWidth: Math.round(Style.baseWidgetSize * 2.625)
           Layout.fillHeight: true
+          tooltipApi: root.panelFeedback
         }
       }
     }

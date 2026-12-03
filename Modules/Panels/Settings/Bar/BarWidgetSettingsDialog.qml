@@ -9,6 +9,8 @@ import qs.Widgets
 // Widget Settings Dialog Component
 Popup {
   id: root
+  property var feedback: null
+  property Item feedbackOrigin: null
 
   property int widgetIndex: -1
   property var widgetData: null
