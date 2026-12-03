@@ -97,10 +97,45 @@ ShellRoot {
     require(changes.length === notifications, "current emitted wallpaper changed for a read");
   }
 
+  function checkWallpaperEventLifetime() {
+    const id = "mw-wallpaper-event-lifetime";
+    const old = Service.createPluginAPI(id, {}, null, {}, {}, {}, "en", Quickshell.shellDir);
+    Service.loadedPlugins[id] = {
+      api: old,
+      manifest: {}
+    };
+    const oldEvents = [];
+    const collectOld = (screen, path) => oldEvents.push([screen, path]);
+    old.wallpaper.changed.connect(collectOld);
+    const first = "solid://#212121";
+    const next = "solid://#232323";
+    // Isolate event forwarding from cache mutations and decode settlement.
+    WallpaperService.wallpaperChanged(outputName, first);
+    require(oldEvents.length === 1 && oldEvents[0][0] === outputName && oldEvents[0][1] === first, "loaded plugin must receive the wallpaper event");
+    Service.unloadPlugin(id, true);
+    require(!Service.loadedPlugins[id], "event fixture plugin did not unload");
+    const replacement = Service.createPluginAPI(id, {}, null, {}, {}, {}, "en", Quickshell.shellDir);
+    Service.loadedPlugins[id] = {
+      api: replacement,
+      manifest: {}
+    };
+    const newEvents = [];
+    const collectNew = (screen, path) => newEvents.push([screen, path]);
+    replacement.wallpaper.changed.connect(collectNew);
+    WallpaperService.wallpaperChanged(outputName, next);
+    require(oldEvents.length === 1, "retired plugin received wallpaper event after unload");
+    require(newEvents.length === 1 && newEvents[0][0] === outputName && newEvents[0][1] === next, "replacement plugin must receive exactly one wallpaper event");
+    old.wallpaper.changed.disconnect(collectOld);
+    replacement.wallpaper.changed.disconnect(collectNew);
+    Service.unloadPlugin(id, true);
+  }
+
   function start() {
     require(outputName && picture, "real output and image fixture required");
-    if (!restarting)
+    if (!restarting) {
       Settings.data.colorSchemes.darkMode = false;
+      checkWallpaperEventLifetime();
+    }
     nativeApi = Service.createPluginAPI("mw-wallpaper-fixture", {}, null, {}, {}, {}, "en", Quickshell.shellDir);
     if (!nativeApi?.wallpaper) {
       console.warn("MW_WALLPAPER_API: RED native wallpaper facade missing");

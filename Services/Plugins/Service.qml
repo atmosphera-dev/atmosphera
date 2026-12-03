@@ -2009,6 +2009,9 @@ Singleton {
 
               Logger.i("PluginService", "Unloading plugin:", pluginId);
 
+              // The API can outlive the subscription while preferences settle.
+              plugin.api._stopWallpaperEvents();
+
               // Remove hot reload watcher
               removePluginFileWatcher(pluginId);
 
@@ -2085,10 +2088,14 @@ Singleton {
                   requestRoute: (path, target, settle) => WallpaperOutput.forwardRequest(WallpaperService.changeWallpaper, path, target, settle)
                 }
                 property Connections wallpaperEvents: Connections {
+                  id: wallpaperEventConnection
                   target: WallpaperService
                   function onWallpaperChanged(screenName, path) {
                     api.wallpaper.changed(screenName, path);
                   }
+                }
+                function _stopWallpaperEvents() {
+                  wallpaperEventConnection.target = null;
                 }
                 function layoutFor(item: Item): var {
                   return ViewLayout.layoutFor(item);
