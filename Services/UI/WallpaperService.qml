@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/WallpaperOutput.js" as WallpaperOutput
 import "../../Helpers/WallpaperSelection.js" as WallpaperSelection
 import qs.Commons
 import qs.Services.Power
@@ -369,22 +370,7 @@ Singleton {
   }
 
   function _pathsFromEntry(entry) {
-    if (!entry) {
-      return {
-        light: "",
-        dark: ""
-      };
-    }
-    if (typeof entry === "string") {
-      return {
-        light: entry,
-        dark: entry
-      };
-    }
-    return {
-      light: entry.light || "",
-      dark: entry.dark || ""
-    };
+    return WallpaperOutput.pathsFromEntry(entry);
   }
 
   function _cloneWallpaperEntry(entry) {
@@ -457,6 +443,12 @@ Singleton {
       out[n] = getWallpaper(n);
     }
     return out;
+  }
+
+  // Profile capture keeps both saved appearances, including disconnected
+  // outputs and deliberately empty slots. Do not return service-owned entries.
+  function wallpaperSnapshot() {
+    return WallpaperOutput.snapshot(currentWallpapers);
   }
 
   function _ensureObjectWallpaperEntries() {
@@ -572,7 +564,7 @@ Singleton {
 
   // -------------------------------------------------------------------
   // Get specific monitor wallpaper - now from cache
-  function getWallpaper(screenName) {
+  function getWallpaper(screenName, readOnly = false) {
     // Return solid color path when in solid color mode
     if (Settings.data.wallpaper.useSolidColor) {
       return createSolidColorPath(Settings.data.wallpaper.solidColor.toString());
@@ -586,7 +578,7 @@ Singleton {
     }
 
     // Try to inherit wallpaper from another active screen
-    var inherited = _inheritWallpaperFromExistingScreen(screenName);
+    var inherited = _inheritWallpaperFromExistingScreen(screenName, readOnly || !!entry);
     if (inherited) {
       return inherited;
     }
@@ -597,12 +589,18 @@ Singleton {
   }
 
   // -------------------------------------------------------------------
-  function changeWallpaper(path, screenName, appearanceSlot, onComplete, retentionDirectory, onSettled, automatic) {
+  function changeWallpaper(path, screenName, appearanceSlot, onComplete, retentionDirectory, onSettled, automatic, scope) {
+    if (WallpaperOutput.invalidTarget(scope, screenName, appearanceSlot)) {
+      _rejectWallpaperChange(onSettled, "invalid-target");
+      return null;
+    }
+    const restoreOutput = scope === "output";
+    const clearSlot = WallpaperOutput.clearsSlot(restoreOutput, path);
     // Setup supplies no explicit destination; capture the configured directory
     // with remote intent instead of submitting HTTP to local-only validation.
     if (!retentionDirectory && /^https?:\/\//i.test(String(path)))
       retentionDirectory = Settings.preprocessPath(Settings.data.wallpaper.directory) || Settings.defaultWallpapersDirectory;
-    if (!path) {
+    if (!path && !clearSlot) {
       _rejectWallpaperChange(onSettled, "empty-source");
       return null;
     }
@@ -626,6 +624,7 @@ Singleton {
       path: String(path),
       slot: slot,
       slots: Settings.data.wallpaper.linkLightAndDarkWallpapers ? ["light", "dark"] : [slot],
+      restoreOutput: restoreOutput,
       targets: Array.from(names),
       request: null,
       completed: onComplete,
@@ -649,10 +648,10 @@ Singleton {
     // A retired ticket must never start a new, now-unowned decoder interest.
     if (_wallpaperChanges[ticket.id] !== ticket)
       return ticket;
-    if (isSolidColorPath(ticket.path)) {
+    if (clearSlot || isSolidColorPath(ticket.path)) {
       // callLater coalesces the same function; independent tickets must each settle.
       Qt.callLater(() => root._completeWallpaperChange(ticket, ticket.path, true, {
-                                                         format: "solid"
+                                                         format: clearSlot ? "empty-slot" : "solid"
                                                        }));
     } else if (retentionDirectory) {
       ticket.request = ImageCacheService.retainImage(ticket.path, retentionDirectory, function (output, success, detail) {
@@ -746,7 +745,7 @@ Singleton {
                              });
       return;
     }
-    if (!success || !output) {
+    if (!success || (!output && !WallpaperOutput.clearsSlot(ticket.restoreOutput, ticket.path))) {
       var reason = detail && detail.reason ? detail.reason : "The wallpaper could not be displayed";
       names.forEach(name => root.wallpaperChangeFailed(name, ticket.path, reason));
       Logger.w("Wallpaper", reason);
@@ -763,10 +762,14 @@ Singleton {
       ticket.path = detail.originalPath;
     else if (!isSolidColorPath(ticket.path))
       ticket.path = output;
-    names.forEach(name => root._saveOutgoingFavorites(ticket.path, name, ticket.slot));
-    if (Settings.data.wallpaper.useSolidColor)
-      Settings.data.wallpaper.useSolidColor = false;
-    names.forEach(name => root._setWallpaper(name, ticket.path, ticket.slot));
+    if (ticket.restoreOutput) {
+      root._setWallpaper(names[0], ticket.path, ticket.slot, true);
+    } else {
+      names.forEach(name => root._saveOutgoingFavorites(ticket.path, name, ticket.slot));
+      if (Settings.data.wallpaper.useSolidColor)
+        Settings.data.wallpaper.useSolidColor = false;
+      names.forEach(name => root._setWallpaper(name, ticket.path, ticket.slot));
+    }
     try {
       if (ticket.completed)
         ticket.completed(true, names, detail);
@@ -864,7 +867,7 @@ Singleton {
   }
 
   // -------------------------------------------------------------------
-  function _inheritWallpaperFromExistingScreen(screenName) {
+  function _inheritWallpaperFromExistingScreen(screenName, readOnly) {
     for (var i = 0; i < Quickshell.screens.length; i++) {
       var otherName = Quickshell.screens[i].name;
       if (otherName === screenName) {
@@ -875,16 +878,19 @@ Singleton {
         continue;
       }
       var cloned = _cloneWallpaperEntry(entry);
-      if (_entriesEqual(currentWallpapers[screenName], cloned)) {
-        return _entryToEffectivePath(cloned);
+      const effective = _entryToEffectivePath(cloned);
+      if (!effective)
+        continue;
+      if (readOnly || _entriesEqual(currentWallpapers[screenName], cloned)) {
+        return effective;
       }
       currentWallpapers[screenName] = cloned;
       saveTimer.restart();
-      root.wallpaperChanged(screenName, _entryToEffectivePath(cloned));
+      root.wallpaperChanged(screenName, effective);
       if (randomWallpaperTimer.running) {
         randomWallpaperTimer.restart();
       }
-      return _entryToEffectivePath(cloned);
+      return effective;
     }
     return "";
   }
@@ -919,8 +925,8 @@ Singleton {
     }
   }
 
-  function _setWallpaper(screenName, path, appearanceSlot) {
-    if (path === "" || path === undefined) {
+  function _setWallpaper(screenName, path, appearanceSlot, restoreOutput) {
+    if ((!restoreOutput && path === "") || path === undefined) {
       return;
     }
 
@@ -931,32 +937,21 @@ Singleton {
 
     var slot = _normalizeAppearanceSlot(appearanceSlot);
     var oldEntry = currentWallpapers[screenName];
-    var p = _pathsFromEntry(oldEntry);
-    var newEntry;
-    if (Settings.data.wallpaper.linkLightAndDarkWallpapers) {
-      newEntry = {
-        light: path,
-        dark: path
-      };
-    } else if (slot === "dark") {
-      newEntry = {
-        light: p.light || "",
-        dark: path
-      };
-    } else {
-      newEntry = {
-        light: path,
-        dark: p.dark || ""
-      };
-    }
+    const newEntry = WallpaperOutput.updatedEntry(oldEntry, path, slot, Settings.data.wallpaper.linkLightAndDarkWallpapers);
 
     if (_entriesEqual(oldEntry, newEntry)) {
       return;
     }
 
+    const before = restoreOutput ? getWallpaper(screenName, true) : "";
     currentWallpapers[screenName] = newEntry;
     saveTimer.restart();
-    root.wallpaperChanged(screenName, _entryToEffectivePath(newEntry));
+    if (restoreOutput) {
+      const after = getWallpaper(screenName, true);
+      WallpaperOutput.notifyRestoredPath(root.wallpaperChanged, screenName, before, after);
+    } else {
+      root.wallpaperChanged(screenName, _entryToEffectivePath(newEntry));
+    }
 
     if (randomWallpaperTimer.running) {
       randomWallpaperTimer.restart();

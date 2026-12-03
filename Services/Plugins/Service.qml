@@ -5,6 +5,7 @@ import Quickshell
 import Quickshell.Io
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import "../../Helpers/SettingsListCommands.js" as Lists
+import "../../Helpers/WallpaperOutput.js" as WallpaperOutput
 import "PluginSettingsRead.js" as SettingsRead
 import "PluginShellRequests.js" as ShellRequests
 import "PluginViewLayout.js" as ViewLayout
@@ -2078,6 +2079,17 @@ Singleton {
                 readonly property string pluginId: selectedPluginId
                 readonly property string pluginDir: selectedPluginDir
                 readonly property string dataDir: Registry.getPluginDataDir(selectedPluginId)
+                readonly property PluginWallpaperApi wallpaper: PluginWallpaperApi {
+                  currentRoute: screenName => WallpaperService.getWallpaper(screenName, true)
+                  snapshotRoute: () => WallpaperService.wallpaperSnapshot()
+                  requestRoute: (path, target, settle) => WallpaperOutput.forwardRequest(WallpaperService.changeWallpaper, path, target, settle)
+                }
+                property Connections wallpaperEvents: Connections {
+                  target: WallpaperService
+                  function onWallpaperChanged(screenName, path) {
+                    api.wallpaper.changed(screenName, path);
+                  }
+                }
                 function layoutFor(item: Item): var {
                   return ViewLayout.layoutFor(item);
                 }

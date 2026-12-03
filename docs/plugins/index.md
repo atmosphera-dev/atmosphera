@@ -452,6 +452,31 @@ page's buffered Apply and dismissal contract.
 **Launcher**
 - **`openLauncher(screen)`**, **`closeLauncher(screen)`**, **`toggleLauncher(screen)`**
 
+**Wallpaper (since 0.14)**
+
+Use `pluginApi.wallpaper` instead of importing the shell's wallpaper service
+or invoking its CLI from a plugin. The shell still owns admission and display.
+
+- `current(screenName)` reads the wallpaper shown on that output.
+- `snapshot()` returns a detached `{screenName: {light, dark}}` map of the
+  saved per-output appearances, not workspace overrides. A shared path is returned in both
+  slots, and unset slots are empty strings.
+- `request(path, {screen, slot}, onSettled)` asks the shell to apply a path.
+  Omit `screen` for all outputs and `slot` for the active appearance. Explicit
+  slots are `"light"` and `"dark"`; the shell still honors linked appearances.
+  With per-workspace wallpapers, ordinary requests target the active workspace.
+  To restore a slot from `snapshot()`, use `{screen, slot, scope: "output"}`.
+  Both fields are required. The shell writes that output's saved slot (both
+  slots if linked) and leaves workspace overrides and solid color mode unchanged.
+  Pass an empty string to restore an unset slot.
+  The optional callback receives `{ok, reason}` once for this request only.
+  A committed request has an empty `reason`; replacement by newer intent can
+  settle with `"superseded"`. A host without a writer reports `"refused"` and
+  leaves the wallpaper unchanged.
+- `changed(screenName, path)` reports the output's effective wallpaper after
+  a wallpaper update. Connect to the facade, e.g.
+  `Connections { target: root.pluginApi?.wallpaper ?? null }`.
+
 **Translations**
 - **`tr(key, interpolations)`**, **`trp(key, count, interpolations)`**, **`hasTranslation(key)`**
 - **`currentLanguage`** — Active language code
