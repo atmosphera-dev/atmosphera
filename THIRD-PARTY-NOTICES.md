@@ -1,5 +1,13 @@
 # Third-Party Notices
 
+## Wallpaper Carousel
+
+The core Wallpaper Carousel is adapted from the MIT-licensed Wallpaper
+Carousel plugin by yngwe, based on the original picker by [ilyamiro]. The
+MIT permission and warranty terms reproduced below also apply to this port.
+
+[ilyamiro]: https://github.com/ilyamiro/nixos-configuration
+
 ## Noctalia Shell (Original)
 
 Copyright (c) 2025 noctalia-dev

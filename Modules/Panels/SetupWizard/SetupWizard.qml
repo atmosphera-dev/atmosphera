@@ -109,11 +109,11 @@ SmartPanel {
       return;
     if (root.selectedWallpaperDirectory !== Settings.data.wallpaper.directory) {
       Settings.data.wallpaper.directory = root.selectedWallpaperDirectory;
-      if (typeof WallpaperService !== "undefined")
-        WallpaperService.refreshWallpapersList();
     }
-    if (root.selectedWallpaper !== "" && typeof WallpaperService !== "undefined")
-      WallpaperService.changeWallpaper(root.selectedWallpaper, undefined);
+    if (root.selectedWallpaper !== "")
+      WallpaperLibrary.apply(WallpaperLibrary.entry(root.selectedWallpaper), {
+                               restoreFavoriteTheme: false
+                             });
   }
 
   function applyUISettings() {

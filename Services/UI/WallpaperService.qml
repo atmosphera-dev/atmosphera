@@ -52,8 +52,7 @@ Singleton {
                                                      "length": transitionsModel.count
                                                    }, (_, i) => transitionsModel.get(i).key).filter(key => key !== "random" && key != "none")
 
-  property var wallpaperLists: ({})
-  property int scanningCount: 0
+  readonly property int scanningCount: WallpaperLibrary.scanningCount
 
   // Cache for current wallpapers - can be updated directly since we use signals for notifications
   property var currentWallpapers: ({})
@@ -79,7 +78,6 @@ Singleton {
   property bool isInitialized: false
   property string wallpaperCacheFile: ""
 
-  readonly property bool scanning: (scanningCount > 0)
   property string defaultWallpaper: ""
 
   // Signals for reactive UI updates
@@ -95,7 +93,6 @@ Singleton {
   // Emitted when available wallpapers list changes
 
   // Browse mode: track current browse path per screen (separate from root directory)
-  property var currentBrowsePaths: ({})
 
   // Wallpaper panel: which appearance slot (light/dark) new selections apply to — like picking a monitor tab
   property string wallpaperSelectionAppearance: "light"
@@ -104,7 +101,12 @@ Singleton {
   property var pendingFavoriteSchemeRefresh: null
 
   // Signal emitted when browse path changes for a screen
-  signal browsePathChanged(string screenName, string path)
+  Connections {
+    target: WallpaperLibrary
+    function onEntriesChanged(screenName, count) {
+      root.wallpaperListChanged(screenName, count);
+    }
+  }
 
   // Rescan when wallpaper pools register/unregister (plugin load happens
   // after the boot-time scan, so pools would otherwise never reach the lists)
@@ -149,36 +151,22 @@ Singleton {
     }
   }
 
+  function _handleDirectoryChange(modeChanged) {
+    usedRandomWallpapers = {};
+    const defaultOnly = !modeChanged && Settings.data.wallpaper.enableMultiMonitorDirectories;
+    const names = WallpaperSelection.directoryChangeScreens(Quickshell.screens, defaultOnly, root.getMonitorConfig);
+    WallpaperLibrary.refreshAfterDirectoryChange(names);
+    for (const name of names)
+      wallpaperDirectoryChanged(name, modeChanged ? getMonitorDirectory(name) : defaultDirectory);
+  }
+
   Connections {
     target: Settings.data.wallpaper
     function onDirectoryChanged() {
-      root.usedRandomWallpapers = {};
-      root.refreshWallpapersList();
-      // Emit directory change signals for monitors using the default directory
-      if (!Settings.data.wallpaper.enableMultiMonitorDirectories) {
-        // All monitors use the main directory
-        for (var i = 0; i < Quickshell.screens.length; i++) {
-          root.wallpaperDirectoryChanged(Quickshell.screens[i].name, root.defaultDirectory);
-        }
-      } else {
-        // Only monitors without custom directories are affected
-        for (var i = 0; i < Quickshell.screens.length; i++) {
-          var screenName = Quickshell.screens[i].name;
-          var monitor = root.getMonitorConfig(screenName);
-          if (!monitor || !monitor.directory) {
-            root.wallpaperDirectoryChanged(screenName, root.defaultDirectory);
-          }
-        }
-      }
+      root._handleDirectoryChange(false);
     }
     function onEnableMultiMonitorDirectoriesChanged() {
-      root.usedRandomWallpapers = {};
-      root.refreshWallpapersList();
-      // Notify all monitors about potential directory changes
-      for (var i = 0; i < Quickshell.screens.length; i++) {
-        var screenName = Quickshell.screens[i].name;
-        root.wallpaperDirectoryChanged(screenName, root.getMonitorDirectory(screenName));
-      }
+      root._handleDirectoryChange(true);
     }
     function onAutomationEnabledChanged() {
       root.toggleRandomWallpaper();
@@ -195,7 +183,7 @@ Singleton {
     }
     function onViewModeChanged() {
       // Reset browse paths to root when mode changes
-      root.currentBrowsePaths = {};
+      WallpaperLibrary.resetBrowsePaths();
       root.refreshWallpapersList();
     }
     function onShowHiddenFilesChanged() {
@@ -275,6 +263,7 @@ Singleton {
     target: Quickshell
     function onScreensChanged() {
       root._refreshWorkspaceRoutes(false);
+      root.refreshWallpapersList();
     }
   }
 
@@ -514,10 +503,7 @@ Singleton {
   }
 
   function _defaultAppearanceSlotForChange(slot) {
-    if (slot === "light" || slot === "dark") {
-      return slot;
-    }
-    return Settings.data.colorSchemes.darkMode ? "dark" : "light";
+    return WallpaperSelection.resolveChangeSlot(slot, Settings.data.colorSchemes.darkMode);
   }
 
   function getWallpaperPathForSlot(screenName, appearanceSlot) {
@@ -660,6 +646,7 @@ Singleton {
 
     // Update Settings with new array to ensure proper persistence
     Settings.data.wallpaper.monitorDirectories = newMonitors.slice();
+    WallpaperLibrary.navigateToRoot(screenName);
     root.wallpaperDirectoryChanged(screenName, Settings.preprocessPath(directory));
   }
 
@@ -903,26 +890,6 @@ Singleton {
     } finally {
       _settleWallpaperChange(ticket, "ready", names, detail);
     }
-  }
-
-  // UI selection applies its favorite theme only to an accepted color monitor.
-  // Automation/IPC keep their existing changeWallpaper policy.
-  function selectWallpaper(path, screenName, appearanceSlot) {
-    var slot = _defaultAppearanceSlotForChange(appearanceSlot);
-    return changeWallpaper(path, screenName, slot, function (success, names) {
-      if (success)
-        names.forEach(name => root.applyFavoriteTheme(path, name, slot));
-    });
-  }
-
-  function selectRemoteWallpaper(source, directory, screenName, appearanceSlot, onComplete) {
-    var slot = _defaultAppearanceSlotForChange(appearanceSlot);
-    return changeWallpaper(source, screenName, slot, function (success, names, detail) {
-      if (success)
-        names.forEach(name => root.applyFavoriteTheme(detail.originalPath, name, slot));
-      if (onComplete)
-        onComplete(success, names, detail);
-    }, directory);
   }
 
   // -------------------------------------------------------------------
@@ -1272,374 +1239,17 @@ Singleton {
   }
 
   // -------------------------------------------------------------------
+  // Raw scan order for rotation; picker ordering belongs to WallpaperLibrary.
   function getWallpapersList(screenName) {
-    if (screenName != undefined && wallpaperLists[screenName] != undefined) {
-      return wallpaperLists[screenName];
-    }
-    return [];
-  }
-
-  // -------------------------------------------------------------------
-  // Browse mode helper functions
-  // -------------------------------------------------------------------
-  function getCurrentBrowsePath(screenName) {
-    if (currentBrowsePaths[screenName] !== undefined) {
-      var stored = currentBrowsePaths[screenName];
-      var root = getMonitorDirectory(screenName);
-      if (root && stored.startsWith(root)) {
-        return stored;
-      }
-      // Stored path is outside the root directory, reset it
-      delete currentBrowsePaths[screenName];
-    }
-    return getMonitorDirectory(screenName);
-  }
-
-  function setBrowsePath(screenName, path) {
-    if (!screenName)
-      return;
-    currentBrowsePaths[screenName] = path;
-    browsePathChanged(screenName, path);
-  }
-
-  function navigateUp(screenName) {
-    if (!screenName)
-      return;
-    var currentPath = getCurrentBrowsePath(screenName);
-    var rootPath = getMonitorDirectory(screenName);
-
-    // Don't navigate if root is invalid or we're already at root
-    if (!rootPath || currentPath === rootPath)
-      return;
-
-    // Get parent directory
-    var parentPath = currentPath.replace(/\/[^\/]+\/?$/, "");
-    if (parentPath === "")
-      parentPath = rootPath;
-
-    // Don't go above root
-    if (!parentPath.startsWith(rootPath)) {
-      parentPath = rootPath;
-    }
-
-    setBrowsePath(screenName, parentPath);
-  }
-
-  function navigateToRoot(screenName) {
-    if (!screenName)
-      return;
-    var rootPath = getMonitorDirectory(screenName);
-    setBrowsePath(screenName, rootPath);
-  }
-
-  // Scan directory with optional directory listing (for browse mode)
-  // callback receives { files: [], directories: [] }
-  function scanDirectoryWithDirs(screenName, directory, callback) {
-    if (!directory || directory === "") {
-      callback({
-                 files: [],
-                 directories: []
-               });
-      return;
-    }
-
-    var result = {
-      files: [],
-      directories: []
-    };
-    var pendingScans = 2;
-
-    function checkComplete() {
-      pendingScans--;
-      if (pendingScans === 0) {
-        // Files are already sorted by _scanDirectoryInternal according to sortOrder setting
-        // Only sort directories alphabetically
-        result.directories.sort();
-        callback(result);
-      }
-    }
-
-    // Scan for files
-    _scanDirectoryInternal(screenName, directory, false, false, function (files) {
-      result.files = files;
-      checkComplete();
-    });
-
-    // Scan for directories
-    _scanForDirectories(directory, function (dirs) {
-      result.directories = dirs;
-      checkComplete();
-    });
-  }
-
-  function _scanForDirectories(directory, callback) {
-    var findArgs = ["find", "-L", directory, "-maxdepth", "1", "-mindepth", "1", "-type", "d", "-print0"];
-    var processObject = directoryScanComponent.createObject(root, {
-                                                              command: findArgs
-                                                            });
-
-    processObject.exited.connect(function (exitCode) {
-      var dirs = [];
-      if (exitCode === 0) {
-        var lines = processObject.stdout.text.split('\0');
-        for (var i = 0; i < lines.length; i++) {
-          var line = lines[i];
-          if (line !== '') {
-            var showHidden = Settings.data.wallpaper.showHiddenFiles;
-            var name = line.split('/').pop();
-            if (showHidden || !name.startsWith('.')) {
-              dirs.push(line);
-            }
-          }
-        }
-      }
-      callback(dirs);
-      processObject.destroy();
-    });
-
-    processObject.running = true;
-  }
-
-  // -------------------------------------------------------------------
-  // Publication belongs to a captured refresh group, never an individual find.
-  // Browse-only callers own independent processes and cannot retire this group.
-  property var _wallpaperListScans: ({})
-
-  Component {
-    id: directoryScanComponent
-    Process {
-      stdout: StdioCollector {}
-      stderr: StdioCollector {}
-    }
-  }
-
-  function _retireWallpaperListScan(screenName) {
-    var scan = _wallpaperListScans[screenName];
-    if (!scan)
-      return;
-    delete _wallpaperListScans[screenName];
-    --scanningCount;
-    scan.jobs.forEach(job => job.cancel());
-  }
-
-  function _publishWallpaperList(screenName, files) {
-    wallpaperLists[screenName] = files;
-    wallpaperListChanged(screenName, files.length);
-  }
-
-  function _startWallpaperListScan(screenName, directories) {
-    _retireWallpaperListScan(screenName);
-    var scan = {
-      pending: directories.length,
-      results: [],
-      jobs: []
-    };
-    _wallpaperListScans[screenName] = scan;
-    ++scanningCount;
-    directories.forEach(function (directory, index) {
-      var job = root._scanDirectoryInternal(screenName, directory.path, directory.recursive, false, function (files) {
-        if (root._wallpaperListScans[screenName] !== scan)
-          return;
-        scan.results[index] = files;
-        if (--scan.pending)
-          return;
-        delete root._wallpaperListScans[screenName];
-        --root.scanningCount;
-        // Main directory first, followed by each pool's existing sort order.
-        var merged = [];
-        var seen = new Set();
-        scan.results.forEach(paths => paths.forEach(function (path) {
-          if (!seen.has(path)) {
-            seen.add(path);
-            merged.push(path);
-          }
-        }));
-        root._publishWallpaperList(screenName, merged);
-      });
-      if (job)
-        scan.jobs.push(job);
-    });
+    return WallpaperLibrary.paths(screenName);
   }
 
   function refreshWallpapersList() {
-    if (typeof WallpaperProviderRegistry === "undefined") {
-      // Services not ready yet, retry
-      Qt.callLater(refreshWallpapersList);
-      return;
-    }
-
-    var mode = Settings.data.wallpaper.viewMode;
-    Logger.d("Wallpaper", "refreshWallpapersList", "viewMode:", mode);
-    Object.keys(_wallpaperListScans).forEach(name => root._retireWallpaperListScan(name));
-
-    for (var i = 0; i < Quickshell.screens.length; i++) {
-      var screenName = Quickshell.screens[i].name;
-      var directories = [
-            {
-              path: mode === "browse" ? getCurrentBrowsePath(screenName) : getMonitorDirectory(screenName),
-              recursive: mode === "recursive"
-            }
-          ];
-
-      // Scan active pack pools
-      var activePools = WallpaperProviderRegistry.getActivePools(screenName);
-      for (var p = 0; p < activePools.length; p++) {
-        var pool = activePools[p];
-        if (pool.source === "plugin") {
-          directories.push({
-                             path: pool.dir,
-                             recursive: false
-                           });
-        }
-      }
-      _startWallpaperListScan(screenName, directories);
-    }
+    WallpaperLibrary.refresh();
   }
 
-  // Internal scan function
-  // recursive: whether to scan subdirectories
-  // updateList: whether to update wallpaperLists and emit signal
-  // callback: optional callback with files array
-  function _scanDirectoryInternal(screenName, directory, recursive, updateList, callback) {
-    if (updateList) {
-      _startWallpaperListScan(screenName, [
-                                {
-                                  path: directory,
-                                  recursive: recursive
-                                }
-                              ]);
-      return null;
-    }
-    if (!directory || directory === "") {
-      Logger.w("Wallpaper", "Empty directory for", screenName);
-      if (callback)
-        callback([]);
-      return null;
-    }
-    Logger.i("Wallpaper", "Starting scan for", screenName, "in", directory, "recursive:", recursive);
-
-    // Build find command args dynamically from ImageCacheService filters
-    var filters = ImageCacheService.imageFilters;
-    var findArgs = ["find", "-L", directory];
-
-    // Add depth limit for non-recursive
-    if (!recursive) {
-      findArgs.push("-maxdepth", "1", "-mindepth", "1");
-    }
-
-    findArgs.push("-type", "f", "(");
-    for (var i = 0; i < filters.length; i++) {
-      if (i > 0) {
-        findArgs.push("-o");
-      }
-      findArgs.push("-iname");
-      findArgs.push(filters[i]);
-    }
-    findArgs.push(")");
-    // Add printf to get modification time
-    findArgs.push("-printf", "%T@|%p\\0");
-    var processObject = directoryScanComponent.createObject(root, {
-                                                              command: findArgs
-                                                            });
-    var ticket = {
-      process: processObject,
-      cancel: function () {
-        if (!ticket.process)
-          return;
-        ticket.process.exited.disconnect(handler);
-        ticket.process.running = false;
-        ticket.process.destroy();
-        ticket.process = null;
-      }
-    };
-
-    var handler = function (exitCode) {
-      Logger.d("Wallpaper", "Process exited with code", exitCode, "for", screenName);
-
-      var files = [];
-      if (exitCode === 0) {
-        var lines = processObject.stdout.text.split('\0');
-        var parsedFiles = [];
-
-        for (var i = 0; i < lines.length; i++) {
-          var line = lines[i];
-          if (line !== '') {
-            var parts = line.split('|');
-            if (parts.length >= 2) { // Handle potential extra pipes in filename by joining rest
-              var timestamp = parseFloat(parts[0]);
-              var path = parts.slice(1).join('|');
-
-              var showHidden = Settings.data.wallpaper.showHiddenFiles;
-              var name = path.split('/').pop();
-              if (showHidden || !name.startsWith('.')) {
-                parsedFiles.push({
-                                   path: path,
-                                   time: timestamp,
-                                   name: name
-                                 });
-              }
-            } else if (line.indexOf('|') === -1) {
-              // Fallback for unexpected output format or old find versions (unlikely but safe)
-              var path = line;
-              var showHidden = Settings.data.wallpaper.showHiddenFiles;
-              var name = path.split('/').pop();
-              if (showHidden || !name.startsWith('.')) {
-                parsedFiles.push({
-                                   path: path,
-                                   time: 0,
-                                   name: name
-                                 });
-              }
-            }
-          }
-        }
-        // Sort files based on settings
-        var sortOrder = Settings.data.wallpaper.sortOrder || "name";
-
-        // Fischer-Yates shuffle
-        if (sortOrder === "random") {
-          for (let i = parsedFiles.length - 1; i > 0; i--) {
-            const j = Math.floor(Math.random() * (i + 1));
-            const temp = parsedFiles[i];
-            parsedFiles[i] = parsedFiles[j];
-            parsedFiles[j] = temp;
-          }
-        } else {
-          parsedFiles.sort(function (a, b) {
-            if (sortOrder === "date_desc") { // Newest first
-              return b.time - a.time;
-            } else if (sortOrder === "date_asc") { // Oldest first
-              return a.time - b.time;
-            } else if (sortOrder === "name_desc") {
-              return b.name.localeCompare(a.name);
-            } else { // name (asc)
-              return a.name.localeCompare(b.name);
-            }
-          });
-        }
-
-        // Map back to string array
-        files = parsedFiles.map(f => f.path);
-      } else {
-        Logger.w("Wallpaper", "Scan failed for", screenName, "exit code:", exitCode, "(directory might not exist)");
-      }
-
-      // Clean up
-      ticket.process = null;
-      if (callback)
-        callback(files);
-      processObject.destroy();
-    };
-
-    processObject.exited.connect(handler);
-    Logger.d("Wallpaper", "Starting process for", screenName);
-    processObject.running = true;
-    return ticket;
-  }
-
-  // -------------------------------------------------------------------
-  function scanDirectoryRecursive(screenName, directory) {
-    _scanDirectoryInternal(screenName, directory, true, true, null);
+  function scanDirectoryWithDirs(screenName, directory, callback) {
+    WallpaperLibrary.scanDirectoryWithDirs(screenName, directory, callback);
   }
 
   // -------------------------------------------------------------------
