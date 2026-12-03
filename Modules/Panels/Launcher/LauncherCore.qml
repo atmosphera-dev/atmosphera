@@ -633,21 +633,30 @@ Rectangle {
     const generation = _feedbackGeneration;
     const current = () => !!launcher && launcher.isResultHostCurrent(display, generation, id, provider, calculator);
     let warned = false;
-    return Object.freeze({
-                           showToast: request => {
-                             if (current()) {
-                               // Native clipboard receipts have no callback and
-                               // must survive closing the launcher, even queued.
-                               const receipt = launcher.isCalculatorReceipt(calculator, request);
-                               return ToastService.host.show(request, receipt ? () => true : current, calculator ? null : display);
-                             }
-                             if (!warned) {
-                               warned = true;
-                               Logger.w("Launcher", "Ignoring feedback from a retired result host", id || "calculator");
-                             }
-                             return false;
-                           }
-                         });
+    const host = {
+      showToast: request => {
+        if (current()) {
+          // Native clipboard receipts have no callback and
+          // must survive closing the launcher, even queued.
+          const receipt = launcher.isCalculatorReceipt(calculator, request);
+          return ToastService.host.show(request, receipt ? () => true : current, calculator ? null : display);
+        }
+        if (!warned) {
+          warned = true;
+          Logger.w("Launcher", "Ignoring feedback from a retired result host", id || "calculator");
+        }
+        return false;
+      }
+    };
+    if (id && !calculator)
+      host.deferToast = deferredResultToast(current, LauncherProviderRegistry.toastReceiptAdmission(id, provider, display));
+    return Object.freeze(host);
+  }
+
+  function deferredResultToast(current, acquire): var {
+    return function deferToast() {
+      return current() ? acquire() : null;
+    };
   }
 
   function isResultHostCurrent(display, generation, id, provider, calculator): bool {

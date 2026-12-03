@@ -226,6 +226,21 @@ ShellRoot {
     same("recycling retires a pending lease", [host.tipCurrent, host.tip], [false, null]);
     same("disabled setting refuses leases", disableAndTry(), false);
     Settings.data.ui.tooltipsEnabled = true;
+    reparentCases();
+  }
+
+  function reparentCases(): void {
+    const parent = outerItem.parent;
+    same("show pending lease before requester reparent", host.showTooltip(outerItem, "pending", {
+                                                                            anchor: recycled,
+                                                                            delayMs: 60000
+                                                                          }) && host.tipCurrent, true);
+    console.log("FEEDBACK_REPARENT_BEGIN");
+    outerItem.parent = hostView.parent;
+    same("reparenting a still-visible requester retires its lease", [outerItem.visible, host.tipCurrent, host.tip], [true, false, null]);
+    outerItem.parent = parent;
+    same("returning to the host does not revive the old lease", [host.tipCurrent, host.tip], [false, null]);
+    console.log("FEEDBACK_REPARENT_END");
   }
 
   function disableAndTry(): bool {

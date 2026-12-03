@@ -1,5 +1,8 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Quickshell
+import "PluginViewLayout.js" as ViewLayout
 import qs.Commons
 import qs.Modules.Tooltip
 import qs.Services.UI
@@ -16,11 +19,10 @@ QtObject {
   property rect bounds: Qt.rect(0, 0, screen?.width ?? 0, screen?.height ?? 0)
   readonly property bool current: isCurrent()
   property Tooltip tip: null
-  property Item requester: null
-  property Item anchor: null
-  property var anchorIdentity: null
+  readonly property bool hasTip: tip !== null
+  signal tipRetired
+  property TipOrigin _tipOrigin: null
   readonly property bool tipCurrent: isTipCurrent()
-  onTipCurrentChanged: retireStaleTip()
   onViewChanged: retireTip()
   onApiChanged: retireTip()
   onScreenChanged: retireTip()
@@ -28,6 +30,27 @@ QtObject {
 
   property Component renderer: Component {
     Tooltip {}
+  }
+
+  // A tip's observer reads its own origin, never the active-origin pointer.
+  // Retirement can clear that pointer synchronously without reentering it.
+  component TipOrigin: QtObject {
+    id: origin
+    required property Item requester
+    required property Item anchor
+    required property var anchorIdentity
+    required property var checkCurrent
+    required property var retire
+    readonly property bool current: checkCurrent(requester, anchor, anchorIdentity)
+
+    onCurrentChanged: retire(origin)
+  }
+
+  property Component _originFactory: Component {
+    TipOrigin {
+      checkCurrent: root.isTipOriginCurrent
+      retire: root.retireStaleTip
+    }
   }
 
   function identity(item): var {
@@ -43,22 +66,20 @@ QtObject {
   }
 
   function isTipCurrent(): bool {
-    return current && Settings.data.ui.tooltipsEnabled && accepts(api, requester) && contains(anchor) && identity(anchor) === anchorIdentity;
+    return _tipOrigin?.current ?? false;
   }
 
-  function retireStaleTip(): void {
-    if (!tipCurrent)
+  function isTipOriginCurrent(requester: Item, anchor: Item, anchorIdentity: var): bool {
+    return Settings.data.ui.tooltipsEnabled && accepts(api, requester) && contains(anchor) && identity(anchor) === anchorIdentity;
+  }
+
+  function retireStaleTip(origin: TipOrigin): void {
+    if (_tipOrigin === origin && !origin.current)
       retireTip();
   }
 
   function contains(item): bool {
-    if (!(item instanceof Item) || !item.visible)
-      return false;
-    for (let candidate = item; candidate; candidate = candidate.parent) {
-      if (candidate === view)
-        return true;
-    }
-    return false;
+    return item instanceof Item && ViewLayout.containsVisibleItem(view, item);
   }
 
   function accepts(requesterApi, item): bool {
@@ -103,20 +124,29 @@ QtObject {
     const target = options?.anchor ?? item;
     if (!Settings.data.ui.tooltipsEnabled || !accepts(api, item) || !contains(target) || !validContent(content))
       return false;
-    if (tip && requester === item && anchor === target && tipCurrent) {
+    if (tip && tipCurrent && _tipOrigin.requester === item && _tipOrigin.anchor === target) {
       tip.updateContent(content);
       return true;
     }
     retireTip();
-    requester = item;
-    anchor = target;
-    anchorIdentity = identity(target);
+    const origin = _originFactory.createObject(root, {
+                                                 requester: item,
+                                                 anchor: target,
+                                                 anchorIdentity: identity(target)
+                                               }) as TipOrigin;
+    if (!origin?.current) {
+      origin?.destroy();
+      return false;
+    }
     const popup = renderer.createObject(root, {
                                           hostBounds: Qt.binding(() => root.bounds),
                                           hostScreen: Qt.binding(() => root.screen)
                                         });
-    if (!popup)
+    if (!popup) {
+      origin.destroy();
       return false;
+    }
+    _tipOrigin = origin;
     tip = popup;
     popup.visibleChanged.connect(() => retireHiddenTip(popup));
     const direction = tooltipSide(options);
@@ -126,14 +156,14 @@ QtObject {
   }
 
   function updateTooltip(item, content, target = undefined): bool {
-    if (!tip || !tipCurrent || requester !== item || anchor !== (target ?? item) || !validContent(content))
+    if (!tip || !tipCurrent || _tipOrigin.requester !== item || _tipOrigin.anchor !== (target ?? item) || !validContent(content))
       return false;
     tip.updateContent(content);
     return true;
   }
 
   function hideTooltip(item, target = undefined, options: var): bool {
-    if (!tip || requester !== item || anchor !== (target ?? item))
+    if (!tip || _tipOrigin?.requester !== item || _tipOrigin?.anchor !== (target ?? item))
       return false;
     if (options?.immediate || !tip.visible)
       retireTip();
@@ -144,11 +174,13 @@ QtObject {
 
   function retireTip(): void {
     const popup = tip;
+    const origin = _tipOrigin;
+    _tipOrigin = null;
     tip = null;
-    requester = null;
-    anchor = null;
-    anchorIdentity = null;
-    if (popup)
+    origin?.destroy();
+    if (popup) {
       popup.retire();
+      root.tipRetired();
+    }
   }
 }
