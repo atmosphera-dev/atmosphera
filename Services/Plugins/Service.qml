@@ -18,6 +18,7 @@ Singleton {
 
   signal pluginLoaded(string pluginId)
   signal pluginUnloaded(string pluginId)
+  signal pluginPresentationInvalidated(string pluginId)
   signal pluginEnabled(string pluginId)
   signal pluginDisabled(string pluginId)
   signal pluginReloaded(string pluginId)
@@ -1954,6 +1955,7 @@ Singleton {
                 callbacks: typeof callback === "function" ? [callback] : []
               };
               _retiringPlugins[pluginId] = retirement;
+              root.pluginPresentationInvalidated(pluginId);
               if (!plugin) {
                 Logger.w("PluginService", "Plugin not loaded:", pluginId);
                 retirement.notified = true;
@@ -2045,22 +2047,28 @@ Singleton {
                 function _feedbackCurrent(): bool {
                   return root.getPluginAPI(api.pluginId) === api && root.canPresentPlugin(api.pluginId);
                 }
+                readonly property PluginDetachedFeedback _detachedFeedback: PluginDetachedFeedback {
+                  owner: api
+                  revision: api
+                  pluginId: api.pluginId
+                  ownerCurrent: api._feedbackCurrent
+                }
                 function showToast(itemOrRequest, request = undefined): bool {
                   if (itemOrRequest instanceof Item)
-                    return ViewLayout.showToast(api, itemOrRequest, request);
+                    return ViewLayout.showToast(api, itemOrRequest, request, _detachedFeedback);
                   if (request !== undefined)
                     return false;
                   const owner = api;
                   return ToastService.host.show(itemOrRequest, () => !!owner && owner._feedbackCurrent());
                 }
                 function showTooltip(item: Item, content, options = null): bool {
-                  return ViewLayout.showTooltip(api, item, content, options);
+                  return ViewLayout.showTooltip(api, item, content, options, _detachedFeedback);
                 }
                 function updateTooltip(item: Item, content, anchor = null): bool {
-                  return ViewLayout.updateTooltip(api, item, content, anchor);
+                  return ViewLayout.updateTooltip(api, item, content, anchor, _detachedFeedback);
                 }
                 function hideTooltip(item: Item, anchor = null, options = null): bool {
-                  return ViewLayout.hideTooltip(api, item, anchor, options);
+                  return ViewLayout.hideTooltip(api, item, anchor, options, _detachedFeedback);
                 }
                 property var settingsOwner: null
                 property int _pendingSettingsSaves: 0
@@ -2925,6 +2933,7 @@ Singleton {
                                                                                         workingCopy: workingCopy
                                                                                       };
                                                                                         root._pluginReplacements[pluginId] = operation;
+                                                                                        root.pluginPresentationInvalidated(pluginId);
                                                                                         if (kind === "disable" || kind === "remove") {
                                                                                         root._releaseOwnedWorkingCopies(pluginId, operation, function () {
                                                                                         if (kind === "disable") {

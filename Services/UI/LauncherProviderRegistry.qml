@@ -2,8 +2,10 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
+import "LauncherToastReceipt.js" as ToastReceipt
 import qs.Commons
 import qs.Services.Plugins
+import qs.Services.UI as UI
 
 Singleton {
   id: root
@@ -100,6 +102,33 @@ Singleton {
   // Get the live provider instance by ID
   function getProviderInstance(providerId) {
     return providerInstances[providerId] || null;
+  }
+
+  function isToastOriginCurrent(providerId, provider, revision, output): bool {
+    return !!provider && !!revision && providerId === "plugin:" + revision.pluginId && !!output && Quickshell.screens.includes(output) && root.getProviderInstance(providerId) === provider && Service.getPluginAPI(revision.pluginId) === revision && Service.canPresentPlugin(revision.pluginId);
+  }
+
+  function toastReceiptAdmission(providerId, provider, output): var {
+    if (!providerId || !root.isPluginProvider(providerId))
+      return null;
+    const revision = Service.getPluginAPI(providerId.slice("plugin:".length));
+    function current() {
+      return root.isToastOriginCurrent(providerId, provider, revision, output);
+    }
+    function dispatch(options, isCurrent, screen) {
+      return UI.ToastService.host.show(options, isCurrent, screen);
+    }
+    function warn() {
+      Logger.w("Launcher", "Ignoring feedback from a stale deferred toast receipt", providerId);
+    }
+    let receipt = null;
+    return function acquire() {
+      if (!current())
+        return null;
+      if (!receipt)
+        receipt = ToastReceipt.issue(output, current, dispatch, Date.now, warn);
+      return receipt;
+    };
   }
 
   // Get provider component by ID

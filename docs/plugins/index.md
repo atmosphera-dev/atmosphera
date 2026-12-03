@@ -255,6 +255,21 @@ anchor)` to change the current tooltip without opening a new one. Update and
 hide must use the same requesting item and anchor as show. Shared controls like
 `BarPill`, `AtmoIconButton`, and `NSlider` accept `tooltipApi: pluginApi`.
 
+For a plugin-owned native Quickshell window (such as `PanelWindow` or
+`FloatingWindow`), pass a visible item in that window, not the window itself:
+`pluginApi?.showToast?.(item, options)`. The toast uses that output even if
+the window closes after submission. Queued delivery and actions still require
+the output and plugin revision (and placement, for an instance API) to be current.
+
+The same window can use `pluginApi?.showTooltip?.(item, text, options)`;
+the shell tooltip is anchored to that window, with `auto` as the default side.
+An explicit anchor must be in the same window. Update and hide take the same
+item and anchor. Hide on leave; pending and visible tooltips also retire if
+the item or anchor leaves the window, the window hides or changes output, or
+the API retires. Plain QtQuick windows and detached Settings facades are not
+supported. If a mounted host refuses a request, or if a capability is absent
+or returns `false`, do not fall back to shell singletons.
+
 ### What each entry point receives
 
 Every entry point receives `pluginApi`. The table lists the other values the
@@ -543,6 +558,13 @@ to show feedback on the invoking launcher's output. The capability is revoked
 when that launcher closes or the provider is replaced. A revoked call returns
 `false` and warns once for that capability. Callbacks that don't need feedback
 can ignore the argument.
+
+For an asynchronous result, take a receipt while the action host is current:
+`const receipt = host?.deferToast?.()`. Call `receipt?.show(options)` when the
+operation finishes, even if the launcher has closed. It is single-use (even
+if the request is invalid), expires after 30 seconds, and only submits to the
+original output while that output, provider instance, and plugin revision are
+still current. A stale call returns `false` and warns at most once per receipt.
 
 ## Instances
 
