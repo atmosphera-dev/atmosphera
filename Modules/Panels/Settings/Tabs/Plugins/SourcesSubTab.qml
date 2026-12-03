@@ -167,6 +167,16 @@ ColumnLayout {
 
   Popup {
     id: sourceDialog
+    readonly property var tooltipApi: root.feedback ? sourceDialogFeedback : null
+
+    PluginViewFeedback {
+      id: sourceDialogFeedback
+      view: sourceDialog.contentItem
+      api: sourceDialog
+      screen: root.feedback?.screen ?? null
+      available: sourceDialog.visible && (root.feedback?.current ?? false)
+    }
+
     parent: Overlay.overlay
     modal: true
     dim: false
@@ -229,7 +239,7 @@ ColumnLayout {
         }
 
         AtmoIconButton {
-          tooltipApi: root.feedback
+          tooltipApi: sourceDialog.tooltipApi
           icon: Icon.folder
           tooltipText: I18n.tr("panels.plugins.sources-add-dialog-browse")
           border.width: 0

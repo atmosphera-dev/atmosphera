@@ -349,6 +349,7 @@ ColumnLayout {
 
       NButton {
         icon: Icon.trash
+        tooltipApi: root.tooltipApi
         tooltipText: I18n.tr("common.remove")
         onClicked: {
           paramsModel.remove(index);
@@ -726,6 +727,7 @@ ColumnLayout {
 
       NButton {
         icon: Icon.trash
+        tooltipApi: root.tooltipApi
         tooltipText: I18n.tr("common.remove")
         onClicked: {
           envVarsModel.remove(index);

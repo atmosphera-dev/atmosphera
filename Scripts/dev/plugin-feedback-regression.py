@@ -5,6 +5,7 @@ from importlib.machinery import SourceFileLoader
 import json
 import os
 from pathlib import Path
+import re
 import subprocess as sp
 import sys
 import tempfile
@@ -33,7 +34,8 @@ def check(source, output, work, session_env):
         require(original.count(hook) == 1, "cannot locate the real About copy control")
         version_tab.write_text(original.replace(hook, hook + '\n      objectName: "feedbackFixtureCopy"'))
         fixture = (FIXTURES / "plugin-feedback-about.qml").read_text()
-        if "required property var feedback" in original:
+        # Older sources don't declare the capability at all; don't assign an unknown property.
+        if re.search(r"^[ \t]*(?:required[ \t]+)?property[ \t]+var[ \t]+feedback\b", original, re.MULTILINE):
             fixture = fixture.replace("// FEEDBACK_FIXTURE_HOST", "feedback: mockHost")
         (shell / "PluginFeedbackAbout.qml").write_text(fixture)
     else:
