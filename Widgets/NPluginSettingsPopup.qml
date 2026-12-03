@@ -20,7 +20,7 @@ Popup {
     const title = I18n.tr("panels.plugins.title");
     const receipt = _receipt;
     if (receipt) {
-      if (receipt.host?.generation === receipt.generation)
+      if (receiptIsCurrent(receipt))
         receipt.host?.showToast(receipt.item, {
                                   kind: kind,
                                   title: title,
@@ -32,6 +32,11 @@ Popup {
       ToastService.showNotice(title, description);
     }
   }
+
+  function receiptIsCurrent(receipt): bool {
+    return receipt.host?.generation === receipt.generation;
+  }
+
   readonly property var tooltipApi: feedback || screen ? popupFeedback : null
 
   PluginViewFeedback {

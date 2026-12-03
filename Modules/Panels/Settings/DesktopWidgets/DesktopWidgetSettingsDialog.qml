@@ -418,8 +418,12 @@ Popup {
       if (page)
         settingsLoader.focusPage(page);
       else
-        root._pluginOpeningFailed(api.pluginId, error, root.visible && popupFeedback.generation === generation && root.feedback?.generation === hostGeneration);
+        root._pluginOpeningFailed(api.pluginId, error, root.shouldReportOpeningFailure(generation, hostGeneration));
     });
+  }
+
+  function shouldReportOpeningFailure(generation, hostGeneration): bool {
+    return visible && popupFeedback.generation === generation && feedback?.generation === hostGeneration;
   }
 
   function _pluginOpeningFailed(pluginId, error, report = true) {

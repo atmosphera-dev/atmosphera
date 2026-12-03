@@ -20,7 +20,7 @@ def main():
         rc, log = run_probe(source, work, out, entry, session)
     cases = [json.loads(line.split("FEEDBACK_UNIT|", 1)[1]) for line in log.splitlines() if "FEEDBACK_UNIT|" in line]
     errors = [line for line in log.splitlines() if re.search(r"ReferenceError|TypeError|Cannot assign|Failed to load configuration|is not a type", line)]
-    passed = rc == 0 and len(cases) == 34 and all(case["passed"] for case in cases) and not errors and "FEEDBACK_UNITS_DONE|0" in log
+    passed = rc == 0 and len(cases) == 48 and all(case["passed"] for case in cases) and not errors and "FEEDBACK_UNITS_DONE|0" in log
     receipt = dict(passed=passed, exit=rc, cases=cases, errors=errors)
     (out / "result.json").write_text(json.dumps(receipt, indent=2))
     print(json.dumps(receipt, indent=2))

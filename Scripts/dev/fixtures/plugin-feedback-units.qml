@@ -2,6 +2,8 @@ import QtQuick
 import Quickshell
 import "../../../Services/Plugins/PluginViewLayout.js" as ViewLayout
 import qs.Commons
+import qs.Modules.Panels.Launcher
+import qs.Modules.Panels.Settings.DesktopWidgets
 import qs.Modules.Toast
 import qs.Modules.Tooltip
 import qs.Services.Plugins
@@ -13,6 +15,7 @@ ShellRoot {
   property int failed: 0
   property var events: []
   property var offeredToast: null
+  property var desktopReceipt: null
 
   function same(name, actual, expected): void {
     const passed = JSON.stringify(actual) === JSON.stringify(expected);
@@ -49,6 +52,14 @@ ShellRoot {
       id: hostView
       anchors.fill: parent
 
+      LauncherCore {
+        id: launcher
+        visible: false
+        screen: host.screen
+      }
+      NPluginSettingsPopup {
+        id: pluginPopup
+      }
       NCircleStat {
         id: cpu
         tooltipApi: requesterApi
@@ -99,12 +110,46 @@ ShellRoot {
     }
   }
 
+  Window {
+    id: desktopWindow
+    width: 640
+    height: 480
+    visible: true
+
+    DesktopWidgetSettingsDialog {
+      id: desktopDialog
+      parent: desktopWindow.contentItem
+      feedback: host
+    }
+  }
+
+  Connections {
+    target: desktopDialog
+    function onOpened() {
+      root.checkOpenDesktopDialog();
+      // Avoid closing reentrantly from the opened signal.
+      Qt.callLater(desktopDialog.close);
+    }
+    function onClosed() {
+      root.checkClosedDesktopDialog();
+      root.popupReceiptCases();
+      root.same("own gauge got a lease", host.showTooltip(cpu, cpu.tooltipText, {
+                                                            delayMs: 0
+                                                          }), true);
+    }
+  }
+
+  HostTooltip {
+    id: controlRoute
+  }
+
   PluginViewFeedback {
     id: host
     view: hostView
     api: requesterApi
     screen: Quickshell.screens[0] ?? null
     side: "bottom"
+    generation: 1
   }
 
   ToastScreen {
@@ -214,7 +259,7 @@ ShellRoot {
                      }
                    });
     const retired = offeredToast;
-    host.generation = 1;
+    host.generation++;
     same("generation change invalidates queued toast", retired.current(), false);
     retired.actionCallback();
     same("retired action only consumes", events, ["consumed", "run", "consumed"]);
@@ -258,14 +303,93 @@ ShellRoot {
     Qt.quit();
   }
 
+  function routingCases(): void {
+    same("explicit bar side wins", BarService.pillTooltipSide({
+                                                                tooltipDirection: "left"
+                                                              }, requesterApi, host.screen), "left");
+    same("host chooses the bar side without a layout", BarService.pillTooltipSide(null, requesterApi, host.screen) === undefined, true);
+    same("legacy pill keeps native side", BarService.pillTooltipSide(null, null, host.screen), BarService.getTooltipDirection(host.screen.name));
+    controlRoute.api = {};
+    controlRoute.show(cpu, "No capability", "bottom", 1200);
+    same("host without method does not fall back", !!TooltipService.pendingTooltip, false);
+    controlRoute.api = null;
+    controlRoute.show(cpu, "Legacy", "bottom", 1200);
+    same("unhosted control takes the legacy route", TooltipService.pendingTooltip?.targetItem === cpu, true);
+    controlRoute.hide(cpu, cpu);
+  }
+
+  function presentationCases(): void {
+    const provider = {};
+    LauncherProviderRegistry.providerInstances = {
+      "plugin:unit": provider
+    };
+    launcher.pluginProviderInstances = {
+      "plugin:unit": provider
+    };
+    launcher.isOpen = true;
+    const capability = launcher.resultHost(provider);
+    same("live launcher result can submit a toast", capability.showToast({
+                                                                           kind: "notice",
+                                                                           title: "Live action"
+                                                                         }), true);
+    const submitted = offeredToast;
+    launcher.isOpen = false;
+    same("closed launcher rejects retained capability and queued toast", [capability.showToast({
+                                                                                                 kind: "notice",
+                                                                                                 title: "Closed"
+                                                                                               }), submitted?.current() ?? null], [false, false]);
+    launcher.isOpen = true;
+    same("reopen does not revive old generation", capability.showToast({
+                                                                         kind: "notice",
+                                                                         title: "Old action"
+                                                                       }), false);
+    const fresh = launcher.resultHost(provider);
+    LauncherProviderRegistry.providerInstances = {
+      "plugin:unit": {}
+    };
+    same("replacement retires previous provider", fresh.showToast({
+                                                                    kind: "notice",
+                                                                    title: "Old provider"
+                                                                  }), false);
+    launcher.isOpen = false;
+    LauncherProviderRegistry.providerInstances = {};
+  }
+
+  function checkOpenDesktopDialog(): void {
+    const generation = desktopDialog.tooltipApi.generation;
+    const origin = host.generation;
+    desktopReceipt = {
+      generation,
+      origin
+    };
+    same("live desktop open failure can be reported", [desktopDialog.visible, generation > 0, desktopDialog.shouldReportOpeningFailure(generation, origin)], [true, true, true]);
+    host.generation++;
+    same("retired desktop host suppresses open failure", desktopDialog.shouldReportOpeningFailure(generation, origin), false);
+    host.generation = origin;
+  }
+
+  function checkClosedDesktopDialog(): void {
+    same("old desktop dialog cannot report after close", [desktopDialog.visible, desktopDialog.shouldReportOpeningFailure(desktopReceipt.generation, desktopReceipt.origin)], [false, false]);
+  }
+
+  function popupReceiptCases(): void {
+    const receipt = {
+      host: host,
+      generation: host.generation
+    };
+    same("popup receipt tracks invoking generation", pluginPopup.receiptIsCurrent(receipt), true);
+    host.generation++;
+    same("popup receipt is stale after host advances", pluginPopup.receiptIsCurrent(receipt), false);
+  }
+
   Component.onCompleted: Qt.callLater(() => {
     Settings.data.ui.tooltipsEnabled = true;
     gridCases();
     leaseCases();
     toastCases();
     toastScreenCases();
-    same("own gauge got a lease", host.showTooltip(cpu, cpu.tooltipText, {
-                                                     delayMs: 0
-                                                   }), true);
+    routingCases();
+    presentationCases();
+    desktopDialog.open();
   })
 }
