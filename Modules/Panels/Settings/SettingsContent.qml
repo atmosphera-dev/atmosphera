@@ -37,7 +37,7 @@ Item {
 
   // Screen reference for child components
   property var screen
-  required property var feedback
+  property var feedback: null
 
   // Input: which tab to show initially
   property int requestedTab: 0
@@ -894,13 +894,13 @@ Item {
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 onEntered: {
-                  root.feedback.showTooltip(sidebarToggle, root.sidebarExpanded ? I18n.tr("tooltips.collapse") : I18n.tr("tooltips.expand"));
+                  root.feedback?.showTooltip(sidebarToggle, root.sidebarExpanded ? I18n.tr("tooltips.collapse") : I18n.tr("tooltips.expand"));
                 }
                 onExited: {
-                  root.feedback.hideTooltip(sidebarToggle);
+                  root.feedback?.hideTooltip(sidebarToggle);
                 }
                 onClicked: {
-                  root.feedback.hideTooltip(sidebarToggle);
+                  root.feedback?.hideTooltip(sidebarToggle);
                   root.sidebarExpanded = !root.sidebarExpanded;
                 }
               }
@@ -996,10 +996,10 @@ Item {
                     Qt.callLater(() => searchInput.inputItem.forceActiveFocus());
                   }
                   onEntered: {
-                    root.feedback.showTooltip(searchCollapsedButton, I18n.tr("common.search"));
+                    root.feedback?.showTooltip(searchCollapsedButton, I18n.tr("common.search"));
                   }
                   onExited: {
-                    root.feedback.hideTooltip(searchCollapsedButton);
+                    root.feedback?.hideTooltip(searchCollapsedButton);
                   }
                 }
               }
@@ -1191,27 +1191,27 @@ Item {
                     tabItem.hovering = true;
                     // Show tooltip when sidebar is collapsed
                     if (!root.sidebarExpanded) {
-                      root.feedback.showTooltip(tabItem, I18n.tr(modelData.label));
+                      root.feedback?.showTooltip(tabItem, I18n.tr(modelData.label));
                     }
                   }
                   onExited: {
                     tabItem.hovering = false;
                     // Hide tooltip when sidebar is collapsed
                     if (!root.sidebarExpanded) {
-                      root.feedback.hideTooltip(tabItem);
+                      root.feedback?.hideTooltip(tabItem);
                     }
                   }
                   onCanceled: {
                     tabItem.hovering = false;
                     if (!root.sidebarExpanded) {
-                      root.feedback.hideTooltip(tabItem);
+                      root.feedback?.hideTooltip(tabItem);
                     }
                   }
                   onClicked: {
                     root.selectTabIndex(index);
                     // Hide tooltip on click
                     if (!root.sidebarExpanded) {
-                      root.feedback.hideTooltip(tabItem);
+                      root.feedback?.hideTooltip(tabItem);
                     }
                   }
                 }

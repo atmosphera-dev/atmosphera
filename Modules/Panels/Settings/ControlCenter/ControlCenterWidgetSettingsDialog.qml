@@ -10,6 +10,7 @@ import qs.Widgets
 Popup {
   id: root
   property var feedback: null
+  property Item feedbackOrigin: null
   readonly property var tooltipApi: feedback || screen ? popupFeedback : null
 
   PluginViewFeedback {

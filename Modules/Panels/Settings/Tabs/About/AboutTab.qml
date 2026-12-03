@@ -6,7 +6,7 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
-  required property var feedback
+  property var feedback: null
   spacing: 0
 
   NTabBar {

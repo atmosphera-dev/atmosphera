@@ -8,7 +8,7 @@ import qs.Widgets
 // Unified system card: monitors CPU, temp, memory, disk
 NBox {
   id: root
-  required property var tooltipApi
+  property var tooltipApi: null
 
   Component.onCompleted: SystemStatService.registerComponent("card-sysmonitor")
   Component.onDestruction: SystemStatService.unregisterComponent("card-sysmonitor")
