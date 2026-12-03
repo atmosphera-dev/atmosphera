@@ -6,12 +6,37 @@ Item {
   property var launcher: null
   property var lastHost: null
   property string supportedLayouts: "list"
+  property bool handleSearch: true
+
+  function commands(): var {
+    return [
+          {
+            id: "refresh-fixture",
+            name: ">au-refresh",
+            icon: "refresh",
+            onActivate: startRefresh
+          }
+        ];
+  }
+
+  function startRefresh(host): void {
+    root.lastHost = host;
+    console.log("FEEDBACK_REFRESH_ACTIVATED", !!host);
+    host?.showToast({
+                      kind: "notice",
+                      title: "Refresh started"
+                    });
+  }
 
   function handleCommand(query): bool {
-    return query === ">feedback list" || query === ">feedback grid";
+    return query === ">feedback list" || query === ">feedback grid" || query === ">feedback refresh";
   }
 
   function getResults(query): var {
+    if (query === "refresh fixture" || query === ">feedback refresh")
+      return commands();
+    if (!handleCommand(query))
+      return [];
     supportedLayouts = query.split(" ")[1];
     return [
           {

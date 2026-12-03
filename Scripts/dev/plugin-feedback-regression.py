@@ -57,7 +57,7 @@ def check(source, output, work, session_env):
         (shell / "PluginFeedbackObserver.qml").write_bytes((FIXTURES / "plugin-feedback-observer.qml").read_bytes())
         combo_fixture = (FIXTURES / "plugin-feedback-combo-lease.qml").read_text()
         (shell / "PluginFeedbackComboLease.qml").write_text(combo_fixture.replace('../../../Services/', 'Services/', 1))
-    if case in ("launcher", "all"):
+    if case in ("command", "launcher", "all"):
         # Record the displayed title and when each output clears its active toast.
         # Only the calculator queue leg overrides the stock replacement policy.
         toast = shell / "Modules/Toast/ToastScreen.qml"
@@ -153,6 +153,34 @@ def check(source, output, work, session_env):
 
             def runtime_log():
                 return (output / "shell.log").read_text()
+
+            def test_command():
+                warning = "Ignoring feedback from a retired result host"
+                for query in (">au-ref", ">", ">feedback refresh", "refresh fixture"):
+                    operation("launch", "open")
+                    state = wait(lambda s: s["launcherMode"], "launcher did not open")
+                    wait_for(lambda: call("selectRefresh", query), lambda reply: reply == "true",
+                             f"refresh row did not appear for {query!r}")
+                    start = len(runtime_log())
+                    operation("launch", "activate")
+                    activation = wait_for(lambda: runtime_log()[start:], lambda log: "FEEDBACK_REFRESH_ACTIVATED" in log,
+                                          f"refresh did not activate for {query!r}")
+                    require("FEEDBACK_REFRESH_ACTIVATED true" in activation, f"refresh command received no host for {query!r}")
+                    marker = f"FEEDBACK_RENDER {state['launcherScreen']} Refresh started"
+                    retired = f"FEEDBACK_RETIRE {state['launcherScreen']} Refresh started"
+                    rendered = wait_for(lambda: runtime_log()[start:], lambda log: marker in log,
+                                        f"refresh toast did not render for {query!r}")
+                    require(rendered.index("FEEDBACK_REFRESH_ACTIVATED") < rendered.index(marker), "toast preceded activation")
+                    operation("launch", "close")
+                    wait(lambda s: not s["launcherMode"], "launcher did not close")
+                    operation("launch", "retired", "false")
+                    log = wait_for(lambda: runtime_log()[start:], lambda log: warning in log and retired in log,
+                                   "command toast did not retire or command host did not warn")
+                    require(log.count(warning) == 1, "retired command host warned more than once")
+                    require([line.split("FEEDBACK_RENDER ", 1)[1] for line in log.splitlines()
+                             if "FEEDBACK_RENDER" in line and ("Refresh started" in line or "Retired feedback" in line)]
+                            == [f"{state['launcherScreen']} Refresh started"], "command toast escaped its output or lifetime")
+                    print(f"FEEDBACK_PASS: refresh rendered on invoking output and revoked on close for {query!r}")
 
             def test_launcher():
                 missing_hosts = []
@@ -268,9 +296,9 @@ def check(source, output, work, session_env):
                 if case == "core":
                     test_about()
                     return
-                if case in ("launcher", "combo"):
+                if case in ("command", "launcher", "combo"):
                     wait(lambda s: s["ready"], "feedback fixture did not mount")
-                    {"launcher": test_launcher, "combo": test_combo}[case]()
+                    {"command": test_command, "launcher": test_launcher, "combo": test_combo}[case]()
                     return
                 start = wait(lambda s: s["rect"] and s["sharedApi"] and s["ready"], "same placement not mounted in both hosts")
                 x, y, w, h = start["rect"]
@@ -350,6 +378,7 @@ def check(source, output, work, session_env):
                 print("FEEDBACK_PASS: Settings child close button retired its visible host tooltip on close")
                 if case == "all":
                     test_launcher()
+                    test_command()
                     test_combo()
             finally:
                 active_failure = sys.exc_info()[0] is not None

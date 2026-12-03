@@ -463,7 +463,7 @@ Rectangle {
       for (let provider of providers) {
         if (provider.handleCommand && provider.handleCommand(searchText)) {
           newActiveProvider = provider;
-          nextResults = provider.getResults(searchText);
+          nextResults = LauncherResults.collect(provider, "getResults", searchText);
           break;
         }
       }
@@ -473,7 +473,7 @@ Rectangle {
         let allCommands = [];
         for (let provider of providers) {
           if (provider.commands)
-            allCommands = allCommands.concat(provider.commands());
+            allCommands = allCommands.concat(LauncherResults.collect(provider, "commands"));
         }
         if (searchText === ">") {
           nextResults = allCommands;
@@ -498,7 +498,7 @@ Rectangle {
       let otherResults = [];
       for (let provider of providers) {
         if (provider.handleSearch) {
-          const providerResults = provider.getResults(searchText);
+          const providerResults = LauncherResults.collect(provider, "getResults", searchText);
           allResults = allResults.concat(providerResults);
           if (provider === defaultProvider)
             appResults = providerResults;
@@ -620,7 +620,7 @@ Rectangle {
 
   function invokeResultAction(item, action): void {
     if (isOpen && typeof action === "function")
-      action(resultHost(item.provider || currentProvider));
+      action(resultHost(LauncherResults.ownerOf(item, currentProvider)));
   }
 
   function resultHost(provider): var {

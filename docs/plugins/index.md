@@ -551,7 +551,9 @@ attached; its cached data is used on the next open. Existing providers that
 call `launcher.updateResults()` remain supported.
 
 A plugin result's `onActivate`, `onAutoPaste`, and row action callbacks may
-accept a `host` argument. Use `host.showToast({ kind: "notice", title: "Copied" })`
+accept a `host` argument. This also applies to `onActivate` for entries returned
+by `commands()`: the launcher remembers the source provider even if the entry
+omits `provider`. Use `host.showToast({ kind: "notice", title: "Copied" })`
 to show feedback on the invoking launcher's output. The capability is revoked
 when that launcher closes or the provider is replaced. A revoked call returns
 `false` and warns once for that capability. Callbacks that don't need feedback

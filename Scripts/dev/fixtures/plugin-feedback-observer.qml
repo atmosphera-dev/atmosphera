@@ -332,6 +332,18 @@ PanelWindow {
         return "unexpected combo operation";
       }
     }
+    function selectRefresh(query: string): bool {
+      const core = root.launcher();
+      if (!core?.openReady)
+        return false;
+      core.setSearchText(query);
+      const index = core.results.findIndex(row => row.id === "refresh-fixture");
+      if (index < 0)
+        return false;
+      core.selectedIndex = index;
+      return true;
+    }
+
     function launch(operation: string): bool {
       if (operation === "open") {
         PanelService.openLauncher(root.launcherScreen);
