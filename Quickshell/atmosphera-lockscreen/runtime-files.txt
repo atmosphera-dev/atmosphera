@@ -46,6 +46,7 @@ Modules/LockScreen/LockScreenBackground.qml
 Modules/LockScreen/LockScreenHeader.qml
 Modules/LockScreen/LockScreenPanel.qml
 Modules/Tooltip/Tooltip.qml
+Modules/Tooltip/TooltipContent.qml
 Services/Compositor/CompositorService.qml
 Services/Compositor/ExtWorkspaceService.qml
 Services/Compositor/HyprlandService.qml
@@ -89,6 +90,7 @@ Services/Theming/ColorSchemeService.qml
 Services/Theming/SchemeSnapshot.js
 Services/Theming/TemplateProcessor.qml
 Services/Theming/TemplateRegistry.qml
+Services/UI/HostToastDispatcher.qml
 Services/UI/IconRegistry.qml
 Services/UI/ImageCacheService.qml
 Services/UI/ImageDownloads.qml
@@ -107,6 +109,7 @@ Widgets/AtmoWallpaperBackground.qml
 Widgets/AudioSpectrum/NLinearSpectrum.qml
 Widgets/AudioSpectrum/NMirroredSpectrum.qml
 Widgets/AudioSpectrum/NWaveSpectrum.qml
+Widgets/HostTooltip.qml
 Widgets/NButton.qml
 Widgets/NKeyOwner.qml
 Widgets/NClock.qml
