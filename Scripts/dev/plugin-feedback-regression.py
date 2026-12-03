@@ -58,16 +58,24 @@ def check(source, output, work, session_env):
         combo_fixture = (FIXTURES / "plugin-feedback-combo-lease.qml").read_text()
         (shell / "PluginFeedbackComboLease.qml").write_text(combo_fixture.replace('../../../Services/', 'Services/', 1))
     if case in ("launcher", "all"):
-        # Record the Toast item's actual displayed title and its window's screen.
+        # Record the displayed title and when each output clears its active toast.
         # Only the calculator queue leg overrides the stock replacement policy.
         toast = shell / "Modules/Toast/ToastScreen.qml"
         original = toast.read_text()
-        hook = "    function showToast(toast)"
-        require(original.count(hook) == 1, "cannot instrument the native toast renderer")
-        toast.write_text(original.replace("property bool replaceOnNew: true",
-                                          'property bool replaceOnNew: activeToast?.title !== "Prior feedback"').replace(
-            "      Toast {\n        id: toastItem", '      Toast {\n        id: toastItem\n'
-            '        onTitleChanged: if (title) console.log("FEEDBACK_RENDER", panel.screen.name, title)'))
+        active = "  property var activeToast: null"
+        renderer = "      Toast {\n        id: toastItem"
+        replacement = "property bool replaceOnNew: true"
+        require(all(original.count(needle) == 1 for needle in (active, renderer, replacement)),
+                "cannot instrument toast lifetime")
+        toast.write_text(original.replace(replacement, 'property bool replaceOnNew: activeToast?.title !== "Prior feedback"').replace(
+            active, active + '''
+  property string lastActiveTitle: ""
+  onActiveToastChanged: {
+    if (!activeToast && lastActiveTitle)
+      console.log("FEEDBACK_RETIRE", screen.name, lastActiveTitle);
+    lastActiveTitle = activeToast?.title ?? "";
+  }''').replace(
+            renderer, renderer + '\n        onTitleChanged: if (title) console.log("FEEDBACK_RENDER", panel.screen.name, title)'))
     config, cache, runtime = (work / name for name in ("config", "cache", "r"))
     cache.mkdir()
     runtime.mkdir(mode=0o700)
@@ -176,8 +184,8 @@ def check(source, output, work, session_env):
                     require(not any("Retired feedback" in line for line in runtime_log().splitlines()
                                     if "FEEDBACK_RENDER" in line), "retired host rendered a toast")
                 require(not missing_hosts, f"result action received no host: {', '.join(missing_hosts)}")
-                # Let the grid toast expire before queueing the calculator receipt.
-                time.sleep(2.4)
+                grid_retired = f"FEEDBACK_RETIRE {state['launcherScreen']} Launcher grid"
+                wait(lambda _: grid_retired in runtime_log(), "grid toast never retired")
                 operation("launch", "open")
                 wait(lambda s: s["launcherMode"], "calculator launcher did not open")
                 operation("launch", "calculator")
@@ -185,11 +193,16 @@ def check(source, output, work, session_env):
                 operation("launch", "prior")
                 prior = f"FEEDBACK_RENDER {state['launcherScreen']} Prior feedback"
                 wait(lambda _: prior in runtime_log(), "prior toast did not render")
+                start = len(runtime_log().splitlines())
                 operation("launch", "activate")
-                wait(lambda s: not s["launcherMode"], "calculator activation did not close launcher")
                 receipt = f"FEEDBACK_RENDER {state['launcherScreen']} Copied to clipboard"
-                require(receipt not in runtime_log(), "calculator receipt replaced the prior toast instead of queueing")
-                wait(lambda _: receipt in runtime_log(), "queued calculator receipt did not render after close")
+                closed = f"FEEDBACK_LAUNCHER_CLOSED {state['launcherScreen']}"
+                prior_retired = f"FEEDBACK_RETIRE {state['launcherScreen']} Prior feedback"
+                lines = wait_for(lambda: runtime_log().splitlines()[start:], lambda lines: any(receipt in line for line in lines),
+                                 "queued calculator receipt never rendered")
+                rendered = next(i for i, line in enumerate(lines) if receipt in line)
+                require(any(closed in line for line in lines[:rendered]), "calculator receipt rendered before launcher close")
+                require(any(prior_retired in line for line in lines[:rendered]), "calculator receipt rendered before prior toast retired")
                 print("FEEDBACK_PASS: both launcher delegates rendered on their invoking output; retired hosts rejected; calculator receipt survived close")
 
             def test_combo():

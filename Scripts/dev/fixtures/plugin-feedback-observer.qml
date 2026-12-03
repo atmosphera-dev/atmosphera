@@ -25,6 +25,7 @@ PanelWindow {
   property int legacyIslandNotices: 0
   property var comboLease: null
   property var launcherScreen: Quickshell.screens[Quickshell.screens.length - 1] ?? null
+  property var observedLauncher: null
   property bool pendingTipCreated: false
   property bool pendingTipRendered: false
   property var pendingTip: null
@@ -172,6 +173,14 @@ PanelWindow {
           name: "Fixture"
         }
       }
+    }
+  }
+
+  Connections {
+    target: root.observedLauncher
+    function onIsOpenChanged() {
+      if (!root.observedLauncher.isOpen)
+        console.log("FEEDBACK_LAUNCHER_CLOSED", root.launcherScreen.name);
     }
   }
 
@@ -345,9 +354,10 @@ PanelWindow {
         return false;
       if (operation === "close")
         core.close();
-      else if (operation === "activate")
+      else if (operation === "activate") {
+        root.observedLauncher = core;
         core.activate();
-      else if (operation === "prior")
+      } else if (operation === "prior")
         return ToastService.host.show({
                                         kind: "notice",
                                         title: "Prior feedback",

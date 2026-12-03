@@ -14,12 +14,16 @@ Popup {
   property var feedback: null
   property int presentationGeneration: 0
 
+  function isReceiptCurrent(generation, host, hostGeneration): bool {
+    return visible && presentationGeneration === generation && feedback === host && host?.generation === hostGeneration;
+  }
+
   function captureReceipt() {
     const generation = presentationGeneration;
     const host = feedback;
     const hostGeneration = host?.generation;
     return function (request) {
-      if (root?.visible && root.presentationGeneration === generation && root.feedback === host && host?.generation === hostGeneration)
+      if (root?.isReceiptCurrent(generation, host, hostGeneration))
         popupFeedback.showToast(root.contentItem, request);
     };
   }
@@ -30,8 +34,12 @@ Popup {
     view: root.contentItem
     api: root
     screen: root.feedback?.screen ?? null
-    available: root.visible && (root.feedback?.current ?? false)
+    available: root.isTooltipAvailable()
     generation: root.presentationGeneration
+  }
+
+  function isTooltipAvailable(): var {
+    return visible && (feedback?.current ?? false);
   }
 
   property var availableSchemes: []

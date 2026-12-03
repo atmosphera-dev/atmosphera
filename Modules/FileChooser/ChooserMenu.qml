@@ -17,7 +17,10 @@ Popup {
     view: body
     api: root
     screen: root.tooltipApi?.screen ?? null
-    available: root.visible && (root.tooltipApi?.current ?? false)
+    available: root.isTooltipAvailable()
+  }
+  function isTooltipAvailable(): bool {
+    return visible && (tooltipApi?.current ?? false);
   }
   property string title: ""
   property var entries: []

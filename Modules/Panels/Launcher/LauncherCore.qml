@@ -638,7 +638,7 @@ Rectangle {
                              if (current()) {
                                // Native clipboard receipts have no callback and
                                // must survive closing the launcher, even queued.
-                               const receipt = calculator && !request?.action;
+                               const receipt = launcher.isCalculatorReceipt(calculator, request);
                                return ToastService.host.show(request, receipt ? () => true : current, calculator ? null : display);
                              }
                              if (!warned) {
@@ -652,6 +652,10 @@ Rectangle {
 
   function isResultHostCurrent(display, generation, id, provider, calculator): bool {
     return isOpen && !!display && screen === display && _feedbackGeneration === generation && (calculator || LauncherProviderRegistry.getProviderInstance(id) === provider);
+  }
+
+  function isCalculatorReceipt(calculator, request): bool {
+    return calculator && !request?.action;
   }
 
   function keyboardSelection(action) {

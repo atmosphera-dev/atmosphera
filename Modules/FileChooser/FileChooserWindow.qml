@@ -15,7 +15,10 @@ PanelWindow {
     view: root.contentItem
     api: root
     screen: root.screen
-    available: root.visible && !root.request.settled
+    available: root.isTooltipAvailable()
+  }
+  function isTooltipAvailable(): bool {
+    return visible && !request.settled;
   }
   readonly property var operations: request.browser.operations
   readonly property bool deleteConfirmOpen: operations.pendingDelete.length > 0
