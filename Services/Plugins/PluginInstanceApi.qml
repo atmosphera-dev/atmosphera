@@ -94,6 +94,13 @@ QtObject {
     return !_placementReplaced && !_retired && !_openError && (base?._feedbackCurrent() ?? false);
   }
 
+  readonly property PluginDetachedFeedback _detachedFeedback: PluginDetachedFeedback {
+    owner: root
+    revision: root.base
+    pluginId: root.pluginId
+    ownerCurrent: root._feedbackCurrent
+  }
+
   property PluginSettingsPreview settingsPreviewOwner: PluginSettingsPreview {
     draftFactory: function () {
       return root.createSettingsEditor();
@@ -236,19 +243,19 @@ QtObject {
   }
 
   function showToast(item: Item, request): bool {
-    return ViewLayout.showToast(root, item, request);
+    return ViewLayout.showToast(root, item, request, _detachedFeedback);
   }
 
   function showTooltip(item: Item, content, options = null): bool {
-    return ViewLayout.showTooltip(root, item, content, options);
+    return ViewLayout.showTooltip(root, item, content, options, _detachedFeedback);
   }
 
   function updateTooltip(item: Item, content, anchor = null): bool {
-    return ViewLayout.updateTooltip(root, item, content, anchor);
+    return ViewLayout.updateTooltip(root, item, content, anchor, _detachedFeedback);
   }
 
   function hideTooltip(item: Item, anchor = null, options = null): bool {
-    return ViewLayout.hideTooltip(root, item, anchor, options);
+    return ViewLayout.hideTooltip(root, item, anchor, options, _detachedFeedback);
   }
 
   function openPanel(screen, buttonItem) {

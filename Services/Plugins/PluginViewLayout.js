@@ -26,31 +26,42 @@ function openSettings(api, item, options) {
   return presentationFor(api, item)?.openSettings(item, options) ?? false;
 }
 
-function feedbackFor(api, item) {
+function containsVisibleItem(view, item) {
+  if (!item?.visible)
+    return false;
+  for (let candidate = item; candidate; candidate = candidate.parent) {
+    if (candidate === view)
+      return true;
+  }
+  return false;
+}
+
+function feedbackFor(api, item, detached = null) {
   if (!api)
     return null;
   for (let host = item; host; host = host.parent) {
-    const feedback = host._pluginViewFeedback ?? host._pluginPresentation?.feedback;
-    if (feedback)
-      return feedback.accepts(api, item) ? feedback : null;
+    const presentation = host._pluginPresentation;
+    const feedback = host._pluginViewFeedback ?? presentation?.feedback;
+    if (feedback || presentation)
+      return feedback?.accepts(api, item) ? feedback : null;
   }
-  return null;
+  return detached;
 }
 
-function showToast(api, item, request) {
-  return feedbackFor(api, item)?.showToast(item, request) ?? false;
+function showToast(api, item, request, detached = null) {
+  return feedbackFor(api, item, detached)?.showToast(item, request) ?? false;
 }
 
-function showTooltip(api, item, content, options) {
-  return feedbackFor(api, item)?.showTooltip(item, content, options) ?? false;
+function showTooltip(api, item, content, options, detached = null) {
+  return feedbackFor(api, item, detached)?.showTooltip(item, content, options) ?? false;
 }
 
-function updateTooltip(api, item, content, anchor) {
-  return feedbackFor(api, item)?.updateTooltip(item, content, anchor) ?? false;
+function updateTooltip(api, item, content, anchor, detached = null) {
+  return feedbackFor(api, item, detached)?.updateTooltip(item, content, anchor) ?? false;
 }
 
-function hideTooltip(api, item, anchor, options) {
-  return feedbackFor(api, item)?.hideTooltip(item, anchor, options) ?? false;
+function hideTooltip(api, item, anchor, options, detached = null) {
+  return feedbackFor(api, item, detached)?.hideTooltip(item, anchor, options) ?? false;
 }
 
 function tooltipDirection(edge) {
