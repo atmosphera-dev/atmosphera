@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Effects
@@ -11,6 +13,8 @@ import qs.Services.UI
 import qs.Widgets
 
 Item {
+  id: root
+  required property var tooltipApi
   required property var dockRoot
   required property int extraTop
   required property int extraBottom
@@ -311,18 +315,20 @@ Item {
 
               onEntered: {
                 dockRoot.anyAppHovered = true;
-                TooltipService.show(launcherButton, I18n.tr("actions.open-launcher"), tooltipDirection);
                 if (dockRoot.autoHide) {
                   dockRoot.showTimer.stop();
                   dockRoot.hideTimer.stop();
                   dockRoot.unloadTimer.stop();
                   dockRoot.hidden = false;
                 }
+                root.tooltipApi.showTooltip(launcherButton, I18n.tr("actions.open-launcher"), {
+                                              side: root.tooltipDirection
+                                            });
               }
 
               onExited: {
                 dockRoot.anyAppHovered = false;
-                TooltipService.hide();
+                root.tooltipApi.hideTooltip(launcherButton);
                 if (dockRoot.autoHide && !dockRoot.dockHovered && !dockRoot.peekHovered && !dockRoot.menuHovered && dockRoot.dragSourceIndex === -1) {
                   dockRoot.hideTimer.restart();
                 }
@@ -340,7 +346,9 @@ Item {
                     return;
                   }
                   dockRoot.closeAllContextMenus();
-                  TooltipService.hideImmediately();
+                  root.tooltipApi.hideTooltip(launcherButton, launcherButton, {
+                                                immediate: true
+                                              });
                   launcherContextMenu.show(launcherButton, null, targetScreen);
                   return;
                 }
@@ -415,6 +423,8 @@ Item {
 
           delegate: Item {
             id: appButton
+            required property var modelData
+            required property int index
             readonly property real indicatorMargin: Math.max(3, Math.round(dockRoot.iconSize * 0.18))
             Layout.preferredWidth: dockRoot.isVertical ? dockRoot.iconSize + indicatorMargin * 2 : dockRoot.iconSize
             Layout.preferredHeight: dockRoot.isVertical ? dockRoot.iconSize : dockRoot.iconSize + indicatorMargin * 2
@@ -684,20 +694,22 @@ Item {
                 dockRoot.anyAppHovered = true;
                 const appName = appButton.appTitle || appButton.appId || "Unknown";
                 const tooltipText = appName.length > 40 ? appName.substring(0, 37) + "..." : appName;
-                if (!contextMenu.visible) {
-                  TooltipService.show(appButton, tooltipText, tooltipDirection);
-                }
                 if (dockRoot.autoHide) {
                   dockRoot.showTimer.stop();
                   dockRoot.hideTimer.stop();
                   dockRoot.unloadTimer.stop(); // Cancel unload if hovering app
                   dockRoot.hidden = false; // Make sure dock is visible
                 }
+                if (!contextMenu.visible) {
+                  root.tooltipApi.showTooltip(appButton, tooltipText, {
+                                                side: root.tooltipDirection
+                                              });
+                }
               }
 
               onExited: {
                 dockRoot.anyAppHovered = false;
-                TooltipService.hide();
+                root.tooltipApi.hideTooltip(appButton);
                 // Clear menuHovered if no current menu or menu not visible
                 if (!dockRoot.currentContextMenu || !dockRoot.currentContextMenu.visible) {
                   dockRoot.menuHovered = false;
@@ -718,7 +730,9 @@ Item {
                   // Close any other existing context menu first
                   dockRoot.closeAllContextMenus();
                   // Hide tooltip when showing context menu
-                  TooltipService.hideImmediately();
+                  root.tooltipApi.hideTooltip(appButton, appButton, {
+                                                immediate: true
+                                              });
                   contextMenu.show(appButton, modelData, targetScreen);
                   return;
                 }
@@ -750,7 +764,9 @@ Item {
                   const clickAction = Settings.data.dock.groupClickAction || "cycle";
                   if (clickAction === "list") {
                     const targetScreen = dockRoot.modelData || dockRoot.screen || null;
-                    TooltipService.hideImmediately();
+                    root.tooltipApi.hideTooltip(appButton, appButton, {
+                                                  immediate: true
+                                                });
                     // Left-click list should always open the grouped window list view.
                     contextMenu.show(appButton, modelData, targetScreen, "list");
                   } else {
@@ -854,6 +870,7 @@ Item {
                 Repeater {
                   model: parent.visibleCount
                   delegate: Rectangle {
+                    required property int index
                     readonly property int absoluteIndex: parent.windowStart + index
                     readonly property bool isFocusedDot: appButton.focusedWindowIndex >= 0 && absoluteIndex === appButton.focusedWindowIndex
                     readonly property bool isOverflowHint: (index === 0 && parent.hasHiddenLeft) || (index === parent.visibleCount - 1 && parent.hasHiddenRight)

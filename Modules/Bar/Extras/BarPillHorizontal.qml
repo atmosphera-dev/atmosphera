@@ -320,6 +320,10 @@ Item {
     onWheel: wheel => root.wheel(wheel.angleDelta.y)
   }
 
+  function hideTooltip(): void {
+    tooltipHost.hide(root);
+  }
+
   function show() {
     if (collapseToIcon || root.text.trim().length === 0)
       return;

@@ -186,16 +186,16 @@ Item {
     cursorShape: Qt.PointingHandCursor
     onEntered: {
       if (!getBatteryPanel()?.isPanelOpen && root.tooltipContent) {
-        TooltipService.show(root, root.tooltipContent, (root.layout?.tooltipDirection ?? "bottom"));
+        root.pluginApi?.showTooltip(root, root.tooltipContent);
         tooltipRefreshTimer.start();
       }
     }
     onExited: {
       tooltipRefreshTimer.stop();
-      TooltipService.hide();
+      root.pluginApi?.hideTooltip(root);
     }
     onClicked: mouse => {
-      TooltipService.hide();
+      root.pluginApi?.hideTooltip(root);
       if (mouse.button === Qt.RightButton) {
         root.pluginApi?.showContextMenu(nBattery, []);
       } else {
@@ -210,7 +210,7 @@ Item {
     repeat: true
     onTriggered: {
       if (graphicMouseArea.containsMouse) {
-        TooltipService.updateText(root.tooltipContent);
+        root.pluginApi?.updateTooltip(root, root.tooltipContent);
       }
     }
   }
@@ -219,6 +219,7 @@ Item {
 
   BarPill {
     id: pill
+    tooltipApi: root.pluginApi
     barLayout: root.layout
     visible: !root.useGraphicMode
     screen: root.screen

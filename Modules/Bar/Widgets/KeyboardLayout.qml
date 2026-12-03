@@ -54,6 +54,7 @@ Item {
 
   BarPill {
     id: pill
+    tooltipApi: root.pluginApi
     barLayout: root.layout
     anchors.verticalCenter: parent.verticalCenter
     screen: root.screen

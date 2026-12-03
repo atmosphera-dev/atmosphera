@@ -6,6 +6,11 @@ import qs.Services.UI
 Item {
   id: root
 
+  property alias tooltipApi: tooltipRoute.api
+  HostTooltip {
+    id: tooltipRoute
+  }
+
   property real radius: 0
   property string imagePath: ""
   property string fallbackIcon: ""
@@ -81,9 +86,9 @@ Item {
     HoverHandler {
       onHoveredChanged: {
         if (hovered && root.status === Image.Error)
-          TooltipService.show(root, I18n.tr("widgets.file-picker.preview-unavailable") + ": " + root.errorReason);
+          tooltipRoute.show(root, I18n.tr("widgets.file-picker.preview-unavailable") + ": " + root.errorReason);
         else
-          TooltipService.hide();
+          tooltipRoute.hide(root);
       }
     }
   }

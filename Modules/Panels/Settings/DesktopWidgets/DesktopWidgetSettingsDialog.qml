@@ -10,6 +10,17 @@ import qs.Widgets
 
 Popup {
   id: root
+  property var feedback: null
+  property Item feedbackOrigin: null
+  readonly property var tooltipApi: feedback || screen ? popupFeedback : null
+
+  PluginViewFeedback {
+    id: popupFeedback
+    view: root.contentItem
+    api: root
+    screen: root.feedback?.screen ?? root.screen
+    available: root.visible && (!root.feedback || root.feedback.current)
+  }
 
   property int widgetIndex: -1
   property var widgetData: null
@@ -42,6 +53,7 @@ Popup {
       release();
   }
 
+  onVisibleChanged: popupFeedback.generation = (popupFeedback.generation ?? 0) + 1
   onClosed: _finishPluginPresentation()
   Component.onDestruction: {
     if (_releasePluginPresentation)
@@ -181,6 +193,7 @@ Popup {
         }
 
         AtmoIconButton {
+          tooltipApi: root.tooltipApi
           icon: Icon.close
           tooltipText: I18n.tr("common.close")
           visible: !root.saveBusy
@@ -398,18 +411,31 @@ Popup {
   function loadPluginSettings(entryPoint, url, api, context) {
     _pluginEntry = entryPoint;
     _pluginLoading = true;
+    const generation = popupFeedback.generation;
+    const hostGeneration = feedback?.generation;
     settingsLoader.loadPage(entryPoint, url, api, context, function (page, error) {
       root._pluginLoading = false;
       if (page)
         settingsLoader.focusPage(page);
       else
-        root._pluginOpeningFailed(api.pluginId, error);
+        root._pluginOpeningFailed(api.pluginId, error, root.visible && popupFeedback.generation === generation && root.feedback?.generation === hostGeneration);
     });
   }
 
-  function _pluginOpeningFailed(pluginId, error) {
+  function _pluginOpeningFailed(pluginId, error, report = true) {
     Service.recordPluginError(pluginId, "desktopWidgetSettings", error);
-    ToastService.showError(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.settings-error-not-loaded"));
+    if (report) {
+      const title = I18n.tr("panels.plugins.title");
+      const description = I18n.tr("panels.plugins.settings-error-not-loaded");
+      if (feedback)
+        feedback.showToast(feedbackOrigin, {
+                             kind: "error",
+                             title: title,
+                             description: description
+                           });
+      else
+        ToastService.showError(title, description);
+    }
     // Let the live editor decide when it is safe to close, as on user Close.
     root.requestClose();
   }
@@ -448,10 +474,13 @@ Popup {
       var fullPath = Qt.resolvedUrl(Quickshell.shellDir + "/Modules/Panels/Settings/DesktopWidgets/" + source);
       Logger.d("DesktopWidgetSettingsDialog", "fullPath:", fullPath);
       _pluginEntry = "";
-      settingsLoader.setSource(fullPath, {
-                                 "widgetData": widgetData,
-                                 "widgetMetadata": DesktopWidgetRegistry.widgetMetadata[widgetId]
-                               });
+      const properties = {
+        "widgetData": widgetData,
+        "widgetMetadata": DesktopWidgetRegistry.widgetMetadata[widgetId]
+      };
+      if (widgetId === "AppShortcut")
+        properties.tooltipApi = Qt.binding(() => root.tooltipApi);
+      settingsLoader.setSource(fullPath, properties);
     } else {
       Logger.w("DesktopWidgetSettingsDialog", "No settings source for widget:", widgetId);
     }

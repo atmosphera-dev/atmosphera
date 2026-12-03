@@ -6,14 +6,15 @@ import qs.Services.UI
 QtObject {
   property var api: null
 
-  function show(item: Item, content, side = undefined, delayMs = undefined): void {
+  function show(item: Item, content, side = undefined, delayMs = undefined, fontFamily = undefined): void {
     if (api)
       api.showTooltip?.(item, content, {
                           side: side,
-                          delayMs: delayMs
+                          delayMs: delayMs,
+                          fontFamily: fontFamily
                         });
     else
-      TooltipService.show(item, content, side, delayMs);
+      TooltipService.show(item, content, side, delayMs, fontFamily);
   }
 
   function update(item: Item, content): void {

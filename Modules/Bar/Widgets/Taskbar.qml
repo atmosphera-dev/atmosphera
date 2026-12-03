@@ -862,7 +862,7 @@ Item {
                   root.launchPinnedApp(modelData.appId);
                 }
               } else if (mouse.button === Qt.RightButton) {
-                TooltipService.hide();
+                root.pluginApi?.hideTooltip(taskbarItem);
                 // Only show context menu for running apps
                 if (isRunning && modelData.window) {
                   root.openTaskbarContextMenu(taskbarItem, modelData.id, modelData.appId);
@@ -871,11 +871,11 @@ Item {
             }
             onEntered: {
               root.hoveredWindowId = taskbarItem.modelData.id;
-              TooltipService.show(taskbarItem, taskbarItem.title, (root.layout?.tooltipDirection ?? "bottom"));
+              root.pluginApi?.showTooltip(taskbarItem, taskbarItem.title);
             }
             onExited: {
               root.hoveredWindowId = "";
-              TooltipService.hide();
+              root.pluginApi?.hideTooltip(taskbarItem);
             }
           }
         }

@@ -8,6 +8,7 @@ import qs.Widgets
 // Audio controls card: output and input volume controls
 NBox {
   id: root
+  property var tooltipApi: null
 
   property real localOutputVolume: 0
   property bool localOutputVolumeChanging: false
@@ -173,6 +174,7 @@ NBox {
       // Output Volume Slider
       NSlider {
         id: outputVolumeSlider
+        tooltipApi: root.tooltipApi
         Layout.fillWidth: true
         from: 0
         to: Settings.data.audio.volumeOverdrive ? 1.5 : 1.0
@@ -241,6 +243,7 @@ NBox {
       // Input Volume Slider
       NSlider {
         id: inputVolumeSlider
+        tooltipApi: root.tooltipApi
         Layout.fillWidth: true
         from: 0
         to: Settings.data.audio.volumeOverdrive ? 1.5 : 1.0

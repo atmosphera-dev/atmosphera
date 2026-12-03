@@ -6,6 +6,7 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
+  property var tooltipApi: null
 
   property string label: ""
   property string description: ""
@@ -52,6 +53,7 @@ ColumnLayout {
                                                                                   }) : ""
 
   NLabel {
+    tooltipApi: root.tooltipApi
     label: root.label
     description: root.description
     labelColor: root.labelColor
@@ -239,6 +241,7 @@ ColumnLayout {
             id: clearButton
             icon: Icon.close
             tooltipText: (input.text.length > 0 && !root.readOnly && root.enabled) ? I18n.tr("common.clear") : ""
+            tooltipApi: root.tooltipApi
 
             Layout.alignment: Qt.AlignVCenter
             border.width: 0

@@ -14,6 +14,7 @@ AtmoIconButton {
 
   property ShellScreen screen
   property var pluginApi
+  tooltipApi: root.pluginApi
 
   readonly property var layout: pluginApi?.layoutFor(root)
 
@@ -51,7 +52,11 @@ AtmoIconButton {
   onClicked: {
     // Check if wlsunset is available before enabling night light
     if (!ProgramCheckerService.wlsunsetAvailable) {
-      ToastService.showWarning(I18n.tr("common.night-light"), I18n.tr("toast.night-light.not-installed"));
+      root.pluginApi?.showToast(root, {
+                                  kind: "warning",
+                                  title: I18n.tr("common.night-light"),
+                                  description: I18n.tr("toast.night-light.not-installed")
+                                });
       return;
     }
 

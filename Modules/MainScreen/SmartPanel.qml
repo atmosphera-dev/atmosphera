@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import qs.Commons
+import qs.Services.Plugins
 import qs.Services.UI
 
 /**
@@ -14,6 +15,17 @@ Item {
 
   // Panel content: Text, icons, etc...
   property Component panelContent: null
+
+  // Pass this capability explicitly to built-in panel content. Plugin views
+  // continue to use the presentation attached to their own placement.
+  readonly property PluginViewFeedback panelFeedback: PluginViewFeedback {
+    view: contentLoader.item as Item
+    api: root
+    screen: root.screen
+    available: root.keyboardActive && root.isPanelVisible
+    generation: root.presentationGeneration
+    bounds: root.panelWorkArea
+  }
 
   // Dynamic hosts construct content before its modality is known. They must
   // supply the final behavior before claiming input or excluding other panels.

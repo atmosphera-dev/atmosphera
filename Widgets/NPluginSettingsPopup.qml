@@ -8,6 +8,40 @@ import qs.Widgets
 
 Popup {
   id: root
+  property var feedback: null
+  property Item feedbackOrigin: null
+  // The session fences completions. The invoking view owns receipts so a
+  // receipt can survive the popup's own close.
+  property var _receipt: null
+
+  function report(kind, description) {
+    if (!_presenting)
+      return;
+    const title = I18n.tr("panels.plugins.title");
+    const receipt = _receipt;
+    if (receipt) {
+      if (receipt.host?.generation === receipt.generation)
+        receipt.host?.showToast(receipt.item, {
+                                  kind: kind,
+                                  title: title,
+                                  description: description
+                                });
+    } else if (kind === "error") {
+      ToastService.showError(title, description);
+    } else {
+      ToastService.showNotice(title, description);
+    }
+  }
+  readonly property var tooltipApi: feedback || screen ? popupFeedback : null
+
+  PluginViewFeedback {
+    id: popupFeedback
+    view: root.contentItem
+    api: root
+    screen: root.feedback?.screen ?? root.screen
+    available: root.visible && (!root.feedback || root.feedback.current)
+  }
+
   modal: true
   closePolicy: Popup.NoAutoClose
   dim: false
@@ -122,12 +156,12 @@ Popup {
       root.settingsCompleted(result);
     }
     onOpeningFailed: {
-      ToastService.showError(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.settings-error-not-loaded"));
+      root.report("error", I18n.tr("panels.plugins.settings-error-not-loaded"));
       root._finishPresentation();
     }
     onSaved: {
       if (root.showToastOnSave)
-        ToastService.showNotice(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.settings-saved"));
+        root.report("notice", I18n.tr("panels.plugins.settings-saved"));
     }
   }
 
@@ -170,6 +204,7 @@ Popup {
         }
 
         AtmoIconButton {
+          tooltipApi: root.tooltipApi
           icon: Icon.close
           tooltipText: I18n.tr("common.close")
           enabled: !root.busy
@@ -441,6 +476,7 @@ Popup {
       _releasePluginPresentation();
     _releasePluginPresentation = null;
     _presenting = false;
+    _receipt = null;
     presentationClosed();
   }
 
@@ -461,6 +497,11 @@ Popup {
     if (_presenting)
       return false;
     _presenting = true;
+    _receipt = feedback ? {
+                            host: feedback,
+                            item: feedbackOrigin,
+                            generation: feedback.generation
+                          } : null;
     const opened = select();
     if (opened && _presenting) {
       const key = manifest.compositeKey || manifest.id;

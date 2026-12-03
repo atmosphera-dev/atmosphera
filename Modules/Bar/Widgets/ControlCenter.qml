@@ -14,6 +14,7 @@ AtmoIconButton {
 
   property ShellScreen screen
   property var pluginApi
+  tooltipApi: root.pluginApi
 
   // Standalone uses have no bar host.
   readonly property var layout: pluginApi?.layoutFor(root)

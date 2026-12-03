@@ -7,6 +7,7 @@ import Quickshell.Wayland
 import Quickshell.Widgets
 import qs.Commons
 import qs.Services.Compositor
+import qs.Services.Plugins
 import qs.Services.System
 import qs.Services.UI
 import qs.Widgets
@@ -963,10 +964,19 @@ Loader {
               id: dockContent
               anchors.fill: parent
               dockRoot: root
+              tooltipApi: dockFeedback
               extraTop: dockContainerWrapper.extraTop
               extraBottom: dockContainerWrapper.extraBottom
               extraLeft: dockContainerWrapper.extraLeft
               extraRight: dockContainerWrapper.extraRight
+            }
+
+            PluginViewFeedback {
+              id: dockFeedback
+              view: dockContent
+              api: dockWindow
+              screen: root.modelData
+              available: dockWindow.visible && !root.hidden
             }
           }
         }

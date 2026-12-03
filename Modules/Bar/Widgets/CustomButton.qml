@@ -208,6 +208,7 @@ Item {
 
   BarPill {
     id: pill
+    tooltipApi: root.pluginApi
     barLayout: root.layout
 
     visible: _pillVisible

@@ -6,6 +6,7 @@ import qs.Widgets
 
 RowLayout {
   id: root
+  property var tooltipApi: null
 
   property real from: 0
   property real to: 1
@@ -57,6 +58,7 @@ RowLayout {
     Layout.fillWidth: true
 
     NLabel {
+      tooltipApi: root.tooltipApi
       label: root.label
       description: root.description
       visible: root.label !== "" || root.description !== ""
@@ -107,6 +109,7 @@ RowLayout {
       enabled: root.enabled
       baseSize: Style.baseWidgetSize * 0.8
       tooltipText: I18n.tr("common.reset")
+      tooltipApi: root.tooltipApi
       onClicked: root.moved(root.defaultValue)
       anchors.right: parent.right
       anchors.verticalCenter: parent.verticalCenter

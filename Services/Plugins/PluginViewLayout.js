@@ -27,6 +27,8 @@ function openSettings(api, item, options) {
 }
 
 function feedbackFor(api, item) {
+  if (!api)
+    return null;
   for (let host = item; host; host = host.parent) {
     const feedback = host._pluginViewFeedback ?? host._pluginPresentation?.feedback;
     if (feedback)

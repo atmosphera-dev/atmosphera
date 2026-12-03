@@ -54,6 +54,8 @@ QtObject {
   }
 
   function showToast(item, request): bool {
+    if (!accepts(api, item))
+      return false;
     const owner = root;
     const origin = {
       view: view,
@@ -68,9 +70,9 @@ QtObject {
     return (typeof content === "string" && content.length > 0) || (Array.isArray(content) && content.length > 0 && content.every(row => Array.isArray(row)));
   }
 
-  function showTooltip(item, content, options): bool {
+  function showTooltip(item, content, options: var): bool {
     const target = options?.anchor ?? item;
-    if (!Settings.data.ui.tooltipsEnabled || !contains(target) || !validContent(content))
+    if (!Settings.data.ui.tooltipsEnabled || !accepts(api, item) || !contains(target) || !validContent(content))
       return false;
     if (tip && requester === item && anchor === target && tipCurrent) {
       tip.updateContent(content);
@@ -97,14 +99,14 @@ QtObject {
     return true;
   }
 
-  function updateTooltip(item, content, target): bool {
+  function updateTooltip(item, content, target = undefined): bool {
     if (!tip || !tipCurrent || requester !== item || anchor !== (target ?? item) || !validContent(content))
       return false;
     tip.updateContent(content);
     return true;
   }
 
-  function hideTooltip(item, target, options): bool {
+  function hideTooltip(item, target = undefined, options: var): bool {
     if (!tip || requester !== item || anchor !== (target ?? item))
       return false;
     if (options?.immediate || !tip.visible)
