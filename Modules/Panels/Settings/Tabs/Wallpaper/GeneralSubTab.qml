@@ -9,6 +9,8 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
+
+  property var feedback: null
   spacing: Style.marginL
   Layout.fillWidth: true
 
@@ -39,6 +41,7 @@ ColumnLayout {
       }
 
       AtmoIconButton {
+        tooltipApi: root.feedback
         icon: Icon.wallpaperSelector
         tooltipText: I18n.tr("tooltips.wallpaper-selector")
         onClicked: PanelService.getPanel("wallpaperPanel", root.screen)?.toggle()
@@ -206,9 +209,16 @@ ColumnLayout {
         // Report what the owner actually did, after it did it.
         ImageCacheService.clearRepresentations(function (result) {
           if (result.ok)
-            ToastService.showNotice(I18n.tr("panels.wallpaper.settings-clear-cache-toast"));
+            root.feedback?.showToast(root, {
+                                       kind: "notice",
+                                       title: I18n.tr("panels.wallpaper.settings-clear-cache-toast")
+                                     });
           else
-            ToastService.showError(I18n.tr("panels.wallpaper.settings-clear-cache-label"), result.reason);
+            root.feedback?.showToast(root, {
+                                       kind: "error",
+                                       title: I18n.tr("panels.wallpaper.settings-clear-cache-label"),
+                                       description: result.reason
+                                     });
         });
       }
     }

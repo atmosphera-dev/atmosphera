@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -10,6 +12,8 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
+
+  property var feedback: null
   spacing: Style.marginL
   Layout.fillWidth: true
 
@@ -215,6 +219,7 @@ ColumnLayout {
     }
 
     AtmoIconButton {
+      tooltipApi: root.feedback
       icon: Icon.filter
       tooltipText: root.showOnlyActive ? I18n.tr("actions.show-all") : I18n.tr("actions.show-active-only")
 
@@ -279,11 +284,13 @@ ColumnLayout {
           onClicked: root.toggleTemplate(chip.modelData.id)
           onEntered: {
             if (chip.modelData.tooltip) {
-              TooltipService.show(chip, chip.modelData.tooltip, "bottom");
+              root.feedback?.showTooltip(chip, chip.modelData.tooltip, {
+                                           side: "bottom"
+                                         });
             }
           }
           onExited: {
-            TooltipService.hide();
+            root.feedback?.hideTooltip(chip);
           }
         }
       }

@@ -7,6 +7,7 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
+  property var feedback: null
 
   property real selectedScaleRatio: 1.0
   property string selectedBarPosition: "top"
@@ -310,6 +311,7 @@ ColumnLayout {
       }
 
       NValueSlider {
+        tooltipApi: root.feedback
         Layout.fillWidth: true
         from: 0.8
         to: 1.2
@@ -498,6 +500,7 @@ ColumnLayout {
           Layout.fillWidth: true
         }
         NValueSlider {
+          tooltipApi: root.feedback
           Layout.fillWidth: true
           Layout.topMargin: Style.marginXS
           from: 0

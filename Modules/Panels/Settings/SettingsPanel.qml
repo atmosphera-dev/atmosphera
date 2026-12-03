@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -310,6 +312,7 @@ SmartPanel {
       id: settingsContent
       anchors.fill: parent
       screen: root.screen
+      feedback: root.panelFeedback
       onCloseRequested: root.close()
       Component.onCompleted: {
         root._settingsContent = settingsContent;

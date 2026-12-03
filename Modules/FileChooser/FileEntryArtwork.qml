@@ -1,12 +1,16 @@
 import QtQuick
 import qs.Commons
 import qs.Services.Files
-import qs.Services.UI
 import qs.Widgets
 
 // One async artwork graph for grid, compact and details; off means no sources.
 Item {
   id: root
+  property alias tooltipApi: tooltipRoute.api
+  readonly property string presentationIdentity: thumbnailActive ? path : ""
+  HostTooltip {
+    id: tooltipRoute
+  }
   required property string name
   required property string path
   required property bool directory
@@ -17,12 +21,12 @@ Item {
   readonly property string previewKind: directory ? "" : FileTypes.previewKind(name)
   readonly property bool previewUnavailable: thumbnail.imageState === "unavailable"
   readonly property string previewError: thumbnail.errorReason
-  readonly property string previewTooltip: errorHover.hovered && previewUnavailable ? I18n.tr("widgets.file-picker.preview-unavailable") + ": " + previewError : ""
+  readonly property string previewTooltip: thumbnailActive && errorHover.hovered && previewUnavailable ? I18n.tr("widgets.file-picker.preview-unavailable") + ": " + previewError : ""
   onPreviewTooltipChanged: {
     if (previewTooltip)
-      TooltipService.show(root, previewTooltip);
+      tooltipRoute.show(root, previewTooltip);
     else
-      TooltipService.hide(root);
+      tooltipRoute.hide(root, root);
   }
   opacity: descriptor.hidden ? .5 : 1
   layer.enabled: true

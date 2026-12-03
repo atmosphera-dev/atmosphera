@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -9,6 +11,8 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
+
+  property var feedback: null
   spacing: Style.marginL
   Layout.fillWidth: true
 
@@ -78,6 +82,7 @@ ColumnLayout {
       model: Registry.pluginSources || []
 
       delegate: NBox {
+        required property var modelData
         Layout.fillWidth: true
         implicitHeight: sourceRow.implicitHeight + Style.margin2L
         color: AtmoColor.mSurface
@@ -113,6 +118,7 @@ ColumnLayout {
           }
 
           AtmoIconButton {
+            tooltipApi: root.feedback
             icon: Icon.edit
             tooltipText: I18n.tr("panels.plugins.sources-edit-tooltip")
             baseSize: Style.baseWidgetSize * 0.7
@@ -123,6 +129,7 @@ ColumnLayout {
           }
 
           AtmoIconButton {
+            tooltipApi: root.feedback
             icon: Icon.trash
             tooltipText: I18n.tr("panels.plugins.sources-remove-tooltip")
             baseSize: Style.baseWidgetSize * 0.7
@@ -136,7 +143,11 @@ ColumnLayout {
             baseSize: Style.baseWidgetSize * 0.7
             onToggled: checked => {
               Registry.setSourceEnabled(modelData.url, checked);
-              ToastService.showNotice(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.refresh-refreshing"));
+              root.feedback?.showToast(root, {
+                                         kind: "notice",
+                                         title: I18n.tr("panels.plugins.title"),
+                                         description: I18n.tr("panels.plugins.refresh-refreshing")
+                                       });
             }
           }
         }
@@ -218,6 +229,7 @@ ColumnLayout {
         }
 
         AtmoIconButton {
+          tooltipApi: root.feedback
           icon: Icon.folder
           tooltipText: I18n.tr("panels.plugins.sources-add-dialog-browse")
           border.width: 0
@@ -268,10 +280,18 @@ ColumnLayout {
             var url = root.normalizeSourceUrl(sourceUrlInput.text);
             var success = sourceDialog.editingUrl ? Registry.editPluginSource(sourceDialog.editingUrl, sourceNameInput.text, url) : Registry.addPluginSource(sourceNameInput.text, url);
             if (success) {
-              ToastService.showNotice(I18n.tr("panels.plugins.title"), sourceDialog.editingUrl ? I18n.tr("panels.plugins.sources-edit-dialog-success") : I18n.tr("panels.plugins.sources-add-dialog-success"));
+              root.feedback?.showToast(root, {
+                                         kind: "notice",
+                                         title: I18n.tr("panels.plugins.title"),
+                                         description: sourceDialog.editingUrl ? I18n.tr("panels.plugins.sources-edit-dialog-success") : I18n.tr("panels.plugins.sources-add-dialog-success")
+                                       });
               sourceDialog.close();
             } else {
-              ToastService.showError(I18n.tr("panels.plugins.title"), sourceDialog.editingUrl ? I18n.tr("panels.plugins.sources-edit-dialog-error") : I18n.tr("panels.plugins.sources-add-dialog-error"));
+              root.feedback?.showToast(root, {
+                                         kind: "error",
+                                         title: I18n.tr("panels.plugins.title"),
+                                         description: sourceDialog.editingUrl ? I18n.tr("panels.plugins.sources-edit-dialog-error") : I18n.tr("panels.plugins.sources-add-dialog-error")
+                                       });
             }
           }
         }

@@ -10,6 +10,7 @@ import "Helpers/LauncherSelection.js" as LauncherSelection
 import "Providers"
 import qs.Commons
 import qs.Services.Keyboard
+import qs.Services.Plugins
 import qs.Services.UI
 import qs.Widgets
 
@@ -22,6 +23,13 @@ Rectangle {
   property var screen: null
   property bool isOpen: false
   property int _feedbackGeneration: 0
+  readonly property PluginViewFeedback tooltipApi: PluginViewFeedback {
+    view: root
+    api: root
+    screen: root.screen
+    available: root.isOpen
+    generation: root._feedbackGeneration
+  }
   property var actionSession: null
   enabled: isOpen && visible
   signal requestClose
@@ -600,32 +608,42 @@ Rectangle {
       // Check if auto-paste is enabled and provider/item supports it
       if (Settings.data.appLauncher.autoPasteClipboard && provider && provider.supportsAutoPaste && item.autoPasteText) {
         if (item.onAutoPaste)
-          item.onAutoPaste(resultHost(provider));
+          invokeResultAction(item, item.onAutoPaste);
         pasteText(item.autoPasteText);
         return;
       }
 
       if (item.onActivate)
-        item.onActivate(resultHost(provider));
+        invokeResultAction(item, item.onActivate);
     }
   }
 
+  function invokeResultAction(item, action): void {
+    if (isOpen && typeof action === "function")
+      action(resultHost(item.provider || currentProvider));
+  }
+
   function resultHost(provider): var {
+    const calculator = provider === calcProvider;
     const id = Object.keys(pluginProviderInstances).find(key => pluginProviderInstances[key] === provider);
-    if (!id)
+    if (!id && !calculator)
       return undefined;
     const launcher = root;
     const display = screen;
     const generation = _feedbackGeneration;
-    const current = () => !!launcher && launcher.isOpen && !!display && launcher.screen === display && launcher._feedbackGeneration === generation && LauncherProviderRegistry.getProviderInstance(id) === provider;
+    const current = () => !!launcher && launcher.isOpen && !!display && launcher.screen === display && launcher._feedbackGeneration === generation && (calculator || LauncherProviderRegistry.getProviderInstance(id) === provider);
     let warned = false;
     return Object.freeze({
                            showToast: request => {
-                             if (current())
-                               return ToastService.host.show(request, current, display);
+                             if (current()) {
+                               // Native clipboard receipts have no callback and
+                               // must survive closing the launcher, even queued.
+                               const receipt = calculator && !request?.action;
+                               return ToastService.host.show(request, receipt ? () => true : current, calculator ? null : display);
+                             }
                              if (!warned) {
                                warned = true;
-                               Logger.w("Launcher", "Ignoring feedback from a retired result host", id);
+                               Logger.w("Launcher", "Ignoring feedback from a retired result host", id || "calculator");
                              }
                              return false;
                            }
@@ -877,6 +895,7 @@ Rectangle {
       AtmoIconButton {
         visible: root.showLayoutToggle
         icon: Settings.data.appLauncher.viewMode === "grid" ? "layout-list" : "layout-grid"
+        tooltipApi: root.tooltipApi
         tooltipText: Settings.data.appLauncher.viewMode === "grid" ? I18n.tr("tooltips.list-view") : I18n.tr("tooltips.grid-view")
         customRadius: Style.iRadiusM
         Layout.preferredWidth: searchInput.height
@@ -905,6 +924,7 @@ Rectangle {
           required property string modelData
           required property int index
           icon: root.currentProvider.categoryIcons ? (root.currentProvider.categoryIcons[modelData] || "star") : "star"
+          tooltipApi: root.tooltipApi
           tooltipText: root.currentProvider.getCategoryName ? root.currentProvider.getCategoryName(modelData) : modelData
           tabIndex: index
           checked: categoryTabs.currentIndex === index

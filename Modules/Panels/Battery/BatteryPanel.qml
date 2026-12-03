@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -133,6 +135,7 @@ SmartPanel {
           Repeater {
             model: BatteryService.laptopBatteries
             delegate: ColumnLayout {
+              required property var modelData
               Layout.fillWidth: true
               spacing: Style.marginS
 
@@ -172,10 +175,10 @@ SmartPanel {
                         hoverEnabled: true
                         onEntered: {
                           if (modelData.healthSupported) {
-                            TooltipService.show(batteryInfoItem, `${I18n.tr("battery.battery-health")}: ${Math.round(modelData.healthPercentage)}%`);
+                            root.panelFeedback.showTooltip(batteryInfoItem, `${I18n.tr("battery.battery-health")}: ${Math.round(modelData.healthPercentage)}%`);
                           }
                         }
-                        onExited: TooltipService.hide(batteryInfoItem)
+                        onExited: root.panelFeedback.hideTooltip(batteryInfoItem)
                       }
                     }
 
@@ -235,6 +238,7 @@ SmartPanel {
           Repeater {
             model: BatteryService.bluetoothBatteries
             delegate: ColumnLayout {
+              required property var modelData
               Layout.fillWidth: true
               spacing: Style.marginS
               RowLayout {

@@ -6,6 +6,7 @@ import qs.Widgets
 
 Item {
   id: root
+  property var tooltipApi: null
   required property string name
   required property string path
   required property bool directory
@@ -48,6 +49,7 @@ Item {
     spacing: Style.marginXS
     FileEntryArtwork {
       id: artwork
+      tooltipApi: root.tooltipApi
       Layout.alignment: Qt.AlignHCenter | Qt.AlignTop
       Layout.preferredWidth: root.iconSize
       Layout.preferredHeight: root.iconSize

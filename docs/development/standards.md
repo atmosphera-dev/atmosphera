@@ -22,6 +22,29 @@ Use the Logger singleton:
 - `Logger.e(tag, message)` — error (always shown)
 - `Logger.d(tag, message)` — debug (requires `ATMOSPHERA_DEBUG=1`)
 
+### Toast and tooltip ownership
+
+Visible controls use the feedback capability of their mounted view. The
+native toast service still handles external IPC requests and
+shell-wide operations that need to report without a mounted origin. A
+service notification may outlive the view that happened to initiate the
+operation; do not infer its owner from the focused panel or output.
+
+Native toast sources include IPC and compositor commands; battery, hardware
+health and turbo; clipboard, bindings, input methods and keyboard layout;
+night light, Bluetooth, network and VPN; idle inhibition and power profiles;
+notification and lock-screen state; and service-level plugin lifecycle,
+wallpaper, color scheme and template operations. These keep the native
+notification-output policy. Toast renderers and the native adapters that
+submit validated host requests are not independent notification sources.
+Detached widget-settings dialogs opened from desktop or bar context menus
+also keep their legacy load/save receipts when there is no invoking view
+to own them after the dialog closes. Their hover tips belong to the popup.
+
+`HostTooltip` preserves the singleton route for callers that provide no
+capability. If a host capability is present but rejects a request (for
+example, from a closed view), the control must not fall back to the singleton.
+
 ## Git Hooks
 
 ### pre-commit (tracked, normal validation)

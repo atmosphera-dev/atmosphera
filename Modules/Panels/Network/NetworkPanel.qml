@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -124,14 +126,14 @@ SmartPanel {
                     if (NetworkService.ethernetAvailable) {
                       panelViewMode = "ethernet";
                     } else {
-                      TooltipService.show(parent, I18n.tr("wifi.panel.no-ethernet-devices"));
+                      root.panelFeedback?.showTooltip(parent, I18n.tr("wifi.panel.no-ethernet-devices"));
                     }
                   } else {
                     panelViewMode = "wifi";
                   }
                 }
-                onEntered: TooltipService.show(parent, panelViewMode === "wifi" ? I18n.tr("common.wifi") : I18n.tr("common.ethernet"))
-                onExited: TooltipService.hide()
+                onEntered: root.panelFeedback?.showTooltip(parent, panelViewMode === "wifi" ? I18n.tr("common.wifi") : I18n.tr("common.ethernet"))
+                onExited: root.panelFeedback?.hideTooltip(parent)
               }
             }
 
@@ -150,6 +152,7 @@ SmartPanel {
             }
 
             AtmoIconButton {
+              tooltipApi: root.panelFeedback
               icon: Icon.settings
               tooltipText: I18n.tr("tooltips.open-settings")
               baseSize: Style.baseWidgetSize * 0.8
@@ -157,6 +160,7 @@ SmartPanel {
             }
 
             AtmoIconButton {
+              tooltipApi: root.panelFeedback
               icon: Icon.close
               tooltipText: I18n.tr("common.close")
               baseSize: Style.baseWidgetSize * 0.8
@@ -380,6 +384,7 @@ SmartPanel {
               spacing: Style.marginM
 
               WifiPrefs.WifiSubTab {
+                feedback: root.panelFeedback
                 showOnlyLists: true
               }
             }
@@ -447,6 +452,7 @@ SmartPanel {
                     model: NetworkService.ethernetInterfaces || []
                     delegate: NBox {
                       id: ethItem
+                      required property var modelData
 
                       function getContentColors(defaultColors = [AtmoColor.mSurface, AtmoColor.mOnSurface]) {
                         if (modelData.connected) {
@@ -571,6 +577,7 @@ SmartPanel {
 
                           // Info button on the right
                           AtmoIconButton {
+                            tooltipApi: root.panelFeedback
                             icon: Icon.info
                             tooltipText: I18n.tr("common.info")
                             baseSize: Style.baseWidgetSize * 0.75
@@ -627,6 +634,7 @@ SmartPanel {
 
                           // Grid/List toggle
                           AtmoIconButton {
+                            tooltipApi: root.panelFeedback
                             anchors.top: parent.top
                             anchors.right: parent.right
                             anchors.margins: Style.marginS
@@ -671,8 +679,8 @@ SmartPanel {
                                 MouseArea {
                                   anchors.fill: parent
                                   hoverEnabled: true
-                                  onEntered: TooltipService.show(parent, I18n.tr("wifi.panel.interface"))
-                                  onExited: TooltipService.hide()
+                                  onEntered: root.panelFeedback?.showTooltip(parent, I18n.tr("wifi.panel.interface"))
+                                  onExited: root.panelFeedback?.hideTooltip(parent)
                                 }
                               }
                               NText {
@@ -693,13 +701,18 @@ SmartPanel {
                                   enabled: ((NetworkService.activeEthernetDetails.ifname || "").length > 0) || ((NetworkService.activeEthernetIf || "").length > 0)
                                   hoverEnabled: true
                                   cursorShape: Qt.PointingHandCursor
-                                  onEntered: TooltipService.show(parent, I18n.tr("tooltips.copy-address"))
-                                  onExited: TooltipService.hide()
+                                  onEntered: root.panelFeedback?.showTooltip(parent, I18n.tr("tooltips.copy-address"))
+                                  onExited: root.panelFeedback?.hideTooltip(parent)
                                   onClicked: {
                                     const value = (NetworkService.activeEthernetDetails.ifname && NetworkService.activeEthernetDetails.ifname.length > 0) ? NetworkService.activeEthernetDetails.ifname : (NetworkService.activeEthernetIf || "");
                                     if (value.length > 0) {
                                       Quickshell.execDetached(["wl-copy", value]);
-                                      ToastService.showNotice(I18n.tr("common.ethernet"), I18n.tr("common.copied-to-clipboard"), "ethernet");
+                                      root.panelFeedback?.showToast(mainColumn, {
+                                                                      kind: "notice",
+                                                                      title: I18n.tr("common.ethernet"),
+                                                                      description: I18n.tr("common.copied-to-clipboard"),
+                                                                      icon: "ethernet"
+                                                                    });
                                     }
                                   }
                                 }
@@ -719,8 +732,8 @@ SmartPanel {
                                 MouseArea {
                                   anchors.fill: parent
                                   hoverEnabled: true
-                                  onEntered: TooltipService.show(parent, I18n.tr("bluetooth.panel.device-address"))
-                                  onExited: TooltipService.hide()
+                                  onEntered: root.panelFeedback?.showTooltip(parent, I18n.tr("bluetooth.panel.device-address"))
+                                  onExited: root.panelFeedback?.hideTooltip(parent)
                                 }
                               }
                               NText {
@@ -739,13 +752,18 @@ SmartPanel {
                                   enabled: (NetworkService.activeEthernetDetails.hwAddr || "").length > 0
                                   hoverEnabled: true
                                   cursorShape: Qt.PointingHandCursor
-                                  onEntered: TooltipService.show(parent, I18n.tr("tooltips.copy-address"))
-                                  onExited: TooltipService.hide()
+                                  onEntered: root.panelFeedback?.showTooltip(parent, I18n.tr("tooltips.copy-address"))
+                                  onExited: root.panelFeedback?.hideTooltip(parent)
                                   onClicked: {
                                     const value = NetworkService.activeEthernetDetails.hwAddr || "";
                                     if (value.length > 0) {
                                       Quickshell.execDetached(["wl-copy", value]);
-                                      ToastService.showNotice(I18n.tr("common.ethernet"), I18n.tr("common.copied-to-clipboard"), "ethernet");
+                                      root.panelFeedback?.showToast(mainColumn, {
+                                                                      kind: "notice",
+                                                                      title: I18n.tr("common.ethernet"),
+                                                                      description: I18n.tr("common.copied-to-clipboard"),
+                                                                      icon: "ethernet"
+                                                                    });
                                     }
                                   }
                                 }
@@ -765,8 +783,8 @@ SmartPanel {
                                 MouseArea {
                                   anchors.fill: parent
                                   hoverEnabled: true
-                                  onEntered: TooltipService.show(parent, I18n.tr("wifi.panel.link-speed"))
-                                  onExited: TooltipService.hide()
+                                  onEntered: root.panelFeedback?.showTooltip(parent, I18n.tr("wifi.panel.link-speed"))
+                                  onExited: root.panelFeedback?.hideTooltip(parent)
                                 }
                               }
                               NText {
@@ -795,11 +813,11 @@ SmartPanel {
                                 MouseArea {
                                   anchors.fill: parent
                                   hoverEnabled: true
-                                  onEntered: TooltipService.show(parent, root.ipVersion === 4 ? I18n.tr("wifi.panel.ipv4") : I18n.tr("wifi.panel.ipv6"))
-                                  onExited: TooltipService.hide()
+                                  onEntered: root.panelFeedback?.showTooltip(parent, root.ipVersion === 4 ? I18n.tr("wifi.panel.ipv4") : I18n.tr("wifi.panel.ipv6"))
+                                  onExited: root.panelFeedback?.hideTooltip(parent)
                                   onClicked: {
                                     root.ipVersion = root.ipVersion === 4 ? 6 : 4;
-                                    TooltipService.show(parent, root.ipVersion === 4 ? I18n.tr("wifi.panel.ipv4") : I18n.tr("wifi.panel.ipv6"));
+                                    root.panelFeedback?.showTooltip(parent, root.ipVersion === 4 ? I18n.tr("wifi.panel.ipv4") : I18n.tr("wifi.panel.ipv6"));
                                   }
                                 }
                               }
@@ -820,13 +838,18 @@ SmartPanel {
                                   enabled: root.ipVersion === 4 ? (NetworkService.activeEthernetDetails.ipv4 || "").length > 0 : (NetworkService.activeEthernetDetails.ipv6 || []).length > 0
                                   hoverEnabled: true
                                   cursorShape: Qt.PointingHandCursor
-                                  onEntered: TooltipService.show(parent, I18n.tr("tooltips.copy-address"))
-                                  onExited: TooltipService.hide()
+                                  onEntered: root.panelFeedback?.showTooltip(parent, I18n.tr("tooltips.copy-address"))
+                                  onExited: root.panelFeedback?.hideTooltip(parent)
                                   onClicked: {
                                     const value = root.ipVersion === 4 ? (NetworkService.activeEthernetDetails.ipv4 || "") : ((NetworkService.activeEthernetDetails.ipv6 || []).join(", ") || "");
                                     if (value.length > 0) {
                                       Quickshell.execDetached(["wl-copy", value]);
-                                      ToastService.showNotice(I18n.tr("common.ethernet"), I18n.tr("common.copied-to-clipboard"), "ethernet");
+                                      root.panelFeedback?.showToast(mainColumn, {
+                                                                      kind: "notice",
+                                                                      title: I18n.tr("common.ethernet"),
+                                                                      description: I18n.tr("common.copied-to-clipboard"),
+                                                                      icon: "ethernet"
+                                                                    });
                                     }
                                   }
                                 }
@@ -846,11 +869,11 @@ SmartPanel {
                                 MouseArea {
                                   anchors.fill: parent
                                   hoverEnabled: true
-                                  onEntered: TooltipService.show(parent, root.ipVersion === 4 ? I18n.tr("wifi.panel.dns") + " (" + I18n.tr("wifi.panel.ipv4") + ")" : I18n.tr("wifi.panel.dns") + " (" + I18n.tr("wifi.panel.ipv6") + ")")
-                                  onExited: TooltipService.hide()
+                                  onEntered: root.panelFeedback?.showTooltip(parent, root.ipVersion === 4 ? I18n.tr("wifi.panel.dns") + " (" + I18n.tr("wifi.panel.ipv4") + ")" : I18n.tr("wifi.panel.dns") + " (" + I18n.tr("wifi.panel.ipv6") + ")")
+                                  onExited: root.panelFeedback?.hideTooltip(parent)
                                   onClicked: {
                                     root.ipVersion = root.ipVersion === 4 ? 6 : 4;
-                                    TooltipService.show(parent, root.ipVersion === 4 ? I18n.tr("wifi.panel.dns") + " (" + I18n.tr("wifi.panel.ipv4") + ")" : I18n.tr("wifi.panel.dns") + " (" + I18n.tr("wifi.panel.ipv6") + ")");
+                                    root.panelFeedback?.showTooltip(parent, root.ipVersion === 4 ? I18n.tr("wifi.panel.dns") + " (" + I18n.tr("wifi.panel.ipv4") + ")" : I18n.tr("wifi.panel.dns") + " (" + I18n.tr("wifi.panel.ipv6") + ")");
                                   }
                                 }
                               }
@@ -871,13 +894,18 @@ SmartPanel {
                                   enabled: root.ipVersion === 4 ? (NetworkService.activeEthernetDetails.dns4 || []).length > 0 : (NetworkService.activeEthernetDetails.dns6 || []).length > 0
                                   hoverEnabled: true
                                   cursorShape: Qt.PointingHandCursor
-                                  onEntered: TooltipService.show(parent, I18n.tr("tooltips.copy-address"))
-                                  onExited: TooltipService.hide()
+                                  onEntered: root.panelFeedback?.showTooltip(parent, I18n.tr("tooltips.copy-address"))
+                                  onExited: root.panelFeedback?.hideTooltip(parent)
                                   onClicked: {
                                     const value = root.ipVersion === 4 ? ((NetworkService.activeEthernetDetails.dns4 || []).join(", ") || "") : ((NetworkService.activeEthernetDetails.dns6 || []).join(", ") || "");
                                     if (value.length > 0) {
                                       Quickshell.execDetached(["wl-copy", value]);
-                                      ToastService.showNotice(I18n.tr("common.ethernet"), I18n.tr("common.copied-to-clipboard"), "ethernet");
+                                      root.panelFeedback?.showToast(mainColumn, {
+                                                                      kind: "notice",
+                                                                      title: I18n.tr("common.ethernet"),
+                                                                      description: I18n.tr("common.copied-to-clipboard"),
+                                                                      icon: "ethernet"
+                                                                    });
                                     }
                                   }
                                 }
@@ -897,11 +925,11 @@ SmartPanel {
                                 MouseArea {
                                   anchors.fill: parent
                                   hoverEnabled: true
-                                  onEntered: TooltipService.show(parent, root.ipVersion === 4 ? I18n.tr("common.gateway") + " (" + I18n.tr("wifi.panel.ipv4") + ")" : I18n.tr("common.gateway") + " (" + I18n.tr("wifi.panel.ipv6") + ")")
-                                  onExited: TooltipService.hide()
+                                  onEntered: root.panelFeedback?.showTooltip(parent, root.ipVersion === 4 ? I18n.tr("common.gateway") + " (" + I18n.tr("wifi.panel.ipv4") + ")" : I18n.tr("common.gateway") + " (" + I18n.tr("wifi.panel.ipv6") + ")")
+                                  onExited: root.panelFeedback?.hideTooltip(parent)
                                   onClicked: {
                                     root.ipVersion = root.ipVersion === 4 ? 6 : 4;
-                                    TooltipService.show(parent, root.ipVersion === 4 ? I18n.tr("common.gateway") + " (" + I18n.tr("wifi.panel.ipv4") + ")" : I18n.tr("common.gateway") + " (" + I18n.tr("wifi.panel.ipv6") + ")");
+                                    root.panelFeedback?.showTooltip(parent, root.ipVersion === 4 ? I18n.tr("common.gateway") + " (" + I18n.tr("wifi.panel.ipv4") + ")" : I18n.tr("common.gateway") + " (" + I18n.tr("wifi.panel.ipv6") + ")");
                                   }
                                 }
                               }
@@ -922,13 +950,18 @@ SmartPanel {
                                   enabled: root.ipVersion === 4 ? (NetworkService.activeEthernetDetails.gateway4 || "").length > 0 : (NetworkService.activeEthernetDetails.gateway6 || []).length > 0
                                   hoverEnabled: true
                                   cursorShape: Qt.PointingHandCursor
-                                  onEntered: TooltipService.show(parent, I18n.tr("tooltips.copy-address"))
-                                  onExited: TooltipService.hide()
+                                  onEntered: root.panelFeedback?.showTooltip(parent, I18n.tr("tooltips.copy-address"))
+                                  onExited: root.panelFeedback?.hideTooltip(parent)
                                   onClicked: {
                                     const value = root.ipVersion === 4 ? (NetworkService.activeEthernetDetails.gateway4 || "") : ((NetworkService.activeEthernetDetails.gateway6 || []).join(", ") || "");
                                     if (value.length > 0) {
                                       Quickshell.execDetached(["wl-copy", value]);
-                                      ToastService.showNotice(I18n.tr("common.ethernet"), I18n.tr("common.copied-to-clipboard"), "ethernet");
+                                      root.panelFeedback?.showToast(mainColumn, {
+                                                                      kind: "notice",
+                                                                      title: I18n.tr("common.ethernet"),
+                                                                      description: I18n.tr("common.copied-to-clipboard"),
+                                                                      icon: "ethernet"
+                                                                    });
                                     }
                                   }
                                 }

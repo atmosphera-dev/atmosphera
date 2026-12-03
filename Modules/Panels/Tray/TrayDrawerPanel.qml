@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
@@ -181,6 +183,7 @@ SmartPanel {
         model: root.trayValues
 
         delegate: Item {
+          required property var modelData
           width: root.cellSize
           height: root.cellSize
 
@@ -232,7 +235,9 @@ SmartPanel {
                     PanelService.openedPanel.close();
                   }
                 } else if (mouse.button === Qt.RightButton) {
-                  TooltipService.hideImmediately();
+                  root.panelFeedback.hideTooltip(trayIcon, trayIcon, {
+                                                   immediate: true
+                                                 });
 
                   if (panelContent.popupMenuWindow && panelContent.popupMenuWindow.visible) {
                     panelContent.popupMenuWindow.close();
@@ -277,9 +282,11 @@ SmartPanel {
                 if (panelContent.popupMenuWindow) {
                   panelContent.popupMenuWindow.close();
                 }
-                TooltipService.show(trayIcon, modelData.tooltipTitle || modelData.name || modelData.id || "Tray Item", BarService.getTooltipDirection(root.screen?.name));
+                root.panelFeedback.showTooltip(trayIcon, modelData.tooltipTitle || modelData.name || modelData.id || "Tray Item", {
+                                                 side: BarService.getTooltipDirection(root.screen?.name)
+                                               });
               }
-              onExited: TooltipService.hide()
+              onExited: root.panelFeedback.hideTooltip(trayIcon)
             }
           }
         }

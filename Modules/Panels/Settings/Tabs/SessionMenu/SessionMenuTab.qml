@@ -8,6 +8,8 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
+
+  property var feedback: null
   spacing: 0
 
   property var _activeDialog: null
@@ -145,6 +147,7 @@ ColumnLayout {
 
       var dialog = component.createObject(Overlay.overlay, {
                                             "entryIndex": index,
+                                            "feedback": root.feedback,
                                             "entryData": entry,
                                             "entryId": entry.id,
                                             "entryText": entry.text
@@ -257,6 +260,7 @@ ColumnLayout {
 
     GeneralSubTab {}
     ActionsSubTab {
+      feedback: root.feedback
       entriesModel: root.entriesModel
       updateEntry: root.updateEntry
       reorderEntries: root.reorderEntries

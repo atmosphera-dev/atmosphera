@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Layouts
 import qs.Commons
@@ -5,6 +7,7 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
+  property var feedback: null
   Layout.fillWidth: true
   enabled: Settings.data.desktopWidgets.enabled
   spacing: Style.marginL
@@ -72,6 +75,7 @@ ColumnLayout {
         }
 
         AtmoIconButton {
+          tooltipApi: root.feedback
           baseSize: 24
           icon: Icon.chevronUp
           tooltipText: I18n.tr("panels.desktop-widgets.menu-move-up")
@@ -80,6 +84,7 @@ ColumnLayout {
         }
 
         AtmoIconButton {
+          tooltipApi: root.feedback
           baseSize: 24
           icon: Icon.chevronDown
           tooltipText: I18n.tr("panels.desktop-widgets.menu-move-down")
@@ -95,6 +100,7 @@ ColumnLayout {
     }
 
     NHeader {
+      tooltipApi: root.feedback
       label: I18n.tr("panels.desktop-widgets.menu-add-item")
       visible: _unaddedItems().length > 0
     }
@@ -103,6 +109,7 @@ ColumnLayout {
       model: _unaddedItems()
 
       RowLayout {
+        required property var modelData
         Layout.fillWidth: true
         spacing: Style.marginS
 
@@ -156,7 +163,8 @@ ColumnLayout {
   }
 
   function _removeItem(index) {
-    if (!_modelCurrent()) return;
+    if (!_modelCurrent())
+      return;
     var items = (Settings.data.desktopContextMenu.items || []).slice();
     if (index >= 0 && index < items.length) {
       items.splice(index, 1);
@@ -165,7 +173,8 @@ ColumnLayout {
   }
 
   function _swapItems(a, b) {
-    if (!_modelCurrent()) return;
+    if (!_modelCurrent())
+      return;
     var items = (Settings.data.desktopContextMenu.items || []).slice();
     if (a >= 0 && a < items.length && b >= 0 && b < items.length) {
       var temp = items[a];

@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -14,6 +16,8 @@ import qs.Widgets
 
 Item {
   id: root
+
+  property var feedback: null
   Layout.fillWidth: true
   implicitHeight: mainLayout.implicitHeight
 
@@ -406,6 +410,7 @@ Item {
         spacing: Style.marginM
 
         NImageRounded {
+          tooltipApi: root.feedback
           Layout.preferredWidth: Style.fontSizeXXL * 2
           Layout.preferredHeight: Style.fontSizeXXL * 2
           fallbackIcon: "wifi"
@@ -635,6 +640,7 @@ Item {
     id: nboxDelegate
     NBox {
       id: networkItem
+      required property var modelData
 
       readonly property bool isBusy: NetworkService.connectingTo === modelData.ssid || NetworkService.disconnectingFrom === modelData.ssid || NetworkService.forgettingNetwork === modelData.ssid
       readonly property bool isExpanded: root.infoSsid === modelData.ssid
@@ -685,8 +691,8 @@ Item {
             MouseArea {
               anchors.fill: parent
               hoverEnabled: true
-              onEntered: TooltipService.show(parent, NetworkService.getSignalInfo(modelData.signal, modelData.connected).label + " (" + modelData.signal + "%)")
-              onExited: TooltipService.hide()
+              onEntered: root.feedback?.showTooltip(parent, NetworkService.getSignalInfo(modelData.signal, modelData.connected).label + " (" + modelData.signal + "%)")
+              onExited: root.feedback?.hideTooltip(parent)
             }
           }
 
@@ -800,6 +806,7 @@ Item {
             }
 
             AtmoIconButton {
+              tooltipApi: root.feedback
               visible: modelData.connected && NetworkService.disconnectingFrom !== modelData.ssid
               icon: Icon.info
               tooltipText: I18n.tr("common.info")
@@ -819,6 +826,7 @@ Item {
             }
 
             AtmoIconButton {
+              tooltipApi: root.feedback
               visible: !root.showOnlyLists && modelData.existing && !modelData.connected && !networkItem.isBusy
               icon: Icon.trash
               tooltipText: I18n.tr("tooltips.forget-network")
@@ -879,6 +887,7 @@ Item {
           }
 
           AtmoIconButton {
+            tooltipApi: root.feedback
             anchors.top: parent.top
             anchors.right: parent.right
             anchors.margins: Style.marginS
@@ -921,8 +930,8 @@ Item {
                 MouseArea {
                   anchors.fill: parent
                   hoverEnabled: true
-                  onEntered: TooltipService.show(parent, I18n.tr("wifi.panel.interface"))
-                  onExited: TooltipService.hide()
+                  onEntered: root.feedback?.showTooltip(parent, I18n.tr("wifi.panel.interface"))
+                  onExited: root.feedback?.hideTooltip(parent)
                 }
               }
               NText {
@@ -940,13 +949,18 @@ Item {
                   enabled: (NetworkService.activeWifiIf && NetworkService.activeWifiIf.length > 0)
                   hoverEnabled: true
                   cursorShape: Qt.PointingHandCursor
-                  onEntered: TooltipService.show(parent, I18n.tr("tooltips.copy-address"))
-                  onExited: TooltipService.hide()
+                  onEntered: root.feedback?.showTooltip(parent, I18n.tr("tooltips.copy-address"))
+                  onExited: root.feedback?.hideTooltip(parent)
                   onClicked: {
                     const value = NetworkService.activeWifiIf || "";
                     if (value.length > 0) {
                       Quickshell.execDetached(["wl-copy", value]);
-                      ToastService.showNotice(I18n.tr("common.wifi"), I18n.tr("common.copied-to-clipboard"), "wifi");
+                      root.feedback?.showToast(root, {
+                                                 kind: "notice",
+                                                 title: I18n.tr("common.wifi"),
+                                                 description: I18n.tr("common.copied-to-clipboard"),
+                                                 icon: "wifi"
+                                               });
                     }
                   }
                 }
@@ -964,8 +978,8 @@ Item {
                 MouseArea {
                   anchors.fill: parent
                   hoverEnabled: true
-                  onEntered: TooltipService.show(parent, I18n.tr("common.frequency"))
-                  onExited: TooltipService.hide()
+                  onEntered: root.feedback?.showTooltip(parent, I18n.tr("common.frequency"))
+                  onExited: root.feedback?.hideTooltip(parent)
                 }
               }
               NText {
@@ -986,8 +1000,8 @@ Item {
                 MouseArea {
                   anchors.fill: parent
                   hoverEnabled: true
-                  onEntered: TooltipService.show(parent, I18n.tr("wifi.panel.link-speed"))
-                  onExited: TooltipService.hide()
+                  onEntered: root.feedback?.showTooltip(parent, I18n.tr("wifi.panel.link-speed"))
+                  onExited: root.feedback?.hideTooltip(parent)
                 }
               }
               NText {
@@ -1009,11 +1023,11 @@ Item {
                 MouseArea {
                   anchors.fill: parent
                   hoverEnabled: true
-                  onEntered: TooltipService.show(parent, root.ipVersion === 4 ? I18n.tr("wifi.panel.ipv4") : I18n.tr("wifi.panel.ipv6"))
-                  onExited: TooltipService.hide()
+                  onEntered: root.feedback?.showTooltip(parent, root.ipVersion === 4 ? I18n.tr("wifi.panel.ipv4") : I18n.tr("wifi.panel.ipv6"))
+                  onExited: root.feedback?.hideTooltip(parent)
                   onClicked: {
                     root.ipVersion = root.ipVersion === 4 ? 6 : 4;
-                    TooltipService.show(parent, root.ipVersion === 4 ? I18n.tr("wifi.panel.ipv4") : I18n.tr("wifi.panel.ipv6"));
+                    root.feedback?.showTooltip(parent, root.ipVersion === 4 ? I18n.tr("wifi.panel.ipv4") : I18n.tr("wifi.panel.ipv6"));
                   }
                 }
               }
@@ -1028,13 +1042,18 @@ Item {
                   enabled: root.ipVersion === 4 ? !!(NetworkService.activeWifiDetails.ipv4 && NetworkService.activeWifiDetails.ipv4.length > 0) : !!(NetworkService.activeWifiDetails.ipv6 && NetworkService.activeWifiDetails.ipv6.length > 0)
                   hoverEnabled: true
                   cursorShape: Qt.PointingHandCursor
-                  onEntered: TooltipService.show(parent, I18n.tr("tooltips.copy-address"))
-                  onExited: TooltipService.hide()
+                  onEntered: root.feedback?.showTooltip(parent, I18n.tr("tooltips.copy-address"))
+                  onExited: root.feedback?.hideTooltip(parent)
                   onClicked: {
                     const value = root.ipVersion === 4 ? (NetworkService.activeWifiDetails.ipv4 || "") : ((NetworkService.activeWifiDetails.ipv6 || []).join(", ") || "");
                     if (value.length > 0) {
                       Quickshell.execDetached(["wl-copy", value]);
-                      ToastService.showNotice(I18n.tr("common.wifi"), I18n.tr("common.copied-to-clipboard"), "wifi");
+                      root.feedback?.showToast(root, {
+                                                 kind: "notice",
+                                                 title: I18n.tr("common.wifi"),
+                                                 description: I18n.tr("common.copied-to-clipboard"),
+                                                 icon: "wifi"
+                                               });
                     }
                   }
                 }
@@ -1052,11 +1071,11 @@ Item {
                 MouseArea {
                   anchors.fill: parent
                   hoverEnabled: true
-                  onEntered: TooltipService.show(parent, root.ipVersion === 4 ? I18n.tr("wifi.panel.dns") + " (" + I18n.tr("wifi.panel.ipv4") + ")" : I18n.tr("wifi.panel.dns") + " (" + I18n.tr("wifi.panel.ipv6") + ")")
-                  onExited: TooltipService.hide()
+                  onEntered: root.feedback?.showTooltip(parent, root.ipVersion === 4 ? I18n.tr("wifi.panel.dns") + " (" + I18n.tr("wifi.panel.ipv4") + ")" : I18n.tr("wifi.panel.dns") + " (" + I18n.tr("wifi.panel.ipv6") + ")")
+                  onExited: root.feedback?.hideTooltip(parent)
                   onClicked: {
                     root.ipVersion = root.ipVersion === 4 ? 6 : 4;
-                    TooltipService.show(parent, root.ipVersion === 4 ? I18n.tr("wifi.panel.dns") + " (" + I18n.tr("wifi.panel.ipv4") + ")" : I18n.tr("wifi.panel.dns") + " (" + I18n.tr("wifi.panel.ipv6") + ")");
+                    root.feedback?.showTooltip(parent, root.ipVersion === 4 ? I18n.tr("wifi.panel.dns") + " (" + I18n.tr("wifi.panel.ipv4") + ")" : I18n.tr("wifi.panel.dns") + " (" + I18n.tr("wifi.panel.ipv6") + ")");
                   }
                 }
               }
@@ -1071,13 +1090,18 @@ Item {
                   enabled: root.ipVersion === 4 ? !!(NetworkService.activeWifiDetails.dns4 && NetworkService.activeWifiDetails.dns4.length > 0) : !!(NetworkService.activeWifiDetails.dns6 && NetworkService.activeWifiDetails.dns6.length > 0)
                   hoverEnabled: true
                   cursorShape: Qt.PointingHandCursor
-                  onEntered: TooltipService.show(parent, I18n.tr("tooltips.copy-address"))
-                  onExited: TooltipService.hide()
+                  onEntered: root.feedback?.showTooltip(parent, I18n.tr("tooltips.copy-address"))
+                  onExited: root.feedback?.hideTooltip(parent)
                   onClicked: {
                     const value = root.ipVersion === 4 ? ((NetworkService.activeWifiDetails.dns4 || []).join(", ") || "") : ((NetworkService.activeWifiDetails.dns6 || []).join(", ") || "");
                     if (value.length > 0) {
                       Quickshell.execDetached(["wl-copy", value]);
-                      ToastService.showNotice(I18n.tr("common.wifi"), I18n.tr("common.copied-to-clipboard"), "wifi");
+                      root.feedback?.showToast(root, {
+                                                 kind: "notice",
+                                                 title: I18n.tr("common.wifi"),
+                                                 description: I18n.tr("common.copied-to-clipboard"),
+                                                 icon: "wifi"
+                                               });
                     }
                   }
                 }
@@ -1095,11 +1119,11 @@ Item {
                 MouseArea {
                   anchors.fill: parent
                   hoverEnabled: true
-                  onEntered: TooltipService.show(parent, root.ipVersion === 4 ? I18n.tr("common.gateway") + " (" + I18n.tr("wifi.panel.ipv4") + ")" : I18n.tr("common.gateway") + " (" + I18n.tr("wifi.panel.ipv6") + ")")
-                  onExited: TooltipService.hide()
+                  onEntered: root.feedback?.showTooltip(parent, root.ipVersion === 4 ? I18n.tr("common.gateway") + " (" + I18n.tr("wifi.panel.ipv4") + ")" : I18n.tr("common.gateway") + " (" + I18n.tr("wifi.panel.ipv6") + ")")
+                  onExited: root.feedback?.hideTooltip(parent)
                   onClicked: {
                     root.ipVersion = root.ipVersion === 4 ? 6 : 4;
-                    TooltipService.show(parent, root.ipVersion === 4 ? I18n.tr("common.gateway") + " (" + I18n.tr("wifi.panel.ipv4") + ")" : I18n.tr("common.gateway") + " (" + I18n.tr("wifi.panel.ipv6") + ")");
+                    root.feedback?.showTooltip(parent, root.ipVersion === 4 ? I18n.tr("common.gateway") + " (" + I18n.tr("wifi.panel.ipv4") + ")" : I18n.tr("common.gateway") + " (" + I18n.tr("wifi.panel.ipv6") + ")");
                   }
                 }
               }
@@ -1114,13 +1138,18 @@ Item {
                   enabled: root.ipVersion === 4 ? !!(NetworkService.activeWifiDetails.gateway4 && NetworkService.activeWifiDetails.gateway4.length > 0) : !!(NetworkService.activeWifiDetails.gateway6 && NetworkService.activeWifiDetails.gateway6.length > 0)
                   hoverEnabled: true
                   cursorShape: Qt.PointingHandCursor
-                  onEntered: TooltipService.show(parent, I18n.tr("tooltips.copy-address"))
-                  onExited: TooltipService.hide()
+                  onEntered: root.feedback?.showTooltip(parent, I18n.tr("tooltips.copy-address"))
+                  onExited: root.feedback?.hideTooltip(parent)
                   onClicked: {
                     const value = root.ipVersion === 4 ? (NetworkService.activeWifiDetails.gateway4 || "") : ((NetworkService.activeWifiDetails.gateway6 || []).join(", ") || "");
                     if (value.length > 0) {
                       Quickshell.execDetached(["wl-copy", value]);
-                      ToastService.showNotice(I18n.tr("common.wifi"), I18n.tr("common.copied-to-clipboard"), "wifi");
+                      root.feedback?.showToast(root, {
+                                                 kind: "notice",
+                                                 title: I18n.tr("common.wifi"),
+                                                 description: I18n.tr("common.copied-to-clipboard"),
+                                                 icon: "wifi"
+                                               });
                     }
                   }
                 }

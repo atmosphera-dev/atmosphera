@@ -9,6 +9,8 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
+
+  property var feedback: null
   spacing: 0
 
   property var screen
@@ -58,6 +60,7 @@ ColumnLayout {
     currentIndex: subTabBar.currentIndex
 
     GeneralSubTab {
+      feedback: root.feedback
       screen: root.screen
       onOpenMainFolderPicker: root.openMainFolderPicker()
       onOpenMonitorFolderPicker: monitorName => root.openMonitorFolderPicker(monitorName)

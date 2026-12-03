@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -10,6 +12,8 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
+
+  property var feedback: null
   spacing: Style.marginL
   Layout.fillWidth: true
 
@@ -266,6 +270,7 @@ ColumnLayout {
 
             // Inline widget configuration
             BarSettings.MonitorWidgetsConfig {
+              feedback: root.feedback
               visible: widgetConfigButton.expanded
               screen: monitorCard.modelData
               Layout.fillWidth: true

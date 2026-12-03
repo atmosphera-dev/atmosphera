@@ -2,12 +2,23 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import qs.Commons
+import qs.Services.Plugins
 import qs.Widgets
 
 // A local, keyboard-owned menu. Entries and callbacks come from its consumer;
 // the menu knows nothing about breadcrumbs or filesystem operations.
 Popup {
   id: root
+  property PluginViewFeedback tooltipApi: null
+
+  // Popup content is reparented to the window overlay while open.
+  PluginViewFeedback {
+    id: popupFeedback
+    view: body
+    api: root
+    screen: root.tooltipApi?.screen ?? null
+    available: root.visible && (root.tooltipApi?.current ?? false)
+  }
   property string title: ""
   property var entries: []
   property Item returnFocus: null
@@ -140,6 +151,7 @@ Popup {
     Layout.margins: Style.marginS
     ChooserButton {
     visible: root.depth > 0
+    tooltipApi: root.tooltipApi ? popupFeedback : null
     icon: Icon.chevronLeft
     tooltipText: I18n.tr("widgets.file-picker.back")
     onClicked: root.backOrClose()

@@ -2,11 +2,22 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import qs.Commons
+import qs.Services.Plugins
 import qs.Widgets
 
 // Session Menu Entry Settings Dialog Component
 Popup {
   id: root
+  property var feedback: null
+  readonly property var tooltipApi: feedback ? popupFeedback : null
+
+  PluginViewFeedback {
+    id: popupFeedback
+    view: root.contentItem
+    api: root
+    screen: root.feedback?.screen ?? null
+    available: root.visible && (!root.feedback || root.feedback.current)
+  }
 
   property int entryIndex: -1
   property var entryData: null
@@ -88,6 +99,7 @@ Popup {
         }
 
         AtmoIconButton {
+          tooltipApi: root.tooltipApi
           icon: Icon.close
           tooltipText: I18n.tr("common.close")
           onClicked: {
@@ -107,6 +119,7 @@ Popup {
       // Command input
       NTextInput {
         id: commandInput
+        tooltipApi: root.tooltipApi
         Layout.fillWidth: true
         label: I18n.tr("common.command")
         description: I18n.tr("panels.session-menu.entry-settings-command-description")
@@ -160,6 +173,7 @@ Popup {
 
       NKeybindRecorder {
         id: keybindRecorder
+        feedback: root.tooltipApi
         Layout.fillWidth: true
         label: I18n.tr("common.keybind")
         description: I18n.tr("placeholders.keybind-recording")

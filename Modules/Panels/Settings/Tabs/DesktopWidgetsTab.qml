@@ -13,6 +13,8 @@ import qs.Widgets
 ColumnLayout {
   id: root
 
+  property var feedback: null
+
   spacing: Style.marginL
 
   // The containing panel exposes closeRequested; it is not a QQuickItem member.
@@ -93,6 +95,7 @@ ColumnLayout {
       model: Quickshell.screens
 
       NSectionEditor {
+        tooltipApi: root.feedback
         required property var modelData
         readonly property real compositorScale: {
           const info = CompositorService.displayScales[modelData.name];
@@ -137,7 +140,9 @@ ColumnLayout {
     Layout.bottomMargin: Style.marginM
   }
 
-  DesktopMenuSubTab {}
+  DesktopMenuSubTab {
+    feedback: root.feedback
+  }
 
   AtmoWidgetAppearance {
     blendStrength: Settings.data.desktopWidgets.iconBlendStrength
@@ -156,6 +161,8 @@ ColumnLayout {
   // Shared Plugin Settings Popup
   NPluginSettingsPopup {
     id: pluginSettingsDialog
+    feedback: root.feedback
+    feedbackOrigin: root
     registerPresentation: SettingsPanelService.registerEditorPresentation
     parent: Overlay.overlay
     showToastOnSave: false

@@ -4,11 +4,19 @@ import Quickshell
 import Quickshell.Wayland
 import qs.Commons
 import qs.Services.Files
+import qs.Services.Plugins
 import qs.Widgets
 
 PanelWindow {
   id: root
   required property var request
+  PluginViewFeedback {
+    id: feedback
+    view: root.contentItem
+    api: root
+    screen: root.screen
+    available: root.visible && !root.request.settled
+  }
   readonly property var operations: request.browser.operations
   readonly property bool deleteConfirmOpen: operations.pendingDelete.length > 0
   function operationState() {
@@ -375,12 +383,14 @@ PanelWindow {
     }
       FileChooserHeader {
       id: header
+      tooltipApi: feedback
       Layout.fillWidth: true
       request: root.request
       onListingFocusRequested: listing.focusNavigation()
     }
       ChooserButton {
       icon: Icon.close
+      tooltipApi: feedback
       tooltipText: I18n.tr("common.close")
       onClicked: root.request.cancel()
     }
@@ -410,6 +420,7 @@ PanelWindow {
       Layout.preferredWidth: nameField.inputItem.implicitHeight
       Layout.preferredHeight: nameField.inputItem.implicitHeight
       icon: Icon.filter
+      tooltipApi: feedback
       visible: root.request.method === "save"
       tooltipText: I18n.tr("widgets.file-picker.filter-by-name")
       Accessible.checkable: true
@@ -436,6 +447,7 @@ PanelWindow {
       spacing: 0
       FilePlacesRail {
       id: rail
+      tooltipApi: feedback
       Layout.minimumWidth: implicitWidth
       Layout.maximumWidth: implicitWidth
       Layout.preferredWidth: implicitWidth
@@ -458,6 +470,7 @@ PanelWindow {
     }
       FileListing {
       id: listing
+      tooltipApi: feedback
       Layout.fillWidth: true
       Layout.fillHeight: true
       request: root.request
@@ -472,6 +485,7 @@ PanelWindow {
     }
       FileQuickLook {
       id: quickLook
+      tooltipApi: feedback
       keyFocusOwner: listing
       anchors.fill: parent
       preview: filePreview
@@ -493,6 +507,7 @@ PanelWindow {
     }
       FileChooserFooter {
       id: footer
+      tooltipApi: feedback
       Layout.fillWidth: true
       Layout.margins: Style.marginL
       request: root.request

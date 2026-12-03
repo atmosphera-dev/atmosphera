@@ -10,6 +10,8 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
+
+  property var feedback: null
   spacing: 0
 
   // Helper functions to update arrays immutably
@@ -90,7 +92,12 @@ ColumnLayout {
                                      onChanged: function (action, initial) {
                                        BarService.widgetsRevision++;
                                        if (action === "remove" && initial.id === "ControlCenter" && BarService.lookupWidget("ControlCenter") === undefined)
-                                         ToastService.showWarning(I18n.tr("toast.missing-control-center.label"), I18n.tr("toast.missing-control-center.description"), 6000);
+                                         root.feedback?.showToast(root, {
+                                                                    kind: "warning",
+                                                                    title: I18n.tr("toast.missing-control-center.label"),
+                                                                    description: I18n.tr("toast.missing-control-center.description"),
+                                                                    durationMs: 6000
+                                                                  });
                                      }
                                    }, section, index);
   }
@@ -216,8 +223,8 @@ ColumnLayout {
   }
 
   NTabBar {
-    changeAdmission: SettingsPanelService.admitPresentationChange
     id: subTabBar
+    changeAdmission: SettingsPanelService.admitPresentationChange
     Layout.fillWidth: true
     Layout.bottomMargin: Style.marginM
     distributeEvenly: true
@@ -260,8 +267,11 @@ ColumnLayout {
       return subTabBar.currentIndex;
     }
 
-    AppearanceSubTab {}
+    AppearanceSubTab {
+      feedback: root.feedback
+    }
     WidgetsSubTab {
+      feedback: root.feedback
       availableWidgets: availableWidgets
       captureWidgetInteraction: root.captureWidgetInteraction
       captureWidgetSettings: function (section, index) {
@@ -276,6 +286,7 @@ ColumnLayout {
     }
     BehaviorSubTab {}
     MonitorsSubTab {
+      feedback: root.feedback
       addMonitor: root.addMonitor
       removeMonitor: root.removeMonitor
     }
@@ -293,8 +304,10 @@ ColumnLayout {
   }
 
   NPluginSettingsPopup {
-    registerPresentation: SettingsPanelService.registerEditorPresentation
     id: pluginSettingsDialog
+    feedback: root.feedback
+    feedbackOrigin: root
+    registerPresentation: SettingsPanelService.registerEditorPresentation
     parent: Overlay.overlay
     showToastOnSave: false
   }

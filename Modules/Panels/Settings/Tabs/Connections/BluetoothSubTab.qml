@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -14,6 +16,8 @@ import qs.Widgets
 
 Item {
   id: root
+
+  property var feedback: null
   Layout.fillWidth: true
   implicitHeight: mainLayout.implicitHeight
 
@@ -370,6 +374,7 @@ Item {
     id: nboxDelegate
     NBox {
       id: device
+      required property var modelData
 
       readonly property bool canConnect: BluetoothService.canConnect(modelData)
       readonly property bool canDisconnect: BluetoothService.canDisconnect(modelData)
@@ -485,6 +490,7 @@ Item {
             }
 
             AtmoIconButton {
+              tooltipApi: root.feedback
               visible: modelData.connected && modelData.state !== BluetoothDeviceState.Disconnecting
               icon: Icon.info
               tooltipText: I18n.tr("common.info")
@@ -500,6 +506,7 @@ Item {
             }
 
             AtmoIconButton {
+              tooltipApi: root.feedback
               visible: !root.showOnlyLists && (modelData.paired || modelData.trusted) && !modelData.connected && !isBusy && !modelData.blocked
               icon: Icon.trash
               tooltipText: I18n.tr("common.unpair")
@@ -556,6 +563,7 @@ Item {
           clip: true
 
           AtmoIconButton {
+            tooltipApi: root.feedback
             anchors.top: parent.top
             anchors.right: parent.right
             anchors.margins: Style.marginS

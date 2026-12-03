@@ -5,6 +5,7 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
+  property var tooltipApi: null
   required property var request
   property bool resizeAvailable: true
   signal resizeRequested(real dx, real dy)
@@ -104,6 +105,7 @@ ColumnLayout {
   }
   FileViewControls {
     id: viewBar
+    tooltipApi: root.tooltipApi
     Layout.fillWidth: true
     settings: root.request.viewSettings
     resizeAvailable: root.resizeAvailable

@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import subprocess as sp
+import sys
 import tempfile
 import time
 
@@ -16,6 +17,7 @@ menu = SourceFileLoader("plugin_menu_regression", str(Path(__file__).with_name("
 
 
 def check(source, output, work, session_env):
+    case = os.environ.get("ATMOSPHERA_FEEDBACK_CASE", "all")
     displays = json.loads(menu.run(["niri", "msg", "--json", "outputs"], env=session_env, capture_output=True).stdout)
     screens = [item["logical"] for item in displays.values() if item["logical"]]
     width = max(s["x"] + s["width"] for s in screens)
@@ -23,8 +25,33 @@ def check(source, output, work, session_env):
     require(min(s["x"] for s in screens) == min(s["y"] for s in screens) == 0, "expected zero-origin guest layout")
     shell = copy_shell_tree(source, work)
     entry = shell / "shell.qml"
-    entry.write_text(entry.read_text().replace("ShellRoot {", "ShellRoot {\n  PluginFeedbackObserver {}", 1))
-    (shell / "PluginFeedbackObserver.qml").write_bytes((FIXTURES / "plugin-feedback-observer.qml").read_bytes())
+    if case == "core":
+        entry.write_text("import Quickshell\nShellRoot { PluginFeedbackAbout {} }\n")
+        version_tab = shell / "Modules/Panels/Settings/Tabs/About/VersionSubTab.qml"
+        original = version_tab.read_text()
+        hook = "id: copyBtn"
+        require(original.count(hook) == 1, "cannot locate the real About copy control")
+        version_tab.write_text(original.replace(hook, hook + '\n      objectName: "feedbackFixtureCopy"'))
+        fixture = (FIXTURES / "plugin-feedback-about.qml").read_text()
+        if "required property var feedback" in original:
+            fixture = fixture.replace("// FEEDBACK_FIXTURE_HOST", "feedback: mockHost")
+        (shell / "PluginFeedbackAbout.qml").write_text(fixture)
+    else:
+        entry.write_text(entry.read_text().replace("ShellRoot {", "ShellRoot {\n  PluginFeedbackObserver {}", 1))
+        (shell / "PluginFeedbackObserver.qml").write_bytes((FIXTURES / "plugin-feedback-observer.qml").read_bytes())
+        combo_fixture = (FIXTURES / "plugin-feedback-combo-lease.qml").read_text()
+        (shell / "PluginFeedbackComboLease.qml").write_text(combo_fixture.replace('../../../Services/', 'Services/', 1))
+    if case in ("launcher", "all"):
+        # Record the Toast item's actual displayed title and its window's screen.
+        # Only the calculator queue leg overrides the stock replacement policy.
+        toast = shell / "Modules/Toast/ToastScreen.qml"
+        original = toast.read_text()
+        hook = "    function showToast(toast)"
+        require(original.count(hook) == 1, "cannot instrument the native toast renderer")
+        toast.write_text(original.replace("property bool replaceOnNew: true",
+                                          'property bool replaceOnNew: activeToast?.title !== "Prior feedback"').replace(
+            "      Toast {\n        id: toastItem", '      Toast {\n        id: toastItem\n'
+            '        onTitleChanged: if (title) console.log("FEEDBACK_RENDER", panel.screen.name, title)'))
     config, cache, runtime = (work / name for name in ("config", "cache", "r"))
     cache.mkdir()
     runtime.mkdir(mode=0o700)
@@ -32,13 +59,20 @@ def check(source, output, work, session_env):
     manifest(plugin, "feedback-fixture", "1.0.0")
     info = json.loads((plugin / "manifest.json").read_text())
     info["entryPoints"]["barWidget"] = "View.qml"
+    info["entryPoints"]["launcherProvider"] = "Provider.qml"
     put_json(plugin / "manifest.json", info)
     (plugin / "View.qml").write_bytes((FIXTURES / "plugin-feedback-view.qml").read_bytes())
+    (plugin / "Provider.qml").write_bytes((FIXTURES / "plugin-feedback-provider.qml").read_bytes())
     put_json(plugin.parent / ".versions.json", {"active": "1.0.0", "previous": None})
     put_json(config / "plugins.json", {"version": 6, "sources": [], "states": {"feedback-fixture": {"enabled": True}}})
     settings = config / "settings"
     settings.mkdir()
-    put_json(settings / "bar.json", {"position": "top", "widgets": {"left": [], "center": [{"id": "plugin:feedback-fixture"}], "right": []}})
+    put_json(settings / "bar.json", {"position": "top", "widgets": {"left": [], "center": [{"id": "plugin:feedback-fixture"}],
+                                                                          "right": [{"id": "KeepAwake"}]}})
+    put_json(settings / "controlCenter.json", {"cards": [{"id": "shortcuts-card", "enabled": True}],
+                                               "shortcuts": {"left": [{"id": "KeepAwake"}], "right": []}})
+    put_json(settings / "ui.json", {"settingsPanelMode": "centered"})
+    put_json(settings / "appLauncher.json", {"overviewLayer": False, "enableCalculator": True})
     put_json(cache / "shell-state.json", {"changelogState": {"lastSeenVersion": "v" + (source / "VERSION").read_text().strip()}})
     env = dict(session_env, XDG_RUNTIME_DIR=str(runtime), WAYLAND_DISPLAY="/run/user/1000/wayland-1",
                PIPEWIRE_RUNTIME_DIR="/run/user/1000", XDG_CONFIG_HOME=str(work / "xdg"),
@@ -47,33 +81,166 @@ def check(source, output, work, session_env):
                ATMOSPHERA_UPGRADELOG_URL="http://127.0.0.1:9", QT_FORCE_STDERR_LOGGING="1", LC_ALL="C.UTF-8")
     cmd = ["qs", "--no-color", "-p", shell]
     with (output / "shell.log").open("w") as log, menu.pointer(source, work, session_env) as send:
-        with sp.Popen(["timeout", "-k", "4s", "35s", *cmd, "-n"], stdout=log, stderr=sp.STDOUT, env=env) as process:
+        with sp.Popen(["timeout", "-k", "4s", "130s", *cmd, "-n"], stdout=log, stderr=sp.STDOUT, env=env) as process:
             def call(method, *args):
                 return menu.run([*cmd, "ipc", "call", "feedbackFixture", method, *args], env=env,
                                 capture_output=True, text=True).stdout.strip()
 
-            def wait(predicate, reason):
+            def wait_for(observe, predicate, reason):
                 last = None
                 deadline = time.monotonic() + 8
                 while time.monotonic() < deadline:
                     require(process.poll() is None, "shell exited before feedback case")
                     try:
-                        reply = call("readback")
-                        last = json.loads(reply)
+                        last = observe()
                     except sp.CalledProcessError as exc:
                         last = f"IPC {exc.returncode}: {exc.stderr}"
                         time.sleep(0.15)
                         continue
                     except json.JSONDecodeError:
-                        last = f"IPC reply: {reply!r}"
+                        last = "invalid JSON receipt"
                         time.sleep(0.15)
                         continue
+                    except sp.TimeoutExpired as exc:
+                        raise AssertionError(f"{reason}: observation timed out ({exc.cmd})") from exc
                     if predicate(last):
                         return last
                     time.sleep(0.10)
                 raise AssertionError(f"{reason}: {last}")
 
+            def wait(predicate, reason):
+                return wait_for(lambda: json.loads(call("readback")), predicate, reason)
+
+            def point_at(rect):
+                x, y, w, h = rect
+                px, py = int(x + w / 2), int(y + h / 2)
+                require(0 <= px < width and 0 <= py < height, f"control lies outside output: {rect}")
+                send(f"move {px} {py} {width} {height}")
+
+            def click():
+                send("button 272 1")
+                send("button 272 0")
+
+            def operation(target, step, expected="true"):
+                reply = call(target, step)
+                require(reply == expected, f"{target} {step} failed: {reply}")
+
+            def runtime_log():
+                return (output / "shell.log").read_text()
+
+            def test_launcher():
+                missing_hosts = []
+                for mode, warnings in (("list", 1), ("grid", 2)):
+                    operation("launch", "open")
+                    wait(lambda s: s["launcherMode"], "launcher did not open")
+                    operation("launch", mode)
+                    state = wait(lambda s: s["launcherMode"] == mode and s["actionRect"], f"{mode} action not mounted")
+                    point_at(state["actionRect"])
+                    # The delegate can report geometry before Wayland delivers the move.
+                    wait(lambda s: s["launcherMode"] == mode and s["actionHovered"],
+                         f"physical hover did not reach the {mode} action")
+                    click()
+                    marker = f"FEEDBACK_RENDER {state['launcherScreen']} Launcher {mode}"
+                    wait(lambda _: f"FEEDBACK_RESULT_HOST {mode}" in runtime_log(), f"{mode} action did not run")
+                    has_host = f"FEEDBACK_RESULT_HOST {mode} true" in runtime_log()
+                    if has_host:
+                        wait(lambda _: marker in runtime_log(), f"{mode} toast did not render on invoking output")
+                        require(sum(f"Launcher {mode}" in line for line in runtime_log().splitlines()
+                                    if "FEEDBACK_RENDER" in line) == 1, "result toast escaped its output")
+                    operation("launch", "close")
+                    wait(lambda s: not s["launcherMode"], "launcher did not close")
+                    if not has_host:
+                        missing_hosts.append(mode)
+                        continue
+                    operation("launch", "retired", "false")
+                    wait(lambda _: runtime_log().count("Ignoring feedback from a retired result host") == warnings,
+                         "retired result host did not warn exactly once")
+                    require(not any("Retired feedback" in line for line in runtime_log().splitlines()
+                                    if "FEEDBACK_RENDER" in line), "retired host rendered a toast")
+                require(not missing_hosts, f"result action received no host: {', '.join(missing_hosts)}")
+                # Let the grid toast expire before queueing the calculator receipt.
+                time.sleep(2.4)
+                operation("launch", "open")
+                wait(lambda s: s["launcherMode"], "calculator launcher did not open")
+                operation("launch", "calculator")
+                state = wait(lambda s: s["calculatorReady"], "calculator result did not mount")
+                operation("launch", "prior")
+                prior = f"FEEDBACK_RENDER {state['launcherScreen']} Prior feedback"
+                wait(lambda _: prior in runtime_log(), "prior toast did not render")
+                operation("launch", "activate")
+                wait(lambda s: not s["launcherMode"], "calculator activation did not close launcher")
+                receipt = f"FEEDBACK_RENDER {state['launcherScreen']} Copied to clipboard"
+                require(receipt not in runtime_log(), "calculator receipt replaced the prior toast instead of queueing")
+                wait(lambda _: receipt in runtime_log(), "queued calculator receipt did not render after close")
+                print("FEEDBACK_PASS: both launcher delegates rendered on their invoking output; retired hosts rejected; calculator receipt survived close")
+
+            def test_combo():
+                operation("comboCase", "mount")
+
+                def open_and_search():
+                    trigger = wait(lambda s: s["comboTriggerRect"] and not s["comboOpened"], "combo trigger did not mount")
+                    point_at(trigger["comboTriggerRect"])
+                    click()
+                    wait(lambda s: s["comboOpened"], "physical click did not open the combo")
+                    operation("comboCase", "search")
+                    return wait(lambda s: s["comboRect"], "combo clear button did not mount with search text")
+
+                open_and_search()
+                operation("comboCase", "close")
+                wait(lambda s: not s["comboOpened"], "hostless combo did not close")
+                print("FEEDBACK_PASS: combo accepted physical open and search without a host")
+                operation("comboCase", "host")
+                for pending in (False, True):
+                    opened = open_and_search()
+                    point_at(opened["comboRect"])
+                    if pending:
+                        wait(lambda s: s["comboHovered"] and s["comboPending"] and not s["comboTip"],
+                             "clear hover did not create a pending host tooltip")
+                    else:
+                        wait(lambda s: s["comboHovered"], "physical hover did not reach the combo clear button")
+                        hovered = wait(lambda s: s["comboTip"] or s["comboLegacyTip"],
+                                       "no tooltip rendered after clear-button hover")
+                        require(hovered["comboTip"] == hovered["clearText"] and not hovered["comboLegacyTip"],
+                                f"combo popup clear tooltip took the wrong route: {hovered}")
+                    operation("comboCase", "close")
+                    wait(lambda s: not s["comboOpened"] and not s["comboPending"] and not s["comboTip"],
+                         "combo close did not retire its tooltip")
+                    send(f"move {width // 2} {height // 2} {width} {height}")
+                operation("comboCase", "unmount")
+                print("FEEDBACK_PASS: combo popup inherited host and retired its visible and pending clear tooltip")
+
+            def toast_window():
+                layers = menu.run(["niri", "msg", "--json", "layers"], env=session_env, capture_output=True).stdout
+                return b"atmosphera-toast-" in layers
+
+            def test_about():
+                sp.run(["wl-copy", "--clear"], env=session_env, check=True, timeout=2)
+                ready = wait(lambda s: s["copyRect"], "standalone About copy button did not become ready")
+                point_at(ready["copyRect"])
+                click()
+                copied = wait(lambda s: s["legacyAboutNotices"] or s["hostAboutNotices"],
+                              "About copy did not request feedback")
+
+                def copied_system_info(_):
+                    clipboard = sp.run(["wl-paste", "--no-newline"], env=session_env,
+                                       capture_output=True, timeout=2).stdout
+                    return clipboard.startswith(b"Atmosphera:") and b"System Information" in clipboard
+
+                wait(copied_system_info, "About copy did not transfer system information to the compositor clipboard")
+                require(copied["hostAboutNotices"] == 1 and not copied["legacyAboutNotices"]
+                        and copied["copyNotice"] and copied["mockAboutToast"] == copied["copyNotice"],
+                        f"About copy took the wrong toast route: {copied}")
+                require(not toast_window(), "mock About host leaked a native toast window")
+                print("FEEDBACK_PASS: standalone About copy populated the clipboard and rendered a mock host toast")
+
             try:
+                if case == "core":
+                    test_about()
+                    return
+                if case in ("launcher", "combo"):
+                    wait(lambda s: s["ready"], "feedback fixture did not mount")
+                    {"launcher": test_launcher, "combo": test_combo}[case]()
+                    return
                 start = wait(lambda s: s["rect"] and s["sharedApi"] and s["ready"], "same placement not mounted in both hosts")
                 x, y, w, h = start["rect"]
                 send(f"move {int(x + w / 2)} {int(y + h / 2)} {width} {height}")
@@ -113,10 +280,6 @@ def check(source, output, work, session_env):
                 native("enable")
                 print("FEEDBACK_PASS: native grid/geometry, live resize, rich text, lease isolation, hide and disabled preference")
 
-                def toast_window():
-                    layers = menu.run(["niri", "msg", "--json", "layers"], env=session_env, capture_output=True).stdout
-                    return b"atmosphera-toast-" in layers
-
                 require(not toast_window(), "mock toast opened a native window")
                 native("main")
                 deadline = time.monotonic() + 4
@@ -127,10 +290,53 @@ def check(source, output, work, session_env):
                     require(time.monotonic() < deadline, "Main toast did not expire")
                     time.sleep(0.05)
                 print("FEEDBACK_PASS: Main toast mapped a native window and expired")
+
+                x, y, w, h = wait(lambda s: s["pillRect"] and all(s["pillRect"][2:]),
+                                  "built-in KeepAwake pill did not mount")["pillRect"]
+                send(f"move {int(x + w / 2)} {int(y + h / 2)} {width} {height}")
+                pill = wait(lambda s: s["pillTip"], "physical built-in pill hover did not render through its host")
+                require(pill["pillTip"][0] and pill["pillTip"][1] == "bottom" and not pill["legacyTipVisible"], pill)
+                send(f"move {width // 2} {height // 2} {width} {height}")
+                wait(lambda s: not s["pillTip"], "built-in pill tooltip did not hide on physical leave")
+                print("FEEDBACK_PASS: native KeepAwake BarPill hovered through its own host and hid on leave")
+
+                require(call("cc", "open") == "true", "could not open Control Center")
+                x, y, w, h = wait(lambda s: s["ccRect"] and all(s["ccRect"][2:]),
+                                  "Control Center KeepAwake button did not mount")["ccRect"]
+                send(f"move {int(x + w / 2)} {int(y + h / 2)} {width} {height}")
+                cc = wait(lambda s: s["ccTip"] or s["legacyTipVisible"], "Control Center hover did not render")
+                require(cc["ccTip"] == pill["pillTip"][0] and not cc["legacyTipVisible"],
+                        f"Control Center hover escaped its own host: {cc}")
+                require(call("cc", "foreign") == "false", "panel accepted a requester outside its view")
+                require(json.loads(call("readback"))["ccTip"] == cc["ccTip"], "foreign request replaced the panel tooltip")
+                require(call("cc", "close") == "true", "could not close Control Center")
+                wait(lambda s: not s["ccTip"] and not s["ccRect"], "panel close did not retire its tooltip")
+                print("FEEDBACK_PASS: native Control Center button used its panel host, rejected foreign requests and retired on close")
+
+                call("openGeneral")
+                close = wait(lambda s: s["settingsCloseRect"], "Settings child close control did not mount")
+                point_at(close["settingsCloseRect"])
+                hovered = wait(lambda s: s["settingsCloseTip"] or s["legacyTipVisible"],
+                               "Settings close child did not render a tooltip")
+                require(hovered["settingsCloseTip"] and not hovered["legacyTipVisible"], hovered)
+                click()
+                wait(lambda s: not s["settingsActive"] and not s["settingsCloseTip"],
+                     "clicking the Settings child did not close its panel and retire its tooltip")
+                print("FEEDBACK_PASS: Settings child close button retired its visible host tooltip on close")
+                if case == "all":
+                    test_launcher()
+                    test_combo()
             finally:
-                if process.poll() is None:
-                    call("quit")
-                require(process.wait(timeout=8) == 0, "fixture did not exit cleanly")
+                active_failure = sys.exc_info()[0] is not None
+                try:
+                    if process.poll() is None:
+                        call("quit")
+                    require(process.wait(timeout=8) == 0, "fixture did not exit cleanly")
+                    print("FEEDBACK_JOINED: fixture exited cleanly")
+                except (AssertionError, sp.SubprocessError) as exc:
+                    if not active_failure:
+                        raise
+                    print(f"FEEDBACK_CLEANUP_FAILED: {exc}", file=sys.stderr)
 
 
 if __name__ == "__main__":

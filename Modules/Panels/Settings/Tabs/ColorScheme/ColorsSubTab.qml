@@ -11,6 +11,8 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
+
+  property var feedback: null
   spacing: Style.marginL
   Layout.fillWidth: true
 
@@ -231,7 +233,12 @@ ColumnLayout {
       if (checked) {
         AppThemeService.generate();
       } else {
-        ToastService.showNotice(I18n.tr("toast.wallpaper-colors.label"), I18n.tr("toast.wallpaper-colors.disabled"), "settings-color-scheme");
+        root.feedback?.showToast(root, {
+                                   kind: "notice",
+                                   title: I18n.tr("toast.wallpaper-colors.label"),
+                                   description: I18n.tr("toast.wallpaper-colors.disabled"),
+                                   icon: "settings-color-scheme"
+                                 });
         if (Settings.data.colorSchemes.predefinedScheme) {
           ColorSchemeService.applyScheme(Settings.data.colorSchemes.predefinedScheme);
         }
@@ -498,6 +505,7 @@ ColumnLayout {
 
   ColorCustomizer {
     id: colorCustomizer
+    feedback: root.feedback
     screen: root.screen
   }
 }

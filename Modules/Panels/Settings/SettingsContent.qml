@@ -37,6 +37,7 @@ Item {
 
   // Screen reference for child components
   property var screen
+  required property var feedback
 
   // Input: which tab to show initially
   property int requestedTab: 0
@@ -445,7 +446,9 @@ Item {
   // Tab components
   Component {
     id: generalTab
-    GeneralTab {}
+    GeneralTab {
+      feedback: root.feedback
+    }
   }
   Component {
     id: launcherTab
@@ -453,7 +456,9 @@ Item {
   }
   Component {
     id: barTab
-    BarTab {}
+    BarTab {
+      feedback: root.feedback
+    }
   }
   Component {
     id: audioTab
@@ -461,7 +466,9 @@ Item {
   }
   Component {
     id: displayTab
-    DisplayTab {}
+    DisplayTab {
+      feedback: root.feedback
+    }
   }
   Component {
     id: osdTab
@@ -469,7 +476,9 @@ Item {
   }
   Component {
     id: connectionsTab
-    ConnectionsTab {}
+    ConnectionsTab {
+      feedback: root.feedback
+    }
   }
   Component {
     id: regionTab
@@ -477,15 +486,21 @@ Item {
   }
   Component {
     id: colorSchemeTab
-    ColorSchemeTab {}
+    ColorSchemeTab {
+      feedback: root.feedback
+    }
   }
   Component {
     id: wallpaperTab
-    WallpaperTab {}
+    WallpaperTab {
+      feedback: root.feedback
+    }
   }
   Component {
     id: aboutTab
-    AboutTab {}
+    AboutTab {
+      feedback: root.feedback
+    }
   }
   Component {
     id: hooksTab
@@ -497,7 +512,9 @@ Item {
   }
   Component {
     id: dockTab
-    DockTab {}
+    DockTab {
+      feedback: root.feedback
+    }
   }
   Component {
     id: notificationsTab
@@ -505,7 +522,9 @@ Item {
   }
   Component {
     id: controlCenterTab
-    ControlCenterTab {}
+    ControlCenterTab {
+      feedback: root.feedback
+    }
   }
   Component {
     id: userInterfaceTab
@@ -517,7 +536,9 @@ Item {
   }
   Component {
     id: sessionMenuTab
-    SessionMenuTab {}
+    SessionMenuTab {
+      feedback: root.feedback
+    }
   }
   Component {
     id: systemMonitorTab
@@ -525,11 +546,15 @@ Item {
   }
   Component {
     id: pluginsTab
-    PluginsTab {}
+    PluginsTab {
+      feedback: root.feedback
+    }
   }
   Component {
     id: desktopWidgetsTab
-    DesktopWidgetsTab {}
+    DesktopWidgetsTab {
+      feedback: root.feedback
+    }
   }
 
   function updateTabsModel() {
@@ -869,13 +894,13 @@ Item {
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 onEntered: {
-                  TooltipService.show(sidebarToggle, root.sidebarExpanded ? I18n.tr("tooltips.collapse") : I18n.tr("tooltips.expand"));
+                  root.feedback.showTooltip(sidebarToggle, root.sidebarExpanded ? I18n.tr("tooltips.collapse") : I18n.tr("tooltips.expand"));
                 }
                 onExited: {
-                  TooltipService.hide();
+                  root.feedback.hideTooltip(sidebarToggle);
                 }
                 onClicked: {
-                  TooltipService.hide();
+                  root.feedback.hideTooltip(sidebarToggle);
                   root.sidebarExpanded = !root.sidebarExpanded;
                 }
               }
@@ -971,10 +996,10 @@ Item {
                     Qt.callLater(() => searchInput.inputItem.forceActiveFocus());
                   }
                   onEntered: {
-                    TooltipService.show(searchCollapsedButton, I18n.tr("common.search"));
+                    root.feedback.showTooltip(searchCollapsedButton, I18n.tr("common.search"));
                   }
                   onExited: {
-                    TooltipService.hide();
+                    root.feedback.hideTooltip(searchCollapsedButton);
                   }
                 }
               }
@@ -1166,27 +1191,27 @@ Item {
                     tabItem.hovering = true;
                     // Show tooltip when sidebar is collapsed
                     if (!root.sidebarExpanded) {
-                      TooltipService.show(tabItem, I18n.tr(modelData.label));
+                      root.feedback.showTooltip(tabItem, I18n.tr(modelData.label));
                     }
                   }
                   onExited: {
                     tabItem.hovering = false;
                     // Hide tooltip when sidebar is collapsed
                     if (!root.sidebarExpanded) {
-                      TooltipService.hide();
+                      root.feedback.hideTooltip(tabItem);
                     }
                   }
                   onCanceled: {
                     tabItem.hovering = false;
                     if (!root.sidebarExpanded) {
-                      TooltipService.hide();
+                      root.feedback.hideTooltip(tabItem);
                     }
                   }
                   onClicked: {
                     root.selectTabIndex(index);
                     // Hide tooltip on click
                     if (!root.sidebarExpanded) {
-                      TooltipService.hide();
+                      root.feedback.hideTooltip(tabItem);
                     }
                   }
                 }
@@ -1246,6 +1271,7 @@ Item {
             }
 
             AtmoIconButton {
+              tooltipApi: root.feedback
               visible: root.currentTabResetKey !== ""
               icon: "restore"
               tooltipText: I18n.tr("common.reset-to-default")
@@ -1254,6 +1280,7 @@ Item {
             }
 
             AtmoIconButton {
+              tooltipApi: root.feedback
               icon: "close"
               tooltipText: I18n.tr("common.close")
               Layout.alignment: Qt.AlignVCenter

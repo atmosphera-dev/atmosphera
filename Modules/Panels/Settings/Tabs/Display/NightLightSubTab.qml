@@ -8,6 +8,8 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
+
+  property var feedback: null
   spacing: Style.marginL
   Layout.fillWidth: true
 
@@ -26,7 +28,12 @@ ColumnLayout {
         Settings.data.nightLight.enabled = false;
         Settings.data.nightLight.forced = false;
         NightLightService.apply();
-        ToastService.showNotice(I18n.tr("common.night-light"), I18n.tr("common.disabled"), "nightlight-off");
+        root.feedback?.showToast(root, {
+                                   kind: "notice",
+                                   title: I18n.tr("common.night-light"),
+                                   description: I18n.tr("common.disabled"),
+                                   icon: "nightlight-off"
+                                 });
       }
     }
   }

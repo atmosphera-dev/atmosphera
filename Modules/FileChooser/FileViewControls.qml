@@ -4,6 +4,7 @@ import qs.Commons
 
 RowLayout {
   id: root
+  property var tooltipApi: null
   required property var settings
   property bool resizeAvailable: true
   signal resizeRequested(real dx, real dy)
@@ -39,6 +40,7 @@ RowLayout {
   }
     ChooserButton {
     id: zoomOut
+    tooltipApi: root.tooltipApi
     icon: "zoom-out"
     tooltipText: I18n.tr("widgets.file-picker.zoom-out")
     visible: root.settings.zoom > 0
@@ -46,6 +48,7 @@ RowLayout {
   }
     ChooserSlider {
     id: slider
+    tooltipApi: root.tooltipApi
     Layout.fillHeight: true
     Layout.preferredWidth: 150 * Style.uiScaleRatio
     Accessible.name: I18n.tr("widgets.file-picker.zoom")
@@ -64,6 +67,7 @@ RowLayout {
   }
     ChooserButton {
     id: zoomIn
+    tooltipApi: root.tooltipApi
     icon: "zoom-in"
     tooltipText: I18n.tr("widgets.file-picker.zoom-in")
     visible: root.settings.zoom < 6

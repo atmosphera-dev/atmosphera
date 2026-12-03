@@ -13,6 +13,8 @@ import qs.Widgets
 NBox {
   id: root
 
+  property var feedback: null
+
   required property var screen
   readonly property string screenName: screen?.name || ""
   // determine bar orientation
@@ -189,7 +191,12 @@ NBox {
                                      onChanged: function (action, initial) {
                                        BarService.widgetsRevision++;
                                        if (action === "remove" && initial.id === "ControlCenter" && BarService.lookupWidget("ControlCenter") === undefined)
-                                         ToastService.showWarning(I18n.tr("toast.missing-control-center.label"), I18n.tr("toast.missing-control-center.description"), 12000);
+                                         root.feedback?.showToast(root, {
+                                                                    kind: "warning",
+                                                                    title: I18n.tr("toast.missing-control-center.label"),
+                                                                    description: I18n.tr("toast.missing-control-center.description"),
+                                                                    durationMs: 12000
+                                                                  });
                                      }
                                    }, section, index);
   }
@@ -381,6 +388,7 @@ NBox {
 
     // Left Section
     NSectionEditor {
+      tooltipApi: root.feedback
       sectionName: root.barIsVertical ? I18n.tr("positions.top") : I18n.tr("positions.left")
       sectionId: "left"
       captureWidgetInteraction: root.captureWidgetInteraction
@@ -401,6 +409,7 @@ NBox {
 
     // Center Section
     NSectionEditor {
+      tooltipApi: root.feedback
       sectionName: I18n.tr("positions.center")
       sectionId: "center"
       captureWidgetInteraction: root.captureWidgetInteraction
@@ -421,6 +430,7 @@ NBox {
 
     // Right Section
     NSectionEditor {
+      tooltipApi: root.feedback
       sectionName: root.barIsVertical ? I18n.tr("positions.bottom") : I18n.tr("positions.right")
       sectionId: "right"
       captureWidgetInteraction: root.captureWidgetInteraction
@@ -442,8 +452,10 @@ NBox {
 
   // Plugin settings dialog
   NPluginSettingsPopup {
-    registerPresentation: SettingsPanelService.registerEditorPresentation
     id: pluginSettingsDialog
+    feedback: root.feedback
+    feedbackOrigin: root
+    registerPresentation: SettingsPanelService.registerEditorPresentation
     parent: Overlay.overlay
     showToastOnSave: false
   }

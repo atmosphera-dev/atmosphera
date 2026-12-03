@@ -8,6 +8,8 @@ import qs.Widgets
 
 ColumnLayout {
   id: root
+
+  property var feedback: null
   spacing: Style.marginL
   Layout.fillWidth: true
 
@@ -128,6 +130,7 @@ ColumnLayout {
     }
 
     NColorChoice {
+      tooltipApi: root.feedback
       Layout.fillWidth: true
       visible: Settings.data.dock.showDockIndicator
       label: I18n.tr("panels.dock.appearance-indicator-color-label")
@@ -375,6 +378,7 @@ ColumnLayout {
       }
 
       AtmoIconButton {
+        tooltipApi: root.feedback
         visible: !Settings.data.dock.launcherUseDistroLogo
         enabled: !Settings.data.dock.launcherUseDistroLogo
         icon: (Settings.data.dock.launcherIcon && Settings.data.dock.launcherIcon !== "") ? Settings.data.dock.launcherIcon : "search"
@@ -420,6 +424,7 @@ ColumnLayout {
     }
 
     NColorChoice {
+      tooltipApi: root.feedback
       Layout.fillWidth: true
       visible: Settings.data.dock.showLauncherIcon
       label: I18n.tr("common.select-icon-color")
