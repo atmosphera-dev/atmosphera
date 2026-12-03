@@ -160,8 +160,11 @@ class Run:
                 (self.out / (name + '.log')).write_text(result.stdout + result.stderr)
                 self.check('contract-' + name, result.returncode == 0, dict(exit=result.returncode, log=str(self.out / (name + '.log'))))
 
-    def qt(self, source, fixture, inputs, name, extra_env=None, assembled=False, launcher=None, clean_environment=False):
-        result = self._qt(source, fixture, inputs, name, extra_env, assembled, launcher, clean_environment)
+    def qt(self, source, fixture, inputs, name, extra_env=None, assembled=False, launcher=None, clean_environment=False,
+           fixture_text=None):
+        if fixture_text is None:
+            fixture_text = fixture.read_text()
+        result = self._qt(source, fixture_text, inputs, name, extra_env, assembled, launcher, clean_environment)
         if not assembled:
             retire_fixture_copy(source, self.work / name, self.out / (name + '-source.json'),
                                 self.out / (name + '-source-retired.json'), self.work)
@@ -172,7 +175,7 @@ class Run:
         # admitted profile already owns a short disk-backed IPC runtime root.
         return address_for(self.profile)
 
-    def _qt(self, source, fixture, inputs, name, extra_env=None, assembled=False, launcher=None, clean_environment=False):
+    def _qt(self, source, fixture_text, inputs, name, extra_env=None, assembled=False, launcher=None, clean_environment=False):
         # Actual production imports are copied, never mocked or rewritten. Only
         # the separate test entry and private XDG preferences are synthesized.
         shell = source if assembled else self.work / name
@@ -195,8 +198,12 @@ class Run:
         if self.args.case == 'rounded':
             defaults['general']['animationDisabled'] = (extra_env or {}).get('IMAGE_ROUNDED_REDUCED') == '1'
         if self.args.case in ('desktop-wallpaper', 'parallax-wallpaper', 'wallpaper-software-baseline'):
+            plain_fade = (extra_env or {}).get('IMAGE_DESKTOP_PLAIN_FADE') == '1'
+            skip_startup = (extra_env or {}).get('IMAGE_DESKTOP_STARTUP_SKIP') == '1'
             defaults['wallpaper'].update(enabled=True, useSolidColor=False, automationEnabled=False, overviewEnabled=True,
-                                         overviewBlur=0, overviewTint=0, transitionDuration=200, skipStartupTransition=True)
+                                         overviewBlur=0, overviewTint=0, transitionType=['fade'],
+                                         transitionDuration=850 if plain_fade else 200, skipStartupTransition=not plain_fade or skip_startup)
+            (profile / 'cache/wallpapers.json').write_text(json.dumps(dict(defaultWallpaper=str(inputs / 'frame-1.png'))))
         if self.args.case == 'notification-service':
             (profile / 'config/notification-rules.json').write_text(json.dumps(dict(rules=[
                 dict(pattern='blocked', action='block'), dict(pattern='hidden', action='hide')])))
@@ -249,7 +256,7 @@ class Run:
                     cached.parent.mkdir(parents=True, exist_ok=True)
                 cached.write_bytes(thumbnail(inputs / filename, depth=depth, interlace=interlace, text=text))
         entry = shell / 'image-decoding-fixture.qml'
-        entry.write_text(bootstrap_fixture(fixture.read_text()))
+        entry.write_text(bootstrap_fixture(fixture_text))
         # Opt into Quickshell's authoritative qs.* tooling descriptions, using
         # the same mechanism as qml-lint-ci.py. Lint must resolve composites,
         # rather than turn missing imports into an apparently clean result.
@@ -834,6 +841,12 @@ class Run:
                        max(abs(a - b) for a, b in zip(center, COLORS[0])) <= 8, dict(center=center, expected=COLORS[0]))
         return result
 
+    def desktop_wallpaper_fixture(self):
+        fixture = self.args.source / 'Scripts/dev/fixtures/image-decoding/desktop-wallpaper.qml'
+        module = self.out / 'desktop-wallpaper-events.js'
+        shutil.copyfile(fixture.with_name(module.name), module)
+        return fixture, fixture.read_text().replace(f'import "{module.name}"', f'import "{module.as_uri()}"')
+
     def desktop_wallpaper(self, prefix='desktop-wallpaper', root=''):
         """The shell's desktop background, or a plugin background root with the
         same per-screen contract (parallax-wallpaper), and the shell overview."""
@@ -842,14 +855,49 @@ class Run:
         inputs = self.work/'fixtures'
         manifest = create_fixtures(inputs, self.commands)
         (self.out/'fixture-manifest.json').write_text(json.dumps(manifest, indent=2)+'\n')
-        result, output = self.qt(self.args.baseline_source or self.args.source, self.args.source/'Scripts/dev/fixtures/image-decoding/desktop-wallpaper.qml',
-                                 inputs, prefix, dict(IMAGE_DESKTOP_RED='1' if self.args.baseline_source and not root else '0', IMAGE_DESKTOP_ROOT=root))
-        if self.args.baseline_source and not root:
+        plain_fade = not root and not self.args.baseline_source
+        red = bool(self.args.baseline_source and not root)
+        fixture, fixture_text = self.desktop_wallpaper_fixture()
+        result, output = self.qt(self.args.baseline_source or self.args.source, fixture,
+                                 inputs, prefix, dict(IMAGE_DESKTOP_RED='1' if red else '0',
+                                                      IMAGE_DESKTOP_PLAIN_FADE='1' if plain_fade else '0',
+                                                      IMAGE_DESKTOP_ROOT=root), fixture_text=fixture_text)
+        if red:
             self.check('desktop-acknowledged-before-qt-presentation', any(not row['visible'] or row['transitioning']
                        for row in result['completions']), result, red=True)
             return result
         self.check(prefix+'-actual-fixture-configuration', result['effective'] == dict(overviewBlur=0, overviewTint=0,
-                   transitionDuration=200), result['effective'])
+                   transitionDuration=850 if plain_fade else 200), result['effective'])
+        transitions = ('none', 'fade') if plain_fade else ('none', 'fade', 'wipe', 'disc', 'stripes', 'pixelate', 'honeycomb')
+        if plain_fade:
+            starts = result['starts']
+            self.check(prefix+'-none-does-not-animate', not any(row['choice'] == 'none' for row in starts), starts)
+            startup_mid = pixel(output/'startup-mid-desktop.png')
+            startup_end = pixel(output/'startup-end-desktop.png')
+            self.check(prefix+'-startup-fades-from-transparent', any(row['phase'] == 0 and row['startup'] and row['progress'] == 0
+                       for row in starts) and 0 < startup_mid[3] < 255 and startup_end == list(COLORS[1])
+                       and result['startupPresentation'] == str(inputs/'frame-1.png'), dict(mid=startup_mid, end=startup_end, starts=starts))
+            mid = pixel(output/'fade-mid-desktop.png')
+            old, new = COLORS[1], COLORS[2]
+            # Allow one 8-bit code value per channel for compositing roundoff.
+            # A fixed tolerance on inferred opacity overweights small channel deltas.
+            ranges = [sorted(((value - 1 - a) / (b - a), (value + 1 - a) / (b - a)))
+                      for value, a, b in zip(mid[:3], old, new) if a != b]
+            self.check(prefix+'-fade-starts-at-old-image-and-blends',
+                       any(row['phase'] == 4 and not row['startup'] and row['choice'] == 'fade' and row['progress'] == 0 for row in starts)
+                       and mid[3] == 255 and ranges
+                       and max(0.15, *(lo for lo, _ in ranges)) <= min(0.85, *(hi for _, hi in ranges)),
+                       dict(mid=mid, old=old, new=new, starts=starts))
+            overview_mid = pixel(output/'fade-mid-overview.png')
+            self.check(prefix+'-overview-retains-old-image-during-fade',
+                       result['fadeCompletionCount'] == 0 and overview_mid == list(old),
+                       dict(mid=overview_mid, acknowledgments=result['fadeCompletionCount']))
+            skipped, skip_output = self.qt(self.args.source, fixture, inputs, prefix+'-startup-skip',
+                                           dict(IMAGE_DESKTOP_PLAIN_FADE='1', IMAGE_DESKTOP_STARTUP_SKIP='1'), fixture_text=fixture_text)
+            first = pixel(skip_output/'startup-end-desktop.png')
+            self.check(prefix+'-startup-skip-presents-without-animation', not skipped['starts']
+                       and first == list(COLORS[1]) and skipped['startupPresentation'] == str(inputs/'frame-1.png'),
+                       dict(first=first, path=skipped['startupPresentation'], starts=skipped['starts']))
         for endpoint in ('desktop', 'overview'):
             for name in ('valid', 'invalid', 'newest'):
                 center = pixel(output/(name+'-'+endpoint+'.png'))
@@ -857,7 +905,7 @@ class Run:
             width, height, rgba = read_png(output/('valid-'+endpoint+'.png'))
             edge = list(rgba[(height//2*width+width//16)*4:(height//2*width+width//16)*4+4])
             self.check(prefix+'-'+endpoint+'-transparent-edge', edge[3] <= 10, edge)
-            for index, name in enumerate(('none','fade','wipe','disc','stripes','pixelate','honeycomb')):
+            for index, name in enumerate(transitions):
                 center = pixel(output/(name+'-'+endpoint+'.png'))
                 self.check(prefix+'-'+endpoint+'-'+name, center == list(COLORS[index % 2 + 1]), center)
             for name in ('solid', 'solid-invalid'):
@@ -878,11 +926,12 @@ class Run:
             capture = output/('ack-'+str(index)+'.png')
             observed = pixel(capture) if capture.is_file() else None
             checks.append(dict(event=row, observed=observed, expected=expected, captured=capture.is_file()))
-        self.check(prefix+'-acknowledgment-after-presented-ready', len(checks) >= 9
+        self.check(prefix+'-acknowledgment-after-presented-ready', len(checks) >= len(transitions) + 3
                     and all(row['expected'] is not None and row['captured'] and row['event'].get('visible') is True
                             and row['observed'] == row['expected'] and not row['event']['transitioning'] for row in checks), checks)
         self.check(prefix+'-failure-reason', all(row['reason'] for row in result['snapshots']
                    if row['name'] in ('invalid','solid-invalid')), result['snapshots'])
+        self.check(prefix+'-only-requested-pictures-acknowledged-in-order', result['completionsInOrder'], result['completions'])
         self.check(prefix+'-destruction-retires-all-interests', result['destroyed'] and not self.retired_acquisitions(prefix), result)
         return result
 
@@ -891,17 +940,19 @@ class Run:
             raise ValueError('Software comparison requires Qt Software and both immutable baseline trees')
         inputs = self.work / 'fixtures'
         create_fixtures(inputs, self.commands)
-        fixture = self.args.source / 'Scripts/dev/fixtures/image-decoding/desktop-wallpaper.qml'
+        fixture, fixture_text = self.desktop_wallpaper_fixture()
         for variant, shell, plugins in (('baseline', self.args.baseline_source, self.args.baseline_plugins),
                                         ('candidate', self.args.source, self.args.plugins)):
             for kind, plugin in (('desktop', ''), ('parallax', str(plugins / 'parallax-wallpaper/ParallaxBackground.qml'))):
                 name = f'{variant}-{kind}'
-                result, output = self.qt(shell, fixture, inputs, name, dict(IMAGE_DESKTOP_SOFTWARE_PROBE='1', IMAGE_DESKTOP_ROOT=plugin))
+                result, output = self.qt(shell, fixture, inputs, name, dict(IMAGE_DESKTOP_SOFTWARE_PROBE='1', IMAGE_DESKTOP_ROOT=plugin),
+                                         fixture_text=fixture_text)
                 width, height, rgba = read_png(output / 'software-desktop.png')
                 nontransparent = sum(alpha != 0 for alpha in rgba[3::4])
                 snapshot = result['snapshots'][0]
-                self.check('shader-software-' + name, len(result['snapshots']) == 1 and snapshot['ready']
-                           and snapshot['current'].endswith('/Motion.webp') and width > 0 and height > 0 and nontransparent == 0,
+                expected = nontransparent > 0 and pixel(output / 'software-desktop.png') == list(COLORS[0]) if name == 'candidate-desktop' else nontransparent == 0
+                self.check('wallpaper-software-' + name, len(result['snapshots']) == 1 and snapshot['ready']
+                           and snapshot['current'].endswith('/Motion.webp') and width > 0 and height > 0 and expected,
                            dict(width=width, height=height, nontransparent=nontransparent, snapshot=snapshot))
 
     def wallpaper_gallery(self):

@@ -1762,8 +1762,6 @@
       "automation-random-wallpaper-description": "Naplánovat náhodné změny tapety v pravidelných intervalech.",
       "automation-scheduled-change-description": "Automaticky měnit tapety v pravidelných intervalech.",
       "automation-scheduled-change-label": "Plánovaná změna",
-      "look-feel-edge-smoothness-description": "Aplikuje měkký, rozostřený efekt na okraj přechodů.",
-      "look-feel-edge-smoothness-label": "Změkčit okraj přechodu",
       "look-feel-fill-color-description": "Vybrat barvu výplně, která se může zobrazit za tapetou.",
       "look-feel-fill-mode-description": "Vybrat způsob škálování obrázku pro přizpůsobení rozlišení monitoru.",
       "look-feel-fill-mode-label": "Režim vyplnění",

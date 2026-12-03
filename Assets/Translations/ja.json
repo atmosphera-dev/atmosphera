@@ -1762,8 +1762,6 @@
       "automation-random-wallpaper-description": "一定間隔でランダムに壁紙を変更します。",
       "automation-scheduled-change-description": "一定間隔で壁紙を自動的に変更します。",
       "automation-scheduled-change-label": "スケジュール変更",
-      "look-feel-edge-smoothness-description": "切り替え時の境界に、柔らかいぼかし効果（フェザー）を適用します。",
-      "look-feel-edge-smoothness-label": "境界のぼかし",
       "look-feel-fill-color-description": "壁紙の背景に表示される塗りつぶし色を選択します。",
       "look-feel-fill-mode-description": "画像をディスプレイの解像度に合わせる方法を選択してください。",
       "look-feel-fill-mode-label": "配置方法",

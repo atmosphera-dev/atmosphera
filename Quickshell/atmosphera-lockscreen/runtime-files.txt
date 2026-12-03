@@ -27,6 +27,7 @@ Helpers/ImageTextSources.js
 Helpers/ImageTypes.js
 Helpers/LockerLifecycle.js
 Helpers/LockerSettingsInput.js
+Helpers/ImageFill.js
 Helpers/NiriEdgeNavigation.js
 Helpers/NiriReply.js
 Helpers/NiriStateApi.js

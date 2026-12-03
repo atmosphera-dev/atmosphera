@@ -1762,8 +1762,6 @@
       "automation-random-wallpaper-description": "Harmonogram losowych zmian tapet w regularnych odstępach czasu.",
       "automation-scheduled-change-description": "Automatycznie zmieniaj tapety w regularnych odstępach czasu.",
       "automation-scheduled-change-label": "Zaplanowana zmiana",
-      "look-feel-edge-smoothness-description": "Stosuje efekt miękkiego wtapiania na krawędziach przejść.",
-      "look-feel-edge-smoothness-label": "Zmiękcz krawędzie przejścia",
       "look-feel-fill-color-description": "Wybierz kolor wypełnienia, który może pojawić się pod tapetą.",
       "look-feel-fill-mode-description": "Wybierz, jak obraz ma się skalować, aby pasować do rozdzielczości monitora.",
       "look-feel-fill-mode-label": "Tryb wypełnienia",

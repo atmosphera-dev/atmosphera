@@ -6,7 +6,7 @@ ConfigSchema {
   property string homeDirectory: ""
   property string defaultFont: ""
   property string fixedFont: ""
-  property int compatibilityVersion: 62
+  property int compatibilityVersion: 63
   readonly property var groupFields: ({
                                         "[\"appLauncher\"]": ["autoPasteClipboard", "clipboardWatchImageCommand", "clipboardWatchTextCommand", "clipboardWrapText", "customLaunchPrefix", "customLaunchPrefixEnabled", "density", "enableClipPreview", "enableClipboardChips", "enableClipboardHistory", "enableClipboardSmartIcons", "enableSessionSearch",
                                           "enableSettingsSearch", "enableWindowsSearch", "iconMode", "ignoreMouseInput", "overviewLayer", "pinnedApps", "position", "screenshotAnnotationTool", "showCategories", "showIconBackground", "sortByMostUsed", "terminalCommand", "viewMode"],
@@ -9867,7 +9867,7 @@ ConfigSchema {
     ConfigValue {
       key: "transitionType"
       valueType: ConfigValue.List
-      defaultValue: ["fade", "disc", "stripes", "wipe", "pixelate", "honeycomb"]
+      defaultValue: ["fade"]
       ConfigValue {
         valueType: ConfigValue.String
       }

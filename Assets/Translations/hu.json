@@ -1762,8 +1762,6 @@
       "automation-random-wallpaper-description": "Ütemezze a véletlenszerű háttérképváltásokat rendszeres időközönként.",
       "automation-scheduled-change-description": "Automatikusan változtassa a háttérképeket rendszeres időközönként.",
       "automation-scheduled-change-label": "Ütemezett váltás",
-      "look-feel-edge-smoothness-description": "Lágy, tollas hatást alkalmaz az átmenetek szélén.",
-      "look-feel-edge-smoothness-label": "Átmeneti él lágyítása",
       "look-feel-fill-color-description": "Kitöltési szín, amely a háttérkép mögött megjelenhet.",
       "look-feel-fill-mode-description": "Hogyan méretezze át a kép magát a monitor felbontásához.",
       "look-feel-fill-mode-label": "Kitöltési mód",

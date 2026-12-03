@@ -1592,8 +1592,6 @@
       "automation-random-wallpaper-description": "Planlegg tilfellelege endringar på bakgrunnsbilete jamleg.",
       "automation-scheduled-change-description": "Endrar bakgrunnsbilete automatisk og jamleg.",
       "automation-scheduled-change-label": "Planlagd endring",
-      "look-feel-edge-smoothness-description": "Når biletet endrar seg får rendene ein mjuk, fjørvoren effekt.",
-      "look-feel-edge-smoothness-label": "Mykna endringsrand",
       "look-feel-fill-color-description": "Vel fyllfarge som kan visast bak bakgrunnsbiletet.",
       "look-feel-fill-mode-description": "Vel korleis biletet skal skalerast for å høva skjermoppløysinga di.",
       "look-feel-fill-mode-label": "Fyllmodus",

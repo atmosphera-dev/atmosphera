@@ -1,7 +1,7 @@
 {
   "format": 1,
   "inputs": {
-    "Configs/defaults.json": "e764edecb63a782ff4659a3e483f170359669ae39ee1b5d127b5fdc26452c10b",
+    "Configs/defaults.json": "dc3c4ad3de05e3546e20d3d94639995cf1eb31f479c547015dfbd5d8213c390e",
     "Configs/settings-schema-overlay.json": "4e8f5f59c3391eb1e61026ccd979c1b48cb8b4b98dcf3361cb808d1e89c5a6e7"
   },
   "paths": [

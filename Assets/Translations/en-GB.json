@@ -1763,8 +1763,6 @@
       "automation-random-wallpaper-description": "Schedule random wallpaper changes at regular intervals.",
       "automation-scheduled-change-description": "Automatically change wallpapers at regular intervals.",
       "automation-scheduled-change-label": "Scheduled change",
-      "look-feel-edge-smoothness-description": "Applies a soft, feathered effect to the edge of transitions.",
-      "look-feel-edge-smoothness-label": "Soften transition edge",
       "look-feel-fill-color-description": "Choose a fill colour that may appear behind the wallpaper.",
       "look-feel-fill-mode-description": "Select how the image should scale to match your monitor's resolution.",
       "look-feel-fill-mode-label": "Fill mode",

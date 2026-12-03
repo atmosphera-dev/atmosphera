@@ -77,6 +77,27 @@ def parity_cases():
     return cases
 
 
+def wallpaper_v63_cases():
+    removed = ['wipe', 'disc', 'stripes', 'pixelate', 'honeycomb']
+    transitions = [('empty', [], ['none']), ('removed-all', removed, ['fade']),
+                   ('mixed', ['stripes', 'none', 'honeycomb', 'fade'], ['none', 'fade']),
+                   ('none', ['none'], ['none']), ('fade', ['fade'], ['fade'])]
+    transitions.extend((name, [name], ['fade']) for name in removed)
+    for name, saved, expected in transitions:
+        setting = dict(transitionType=saved, transitionEdgeSmoothness=.07)
+        yield ('wallpaper-v63-legacy-' + name, 62, dict(settingsVersion=62, wallpaper=setting),
+               {'wallpaper.transitionType': expected, 'wallpaper.transitionEdgeSmoothness': .07}, {})
+        yield ('wallpaper-v63-split-' + name, 62, None,
+               {'wallpaper.transitionType': expected, 'wallpaper.transitionEdgeSmoothness': .07},
+               {'wallpaper': setting | {'futureField': {'keep': True}}})
+    for old, expected in [('none', ['none']), ('wipe', ['fade']), ('random', ['fade'])]:
+        yield ('wallpaper-v63-v58-' + old, 58, dict(settingsVersion=58, wallpaper=dict(transitionType=old)),
+               {'wallpaper.transitionType': expected}, {})
+    yield ('wallpaper-v63-shadow', 62, dict(settingsVersion=62, wallpaper=dict(transitionType=[])),
+           {'wallpaper.transitionType': ['fade']}, {'wallpaper': {'transitionType': ['disc']}})
+    yield ('wallpaper-v63-absent', 62, None, {'wallpaper.transitionType': ['fade']}, {})
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, required=True)
@@ -125,7 +146,40 @@ def main():
         return dict(sha256=hashlib.sha256(path.read_bytes()).hexdigest(), inode=st.st_ino,
                     mtimeNs=st.st_mtime_ns, mode=st.st_mode)
 
+    def check_store(name, version, legacy, expected, user, production=False):
+        directory = args.work_root/name
+        (directory/'settings').mkdir(parents=True)
+        legacy_path = directory/'settings.json'
+        if legacy is not None:
+            # Unknown wide/prototype members exercise actual frozen worker
+            # atoms and preserving file codec, not only synthetic test atoms.
+            payload = json.dumps(legacy)[:-1]+',"wide":18446744073709551615,"__proto__":{"constructor":false}}\n'
+            legacy_path.write_text(payload)
+            before = identity(legacy_path)
+        else:
+            before = None
+        for section, value in user.items():
+            (directory/'settings'/(section+'.json')).write_text(json.dumps(value)+'\n')
+        wallpaper_path = directory/'settings/wallpaper.json'
+        wallpaper_before = identity(wallpaper_path) if wallpaper_path.exists() else None
+        spec = dict(directory=str(directory), expected=expected, productionStore=production,
+                    effects=effect_rows(version) if legacy is not None else [])
+        for restart in [False, True]:
+            spec['restart'] = restart
+            run(name+('-restart' if restart else '-save'), spec)
+            assert (identity(legacy_path) if legacy_path.exists() else None) == before, 'legacy identity changed'
+            assert (identity(wallpaper_path) if wallpaper_path.exists() else None) == wallpaper_before, 'wallpaper identity changed'
+            expected_files = dict(user)
+            expected_files['general'] = dict(user.get('general', {}), scaleRatio=1.41)
+            actual = {p.stem:json.loads(p.read_text()) for p in (directory/'settings').glob('*.json')}
+            assert actual == expected_files, (name, actual, expected_files)
+        print('I5_MIGRATION_FILES: '+json.dumps(dict(case=name, legacyIdentity=before,
+            wallpaperIdentity=wallpaper_before, sparseFiles=actual)), flush=True)
+
     try:
+        for case in wallpaper_v63_cases():
+            check_store(*case, production=True)
+
         parity = dict(parity=True, directory=str(args.work_root), defaults=defaults, cases=parity_cases())
         run('historical-parity', parity)
         for name, old, new, failure in [
@@ -164,36 +218,11 @@ def main():
             ('current-legacy', 62, dict(settingsVersion=62, bar=dict(barType='framed'),
                 general=dict(keybinds=dict(keyRemove=['Del']))), {'bar.barType':'framed', 'general.keybinds.keyRemove':['Del']}, {}),
         ]:
-            directory = args.work_root/name
-            (directory/'settings').mkdir(parents=True)
-            legacy_path = directory/'settings.json'
-            if legacy is not None:
-                # Unknown wide/prototype members exercise actual frozen worker
-                # atoms and preserving file codec, not only synthetic test atoms.
-                payload = json.dumps(legacy)[:-1]+',"wide":18446744073709551615,"__proto__":{"constructor":false}}\n'
-                legacy_path.write_text(payload)
-                before = identity(legacy_path)
-            else:
-                before = None
-            for section, value in user.items():
-                (directory/'settings'/(section+'.json')).write_text(json.dumps(value)+'\n')
-            spec = dict(directory=str(directory), expected=expected,
-                        effects=effect_rows(version) if legacy is not None else [])
-            for restart in [False, True]:
-                spec['restart'] = restart
-                run(name+('-restart' if restart else '-save'), spec)
-                assert (identity(legacy_path) if before else None) == before, 'legacy identity changed'
-                assert bool(legacy_path.exists()) == bool(before)
-                expected_files = dict(user)
-                expected_files['general'] = dict(user.get('general', {}), scaleRatio=1.41)
-                actual = {p.stem:json.loads(p.read_text()) for p in (directory/'settings').glob('*.json')}
-                assert actual == expected_files, (name, actual, expected_files)
-            print('I5_MIGRATION_FILES: '+json.dumps(dict(case=name, legacyIdentity=before,
-                sparseFiles=actual)), flush=True)
+            check_store(name, version, legacy, expected, user)
         assert resource.read_bytes() == original_resource
         (args.output/'result.json').write_text(json.dumps(dict(status='PASS', cases=rows,
             historicalCases=len(parity['cases']), versions=VERSIONS), indent=2)+'\n')
-        print('SETTINGS_MIGRATIONS: PASS (historical parity, 3 rejecting controls, 5 worker save/restart pairs)')
+        print('SETTINGS_MIGRATIONS: PASS (historical parity, 3 rejecting controls, worker save/restart pairs including v63)')
     finally:
         resource.write_bytes(original_resource)
         probe.unlink()

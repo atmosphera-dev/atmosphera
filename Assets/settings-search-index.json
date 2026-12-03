@@ -2950,14 +2950,5 @@
     "tabLabel": "common.wallpaper",
     "subTab": 1,
     "subTabLabel": "common.look"
-  },
-  {
-    "labelKey": "panels.wallpaper.look-feel-edge-smoothness-label",
-    "descriptionKey": "panels.wallpaper.look-feel-edge-smoothness-description",
-    "widget": "NValueSlider",
-    "tab": 3,
-    "tabLabel": "common.wallpaper",
-    "subTab": 1,
-    "subTabLabel": "common.look"
   }
 ]

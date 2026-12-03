@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import ImvQml
 
 import QtQuick
+import "../Helpers/ImageFill.js" as ImageFill
 import qs.Services.UI
 
 // Atmosphera presentation and input policy; ImvImage owns decoding, texture
@@ -52,8 +53,8 @@ Item {
   readonly property size decodedSize: Qt.size(picture.sourceInfo.width || 0, picture.sourceInfo.height || 0)
   readonly property int frameCount: picture.sourceInfo.frames || 0
   readonly property real _fitScale: decodedSize.width > 0 && decodedSize.height > 0 ? Math.min(width / decodedSize.width, height / decodedSize.height) : 0
-  readonly property real paintedWidth: !decodedSize.width ? 0 : fillMode === Image.PreserveAspectFit ? decodedSize.width * _fitScale : width
-  readonly property real paintedHeight: !decodedSize.height ? 0 : fillMode === Image.PreserveAspectFit ? decodedSize.height * _fitScale : height
+  readonly property real paintedWidth: ImageFill.paintedExtent(fillMode, decodedSize.width, width, _fitScale)
+  readonly property real paintedHeight: ImageFill.paintedExtent(fillMode, decodedSize.height, height, _fitScale)
   readonly property Item textureItem: texture
   property bool textureOnly: false
 
@@ -78,7 +79,7 @@ Item {
     x: root.horizontalAlignment === Image.AlignRight ? root.width - width : root.horizontalAlignment === Image.AlignLeft ? 0 : (root.width - width) / 2
     y: root.verticalAlignment === Image.AlignBottom ? root.height - height : root.verticalAlignment === Image.AlignTop ? 0 : (root.height - height) / 2
     source: input.url
-    fillMode: root.fillMode === Image.PreserveAspectCrop ? ImvImage.Cover : root.fillMode === Image.PreserveAspectFit ? ImvImage.Contain : ImvImage.Stretch
+    fillMode: ImageFill.rendererFill(root.fillMode)
     animate: root.animationIntent === "preserve"
     playing: root.playing && !root.paused
     smooth: root.smooth
@@ -93,8 +94,10 @@ Item {
     transform: Scale {
       origin.x: picture.width / 2
       origin.y: picture.height / 2
-      xScale: root.mirror ? -1 : 1
-      yScale: root.mirrorVertically ? -1 : 1
+      // Keep the decode request bounded by the viewport while presenting Pad
+      // at its native logical size, including when the viewport clips it.
+      xScale: ImageFill.presentationScale(root.fillMode, root.mirror, picture.width, root.paintedWidth)
+      yScale: ImageFill.presentationScale(root.fillMode, root.mirrorVertically, picture.height, root.paintedHeight)
     }
   }
 

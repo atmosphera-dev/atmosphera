@@ -72,9 +72,24 @@ var transform = `function(input) {
     if (changed)
       put(values, path, result);
   }
+  function wallpaperTransitions(path) {
+    var transitions = read(values, path);
+    if (!Array.isArray(transitions))
+      return;
+    // The old picker saved an empty list to disable transitions.
+    var retained = transitions.filter(function(type) { return type === "fade" || type === "none"; });
+    put(values, path, transitions.length === 0 ? ["none"] : retained.length ? retained : ["fade"]);
+  }
 
   if (input.source.presence !== "present")
     return {values: values, compatibilityRaw: compatibilityRaw, effects: [], diagnostics: []};
+
+  // A split file is already scoped to wallpaper and has no settingsVersion.
+  if (input.source.sourceId === "wallpaper") {
+    if (Array.isArray(raw.transitionType))
+      wallpaperTransitions(["transitionType"]);
+    return {values: values, compatibilityRaw: compatibilityRaw, effects: [], diagnostics: []};
+  }
 
   var version = decimal(raw.settingsVersion);
   if (!Number.isFinite(version))
@@ -209,6 +224,8 @@ var transform = `function(input) {
   }
   if (version < 62 && keybinds && Array.isArray(keybinds.keyRemove) && keybinds.keyRemove.length === 1 && keybinds.keyRemove[0] === "Del")
     put(values, ["general", "keybinds", "keyRemove"], ["Shift+Del"]);
-  values.settingsVersion = 62;
+  if (version < 63 && wallpaper && (Array.isArray(wallpaper.transitionType) || (version < 59 && typeof wallpaper.transitionType === "string")))
+    wallpaperTransitions(["wallpaper", "transitionType"]);
+  values.settingsVersion = 63;
   return {values: values, compatibilityRaw: compatibilityRaw, effects: effects, diagnostics: []};
 }`;

@@ -4,11 +4,11 @@ let
 in
 stdenv.mkDerivation (finalAttrs: {
   pname = "qt6-imvqml";
-  version = "0.1.6";
+  version = "0.1.7";
   src = fetchurl {
     name = "imvqml-${finalAttrs.version}.tar.gz";
     url = "https://codeload.github.com/alexindigo/imvqml/tar.gz/refs/tags/v${finalAttrs.version}";
-    sha256 = "7170c4448634d49edd51c2d4238491e334d637fa10a7a97b4ed1d0ae6ebd02b3";
+    sha256 = "11a219ee4877692bec95fda4fa394c393d133f2e1e9483d0f8f923a834ff5b2b";
   };
   nativeBuildInputs = [ cmake ninja pkg-config makeWrapper ];
   buildInputs = [ qt6.qtbase qt6.qtdeclarative vips libwebp mpv-unwrapped ] ++ readers;

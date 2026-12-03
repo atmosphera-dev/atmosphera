@@ -1762,8 +1762,6 @@
       "automation-random-wallpaper-description": "Zufällige Hintergrundbild-Wechsel in regelmäßigen Abständen planen.",
       "automation-scheduled-change-description": "Hintergrundbilder automatisch in regelmäßigen Abständen wechseln.",
       "automation-scheduled-change-label": "Geplanter Wechsel",
-      "look-feel-edge-smoothness-description": "Wendet einen weichen, gefiederten Effekt auf die Kante von Übergängen an.",
-      "look-feel-edge-smoothness-label": "Übergangseffekt weichzeichnen",
       "look-feel-fill-color-description": "Füllfarbe wählen, die hinter dem Hintergrundbild erscheinen kann.",
       "look-feel-fill-mode-description": "Wählen Sie, wie das Bild skaliert werden soll, um zur Auflösung Ihres Monitors zu passen.",
       "look-feel-fill-mode-label": "Füllmodus",

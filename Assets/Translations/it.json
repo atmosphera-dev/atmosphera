@@ -1762,8 +1762,6 @@
       "automation-random-wallpaper-description": "Pianifica cambi sfondo casuali a intervalli regolari.",
       "automation-scheduled-change-description": "Cambia automaticamente gli sfondi a intervalli regolari.",
       "automation-scheduled-change-label": "Cambio pianificato",
-      "look-feel-edge-smoothness-description": "Applica un effetto morbido e sfumato al bordo delle transizioni.",
-      "look-feel-edge-smoothness-label": "Ammorbidisci bordo transizione",
       "look-feel-fill-color-description": "Scegli un colore di riempimento che potrebbe apparire dietro lo sfondo.",
       "look-feel-fill-mode-description": "Seleziona come l’immagine deve scalare per adattarsi alla risoluzione del monitor.",
       "look-feel-fill-mode-label": "Modalità riempimento",
