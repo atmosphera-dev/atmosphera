@@ -5,6 +5,7 @@ from importlib.machinery import SourceFileLoader
 import json
 import os
 from pathlib import Path
+import re
 import subprocess as sp
 import tempfile
 import time
@@ -13,6 +14,20 @@ from plugin_core_probe import FIXTURES, copy_shell_tree, manifest, parse_guest_a
 
 
 menu = SourceFileLoader("plugin_menu_regression", str(Path(__file__).with_name("plugin-menu-regression.py"))).load_module()
+
+
+def native_toast_retired(log):
+    """Observe a configured layer's first buffer commit and its later destruction."""
+    trace = log.read_text(errors="replace")
+    created = re.search(r'get_layer_surface\(new id zwlr_layer_surface_v1[#@](\d+), '
+                        r'wl_surface[#@](\d+), [^\n]*"atmosphera-toast-', trace)
+    if not created:
+        return False
+    layer, surface = created.groups()
+    layer = rf"zwlr_layer_surface_v1[#@]{layer}"
+    surface = rf"wl_surface[#@]{surface}"
+    lifecycle = rf"{layer}\.configure\([^\n]*\).*?{surface}\.attach\(wl_buffer[#@]\d+[^\n]*\).*?{surface}\.commit\(\).*?{layer}\.destroy\(\)"
+    return re.search(lifecycle, trace[created.end():], re.DOTALL) is not None
 
 
 def check(source, output, work, session_env):
@@ -47,7 +62,8 @@ def check(source, output, work, session_env):
                ATMOSPHERA_UPGRADELOG_URL="http://127.0.0.1:9", QT_FORCE_STDERR_LOGGING="1", LC_ALL="C.UTF-8")
     cmd = ["qs", "--no-color", "-p", shell]
     with (output / "shell.log").open("w") as log, menu.pointer(source, work, session_env) as send:
-        with sp.Popen(["timeout", "-k", "4s", "35s", *cmd, "-n"], stdout=log, stderr=sp.STDOUT, env=env) as process:
+        with sp.Popen(["timeout", "-k", "4s", "35s", *cmd, "-n"], stdout=log, stderr=sp.STDOUT,
+                      env=dict(env, WAYLAND_DEBUG="client")) as process:
             def call(method, *args):
                 return menu.run([*cmd, "ipc", "call", "feedbackFixture", method, *args], env=env,
                                 capture_output=True, text=True).stdout.strip()
@@ -106,9 +122,8 @@ def check(source, output, work, session_env):
                 native("hide")
                 wait(lambda s: not s["hostTip"], "native tooltip did not hide")
                 native("pending")
-                native("disable")
-                time.sleep(1.3)
-                require(not json.loads(call("readback"))["hostTip"], "disabled setting did not cancel pending tooltip")
+                cancellation = wait(lambda s: s["pendingTipRetired"], "disabled setting did not cancel pending tooltip")
+                require(not cancellation["pendingTipRendered"] and not cancellation["hostTip"], "cancelled tooltip rendered")
                 native("grid", "false")
                 native("enable")
                 print("FEEDBACK_PASS: native grid/geometry, live resize, rich text, lease isolation, hide and disabled preference")
@@ -119,13 +134,8 @@ def check(source, output, work, session_env):
 
                 require(not toast_window(), "mock toast opened a native window")
                 native("main")
-                deadline = time.monotonic() + 4
-                while not toast_window():
-                    require(time.monotonic() < deadline, "Main toast did not render a native window")
-                    time.sleep(0.05)
-                while toast_window():
-                    require(time.monotonic() < deadline, "Main toast did not expire")
-                    time.sleep(0.05)
+                wait(lambda s: native_toast_retired(output / "shell.log"), "Main toast did not map and retire a native layer")
+                wait(lambda s: not toast_window(), "Main toast layer remained on the compositor")
                 print("FEEDBACK_PASS: Main toast mapped a native window and expired")
             finally:
                 if process.poll() is None:

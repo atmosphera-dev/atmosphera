@@ -9,7 +9,9 @@ Item {
 
   required property ShellScreen screen
   property bool notificationsOutput: true
-  onNotificationsOutputChanged: {
+  onNotificationsOutputChanged: updateNotificationsOutput()
+
+  function updateNotificationsOutput(): void {
     if (!notificationsOutput) {
       messageQueue = messageQueue.filter(entry => entry.output === screen);
       if (activeToast && activeToast.output !== screen)
@@ -50,14 +52,22 @@ Item {
   Connections {
     target: ToastService.host
     function onRequested(toast) {
-      if (toast.output ? toast.output === root.screen : root.notificationsOutput)
+      if (root.acceptsHostToast(toast))
         root.enqueueToast(toast);
     }
     function onConsumed(toast) {
-      root.messageQueue = root.messageQueue.filter(entry => entry !== toast);
-      if (root.activeToast === toast)
-        root.dismissToast();
+      root.removeConsumedToast(toast);
     }
+  }
+
+  function acceptsHostToast(toast): bool {
+    return toast.output ? toast.output === screen : notificationsOutput;
+  }
+
+  function removeConsumedToast(toast): void {
+    messageQueue = messageQueue.filter(entry => entry !== toast);
+    if (activeToast === toast)
+      dismissToast();
   }
 
   // Clear queue on component destruction to prevent orphaned toasts
@@ -115,9 +125,7 @@ Item {
       return;
     }
 
-    let data = messageQueue.shift();
-    while (data?.current && !data.current())
-      data = messageQueue.shift();
+    const data = takeCurrentToast();
     if (!data)
       return;
     activeToast = data;
@@ -128,6 +136,13 @@ Item {
 
     // Activate the loader - onStatusChanged will handle showing the toast
     windowLoader.active = true;
+  }
+
+  function takeCurrentToast(): var {
+    let data = messageQueue.shift();
+    while (data?.current && !data.current())
+      data = messageQueue.shift();
+    return data;
   }
 
   function onToastHidden() {

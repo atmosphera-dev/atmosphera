@@ -18,11 +18,13 @@ Item {
   property real contentScale: 1.0
   property color fillColor: AtmoColor.mPrimary
   property var tooltipText
-  onTooltipTextChanged: {
+  onTooltipTextChanged: updateTooltipText()
+  property string tooltipDirection: "top"
+
+  function updateTooltipText(): void {
     if (tooltipApi && tooltipText)
       tooltipHost.update(root, tooltipText);
   }
-  property string tooltipDirection: "top"
 
   // Arc geometry constants
   readonly property real _gaugeSize: 60 * contentScale

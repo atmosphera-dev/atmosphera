@@ -19,6 +19,9 @@ PanelWindow {
   readonly property string key: "feedback-fixture"
   property var nativeView: null
   property int legacyIslandNotices: 0
+  property bool pendingTipCreated: false
+  property bool pendingTipRendered: false
+  property var pendingTip: null
   readonly property var gridRows: [["Air quality index", "12"], ["Humidity", "45%"]]
 
   function feedback(item): var {
@@ -49,8 +52,19 @@ PanelWindow {
                                 w: tip.implicitWidth,
                                 h: tip.implicitHeight
                               } : null,
+      pendingTipCreated: pendingTipCreated,
+      pendingTipRetired: pendingTipCreated && !tip,
+      pendingTipRendered: pendingTipRendered,
       legacyIslandNotices: legacyIslandNotices
     };
+  }
+
+  Connections {
+    target: root.pendingTip
+    function onVisibleChanged() {
+      if (root.pendingTip?.visible)
+        root.pendingTipRendered = true;
+    }
   }
 
   Connections {
@@ -164,9 +178,15 @@ PanelWindow {
                                  immediate: true
                                });
       case "pending":
-        return api.showTooltip(item, "Pending", {
-                                 delayMs: 1200
-                               });
+      {
+        const admitted = api.showTooltip(item, "Pending", {
+                                           delayMs: 60000
+                                         });
+        root.pendingTip = root.feedback(item)?.tip ?? null;
+        root.pendingTipCreated = !!root.pendingTip && !root.pendingTip.visible;
+        Settings.data.ui.tooltipsEnabled = false;
+        return admitted;
+      }
       case "disable":
         Settings.data.ui.tooltipsEnabled = false;
         return true;
