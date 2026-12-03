@@ -61,6 +61,33 @@ QtObject {
     };
   }
 
+  function shellRequestCurrent(output: ShellScreen): var {
+    const host = root;
+    const api = owner;
+    const admittedRevision = revision;
+    return () => !!host && host.toastCurrent(api, admittedRevision, output);
+  }
+
+  function requestShellPanel(item: Item, destination: string, request): bool {
+    const origin = originFor(item);
+    return !!origin && (request.anchor === undefined || (request.anchor instanceof Item && ViewLayout.containsVisibleItem(origin.view, request.anchor))) && PanelService.requestShellPanel(origin.output, destination, request.action, null);
+  }
+
+  function isShellPanelOpen(item: Item, destination: string): bool {
+    const origin = originFor(item);
+    return !!origin && PanelService.isShellPanelOpen(origin.output, destination);
+  }
+
+  function requestLauncher(item: Item, request, onClosed): bool {
+    const origin = originFor(item);
+    return !!origin && PanelService.requestLauncher(origin.output, request, onClosed, shellRequestCurrent(origin.output));
+  }
+
+  function prepareCapture(item: Item, callback): bool {
+    const origin = originFor(item);
+    return !!origin && PanelService.prepareCapture(origin.output, callback, shellRequestCurrent(origin.output));
+  }
+
   function toastCurrent(api, admittedRevision, output): bool {
     return !!api && owner === api && !!admittedRevision && revision === admittedRevision && ownerCurrent() && !!output && Quickshell.screens.includes(output);
   }

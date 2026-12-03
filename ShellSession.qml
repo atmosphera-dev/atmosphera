@@ -158,6 +158,11 @@ ShellRoot {
             id: screenDetector
           }
 
+          // New requests coalesce independently of legacy IPC detection.
+          CurrentScreenDetector {
+            id: shellRequestScreenDetector
+          }
+
           // IPCService is a singleton, initialized via init() in deferred services block
 
           // Container for plugins Main.qml instances (must be in graphics scene)
@@ -168,6 +173,7 @@ ShellRoot {
             Component.onCompleted: {
               Service.pluginContainer = pluginContainer;
               Service.screenDetector = screenDetector;
+              Service.shellRequestScreenDetector = shellRequestScreenDetector;
             }
           }
         }

@@ -18,6 +18,7 @@ SmartPanel {
 
   // Reference to core (set after panelContent loads)
   property var launcherCoreRef: null
+  onLauncherCoreRefChanged: Qt.callLater(PanelService.applyLauncherRequestSeed)
 
   // Expose core launcher for external access (e.g., IPC)
   readonly property string searchText: launcherCoreRef ? launcherCoreRef.searchText : ""

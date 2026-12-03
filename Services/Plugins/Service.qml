@@ -6,6 +6,7 @@ import Quickshell.Io
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import "../../Helpers/SettingsListCommands.js" as Lists
 import "PluginSettingsRead.js" as SettingsRead
+import "PluginShellRequests.js" as ShellRequests
 import "PluginViewLayout.js" as ViewLayout
 import qs.Commons
 import qs.Modules.Panels.Settings
@@ -827,6 +828,48 @@ Singleton {
 
             // Screen detector from shell.qml (for withCurrentScreen in plugin API)
             property var screenDetector: null
+            property var shellRequestScreenDetector: null
+            property var _pendingShellRequest: null
+
+            function dispatchMainShellRequest(owner, dispatch, refused): bool {
+              if (!owner._feedbackCurrent())
+                return false;
+              const detector = shellRequestScreenDetector;
+              const pending = {
+                owner,
+                dispatch,
+                refused
+              };
+              const previous = _pendingShellRequest;
+              _pendingShellRequest = pending;
+              if (previous) {
+                if (previous.refused)
+                  Qt.callLater(previous.refused);
+                return true;
+              }
+              if (!detector)
+                return admitMainShellRequest(PanelService.findScreenForPanels());
+              let synchronous = true;
+              let accepted = true;
+              function detected(output) {
+                const request = root._pendingShellRequest;
+                accepted = root.admitMainShellRequest(output);
+                if (!synchronous && !accepted && request?.refused)
+                  request.refused();
+              }
+              detector.withCurrentScreen(detected, true);
+              synchronous = false;
+              return accepted;
+            }
+
+            function admitMainShellRequest(screen): bool {
+              const request = _pendingShellRequest;
+              _pendingShellRequest = null;
+              if (!request?.owner?._feedbackCurrent())
+                return false;
+              const output = PanelService.shellRequestOutputEligible(screen) ? screen : PanelService.findScreenForPanels();
+              return !!output && request.dispatch(output);
+            }
 
             // Track if we need to initialize once container is ready
             property bool needsInit: false
@@ -2069,6 +2112,38 @@ Singleton {
                 }
                 function hideTooltip(item: Item, anchor = null, options = null): bool {
                   return ViewLayout.hideTooltip(api, item, anchor, options, _detachedFeedback);
+                }
+                function _ownLauncherQuery(): var {
+                  if (!manifest?.entryPoints?.launcherProvider)
+                    return undefined;
+                  const metadata = LauncherProviderRegistry.getProviderMetadata("plugin:" + pluginId);
+                  return ">" + (metadata?.commandPrefix || pluginId) + " ";
+                }
+                function requestShellPanel(item: Item, destination: string, options): bool {
+                  return ViewLayout.requestShellPanel(api, item, destination, options, _detachedFeedback);
+                }
+                function isShellPanelOpen(item: Item, destination: string): bool {
+                  return ViewLayout.isShellPanelOpen(api, item, destination, _detachedFeedback);
+                }
+                function requestLauncher(itemOrRequest, requestOrCallback = undefined, onClosed = undefined): bool {
+                  if (itemOrRequest instanceof Item)
+                    return ViewLayout.requestLauncher(api, itemOrRequest, requestOrCallback, onClosed, _detachedFeedback);
+                  if (!manifest?.entryPoints?.main || onClosed !== undefined || (requestOrCallback !== undefined && typeof requestOrCallback !== "function"))
+                    return false;
+                  const request = ShellRequests.launcherRequest(itemOrRequest, api._ownLauncherQuery);
+                  const owner = api;
+                  return !!request && root.dispatchMainShellRequest(owner, output => PanelService.requestLauncher(output, request, requestOrCallback, owner._feedbackCurrent), null);
+                }
+                function prepareCapture(itemOrCallback, callback = undefined): bool {
+                  if (itemOrCallback instanceof Item)
+                    return ViewLayout.prepareCapture(api, itemOrCallback, callback, _detachedFeedback);
+                  if (!manifest?.entryPoints?.main || typeof itemOrCallback !== "function" || callback !== undefined)
+                    return false;
+                  const owner = api;
+                  return root.dispatchMainShellRequest(owner, output => PanelService.prepareCapture(output, itemOrCallback, owner._feedbackCurrent), () => {
+                    if (owner?._feedbackCurrent())
+                      itemOrCallback(false);
+                  });
                 }
                 property var settingsOwner: null
                 property int _pendingSettingsSaves: 0

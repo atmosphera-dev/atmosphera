@@ -7,7 +7,8 @@ Loader {
   id: root
   property var _attempt: null
   property QtObject selectedApi: null
-  readonly property PluginViewFeedback _pluginViewFeedback: PluginViewFeedback {
+  readonly property PluginViewFeedback _pluginViewFeedback: _pluginShellRequests.feedback
+  readonly property PluginViewPresentation _pluginShellRequests: PluginViewPresentation {
     view: root.item as Item
     api: root.selectedApi
     screen: root.QsWindow.window?.screen ?? null

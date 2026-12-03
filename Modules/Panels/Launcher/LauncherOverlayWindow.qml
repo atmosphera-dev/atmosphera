@@ -346,8 +346,8 @@ Variants {
           onRequestClose: PanelService.closeOverlayLauncher()
           onRequestCloseImmediately: PanelService.closeOverlayLauncherImmediately()
 
-          Component.onCompleted: PanelService.overlayLauncherCore = launcherCore
-          Component.onDestruction: PanelService.overlayLauncherCore = null
+          Component.onCompleted: PanelService.registerOverlayCore(launcherCore.screen, launcherCore)
+          Component.onDestruction: PanelService.unregisterOverlayCore(launcherCore.screen, launcherCore)
         }
       }
 

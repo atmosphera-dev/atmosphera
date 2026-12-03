@@ -284,6 +284,19 @@ Item {
   }
 
   function open(buttonItem, buttonName) {
+    root.prepareOpenAnchor(buttonItem, buttonName);
+    root.openPresentation();
+  }
+
+  function openForShellRequest(buttonItem): bool {
+    if (!root.panelBehaviorReady || !PanelService.admitPanelOpen(root, true))
+      return false;
+    root.prepareOpenAnchor(buttonItem, null);
+    root.openPresentation(true);
+    return root.keyboardActive;
+  }
+
+  function prepareOpenAnchor(buttonItem, buttonName): void {
     // Reset immediate close flag to ensure animations work properly
     PanelService.closedImmediately = false;
     // Reset to default - fixes panel being stuck in one position
@@ -353,13 +366,11 @@ Item {
       // No valid button provided and no click position: reset button position mode
       root.buttonItem = null;
     }
-
-    root.openPresentation();
   }
 
   // Shared by the normal open path and hosts that prepare their own inputs.
   // A replacement request cancels closing and always schedules its completion.
-  function openPresentation() {
+  function openPresentation(alreadyAdmitted = false) {
     root._cancelPresentationWork();
     root._requestedOpen = true;
     root.presentationGeneration++;
@@ -372,7 +383,7 @@ Item {
     // Non-exclusive panels register into a separate slot so MainScreen can still
     // render their background and blur without triggering mutual exclusion.
     const generation = root.presentationGeneration;
-    if (root.panelBehaviorReady && PanelService.willOpenPanel(root) === false) {
+    if (root.panelBehaviorReady && PanelService.willOpenPanel(root, alreadyAdmitted) === false) {
       root._requestedOpen = false;
       return false;
     }

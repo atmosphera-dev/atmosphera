@@ -2,6 +2,7 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
+import "../Plugins/PluginShellRequests.js" as Requests
 import qs.Commons
 import qs.Services.Compositor
 
@@ -25,6 +26,8 @@ Singleton {
   property bool overlayLauncherOpen: false
   property var overlayLauncherScreen: null
   property var overlayLauncherCore: null  // Reference to LauncherCore when overlay is active
+  property var _overlayCores: new Map()
+  property var _launcherLease: null
   // Brief window after panel opens where Exclusive keyboard is allowed on Hyprland
   // This allows text inputs to receive focus, then switches to OnDemand for click-to-close
   property bool isInitializingKeyboard: false
@@ -239,15 +242,19 @@ Singleton {
     }
   }
 
-  // Helper to keep only one panel open at any time
-  function willOpenPanel(panel) {
+  function admitPanelOpen(panel, shellRequest = false): bool {
     // Refusal must happen before context menus, focus or presentation slots
     // change. A replacement cannot cover a retained dirty Settings page.
     if (panel.exclusiveOpen !== false && openedPanel && openedPanel !== panel && openedPanel.canClose && !openedPanel.canClose())
       return false;
     // The per-screen boundary arbitrates pending popup leases as well as
     // already-visible menus. Later intentional panel-item menus remain valid.
-    if (closeContextMenu(panel.screen) === false)
+    return shellRequest ? closeShellRequestPopup(panel.screen) : closeContextMenu(panel.screen) !== false;
+  }
+
+  // Helper to keep only one panel open at any time
+  function willOpenPanel(panel, alreadyAdmitted = false) {
+    if (!alreadyAdmitted && !admitPanelOpen(panel))
       return false;
     if (panel.exclusiveOpen === false) {
       coexistingPanel = panel;
@@ -285,6 +292,285 @@ Singleton {
     willOpen();
   }
 
+  function shellRequestOutputEligible(screen): bool {
+    return !!screen && Quickshell.screens.includes(screen) && canShowPanelsOnScreen(screen);
+  }
+
+  function exactPanel(name, screen): var {
+    const panel = name && screen ? registeredPanels[`${name}-${screen.name}`] : null;
+    return panel?.screen === screen ? panel : null;
+  }
+
+  function shellRequestPopup(screen): var {
+    const popup = getPluginPopupMenuWindow(screen);
+    return popup?.screen === screen ? popup : null;
+  }
+
+  function closeShellRequestPopup(screen): bool {
+    return shellRequestPopup(screen)?.close() !== false;
+  }
+
+  function isShellPanelOpen(screen, destination): bool {
+    const panel = exactPanel(Requests.panelName(destination), screen);
+    return shellRequestOutputEligible(screen) && !!panel?.isPanelOpen && !panel.isClosing;
+  }
+
+  function nativeHoverPanelOpen(name, screen): bool {
+    // Preserve the pre-existing native bar lookup policy. Never exposed to plugins.
+    return !!getPanel(name, screen)?.isPanelOpen;
+  }
+
+  function requestShellPanel(screen, destination, action, anchor): bool {
+    const request = Requests.panelRequest(destination, {
+                                            action
+                                          });
+    if (!request || !shellRequestOutputEligible(screen))
+      return false;
+    const panel = exactPanel(Requests.panelName(destination), screen);
+    if (!panel)
+      return false;
+    const open = panel.isPanelOpen && !panel.isClosing;
+    if (action === "close" || (action === "toggle" && open))
+      return open && panel.close() !== false;
+    return open || panel.openForShellRequest(anchor);
+  }
+
+  function registerOverlayCore(screen, core): void {
+    _overlayCores.set(screen, core);
+    overlayLauncherCore = core;
+    Qt.callLater(root.applyLauncherRequestSeed);
+  }
+
+  function unregisterOverlayCore(screen, core): void {
+    if (_overlayCores.get(screen) === core)
+      _overlayCores.delete(screen);
+    if (overlayLauncherCore === core)
+      overlayLauncherCore = null;
+  }
+
+  function launcherRequestOpen(screen, overlay, panel): bool {
+    return overlay ? overlayLauncherOpen && overlayLauncherScreen === screen : !!panel?.keyboardActive;
+  }
+
+  function launcherRequestCore(screen, overlay, panel): var {
+    return overlay ? _overlayCores.get(screen) : panel?.launcherCoreRef;
+  }
+
+  function applyLauncherRequestSeed(): void {
+    const lease = _launcherLease;
+    const seed = lease?.seed;
+    if (!seed || !lease.open() || !seed.current() || !shellRequestOutputEligible(lease.screen) || lease.overlay !== Settings.data.appLauncher.overviewLayer)
+      return;
+    const core = launcherRequestCore(lease.screen, lease.overlay, lease.panel);
+    if (!core?.isOpen || core.screen !== lease.screen)
+      return;
+    // Clear before the write: provider code can submit another request.
+    lease.seed = null;
+    core.setSearchText(seed.query);
+  }
+
+  function deliverLauncherClosed(screen, observers): void {
+    if (!Quickshell.screens.includes(screen))
+      return;
+    for (const observer of observers) {
+      if (!observer.current())
+        continue;
+      try {
+        observer.callback();
+      } catch (error) {
+        Logger.w("PanelService", "Launcher close observer failed:", error);
+      }
+    }
+  }
+
+  function watchLauncherRequest(screen, overlay, panel): var {
+    const lease = {
+      screen,
+      overlay,
+      panel,
+      observers: [],
+      seed: null,
+      settled: false,
+      closing: false,
+      open: isOpen
+    };
+    function isOpen() {
+      return root.launcherRequestOpen(screen, overlay, panel);
+    }
+    function finish(closed) {
+      if (lease.settled)
+        return;
+      lease.settled = true;
+      if (root._launcherLease === lease)
+        root._launcherLease = null;
+      if (overlay) {
+        root.overlayLauncherOpenChanged.disconnect(overlayChanged);
+        root.overlayLauncherScreenChanged.disconnect(overlayChanged);
+      } else if (panel) {
+        panel.closed.disconnect(panelClosed);
+        panel.keyboardActiveChanged.disconnect(panelChanged);
+      }
+      if (closed && lease.observers.length)
+        Qt.callLater(() => root.deliverLauncherClosed(screen, lease.observers));
+    }
+    function panelClosed() {
+      finish(true);
+    }
+    function panelChanged() {
+      if (!isOpen())
+        lease.closing = true;
+      else if (lease.closing)
+        finish(false); // A cancelled close is not a completed dismissal.
+    }
+    function overlayChanged() {
+      if (!isOpen())
+        finish(true);
+    }
+    if (overlay) {
+      root.overlayLauncherOpenChanged.connect(overlayChanged);
+      root.overlayLauncherScreenChanged.connect(overlayChanged);
+    } else {
+      panel.keyboardActiveChanged.connect(panelChanged);
+      panel.closed.connect(panelClosed);
+    }
+    return lease;
+  }
+
+  function openRequestedLauncher(screen, overlay, panel): bool {
+    if (!overlay)
+      return !!panel?.openForShellRequest(null);
+    if (openedPanel?.canClose && !openedPanel.canClose())
+      return false;
+    if (!closeShellRequestPopup(screen))
+      return false;
+    showOverlayLauncher(screen);
+    return launcherRequestOpen(screen, true, null);
+  }
+
+  function requestLauncher(screen, request, onClosed, current): bool {
+    if (!current() || !shellRequestOutputEligible(screen))
+      return false;
+    const overlay = Settings.data.appLauncher.overviewLayer;
+    const panel = overlay ? null : exactPanel("launcherPanel", screen);
+    const open = launcherRequestOpen(screen, overlay, panel);
+    let lease = _launcherLease;
+    if (lease?.screen !== screen || lease.overlay !== overlay || lease.panel !== panel || !lease.open())
+      lease = null;
+    const core = launcherRequestCore(screen, overlay, panel);
+    const query = (lease?.seed?.current() ? lease.seed.query : undefined) ?? core?.searchText ?? "";
+    const transition = Requests.launcherTransition(request, open, query);
+    if (transition === "refuse")
+      return false;
+    if (transition === "close") {
+      // The callbacks already attached to this launch are the only receipts.
+      if (overlay) {
+        closeOverlayLauncher();
+        return true;
+      }
+      return panel.close() !== false;
+    }
+    if (transition === "open" && !openRequestedLauncher(screen, overlay, panel))
+      return false;
+    if (!current() || !launcherRequestOpen(screen, overlay, panel))
+      return false;
+    if (!lease) {
+      lease = watchLauncherRequest(screen, overlay, panel);
+      _launcherLease = lease;
+    }
+    if (onClosed)
+      lease.observers.push({
+                             callback: onClosed,
+                             current
+                           });
+    if (request.query !== undefined)
+      lease.seed = {
+        query: request.query,
+        current
+      };
+    applyLauncherRequestSeed();
+    return true;
+  }
+
+  function capturePanel(screen): var {
+    return openedPanel?.screen === screen ? openedPanel : null;
+  }
+
+  function captureSettingsWindow(screen): var {
+    const window = SettingsPanelService.settingsWindow;
+    return window?.visible && window.screen === screen ? window : null;
+  }
+
+  function captureClosingPanels(screen): var {
+    return Object.values(registeredPanels).filter(panel => panel?.screen === screen && panel.isClosing);
+  }
+
+  function captureReady(screen): bool {
+    return Quickshell.screens.includes(screen) && !capturePanel(screen) && !captureSettingsWindow(screen) && !launcherRequestOpen(screen, true, null) && !shellRequestPopup(screen)?.visible && !captureClosingPanels(screen).length;
+  }
+
+  function completeCapture(screen, callback, current, closed): void {
+    if (current())
+      callback(closed && captureReady(screen));
+  }
+
+  function waitForCaptureClose(screen, panels, callback, current): void {
+    const waiting = new Set(panels);
+    const disconnect = [];
+    let settled = false;
+    function finish(closed) {
+      if (settled)
+        return;
+      settled = true;
+      for (const release of disconnect)
+        release();
+      Qt.callLater(() => root.completeCapture(screen, callback, current, closed));
+    }
+    function replaced() {
+      if (root.capturePanel(screen) || root.launcherRequestOpen(screen, true, null))
+        finish(false);
+    }
+    function outputChanged() {
+      if (!Quickshell.screens.includes(screen))
+        finish(false);
+    }
+    if (!waiting.size) {
+      finish(true);
+      return;
+    }
+    for (const panel of panels) {
+      function closed() {
+        waiting.delete(panel);
+        if (!waiting.size)
+          finish(true);
+      }
+      panel.closed.connect(closed);
+      disconnect.push(() => panel?.closed.disconnect(closed));
+    }
+    root.willOpen.connect(replaced);
+    disconnect.push(() => root.willOpen.disconnect(replaced));
+    Quickshell.screensChanged.connect(outputChanged);
+    disconnect.push(() => Quickshell.screensChanged.disconnect(outputChanged));
+  }
+
+  function prepareCapture(screen, callback, current): bool {
+    if (!current() || !screen || !Quickshell.screens.includes(screen))
+      return false;
+    const panel = capturePanel(screen);
+    const settings = captureSettingsWindow(screen);
+    if (panel && !panel.isClosing && !panel.canClose())
+      return false;
+    if (settings && SettingsPanelService.closeWindow() === false)
+      return false;
+    if (!closeShellRequestPopup(screen))
+      return false;
+    if (launcherRequestOpen(screen, true, null))
+      closeOverlayLauncher();
+    if (panel && !panel.isClosing && panel.close() === false)
+      return false;
+    waitForCaptureClose(screen, captureClosingPanels(screen), callback, current);
+    return true;
+  }
+
   // Open launcher panel (handles both normal and overlay mode)
   function openLauncher(screen) {
     if (Settings.data.appLauncher.overviewLayer) {
@@ -292,23 +578,26 @@ Singleton {
         return false;
       if (closeContextMenu(screen) === false)
         return false;
-      // Close any regular panel first
-      if (openedPanel) {
-        closingPanel = openedPanel;
-        assignToSlot(1, closingPanel);
-        openedPanel.close();
-        openedPanel = null;
-      }
-      // Open overlay launcher
-      overlayLauncherOpen = true;
-      overlayLauncherScreen = screen;
-      willOpen();
+      showOverlayLauncher(screen);
     } else {
       // Normal mode - use the SmartPanel
       var panel = getPanel("launcherPanel", screen);
       if (panel)
         panel.open();
     }
+  }
+
+  function showOverlayLauncher(screen): void {
+    // Close any regular panel first.
+    if (openedPanel) {
+      closingPanel = openedPanel;
+      assignToSlot(1, closingPanel);
+      openedPanel.close();
+      openedPanel = null;
+    }
+    overlayLauncherOpen = true;
+    overlayLauncherScreen = screen;
+    willOpen();
   }
 
   // Toggle launcher panel
