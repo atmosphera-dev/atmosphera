@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Wayland
 import "../../Helpers/WallpaperDrawer.js" as WallpaperDrawer
+import "../../Helpers/WallpaperWorkspace.js" as WallpaperWorkspace
 import qs.Commons
 import qs.Services.Compositor
 import qs.Services.Power
@@ -52,6 +53,9 @@ Variants {
       property string transitioningToOriginalPath: ""
 
       readonly property string fillMode: Settings.data.wallpaper.fillMode
+      readonly property var parallax: Settings.data.wallpaper.parallax
+      readonly property bool parallaxActive: WallpaperWorkspace.parallaxActive(parallax.enabled, CompositorService.isNiri, Settings.data.wallpaper.useSolidColor)
+      readonly property real parallaxOffset: WallpaperWorkspace.parallaxOffset(parallaxActive, CompositorService.snapshot, modelData.name, parallax.amount, parallax.invert)
 
       Component.onCompleted: setWallpaperInitial()
       on_PresentationWindowChanged: _bindPresentation()
@@ -171,6 +175,19 @@ Variants {
         id: drawer
         anchors.fill: parent
         clip: true
+        scale: WallpaperWorkspace.parallaxScale(root.parallaxActive, root.parallax.zoom, root.parallax.autoZoom, width, parallaxTranslation.x)
+        transform: Translate {
+          id: parallaxTranslation
+          x: root.parallaxOffset
+
+          Behavior on x {
+            enabled: root.parallaxActive
+            NumberAnimation {
+              duration: root.parallax.duration
+              easing.type: WallpaperService.parallaxEasing(root.parallax.easing)
+            }
+          }
+        }
 
         WallpaperLayer {
           id: firstLayer

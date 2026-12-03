@@ -40,6 +40,15 @@ GROUPS = {
 }
 
 
+def desktop_wallpaper_variant(case, source, baseline_source):
+    """Use the historical tree only for the desktop negative control."""
+    if case == 'parallax-wallpaper':
+        return source, True, False
+    if baseline_source is not None:
+        return baseline_source, False, True
+    return source, False, False
+
+
 def peer_closed(connection):
     """Observe the held HTTP client, independent of handler scheduling."""
     try:
@@ -387,10 +396,10 @@ class Run:
         if self.args.case == 'wallpaper-remote':
             lint_paths += [str(shell / p) for p in ('Services/UI/WallhavenService.qml', 'Services/UI/WallpaperService.qml',
                 'Services/UI/ImageCacheService.qml', *owner_paths, 'Modules/Panels/Wallpaper/WallpaperPanel.qml')]
-        if self.args.case == 'desktop-wallpaper':
+        if self.args.case in ('desktop-wallpaper', 'parallax-wallpaper'):
             lint_paths += [str(shell / p) for p in ('Modules/Background/Background.qml', 'Modules/Background/Overview.qml')]
         if self.args.case == 'parallax-wallpaper':
-            lint_paths += [str(shell / 'Modules/Background/Overview.qml'), str(self.args.plugins / 'parallax-wallpaper/ParallaxBackground.qml')]
+            lint_paths += [str(shell / 'Modules/Background/WallpaperLayer.qml')]
         if self.args.case in ('producer-capture', 'producer-retirement-red', 'notification-adapter'):
             lint_paths += [str(shell / p) for p in (*owner_paths, 'Services/UI/ImageCacheService.qml')]
         if self.args.case == 'notification-body':
@@ -847,28 +856,34 @@ class Run:
         shutil.copyfile(fixture.with_name(module.name), module)
         return fixture, fixture.read_text().replace(f'import "{module.name}"', f'import "{module.as_uri()}"')
 
-    def desktop_wallpaper(self, prefix='desktop-wallpaper', root=''):
-        """The shell's desktop background, or a plugin background root with the
-        same per-screen contract (parallax-wallpaper), and the shell overview."""
+    def desktop_wallpaper(self, prefix='desktop-wallpaper'):
+        """Exercise the native background and overview, with or without parallax."""
         installed = self.command(['pacman', '-Q', 'qt6-imageformats']).returncode == 0
         self.check('genuine-qt-webp-package-condition', installed == (self.args.qt_webp == 'present'), dict(installed=installed))
         inputs = self.work/'fixtures'
         manifest = create_fixtures(inputs, self.commands)
         (self.out/'fixture-manifest.json').write_text(json.dumps(manifest, indent=2)+'\n')
-        plain_fade = not root and not self.args.baseline_source
-        red = bool(self.args.baseline_source and not root)
+        source, native_parallax, red = desktop_wallpaper_variant(prefix, self.args.source, self.args.baseline_source)
+        plain_fade = not red
+        mode = dict(IMAGE_DESKTOP_NATIVE_PARALLAX='1' if native_parallax else '0')
         fixture, fixture_text = self.desktop_wallpaper_fixture()
-        result, output = self.qt(self.args.baseline_source or self.args.source, fixture,
-                                 inputs, prefix, dict(IMAGE_DESKTOP_RED='1' if red else '0',
-                                                      IMAGE_DESKTOP_PLAIN_FADE='1' if plain_fade else '0',
-                                                      IMAGE_DESKTOP_ROOT=root), fixture_text=fixture_text)
+        result, output = self.qt(source, fixture,
+                                 inputs, prefix, dict(mode, IMAGE_DESKTOP_RED='1' if red else '0',
+                                                       IMAGE_DESKTOP_PLAIN_FADE='1' if plain_fade else '0'), fixture_text=fixture_text)
         if red:
             self.check('desktop-acknowledged-before-qt-presentation', any(not row['visible'] or row['transitioning']
                        for row in result['completions']), result, red=True)
             return result
         self.check(prefix+'-actual-fixture-configuration', result['effective'] == dict(overviewBlur=0, overviewTint=0,
                    transitionDuration=850 if plain_fade else 200), result['effective'])
-        transitions = ('none', 'fade') if plain_fade else ('none', 'fade', 'wipe', 'disc', 'stripes', 'pixelate', 'honeycomb')
+        transitions = ('none', 'fade')
+        if native_parallax:
+            positions = {row['name']: row['parallax'] for row in result['snapshots']}
+            moving = dict(active=True, offset=-20, drawnOffset=-20, verticalOffset=0)
+            stationary = dict(active=False, offset=0, drawnOffset=0, verticalOffset=0)
+            expected = dict.fromkeys(('valid', 'invalid', 'newest', 'none', 'fade'), moving)
+            expected.update(dict.fromkeys(('solid', 'solid-invalid'), stationary))
+            self.check(prefix+'-native-horizontal-drawer-translation', positions == expected, positions)
         if plain_fade:
             starts = result['starts']
             self.check(prefix+'-none-does-not-animate', not any(row['choice'] == 'none' for row in starts), starts)
@@ -893,7 +908,7 @@ class Run:
                        result['fadeCompletionCount'] == 0 and overview_mid == list(old),
                        dict(mid=overview_mid, acknowledgments=result['fadeCompletionCount']))
             skipped, skip_output = self.qt(self.args.source, fixture, inputs, prefix+'-startup-skip',
-                                           dict(IMAGE_DESKTOP_PLAIN_FADE='1', IMAGE_DESKTOP_STARTUP_SKIP='1'), fixture_text=fixture_text)
+                                           dict(mode, IMAGE_DESKTOP_PLAIN_FADE='1', IMAGE_DESKTOP_STARTUP_SKIP='1'), fixture_text=fixture_text)
             first = pixel(skip_output/'startup-end-desktop.png')
             self.check(prefix+'-startup-skip-presents-without-animation', not skipped['starts']
                        and first == list(COLORS[1]) and skipped['startupPresentation'] == str(inputs/'frame-1.png'),
@@ -2644,7 +2659,7 @@ def execute(args, profile):
         elif args.case == 'desktop-wallpaper':
             run.desktop_wallpaper()
         elif args.case == 'parallax-wallpaper':
-            run.desktop_wallpaper('parallax-wallpaper', str(args.plugins / 'parallax-wallpaper/ParallaxBackground.qml'))
+            run.desktop_wallpaper('parallax-wallpaper')
         elif args.case == 'wallpaper-software-baseline':
             run.software_wallpaper_baseline()
         elif args.case == 'chooser':

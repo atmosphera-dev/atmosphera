@@ -40,8 +40,10 @@ Helpers/SettingsDefaults.js
 Helpers/SettingsDraftEditor.js
 Helpers/SettingsListCommands.js
 Helpers/sha256.js
+Helpers/SwayWorkspace.js
 Helpers/WallpaperOutput.js
 Helpers/WallpaperSelection.js
+Helpers/WallpaperWorkspace.js
 Modules/LockScreen/BuiltInLockScreen.qml
 Modules/LockScreen/LockContext.qml
 Modules/LockScreen/LockPasswordInput.qml

@@ -141,6 +141,7 @@ Item {
 
           ws.push({
                     id: uniqueId,
+                    routeId: tagId,
                     idx: tagId,
                     name: tagId.toString(),
                     output: outputName,

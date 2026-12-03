@@ -2,6 +2,7 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
+import "../../Helpers/WallpaperSelection.js" as WallpaperSelection
 import qs.Commons
 import qs.Services.UI
 
@@ -13,24 +14,33 @@ Singleton {
 
     // When the wallpaper changes, regenerate theme if necessary
     function onWallpaperChanged(screenName, path) {
-      var effectiveMonitor = Settings.data.colorSchemes.monitorForColors;
-      if (effectiveMonitor === "" || effectiveMonitor === undefined) {
-        effectiveMonitor = Screen.name;
-      }
-
-      if (screenName !== effectiveMonitor)
-        return;
-
-      if (Settings.data.colorSchemes.useWallpaperColors) {
-        generateFromWallpaper();
-      } else if (ColorSchemeService.lastPredefinedSchemeData) {
-        // Regenerate templates only; skip applyScheme so colors.json and scheme reload stay untouched
-        // when outputs are unchanged (see template processor skip-identical writes).
-        generateFromPredefinedScheme(ColorSchemeService.lastPredefinedSchemeData);
-      } else {
-        ColorSchemeService.applyScheme(Settings.data.colorSchemes.predefinedScheme);
-      }
+      root.refreshDesktopWallpaperTheme(screenName);
     }
+    function onColorWallpaperChanged(screenName) {
+      root.refreshWallpaperTheme(screenName);
+    }
+  }
+
+  function colorMonitor() {
+    return WallpaperSelection.colorMonitor(Settings.data.colorSchemes.monitorForColors, Quickshell.screens);
+  }
+
+  function refreshDesktopWallpaperTheme(screenName) {
+    if (!WallpaperService.perWorkspace)
+      refreshWallpaperTheme(screenName);
+  }
+
+  function applySelectedScheme() {
+    ColorSchemeService.applyScheme(Settings.data.colorSchemes.predefinedScheme);
+  }
+
+  function refreshWallpaperTheme(screenName) {
+    // Regenerate only templates when the predefined scheme is already loaded.
+    WallpaperSelection.refreshWallpaperTheme(screenName, colorMonitor(), Settings.data.colorSchemes.useWallpaperColors, ColorSchemeService.lastPredefinedSchemeData, {
+                                               wallpaper: root.generateFromWallpaper,
+                                               templates: root.generateFromPredefinedScheme,
+                                               scheme: root.applySelectedScheme
+                                             });
   }
 
   Connections {
@@ -66,12 +76,8 @@ Singleton {
   }
 
   function generateFromWallpaper() {
-    var effectiveMonitor = Settings.data.colorSchemes.monitorForColors;
-    if (effectiveMonitor === "" || effectiveMonitor === undefined) {
-      effectiveMonitor = Screen.name;
-    }
-
-    const wp = WallpaperService.getWallpaper(effectiveMonitor);
+    const effectiveMonitor = colorMonitor();
+    const wp = WallpaperService.getColorWallpaper(effectiveMonitor);
     if (!wp) {
       Logger.e("AppThemeService", "No wallpaper found for monitor:", effectiveMonitor);
       return;
@@ -83,11 +89,7 @@ Singleton {
   function generateFromPredefinedScheme(schemeData) {
     Logger.i("AppThemeService", "Generating templates from predefined color scheme");
     const mode = Settings.data.colorSchemes.darkMode ? "dark" : "light";
-    var effectiveMonitor = Settings.data.colorSchemes.monitorForColors;
-    if (effectiveMonitor === "" || effectiveMonitor === undefined) {
-      effectiveMonitor = Screen.name;
-    }
-    const wallpaperPath = WallpaperService.getWallpaper(effectiveMonitor) || "";
+    const wallpaperPath = WallpaperService.getColorWallpaper(colorMonitor()) || "";
     TemplateProcessor.processPredefinedScheme(schemeData, mode, wallpaperPath);
   }
 }

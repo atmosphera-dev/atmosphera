@@ -2907,6 +2907,15 @@
     ]
   },
   {
+    "labelKey": "panels.wallpaper.workspace-mode-label",
+    "descriptionKey": "panels.wallpaper.workspace-mode-description",
+    "widget": "NComboBox",
+    "tab": 3,
+    "tabLabel": "common.wallpaper",
+    "subTab": 1,
+    "subTabLabel": "common.look"
+  },
+  {
     "labelKey": "panels.wallpaper.look-feel-fill-mode-label",
     "descriptionKey": "panels.wallpaper.look-feel-fill-mode-description",
     "widget": "NComboBox",
@@ -2945,6 +2954,69 @@
   {
     "labelKey": "panels.wallpaper.look-feel-transition-duration-label",
     "descriptionKey": "panels.wallpaper.look-feel-transition-duration-description",
+    "widget": "NValueSlider",
+    "tab": 3,
+    "tabLabel": "common.wallpaper",
+    "subTab": 1,
+    "subTabLabel": "common.look"
+  },
+  {
+    "labelKey": "panels.wallpaper.parallax-label",
+    "descriptionKey": "panels.wallpaper.parallax-description",
+    "widget": "NToggle",
+    "tab": 3,
+    "tabLabel": "common.wallpaper",
+    "subTab": 1,
+    "subTabLabel": "common.look"
+  },
+  {
+    "labelKey": "panels.wallpaper.parallax-amount-label",
+    "descriptionKey": "panels.wallpaper.parallax-amount-description",
+    "widget": "NValueSlider",
+    "tab": 3,
+    "tabLabel": "common.wallpaper",
+    "subTab": 1,
+    "subTabLabel": "common.look"
+  },
+  {
+    "labelKey": "panels.wallpaper.parallax-duration-label",
+    "descriptionKey": null,
+    "widget": "NValueSlider",
+    "tab": 3,
+    "tabLabel": "common.wallpaper",
+    "subTab": 1,
+    "subTabLabel": "common.look"
+  },
+  {
+    "labelKey": "panels.wallpaper.parallax-easing-label",
+    "descriptionKey": null,
+    "widget": "NComboBox",
+    "tab": 3,
+    "tabLabel": "common.wallpaper",
+    "subTab": 1,
+    "subTabLabel": "common.look"
+  },
+  {
+    "labelKey": "panels.wallpaper.parallax-invert-label",
+    "descriptionKey": null,
+    "widget": "NToggle",
+    "tab": 3,
+    "tabLabel": "common.wallpaper",
+    "subTab": 1,
+    "subTabLabel": "common.look"
+  },
+  {
+    "labelKey": "panels.wallpaper.parallax-auto-zoom-label",
+    "descriptionKey": "panels.wallpaper.parallax-auto-zoom-description",
+    "widget": "NToggle",
+    "tab": 3,
+    "tabLabel": "common.wallpaper",
+    "subTab": 1,
+    "subTabLabel": "common.look"
+  },
+  {
+    "labelKey": "panels.wallpaper.parallax-zoom-label",
+    "descriptionKey": null,
     "widget": "NValueSlider",
     "tab": 3,
     "tabLabel": "common.wallpaper",

@@ -34,4 +34,9 @@ SOFTWARE.
 
 ---
 
+## Parallax Wallpaper
+
+Built-in wallpaper parallax is based on the Parallax Wallpaper plugin by Qholin,
+released under the MIT License reproduced above.
+
 For a list of other third-party dependencies and assets used in this project, see [CREDITS.md](./CREDITS.md).

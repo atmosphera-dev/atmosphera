@@ -20,6 +20,7 @@ ShellRoot {
   property bool initializing: false
   property bool started: false
   property string phase: "refusing"
+  property int workspaceChanges: 0
   property var expectedOnDisk: null
   property bool failed: false
   readonly property var phaseSettlements: ({
@@ -38,6 +39,10 @@ ShellRoot {
                                                restoreDark: "",
                                                clearLight: "",
                                                invalidTarget: "invalid-target"
+                                             },
+                                             workspace: {
+                                               hiddenOutput: "",
+                                               activeWorkspace: ""
                                              },
                                              linked: {
                                                restoreLinked: ""
@@ -146,7 +151,7 @@ ShellRoot {
     require(Settings.data.wallpaper.linkLightAndDarkWallpapers === linked, "fixture link setting did not load");
     if (restarting) {
       const paths = instanceApi.wallpaper.snapshot()[outputName];
-      const light = "solid://#717171";
+      const light = linked ? "solid://#717171" : "solid://#949494";
       const dark = linked ? light : "solid://#828282";
       require(paths?.light === light && paths?.dark === dark, "restored slots did not survive restart: " + JSON.stringify(paths));
       pass();
@@ -244,6 +249,27 @@ ShellRoot {
     restoreOutput("solid://#999999", undefined, "dark", "invalidTarget");
   }
 
+  function startWorkspaceRequests() {
+    Settings.data.wallpaper.workspaceMode = "perWorkspace";
+    // Supply a deterministic active route; the compositor regression exercises
+    // live route discovery and switching separately.
+    WallpaperService._activeWorkspaceKeys = ({
+                                               [outputName]: "mw-workspace"
+                                             });
+    WallpaperService._workspaceWallpapers = ({
+                                               "mw-workspace": {
+                                                 light: "solid://#939393",
+                                                 dark: ""
+                                               }
+                                             });
+    workspaceChanges = changes.length;
+    restoreOutput("solid://#949494", outputName, "light", "hiddenOutput");
+    instanceApi.wallpaper.request("solid://#959595", {
+                                    screen: outputName,
+                                    slot: "light"
+                                  }, receive("activeWorkspace"));
+  }
+
   function checkSettled(expected) {
     for (const key in expected) {
       require(Events.settlementMatches(results[key], expected[key]), "incorrect settlement for " + key);
@@ -294,8 +320,17 @@ ShellRoot {
       return;
     }
     require(paths.dark === "solid://#828282" && snapshot["mw-unconnected"].light === "" && snapshot["mw-unconnected"].dark === "", "exact output slots not restored");
-    require(paths.light === "solid://#717171" && current === paths.light, "unlinked restore lost a saved slot");
-    checkNotification("restoreLight", current);
+    if (phase === "output") {
+      require(paths.light === "solid://#717171" && current === paths.light, "unlinked restore lost a saved slot");
+      checkNotification("restoreLight", current);
+      phase = "workspace";
+      startWorkspaceRequests();
+      return;
+    }
+    require(paths.light === "solid://#949494" && current === "solid://#959595", "output restore and active workspace request did not stay independent");
+    const workspaceEvents = changes.slice(workspaceChanges);
+    require(workspaceEvents.length === 1 && workspaceEvents[0][0] === outputName && workspaceEvents[0][1] === current, "hidden output restore emitted a visible change");
+    checkNotification("activeWorkspace", current);
     waitForPersistence(snapshot);
   }
 

@@ -124,6 +124,7 @@ Item {
 
       const wsEntry = {
         "id": ws.id || idx.toString(),
+        "routeId": ws.id || "",
         "idx": idx,
         "name": ws.name || ("Workspace " + idx),
         "output": outputName,

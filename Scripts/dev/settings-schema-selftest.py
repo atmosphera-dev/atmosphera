@@ -19,7 +19,10 @@ def main():
     parser.add_argument('--qml',action='store_true',help='also observe the installed module through actual qs')
     args = parser.parse_args()
     defaults, tree, paths = module.schema(ROOT)
-    assert len([p for p in paths if paths[p]['type']=='List']) == 36
+    assert len([p for p in paths if paths[p]['type']=='List']) == 37
+    retired_plugins = paths[('wallpaper','retiredPlugins')]
+    assert retired_plugins['type']=='List' and retired_plugins['element']['type']=='String'
+    assert retired_plugins['machineLocal'] is True
     assert len(defaults)-1 == 29
     assert paths[('bar','fontScale')]['type']=='Real'
     assert paths[('dock','deadOpacity')]['type']=='Real'
@@ -91,7 +94,7 @@ def main():
         checked += 1
     for name,text in module.outputs(ROOT).items():
         assert (ROOT/name).read_bytes()==text.encode(), 'stale: '+name
-    print(f'SETTINGS_SCHEMA_SELFTEST: PASS ({checked} rejecting controls; 36 lists, 29 shards)')
+    print(f'SETTINGS_SCHEMA_SELFTEST: PASS ({checked} rejecting controls; 37 lists, 29 shards)')
     if args.qml:
         probe = ROOT/'settings-schema-selftest.qml'
         fixture = (ROOT/'Scripts/dev/fixtures/settings-schema.qml').read_text()
