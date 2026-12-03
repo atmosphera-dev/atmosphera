@@ -240,7 +240,6 @@ ShellRoot {
   }
 
   Component.onCompleted: Qt.callLater(() => {
-    Settings.data.appLauncher.enableCalculator = true;
     launcher.isOpen = true;
   })
 }

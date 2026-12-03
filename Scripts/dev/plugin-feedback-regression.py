@@ -96,7 +96,7 @@ def check(source, output, work, session_env):
     put_json(settings / "controlCenter.json", {"cards": [{"id": "shortcuts-card", "enabled": True}],
                                                "shortcuts": {"left": [{"id": "KeepAwake"}], "right": []}})
     put_json(settings / "ui.json", {"settingsPanelMode": "centered"})
-    put_json(settings / "appLauncher.json", {"overviewLayer": False, "enableCalculator": True})
+    put_json(settings / "appLauncher.json", {"overviewLayer": False})
     put_json(cache / "shell-state.json", {"changelogState": {"lastSeenVersion": "v" + (source / "VERSION").read_text().strip()}})
     env = dict(session_env, XDG_RUNTIME_DIR=str(runtime), WAYLAND_DISPLAY="/run/user/1000/wayland-1",
                PIPEWIRE_RUNTIME_DIR="/run/user/1000", XDG_CONFIG_HOME=str(work / "xdg"),
