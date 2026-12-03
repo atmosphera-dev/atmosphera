@@ -160,7 +160,7 @@ QtObject {
                                 env=env, cwd=tree, stdout=log, stderr=subprocess.STDOUT, timeout=40)
     lines = [line.split('BOOTSTRAP_RESULT|', 1)[1] for line in (output / 'shell.log').read_text().splitlines() if 'BOOTSTRAP_RESULT|' in line]
     cases = json.loads(lines[-1]) if lines else []
-    complete = len(cases) == 14
+    complete = len(cases) == 15
     if args.widget:
         cases.append(workspace_widget(source, output))
     passed = result.returncode == 0 and complete and all(c['passed'] for c in cases)
