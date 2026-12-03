@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import "../../../Modules/Panels/Launcher/Helpers/LauncherResults.js" as LauncherResults
 import qs.Commons
 import qs.Modules.FileChooser
 import qs.Modules.Panels.Launcher
@@ -107,6 +108,7 @@ ShellRoot {
     const result = launcher.results.find(row => row.name === "5" && row.provider);
     same("real calculator result", !!result, true);
     const calculator = result?.provider;
+    ownerCases(plugin, calculator);
 
     // The explicit provider wins even when a different provider is active.
     launcher.activeProvider = calculator;
@@ -153,21 +155,42 @@ ShellRoot {
     LauncherProviderRegistry.providerInstances = {};
   }
 
+  function ownerCases(plugin, calculator): void {
+    const action = () => {};
+    const bare = Object.freeze({
+                                 name: ">refresh",
+                                 onActivate: action
+                               });
+    const explicit = {
+      name: ">other",
+      provider: calculator
+    };
+    const provider = {
+      commands: () => [bare, explicit]
+  };
+  const collected = LauncherResults.collect(provider, "commands");
+  same("collection preserves command order and callback", [collected.map(row => row.name), collected[0].onActivate === action], [[">refresh", ">other"], true]);
+  same("owner comes from collection rather than the current provider", LauncherResults.ownerOf(collected[0], plugin) === provider, true);
+  same("explicit provider is preserved", [collected[1] === explicit, LauncherResults.ownerOf(collected[1], plugin) === calculator], [true, true]);
+  same("collection leaves the provider's source row untouched", bare.sourceProvider === undefined, true);
+  same("uncollected row retains current-provider fallback", LauncherResults.ownerOf(bare, plugin) === plugin, true);
+}
+
   function chooserCases(): void {
-    chooser.active = true;
-    const win = chooser.item;
-    same("visible chooser with a live request is eligible", win?.isTooltipAvailable(), true);
-    win.visible = false;
-    same("hidden chooser is ineligible before settle", [fileRequest.settled, win.isTooltipAvailable()], [false, false]);
-    // Keep the window visible to exercise the settled branch independently.
-    win.visible = true;
-    fileRequest.cancel();
-    same("settled request revokes even a visible chooser", [win.visible, fileRequest.settled, win.isTooltipAvailable()], [true, true, false]);
-    win.visible = false;
-    menu.tooltipApi = origin;
-    same("hidden chooser menu refuses live origin", menu.isTooltipAvailable(), false);
-    menu.open();
-  }
+                             chooser.active = true;
+                             const win = chooser.item;
+                             same("visible chooser with a live request is eligible", win?.isTooltipAvailable(), true);
+                             win.visible = false;
+                             same("hidden chooser is ineligible before settle", [fileRequest.settled, win.isTooltipAvailable()], [false, false]);
+                             // Keep the window visible to exercise the settled branch independently.
+                             win.visible = true;
+                             fileRequest.cancel();
+                             same("settled request revokes even a visible chooser", [win.visible, fileRequest.settled, win.isTooltipAvailable()], [true, true, false]);
+                             win.visible = false;
+                             menu.tooltipApi = origin;
+                             same("hidden chooser menu refuses live origin", menu.isTooltipAvailable(), false);
+                             menu.open();
+                           }
 
   Connections {
     target: menu

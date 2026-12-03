@@ -1,5 +1,15 @@
 .pragma library
 
+// Capture provenance before filtering or merging. Keep the explicit provider
+// field unchanged: it also opts a row into provider-specific presentation.
+function collect(provider, method, ...args) {
+  return provider[method](...args).map(item => item.provider ? item : Object.assign({}, item, {sourceProvider: provider}));
+}
+
+function ownerOf(item, currentProvider) {
+  return item.provider || item.sourceProvider || currentProvider;
+}
+
 // Merge the ordered app stream with other providers, never sorting apps again.
 // Keep existing non-app score semantics (unscored=0, opt-in usage boost).
 function merge(apps, others, usageCount) {
