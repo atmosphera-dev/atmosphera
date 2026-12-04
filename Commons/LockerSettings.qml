@@ -4,6 +4,7 @@ import ConfigQml 1.0
 import QtQuick
 import Quickshell
 import "../Helpers/SettingsDefaults.js" as Defaults
+import "../Helpers/SettingsPresentation.js" as Presentation
 import qs.Commons
 import qs.Services.Locker
 
@@ -102,6 +103,9 @@ Singleton {
   }
   function getDefaultValue(path) {
     return Defaults.defaultValue(typeof path === "string" ? path.split(".") : path);
+  }
+  function presentationSection(section) {
+    return Presentation.presentationSection(root, section);
   }
   function _screenOverride(name) {
     var rows = data.bar.screenOverrides;

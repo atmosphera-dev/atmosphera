@@ -9,16 +9,21 @@ ShellRoot {
   property int checks: 0
   property string lastCompletion: ""
   function check(ok, label) {
-    if (!ok) throw new Error("I5_OWNER_ASSERT: " + label);
+    if (!ok)
+      throw new Error("I5_OWNER_ASSERT: " + label);
     checks++;
   }
-  function fail(error) { console.error(String(error)); Qt.exit(2); }
+  function fail(error) {
+    console.error(String(error));
+    Qt.exit(2);
+  }
   function start() {
-    if (started || !Settings.isLoaded) return;
+    if (started || !Settings.isLoaded)
+      return;
     started = true;
     try {
       check(Settings.data === Settings.store.values, "one production namespace");
-      check(Settings.data.settingsVersion === 62, "compatibility version");
+      check(Settings.data.settingsVersion === 63, "compatibility version");
       if (Quickshell.env("I5_OWNER_MANAGED") === "1") {
         managed();
         return;
@@ -28,8 +33,12 @@ ShellRoot {
         check(Settings.data.ui.fontDefault === "owner-cutover", "cold draft consumer");
         console.log("I5_OWNER: PASS restart " + checks);
         Settings.store.close(function (result) {
-          try { check(result.status === "nothing_to_save", "cold close no write"); Qt.exit(0); }
-          catch (error) { fail(error); }
+          try {
+            check(result.status === "nothing_to_save", "cold close no write");
+            Qt.exit(0);
+          } catch (error) {
+            fail(error);
+          }
         });
         return;
       }
@@ -55,15 +64,23 @@ ShellRoot {
                   check(closed.status === "nothing_to_save", "close settled");
                   console.log("I5_OWNER: PASS save " + checks);
                   Qt.exit(0);
-                } catch (error) { fail(error); }
+                } catch (error) {
+                  fail(error);
+                }
               });
-            } catch (error) { fail(error); }
+            } catch (error) {
+              fail(error);
+            }
           });
           synchronous = false;
-        } catch (error) { fail(error); }
+        } catch (error) {
+          fail(error);
+        }
       });
       check(Settings.data.ui.fontDefault === before, "unapplied draft isolated");
-    } catch (error) { fail(error); }
+    } catch (error) {
+      fail(error);
+    }
   }
   function managed() {
     function values() {
@@ -78,7 +95,9 @@ ShellRoot {
           check(result.status === "nothing_to_save", "managed async close");
           console.log("I5_OWNER: PASS managed " + checks);
           Qt.exit(0);
-        } catch (error) { fail(error); }
+        } catch (error) {
+          fail(error);
+        }
       });
     }
     if (Quickshell.env("I5_OWNER_RESTART") === "1") {
@@ -88,36 +107,59 @@ ShellRoot {
     }
     Settings.beginManagedBindings();
     var sync = true;
-    Settings.saveSetupWork({scaleRatio: 1.74, barPosition: "left", wallpaperDirectory: "/owner-wallpapers"}, function (result) {
-      try {
-        console.log("I5_OWNER_MANAGED_RECEIPT: " + JSON.stringify({status: result.status, code: result.error?.code, operation: result.operation, groupToken: result.groupToken}));
-        check(!sync && result.status === "saved", "setup async native receipt");
-        check(lastCompletion === result.requestId, "setup signal before callback");
-        var token = Settings._groups["owner-managed:setup"];
-        var capture = Settings.store.groupInfo(token);
-        check(capture.state === "succeeded" && capture.capturePrefix === result.capturePrefix, "setup native retained identity");
-        Settings.saveBindingsEnvironment("macos", function (binding) {
-          try {
-            check(binding.status === "saved" && lastCompletion === binding.requestId, "binding receipt ordering");
-            values();
-            Settings.releaseManagedRequest("owner-managed");
-            Settings.saveSetupWork({}, function (invalid) {
-              try {
-                check(invalid.status === "failed" && lastCompletion === invalid.requestId, "missing id ordered failure");
-                close();
-              } catch (error) { fail(error); }
-            }, "");
-          } catch (error) { fail(error); }
-        }, "owner-managed");
-      } catch (error) { fail(error); }
-    }, "owner-managed");
+    Settings.saveSetupWork({
+                             scaleRatio: 1.74,
+                             barPosition: "left",
+                             wallpaperDirectory: "/owner-wallpapers"
+                           }, function (result) {
+                             try {
+                               console.log("I5_OWNER_MANAGED_RECEIPT: " + JSON.stringify({
+                                                                                           status: result.status,
+                                                                                           code: result.error?.code,
+                                                                                           operation: result.operation,
+                                                                                           groupToken: result.groupToken
+                                                                                         }));
+                               check(!sync && result.status === "saved", "setup async native receipt");
+                               check(lastCompletion === result.requestId, "setup signal before callback");
+                               var token = Settings._groups["owner-managed:setup"];
+                               var capture = Settings.store.groupInfo(token);
+                               check(capture.state === "succeeded" && capture.capturePrefix === result.capturePrefix, "setup native retained identity");
+                               Settings.saveBindingsEnvironment("macos", function (binding) {
+                                 try {
+                                   check(binding.status === "saved" && lastCompletion === binding.requestId, "binding receipt ordering");
+                                   values();
+                                   Settings.releaseManagedRequest("owner-managed");
+                                   Settings.saveSetupWork({}, function (invalid) {
+                                     try {
+                                       check(invalid.status === "failed" && lastCompletion === invalid.requestId, "missing id ordered failure");
+                                       close();
+                                     } catch (error) {
+                                       fail(error);
+                                     }
+                                   }, "");
+                                 } catch (error) {
+                                   fail(error);
+                                 }
+                               }, "owner-managed");
+                             } catch (error) {
+                               fail(error);
+                             }
+                           }, "owner-managed");
     sync = false;
   }
   Connections {
     target: Settings
-    function onSettingsLoaded() { Qt.callLater(root.start); }
-    function onSettingsSaveCompleted(result) { root.lastCompletion = result.requestId; }
+    function onSettingsLoaded() {
+      Qt.callLater(root.start);
+    }
+    function onSettingsSaveCompleted(result) {
+      root.lastCompletion = result.requestId;
+    }
   }
   Component.onCompleted: Qt.callLater(start)
-  Timer { running: true; interval: 25000; onTriggered: root.fail("owner timeout") }
+  Timer {
+    running: true
+    interval: 25000
+    onTriggered: root.fail("owner timeout")
+  }
 }

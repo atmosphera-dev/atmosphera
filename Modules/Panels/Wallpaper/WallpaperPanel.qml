@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
+import "../../../Helpers/WallpaperSelection.js" as WallpaperSelection
 import qs.Commons
 import qs.Modules.MainScreen
 import qs.Modules.Panels.Settings
@@ -634,7 +635,7 @@ SmartPanel {
                 }
 
                 // Refresh wallpaper lists to reflect pool selection
-                WallpaperService.refreshWallpapersList();
+                WallpaperLibrary.refresh();
               }
             }
 
@@ -703,24 +704,17 @@ SmartPanel {
     property var targetScreen
     property alias gridView: wallpaperGridView
 
-    // Local reactive state for this screen
-    property list<string> wallpapersList: []
     property string currentWallpaper: ""
-    property var filteredItems: [] // Combined list of { path, name, isDirectory }
-    property var wallpapersWithNames: [] // Cached basenames for files
-    property var directoriesList: [] // List of directories in browse mode
+    property var filteredItems: []
+    readonly property string currentBrowsePath: WallpaperLibrary.getCurrentBrowsePath(targetScreen?.name ?? "")
+    readonly property bool isBrowseMode: Settings.data.wallpaper.viewMode === "browse"
 
-    // ListModel for the grid — enables animated reordering via move()
+    // ListModel for the grid: enables animated favorite reordering via move().
     ListModel {
       id: wallpaperModel
     }
 
-    // Browse mode properties
-    property string currentBrowsePath: WallpaperService.getCurrentBrowsePath(targetScreen?.name ?? "")
-    property bool isBrowseMode: Settings.data.wallpaper.viewMode === "browse"
-    property int _browseScanGeneration: 0
-
-    // Favorited paths (any light/dark) first, then the rest
+    // Favorited paths (any light/dark) first, then the rest.
     function sortFavoritesToTop(items) {
       var favs = [];
       var rest = [];
@@ -735,48 +729,9 @@ SmartPanel {
       return favs.concat(rest);
     }
 
-    // Rebuild filteredItems and sync to wallpaperModel (full replacement, no animation).
     // When skipSync is true the caller will animate the model itself.
     function updateFiltered(skipSync) {
-      var combinedItems = [];
-
-      // In browse mode, add directories first
-      if (isBrowseMode) {
-        for (var i = 0; i < directoriesList.length; i++) {
-          var dirPath = directoriesList[i];
-          combinedItems.push({
-                               "path": dirPath,
-                               "name": dirPath.split('/').pop(),
-                               "isDirectory": true
-                             });
-        }
-      }
-
-      // Resolve pool directory filter
-      var poolDir = "";
-      if (panelContent.selectedPoolId && typeof WallpaperProviderRegistry !== "undefined") {
-        var pools = WallpaperProviderRegistry.availablePools();
-        for (var pi = 0; pi < pools.length; pi++) {
-          if (pools[pi].id === panelContent.selectedPoolId) {
-            poolDir = pools[pi].dir;
-            break;
-          }
-        }
-      }
-
-      // Add files (filtered by pool directory if selected)
-      for (var i = 0; i < wallpapersList.length; i++) {
-        if (poolDir && wallpapersList[i].indexOf(poolDir) !== 0) {
-          continue;
-        }
-        combinedItems.push({
-                             "path": wallpapersList[i],
-                             "name": wallpapersList[i].split('/').pop(),
-                             "isDirectory": false
-                           });
-      }
-
-      combinedItems = sortFavoritesToTop(combinedItems);
+      const combinedItems = WallpaperLibrary.entries(targetScreen?.name ?? "", panelContent.selectedPoolId, true);
 
       // Apply filter if text is present
       if (!panelContent.filterText || panelContent.filterText.trim().length === 0) {
@@ -790,7 +745,7 @@ SmartPanel {
                                      "key": 'name',
                                      "limit": 200
                                    });
-      var filtered = results.map(function (r) {
+      var filtered = results.map(function fuzzyEntry(r) {
         return r.obj;
       });
       filteredItems = sortFavoritesToTop(filtered);
@@ -874,33 +829,13 @@ SmartPanel {
       target: WallpaperService
       function onWallpaperChanged(screenName, path) {
         if (targetScreen !== null && screenName === targetScreen.name) {
-          currentWallpaper = WallpaperService.getWallpaperPathForSlot(targetScreen.name, WallpaperService.wallpaperSelectionAppearance);
+          currentWallpaper = WallpaperLibrary.currentPath(targetScreen.name, WallpaperService.wallpaperSelectionAppearance);
         }
       }
       function onWallpaperSelectionAppearanceChanged() {
         if (targetScreen !== null) {
-          currentWallpaper = WallpaperService.getWallpaperPathForSlot(targetScreen.name, WallpaperService.wallpaperSelectionAppearance);
+          currentWallpaper = WallpaperLibrary.currentPath(targetScreen.name, WallpaperService.wallpaperSelectionAppearance);
           updateFiltered(false);
-        }
-      }
-      function onWallpaperDirectoryChanged(screenName, directory) {
-        if (targetScreen !== null && screenName === targetScreen.name) {
-          // Reset browse path when root directory changes
-          if (isBrowseMode) {
-            WallpaperService.navigateToRoot(targetScreen.name);
-          }
-          refreshWallpaperScreenData();
-        }
-      }
-      function onWallpaperListChanged(screenName, count) {
-        if (targetScreen !== null && screenName === targetScreen.name) {
-          refreshWallpaperScreenData();
-        }
-      }
-      function onBrowsePathChanged(screenName, path) {
-        if (targetScreen !== null && screenName === targetScreen.name) {
-          currentBrowsePath = path;
-          refreshWallpaperScreenData();
         }
       }
       function onFavoritesChanged(path) {
@@ -909,44 +844,23 @@ SmartPanel {
       }
     }
 
-    function refreshWallpaperScreenData() {
-      if (targetScreen === null) {
-        return;
-      }
-
-      currentWallpaper = WallpaperService.getWallpaperPathForSlot(targetScreen.name, WallpaperService.wallpaperSelectionAppearance);
-
-      if (isBrowseMode) {
-        // In browse mode, scan current directory for both files and directories
-        var browsePath = WallpaperService.getCurrentBrowsePath(targetScreen.name);
-        currentBrowsePath = browsePath;
-
-        // Bump generation so stale scan callbacks from rapid navigation are ignored
-        var gen = ++_browseScanGeneration;
-        WallpaperService.scanDirectoryWithDirs(targetScreen.name, browsePath, function (result) {
-          if (gen !== _browseScanGeneration)
-            return; // Stale callback from a superseded navigation
-          wallpapersList = result.files;
-          directoriesList = result.directories;
-          Logger.d("WallpaperPanel", "Browse mode: Got", wallpapersList.length, "files and", directoriesList.length, "directories for screen", targetScreen.name);
-          updateFiltered();
-        });
-      } else {
-        // Normal mode: just use the wallpaper list from service
-        wallpapersList = WallpaperService.getWallpapersList(targetScreen.name);
-        directoriesList = [];
-        Logger.d("WallpaperPanel", "Got", wallpapersList.length, "wallpapers for screen", targetScreen.name);
-        updateFiltered();
+    Connections {
+      target: WallpaperLibrary
+      function onEntriesChanged(screenName, count) {
+        if (WallpaperSelection.isScreenPublication(screenName, targetScreen))
+          refreshWallpaperScreenData();
       }
     }
 
+    function refreshWallpaperScreenData() {
+      if (!targetScreen)
+        return;
+      currentWallpaper = WallpaperLibrary.currentPath(targetScreen.name, WallpaperService.wallpaperSelectionAppearance);
+      updateFiltered();
+    }
+
     function selectItem(path, isDirectory) {
-      if (isDirectory) {
-        WallpaperService.setBrowsePath(targetScreen.name, path);
-      } else {
-        var screen = Settings.data.wallpaper.setWallpaperOnAllMonitors ? undefined : targetScreen.name;
-        WallpaperService.selectWallpaper(path, screen, WallpaperService.wallpaperSelectionAppearance);
-      }
+      WallpaperSelection.pickGalleryItem(WallpaperLibrary, path, isDirectory, targetScreen?.name, WallpaperService.wallpaperSelectionAppearance);
     }
 
     // Helper function to cycle view modes
@@ -999,7 +913,7 @@ SmartPanel {
           icon: Icon.navigateUp
           tooltipText: I18n.tr("wallpaper.browse.go-up")
           enabled: isBrowseMode && currentBrowsePath !== WallpaperService.getMonitorDirectory(targetScreen?.name ?? "")
-          onClicked: WallpaperService.navigateUp(targetScreen?.name ?? "")
+          onClicked: WallpaperLibrary.navigateUp(targetScreen?.name ?? "")
           baseSize: Style.baseWidgetSize * 0.8
         }
 
@@ -1008,7 +922,7 @@ SmartPanel {
           icon: Icon.home
           tooltipText: I18n.tr("wallpaper.browse.go-root")
           enabled: isBrowseMode && currentBrowsePath !== WallpaperService.getMonitorDirectory(targetScreen?.name ?? "")
-          onClicked: WallpaperService.navigateToRoot(targetScreen?.name ?? "")
+          onClicked: WallpaperLibrary.navigateToRoot(targetScreen?.name ?? "")
           baseSize: Style.baseWidgetSize * 0.8
         }
 
@@ -1106,13 +1020,7 @@ SmartPanel {
           icon: Icon.refresh
           tooltipText: I18n.tr("tooltips.refresh-wallpaper-list")
           baseSize: Style.baseWidgetSize * 0.8
-          onClicked: {
-            if (isBrowseMode) {
-              refreshWallpaperScreenData();
-            } else {
-              WallpaperService.refreshWallpapersList();
-            }
-          }
+          onClicked: WallpaperLibrary.refresh()
         }
       }
 
@@ -1122,7 +1030,7 @@ SmartPanel {
         Layout.fillWidth: true
         Layout.fillHeight: true
 
-        visible: !WallpaperService.scanning
+        visible: !WallpaperLibrary.scanning
         interactive: true
         keyNavigationEnabled: true
         keyNavigationWraps: false
@@ -1469,13 +1377,13 @@ SmartPanel {
         radius: Style.radiusM
         border.color: AtmoColor.mOutline
         border.width: Style.borderS
-        visible: (wallpaperModel.count === 0 && !WallpaperService.scanning) || WallpaperService.scanning
+        visible: (wallpaperModel.count === 0 && !WallpaperLibrary.scanning) || WallpaperLibrary.scanning
         Layout.fillWidth: true
         Layout.preferredHeight: 130
 
         ColumnLayout {
           anchors.fill: parent
-          visible: WallpaperService.scanning
+          visible: WallpaperLibrary.scanning
           NBusyIndicator {
             Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
           }
@@ -1483,7 +1391,7 @@ SmartPanel {
 
         ColumnLayout {
           anchors.fill: parent
-          visible: wallpaperModel.count === 0 && !WallpaperService.scanning
+          visible: wallpaperModel.count === 0 && !WallpaperLibrary.scanning
           Item {
             Layout.fillHeight: true
           }

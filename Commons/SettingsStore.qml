@@ -1,13 +1,13 @@
-import QtQuick
 import ConfigQml 1.0
-import "Migrations/SettingsMigrationSource.js" as MigrationSource
+import QtQuick
 import "Migrations/SettingsDiagnosticsSource.js" as DiagnosticsSource
+import "Migrations/SettingsMigrationSource.js" as MigrationSource
 
 // The sole main preference owner. All declarations are complete before the
 // worker starts; registry updates change projections, never persistence intent.
 ConfigStore {
-  readonly property var inputPaths: mainSchema.valuePaths
   id: root
+  readonly property var inputPaths: mainSchema.valuePaths
   required property string legacyFile
   required property string overridesDirectory
   required property string evidencePath
@@ -36,13 +36,15 @@ ConfigStore {
   projections: [
     ConfigProjection {
       projectionId: "settings-migrations"
-      sourceIds: ["legacy"]
+      sourceIds: ["legacy", "wallpaper"]
       transform: MigrationSource.transform
     },
     ConfigProjection {
       projectionId: "settings-diagnostics"
       sourceIds: mainSchema.sourceIds
-      metadata: ({groups: mainSchema.groupFields})
+      metadata: ({
+                   groups: mainSchema.groupFields
+                 })
       transform: DiagnosticsSource.transform
     }
   ]

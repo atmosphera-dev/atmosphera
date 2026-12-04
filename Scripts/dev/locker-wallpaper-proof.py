@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 
+from locker_imports import unresolved_imports
 from locker_test_support import require_guest, run, wait_for
 
 
@@ -16,6 +17,18 @@ def main():
     parser.add_argument('--source', type=Path, default=Path(__file__).resolve().parents[2])
     args = parser.parse_args()
     source, work = require_guest(args.work, args.source)
+
+    # The source-tree consumer below cannot detect missing installed files.
+    # Check the same isolated configs that AUR and Nix assemble before running it.
+    configs = work / 'configs'
+    configs.mkdir()
+    (configs / 'atmosphera').symlink_to(source, target_is_directory=True)
+    run(['bash', str(source / 'Scripts/bash/install-locker-configs'), str(source), str(configs)], timeout=60)
+    for name in ('atmosphera-lockscreen', 'atmosphera-emergency-lock'):
+        unresolved = unresolved_imports(source, configs / name)
+        assert not unresolved, f'{name}: {unresolved}'
+    print('PASS installed locker static imports', flush=True)
+
     entry = source / '.locker-wallpaper-proof.qml'
     cache = work / 'wallpapers.json'
     cache.write_text(json.dumps({'wallpapers': {}, 'defaultWallpaper': '/first.png'}))

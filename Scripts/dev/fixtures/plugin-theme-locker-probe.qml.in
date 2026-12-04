@@ -1,0 +1,36 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import Quickshell
+import qs.Commons
+import qs.Services.Theming
+
+ShellRoot {
+  id: root
+
+  readonly property var scaleSetting: Settings.presentationSection?.("general")?.scaleRatio
+  property bool defaultsOk: false
+
+  NativePluginTheme {
+    id: nativeTheme
+  }
+
+  Component.onCompleted: {
+    root.defaultsOk = Settings.readOnly && !Settings.isLoaded && root.scaleSetting === 1 && nativeTheme.theme.uiScaleRatio === 1;
+    console.info("THEME_LOCKER_DEFAULTS", root.defaultsOk ? "PASS" : "FAIL");
+  }
+
+  Connections {
+    target: Settings
+    function onSettingsLoaded() {
+      Qt.callLater(root.checkLoaded);
+    }
+  }
+
+  function checkLoaded() {
+    const loaded = Settings.isLoaded && root.scaleSetting === 1.5 && nativeTheme.theme.uiScaleRatio === 1.5;
+    console.info("THEME_LOCKER_LOADED", loaded ? "PASS" : "FAIL");
+    console.info(root.defaultsOk && loaded ? "THEME_LOCKER_PASS" : "THEME_LOCKER_RED");
+    Qt.quit();
+  }
+}

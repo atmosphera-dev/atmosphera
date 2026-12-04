@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import qs.Commons
 import qs.Services.Control
 import qs.Services.Locker
@@ -72,6 +73,7 @@ Singleton {
   // Global workspaces flag (workspaces shared across all outputs)
   // True for LabWC (stacking compositor), false for tiling WMs with per-output workspaces
   property bool globalWorkspaces: false
+  property string _registryWorkspaceRouting: "unknown"
 
   // Generic events
   signal workspaceChanged
@@ -182,8 +184,28 @@ Singleton {
         root.backend = item;
         setupBackendConnections();
         backend.initialize();
+        if (!_isLockerProcess && (isExtWorkspace || isLabwc))
+          _probeWorkspaceRouting();
       }
     }
+  }
+
+  // Read on admission, not in a binding to the Loader-owned backend. Backend
+  // destruction can invalidate such a binding after Qt has interrupted JS.
+  function getWorkspaceRouting() {
+    if (!backend)
+      return "unknown";
+    return isExtWorkspace || isLabwc ? _registryWorkspaceRouting : "supported";
+  }
+
+  function _probeWorkspaceRouting() {
+    OwnedProcess.run(root, ["timeout", "5", "python3", "-B", Quickshell.shellDir + "/Scripts/python/workspace-routing-protocol.py"], null, function (result) {
+      const state = result.stdout.trim();
+      if (result.success && (state === "supported" || state === "unsupported"))
+        root._registryWorkspaceRouting = state;
+      else
+        Logger.w("CompositorService", "Workspace routing probe failed:", result.stderr || result.error);
+    });
   }
 
   // Load display scales from ShellState

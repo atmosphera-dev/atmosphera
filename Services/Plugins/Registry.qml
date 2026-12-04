@@ -7,6 +7,7 @@ import Quickshell.Io
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import "../../Helpers/PluginProfileMigration.js" as PluginProfileMigration
 import "../../Helpers/sha256.js" as Crypto
+import "WallpaperRetirement.js" as WallpaperRetirement
 import qs.Commons
 
 Singleton {
@@ -16,6 +17,23 @@ Singleton {
   readonly property string pluginsFile: Settings.configDir + "plugins.json"
 
   readonly property int currentVersion: 6
+  readonly property var _retiredPlugins: JSON.parse(retiredPluginFile.text())
+  property bool _retiringWallpaperPlugins: false
+  signal wallpaperPluginsRetired(var noticeKeys)
+
+  FileView {
+    id: retiredPluginFile
+    path: Quickshell.shellPath("Assets/Plugins/retired-plugins.json")
+    blockLoading: true
+  }
+
+  function isRetired(pluginKey) {
+    return WallpaperRetirement.isRetired(root._retiredPlugins, root._retirementPluginId(pluginKey));
+  }
+
+  function _retirementPluginId(pluginKey) {
+    return root.parseCompositeKey(pluginKey).pluginId;
+  }
 
   readonly property string officialSourceUrl: "https://github.com/atmosphera-dev/atmosphera-plugins"
   readonly property string _legacyOfficialSourceUrl: "https://github.com/alexindigo/atmosphera-plugins"
@@ -432,25 +450,10 @@ Singleton {
   // preserved; a legacy in-dir settings.json is carried over).
 
   function migratePluginData(done) {
-    var needsSave = false;
-
-    for (var pluginId in root.pluginStates) {
-      if (root.pluginStates[pluginId].sourceUrl === undefined) {
-        Logger.i("PluginRegistry", "Migrating plugin data to v2 (adding sourceUrl)");
-        var newStates = {};
-        for (var id in root.pluginStates) {
-          newStates[id] = {
-            enabled: root.pluginStates[id].enabled,
-            sourceUrl: root.pluginStates[id].sourceUrl || null
-          };
-        }
-        root.pluginStates = newStates;
-        needsSave = true;
-        break;
-      }
-    }
-
-    if (needsSave) {
+    const normalized = PluginProfileMigration.normalizeStateSources(root.pluginStates);
+    if (normalized !== root.pluginStates) {
+      Logger.i("PluginRegistry", "Migrating plugin data to v2 (adding sourceUrl)");
+      root.pluginStates = normalized;
       root.save();
       Logger.i("PluginRegistry", "Migration complete");
     }
@@ -1183,6 +1186,7 @@ Singleton {
         root._pendingDataCleanup = pending;
         root.previousVersions = previous;
         root.installedPlugins = installed;
+        root._retireWallpaperPlugins(installed);
         for (const key of Object.keys(root._pluginWorkingCopies)) {
           if (!root.isPluginDownloaded(key))
             root.selectPluginWorkingCopy(key, "");
@@ -1199,8 +1203,75 @@ Singleton {
     Qt.callLater(root._pumpRegistry);
   }
 
+  function _retireWallpaperPlugins(installed) {
+    const plan = WallpaperRetirement.collectCandidates(installed, root.pluginStates, root._retiredPlugins, root._retirementPluginId);
+    if (plan.disabled)
+      root.save();
+    if (root._retiringWallpaperPlugins || !plan.candidates.size)
+      return;
+    root._retiringWallpaperPlugins = true;
+    root._whenSettingsLoaded(function readRetirementSettings(ready) {
+      root._readWallpaperRetirementSettings(ready, plan.candidates);
+    });
+  }
+
+  function _readWallpaperRetirementSettings(ready, candidates) {
+    if (!ready) {
+      root._retiringWallpaperPlugins = false;
+      return;
+    }
+    const seen = Settings.data.wallpaper.retiredPlugins.slice();
+    const plan = WallpaperRetirement.readPlan(candidates, seen, root._retiredPlugins, root.getPluginSettingsFile, root.getLegacyPluginSettingsFile);
+    root._readTexts(plan.files, function settleRetirementRead(texts, error) {
+      root._finishWallpaperRetirement(plan.pending, seen, texts, error);
+    });
+  }
+
+  function _reportWallpaperMigrationError(key, exception) {
+    Logger.e("PluginRegistry", "Wallpaper retirement: could not migrate", key, exception);
+  }
+
+  function _finishWallpaperRetirement(pending, seen, texts, error) {
+    if (error || pending.length === 0) {
+      root._retiringWallpaperPlugins = false;
+      if (error)
+        Logger.e("PluginRegistry", "Wallpaper retirement: could not read", error);
+      return;
+    }
+    const {
+      changes,
+      notices
+    } = WallpaperRetirement.migrationPlan(pending, seen, texts, root._retiredPlugins, Settings.data.wallpaper.carousel, root._reportWallpaperMigrationError);
+    if (!notices.length) {
+      root._retiringWallpaperPlugins = false;
+      return;
+    }
+    // Save the receipt in the same settings section as the migrated tuning.
+    changes.push(["retiredPlugins", seen]);
+    const wallpaper = Settings.data.wallpaper;
+    function read(path) {
+      return Settings.getPathValue(wallpaper, path);
+    }
+    function write(path, value) {
+      Settings.setPathValue(wallpaper, path, value, "wallpaper");
+    }
+    const previous = changes.map(([path]) => read(path));
+    for (const [path, value] of changes)
+      write(path, value);
+    Settings.saveSelected(changes.map(([path]) => ["wallpaper", ...path.split(".")]), function settleRetirementSave(result) {
+      root._retiringWallpaperPlugins = false;
+      if (WallpaperRetirement.finishSave(result.status, changes, previous, read, write)) {
+        root.wallpaperPluginsRetired(notices);
+      } else {
+        Logger.e("PluginRegistry", "Wallpaper retirement: could not save settings");
+      }
+    });
+  }
+
   // Enable/disable a plugin
   function setPluginEnabled(pluginId, enabled) {
+    if (enabled && root.isRetired(pluginId))
+      return;
     if (!root.installedPlugins[pluginId]) {
       Logger.w("PluginRegistry", "Cannot set state for non-existent plugin:", pluginId);
       return;
@@ -1221,7 +1292,7 @@ Singleton {
 
   // Check if plugin is enabled
   function isPluginEnabled(pluginId) {
-    return root.pluginStates[pluginId]?.enabled || false;
+    return !root.isRetired(pluginId) && (root.pluginStates[pluginId]?.enabled || false);
   }
 
   // Check if plugin is downloaded/installed
@@ -1246,7 +1317,7 @@ Singleton {
   // Get enabled plugin IDs only
   function getEnabledPluginIds() {
     return Object.keys(root.pluginStates).filter(function (id) {
-      return root.pluginStates[id].enabled === true && root.pluginStates[id].uninstalled !== true;
+      return root.isPluginEnabled(id) && root.pluginStates[id].uninstalled !== true;
     });
   }
 

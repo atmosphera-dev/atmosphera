@@ -4,7 +4,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
-import Quickshell.Io
+import "../../../Helpers/WallpaperSelection.js" as WallpaperSelection
 import qs.Commons
 import qs.Portals
 import qs.Services.UI
@@ -60,20 +60,21 @@ ColumnLayout {
   function requestPreview(path, userSelection) {
     retirePreview();
     errorReason = "";
-    previewState = path && visible ? "loading" : "idle";
+    previewState = WallpaperSelection.previewState(path, visible);
     if (!path && !userSelection)
       previewCachedPath = "";
     if (previewState !== "loading")
       return;
     const generation = _previewGeneration;
-    _previewRequest = ImageCacheService.validateLocalImage(path, (output, success, detail) => {
-      if (root._previewGeneration !== generation)
+    _previewRequest = ImageCacheService.validateLocalImage(path, function finishPreview(output, success, detail) {
+      const outcome = WallpaperSelection.previewOutcome(generation, root._previewGeneration, output, success, detail);
+      if (outcome === null)
         return;
       root._previewRequest = null;
-      root.errorReason = success ? "" : detail.reason;
-      root.previewState = success ? "ready" : "unavailable";
+      root.errorReason = outcome.reason;
+      root.previewState = outcome.state;
       if (success) {
-        root.previewCachedPath = output;
+        root.previewCachedPath = outcome.cachedPath;
         if (userSelection) {
           root.selectedWallpaper = path;
           root.wallpaperChanged(path);
@@ -364,84 +365,16 @@ ColumnLayout {
     }
   }
 
-  // Internal properties and functions
-  property list<string> wallpapersList: []
-  property list<string> filteredWallpapers: []
+  readonly property var filteredWallpapers: WallpaperLibrary.configuredWallpaperPaths(selectedDirectory, Screen.name)
 
-  function updateFilteredWallpapers() {
-    filteredWallpapers = wallpapersList;
+  function initializeSelection() {
+    const path = WallpaperSelection.initialSelection(selectedWallpaper, filteredWallpapers, Screen.name, WallpaperLibrary.currentPath);
+    if (path !== selectedWallpaper)
+      selectedWallpaper = path;
   }
 
-  function refreshWallpapers() {
-    if (!selectedDirectory || selectedDirectory === "") {
-      wallpapersList = [];
-      filteredWallpapers = [];
-      return;
-    }
-    if (typeof WallpaperService !== "undefined" && WallpaperService.getWallpapersList) {
-      var wallpapers = WallpaperService.getWallpapersList(Screen.name);
-      wallpapersList = wallpapers;
-      updateFilteredWallpapers();
-      if (wallpapersList.length > 0 && selectedWallpaper === "") {
-        selectedWallpaper = wallpapersList[0];
-      }
-    } else {
-      readDirectoryImages(selectedDirectory);
-    }
-  }
-
-  function readDirectoryImages(directoryPath) {
-    // Build find command args dynamically from ImageCacheService filters
-    var filters = ImageCacheService.imageFilters;
-    var findArgs = ["find", directoryPath, "-type", "f", "("];
-    for (var i = 0; i < filters.length; i++) {
-      if (i > 0) {
-        findArgs.push("-o");
-      }
-      findArgs.push("-iname");
-      findArgs.push(filters[i]);
-    }
-    findArgs.push(")");
-    directoryScanner.command = findArgs;
-    directoryScanner.running = true;
-    return [];
-  }
-
-  onSelectedDirectoryChanged: {
-    // A bound/initial selection is presentation, not user intent. The wizard
-    // owns preference changes through directoryChanged and wallpaperChanged.
-    Qt.callLater(refreshWallpapers);
-  }
-
-  Connections {
-    target: WallpaperService
-    enabled: typeof WallpaperService !== "undefined"
-    function onWallpaperListChanged(screenName, count) {
-      if (screenName === Screen.name) {
-        Qt.callLater(refreshWallpapers);
-      }
-    }
-  }
-
-  Timer {
-    id: initialRefreshTimer
-    interval: 1000
-    running: false
-    repeat: false
-    onTriggered: refreshWallpapers()
-  }
-
-  Component.onCompleted: {
-    if (typeof Settings !== "undefined" && Settings.data && Settings.data.wallpaper && Settings.data.wallpaper.directory) {
-      selectedDirectory = Settings.data.wallpaper.directory;
-    } else {
-      selectedDirectory = Quickshell.env("HOME") + "/Pictures/Wallpapers";
-    }
-    if (typeof WallpaperService !== "undefined" && WallpaperService.currentWallpaper) {
-      selectedWallpaper = WallpaperService.currentWallpaper;
-    }
-    initialRefreshTimer.start();
-  }
+  onFilteredWallpapersChanged: initializeSelection()
+  Component.onCompleted: initializeSelection()
 
   PortalFilePicker {
     id: directoryPicker
@@ -452,31 +385,6 @@ ColumnLayout {
       if (paths.length > 0) {
         selectedDirectory = paths[0];
         directoryChanged(paths[0]);
-      }
-    }
-  }
-
-  Process {
-    id: directoryScanner
-    command: []
-    running: false
-    stdout: StdioCollector {}
-    stderr: StdioCollector {}
-    onExited: function (exitCode) {
-      if (exitCode === 0) {
-        var lines = stdout.text.split('\n');
-        var images = [];
-        for (var i = 0; i < lines.length; i++) {
-          var line = lines[i].trim();
-          if (line !== '') {
-            images.push(line);
-          }
-        }
-        wallpapersList = images;
-        updateFilteredWallpapers();
-        if (wallpapersList.length > 0 && selectedWallpaper === "") {
-          selectedWallpaper = wallpapersList[0];
-        }
       }
     }
   }

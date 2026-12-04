@@ -1762,8 +1762,6 @@
       "automation-random-wallpaper-description": "Programează schimbări aleatorii de tapet la intervale regulate.",
       "automation-scheduled-change-description": "Schimbă automat imaginile de fundal la intervale regulate.",
       "automation-scheduled-change-label": "Modificare programată",
-      "look-feel-edge-smoothness-description": "Aplică un efect moale, estompat la marginea tranzițiilor.",
-      "look-feel-edge-smoothness-label": "Atenuează marginea tranziției",
       "look-feel-fill-color-description": "Alege o culoare de umplere care poate apărea în spatele tapetului.",
       "look-feel-fill-mode-description": "Alege cum imaginea să se potrivească rezoluției monitorului tău.",
       "look-feel-fill-mode-label": "Mod de umplere",

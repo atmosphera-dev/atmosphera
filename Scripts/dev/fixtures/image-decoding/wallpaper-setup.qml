@@ -78,6 +78,7 @@ ShellRoot {
     grab(setup, name + "-screen");
   }
   FloatingWindow {
+    id: window
     visible: true
     implicitWidth: 600
     implicitHeight: 640
@@ -140,10 +141,14 @@ ShellRoot {
           loader.item.selectedWallpaper = root.inputs + "/frame-2.png";
           root.returnPending = loader.item.previewState === "loading";
           loader.item.selectedWallpaper = displayed;
-          loader.item.filteredWallpapers = [root.inputs + "/Motion.webp", root.inputs + "/Corrupt.webp"];
+          // The wizard gives the step the selected directory before publishing
+          // the same input to the shared library via wallpaper settings.
+          loader.item.selectedDirectory = root.inputs + "/setup-gallery";
+          Settings.data.wallpaper.directory = loader.item.selectedDirectory;
+          WallpaperLibrary.refreshScreen(window.screen.name);
         });
       } else if (root.phase === 5) {
-        var thumb = root.find(loader.item, item => "imagePath" in item && item.imagePath.endsWith("Motion.webp") && item.width < 300);
+        var thumb = root.find(loader.item, item => "imagePath" in item && item.imagePath === root.inputs + "/setup-gallery/Motion.webp" && item.width < 300);
         if (thumb && thumb.status === Image.Ready) {
           root.galleryFrames.push({
                                     status: thumb.status,

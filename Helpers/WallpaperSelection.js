@@ -19,3 +19,171 @@ function select(wallpapers, screens, name, darkMode, fallback) {
     }
     return fallback || "";
 }
+
+function workspacePath(entry, wallpapers, screens, name, darkMode, fallback) {
+    return effective(entry, darkMode) || select(wallpapers, screens, name, darkMode, fallback);
+}
+
+function workspaceEntryForWrite(entry, linked, wallpapers, screens, name, fallback) {
+    if (entry || linked)
+        return entry;
+    // A new split override replaces both inherited paths during resolution.
+    return {
+        light: select(wallpapers, screens, name, false, fallback),
+        dark: select(wallpapers, screens, name, true, fallback),
+    };
+}
+
+function colorWallpaper(name, perWorkspace, useSolidColor, first, getWallpaper, getWorkspaceWallpaper) {
+    if (!perWorkspace || useSolidColor)
+        return getWallpaper(name);
+    return getWorkspaceWallpaper(name, first[name] || "");
+}
+
+function colorMonitor(configured, screens) {
+    return configured || screens[0]?.name || "";
+}
+
+function refreshWallpaperTheme(name, monitor, useWallpaperColors, lastScheme, refresh) {
+    if (name !== monitor)
+        return;
+    if (useWallpaperColors)
+        refresh.wallpaper();
+    else if (lastScheme)
+        refresh.templates(lastScheme);
+    else
+        refresh.scheme();
+}
+
+function resolveChangeSlot(slot, darkMode) {
+    if (slot === "light" || slot === "dark")
+        return slot;
+    return darkMode ? "dark" : "light";
+}
+
+function isScreenPublication(screenName, targetScreen) {
+    return screenName === targetScreen?.name;
+}
+
+function directoryChangeScreens(screens, defaultOnly, monitorConfig) {
+    const names = [];
+    for (const screen of screens) {
+        if (!defaultOnly || !monitorConfig(screen.name)?.directory)
+            names.push(screen.name);
+    }
+    return names;
+}
+
+function forgetBrowsePaths(paths, screenNames) {
+    const remaining = Object.assign({}, paths);
+    for (const name of screenNames)
+        delete remaining[name];
+    return remaining;
+}
+
+function configuredWallpaperPaths(directory, screenName, entries) {
+    if (!directory)
+        return [];
+    return entries(screenName).map(entry => entry.path);
+}
+
+function initialSelection(selection, paths, screenName, currentPath) {
+    if (selection !== "" || paths.length === 0)
+        return selection;
+    const current = currentPath(screenName);
+    return paths.includes(current) ? current : paths[0];
+}
+
+function apply(entry, target, darkMode, service) {
+    if (!entry || entry.isDirectory || !entry.path)
+        return null;
+    const slot = resolveChangeSlot(target?.appearance, darkMode);
+    function complete(success, names, detail) {
+        if (success && target?.restoreFavoriteTheme !== false) {
+            const path = detail?.originalPath ?? entry.path;
+            for (const name of names)
+                service.applyFavoriteTheme(path, name, slot);
+        }
+        if (target?.onComplete)
+            target.onComplete(success, names, detail);
+    }
+    return service.changeWallpaper(entry.path, target?.screenName, slot, complete, entry.retentionDirectory, target?.onSettled);
+}
+
+function isInside(path, directory) {
+    return directory && (path === directory || path.startsWith(directory.endsWith("/") ? directory : directory + "/"));
+}
+
+function entry(path, isDirectory) {
+    return { path, name: path.split("/").pop(), isDirectory: !!isDirectory };
+}
+
+function listPaths(lists, screenName) {
+    return screenName != undefined ? lists[screenName]?.files ?? [] : [];
+}
+
+function libraryEntries(lists, screenName, poolId, withDirectories, mode, pools, configuredFavorites) {
+    const pool = poolId ? pools.find(function matchesPool(row) { return row.id === poolId; }) : null;
+    const favoritePaths = new Set();
+    for (let i = 0; i < configuredFavorites.length; ++i)
+        favoritePaths.add(configuredFavorites[i].path);
+    const favorites = [];
+    const rest = [];
+    if (withDirectories && mode === "browse") {
+        for (const path of lists[screenName]?.directories ?? [])
+            rest.push(entry(path, true));
+    }
+    for (const path of listPaths(lists, screenName)) {
+        if (!pool || isInside(path, pool.dir))
+            (favoritePaths.has(path) ? favorites : rest).push(entry(path, false));
+    }
+    return favorites.concat(rest);
+}
+
+function currentPath(screenName, appearance, darkMode, getPath) {
+    return getPath(screenName, appearance ?? (darkMode ? "dark" : "light"));
+}
+
+function browsePath(stored, rootPath) {
+    return stored !== undefined && isInside(stored, rootPath) ? stored : rootPath;
+}
+
+function canBrowse(screenName, path, rootPath) {
+    return !!screenName && !!isInside(path, rootPath);
+}
+
+function parentBrowsePath(path, rootPath) {
+    if (!rootPath || path === rootPath)
+        return null;
+    const parentPath = path.replace(/\/[^/]+\/?$/, "");
+    return parentPath && isInside(parentPath, rootPath) ? parentPath : rootPath;
+}
+
+function applyManual(library, entry, screenName, allScreens, options) {
+    // A disappearing picker output must not turn a one-output pick into a broadcast.
+    if (!allScreens && !screenName)
+        return null;
+    return library.apply(entry, Object.assign({}, options, { screenName: allScreens ? undefined : screenName }));
+}
+
+function pickGalleryItem(library, path, isDirectory, screenName, appearance) {
+    if (isDirectory)
+        library.setBrowsePath(screenName, path);
+    else
+        library.applyManual(entry(path), screenName, { appearance });
+}
+
+function notifyDownload(success, id, detail, downloaded) {
+    if (success)
+        downloaded(id, detail.originalPath);
+}
+
+function previewState(path, visible) {
+    return path && visible ? "loading" : "idle";
+}
+
+function previewOutcome(generation, current, output, success, detail) {
+    if (current !== generation)
+        return null;
+    return { state: success ? "ready" : "unavailable", reason: success ? "" : detail.reason, cachedPath: success ? output : null };
+}

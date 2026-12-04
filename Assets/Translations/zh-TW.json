@@ -1762,8 +1762,6 @@
       "automation-random-wallpaper-description": "在固定的間格隨機更換桌布",
       "automation-scheduled-change-description": "在固定的間格自動更換桌布",
       "automation-scheduled-change-label": "排程更換",
-      "look-feel-edge-smoothness-description": "在轉場邊緣套用柔和的羽化效果。",
-      "look-feel-edge-smoothness-label": "柔化轉場邊緣",
       "look-feel-fill-color-description": "挑選一個桌布底下可能會顯示的填充實色",
       "look-feel-fill-mode-description": "選擇圖像該以什麼方式縮放來符合顯示器的解析度",
       "look-feel-fill-mode-label": "填充模式",

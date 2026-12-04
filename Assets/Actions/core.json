@@ -11,6 +11,7 @@
     {"id": "media", "group": "Panels", "label": "Media controls", "description": "Toggle the media player panel.", "icon": "player-play", "command": "atmosphera ipc media toggle"},
     {"id": "system-monitor", "group": "Panels", "label": "System monitor", "description": "Toggle system activity.", "icon": "activity", "command": "atmosphera ipc systemMonitor toggle"},
     {"id": "wallpaper-picker", "group": "Panels", "label": "Wallpaper picker", "description": "Toggle the wallpaper panel.", "icon": "photo", "command": "atmosphera ipc wallpaper toggle"},
+    {"id": "wallpaper-carousel", "group": "Panels", "label": "Wallpaper carousel", "description": "Toggle the wallpaper carousel.", "icon": "photo", "command": "atmosphera ipc wallpaperCarousel toggle"},
     {"id": "settings", "group": "Panels", "label": "Settings", "description": "Open Atmosphera settings.", "icon": "settings", "command": "atmosphera ipc settings open"},
     {"id": "settings-tab", "group": "Panels", "label": "Open settings tab", "description": "Choose which settings tab to open.", "icon": "settings", "command": "atmosphera ipc settings openTab", "arguments": [
       {"name": "tab", "label": "Tab", "type": "choice", "default": "general", "choices": [
