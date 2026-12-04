@@ -51,12 +51,17 @@ Singleton {
     }
   }
 
-  // Factories created from the singleton outlive individual host Items. In
-  // particular, DeferredDelete can finish after the owner's window is gone.
-  function createPreviewLease(parent, properties): PluginSurfaceLease {
-    const lease = leaseFactory.createObject(root, properties) as PluginSurfaceLease;
-    lease.parent = parent;
-    return lease;
+  // Qt needs an Item as the lease's QObject parent for auto-parenting. Keep
+  // ownership here so deferred destruction can finish after the host is gone.
+  Item {
+    id: leaseOwner
+  }
+
+  function createPreviewLease(host: Item, properties): PluginSurfaceLease {
+    // Set the visual parent before completion, independently of ownership.
+    return leaseFactory.createObject(leaseOwner, Object.assign({}, properties, {
+                                                                 parent: host
+                                                               })) as PluginSurfaceLease;
   }
 
   Component {

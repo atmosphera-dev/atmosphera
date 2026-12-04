@@ -34,5 +34,6 @@ optdepends=(
   'evolution-data-server: calendar events in the clock panel'
   'python-dateutil: recurring monthly/yearly calendar events'
   'qt6-webengine: PDF previews in the file chooser'
+  'syntax-highlighting: syntax colors in the QML Playground editor'
 )
 provides=('atmosphera' 'xdg-desktop-portal-impl')

@@ -35,8 +35,9 @@ def copy_shell_tree(source, work):
     return shell
 
 
-def run_probe(source, work, output, fixture, env, replacements=None):
+def run_probe(source, work, output, fixture, env, replacements=None, *, config=None):
     shell = copy_shell_tree(source, work)
+    config = config if config is not None else work / "config"
     for destination, fixture_source in (replacements or {}).items():
         shutil.copyfile(fixture_source, shell / destination)
     probe = shell / "plugin-core-probe.qml"
@@ -56,10 +57,10 @@ def run_probe(source, work, output, fixture, env, replacements=None):
         (work / name).mkdir()
     environment = dict(os.environ, XDG_RUNTIME_DIR=str(runtime),
                        WAYLAND_DISPLAY="/run/user/1000/wayland-1",
-                       ATMOSPHERA_CONFIG_DIR=str(work / "config") + "/",
+                       ATMOSPHERA_CONFIG_DIR=str(config) + "/",
                        ATMOSPHERA_CACHE_DIR=str(work / "cache") + "/",
                        ATMOSPHERA_STATE_DIR=str(work / "state") + "/",
-                       ATMOSPHERA_SETTINGS_FILE=str(work / "config" / "settings.json"),
+                       ATMOSPHERA_SETTINGS_FILE=str(config / "settings.json"),
                        ATMOSPHERA_UPGRADELOG_URL="http://127.0.0.1:9",
                        ATMOSPHERA_DEBUG="0", QT_FORCE_STDERR_LOGGING="1", **env)
     with (output / "run.log").open("w", encoding="utf-8") as log:
@@ -86,7 +87,7 @@ def probe_paths_valid(source, output, tmp, workspace, tmp_root):
             and tmp.is_relative_to(tmp_root) and tmp.is_dir())
 
 
-def parse_guest_args(description, *, loader_workspace=False):
+def parse_guest_args(description, *, arguments=None, loader_workspace=False):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--source", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
@@ -95,6 +96,8 @@ def parse_guest_args(description, *, loader_workspace=False):
         choice = parser.add_mutually_exclusive_group()
         choice.add_argument("--guest-profile", type=Path)
         choice.add_argument("--legacy-loader-workspace", action="store_true")
+    for name, options in (arguments or {}).items():
+        parser.add_argument(name, **options)
     args = parser.parse_args()
     workspace, tmp_root = probe_workspaces(args.guest_profile, args.legacy_loader_workspace)
     source, output = args.source.resolve(), args.output.resolve()
@@ -108,7 +111,8 @@ def parse_guest_args(description, *, loader_workspace=False):
     if output.exists():
         parser.error("BLOCKED: use a fresh --output to preserve previous evidence")
     output.mkdir(parents=True)
-    return source, output, {"NIRI_SOCKET": str(sockets[0])}
+    result = (source, output, {"NIRI_SOCKET": str(sockets[0])})
+    return (*result, args) if arguments else result
 
 
 def manifest(path, plugin_id, version):

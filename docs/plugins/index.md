@@ -67,11 +67,11 @@ and state still use the install key. The selection is not persisted.
 To serve a copy you own, call
 `Service.setPluginWorkingCopy(targetKey, absoluteDir, pluginApi.pluginId, callback)`.
 To return to the installed version, call
-`Service.clearPluginWorkingCopy(targetKey, callback)`. The return value only
-means the request was accepted. Use the once-only callback `({ok, error})` to
-know when the selected version is serving. An invalid request, a busy or
-disabled target, Keep Editing, or a load failure reports `ok: false` and keeps
-the previous selection. Wait for `ok` before deleting an old revision.
+`Service.clearPluginWorkingCopy(targetKey, callback, {ownerPluginId: pluginApi.pluginId})`.
+The return value only means the request was accepted. Use the once-only
+callback `({ok, error})` for the result. An invalid request, a busy target,
+Keep Editing, or a load failure reports `ok: false` and keeps the previous
+selection. Wait for `ok` before deleting an old revision.
 Existing calls without an owner or callback still work.
 
 The callback also receives `pluginKey`, `requestId`, `requestedRevisionId`,
@@ -80,11 +80,15 @@ callback to correlate with your own request; otherwise the shell assigns an
 ID. Native revision IDs are absolute serving-directory paths without trailing
 slashes (or `null` when unavailable); a clear requests the installed version's
 directory. Use distinct immutable directories for distinct revisions.
-`loaded` and `unchanged` are successes. `refused`, `cancelled`, and `failed`
+`loaded`, `unchanged`, and `selected-not-loaded` are successes. `refused`, `cancelled`, and `failed`
 keep the existing selection semantics; for example, a load failure can report
-the previous revision after rollback. Legacy selection while disabled does
-not load an entry (`selected-not-loaded`). An owner-aware callback request on
-a disabled plugin is still refused.
+the previous revision after rollback. For an installed disabled target, an
+available owner can select a validated working copy, or clear a copy it owns.
+A clear submitted by a different owner is refused. On `selected-not-loaded`,
+`servingRevisionId` is `null` and no entries were attempted: neither enablement
+nor placement or settings are changed. The next normal enable loads the
+selected directory. A target with an active settings owner, a load in progress,
+or a replacement or retirement in progress cannot change its dormant selection.
 
 Each declared entry has `{entryPoint, relativeEntryFile, phase, status, errors}`.
 For example, Main can be `instantiated` while a closed panel is only `compiled`.

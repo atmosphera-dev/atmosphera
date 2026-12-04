@@ -197,6 +197,7 @@ ShellRoot {
     check(units.status === Component.Ready, "unit fixture imports: " + units.errorString());
     unitChecks = units.createObject(root);
     unitChecks.run(root.check);
+    unitChecks.runLeasePlacement(root.check, window);
     nativeSelectionChecked = false;
     unitChecks.runNativeSelection(root.check, Registry.getInstalledPluginDir("surface-a"), fixtureRoot + "/new", function nativeSelectionDone() {
       root.nativeSelectionChecked = true;

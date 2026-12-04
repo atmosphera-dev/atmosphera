@@ -103,11 +103,13 @@ def main():
     cases = tuple(re.findall(r"M8_PASS\|([a-z-]+)$", log, re.MULTILINE))
     absent = rc == 3 and "M8_MISSING|the shell did not render a preview Item" in log
     failed = bool(re.search(r"M8_ASSERT\||M8_UNEXPECTED_ENTRY|TypeError|ReferenceError|Binding loop|Cannot assign", log))
+    lease_warnings = len(re.findall(r"^\s*WARN[^\n]*\bPluginSurfaceLease\b", log, re.MULTILINE))
     events = re.findall(r"M8_(ACKNOWLEDGED|DESTROYED|RELEASED)\|new$", log, re.MULTILINE)
     release_order = events == ["ACKNOWLEDGED", "DESTROYED", "RELEASED"]
-    verdict = "RED" if absent and not failed else "GREEN" if rc == 0 and cases == CASES and release_order and not failed else "INVALID"
-    put_json(out / "result.json", {"verdict": verdict, "cases": cases, "exit": rc})
-    print(f"surface host: {verdict} ({len(cases)}/{len(CASES)} observations, exit {rc})")
+    verdict = "RED" if absent and not failed else "GREEN" if rc == 0 and cases == CASES and release_order and not failed and lease_warnings == 0 else "INVALID"
+    put_json(out / "result.json", {"verdict": verdict, "cases": cases, "exit": rc, "leaseWarnings": lease_warnings})
+    print(f"surface host: {verdict} ({len(cases)}/{len(CASES)} observations, "
+          f"{lease_warnings} lease warnings, exit {rc})")
     # A correctly failing baseline stays nonzero. The combined driver checks
     # the recorded RED verdict rather than accepting any nonzero exit.
     return verdict != "GREEN"

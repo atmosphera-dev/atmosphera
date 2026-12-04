@@ -21,6 +21,30 @@ QtObject {
     check(String(theme.resolveColorKey("primary")) === String(theme.mPrimary) && theme.colorKeyModel.length === 5, "island theme unit: neutral default palette has the shared key contract");
   }
 
+  function runLeasePlacement(check, window) {
+    const themeSource = PluginLoader.createPreviewTheme({
+                                                          entryPoint: "panel"
+                                                        });
+    const lease = PluginLoader.createPreviewLease(window.contentItem, {
+                                                    pluginKey: "surface-a",
+                                                    entryPoint: "panel",
+                                                    relativeFile: "Parts/Body.qml",
+                                                    manifest: ({}),
+                                                    revision: ({
+                                                                 root: "/unused"
+                                                               }),
+                                                    onResult: null,
+                                                    onReleased: null,
+                                                    settingsSnapshot: ({}),
+                                                    stateSnapshot: ({}),
+                                                    translationsSnapshot: ({}),
+                                                    themeSource: themeSource,
+                                                    hooks: null
+                                                  });
+    check(lease?.parent === window.contentItem && lease.Window.window === window, "lease factory unit: lease belongs to the live host scene");
+    lease.retire();
+  }
+
   function runReleaseOrder(host, rendered, check, duringAcknowledgement) {
     const item = rendered(host);
     const events = [];
