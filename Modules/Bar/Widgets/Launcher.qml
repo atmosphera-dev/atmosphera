@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Quickshell
 import qs.Commons
@@ -42,8 +44,8 @@ AtmoIconButton {
 
   readonly property color iconColor: {
     if (!enableColorization)
-      return AtmoColor.mOnSurface;
-    return AtmoColor.resolveColorKey(colorizeSystemIcon);
+      return root.pluginApi.theme.mOnSurface;
+    return root.pluginApi.theme.resolveColorKey(colorizeSystemIcon);
   }
 
   // If we have a custom path or are using distro logo, don't show the theme icon.
@@ -52,13 +54,13 @@ AtmoIconButton {
   tooltipDirection: layout?.tooltipDirection ?? "bottom"
   baseSize: layout?.capsuleHeight ?? 0
   applyUiScale: false
-  customRadius: Style.radiusL
-  colorBg: Style.capsuleColor
+  customRadius: root.pluginApi.theme.radiusL
+  colorBg: root.pluginApi.theme.capsuleColor
   colorFg: iconColor
-  colorBgHover: AtmoColor.mHover
-  colorFgHover: AtmoColor.mOnHover
-  colorBorder: Style.capsuleBorderColor
-  colorBorderHover: Style.capsuleBorderColor
+  colorBgHover: root.pluginApi.theme.mHover
+  colorFgHover: root.pluginApi.theme.mOnHover
+  colorBorder: root.pluginApi.theme.capsuleBorderColor
+  colorBorderHover: root.pluginApi.theme.capsuleBorderColor
 
   function openWidgetMenu(item) {
     root.pluginApi?.showContextMenu(item, () => [
@@ -98,7 +100,7 @@ AtmoIconButton {
     smooth: true
     layer.enabled: (enableColorization) && (useDistroLogo || customIconPath !== "")
     layer.effect: ShaderEffect {
-      property color targetColor: !hovering ? iconColor : AtmoColor.mOnHover
+      property color targetColor: !root.hovering ? root.iconColor : root.pluginApi.theme.mOnHover
       property real colorizeMode: 2.0
 
       fragmentShader: Qt.resolvedUrl(Quickshell.shellDir + "/Shaders/qsb/appicon_colorize.frag.qsb")

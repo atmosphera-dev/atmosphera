@@ -143,17 +143,17 @@ Item {
     id: capsule
     visible: root.useGraphicMode
     anchors.centerIn: nBattery
-    width: root.isBarVertical ? root.capsuleHeight : nBattery.width + Style.margin2S
-    height: root.isBarVertical ? nBattery.height + Style.margin2S : root.capsuleHeight
-    radius: Math.min(Style.radiusL, width / 2)
-    color: graphicMouseArea.containsMouse ? AtmoColor.mHover : Style.capsuleColor
-    border.color: Style.capsuleBorderColor
+    width: root.isBarVertical ? root.capsuleHeight : nBattery.width + root.pluginApi.theme.margin2S
+    height: root.isBarVertical ? nBattery.height + root.pluginApi.theme.margin2S : root.capsuleHeight
+    radius: Math.min(root.pluginApi.theme.radiusL, width / 2)
+    color: graphicMouseArea.containsMouse ? root.pluginApi.theme.mHover : root.pluginApi.theme.capsuleColor
+    border.color: root.pluginApi.theme.capsuleBorderColor
     border.width: root.layout?.capsuleBorderWidth ?? 0
 
     Behavior on color {
-      enabled: !AtmoColor.isTransitioning
+      enabled: !root.pluginApi.theme.isTransitioning
       ColorAnimation {
-        duration: Style.animationFast
+        duration: root.pluginApi.theme.animationFast
         easing.type: Easing.InOutQuad
       }
     }
@@ -163,7 +163,7 @@ Item {
     id: nBattery
     visible: root.useGraphicMode
     anchors.centerIn: parent
-    baseSize: root.capsuleHeight > 0 ? (root.layout.barHeight / root.capsuleHeight) * Style.fontSizeXXS : Style.fontSizeXXS
+    baseSize: root.capsuleHeight > 0 ? (root.layout.barHeight / root.capsuleHeight) * root.pluginApi.theme.fontSizeXXS : root.pluginApi.theme.fontSizeXXS
     showPercentageText: root.displayMode !== "graphic-clean"
     vertical: root.isBarVertical
     percentage: root.percent
@@ -173,8 +173,8 @@ Item {
     charged: root.isCharged
     low: root.isLowBattery
     critical: root.isCriticalBattery
-    baseColor: graphicMouseArea.containsMouse ? AtmoColor.mOnHover : AtmoColor.mOnSurface
-    textColor: graphicMouseArea.containsMouse ? AtmoColor.mHover : AtmoColor.mSurface
+    baseColor: graphicMouseArea.containsMouse ? root.pluginApi.theme.mOnHover : root.pluginApi.theme.mOnSurface
+    textColor: graphicMouseArea.containsMouse ? root.pluginApi.theme.mHover : root.pluginApi.theme.mSurface
   }
 
   MouseArea {
@@ -230,8 +230,8 @@ Item {
     autoHide: false
     forceOpen: root.isReady && root.displayMode === "icon-always"
     forceClose: root.displayMode === "icon-only" || !root.isReady
-    customBackgroundColor: root.isCharging ? AtmoColor.mPrimary : ((root.isLowBattery || root.isCriticalBattery) ? AtmoColor.mError : "transparent")
-    customTextIconColor: root.isCharging ? AtmoColor.mOnPrimary : ((root.isLowBattery || root.isCriticalBattery) ? AtmoColor.mOnError : "transparent")
+    customBackgroundColor: root.isCharging ? root.pluginApi.theme.mPrimary : ((root.isLowBattery || root.isCriticalBattery) ? root.pluginApi.theme.mError : "transparent")
+    customTextIconColor: root.isCharging ? root.pluginApi.theme.mOnPrimary : ((root.isLowBattery || root.isCriticalBattery) ? root.pluginApi.theme.mOnError : "transparent")
     tooltipText: !getBatteryPanel()?.isPanelOpen ? root.tooltipContent : ""
     onClicked: toggleBatteryPanel()
     onRightClicked: root.pluginApi?.showContextMenu(pill, [])

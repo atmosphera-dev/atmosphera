@@ -40,10 +40,10 @@ AtmoIconButton {
 
   baseSize: layout?.capsuleHeight ?? 0
   applyUiScale: false
-  customRadius: Style.radiusL
-  colorBg: Settings.data.nightLight.enabled ? AtmoColor.mPrimary : Style.capsuleColor
-  colorFg: Settings.data.nightLight.enabled ? AtmoColor.mOnPrimary : AtmoColor.resolveColorKey(iconColorKey)
-  border.color: Style.capsuleBorderColor
+  customRadius: root.pluginApi.theme.radiusL
+  colorBg: Settings.data.nightLight.enabled ? root.pluginApi.theme.mPrimary : root.pluginApi.theme.capsuleColor
+  colorFg: Settings.data.nightLight.enabled ? root.pluginApi.theme.mOnPrimary : root.pluginApi.theme.resolveColorKey(iconColorKey)
+  border.color: root.pluginApi.theme.capsuleBorderColor
   border.width: root.layout?.capsuleBorderWidth ?? 0
 
   icon: Settings.data.nightLight.enabled ? (Settings.data.nightLight.forced ? "nightlight-forced" : "nightlight-on") : "nightlight-off"

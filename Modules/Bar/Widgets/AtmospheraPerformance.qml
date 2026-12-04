@@ -40,10 +40,10 @@ AtmoIconButton {
 
   baseSize: layout?.capsuleHeight ?? 0
   applyUiScale: false
-  customRadius: Style.radiusL
-  colorBg: PowerProfileService.atmospheraPerformanceMode ? AtmoColor.mPrimary : Style.capsuleColor
-  colorFg: PowerProfileService.atmospheraPerformanceMode ? AtmoColor.mOnPrimary : AtmoColor.resolveColorKey(iconColorKey)
-  border.color: Style.capsuleBorderColor
+  customRadius: root.pluginApi.theme.radiusL
+  colorBg: PowerProfileService.atmospheraPerformanceMode ? root.pluginApi.theme.mPrimary : root.pluginApi.theme.capsuleColor
+  colorFg: PowerProfileService.atmospheraPerformanceMode ? root.pluginApi.theme.mOnPrimary : root.pluginApi.theme.resolveColorKey(iconColorKey)
+  border.color: root.pluginApi.theme.capsuleBorderColor
   border.width: root.layout?.capsuleBorderWidth ?? 0
 
   icon: PowerProfileService.atmospheraPerformanceMode ? "rocket" : "rocket-off"

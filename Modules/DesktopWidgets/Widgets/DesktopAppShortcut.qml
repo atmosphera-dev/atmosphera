@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
@@ -5,11 +7,14 @@ import "../../../Helpers/DesktopWidgetGeometry.js" as Geometry
 import qs.Commons
 import qs.Modules.DesktopWidgets
 import qs.Services.Compositor
+import qs.Services.Theming
 import qs.Services.UI
 import qs.Widgets
 
 DraggableDesktopWidget {
   id: root
+
+  required property PluginThemeSource.Values theme
 
   readonly property var widgetMetadata: DesktopWidgetRegistry.widgetMetadata["AppShortcut"]
   readonly property string appId: (widgetData && widgetData.appId !== undefined) ? widgetData.appId : widgetMetadata.appId
@@ -68,7 +73,7 @@ DraggableDesktopWidget {
         layer.enabled: true
         layer.smooth: true
         layer.effect: AtmoIconColorizeEffect {
-          targetColor: AtmoColor.mPrimary
+          targetColor: root.theme.mPrimary
           blendStrength: root._blendStrength
           hueAdjustment: root._hueAdjustment
         }
@@ -83,7 +88,7 @@ DraggableDesktopWidget {
         horizontalAlignment: Text.AlignHCenter
         elide: Text.ElideRight
         color: "white"
-        font.pointSize: Math.max(1, Style.fontSizeS * root.widgetScale)
+        font.pointSize: Math.max(1, root.theme.fontSizeS * root.widgetScale)
       }
     }
 

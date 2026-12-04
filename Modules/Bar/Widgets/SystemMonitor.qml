@@ -70,15 +70,15 @@ Item {
   readonly property int paddingCpuFreq: usePadding ? String("9.9").length : 0
   readonly property int paddingSpeed: usePadding ? String("9999G").length : 0
 
-  readonly property real iconSize: Style.toOdd(capsuleHeight * 0.48)
-  readonly property real miniGaugeWidth: Math.max(3, Style.toOdd(root.iconSize * 0.25))
+  readonly property real iconSize: root.pluginApi.theme.toOdd(capsuleHeight * 0.48)
+  readonly property real miniGaugeWidth: Math.max(3, root.pluginApi.theme.toOdd(root.iconSize * 0.25))
 
   // Content dimensions for implicit sizing
-  readonly property real contentWidth: isVertical ? capsuleHeight : Math.round(mainGrid.implicitWidth + Style.margin2M)
-  readonly property real contentHeight: isVertical ? Math.round(mainGrid.implicitHeight + Style.margin2M) : capsuleHeight
+  readonly property real contentWidth: isVertical ? capsuleHeight : Math.round(mainGrid.implicitWidth + root.pluginApi.theme.margin2M)
+  readonly property real contentHeight: isVertical ? Math.round(mainGrid.implicitHeight + root.pluginApi.theme.margin2M) : capsuleHeight
 
-  readonly property color iconColor: AtmoColor.resolveColorKey(iconColorKey)
-  readonly property color textColor: AtmoColor.resolveColorKey(textColorKey)
+  readonly property color iconColor: root.pluginApi.theme.resolveColorKey(iconColorKey)
+  readonly property color textColor: root.pluginApi.theme.resolveColorKey(textColorKey)
 
   // Size: use implicit width/height
   // BarWidgetLoader sets explicit width/height to extend click area
@@ -196,9 +196,9 @@ Item {
     width: root.contentWidth
     height: root.contentHeight
     anchors.centerIn: parent
-    radius: Style.radiusM
-    color: Style.capsuleColor
-    border.color: Style.capsuleBorderColor
+    radius: root.pluginApi.theme.radiusM
+    color: root.pluginApi.theme.capsuleColor
+    border.color: root.pluginApi.theme.capsuleBorderColor
     border.width: root.layout?.capsuleBorderWidth ?? 0
 
     // Mini gauge component for compact mode, vertical gauge that fills from bottom
@@ -208,7 +208,7 @@ Item {
       NLinearGauge {
         ratio: 0
         orientation: Qt.Vertical
-        fillColor: AtmoColor.mPrimary
+        fillColor: root.pluginApi.theme.mPrimary
         width: miniGaugeWidth
         height: iconSize
       }
@@ -220,8 +220,8 @@ Item {
       flow: isVertical ? GridLayout.TopToBottom : GridLayout.LeftToRight
       rows: isVertical ? -1 : 1
       columns: isVertical ? 1 : -1
-      rowSpacing: isVertical ? (compactMode ? Style.marginL : Style.marginXL) : 0
-      columnSpacing: isVertical ? 0 : Style.marginM
+      rowSpacing: isVertical ? (compactMode ? root.pluginApi.theme.marginL : root.pluginApi.theme.marginXL) : 0
+      columnSpacing: isVertical ? 0 : root.pluginApi.theme.marginM
 
       // CPU Usage Component
       Item {
@@ -241,8 +241,8 @@ Item {
           flow: verticalDisplay ? GridLayout.TopToBottom : GridLayout.LeftToRight
           rows: verticalDisplay ? -1 : 1
           columns: verticalDisplay ? 1 : -1
-          rowSpacing: compactMode ? 3 : Style.marginXS
-          columnSpacing: compactMode ? 3 : Style.marginXS
+          rowSpacing: compactMode ? 3 : root.pluginApi.theme.marginXS
+          columnSpacing: compactMode ? 3 : root.pluginApi.theme.marginXS
 
           Item {
             Layout.preferredWidth: iconSize
@@ -255,8 +255,8 @@ Item {
               icon: Icon.cpuUsage
               pointSize: iconSize
               applyUiScale: false
-              x: Style.pixelAlignCenter(parent.width, width)
-              y: Style.pixelAlignCenter(parent.height, contentHeight)
+              x: root.pluginApi.theme.pixelAlignCenter(parent.width, width)
+              y: root.pluginApi.theme.pixelAlignCenter(parent.height, contentHeight)
               color: (cpuWarning || cpuCritical) ? SystemStatService.cpuColor : root.iconColor
             }
           }
@@ -323,8 +323,8 @@ Item {
           flow: (isVertical && !compactMode) ? GridLayout.TopToBottom : GridLayout.LeftToRight
           rows: (isVertical && !compactMode) ? 2 : 1
           columns: (isVertical && !compactMode) ? 1 : 2
-          rowSpacing: Style.marginXXS
-          columnSpacing: compactMode ? 3 : Style.marginXS
+          rowSpacing: root.pluginApi.theme.marginXXS
+          columnSpacing: compactMode ? 3 : root.pluginApi.theme.marginXS
 
           Item {
             Layout.preferredWidth: iconSize
@@ -337,8 +337,8 @@ Item {
               icon: Icon.cpuUsage
               pointSize: iconSize
               applyUiScale: false
-              x: Style.pixelAlignCenter(parent.width, width)
-              y: Style.pixelAlignCenter(parent.height, contentHeight)
+              x: root.pluginApi.theme.pixelAlignCenter(parent.width, width)
+              y: root.pluginApi.theme.pixelAlignCenter(parent.height, contentHeight)
               color: root.iconColor
             }
           }
@@ -390,8 +390,8 @@ Item {
           flow: (isVertical && !compactMode) ? GridLayout.TopToBottom : GridLayout.LeftToRight
           rows: (isVertical && !compactMode) ? 2 : 1
           columns: (isVertical && !compactMode) ? 1 : 2
-          rowSpacing: Style.marginXXS
-          columnSpacing: compactMode ? 3 : Style.marginXS
+          rowSpacing: root.pluginApi.theme.marginXXS
+          columnSpacing: compactMode ? 3 : root.pluginApi.theme.marginXS
 
           Item {
             Layout.preferredWidth: iconSize
@@ -404,8 +404,8 @@ Item {
               icon: Icon.cpuTemperature
               pointSize: iconSize
               applyUiScale: false
-              x: Style.pixelAlignCenter(parent.width, width)
-              y: Style.pixelAlignCenter(parent.height, contentHeight)
+              x: root.pluginApi.theme.pixelAlignCenter(parent.width, width)
+              y: root.pluginApi.theme.pixelAlignCenter(parent.height, contentHeight)
               color: (tempWarning || tempCritical) ? SystemStatService.tempColor : root.iconColor
             }
           }
@@ -458,8 +458,8 @@ Item {
           flow: (isVertical && !compactMode) ? GridLayout.TopToBottom : GridLayout.LeftToRight
           rows: (isVertical && !compactMode) ? 2 : 1
           columns: (isVertical && !compactMode) ? 1 : 2
-          rowSpacing: Style.marginXXS
-          columnSpacing: compactMode ? 3 : Style.marginXS
+          rowSpacing: root.pluginApi.theme.marginXXS
+          columnSpacing: compactMode ? 3 : root.pluginApi.theme.marginXS
 
           Item {
             Layout.preferredWidth: iconSize
@@ -472,8 +472,8 @@ Item {
               icon: Icon.gpuTemperature
               pointSize: iconSize
               applyUiScale: false
-              x: Style.pixelAlignCenter(parent.width, width)
-              y: Style.pixelAlignCenter(parent.height, contentHeight)
+              x: root.pluginApi.theme.pixelAlignCenter(parent.width, width)
+              y: root.pluginApi.theme.pixelAlignCenter(parent.height, contentHeight)
               color: (gpuWarning || gpuCritical) ? SystemStatService.gpuColor : root.iconColor
             }
           }
@@ -526,8 +526,8 @@ Item {
           flow: (isVertical && !compactMode) ? GridLayout.TopToBottom : GridLayout.LeftToRight
           rows: (isVertical && !compactMode) ? 2 : 1
           columns: (isVertical && !compactMode) ? 1 : 2
-          rowSpacing: Style.marginXXS
-          columnSpacing: compactMode ? 3 : Style.marginXS
+          rowSpacing: root.pluginApi.theme.marginXXS
+          columnSpacing: compactMode ? 3 : root.pluginApi.theme.marginXS
 
           Item {
             Layout.preferredWidth: iconSize
@@ -540,8 +540,8 @@ Item {
               icon: Icon.systemLoad
               pointSize: iconSize
               applyUiScale: false
-              x: Style.pixelAlignCenter(parent.width, width)
-              y: Style.pixelAlignCenter(parent.height, contentHeight)
+              x: root.pluginApi.theme.pixelAlignCenter(parent.width, width)
+              y: root.pluginApi.theme.pixelAlignCenter(parent.height, contentHeight)
               color: root.iconColor
             }
           }
@@ -593,8 +593,8 @@ Item {
           flow: (isVertical && !compactMode) ? GridLayout.TopToBottom : GridLayout.LeftToRight
           rows: (isVertical && !compactMode) ? 2 : 1
           columns: (isVertical && !compactMode) ? 1 : 2
-          rowSpacing: Style.marginXXS
-          columnSpacing: compactMode ? 3 : Style.marginXS
+          rowSpacing: root.pluginApi.theme.marginXXS
+          columnSpacing: compactMode ? 3 : root.pluginApi.theme.marginXS
 
           Item {
             Layout.preferredWidth: iconSize
@@ -607,8 +607,8 @@ Item {
               icon: Icon.systemMemory
               pointSize: iconSize
               applyUiScale: false
-              x: Style.pixelAlignCenter(parent.width, width)
-              y: Style.pixelAlignCenter(parent.height, contentHeight)
+              x: root.pluginApi.theme.pixelAlignCenter(parent.width, width)
+              y: root.pluginApi.theme.pixelAlignCenter(parent.height, contentHeight)
               color: (memWarning || memCritical) ? SystemStatService.memColor : root.iconColor
             }
           }
@@ -664,8 +664,8 @@ Item {
           flow: (isVertical && !compactMode) ? GridLayout.TopToBottom : GridLayout.LeftToRight
           rows: (isVertical && !compactMode) ? 2 : 1
           columns: (isVertical && !compactMode) ? 1 : 2
-          rowSpacing: Style.marginXXS
-          columnSpacing: compactMode ? 3 : Style.marginXS
+          rowSpacing: root.pluginApi.theme.marginXXS
+          columnSpacing: compactMode ? 3 : root.pluginApi.theme.marginXS
 
           Item {
             Layout.preferredWidth: iconSize
@@ -678,8 +678,8 @@ Item {
               icon: Icon.systemSwap
               pointSize: iconSize
               applyUiScale: false
-              x: Style.pixelAlignCenter(parent.width, width)
-              y: Style.pixelAlignCenter(parent.height, contentHeight)
+              x: root.pluginApi.theme.pixelAlignCenter(parent.width, width)
+              y: root.pluginApi.theme.pixelAlignCenter(parent.height, contentHeight)
               color: (swapWarning || swapCritical) ? SystemStatService.swapColor : root.iconColor
             }
           }
@@ -735,8 +735,8 @@ Item {
           flow: (isVertical && !compactMode) ? GridLayout.TopToBottom : GridLayout.LeftToRight
           rows: (isVertical && !compactMode) ? 2 : 1
           columns: (isVertical && !compactMode) ? 1 : 2
-          rowSpacing: Style.marginXXS
-          columnSpacing: compactMode ? 3 : Style.marginXS
+          rowSpacing: root.pluginApi.theme.marginXXS
+          columnSpacing: compactMode ? 3 : root.pluginApi.theme.marginXS
 
           Item {
             Layout.preferredWidth: iconSize
@@ -749,8 +749,8 @@ Item {
               icon: Icon.networkDownload
               pointSize: iconSize
               applyUiScale: false
-              x: Style.pixelAlignCenter(parent.width, width)
-              y: Style.pixelAlignCenter(parent.height, contentHeight)
+              x: root.pluginApi.theme.pixelAlignCenter(parent.width, width)
+              y: root.pluginApi.theme.pixelAlignCenter(parent.height, contentHeight)
               color: root.iconColor
             }
           }
@@ -801,8 +801,8 @@ Item {
           flow: (isVertical && !compactMode) ? GridLayout.TopToBottom : GridLayout.LeftToRight
           rows: (isVertical && !compactMode) ? 2 : 1
           columns: (isVertical && !compactMode) ? 1 : 2
-          rowSpacing: Style.marginXXS
-          columnSpacing: compactMode ? 3 : Style.marginXS
+          rowSpacing: root.pluginApi.theme.marginXXS
+          columnSpacing: compactMode ? 3 : root.pluginApi.theme.marginXS
 
           Item {
             Layout.preferredWidth: iconSize
@@ -815,8 +815,8 @@ Item {
               icon: Icon.networkUpload
               pointSize: iconSize
               applyUiScale: false
-              x: Style.pixelAlignCenter(parent.width, width)
-              y: Style.pixelAlignCenter(parent.height, contentHeight)
+              x: root.pluginApi.theme.pixelAlignCenter(parent.width, width)
+              y: root.pluginApi.theme.pixelAlignCenter(parent.height, contentHeight)
               color: root.iconColor
             }
           }
@@ -868,8 +868,8 @@ Item {
           flow: (isVertical && !compactMode) ? GridLayout.TopToBottom : GridLayout.LeftToRight
           rows: (isVertical && !compactMode) ? 2 : 1
           columns: (isVertical && !compactMode) ? 1 : 2
-          rowSpacing: Style.marginXXS
-          columnSpacing: compactMode ? 3 : Style.marginXS
+          rowSpacing: root.pluginApi.theme.marginXXS
+          columnSpacing: compactMode ? 3 : root.pluginApi.theme.marginXS
 
           Item {
             Layout.preferredWidth: iconSize
@@ -882,8 +882,8 @@ Item {
               icon: Icon.systemStorage
               pointSize: iconSize
               applyUiScale: false
-              x: Style.pixelAlignCenter(parent.width, width)
-              y: Style.pixelAlignCenter(parent.height, contentHeight)
+              x: root.pluginApi.theme.pixelAlignCenter(parent.width, width)
+              y: root.pluginApi.theme.pixelAlignCenter(parent.height, contentHeight)
               color: (diskWarning || diskCritical) ? SystemStatService.getDiskColor(diskPath) : root.iconColor
             }
           }

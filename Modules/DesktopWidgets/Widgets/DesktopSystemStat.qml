@@ -1,14 +1,19 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
 import qs.Commons
 import qs.Modules.DesktopWidgets
 import qs.Services.System
+import qs.Services.Theming
 import qs.Services.UI
 import qs.Widgets
 
 DraggableDesktopWidget {
   id: root
+
+  required property PluginThemeSource.Values theme
 
   // Widget settings
   readonly property var widgetMetadata: DesktopWidgetRegistry.widgetMetadata["SystemStat"]
@@ -17,8 +22,8 @@ DraggableDesktopWidget {
   readonly property string layout: (widgetData && widgetData.layout !== undefined) ? widgetData.layout : (widgetMetadata.layout !== undefined ? widgetMetadata.layout : "side")
 
   // Fixed colors
-  readonly property color color: AtmoColor.mPrimary
-  readonly property color color2: AtmoColor.mSecondary
+  readonly property color color: root.theme.mPrimary
+  readonly property color color2: root.theme.mSecondary
 
   // Legend items model - each item has: text, color, icon (optional), bold (optional), opacity (optional), elide (optional)
   readonly property var legendItems: {
@@ -206,36 +211,38 @@ DraggableDesktopWidget {
   // Side layout: icon + legend on left, graph on right
   RowLayout {
     anchors.fill: parent
-    anchors.margins: Math.round(Style.marginM * widgetScale)
-    spacing: Math.round(Style.marginL * widgetScale)
+    anchors.margins: Math.round(root.theme.marginM * root.widgetScale)
+    spacing: Math.round(root.theme.marginL * root.widgetScale)
     visible: root.layout === "side"
 
     ColumnLayout {
       Layout.alignment: Qt.AlignVCenter
       Layout.fillHeight: true
       Layout.preferredWidth: Math.round(64 * widgetScale)
-      spacing: Style.marginXS * root.widgetScale
+      spacing: root.theme.marginXS * root.widgetScale
 
       Repeater {
         model: root.legendItems
         delegate: RowLayout {
+          required property var modelData
+
           Layout.alignment: Qt.AlignHCenter
-          spacing: Math.round(Style.marginXXS * root.widgetScale)
+          spacing: Math.round(root.theme.marginXXS * root.widgetScale)
 
           AtmoIcon {
             visible: !!modelData.icon
             icon: modelData.icon || ""
             color: modelData.color
-            pointSize: Style.fontSizeS * root.widgetScale
+            pointSize: root.theme.fontSizeS * root.widgetScale
             opacity: modelData.opacity !== undefined ? modelData.opacity : 1.0
           }
 
           NText {
             text: modelData.text
             color: modelData.color
-            pointSize: Style.fontSizeS * root.widgetScale
+            pointSize: root.theme.fontSizeS * root.widgetScale
             font.family: Settings.data.ui.fontFixed
-            font.weight: modelData.bold ? Style.fontWeightBold : Style.fontWeightRegular
+            font.weight: modelData.bold ? root.theme.fontWeightBold : root.theme.fontWeightRegular
             opacity: modelData.opacity !== undefined ? modelData.opacity : 1.0
             elide: modelData.elide ? Text.ElideMiddle : Text.ElideNone
             Layout.maximumWidth: modelData.elide ? Math.round(56 * root.widgetScale) : -1
@@ -256,8 +263,8 @@ DraggableDesktopWidget {
   // Bottom layout: full-width graph, horizontal legend at bottom
   ColumnLayout {
     anchors.fill: parent
-    anchors.margins: Math.round(Style.marginM * widgetScale)
-    spacing: Math.round(Style.marginS * widgetScale)
+    anchors.margins: Math.round(root.theme.marginM * root.widgetScale)
+    spacing: Math.round(root.theme.marginS * root.widgetScale)
     visible: root.layout === "bottom"
 
     Loader {
@@ -270,20 +277,22 @@ DraggableDesktopWidget {
     RowLayout {
       Layout.fillWidth: true
       Layout.alignment: Qt.AlignHCenter
-      spacing: Math.round(Style.marginM * widgetScale)
+      spacing: Math.round(root.theme.marginM * root.widgetScale)
 
       Repeater {
         model: root.legendItems
         delegate: RowLayout {
+          required property var modelData
+
           Layout.alignment: Qt.AlignVCenter
-          spacing: Math.round(Style.marginXXS * root.widgetScale)
+          spacing: Math.round(root.theme.marginXXS * root.widgetScale)
 
           AtmoIcon {
             Layout.alignment: Qt.AlignVCenter
             visible: !!modelData.icon
             icon: modelData.icon || ""
             color: modelData.color
-            pointSize: Style.fontSizeS * root.widgetScale
+            pointSize: root.theme.fontSizeS * root.widgetScale
             opacity: modelData.opacity !== undefined ? modelData.opacity : 1.0
           }
 
@@ -291,9 +300,9 @@ DraggableDesktopWidget {
             Layout.alignment: Qt.AlignVCenter
             text: modelData.text
             color: modelData.color
-            pointSize: Style.fontSizeS * root.widgetScale
+            pointSize: root.theme.fontSizeS * root.widgetScale
             font.family: Settings.data.ui.fontFixed
-            font.weight: modelData.bold ? Style.fontWeightBold : Style.fontWeightRegular
+            font.weight: modelData.bold ? root.theme.fontWeightBold : root.theme.fontWeightRegular
             opacity: modelData.opacity !== undefined ? modelData.opacity : 1.0
             elide: modelData.elide ? Text.ElideMiddle : Text.ElideNone
             Layout.maximumWidth: modelData.elide ? Math.round(56 * root.widgetScale) : -1

@@ -12,10 +12,17 @@ import qs.Commons
 import qs.Modules.Panels.Settings
 import qs.Services
 import qs.Services.Plugins
+import qs.Services.Theming
 import qs.Services.UI
 
 Singleton {
   id: root
+
+  readonly property PluginThemeSource.Values nativeTheme: nativeThemeAdapter.theme
+
+  NativePluginTheme {
+    id: nativeThemeAdapter
+  }
 
   signal pluginLoaded(string pluginId)
   signal pluginUnloaded(string pluginId)
@@ -2078,6 +2085,7 @@ Singleton {
                 readonly property string pluginId: selectedPluginId
                 readonly property string pluginDir: selectedPluginDir
                 readonly property string dataDir: Registry.getPluginDataDir(selectedPluginId)
+                readonly property PluginThemeSource.Values theme: root.nativeTheme
                 function layoutFor(item: Item): var {
                   return ViewLayout.layoutFor(item);
                 }

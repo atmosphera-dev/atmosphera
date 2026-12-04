@@ -1,19 +1,24 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
 import qs.Commons
 import qs.Modules.DesktopWidgets
+import qs.Services.Theming
 import qs.Services.UI
 import qs.Widgets
 
 DraggableDesktopWidget {
   id: root
 
+  required property PluginThemeSource.Values theme
+
   readonly property var now: Time.now
   readonly property var widgetMetadata: DesktopWidgetRegistry.widgetMetadata["Clock"]
 
-  readonly property color clockTextColor: AtmoColor.resolveColorKey(clockColor)
-  readonly property real fontSize: Math.round(Style.fontSizeXXXL * 2.5 * widgetScale)
+  readonly property color clockTextColor: root.theme.resolveColorKey(clockColor)
+  readonly property real fontSize: Math.round(root.theme.fontSizeXXXL * 2.5 * widgetScale)
   readonly property real widgetOpacity: widgetData.opacity !== undefined ? widgetData.opacity : 1.0
   readonly property string clockStyle: widgetData.clockStyle !== undefined ? widgetData.clockStyle : widgetMetadata.clockStyle
   readonly property string clockColor: widgetData.clockColor !== undefined ? widgetData.clockColor : widgetMetadata.clockColor
@@ -21,7 +26,7 @@ DraggableDesktopWidget {
   readonly property string customFont: widgetData.customFont !== undefined ? widgetData.customFont : widgetMetadata.customFont
   readonly property string format: widgetData.format !== undefined ? widgetData.format : widgetMetadata.format
 
-  readonly property real clockContentPadding: Math.round((clockStyle === "minimal" ? Style.marginL : Style.marginXL) * widgetScale)
+  readonly property real clockContentPadding: Math.round((clockStyle === "minimal" ? root.theme.marginL : root.theme.marginXL) * widgetScale)
   implicitWidth: contentLoader.item ? Math.round((contentLoader.item.implicitWidth || contentLoader.item.width || 0) + clockContentPadding * 2) : 0
   implicitHeight: contentLoader.item ? Math.round((contentLoader.item.implicitHeight || contentLoader.item.height || 0) + clockContentPadding * 2) : 0
   width: implicitWidth
@@ -34,7 +39,7 @@ DraggableDesktopWidget {
       clockStyle: root.clockStyle
       backgroundColor: "transparent"
       clockColor: clockTextColor
-      progressColor: AtmoColor.mPrimary
+      progressColor: root.theme.mPrimary
       opacity: root.widgetOpacity
       height: Math.round(fontSize * 1.9)
       width: height
@@ -51,19 +56,24 @@ DraggableDesktopWidget {
       opacity: root.widgetOpacity
 
       Repeater {
+        id: clockLines
+
         model: I18n.locale.toString(root.now, root.format.trim()).split("\\n")
         delegate: NText {
+          required property string modelData
+          required property int index
+
           visible: text !== ""
           text: modelData
           family: root.useCustomFont && root.customFont ? root.customFont : Settings.data.ui.fontDefault
           pointSize: {
-            if (model.length == 1) {
-              return Math.round(Style.fontSizeXXL * root.widgetScale);
+            if (clockLines.model.length == 1) {
+              return Math.round(root.theme.fontSizeXXL * root.widgetScale);
             } else {
-              return Math.round((index == 0) ? Style.fontSizeXXL * root.widgetScale : Style.fontSizeM * root.widgetScale);
+              return Math.round((index == 0) ? root.theme.fontSizeXXL * root.widgetScale : root.theme.fontSizeM * root.widgetScale);
             }
           }
-          font.weight: Style.fontWeightBold
+          font.weight: root.theme.fontWeightBold
           color: root.clockTextColor
           wrapMode: Text.WordWrap
           Layout.alignment: Qt.AlignHCenter

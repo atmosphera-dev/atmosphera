@@ -2,6 +2,7 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
+import "../Helpers/StyleMath.js" as StyleMath
 import qs.Services.Power
 
 Singleton {
@@ -164,12 +165,12 @@ Singleton {
 
   // Pixel-perfect utility for centering content without subpixel positioning
   function pixelAlignCenter(containerSize, contentSize) {
-    return Math.round((containerSize - contentSize) / 2);
+    return StyleMath.pixelAlignCenter(containerSize, contentSize);
   }
 
   // Ensures a number is always odd (rounds down to nearest odd)
   function toOdd(n) {
-    return Math.floor(n / 2) * 2 + 1;
+    return StyleMath.toOdd(n);
   }
 
   // Ensures a number is always even (rounds down to nearest even)

@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -5,6 +7,7 @@ import Quickshell
 import qs.Commons
 import qs.Modules.Bar.Extras
 import qs.Services.Media
+import qs.Services.Theming
 import qs.Services.UI
 import qs.Widgets
 import qs.Widgets.AudioSpectrum
@@ -39,8 +42,8 @@ Item {
   // Bar orientation (per-screen)
   readonly property string barPosition: layout?.barPosition ?? Settings.getBarPositionForScreen(screenName)
   readonly property bool isVertical: layout?.barIsVertical ?? (barPosition === "left" || barPosition === "right")
-  readonly property real capsuleHeight: layout?.capsuleHeight ?? Style.getCapsuleHeightForScreen(screenName)
-  readonly property real barFontSize: layout?.barFontSize ?? Style.getBarFontSizeForScreen(screenName)
+  readonly property real capsuleHeight: layout?.capsuleHeight ?? root.pluginApi.theme.getCapsuleHeightForScreen(screenName)
+  readonly property real barFontSize: layout?.barFontSize ?? root.pluginApi.theme.getBarFontSizeForScreen(screenName)
 
   // Widget settings
   readonly property string hideMode: widgetSettings.hideMode !== undefined ? widgetSettings.hideMode : widgetMetadata.hideMode
@@ -54,12 +57,12 @@ Item {
   readonly property bool useFixedWidth: widgetSettings.useFixedWidth !== undefined ? widgetSettings.useFixedWidth : widgetMetadata.useFixedWidth
   readonly property real maxWidth: widgetSettings.maxWidth !== undefined ? widgetSettings.maxWidth : Math.max(widgetMetadata.maxWidth, screen ? screen.width * 0.06 : 0)
   readonly property string textColorKey: widgetSettings.textColor !== undefined ? widgetSettings.textColor : widgetMetadata.textColor
-  readonly property color textColor: AtmoColor.resolveColorKey(textColorKey)
+  readonly property color textColor: root.pluginApi.theme.resolveColorKey(textColorKey)
 
   // Dimensions
-  readonly property int artSize: Style.toOdd(capsuleHeight * 0.75)
-  readonly property int iconSize: Style.toOdd(capsuleHeight * 0.75)
-  readonly property int verticalSize: Style.toOdd(capsuleHeight * 0.85)
+  readonly property int artSize: root.pluginApi.theme.toOdd(root.capsuleHeight * 0.75)
+  readonly property int iconSize: root.pluginApi.theme.toOdd(root.capsuleHeight * 0.75)
+  readonly property int verticalSize: root.pluginApi.theme.toOdd(root.capsuleHeight * 0.85)
   readonly property int progressWidth: 2
 
   // State
@@ -81,8 +84,8 @@ Item {
   readonly property string spectrumComponentId: "bar:mediamini:" + root.screen?.name + ":" + root.section + ":" + root.sectionWidgetIndex
   readonly property bool needsSpectrum: root.showVisualizer && root.visualizerType !== "" && root.visualizerType !== "none" && !root.isHidden
 
-  Layout.preferredHeight: isVertical ? -1 : (layout?.barHeight ?? Style.getBarHeightForScreen(screenName))
-  Layout.preferredWidth: isVertical ? (layout?.barHeight ?? Style.getBarHeightForScreen(screenName)) : -1
+  Layout.preferredHeight: root.isVertical ? -1 : (layout?.barHeight ?? root.pluginApi.theme.getBarHeightForScreen(screenName))
+  Layout.preferredWidth: root.isVertical ? (layout?.barHeight ?? root.pluginApi.theme.getBarHeightForScreen(screenName)) : -1
   Layout.fillHeight: false
   Layout.fillWidth: false
 
@@ -125,14 +128,14 @@ Item {
       iconWidth = artSize;
     }
 
-    var margins = isVertical ? 0 : Style.margin2S;
+    var margins = root.isVertical ? 0 : root.pluginApi.theme.margin2S;
 
     // Add spacing and text width
     var textWidth = 0;
     if (titleContainer.measuredWidth > 0) {
       if (iconWidth > 0)
-        margins += Style.marginS;
-      textWidth = titleContainer.measuredWidth + Style.margin2XXS;
+        margins += root.pluginApi.theme.marginS;
+      textWidth = titleContainer.measuredWidth + root.pluginApi.theme.margin2XXS;
     }
 
     var total = iconWidth + textWidth + margins;
@@ -145,19 +148,19 @@ Item {
 
   Behavior on opacity {
     NumberAnimation {
-      duration: Style.animationNormal
+      duration: root.pluginApi.theme.animationNormal
       easing.type: Easing.InOutCubic
     }
   }
   Behavior on implicitWidth {
     NumberAnimation {
-      duration: Style.animationNormal
+      duration: root.pluginApi.theme.animationNormal
       easing.type: Easing.InOutCubic
     }
   }
   Behavior on implicitHeight {
     NumberAnimation {
-      duration: Style.animationNormal
+      duration: root.pluginApi.theme.animationNormal
       easing.type: Easing.InOutCubic
     }
   }
@@ -223,39 +226,39 @@ Item {
   // Main container - stays at content size, pixel-perfect centered in parent
   Rectangle {
     id: container
-    x: Style.pixelAlignCenter(parent.width, width)
-    y: Style.pixelAlignCenter(parent.height, height)
-    width: Style.toOdd(isVertical ? (isHidden ? 0 : verticalSize) : (isHidden ? 0 : contentWidth))
-    height: Style.toOdd(isVertical ? (isHidden ? 0 : verticalSize) : capsuleHeight)
-    radius: Style.radiusM
-    color: Style.capsuleColor
-    border.color: Style.capsuleBorderColor
-    border.width: root.layout?.capsuleBorderWidth ?? Style.capsuleBorderWidth
+    x: root.pluginApi.theme.pixelAlignCenter(parent.width, width)
+    y: root.pluginApi.theme.pixelAlignCenter(parent.height, height)
+    width: root.pluginApi.theme.toOdd(root.isVertical ? (root.isHidden ? 0 : root.verticalSize) : (root.isHidden ? 0 : root.contentWidth))
+    height: root.pluginApi.theme.toOdd(root.isVertical ? (root.isHidden ? 0 : root.verticalSize) : root.capsuleHeight)
+    radius: root.pluginApi.theme.radiusM
+    color: root.pluginApi.theme.capsuleColor
+    border.color: root.pluginApi.theme.capsuleBorderColor
+    border.width: root.layout?.capsuleBorderWidth ?? root.pluginApi.theme.capsuleBorderWidth
 
     Behavior on width {
       NumberAnimation {
-        duration: Style.animationNormal
+        duration: root.pluginApi.theme.animationNormal
         easing.type: Easing.InOutCubic
       }
     }
     Behavior on height {
       NumberAnimation {
-        duration: Style.animationNormal
+        duration: root.pluginApi.theme.animationNormal
         easing.type: Easing.InOutCubic
       }
     }
 
     Item {
       anchors.fill: parent
-      anchors.leftMargin: isVertical ? 0 : Style.marginS
-      anchors.rightMargin: isVertical ? 0 : Style.marginS
+      anchors.leftMargin: root.isVertical ? 0 : root.pluginApi.theme.marginS
+      anchors.rightMargin: root.isVertical ? 0 : root.pluginApi.theme.marginS
 
       // Visualizer
       Loader {
-        x: Style.pixelAlignCenter(parent.width, width)
-        y: Style.pixelAlignCenter(parent.height, height)
-        width: Style.toOdd(parent.width)
-        height: Style.toOdd(parent.height)
+        x: root.pluginApi.theme.pixelAlignCenter(parent.width, width)
+        y: root.pluginApi.theme.pixelAlignCenter(parent.height, height)
+        width: root.pluginApi.theme.toOdd(parent.width)
+        height: root.pluginApi.theme.toOdd(parent.height)
         active: showVisualizer
         z: 0
         sourceComponent: {
@@ -275,7 +278,7 @@ Item {
       RowLayout {
         anchors.fill: parent
         anchors.verticalCenter: parent.verticalCenter
-        spacing: Style.marginS
+        spacing: root.pluginApi.theme.marginS
         visible: !isVertical
         z: 1
 
@@ -288,6 +291,7 @@ Item {
 
           ProgressRing {
             id: progressRing
+            theme: root.pluginApi.theme
             anchors.fill: parent
             visible: showProgressRing
             progress: MediaService.trackLength > 0 ? MediaService.currentPosition / MediaService.trackLength : 0
@@ -326,10 +330,10 @@ Item {
           maxWidth: root.maxWidth - root.mainContentWidth
           forcedHover: mainMouseArea.containsMouse
           fadeExtent: 0.1
-          fadeCornerRadius: Style.radiusM
+          fadeCornerRadius: root.pluginApi.theme.radiusM
 
           NText {
-            color: hasPlayer ? root.textColor : AtmoColor.mOnSurfaceVariant
+            color: root.hasPlayer ? root.textColor : root.pluginApi.theme.mOnSurfaceVariant
             pointSize: barFontSize
             elide: Text.ElideNone
           }
@@ -340,13 +344,14 @@ Item {
       Item {
         id: verticalLayout
         visible: isVertical
-        width: Style.toOdd(verticalSize)
-        height: Style.toOdd(width)
-        x: Style.pixelAlignCenter(parent.width, width)
-        y: Style.pixelAlignCenter(parent.height, height)
+        width: root.pluginApi.theme.toOdd(root.verticalSize)
+        height: root.pluginApi.theme.toOdd(width)
+        x: root.pluginApi.theme.pixelAlignCenter(parent.width, width)
+        y: root.pluginApi.theme.pixelAlignCenter(parent.height, height)
         z: 1
 
         ProgressRing {
+          theme: root.pluginApi.theme
           anchors.fill: parent
           visible: showProgressRing
           progress: MediaService.trackLength > 0 ? MediaService.currentPosition / MediaService.trackLength : 0
@@ -374,10 +379,10 @@ Item {
     anchors.fill: parent
 
     // Extend click area to screen edge if widget is at the start/end
-    anchors.leftMargin: (!isVertical && section === "left" && sectionWidgetIndex === 0) ? -Style.marginS : 0
-    anchors.rightMargin: (!isVertical && section === "right" && sectionWidgetIndex === sectionWidgetsCount - 1) ? -Style.marginS : 0
-    anchors.topMargin: (isVertical && section === "left" && sectionWidgetIndex === 0) ? -Style.marginM : 0
-    anchors.bottomMargin: (isVertical && section === "right" && sectionWidgetIndex === sectionWidgetsCount - 1) ? -Style.marginM : 0
+    anchors.leftMargin: (!root.isVertical && root.section === "left" && root.sectionWidgetIndex === 0) ? -root.pluginApi.theme.marginS : 0
+    anchors.rightMargin: (!root.isVertical && root.section === "right" && root.sectionWidgetIndex === root.sectionWidgetsCount - 1) ? -root.pluginApi.theme.marginS : 0
+    anchors.topMargin: (root.isVertical && root.section === "left" && root.sectionWidgetIndex === 0) ? -root.pluginApi.theme.marginM : 0
+    anchors.bottomMargin: (root.isVertical && root.section === "right" && root.sectionWidgetIndex === root.sectionWidgetsCount - 1) ? -root.pluginApi.theme.marginM : 0
 
     hoverEnabled: true
     cursorShape: Qt.PointingHandCursor
@@ -417,10 +422,10 @@ Item {
   Component {
     id: linearSpectrum
     NLinearSpectrum {
-      width: parent.width - Style.marginS
+      width: parent.width - root.pluginApi.theme.marginS
       height: 20
       values: SpectrumService.values
-      fillColor: AtmoColor.mPrimary
+      fillColor: root.pluginApi.theme.mPrimary
       opacity: 0.4
       barPosition: root.barPosition
       mirrored: Settings.data.audio.spectrumMirrored
@@ -430,10 +435,10 @@ Item {
   Component {
     id: mirroredSpectrum
     NMirroredSpectrum {
-      width: parent.width - Style.marginS
-      height: parent.height - Style.marginS
+      width: parent.width - root.pluginApi.theme.marginS
+      height: parent.height - root.pluginApi.theme.marginS
       values: SpectrumService.values
-      fillColor: AtmoColor.mPrimary
+      fillColor: root.pluginApi.theme.mPrimary
       opacity: 0.4
       mirrored: Settings.data.audio.spectrumMirrored
     }
@@ -442,10 +447,10 @@ Item {
   Component {
     id: waveSpectrum
     NWaveSpectrum {
-      width: parent.width - Style.marginS
-      height: parent.height - Style.marginS
+      width: parent.width - root.pluginApi.theme.marginS
+      height: parent.height - root.pluginApi.theme.marginS
       values: SpectrumService.values
-      fillColor: AtmoColor.mPrimary
+      fillColor: root.pluginApi.theme.mPrimary
       opacity: 0.4
       mirrored: Settings.data.audio.spectrumMirrored
     }
@@ -453,6 +458,9 @@ Item {
 
   // Progress Ring Component
   component ProgressRing: Canvas {
+    id: ring
+
+    required property PluginThemeSource.Values theme
     property real progress: 0
     property real lineWidth: 2
 
@@ -465,7 +473,7 @@ Item {
     Component.onCompleted: repaint()
 
     Connections {
-      target: AtmoColor
+      target: ring.theme
       function onMPrimaryChanged() {
         repaint();
       }
@@ -486,14 +494,14 @@ Item {
       ctx.beginPath();
       ctx.arc(centerX, centerY, radius, 0, 2 * Math.PI);
       ctx.lineWidth = lineWidth;
-      ctx.strokeStyle = Qt.alpha(AtmoColor.mOnSurface, 0.4);
+      ctx.strokeStyle = Qt.alpha(ring.theme.mOnSurface, 0.4);
       ctx.stroke();
 
       // Progress
       ctx.beginPath();
       ctx.arc(centerX, centerY, radius, -Math.PI / 2, -Math.PI / 2 + progress * 2 * Math.PI);
       ctx.lineWidth = lineWidth;
-      ctx.strokeStyle = AtmoColor.mPrimary;
+      ctx.strokeStyle = ring.theme.mPrimary;
       ctx.lineCap = "round";
       ctx.stroke();
     }

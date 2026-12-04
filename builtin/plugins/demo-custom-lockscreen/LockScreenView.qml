@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -43,7 +45,7 @@ Item {
     RowLayout {
       id: topLeftRow
       property string hoverLabel: ""
-      spacing: Style.marginL
+      spacing: root.pluginApi.theme.marginL
 
       // Fixed-size icon slots: AtmoIcon's implicit width for svg glyphs
       // doesn't cover the mask spread, so sizing wrappers from implicit
@@ -61,13 +63,13 @@ Item {
 
         Item {
           id: networkIconBox
-          implicitWidth: Math.round(Style.fontSizeL * Style.uiScaleRatio * 1.5)
+          implicitWidth: Math.round(root.pluginApi.theme.fontSizeL * root.pluginApi.theme.uiScaleRatio * 1.5)
           implicitHeight: implicitWidth
 
           AtmoIcon {
             anchors.centerIn: parent
             icon: root._networkIcon()
-            pointSize: Style.fontSizeL
+            pointSize: root.pluginApi.theme.fontSizeL
             color: "white"
           }
         }
@@ -87,13 +89,13 @@ Item {
 
         Item {
           id: batteryIconBox
-          implicitWidth: Math.round(Style.fontSizeL * Style.uiScaleRatio * 1.5)
+          implicitWidth: Math.round(root.pluginApi.theme.fontSizeL * root.pluginApi.theme.uiScaleRatio * 1.5)
           implicitHeight: implicitWidth
 
           AtmoIcon {
             anchors.centerIn: parent
             icon: BatteryService.batteryIcon
-            pointSize: Style.fontSizeL
+            pointSize: root.pluginApi.theme.fontSizeL
             color: "white"
           }
         }
@@ -115,7 +117,7 @@ Item {
           id: keyboardText
           text: KeyboardLayoutService.currentLayout
           color: "white"
-          pointSize: Style.fontSizeM
+          pointSize: root.pluginApi.theme.fontSizeM
         }
       }
     }
@@ -124,11 +126,11 @@ Item {
       textFormat: Text.PlainText
       Layout.alignment: Qt.AlignHCenter
       Layout.fillWidth: true
-      Layout.topMargin: Style.marginXS
+      Layout.topMargin: root.pluginApi.theme.marginXS
       horizontalAlignment: Text.AlignHCenter
       text: topLeftRow.hoverLabel
       color: Qt.rgba(1, 1, 1, 0.8)
-      font.pointSize: Style.fontSizeS
+      font.pointSize: root.pluginApi.theme.fontSizeS
       opacity: text !== "" ? 1 : 0
       Behavior on opacity {
         enabled: lockScreenApi && lockScreenApi.animationsEnabled !== false
@@ -144,14 +146,14 @@ Item {
     anchors.top: parent.top
     anchors.topMargin: 80
     anchors.horizontalCenter: parent.horizontalCenter
-    spacing: Style.marginM
+    spacing: root.pluginApi.theme.marginM
 
     // Date first (small, above the clock), clock below — the macOS
     // lock-screen composition.
     Text {
       textFormat: Text.PlainText
       Layout.alignment: Qt.AlignHCenter
-      font.pointSize: Style.fontSizeL
+      font.pointSize: root.pluginApi.theme.fontSizeL
       color: Qt.rgba(1, 1, 1, 0.7)
       text: new Date().toLocaleDateString(Qt.locale(), "dddd, MMMM d")
     }
@@ -165,12 +167,14 @@ Item {
       Repeater {
         id: clockRepeater
         model: []
-        NText {
+        delegate: NText {
+          required property string modelData
+
           text: modelData
           horizontalAlignment: Text.AlignHCenter
           Layout.alignment: Qt.AlignHCenter
           anchors.horizontalCenter: parent.horizontalCenter
-          pointSize: (lockScreenApi && lockScreenApi.compactMode) ? Style.fontSizeXXL : Style.fontSizeXXXL * 2.5
+          pointSize: (root.lockScreenApi && root.lockScreenApi.compactMode) ? root.pluginApi.theme.fontSizeXXL : root.pluginApi.theme.fontSizeXXXL * 2.5
           color: "white"
         }
       }
@@ -275,11 +279,11 @@ Item {
       textFormat: Text.PlainText
       Layout.alignment: Qt.AlignHCenter
       Layout.fillWidth: true
-      Layout.topMargin: Style.marginXS
+      Layout.topMargin: root.pluginApi.theme.marginXS
       horizontalAlignment: Text.AlignHCenter
       text: topRightRow.hoverLabel
       color: Qt.rgba(1, 1, 1, 0.8)
-      font.pointSize: Style.fontSizeS
+      font.pointSize: root.pluginApi.theme.fontSizeS
       opacity: text !== "" ? 1 : 0
       Behavior on opacity {
         enabled: lockScreenApi && lockScreenApi.animationsEnabled !== false
@@ -295,13 +299,13 @@ Item {
     anchors.bottom: parent.bottom
     anchors.bottomMargin: 24
     anchors.horizontalCenter: parent.horizontalCenter
-    spacing: Style.marginM
+    spacing: root.pluginApi.theme.marginM
 
     // Media info row
     RowLayout {
       Layout.alignment: Qt.AlignHCenter
       visible: _mediaVisible
-      spacing: Style.marginM
+      spacing: root.pluginApi.theme.marginM
 
       NImageRounded {
         width: 40
@@ -318,7 +322,7 @@ Item {
           textFormat: Text.PlainText
           text: MediaService.trackTitle ?? "No media"
           color: "white"
-          font.pointSize: Style.fontSizeS
+          font.pointSize: root.pluginApi.theme.fontSizeS
           elide: Text.ElideRight
           Layout.preferredWidth: 140
         }
@@ -326,7 +330,7 @@ Item {
           textFormat: Text.PlainText
           text: MediaService.trackArtist ?? ""
           color: Qt.rgba(1, 1, 1, 0.6)
-          font.pointSize: Style.fontSizeXS
+          font.pointSize: root.pluginApi.theme.fontSizeXS
           elide: Text.ElideRight
           Layout.preferredWidth: 140
         }
@@ -337,7 +341,7 @@ Item {
     RowLayout {
       Layout.alignment: Qt.AlignHCenter
       visible: _mediaVisible
-      spacing: Style.marginS
+      spacing: root.pluginApi.theme.marginS
 
       AtmoIconButton {
         icon: Icon.mediaPrev
@@ -363,7 +367,7 @@ Item {
     }
 
     Item {
-      Layout.preferredHeight: Style.marginS
+      Layout.preferredHeight: root.pluginApi.theme.marginS
     }
 
     // Password box
@@ -383,7 +387,7 @@ Item {
         anchors.rightMargin: 48
         verticalAlignment: Text.AlignVCenter
         color: "white"
-        font.pointSize: Style.fontSizeM
+        font.pointSize: root.pluginApi.theme.fontSizeM
         echoMode: TextInput.Password
         passwordCharacter: lockScreenApi?.passwordChars ? "●" : undefined
         passwordMaskDelay: 0
@@ -415,7 +419,7 @@ Item {
       Layout.alignment: Qt.AlignHCenter
       text: ""
       color: "#ff5252"
-      font.pointSize: Style.fontSizeS
+      font.pointSize: root.pluginApi.theme.fontSizeS
       opacity: root.lockContext.showFailure ? 1 : 0
       Behavior on opacity {
         enabled: lockScreenApi?.animationsEnabled !== false

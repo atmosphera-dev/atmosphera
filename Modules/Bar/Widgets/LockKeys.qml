@@ -42,8 +42,8 @@ Item {
   readonly property real capsuleHeight: layout?.capsuleHeight ?? 0
 
   // Content dimensions for implicit sizing
-  readonly property real contentWidth: isVertical ? capsuleHeight : Math.round(iconLayout.implicitWidth + Style.margin2M)
-  readonly property real contentHeight: isVertical ? Math.round(iconLayout.implicitHeight + Style.margin2M) : capsuleHeight
+  readonly property real contentWidth: isVertical ? capsuleHeight : Math.round(iconLayout.implicitWidth + root.pluginApi.theme.margin2M)
+  readonly property real contentHeight: isVertical ? Math.round(iconLayout.implicitHeight + root.pluginApi.theme.margin2M) : capsuleHeight
 
   readonly property bool hideWhenOff: (widgetSettings.hideWhenOff !== undefined) ? widgetSettings.hideWhenOff : (widgetMetadata.hideWhenOff !== undefined ? widgetMetadata.hideWhenOff : false)
 
@@ -66,11 +66,11 @@ Item {
   Rectangle {
     id: visualCapsule
     anchors.centerIn: parent
-    color: Style.capsuleColor
+    color: root.pluginApi.theme.capsuleColor
     width: root.contentWidth
     height: root.contentHeight
-    radius: Style.radiusM
-    border.color: Style.capsuleBorderColor
+    radius: root.pluginApi.theme.radiusM
+    border.color: root.pluginApi.theme.capsuleBorderColor
     border.width: root.layout?.capsuleBorderWidth ?? 0
 
     Item {
@@ -88,19 +88,19 @@ Item {
         visible: !root.isVertical
 
         AtmoIcon {
-          color: LockKeysService.capsLockOn ? AtmoColor.mTertiary : Qt.alpha(AtmoColor.mOnSurfaceVariant, 0.3)
+          color: LockKeysService.capsLockOn ? root.pluginApi.theme.mTertiary : Qt.alpha(root.pluginApi.theme.mOnSurfaceVariant, 0.3)
           icon: root.capsIcon
           visible: root.showCaps && (!root.hideWhenOff || LockKeysService.capsLockOn)
         }
 
         AtmoIcon {
-          color: LockKeysService.numLockOn ? AtmoColor.mTertiary : Qt.alpha(AtmoColor.mOnSurfaceVariant, 0.3)
+          color: LockKeysService.numLockOn ? root.pluginApi.theme.mTertiary : Qt.alpha(root.pluginApi.theme.mOnSurfaceVariant, 0.3)
           icon: root.numIcon
           visible: root.showNum && (!root.hideWhenOff || LockKeysService.numLockOn)
         }
 
         AtmoIcon {
-          color: LockKeysService.scrollLockOn ? AtmoColor.mTertiary : Qt.alpha(AtmoColor.mOnSurfaceVariant, 0.3)
+          color: LockKeysService.scrollLockOn ? root.pluginApi.theme.mTertiary : Qt.alpha(root.pluginApi.theme.mOnSurfaceVariant, 0.3)
           icon: root.scrollIcon
           visible: root.showScroll && (!root.hideWhenOff || LockKeysService.scrollLockOn)
         }
@@ -113,19 +113,19 @@ Item {
         visible: root.isVertical
 
         AtmoIcon {
-          color: LockKeysService.capsLockOn ? AtmoColor.mTertiary : Qt.alpha(AtmoColor.mOnSurfaceVariant, 0.3)
+          color: LockKeysService.capsLockOn ? root.pluginApi.theme.mTertiary : Qt.alpha(root.pluginApi.theme.mOnSurfaceVariant, 0.3)
           icon: root.capsIcon
           visible: root.showCaps && (!root.hideWhenOff || LockKeysService.capsLockOn)
         }
 
         AtmoIcon {
-          color: LockKeysService.numLockOn ? AtmoColor.mTertiary : Qt.alpha(AtmoColor.mOnSurfaceVariant, 0.3)
+          color: LockKeysService.numLockOn ? root.pluginApi.theme.mTertiary : Qt.alpha(root.pluginApi.theme.mOnSurfaceVariant, 0.3)
           icon: root.numIcon
           visible: root.showNum && (!root.hideWhenOff || LockKeysService.numLockOn)
         }
 
         AtmoIcon {
-          color: LockKeysService.scrollLockOn ? AtmoColor.mTertiary : Qt.alpha(AtmoColor.mOnSurfaceVariant, 0.3)
+          color: LockKeysService.scrollLockOn ? root.pluginApi.theme.mTertiary : Qt.alpha(root.pluginApi.theme.mOnSurfaceVariant, 0.3)
           icon: root.scrollIcon
           visible: root.showScroll && (!root.hideWhenOff || LockKeysService.scrollLockOn)
         }

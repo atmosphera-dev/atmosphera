@@ -137,8 +137,8 @@ Item {
 
     screen: root.screen
     oppositeDirection: root.layout?.pillOppositeDirection ?? false
-    customIconColor: AtmoColor.resolveColorKeyOptional(root.iconColorKey)
-    customTextColor: AtmoColor.resolveColorKeyOptional(root.textColorKey)
+    customIconColor: root.pluginApi.theme.resolveColorKeyOptional(root.iconColorKey)
+    customTextColor: root.pluginApi.theme.resolveColorKeyOptional(root.textColorKey)
     icon: AudioService.getOutputIcon()
     autoHide: false // Important to be false so we can hover as long as we want
     text: {

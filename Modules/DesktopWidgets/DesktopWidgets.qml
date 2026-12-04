@@ -328,6 +328,7 @@ Variants {
               var url = DesktopWidgetRegistry.widgetUrls[modelData.id];
               if (url)
                 setSource(url, {
+                            "theme": DesktopWidgetRegistry.coreTheme,
                             "screen": window.screen,
                             "widgetData": modelData,
                             "widgetIndex": index

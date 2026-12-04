@@ -629,6 +629,7 @@ Item {
             widgetId: model.id || ""
             widgetScreen: root.screen
             hostLayout: root.widgetLayout
+            coreTheme: Service.nativeTheme
             widgetProps: ({
                             "widgetId": model.id,
                             "section": "left",
@@ -655,6 +656,7 @@ Item {
             widgetId: model.id || ""
             widgetScreen: root.screen
             hostLayout: root.widgetLayout
+            coreTheme: Service.nativeTheme
             widgetProps: ({
                             "widgetId": model.id,
                             "section": "center",
@@ -682,6 +684,7 @@ Item {
             widgetId: model.id || ""
             widgetScreen: root.screen
             hostLayout: root.widgetLayout
+            coreTheme: Service.nativeTheme
             widgetProps: ({
                             "widgetId": model.id,
                             "section": "right",
@@ -755,6 +758,7 @@ Item {
             widgetId: model.id || ""
             widgetScreen: root.screen
             hostLayout: root.widgetLayout
+            coreTheme: Service.nativeTheme
             widgetProps: ({
                             "widgetId": model.id,
                             "section": "left",
@@ -783,6 +787,7 @@ Item {
             widgetId: model.id || ""
             widgetScreen: root.screen
             hostLayout: root.widgetLayout
+            coreTheme: Service.nativeTheme
             widgetProps: ({
                             "widgetId": model.id,
                             "section": "center",
@@ -812,6 +817,7 @@ Item {
             widgetId: model.id || ""
             widgetScreen: root.screen
             hostLayout: root.widgetLayout
+            coreTheme: Service.nativeTheme
             widgetProps: ({
                             "widgetId": model.id,
                             "section": "right",

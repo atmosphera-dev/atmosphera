@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -51,7 +53,7 @@ Item {
   readonly property real maxWidth: (widgetSettings.maxWidth !== undefined) ? widgetSettings.maxWidth : Math.max(widgetMetadata.maxWidth || 0, screen ? screen.width * 0.06 : 0)
   readonly property bool useFixedWidth: (widgetSettings.useFixedWidth !== undefined) ? widgetSettings.useFixedWidth : (widgetMetadata.useFixedWidth || false)
   readonly property string textColorKey: (widgetSettings.textColor !== undefined) ? widgetSettings.textColor : widgetMetadata.textColor
-  readonly property color textColor: AtmoColor.resolveColorKey(textColorKey)
+  readonly property color textColor: root.pluginApi.theme.resolveColorKey(textColorKey)
 
   readonly property string barPosition: layout?.barPosition ?? "none"
   readonly property bool isVerticalBar: layout?.barIsVertical ?? false
@@ -62,8 +64,8 @@ Item {
   readonly property string windowTitle: CompositorService.getFocusedWindowTitle() || "No active window"
   readonly property string fallbackIcon: "user-desktop"
 
-  readonly property int iconSize: Style.toOdd(capsuleHeight * 0.75)
-  readonly property int verticalSize: Style.toOdd(capsuleHeight * 0.85)
+  readonly property int iconSize: root.pluginApi.theme.toOdd(capsuleHeight * 0.75)
+  readonly property int verticalSize: root.pluginApi.theme.toOdd(capsuleHeight * 0.85)
 
   // For horizontal bars, height is always barHeight (no animation needed)
   // For vertical bars, collapse to 0 when hidden
@@ -75,21 +77,21 @@ Item {
   opacity: ((hideMode !== "hidden" || hasFocusedWindow) && (hideMode !== "transparent" || hasFocusedWindow)) ? 1.0 : 0.0
   Behavior on opacity {
     NumberAnimation {
-      duration: Style.animationNormal
+      duration: root.pluginApi.theme.animationNormal
       easing.type: Easing.OutCubic
     }
   }
 
   Behavior on implicitWidth {
     NumberAnimation {
-      duration: Style.animationNormal
+      duration: root.pluginApi.theme.animationNormal
       easing.type: Easing.InOutCubic
     }
   }
 
   Behavior on implicitHeight {
     NumberAnimation {
-      duration: Style.animationNormal
+      duration: root.pluginApi.theme.animationNormal
       easing.type: Easing.InOutCubic
     }
   }
@@ -97,13 +99,13 @@ Item {
   function calculateContentWidth() {
     // Calculate the actual content width based on visible elements
     var contentWidth = 0;
-    var margins = Style.margin2S; // Left and right margins
+    var margins = root.pluginApi.theme.margin2S; // Left and right margins
 
     // Icon width (if visible)
     if (showIcon) {
       contentWidth += iconSize;
       if (showText) {
-        contentWidth += Style.marginS; // Spacing after icon
+        contentWidth += root.pluginApi.theme.marginS; // Spacing after icon
       }
     }
 
@@ -111,7 +113,7 @@ Item {
     if (showText) {
       contentWidth += titleContainer.measuredWidth;
       // Additional small margin for text
-      contentWidth += Style.margin2XXS;
+      contentWidth += root.pluginApi.theme.margin2XXS;
     }
 
     // Add container margins
@@ -176,19 +178,19 @@ Item {
   Rectangle {
     id: windowActiveRect
     visible: root.visible
-    x: isVerticalBar ? Style.pixelAlignCenter(parent.width, width) : 0
-    y: isVerticalBar ? 0 : Style.pixelAlignCenter(parent.height, height)
+    x: root.isVerticalBar ? root.pluginApi.theme.pixelAlignCenter(parent.width, width) : 0
+    y: root.isVerticalBar ? 0 : root.pluginApi.theme.pixelAlignCenter(parent.height, height)
     width: isVerticalBar ? ((!hasFocusedWindow) && hideMode === "hidden" ? 0 : verticalSize) : ((!hasFocusedWindow) && (hideMode === "hidden") ? 0 : dynamicWidth)
     height: isVerticalBar ? ((!hasFocusedWindow) && hideMode === "hidden" ? 0 : verticalSize) : capsuleHeight
-    radius: Style.radiusM
-    color: Style.capsuleColor
-    border.color: Style.capsuleBorderColor
+    radius: root.pluginApi.theme.radiusM
+    color: root.pluginApi.theme.capsuleColor
+    border.color: root.pluginApi.theme.capsuleBorderColor
     border.width: root.layout?.capsuleBorderWidth ?? 0
 
     // Smooth width transition
     Behavior on width {
       NumberAnimation {
-        duration: Style.animationNormal
+        duration: root.pluginApi.theme.animationNormal
         easing.type: Easing.InOutCubic
       }
     }
@@ -196,14 +198,14 @@ Item {
     Item {
       id: mainContainer
       anchors.fill: parent
-      anchors.leftMargin: isVerticalBar ? 0 : Style.marginS
-      anchors.rightMargin: isVerticalBar ? 0 : Style.marginS
+      anchors.leftMargin: root.isVerticalBar ? 0 : root.pluginApi.theme.marginS
+      anchors.rightMargin: root.isVerticalBar ? 0 : root.pluginApi.theme.marginS
 
       // Horizontal layout for top/bottom bars
       RowLayout {
         id: rowLayout
         anchors.verticalCenter: parent.verticalCenter
-        spacing: Style.marginS
+        spacing: root.pluginApi.theme.marginS
         visible: !isVerticalBar
         z: 1
 
@@ -223,7 +225,7 @@ Item {
             // Apply dock shader to active window icon (always themed)
             layer.enabled: widgetSettings.colorizeIcons !== false
             layer.effect: ShaderEffect {
-              property color targetColor: Settings.data.colorSchemes.darkMode ? AtmoColor.mOnSurface : AtmoColor.mSurfaceVariant
+              property color targetColor: Settings.data.colorSchemes.darkMode ? root.pluginApi.theme.mOnSurface : root.pluginApi.theme.mSurfaceVariant
               property real colorizeMode: 0.0 // Dock mode (grayscale)
 
               fragmentShader: Qt.resolvedUrl(Quickshell.shellDir + "/Shaders/qsb/appicon_colorize.frag.qsb")
@@ -241,8 +243,8 @@ Item {
 
           maxWidth: {
             // Calculate available width based on other elements
-            var iconWidth = (showIcon && windowIcon.visible ? (iconSize + Style.marginS) : 0);
-            var totalMargins = Style.margin2XXS;
+            var iconWidth = (root.showIcon && windowIcon.visible ? (root.iconSize + root.pluginApi.theme.marginS) : 0);
+            var totalMargins = root.pluginApi.theme.margin2XXS;
             var availableWidth = mainContainer.width - iconWidth - totalMargins;
             return Math.max(20, availableWidth);
           }
@@ -255,13 +257,13 @@ Item {
           }
           forcedHover: mainMouseArea.containsMouse
           fadeExtent: 0.1
-          fadeCornerRadius: Style.radiusM
+          fadeCornerRadius: root.pluginApi.theme.radiusM
 
           NText {
             text: windowTitle
             pointSize: barFontSize
             applyUiScale: false
-            font.weight: Style.fontWeightMedium
+            font.weight: root.pluginApi.theme.fontWeightMedium
             color: root.textColor
           }
         }
@@ -270,10 +272,10 @@ Item {
       // Vertical layout for left/right bars - icon only
       Item {
         id: verticalLayout
-        width: parent.width - Style.margin2M
-        height: parent.height - Style.margin2M
-        x: Style.pixelAlignCenter(parent.width, width)
-        y: Style.pixelAlignCenter(parent.height, height)
+        width: parent.width - root.pluginApi.theme.margin2M
+        height: parent.height - root.pluginApi.theme.margin2M
+        x: root.pluginApi.theme.pixelAlignCenter(parent.width, width)
+        y: root.pluginApi.theme.pixelAlignCenter(parent.height, height)
         visible: isVerticalBar
         z: 1
 
@@ -282,8 +284,8 @@ Item {
           id: verticalIconContainer
           width: root.iconSize
           height: width
-          x: Style.pixelAlignCenter(parent.width, width)
-          y: Style.pixelAlignCenter(parent.height, height)
+          x: root.pluginApi.theme.pixelAlignCenter(parent.width, width)
+          y: root.pluginApi.theme.pixelAlignCenter(parent.height, height)
           visible: windowTitle !== ""
 
           AtmoAppIcon {
@@ -295,7 +297,7 @@ Item {
             // Apply dock shader to active window icon (always themed)
             layer.enabled: widgetSettings.colorizeIcons !== false
             layer.effect: ShaderEffect {
-              property color targetColor: AtmoColor.mOnSurface
+              property color targetColor: root.pluginApi.theme.mOnSurface
               property real colorizeMode: 0.0 // Dock mode (grayscale)
 
               fragmentShader: Qt.resolvedUrl(Quickshell.shellDir + "/Shaders/qsb/appicon_colorize.frag.qsb")
@@ -314,10 +316,10 @@ Item {
     anchors.fill: parent
 
     // Extend click area to screen edge if widget is at the start/end
-    anchors.leftMargin: (!isVerticalBar && section === "left" && sectionWidgetIndex === 0) ? -Style.marginS : 0
-    anchors.rightMargin: (!isVerticalBar && section === "right" && sectionWidgetIndex === sectionWidgetsCount - 1) ? -Style.marginS : 0
-    anchors.topMargin: (isVerticalBar && section === "left" && sectionWidgetIndex === 0) ? -Style.marginM : 0
-    anchors.bottomMargin: (isVerticalBar && section === "right" && sectionWidgetIndex === sectionWidgetsCount - 1) ? -Style.marginM : 0
+    anchors.leftMargin: (!root.isVerticalBar && root.section === "left" && root.sectionWidgetIndex === 0) ? -root.pluginApi.theme.marginS : 0
+    anchors.rightMargin: (!root.isVerticalBar && root.section === "right" && root.sectionWidgetIndex === root.sectionWidgetsCount - 1) ? -root.pluginApi.theme.marginS : 0
+    anchors.topMargin: (root.isVerticalBar && root.section === "left" && root.sectionWidgetIndex === 0) ? -root.pluginApi.theme.marginM : 0
+    anchors.bottomMargin: (root.isVerticalBar && root.section === "right" && root.sectionWidgetIndex === root.sectionWidgetsCount - 1) ? -root.pluginApi.theme.marginM : 0
 
     hoverEnabled: true
     cursorShape: Qt.PointingHandCursor

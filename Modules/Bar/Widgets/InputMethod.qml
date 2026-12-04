@@ -134,8 +134,8 @@ Item {
     anchors.verticalCenter: parent.verticalCenter
     screen: root.screen
     oppositeDirection: root.layout?.pillOppositeDirection ?? false
-    customIconColor: AtmoColor.resolveColorKeyOptional(root.iconColorKey)
-    customTextColor: AtmoColor.resolveColorKeyOptional(root.textColorKey)
+    customIconColor: root.pluginApi.theme.resolveColorKeyOptional(root.iconColorKey)
+    customTextColor: root.pluginApi.theme.resolveColorKeyOptional(root.textColorKey)
     icon: root.showIcon ? "keyboard" : ""
     autoHide: false
     text: {

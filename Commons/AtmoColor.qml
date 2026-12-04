@@ -4,6 +4,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import "../Services/Theming/SchemeSnapshot.js" as SchemeSnapshot
+import "../Services/Theming/ThemeColorKeys.js" as ColorKeys
 import qs.Commons
 import qs.Services.Power
 import qs.Services.Theming
@@ -368,54 +369,15 @@ Singleton {
   }
 
   function resolveColorKey(key) {
-    switch (key) {
-    case "primary":
-      return root.mPrimary;
-    case "secondary":
-      return root.mSecondary;
-    case "tertiary":
-      return root.mTertiary;
-    case "standout":
-      return root.mStandout;
-    case "error":
-      return root.mError;
-    default:
-      return root.mOnSurface;
-    }
+    return ColorKeys.resolveColorKey(root, key);
   }
 
   function resolveOnColorKey(key) {
-    switch (key) {
-    case "primary":
-      return root.mOnPrimary;
-    case "secondary":
-      return root.mOnSecondary;
-    case "tertiary":
-      return root.mOnTertiary;
-    case "standout":
-      return root.mOnStandout;
-    case "error":
-      return root.mOnError;
-    default:
-      return root.mSurface;
-    }
+    return ColorKeys.resolveOnColorKey(root, key);
   }
 
   function resolveColorKeyOptional(key) {
-    switch (key) {
-    case "primary":
-      return root.mPrimary;
-    case "secondary":
-      return root.mSecondary;
-    case "tertiary":
-      return root.mTertiary;
-    case "standout":
-      return root.mStandout;
-    case "error":
-      return root.mError;
-    default:
-      return "transparent";
-    }
+    return ColorKeys.resolveColorKeyOptional(root, key);
   }
 
   // Adaptive opacity calculation: automatically makes light mode more transparent

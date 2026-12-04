@@ -432,6 +432,55 @@ See [editor ownership](../development/plugin-settings-editors.md) and
 shell-provided live fields, not the runtime settings object or the generic
 page's buffered Apply and dismissal contract.
 
+### Theme (since 0.14)
+
+Runtime, placed, and generic Settings entries receive a read-only, live
+`pluginApi.theme`. Bind to it rather than sampling it once at startup. Pass
+the same object explicitly to reusable children:
+
+```qml
+Item {
+  id: root
+  required property var pluginApi
+
+  Rectangle {
+    color: root.pluginApi.theme.mPrimary
+  }
+
+  PreviewCard {
+    theme: root.pluginApi.theme
+  }
+}
+```
+
+`PreviewCard` declares `required property QtObject theme` and can bind to
+`theme.mOnPrimary`, for example. The `m*` palette roles are typed colors
+and track the rendered palette, including transition frames;
+`isTransitioning` reports whether a transition is in progress.
+`resolveColorKey`, `resolveOnColorKey`, and `resolveColorKeyOptional` accept
+`primary`, `secondary`, `tertiary`, `standout`, and `error`. Unknown keys
+return `mOnSurface`, `mSurface`, and `"transparent"`, respectively.
+`colorKeyModel` is a read-only property with translated `{ key, name }` rows.
+Each read returns a fresh array of frozen rows. Editing a local array does not
+change the theme or another consumer's model; bindings update when the language
+changes.
+
+Font sizes (`fontSizeXXS` through `fontSizeXXXL` as defined by `Style`),
+font weights, opacity tokens, `shadowBlurMax`, `tooltipDelay`,
+`tooltipDelayLong`, `pillDelay`, `baseWidgetSize`, and `sliderWidth` are
+constants. Multiply a font size by `uiScaleRatio` explicitly when needed.
+Scale, margins (including double margins), borders, regular and input radii,
+animation durations, capsule styling, and `boxBorderColor` are live.
+`pixelAlignCenter` and `toOdd` are geometry helpers.
+
+For a placed widget, use `pluginApi.layoutFor(item)` for its actual layout;
+a zero measurement can be valid on a barless output. `barHeight`,
+`capsuleHeight`, `barFontSize`, and their `get...ForScreen` variants are
+compatibility reads for cases such as detached views. The host owns the
+values: the theme cannot change settings, apply a scheme, or reload files.
+A preview host can supply independent values; defaults from shared shell
+widgets remain native unless the plugin overrides their bindings.
+
 ### Other runtime API members
 
 **Shared state** (see [Shared state](#shared-state))
@@ -473,7 +522,8 @@ Lock screen components receive additional properties from the shell:
 - **`pluginApi`** — The plugin API (only for non-default plugins)
 
 ### Services
-- **`qs.Commons`** — `Settings`, `I18n`, `Logger`, `Style`, `AtmoColor`
+- **`qs.Commons`** — `Settings`, `I18n`, `Logger`. Older plugins may use
+  `Style` or `AtmoColor` for theme reads; use `pluginApi.theme` for new code.
 - **`qs.Services.UI`** — `ToastService`, `PanelService`, `LockScreenRegistry`
 - **`qs.Services.System`** — `AudioService`, `BatteryService`, `NetworkService`
 - **`qs.Widgets`** — `NButton`, `NIcon`, `NText`, `NTextInput`, etc.

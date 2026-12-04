@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -42,7 +44,7 @@ AtmoIconButton {
   readonly property string unreadBadgeColor: widgetSettings.unreadBadgeColor !== undefined ? widgetSettings.unreadBadgeColor : widgetMetadata.unreadBadgeColor
   readonly property string iconColorKey: widgetSettings.iconColor !== undefined ? widgetSettings.iconColor : widgetMetadata.iconColor
 
-  readonly property color badgeColor: AtmoColor.resolveColorKey(unreadBadgeColor)
+  readonly property color badgeColor: root.pluginApi.theme.resolveColorKey(unreadBadgeColor)
 
   function computeUnreadCount() {
     var since = NotificationService.lastSeenTs;
@@ -61,7 +63,7 @@ AtmoIconButton {
 
   baseSize: layout?.capsuleHeight ?? 0
   applyUiScale: false
-  customRadius: Style.radiusL
+  customRadius: root.pluginApi.theme.radiusL
   icon: NotificationService.doNotDisturb ? "bell-off" : "bell"
   tooltipText: {
     if (PanelService.getPanel("notificationHistoryPanel", screen)?.isPanelOpen) {
@@ -71,9 +73,9 @@ AtmoIconButton {
     }
   }
   tooltipDirection: layout?.tooltipDirection ?? "bottom"
-  colorBg: Style.capsuleColor
-  colorFg: AtmoColor.resolveColorKey(iconColorKey)
-  border.color: Style.capsuleBorderColor
+  colorBg: root.pluginApi.theme.capsuleColor
+  colorFg: root.pluginApi.theme.resolveColorKey(iconColorKey)
+  border.color: root.pluginApi.theme.capsuleBorderColor
   border.width: root.layout?.capsuleBorderWidth ?? 0
   visible: !((hideWhenZero && NotificationService.historyModel.count === 0) || (hideWhenZeroUnread && count === 0))
   opacity: !((hideWhenZero && NotificationService.historyModel.count === 0) || (hideWhenZeroUnread && count === 0)) ? 1.0 : 0.0
@@ -119,10 +121,10 @@ AtmoIconButton {
       id: badge
       height: 7
       width: height
-      radius: Style.radiusXS
-      color: root.hovering ? AtmoColor.mOnHover : (root.badgeColor || AtmoColor.mError)
-      border.color: AtmoColor.mSurface
-      border.width: Style.borderS
+      radius: root.pluginApi.theme.radiusXS
+      color: root.hovering ? root.pluginApi.theme.mOnHover : (root.badgeColor || root.pluginApi.theme.mError)
+      border.color: root.pluginApi.theme.mSurface
+      border.width: root.pluginApi.theme.borderS
       visible: count > 0
     }
   }

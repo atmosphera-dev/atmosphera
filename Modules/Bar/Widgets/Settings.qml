@@ -35,7 +35,7 @@ AtmoIconButton {
 
   readonly property string valueIconColor: widgetSettings.iconColor !== undefined ? widgetSettings.iconColor : widgetMetadata.iconColor
 
-  readonly property color iconColor: AtmoColor.resolveColorKey(valueIconColor)
+  readonly property color iconColor: root.pluginApi.theme.resolveColorKey(valueIconColor)
 
   icon: Icon.settings
   tooltipText: {
@@ -48,13 +48,13 @@ AtmoIconButton {
   tooltipDirection: layout?.tooltipDirection ?? "bottom"
   baseSize: layout?.capsuleHeight ?? 0
   applyUiScale: false
-  customRadius: Style.radiusL
-  colorBg: Style.capsuleColor
+  customRadius: root.pluginApi.theme.radiusL
+  colorBg: root.pluginApi.theme.capsuleColor
   colorFg: iconColor
-  colorBgHover: AtmoColor.mHover
-  colorFgHover: AtmoColor.mOnHover
-  colorBorder: Style.capsuleBorderColor
-  colorBorderHover: Style.capsuleBorderColor
+  colorBgHover: root.pluginApi.theme.mHover
+  colorFgHover: root.pluginApi.theme.mOnHover
+  colorBorder: root.pluginApi.theme.capsuleBorderColor
+  colorBorderHover: root.pluginApi.theme.capsuleBorderColor
 
   onClicked: {
     if (Settings.data.ui.settingsPanelMode === "attached") {

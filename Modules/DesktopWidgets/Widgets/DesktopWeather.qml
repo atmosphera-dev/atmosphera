@@ -4,10 +4,13 @@ import Quickshell
 import qs.Commons
 import qs.Modules.DesktopWidgets
 import qs.Services.Location
+import qs.Services.Theming
 import qs.Widgets
 
 DraggableDesktopWidget {
   id: root
+
+  required property PluginThemeSource.Values theme
 
   readonly property bool weatherReady: Settings.data.location.weatherEnabled && (LocationService.data.weather !== null)
   readonly property int currentWeatherCode: weatherReady ? LocationService.data.weather.current_weather.weathercode : 0
@@ -44,16 +47,16 @@ DraggableDesktopWidget {
     return chunks[0];
   }
 
-  implicitWidth: Math.round(Math.max(240 * widgetScale, contentLayout.implicitWidth + Style.margin2M * widgetScale))
-  implicitHeight: Math.round(64 * widgetScale + Style.margin2M * widgetScale)
+  implicitWidth: Math.round(Math.max(240 * widgetScale, contentLayout.implicitWidth + root.theme.margin2M * widgetScale))
+  implicitHeight: Math.round(64 * widgetScale + root.theme.margin2M * widgetScale)
   width: implicitWidth
   height: implicitHeight
 
   RowLayout {
     id: contentLayout
     anchors.fill: parent
-    anchors.margins: Math.round(Style.marginM * widgetScale)
-    spacing: Math.round(Style.marginM * widgetScale)
+    anchors.margins: Math.round(root.theme.marginM * widgetScale)
+    spacing: Math.round(root.theme.marginM * widgetScale)
     z: 2
 
     Item {
@@ -65,8 +68,8 @@ DraggableDesktopWidget {
         visible: !LocationService.taliaWeatherMascotActive || !weatherReady
         anchors.centerIn: parent
         icon: weatherReady ? LocationService.weatherSymbolFromCode(currentWeatherCode) : (LocationService.locationConfigured ? "weather-cloud-off" : "map-pin-off")
-        pointSize: Math.round(Style.fontSizeXXXL * 2 * widgetScale)
-        color: weatherReady ? AtmoColor.mPrimary : AtmoColor.mOnSurfaceVariant
+        pointSize: Math.round(root.theme.fontSizeXXXL * 2 * widgetScale)
+        color: weatherReady ? root.theme.mPrimary : root.theme.mOnSurfaceVariant
       }
       Loader {
         active: LocationService.taliaWeatherMascotActive && weatherReady
@@ -87,58 +90,58 @@ DraggableDesktopWidget {
 
     NText {
       text: weatherReady ? `${currentTemp}°${tempUnit}` : "--"
-      pointSize: Math.round(Style.fontSizeXXXL * widgetScale)
-      font.weight: Style.fontWeightBold
-      color: AtmoColor.mOnSurface
+      pointSize: Math.round(root.theme.fontSizeXXXL * widgetScale)
+      font.weight: root.theme.fontWeightBold
+      color: root.theme.mOnSurface
     }
 
     ColumnLayout {
       Layout.fillWidth: true
-      spacing: Math.round(Style.marginXXS * widgetScale)
+      spacing: Math.round(root.theme.marginXXS * widgetScale)
       Layout.alignment: Qt.AlignVCenter
 
       NText {
         Layout.fillWidth: true
         text: locationName || I18n.tr("common.weather-no-location")
-        pointSize: Math.round(Style.fontSizeS * widgetScale)
-        font.weight: Style.fontWeightRegular
-        color: AtmoColor.mOnSurfaceVariant
+        pointSize: Math.round(root.theme.fontSizeS * widgetScale)
+        font.weight: root.theme.fontWeightRegular
+        color: root.theme.mOnSurfaceVariant
         elide: Text.ElideRight
         maximumLineCount: 1
         visible: !Settings.data.location.hideWeatherCityName
       }
 
       RowLayout {
-        spacing: Math.round(Style.marginXS * widgetScale)
+        spacing: Math.round(root.theme.marginXS * widgetScale)
         visible: weatherReady && todayMax > 0 && todayMin > 0
 
         NText {
           text: "H:"
-          pointSize: Math.round(Style.fontSizeXS * widgetScale)
-          color: AtmoColor.mOnSurfaceVariant
+          pointSize: Math.round(root.theme.fontSizeXS * widgetScale)
+          color: root.theme.mOnSurfaceVariant
         }
         NText {
           text: `${todayMax}°`
-          pointSize: Math.round(Style.fontSizeXS * widgetScale)
-          color: AtmoColor.mOnSurface
+          pointSize: Math.round(root.theme.fontSizeXS * widgetScale)
+          color: root.theme.mOnSurface
         }
 
         NText {
           text: "•"
-          pointSize: Math.round(Style.fontSizeXXS * widgetScale)
-          color: AtmoColor.mOnSurfaceVariant
+          pointSize: Math.round(root.theme.fontSizeXXS * widgetScale)
+          color: root.theme.mOnSurfaceVariant
           opacity: 0.5
         }
 
         NText {
           text: "L:"
-          pointSize: Math.round(Style.fontSizeXS * widgetScale)
-          color: AtmoColor.mOnSurfaceVariant
+          pointSize: Math.round(root.theme.fontSizeXS * widgetScale)
+          color: root.theme.mOnSurfaceVariant
         }
         NText {
           text: `${todayMin}°`
-          pointSize: Math.round(Style.fontSizeXS * widgetScale)
-          color: AtmoColor.mOnSurfaceVariant
+          pointSize: Math.round(root.theme.fontSizeXS * widgetScale)
+          color: root.theme.mOnSurfaceVariant
         }
       }
     }

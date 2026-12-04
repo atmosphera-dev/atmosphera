@@ -50,11 +50,11 @@ Item {
   readonly property string formatVertical: widgetSettings.formatVertical !== undefined ? widgetSettings.formatVertical : widgetMetadata.formatVertical
   readonly property string tooltipFormat: widgetSettings.tooltipFormat !== undefined ? widgetSettings.tooltipFormat : widgetMetadata.tooltipFormat
 
-  readonly property color textColor: AtmoColor.resolveColorKey(clockColor)
+  readonly property color textColor: root.pluginApi.theme.resolveColorKey(clockColor)
 
   // Content dimensions for implicit sizing
-  readonly property real contentWidth: isBarVertical ? capsuleHeight : Math.round((isBarVertical ? verticalLoader.implicitWidth : horizontalLoader.implicitWidth) + Style.margin2M)
-  readonly property real contentHeight: isBarVertical ? Math.round(verticalLoader.implicitHeight + Style.margin2S) : capsuleHeight
+  readonly property real contentWidth: isBarVertical ? capsuleHeight : Math.round((isBarVertical ? verticalLoader.implicitWidth : horizontalLoader.implicitWidth) + root.pluginApi.theme.margin2M)
+  readonly property real contentHeight: isBarVertical ? Math.round(verticalLoader.implicitHeight + root.pluginApi.theme.margin2S) : capsuleHeight
 
   // Size: use implicit width/height
   // BarWidgetLoader sets explicit width/height to extend click area
@@ -68,9 +68,9 @@ Item {
     height: root.contentHeight
     anchors.centerIn: parent
 
-    radius: Style.radiusL
-    color: Style.capsuleColor
-    border.color: Style.capsuleBorderColor
+    radius: root.pluginApi.theme.radiusL
+    color: root.pluginApi.theme.capsuleColor
+    border.color: root.pluginApi.theme.capsuleBorderColor
     border.width: root.layout?.capsuleBorderWidth ?? 0
 
     Item {

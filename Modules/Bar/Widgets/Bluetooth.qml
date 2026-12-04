@@ -73,8 +73,8 @@ Item {
 
     screen: root.screen
     oppositeDirection: root.layout?.pillOppositeDirection ?? false
-    customIconColor: AtmoColor.resolveColorKeyOptional(root.iconColorKey)
-    customTextColor: AtmoColor.resolveColorKeyOptional(root.textColorKey)
+    customIconColor: root.pluginApi.theme.resolveColorKeyOptional(root.iconColorKey)
+    customTextColor: root.pluginApi.theme.resolveColorKeyOptional(root.textColorKey)
     icon: !BluetoothService.enabled ? "bluetooth-off" : ((BluetoothService.connectedDevices && BluetoothService.connectedDevices.length > 0) ? "bluetooth-connected" : "bluetooth")
     text: {
       if (BluetoothService.connectedDevices && BluetoothService.connectedDevices.length > 0) {

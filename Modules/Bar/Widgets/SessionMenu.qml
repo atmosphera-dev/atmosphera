@@ -39,7 +39,7 @@ AtmoIconButton {
 
   baseSize: layout?.capsuleHeight ?? 0
   applyUiScale: false
-  customRadius: Style.radiusL
+  customRadius: root.pluginApi.theme.radiusL
   icon: Icon.sessionControl
   tooltipText: {
     if (PanelService.getPanel("sessionMenuPanel", screen)?.isPanelOpen)
@@ -48,9 +48,9 @@ AtmoIconButton {
       return I18n.tr("tooltips.session-menu");
   }
   tooltipDirection: layout?.tooltipDirection ?? "bottom"
-  colorBg: Style.capsuleColor
-  colorFg: AtmoColor.resolveColorKey(iconColorKey)
-  border.color: Style.capsuleBorderColor
+  colorBg: root.pluginApi.theme.capsuleColor
+  colorFg: root.pluginApi.theme.resolveColorKey(iconColorKey)
+  border.color: root.pluginApi.theme.capsuleBorderColor
   border.width: root.layout?.capsuleBorderWidth ?? 0
 
   onClicked: PanelService.getPanel("sessionMenuPanel", screen)?.toggle()

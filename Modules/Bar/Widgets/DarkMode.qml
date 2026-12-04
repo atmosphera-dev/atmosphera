@@ -37,12 +37,12 @@ AtmoIconButton {
   tooltipDirection: layout?.tooltipDirection ?? "bottom"
   baseSize: layout?.capsuleHeight ?? 0
   applyUiScale: false
-  customRadius: Style.radiusL
-  colorBg: Style.capsuleColor
-  colorFg: AtmoColor.resolveColorKey(iconColorKey)
+  customRadius: root.pluginApi.theme.radiusL
+  colorBg: root.pluginApi.theme.capsuleColor
+  colorFg: root.pluginApi.theme.resolveColorKey(iconColorKey)
   onClicked: Settings.data.colorSchemes.darkMode = !Settings.data.colorSchemes.darkMode
 
-  border.color: Style.capsuleBorderColor
+  border.color: root.pluginApi.theme.capsuleBorderColor
   border.width: root.layout?.capsuleBorderWidth ?? 0
 
   onRightClicked: {

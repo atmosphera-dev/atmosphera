@@ -3,6 +3,7 @@ import Quickshell
 import "../../../Services/Plugins/PluginViewLayout.js" as ViewLayout
 import qs.Commons
 import qs.Services.Plugins
+import qs.Services.Theming
 import qs.Services.UI
 import qs.Widgets
 
@@ -13,6 +14,7 @@ Item {
   required property var widgetScreen
   required property var widgetProps
   property var hostLayout: null
+  property PluginThemeSource.Values coreTheme: null
 
   readonly property PluginViewPresentation _pluginPresentation: PluginViewPresentation {
     view: loader.item as Item
@@ -43,6 +45,7 @@ Item {
 
   QtObject {
     id: coreApi
+    readonly property PluginThemeSource.Values theme: root.coreTheme
 
     // Native Workspace keeps hover-only tiles alive while their menu owns the popup.
     readonly property bool _contextMenuOpen: PanelService.getPluginPopupMenuWindow(root.widgetScreen)?.ownsPluginMenu(root._pluginPresentation) ?? false
