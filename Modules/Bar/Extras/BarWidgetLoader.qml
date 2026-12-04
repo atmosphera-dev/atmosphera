@@ -212,9 +212,17 @@ Item {
     active: root._registeredComponent !== null || root._pluginUnavailable
     entryPoint: "barWidget"
     pluginKey: root._isPlugin ? root.widgetId.substring(7) : ""
-    pluginComponent: root._isPlugin ? root._registeredComponent : null
+    pluginSelection: root._isPlugin ? BarWidgetRegistry.getPluginSelection(root.widgetId) : null
     pluginApi: root._placedApi
     pluginContext: root._currentContext
+    surfaceHostId: "bar:" + (root.widgetScreen?.name ?? "")
+    surfaceHostKind: "bar"
+    surfacePlacement: ({
+                         output: root.widgetScreen?.name ?? "",
+                         edge: root.barPosition,
+                         section: root.section,
+                         index: root.sectionIndex
+                       })
 
     // All widgets use setSource() so that screen and widget properties
     // are set as initial properties, available during Component.onCompleted.

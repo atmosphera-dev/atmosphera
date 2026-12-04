@@ -10,6 +10,7 @@ Item {
   required property string pluginKey
   required property string entryPoint
   required property string hostId
+  property QtObject surfaceOwner: root
   property var placement: ({})
   property var context: ({})
   property var hostLayout: ({})
@@ -36,6 +37,21 @@ Item {
   implicitWidth: preferredWidth
   implicitHeight: preferredHeight
   clip: true
+
+  PluginSurfaceObservation {
+    registry: Plugins.Service._surfaceRegistry
+    pluginKey: root._serving?.pluginKey ?? root._candidate?.pluginKey ?? root.pluginKey
+    entryPoint: root._serving?.entryPoint ?? root._candidate?.entryPoint ?? root.entryPoint
+    hostKind: "playground"
+    hostId: root.hostId
+    previewOwner: root.surfaceOwner ?? root
+    viewId: root.viewId
+    placement: root.placement
+    revisionId: root._serving?.revision.revisionId ?? root._candidate?.revision.revisionId ?? root.receipt?.requestedRevisionId ?? null
+    mounted: !!root._serving || !!root._candidate || root.status === "failed" || root.status === "refused"
+    status: root._serving ? "instantiated" : root.status
+    visible: status === "instantiated" && !!root._serving.contentItem?.visible && root._serving.contentItem.opacity > 0 && !!root.Window.window?.visible
+  }
 
   function requestRevision(revision, onReleased = undefined): bool {
     const request = {

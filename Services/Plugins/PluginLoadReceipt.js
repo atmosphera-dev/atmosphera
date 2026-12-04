@@ -22,6 +22,22 @@ function receipt(pluginKey, requestId, requestedRevisionId, servingRevisionId, o
   return result;
 }
 
+function nativeRevision(directory) {
+  return typeof directory === "string" && directory.startsWith("/") ? directory.replace(/\/+$/, "") || "/" : null;
+}
+
+function nativeCompletion(request, serving, outcome, error) {
+  return Object.assign(receipt(request.pluginKey, request.requestId, request.requestedRevisionId, serving, outcome, request.entries), {ok: !error, error: error || null});
+}
+
+function replacementOutcome(result) {
+  if (result.status === "completed")
+    return "loaded";
+  if (result.status === "cancelled" || result.error?.code === "plugin-load-cancelled")
+    return "cancelled";
+  return "failed";
+}
+
 function diagnostics(text, root, relativeEntryFile) {
   const prefix = root.endsWith("/") ? root : root + "/";
   return String(text).trim().split(/\r?\n/).filter(Boolean).map(line => diagnostic(line, prefix, relativeEntryFile));

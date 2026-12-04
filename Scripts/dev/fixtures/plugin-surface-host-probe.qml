@@ -160,6 +160,10 @@ ShellRoot {
     check(units.status === Component.Ready, "unit fixture imports: " + units.errorString());
     unitChecks = units.createObject(root);
     unitChecks.run(root.check);
+    nativeSelectionChecked = false;
+    unitChecks.runNativeSelection(root.check, Registry.getInstalledPluginDir("surface-a"), fixtureRoot + "/new", function nativeSelectionDone() {
+      root.nativeSelectionChecked = true;
+    });
     units.destroy();
     for (const [index, edge] of edges.entries()) {
       const vertical = edge === "left" || edge === "right";
@@ -198,6 +202,26 @@ ShellRoot {
             }
           }, 340, 100, 70, 50);
     phase = "initial";
+  }
+
+  function previewRow(host) {
+    return Service.pluginSurfaces(host.pluginKey, host.surfaceOwner).find(row => row.viewId === host.viewId);
+  }
+
+  function checkInventory() {
+    const host = hosts[0];
+    check(!Service.pluginSurfaces(host.pluginKey).some(row => row.viewId === host.viewId), "preview excluded from default inventory");
+    check(previewRow(host)?.revisionId === "good" && previewRow(host)?.visible, "owner sees rendered preview");
+    window.visible = false;
+    check(previewRow(host)?.visible === false, "window hide changes rendered visibility");
+    window.visible = true;
+    host.visible = false;
+    check(previewRow(host)?.visible === false, "delegate hide changes rendered visibility");
+    host.visible = true;
+    check(previewRow(host)?.visible === true, "rendered visibility restores");
+    const releasedHost = hosts[1];
+    releasedHost.release();
+    check(!previewRow(releasedHost), "released preview absent from inventory");
   }
 
   function checkGeometry() {
@@ -345,10 +369,12 @@ ShellRoot {
       checkGeometry();
       checkLocalRoutes();
       checkIsolation();
+      checkInventory();
       phase = "bad";
       submit(host, fixtureRoot + "/bad", "bad");
     } else if (phase === "bad" && receipt?.requestedRevisionId === "bad" && receipt.outcome === "failed") {
       check(receipt.servingRevisionId === "good" && rendered(host).marker === "good:good", "failure leaves last good visible");
+      check(previewRow(host)?.revisionId === "good" && previewRow(host)?.visible, "candidate failure leaves serving inventory row");
       check(receipt.entries.some(entry => entry.errors.some(error => error.relativeFile === "Parts/Label.qml" && error.line === 3)), "nested diagnostic maps to edited line");
       check(!Service.hasPluginError("surface-a"), "preview diagnostics did not enter native errors");
       pass("last-good");

@@ -44,7 +44,8 @@ def check(source, work, output, env):
         payload(data / key, key, "working")
     broken = data / "broken"
     payload(broken, TARGETS[0], "broken")
-    (broken / "Main.qml").unlink()
+    (broken / "Main.qml").write_text("import QtQuick\nBroken {}\n")
+    (broken / "Broken.qml").write_text("import QtQuick\nItem { unknownProperty: 1 }\n")
     marker = data / "marker"
     marker.write_text("keep this until owner removal\n")
     put_json(config / "plugins.json", {"version": 6, "sources": [],

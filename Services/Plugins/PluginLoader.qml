@@ -26,6 +26,13 @@ Singleton {
   property var _declaredCache: ({})
   property var _previewCounts: Object.create(null)
   property int _surfaceSequence: 0
+  function compileNativeEntry(pluginId, file, directory) {
+    return {
+      component: Qt.createComponent(Registry.pluginFileUrl(pluginId, file, directory)),
+      revisionId: directory
+    };
+  }
+
   function nextSurfaceId(): string {
     return "surface:" + (++_surfaceSequence);
   }
@@ -135,23 +142,28 @@ Singleton {
 
   // Records a failed load for sites that own their Loader (bar, control
   // center, desktop). PluginView records its own failures.
-  function recordLoadFailure(pluginKey, entryPoint, component, url) {
-    Service.recordPluginError(pluginKey, entryPoint, failureMessage(component, url));
+  function recordLoadFailure(pluginKey, entryPoint, component, url, onFailure = null) {
+    recordCreationError(pluginKey, entryPoint, failureMessage(component, url), onFailure);
+  }
+
+  function recordCreationError(pluginKey, entryPoint, message, onFailure) {
+    onFailure?.(message);
+    Service.recordPluginError(pluginKey, entryPoint, message);
   }
 
   // Creates a plugin piece directly (Main, launcher providers). Returns the
   // instance, or null after recording the error for the plugin.
-  function createObject(pluginKey, entryPoint, component, parent, api, context) {
+  function createObject(pluginKey, entryPoint, component, parent, api, context, onFailure = null) {
     if (!component) {
-      recordLoadFailure(pluginKey, entryPoint, component, "");
+      recordLoadFailure(pluginKey, entryPoint, component, "", onFailure);
       return null;
     }
     if (component.status === Component.Error) {
-      recordLoadFailure(pluginKey, entryPoint, component, component.url);
+      recordLoadFailure(pluginKey, entryPoint, component, component.url, onFailure);
       return null;
     }
     if (component.status !== Component.Ready) {
-      Service.recordPluginError(pluginKey, entryPoint, "Component is not ready");
+      recordCreationError(pluginKey, entryPoint, "Component is not ready", onFailure);
       return null;
     }
     var initial;
@@ -160,11 +172,11 @@ Singleton {
       initial = initialProperties(entryPoint, component.url, api, context);
       instance = component.createObject(parent, initial);
     } catch (e) {
-      Service.recordPluginError(pluginKey, entryPoint, "Failed to instantiate " + String(component.url) + ": " + String(e));
+      recordCreationError(pluginKey, entryPoint, "Failed to instantiate " + String(component.url) + ": " + String(e), onFailure);
       return null;
     }
     if (!instance) {
-      recordLoadFailure(pluginKey, entryPoint, component, component.url);
+      recordLoadFailure(pluginKey, entryPoint, component, component.url, onFailure);
       return null;
     }
     applyLateContext(instance, entryPoint, context, initial);

@@ -98,9 +98,16 @@ Item {
     asynchronous: false
     entryPoint: "controlCenterWidget"
     pluginKey: root._isPlugin ? root.widgetId.substring(7) : ""
-    pluginComponent: root._isPlugin ? root._registeredComponent : null
+    pluginSelection: root._isPlugin ? ControlCenterWidgetRegistry.getPluginSelection(root.widgetId) : null
     pluginApi: root._placedApi
     pluginContext: root._currentContext
+    surfaceHostId: "control-center:" + (root.widgetScreen?.name ?? "")
+    surfaceHostKind: "control-center"
+    surfacePlacement: ({
+                         output: root.widgetScreen?.name ?? "",
+                         group: root.listSection,
+                         index: root.sectionIndex
+                       })
 
     // Core widgets use sourceComponent; plugin widgets use setSource() so the
     // context names the entry file declares are set from the first binding evaluation.
