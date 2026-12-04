@@ -151,7 +151,7 @@ Item {
       const before = root.provider;
       const component = registry.getProviderComponent(root.providerKey);
       const metadata = registry.getProviderMetadata(root.providerKey);
-      return registry.unregisterPluginProvider(root.key) && registry.registerPluginProvider(root.key, component, metadata) && !!root.provider && root.provider !== before;
+      return registry.unregisterPluginProvider(root.key) && registry.registerPluginProvider(root.key, component, metadata, before.pluginApi) && !!root.provider && root.provider !== before;
     }
 
     function detached(kind: string, step: string): bool {

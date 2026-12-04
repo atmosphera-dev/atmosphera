@@ -91,7 +91,10 @@ Item {
       settingsVisible: settingsPopup.visible && !!settingsItem?.visible,
       previewReady: !!screen && lockComponent?.status === Component.Ready && LockScreenRegistry.selectedComponent() === lockComponent,
       lockVisible: screen?.previewMode && !!lockPlugin && lock?.pluginApi === lockPlugin && !!lock?.lockScreenApi && paintedItem(lock),
+      fallbackVisible: screen?.previewMode && !!lockPlugin && !!lock?.passwordInput && !lock.pluginApi && paintedItem(lock),
       same: !!projection && views.every(view => view?.theme === projection),
+      constructed: !!settingsItem?.constructionMatches?.(page, projection) &&
+          !!lock?.constructionMatches?.(lockPlugin, projection),
       colors: views.map(view => String(view?.theme?.mPrimary)),
       scoped: !!page && !!lockPlugin && page === settingsItem?.pluginApi && page !== lockPlugin &&
               page.apiRole === "settings-editor" && page.scopeKind === "plugin" && page.pluginId === lockPlugin.pluginId &&
@@ -150,6 +153,7 @@ Item {
       runtimeTheme: !!api()?.theme,
       facades: root.facadeState(),
       catalog: !!catalogId && paintedItem(catalog) && !!catalog.pluginApi && !!Service.getPluginAPI(catalogId),
+      catalogConstruction: !!catalog?.constructionMatches?.(catalog.pluginApi, Service.getPluginAPI(catalogId)?.theme),
       core: {
         bar: paintedItem(media), desktop: paintedItem(desktop), ring: paintedItem(ring),
         vertical: media?.isVertical ?? false, progress: ring?.progress ?? -1,
@@ -197,6 +201,11 @@ Item {
     }
     function previewLock(): void {
       PanelService.lockScreen.showPreview();
+    }
+    function previewFallback(): void {
+      PanelService.lockScreen.active = false;
+      LockScreenRegistry.unregister("demo-custom-lockscreen");
+      Qt.callLater(PanelService.lockScreen.showPreview);
     }
     function grab(name: string, path: string): bool {
       return root.saveSwatch(name, path);

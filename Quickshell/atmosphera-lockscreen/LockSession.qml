@@ -4,6 +4,8 @@
 
 //@ pragma Env ATMOSPHERA_LOCKSCREEN=1
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -13,6 +15,8 @@ import qs.Modules.LockScreen
 import qs.Services.Keyboard
 import qs.Services.Locker
 import qs.Services.Media
+import qs.Services.Plugins
+import qs.Services.Theming
 import qs.Services.UI
 
 ShellRoot {
@@ -25,6 +29,22 @@ ShellRoot {
   readonly property bool ready: _settingsReady && _i18nReady && lockContext.pamReady && _uiComponent !== null
   property bool _defaultUi: true
   readonly property LockContext authContext: lockContext
+
+  NativePluginTheme {
+    id: pluginTheme
+  }
+
+  PluginEntryProperties {
+    id: entryProperties
+  }
+
+  // Only the bundled demo receives this facade. The locker does not start
+  // the shell's plugin registry, preferences owners or runtime service.
+  QtObject {
+    id: demoApi
+    readonly property string pluginId: "demo-custom-lockscreen"
+    readonly property var theme: pluginTheme.theme
+  }
 
   LockWallpaper {
     id: wallpaperData
@@ -264,14 +284,14 @@ ShellRoot {
             anchors.fill: parent
 
             Component.onCompleted: {
-              const props = {
+              const context = {
                 lockContext: lockContext,
                 screen: Qt.binding(function () {
                   return lockSurface.screen;
                 }),
-                lockScreenApi: root._buildLockScreenApi(),
-                pluginApi: null
+                lockScreenApi: root._buildLockScreenApi()
               };
+              const props = root._defaultUi ? context : entryProperties.initialProperties("lockScreen", demoApi, context, entryProperties.contextNames("lockScreen"));
               if (root._defaultUi)
                 props.passwordInput = passwordInput;
               var inst = root._uiComponent.createObject(uiWrapper, props) as Item;

@@ -108,6 +108,9 @@ import time
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from guest_profile import activate_profile, profile_argument
+from plugin_construction_fixture import observe_entry
+
 SCRIPT_DIR = Path(__file__).resolve().parent
 PROBE_SRC = SCRIPT_DIR / "fixtures" / "plugin-loader-core.qml"
 PROBE_NAME = "plugin-loader-core-probe.qml"
@@ -167,6 +170,12 @@ CREATION_FAILURE = """import QtQuick
 Item {
   property var pluginApi: null
   required property bool charged
+}
+"""
+ATTEMPT_CONSUMER = """import QtQuick
+Item {
+  property var pluginApi: null
+  property string widgetId
 }
 """
 FAILURE_FIXTURE = "fx-creation-failure"
@@ -331,6 +340,9 @@ def case_core(source, output, runtime, failures):
     creation = shell_dir / FIXTURE_DIR / "fx-creation-failure" / "Panel.qml"
     creation.parent.mkdir(parents=True)
     creation.write_text(CREATION_FAILURE)
+    consumer = shell_dir / FIXTURE_DIR / "AttemptConsumer.qml"
+    consumer.write_text(ATTEMPT_CONSUMER)
+    observe_entry(consumer, "  property var pluginApi: null")
     (profile_dir / "config").mkdir(parents=True)
     (profile_dir / "cache").mkdir(parents=True)
 
@@ -355,6 +367,9 @@ def case_core(source, output, runtime, failures):
     if done != "settled":
         failures.append(f"probe did not settle: {done}")
     screen = parse_prefixed(log, "PLUGIN_LOADER|SCREEN|")
+    construction = parse_prefixed(log, "PLUGIN_LOADER|CONSTRUCTION|")
+    if construction != "true" or "ENTRY_CONSTRUCTION_REPOINT" in log:
+        failures.append(f"construction contract or attempt lifecycle failed: {construction}")
     screen = json.loads(screen) if screen is not None else None
     if not screen:
         failures.append(f"no ShellScreen available to the probe: {screen}")
@@ -511,6 +526,25 @@ def case_sites(source, output, runtime, failures):
         selected = config / "plugins" / keys[pid]
         version = json.loads((plugins_src / pid / "manifest.json").read_text())["version"]
         shutil.copytree(plugins_src / pid, selected / version)
+        for entry, names in SURFACES.items():
+            if pid in names:
+                info = json.loads((selected / version / "manifest.json").read_text())
+                piece = selected / version / info["entryPoints"][entry]
+                # These fixtures all have a single root completion handler.
+                text = piece.read_text().replace('Component.onCompleted: fxLog("completed")',
+                    'Component.onCompleted: {\n    fxLog("completed");\n  }')
+                expected = 'pluginApi?.apiRole === "settings-editor" && pluginApi?.scopeKind === "plugin"'
+                if entry != "settings":
+                    text = 'import qs.Services.Plugins as ProbePlugins\n' + text
+                    base = 'ProbePlugins.Service.getPluginAPI(pluginApi.pluginId)'
+                    if entry == "panel":
+                        expected = 'pluginApi?.panelHost?.currentPluginApi === pluginApi'
+                    elif entry in ("barWidget", "controlCenterWidget", "desktopWidget"):
+                        expected = f'!!pluginApi?.placement && pluginApi.base === {base}'
+                    else:
+                        expected = f'!!pluginApi && pluginApi === {base}'
+                piece.write_text(text)
+                observe_entry(piece, re.search(r"^  id: \w+", text, re.M)[0], "  Component.onCompleted: {", expected=expected)
         (selected / ".versions.json").write_text(json.dumps(dict(active=version, previous=None)) + "\n")
         states[keys[pid]] = {"enabled": True, "sourceUrl": url}
     (config / "plugins.json").write_text(json.dumps({
@@ -629,6 +663,11 @@ def case_sites(source, output, runtime, failures):
                                   and result["out"] != "true"):
             failures.append(f"IPC {label} failed: {result}")
     rows = parse_fx(log)
+    construction = [json.loads(line.split("ENTRY_CONSTRUCTION ", 1)[1]) for line in log.splitlines()
+                    if "ENTRY_CONSTRUCTION " in line]
+    if (len(construction) < sum(map(len, SURFACES.values())) or not all(row["ok"] for row in construction)
+            or "ENTRY_CONSTRUCTION_REPOINT" in log):
+        failures.append(f"entry did not keep its construction API/theme: {construction}")
     for entry, names in SURFACES.items():
         for name in names:
             mine = [r for r in rows if r.get("id") == name and r.get("entry") == entry]
@@ -706,6 +745,7 @@ def case_sites(source, output, runtime, failures):
     (case_dir / "sites.json").write_text(json.dumps({
         "screen": screen, "keys": keys, "placements": placements, "ipc": ipc_calls,
         "fx": rows, "failing_error_lines": failing, "other_error_lines": other_errors,
+        "construction": construction,
         "recorded_failures": recorded_failures,
     }, indent=2) + "\n")
     (case_dir / "hashes.json").write_text(json.dumps(hashes, indent=2) + "\n")
@@ -1209,12 +1249,18 @@ def case_state(source, output, runtime, failures):
 
 
 def main():
+    global ROOT
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--source", required=True)
     ap.add_argument("--output", required=True)
     ap.add_argument("--case", default="sites", choices=["core", "sites", "instances", "settings-ui", "state"])
     ap.add_argument("--work-root", type=Path)
+    profile_argument(ap, required=False)
     args = ap.parse_args()
+
+    if args.guest_profile:
+        profile = activate_profile(args.guest_profile)
+        ROOT = profile.workspace
 
     source = Path(args.source).resolve()
     output = Path(args.output).resolve()

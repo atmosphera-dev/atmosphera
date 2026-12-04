@@ -338,6 +338,7 @@ same table is the source of truth in `Services/Plugins/PluginContract.js`.
 | `settings` | none |
 | `desktopWidgetSettings` | `widgetSettings` |
 | `launcherProvider` | none |
+| `lockScreen` | `lockContext`, `screen`, `lockScreenApi` |
 
 **Delivery rule.** A context name reaches the component in one of three ways:
 
@@ -350,6 +351,12 @@ same table is the source of truth in `Services/Plugins/PluginContract.js`.
   in sync with the shell's value.
 - A name the root neither declares nor inherits is never set, and nothing is
   logged. Do not reference such a name without declaring it.
+
+Lock screen entries declare all three context names. The standalone locker
+only supports the bundled demo; it supplies a local theme, not the shell's
+plugin services. On all plugin hosts, `pluginApi` and `pluginApi.theme` are
+available at construction. A host changing the API replaces the entry rather
+than reassigning the property on an existing entry.
 
 ### Members of the runtime `pluginApi`
 

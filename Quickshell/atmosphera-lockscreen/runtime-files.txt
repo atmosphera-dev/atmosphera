@@ -40,6 +40,7 @@ Helpers/SettingsDefaults.js
 Helpers/SettingsDraftEditor.js
 Helpers/SettingsListCommands.js
 Helpers/SettingsPresentation.js
+Helpers/StyleMath.js
 Helpers/sha256.js
 Helpers/SwayWorkspace.js
 Helpers/WallpaperOutput.js
@@ -88,6 +89,8 @@ Services/Networking/NmIpConfig.qml
 Services/Networking/NmProfile.qml
 Services/Networking/NmSsid.js
 Services/Networking/NmState.qml
+Services/Plugins/PluginContract.js
+Services/Plugins/PluginEntryProperties.qml
 Services/Plugins/PluginShellRequests.js
 Services/Power/PowerProfileService.qml
 Services/System/HostService.qml
@@ -95,9 +98,12 @@ Services/System/ProgramCheckerService.qml
 Services/System/SoundService.qml
 Services/Theming/AppThemeService.qml
 Services/Theming/ColorSchemeService.qml
+Services/Theming/NativePluginTheme.qml
+Services/Theming/PluginThemeSource.qml
 Services/Theming/SchemeSnapshot.js
 Services/Theming/TemplateProcessor.qml
 Services/Theming/TemplateRegistry.qml
+Services/Theming/ThemeColorKeys.js
 Services/UI/HostToastDispatcher.qml
 Services/UI/IconRegistry.qml
 Services/UI/ImageCacheService.qml

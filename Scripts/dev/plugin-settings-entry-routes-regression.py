@@ -14,6 +14,7 @@ import shutil
 import subprocess
 
 from guest_profile import activate_profile, profile_argument
+from plugin_construction_fixture import observe_entry
 
 SPEC = importlib.util.spec_from_file_location('route_runner', Path(__file__).with_name('plugin-settings-host-assets-regression.py'))
 runner = importlib.util.module_from_spec(SPEC)
@@ -140,6 +141,7 @@ def run(args, profile, route):
     plugin = case / 'config/plugins/values-fixture'
     version = json.loads((plugin / 'manifest.json').read_text())['version']
     selected = select_fixture_version(plugin, version)
+    observe_entry(selected / 'Page.qml', '  required property var pluginApi')
     shared = case / 'config/settings/plugins/values-fixture.json'
     before = shared.read_bytes()
     observations = out / 'persisted'
@@ -150,8 +152,14 @@ def run(args, profile, route):
                PHA_ROUTE_PROFILE=str(args.guest_profile), PHA_ROUTE_CASE=str(case), PHA_ROUTE_INSTALL=str(install),
                PHA_ROUTE_COLD_OUTPUT=str(cold_boundaries), PHA_ROUTE_SCREEN=screen, PHA_ROUTE_PLUGIN_VERSION=version)
     fixture = args.source / 'Scripts/dev/fixtures/plugin-settings-entry-routes.qml'
+    text = fixture.read_text()
+    anchor = '"route captures exact selected instance");'
+    if text.count(anchor) != 1:
+        raise RuntimeError('review the construction witness anchor')
+    fixture = install / fixture.name
+    fixture.write_text(text.replace(anchor, anchor + '\n    check(popup.settingsPage.constructionMatches(popup._pageApi, selected.theme), "theme and editor identity at first binding and completion");'))
     try:
-        text = runner.run_fixture(profile, install, case, out, fixture,
+        text = runner.run_fixture(profile, install, case, out, fixture, installed=True,
             extra_env=env, extra_lint=(selected / 'Page.qml',), timeout=100)
     except RuntimeError:
         if not args.negative_control or (out / 'runtime.exit').read_text().strip() != '2' or not any(
@@ -167,7 +175,8 @@ def run(args, profile, route):
     if args.negative_control:
         raise RuntimeError('route-selection mutation unexpectedly passed')
     bad = ('TypeError:', 'ReferenceError:', 'SyntaxError:', 'Binding loop detected', 'is not installed', 'ENTRY_ROUTE_ASSERT:')
-    if 'PLUGIN_SETTINGS_ENTRY_ROUTES: PASS ' + route not in text or any(marker in text for marker in bad):
+    if ('PLUGIN_SETTINGS_ENTRY_ROUTES: PASS ' + route not in text or 'ENTRY_CONSTRUCTION_REPOINT' in text
+            or any(marker in text for marker in bad)):
         raise RuntimeError('actual entry route failed: ' + route)
     if shared.read_bytes() != before or {p.stem for p in observations.glob('*.json')} != set(expected):
         raise RuntimeError('entry route changed shared settings or omitted a file boundary')
@@ -178,7 +187,7 @@ def run(args, profile, route):
     cold = out / 'cold'; cold.mkdir()
     config_before = {str(p.relative_to(case / 'config')): hashlib.sha256(p.read_bytes()).hexdigest()
                      for p in (case / 'config').rglob('*.json')}
-    text = runner.run_fixture(profile, install, case, cold, fixture, extra_env=dict(env, PHA_ROUTE_COLD='1'), timeout=45)
+    text = runner.run_fixture(profile, install, case, cold, fixture, installed=True, extra_env=dict(env, PHA_ROUTE_COLD='1'), timeout=45)
     if 'PLUGIN_SETTINGS_ENTRY_ROUTES: COLD_PASS ' + route not in text or any(marker in text for marker in bad):
         raise RuntimeError('cold actual route consumer failed: ' + route)
     if config_before != {str(p.relative_to(case / 'config')): hashlib.sha256(p.read_bytes()).hexdigest()
@@ -227,7 +236,11 @@ def run_presentation(args, profile, route, failure):
             body = 'Item { property var pluginApi; required property string absentFixtureInput }'
         (plugin / 'Broken.qml').write_text(f'import QtQuick\n{body}\n')
     runner.write_json(plugin / 'manifest.json', manifest)
-    (plugin / 'DesktopPage.qml').write_text('import QtQuick\nItem { property var pluginApi; property var widgetSettings }\n')
+    (plugin / 'DesktopPage.qml').write_text('import QtQuick\nimport qs.Services.Plugins as ProbePlugins\n'
+                                            'Item {\n  property var pluginApi\n  property var widgetSettings\n}\n')
+    observe_entry(plugin / 'Page.qml', '  required property var pluginApi')
+    observe_entry(plugin / 'DesktopPage.qml', '  property var pluginApi',
+                  expected='pluginApi === ProbePlugins.Service.getPluginAPI("values-fixture") && !!widgetSettings')
     select_fixture_version(plugin, manifest['version'])
     desktop = case / 'config/settings/desktopWidgets.json'
     runner.write_json(desktop, dict(monitorWidgets=[dict(name=screen, widgets=[dict(id='plugin:values-fixture', x=0)])]))
@@ -236,6 +249,12 @@ def run_presentation(args, profile, route, failure):
         extra_env=dict(PHA_PRESENTATION_ROUTE=route, PHA_PRESENTATION_FAILURE=failure, PHA_ROUTE_SCREEN=screen))
     if f'SETTINGS_PRESENTATION: PASS {route}/{failure}' not in text or any(marker in text for marker in COLD_REJECTED):
         raise RuntimeError('presentation assertion failed: ' + name)
+    observed = [json.loads(line.split('ENTRY_CONSTRUCTION ', 1)[1]) for line in text.splitlines()
+                if 'ENTRY_CONSTRUCTION ' in line]
+    role = 'settings-editor' if route == 'generic' else 'runtime'
+    if (not observed or not all(row['ok'] and row['role'] == role and row['plugin'] == 'values-fixture' for row in observed)
+            or 'ENTRY_CONSTRUCTION_REPOINT' in text):
+        raise RuntimeError('wrong initial facade for ' + name)
     if route == 'desktop' and json.loads(desktop.read_text())['monitorWidgets'][0]['widgets'][0]['x'] != 17:
         raise RuntimeError('desktop retry did not persist native settings')
     result = dict(id=name, status='PASS', initialFailureReleased=True, healthyRetry=True,
@@ -274,7 +293,8 @@ def main():
             results = [run_presentation(args, profile, *pair) for pair in cases]
             stage_receipt(args.output / 'result.json', dict(status='PASS', cases=results))
             return
-        inputs = [Path(__file__), args.source / 'Scripts/dev/fixtures/plugin-settings-entry-routes.qml',
+        inputs = [Path(__file__), args.source / 'Scripts/dev/plugin_construction_fixture.py',
+                   args.source / 'Scripts/dev/fixtures/plugin-settings-entry-routes.qml',
                   args.source / 'Scripts/dev/fixtures/plugin-settings-entry-routes-disk.py',
                   args.source / 'Widgets/NSectionEditor.qml', args.source / 'Modules/Panels/Settings/Tabs/Bar/BarTab.qml',
                   args.source / 'Modules/Panels/Settings/Bar/MonitorWidgetsConfig.qml',

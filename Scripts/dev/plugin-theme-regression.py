@@ -18,6 +18,7 @@ from PIL import Image
 from fixture_resources import FixtureResources
 from guest_profile import activate_profile, profile_argument
 from plugin_core_probe import FIXTURES, copy_shell_tree, manifest, parse_guest_args, put_json, require
+from plugin_construction_fixture import observe_entry
 from qml_probe import inject_probe, probe_owner_path
 
 
@@ -70,6 +71,14 @@ def install_catalog(config, catalog, plugin_id):
     info = json.loads((source / "manifest.json").read_text())
     require(info["id"] == plugin_id and "barWidget" in info["entryPoints"], "Expected a real catalog bar plugin")
     install_plugin(config, source, info)
+    if plugin_id == "2-in-1-tools":
+        entry = config / "plugins" / plugin_id / info["version"] / info["entryPoints"]["barWidget"]
+        anchor = 'Component.onCompleted: backend?.refreshTransform(outputName, pluginApi?.settingsContext)'
+        text = entry.read_text()
+        require(text.count(anchor) == 1, "Catalog construction probe anchor changed; review the pin")
+        entry.write_text(text.replace(anchor, 'Component.onCompleted: {\n        backend?.refreshTransform(outputName, pluginApi?.settingsContext);\n    }', 1))
+        observe_entry(entry, "    id: root", "    Component.onCompleted: {",
+                      theme_binding="readonly property var theme: pluginApi?.theme ?? null")
 
 
 def install_plugin(config, source, info):
@@ -97,6 +106,9 @@ def prepare(source, work, case, catalog=None, plugin=None, edge="top", dark=True
         (shell / "VERSION").write_text("0.14.0\n")
         bundled = shell / "builtin/plugins/demo-custom-lockscreen"
         install_plugin(config, bundled, json.loads((bundled / "manifest.json").read_text()))
+        installed = config / "plugins/demo-custom-lockscreen" / json.loads((bundled / "manifest.json").read_text())["version"]
+        observe_entry(installed / "LockScreenView.qml", "  property var pluginApi: null", "\n  Component.onCompleted: {")
+        observe_entry(installed / "Settings.qml", "  property var pluginApi: null")
     left = [{"id": "plugin:m6b-fixture"}]
     if case in ("core", "pixels"):
         # Keep the sample at the same output origin even when the trailing
@@ -107,8 +119,12 @@ def prepare(source, work, case, catalog=None, plugin=None, edge="top", dark=True
                  "widgets": [{"id": "AppShortcut", "customLabel": "Theme parity", "showLabel": True,
                               "iconType": "theme", "iconSource": "utilities-terminal", "blendStrength": 1, "x": 150, "y": 150}]}]})
     if catalog is not None:
+        (shell / "VERSION").write_text("0.14.0\n")
         install_catalog(config, catalog, plugin)
-        left.append({"id": "plugin:" + plugin})
+        placement = {"id": "plugin:" + plugin}
+        if plugin == "2-in-1-tools":
+            placement["instanceSettings"] = {"buttonBehavior": "manual-rotate"}
+        left.append(placement)
     put_json(settings / "general.json", {"animationDisabled": True, "scaleRatio": ratio, "radiusRatio": 1, "iRadiusRatio": 1,
              "lockScreenPlugin": "demo-custom-lockscreen", "lockScreenAnimations": False})
     put_json(settings / "bar.json", {"position": edge, "widgets": {"left": left, "center": [], "right": []}})
@@ -236,7 +252,11 @@ def facades(probe, has_theme):
     for scheme, color in (("first", FIRST), ("second", SECOND)):
         probe.apply(scheme, color)
         probe.wait(lambda row: row["facades"]["lockVisible"] and row["facades"]["scoped"] and row["facades"]["same"]
+                   and row["facades"]["constructed"]
                    and row["facades"]["colors"] == [color] * 4, "facades-" + scheme)
+    probe.ipc("previewFallback")
+    probe.wait(lambda row: row["facades"]["fallbackVisible"], "lock-fallback-without-plugin-facade")
+    require("ENTRY_CONSTRUCTION_REPOINT" not in (probe.output / "shell.log").read_text(), "Lock/Settings API was reassigned")
     return True
 
 
@@ -259,6 +279,9 @@ def core(probe, has_theme):
 
 def cold_catalog(probe, _has_theme):
     probe.wait(lambda row: row["catalog"], "catalog-mounted")
+    if probe.env["M6B_CATALOG_PLUGIN"] == "2-in-1-tools":
+        probe.wait(lambda row: row["catalogConstruction"], "catalog-construction")
+        require("ENTRY_CONSTRUCTION_REPOINT" not in (probe.output / "shell.log").read_text(), "Catalog API was reassigned")
     return True
 
 
@@ -314,9 +337,9 @@ def main():
     args, sys.argv[1:] = selector.parse_known_args()
     if args.case == "cold-catalog" and not (args.catalog and args.plugin):
         selector.error("cold-catalog requires --catalog and --plugin")
-    if args.case == "core":
-        if args.guest_profile is None:
-            selector.error("core requires --guest-profile for the private MPRIS peer")
+    if args.case == "core" and args.guest_profile is None:
+        selector.error("core requires --guest-profile for the private MPRIS peer")
+    if args.guest_profile is not None:
         activate_profile(args.guest_profile)
     source, output, session = parse_guest_args(__doc__)
     try:

@@ -48,19 +48,7 @@ Singleton {
   // Initial properties for setSource/createObject: pluginApi, plus every
   // context name of this entry point that the entry file declares on its root.
   function initialProperties(entryPoint, url, api, context) {
-    if (!PluginContract.acceptsApi(entryPoint, api))
-      throw new Error("settings-editor-api-required: " + String(url));
-    var props = {
-      "pluginApi": api
-    };
-    var declared = declaredNames(url);
-    var names = PluginContract.contextNames(entryPoint);
-    for (var i = 0; i < names.length; i++) {
-      var name = names[i];
-      if (declared.indexOf(name) >= 0 && _hasOwn(context, name))
-        props[name] = context[name];
-    }
-    return props;
+    return PluginContract.initialProperties(entryPoint, api, context, declaredNames(url), url);
   }
 
   // Synchronizes every supported context name with the site's current value,

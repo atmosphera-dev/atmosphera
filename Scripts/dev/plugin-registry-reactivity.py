@@ -213,6 +213,13 @@ def main():
     settings = json.loads((source / "Configs/defaults.json").read_text())
     settings["general"]["showChangelogOnStartup"] = False
     (profile / "config/settings.json").write_text(json.dumps(settings))
+    # The real placed loaders must have an admitted placement, not just a
+    # registered component and a fake widget id in the Loader.
+    settings_dir = profile / "config/settings"
+    settings_dir.mkdir()
+    widget = {"id": "plugin:test:x"}
+    (settings_dir / "bar.json").write_text(json.dumps({"widgets": {"left": [widget], "center": [], "right": []}}))
+    (settings_dir / "controlCenter.json").write_text(json.dumps({"shortcuts": {"left": [widget], "right": []}}))
 
     failures = []
     hashes = {

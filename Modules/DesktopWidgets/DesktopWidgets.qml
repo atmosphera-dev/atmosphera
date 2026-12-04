@@ -289,14 +289,7 @@ Variants {
             }
 
             readonly property var _currentContext: _pluginContext()
-            on_CurrentContextChanged: {
-              if (_isPlugin)
-                _repointInstanceApi();
-            }
-
-            // The plugin instance this widget is placed as (plugin-instances
-            // design, 4). A move changes the placement, so the loaded widget is
-            // handed the api of its new place.
+            // A move can replace the placement API and therefore the loaded widget.
             function _instancePlacement() {
               return {
                 "kind": "desktop",
@@ -306,14 +299,6 @@ Variants {
             }
 
             readonly property var _placedApi: _isPlugin ? PluginInstances.apiFor(modelData.id.substring(7), _instancePlacement()) : null
-            on_PlacedApiChanged: _repointInstanceApi()
-
-            function _repointInstanceApi() {
-              if (!item || !("pluginApi" in item))
-                return;
-              if (item.pluginApi !== _placedApi)
-                item.pluginApi = _placedApi;
-            }
 
             PluginInvocationPlacement {
               api: _isPlugin ? item?.pluginApi ?? null : null
@@ -339,10 +324,9 @@ Variants {
               if (item) {
                 if (_isPlugin) {
                   syncPluginContext();
-                  _repointInstanceApi();
                   const wrapper = item as DraggableDesktopWidget;
                   if (wrapper)
-                    wrapper._menuApi = Qt.binding(() => widgetLoader._placedApi);
+                    wrapper._menuApi = item.pluginApi;
                 }
                 item.parent = widgetsContainer;
               }

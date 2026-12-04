@@ -54,13 +54,7 @@ Item {
   }
 
   readonly property var _currentContext: _pluginContext()
-  on_CurrentContextChanged: {
-    if (_isPlugin)
-      _repointInstanceApi();
-  }
-
-  // The plugin instance this widget is placed as. A move changes the placement,
-  // so the loaded widget is handed the api of its new place.
+  // A move can replace the placement API and therefore the loaded widget.
   function _instancePlacement() {
     return {
       "kind": "controlCenter",
@@ -70,16 +64,6 @@ Item {
   }
 
   readonly property var _placedApi: _isPlugin ? PluginInstances.apiFor(root.widgetId.substring(7), _instancePlacement()) : null
-  on_PlacedApiChanged: _repointInstanceApi()
-
-  function _repointInstanceApi() {
-    if (!loader.item || !("pluginApi" in loader.item))
-      return;
-    if (loader.item.pluginApi !== _placedApi)
-      loader.item.pluginApi = _placedApi;
-  }
-
-  onListSectionChanged: _repointInstanceApi()
 
   PluginInvocationPlacement {
     api: root._isPlugin ? loader.item?.pluginApi ?? null : null
@@ -118,7 +102,6 @@ Item {
 
       if (root._isPlugin) {
         syncPluginContext();
-        root._repointInstanceApi();
       } else {
         // Apply properties to loaded widget
         for (var prop in widgetProps) {

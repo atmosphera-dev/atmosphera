@@ -39,7 +39,7 @@ DONE = "PLUGIN_CONTRACT_DONE"
 ERRORS = re.compile(r"ReferenceError|TypeError|Cannot assign to non-existent property|Component is not ready|is not a function|Failed to load|module .* is not installed|PLUGIN_CONTRACT_ERROR")
 
 ENTRY_POINTS = ["main", "barWidget", "controlCenterWidget", "desktopWidget", "panel", "settings",
-                "desktopWidgetSettings", "launcherProvider"]
+                "desktopWidgetSettings", "launcherProvider", "lockScreen"]
 CONTRACT = {
     "main": [],
     "barWidget": ["screen", "widgetId", "section", "sectionWidgetIndex", "sectionWidgetsCount"],
@@ -49,6 +49,7 @@ CONTRACT = {
     "settings": [],
     "desktopWidgetSettings": ["widgetSettings"],
     "launcherProvider": [],
+    "lockScreen": ["lockContext", "screen", "lockScreenApi"],
 }
 
 # Root-object names, written independently of the scanner's implementation.

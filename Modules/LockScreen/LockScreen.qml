@@ -1,9 +1,12 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Services.Pam
 import Quickshell.Wayland
+import "../../Services/Plugins/PluginContract.js" as PluginContract
 import qs.Commons
 import qs.Services.Compositor
 import qs.Services.Hardware
@@ -88,6 +91,24 @@ Loader {
     active = true;
   }
 
+  function _previewSelection() {
+    const id = Settings.data.general.lockScreenPlugin || "default";
+    if (id === "external")
+      return null;
+    const builtin = LockScreenRegistry.plugins["default"];
+    const selected = LockScreenRegistry.plugins[id];
+    const record = id !== "default" ? Service.loadedPlugins[id] : null;
+    if (selected && selected !== builtin && selected.status === Component.Ready && record?.lockScreen === selected && Service.canPresentPlugin(id) && PluginContract.acceptsApi("lockScreen", record.api))
+      return {
+        component: selected,
+        api: record.api
+      };
+    return builtin?.status === Component.Ready ? {
+                                                   component: builtin,
+                                                   api: null
+                                                 } : null;
+  }
+
   Timer {
     id: unloadAfterUnlockTimer
     interval: 250
@@ -104,16 +125,16 @@ Loader {
       id: lockContainer
 
       LockContext {
-        id: lockContext
+        id: previewAuth
         onUnlocked: {
           root.scheduleUnloadAfterUnlock();
-          lockContext.passwordText = "";
+          previewAuth.passwordText = "";
         }
         onFailed: {
-          lockContext.passwordText = "";
+          previewAuth.passwordText = "";
         }
       }
-      readonly property LockContext authContext: lockContext
+      readonly property LockContext authContext: previewAuth
 
       // Whether any monitor from the user's lockScreenMonitors list is currently connected.
       readonly property bool anyConfiguredMonitorConnected: {
@@ -162,10 +183,8 @@ Loader {
               property bool builtin: false
 
               Component.onCompleted: {
-                var comp = LockScreenRegistry.selectedComponent();
-                if (comp && comp.status === Component.Ready) {
-                  var pluginId = Settings.data.general.lockScreenPlugin || "default";
-                  var pluginApi = pluginId !== "default" ? Service.getPluginAPI(pluginId) : null;
+                const selected = root._previewSelection();
+                if (selected) {
                   var lockScreenApi = {
                     compactMode: Settings.data.general.compactLockScreen,
                     animationsEnabled: Settings.data.general.lockScreenAnimations,
@@ -180,16 +199,16 @@ Loader {
                     lockBlur: Settings.data.general.lockScreenBlur,
                     lockTint: Settings.data.general.lockScreenTint
                   };
-                  const props = {
-                    lockContext: lockContext,
+                  const context = {
+                    lockContext: lockContainer.authContext,
                     screen: lockSurface.screen,
-                    lockScreenApi: lockScreenApi,
-                    pluginApi: pluginApi
+                    lockScreenApi: lockScreenApi
                   };
-                  builtin = comp === LockScreenRegistry.plugins["default"];
+                  builtin = !selected.api;
+                  const props = builtin ? context : PluginContract.initialProperties("lockScreen", selected.api, context, PluginContract.contextNames("lockScreen"));
                   if (builtin)
                     props.passwordInput = previewInput;
-                  var inst = comp.createObject(pluginWrapper, props) as Item;
+                  var inst = selected.component.createObject(pluginWrapper, props) as Item;
                   if (inst) {
                     inst.screen = Qt.binding(function () {
                       return lockSurface.screen;
@@ -205,7 +224,7 @@ Loader {
           LockPasswordInput {
             id: previewInput
             lockContext: lockContainer.authContext
-            ownsInput: (!uiLoader.item?.view || uiLoader.item.builtin) && !lockContext.unlockInProgress
+            ownsInput: (!uiLoader.item?.view || uiLoader.item.builtin) && !lockContainer.authContext.unlockInProgress
             countdownActive: uiLoader.item?.view?.countdownActive ?? false
             onCancelCountdown: uiLoader.item?.view?.cancelCountdown()
           }

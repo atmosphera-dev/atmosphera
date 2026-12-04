@@ -19,6 +19,8 @@ import time
 
 from locker_test_support import compositor_locked, compositor_transitions, hypr_option, manage, recover_known_pam_hang, require_guest, run, wait_for, wlroots_desktop
 from locker_proof_oracles import authenticated_unlocks, process_report_commit
+from plugin_construction_fixture import observe_entry
+from guest_profile import activate_profile, profile_argument
 
 
 def deadline_outcome(descriptor, events):
@@ -49,6 +51,7 @@ def deadline_outcome(descriptor, events):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    profile_argument(parser, required=False)
     parser.add_argument('--work', type=Path, required=True)
     parser.add_argument('--case', choices=('fast', 'adoption', 'slow', 'boundary', 'external', 'opaque', 'opaque-holder', 'opaque-sleep', 'opaque-crash', 'opaque-race', 'opaque-withdraw', 'opaque-expiry', 'report-refusal', 'report-unknown', 'hooks', 'intent'), default='fast')
     parser.add_argument('--external-variant', choices=('existing', 'missing', 'slow5', 'slow40', 'nonzero', 'crash', 'pipeline', 'daemonizing', 'term-resistant', 'daemonizing-holder'), default='existing')
@@ -56,6 +59,7 @@ def main():
     parser.add_argument('--emergency-auth-before-ready', action='store_true')
     parser.add_argument('--restart-state', choices=('starting', 'fallback', 'handing-over'))
     parser.add_argument('--ui', choices=('builtin', 'demo'), default='builtin')
+    parser.add_argument('--assert-demo-construction', action='store_true', help='observe the selected packaged demo entry during construction')
     parser.add_argument('--verify-settings', action='store_true')
     parser.add_argument('--interrupt-with-unavailable-state', action='store_true',
         help='Lose private settings state after secure, crash the exact holder, require emergency PAM recovery')
@@ -69,6 +73,8 @@ def main():
     parser.add_argument('--suspend-race-lock-on-suspend', action='store_true', help='Prove the same intervening-PAM ordering with lockOnSuspend enabled')
     parser.add_argument('--recover-known-pam-hang', action='store_true', help='Record and recover only a verified native PAM syslog deadlock; never the secure holder')
     args = parser.parse_args()
+    if args.assert_demo_construction and (not args.main_shell or args.case != 'fast' or args.ui != 'demo'):
+        parser.error('--assert-demo-construction requires actual-main fast --ui demo')
     if args.interrupt_with_unavailable_state and (not args.main_shell or args.case != 'fast'):
         parser.error('--interrupt-with-unavailable-state requires actual-main fast')
     if args.suspend_after_inspect_race and (not args.main_shell or args.case != 'fast' or args.sleep_signals):
@@ -95,7 +101,9 @@ def main():
         parser.error('--emergency-auth-before-ready belongs to --case slow')
     if args.restart_state and (args.case != 'slow' or args.delay >= 30 or args.emergency_auth_before_ready):
         parser.error('--restart-state needs the cooperative slow handover case')
-    source, work = require_guest(args.work, Path(__file__).resolve().parents[2])
+    guest = activate_profile(args.guest_profile) if args.guest_profile else None
+    source, work = require_guest(args.work, Path(__file__).resolve().parents[2],
+                                 **({'workspace': guest.workspace} if guest else {}))
     # Hyprland keeps a dead holder's lock and denies every new lock unless
     # misc:allow_session_lock_restore is on; the capability case sets it in
     # this disposable guest and restores it. See locker-hyprland-capability-proof.py.
@@ -131,6 +139,9 @@ def main():
     run(['bash', '-eu', '-c', 'source "$1/packaging/aur/package.sh"; package', 'stage', str(source)],
         env=dict(os.environ, srcdir=str(source.parent), _gitname=source.name, pkgdir=str(stage), pkgver='0.9.3'), timeout=60)
     root = stage / 'etc/xdg/quickshell/atmosphera'
+    if args.assert_demo_construction:
+        demo = root.parent / 'atmosphera-lockscreen/builtin/plugins/demo-custom-lockscreen/LockScreenView.qml'
+        observe_entry(demo, '  property var pluginApi: null', '\n  Component.onCompleted: {')
     # Read-only proof observations of the actual shared LockAuth completion.
     # No credential, auth result injection or alternative unlock path.
     for relative, target in (('atmosphera-lockscreen/LockSession.qml', 'lockContext'),
@@ -1352,6 +1363,13 @@ def main():
                             '_SYSTEMD_INVOCATION_ID=' + identity['InvocationID']]).stdout
         real_journal = '\n'.join(line for line in real_journal.splitlines() if 'wl_keyboard#' not in line)
         (work / 'holder-journal.txt').write_text(real_journal)
+        if args.assert_demo_construction:
+            receipts = [json.loads(line.split('ENTRY_CONSTRUCTION ', 1)[1]) for line in real_journal.splitlines()
+                        if 'ENTRY_CONSTRUCTION ' in line]
+            (work / 'demo-construction.json').write_text(json.dumps(receipts, indent=2) + '\n')
+            assert receipts and all(row['ok'] and row['plugin'] == 'demo-custom-lockscreen' and row['role'] == 'runtime'
+                                    for row in receipts), 'packaged demo did not receive its theme at construction'
+            assert 'ENTRY_CONSTRUCTION_REPOINT' not in real_journal, 'packaged demo API reassigned'
         assert re.search(r'ext_session_lock_v1#\d+\.locked\(\)', real_journal), 'native secure event missing'
         assert real_journal.count('unlock_and_destroy') == 1
         # IconRegistry is the required data-only icon map, not the general

@@ -12,6 +12,7 @@
 // unregister and re-register (the instance must unload and load again).
 import QtQuick
 import Quickshell
+import qs.Commons
 import qs.Modules.Bar.Extras
 import qs.Modules.Panels.ControlCenter
 import qs.Services.Plugins
@@ -25,6 +26,7 @@ Item {
   readonly property string iconName: "m09-test-icon"
   readonly property var phaseNames: ["cold", "registered", "unregistered", "registered-again"]
   property int tick: 0
+  property var runtimeApi: null
 
   readonly property var widgetComponent: Qt.createComponent(Qt.resolvedUrl("plugin-registry-reactivity-widget.qml"))
 
@@ -193,6 +195,18 @@ Item {
                                                   "entryPoints": {}
                                                 }
                                               });
+    const manifest = Registry.installedPlugins[root.pluginId];
+    Service._openSettingsOwner(root.pluginId, function (owner) {
+      if (!owner)
+        return;
+      root.runtimeApi = Service.createPluginAPI(root.pluginId, manifest, owner, {}, {}, {});
+      Service.loadedPlugins = Object.assign({}, Service.loadedPlugins, {
+                                              [root.pluginId]: {
+                                                api: root.runtimeApi,
+                                                manifest: manifest
+                                              }
+                                            });
+    }, Quickshell.shellDir);
   }
 
   function registerAll() {
@@ -208,7 +222,7 @@ Item {
       "bar": BarWidgetRegistry.registerPluginWidget(root.pluginId, root.widgetComponent, {}),
       "control-center": ControlCenterWidgetRegistry.registerPluginWidget(root.pluginId, root.widgetComponent, {}),
       "desktop": DesktopWidgetRegistry.registerPluginWidget(root.pluginId, root.widgetComponent, {}),
-      "launcher": LauncherProviderRegistry.registerPluginProvider(root.pluginId, root.widgetComponent, {})
+      "launcher": LauncherProviderRegistry.registerPluginProvider(root.pluginId, root.widgetComponent, {}, root.runtimeApi)
     };
     IconRegistry.register(root.pluginId, {
                             "icons": {
@@ -248,6 +262,8 @@ Item {
     running: true
     repeat: true
     onTriggered: {
+      if (!Settings.isLoaded || (root.tick > 0 && !root.runtimeApi))
+        return;
       if (root.ccPending !== "") {
         root.publishCc(root.ccPending);
         root.ccPending = "";

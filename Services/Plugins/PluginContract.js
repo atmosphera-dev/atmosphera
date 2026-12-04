@@ -10,7 +10,8 @@ var ENTRY_POINTS = [
     "panel",
     "settings",
     "desktopWidgetSettings",
-    "launcherProvider"
+    "launcherProvider",
+    "lockScreen"
 ];
 
 var CONTEXT_NAMES = {
@@ -21,7 +22,8 @@ var CONTEXT_NAMES = {
     "panel": ["screen", "panelWorkArea"],
     "settings": [],
     "desktopWidgetSettings": ["widgetSettings"],
-    "launcherProvider": []
+    "launcherProvider": [],
+    "lockScreen": ["lockContext", "screen", "lockScreenApi"]
 };
 
 function entryPoints() {
@@ -34,9 +36,24 @@ function apiRole(entryPoint) {
 }
 
 function acceptsApi(entryPoint, api) {
-    return apiRole(entryPoint) !== "settings-editor" ||
-        (api !== null && api !== undefined && api.apiRole === "settings-editor" &&
-         typeof api.field === "function" && typeof api.contentField === "function");
+    if (!api || typeof api !== "object" || !api.theme || typeof api.theme !== "object")
+        return false;
+    if (apiRole(entryPoint) !== "settings-editor")
+        return api.apiRole !== "settings-editor";
+    return api.apiRole === "settings-editor" && typeof api.field === "function" && typeof api.contentField === "function";
+}
+
+// Both shell and standalone locker use this builder. The caller supplies the
+// declared context names (the locker has an explicit, fixed context contract).
+function initialProperties(entryPoint, api, context, declared, url) {
+    if (!acceptsApi(entryPoint, api))
+        throw new Error((apiRole(entryPoint) === "settings-editor" ? "settings-editor-api-required" : "themed-plugin-api-required") + (url ? ": " + String(url) : ""));
+    const props = {"pluginApi": api};
+    for (const name of contextNames(entryPoint)) {
+        if (declared.includes(name) && context && Object.prototype.hasOwnProperty.call(context, name))
+            props[name] = context[name];
+    }
+    return props;
 }
 
 // Unknown entry points (including inherited Object.prototype keys) give [].
