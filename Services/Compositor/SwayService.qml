@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.I3
 import Quickshell.Io
 import Quickshell.Wayland
+import "../../Helpers/SwayWorkspace.js" as SwayWorkspace
 import qs.Commons
 import qs.Services.Keyboard
 
@@ -301,22 +302,9 @@ Item {
       const hlWorkspaces = I3.workspaces.values;
 
       for (var i = 0; i < hlWorkspaces.length; i++) {
-        const ws = hlWorkspaces[i];
-        if (!ws || ws.id < 1)
-          continue;
-        const wsData = {
-          "id": i,
-          "idx": ws.num,
-          "name": ws.name || "",
-          "output": (ws.monitor && ws.monitor.name) ? ws.monitor.name : "",
-          "isActive": ws.active === true,
-          "isFocused": ws.focused === true,
-          "isUrgent": ws.urgent === true,
-          "isOccupied": true,
-          "handle": ws
-        };
-
-        workspaces.append(wsData);
+        const row = SwayWorkspace.row(hlWorkspaces[i]);
+        if (row)
+          workspaces.append(row);
       }
     } catch (e) {
       Logger.e("SwayService", "Error updating workspaces:", e);

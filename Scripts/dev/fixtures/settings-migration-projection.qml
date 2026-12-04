@@ -197,6 +197,41 @@ ShellRoot {
     console.log("I5_MIGRATIONS: PARITY_PASS");
     Qt.exit(0);
   }
+  function retiredEdge() {
+    const transform = eval("(" + MigrationSource.transform + ")");
+    for (const [id, path, version] of [["legacy", "wallpaper", 62], ["legacy", "wallpaper", 63], ["wallpaper", "", 0]]) {
+      const setting = {
+        transitionType: ["none"],
+        transitionEdgeSmoothness: 0.07,
+        futureField: {
+          keep: true
+        }
+      };
+      const raw = path ? {
+                           settingsVersion: version,
+                           wallpaper: setting
+                         } : setting;
+      const result = transform({
+                                 source: {
+                                   presence: "present",
+                                   sourceId: id
+                                 },
+                                 raw: raw,
+                                 values: copy(raw),
+                                 compatibilityRaw: copy(raw),
+                                 defaults: spec.defaults
+                               });
+      for (const projected of [result.values, result.compatibilityRaw]) {
+        const wallpaper = path ? projected[path] : projected;
+        check(!Object.prototype.hasOwnProperty.call(wallpaper, "transitionEdgeSmoothness"), id + " v" + version + " still projects retired edge setting");
+        check(wallpaper.futureField.keep, id + " dropped an unrelated unknown field");
+      }
+      check(setting.transitionEdgeSmoothness === 0.07, id + " changed original data");
+    }
+    check(!Object.prototype.hasOwnProperty.call(spec.defaults.wallpaper, "transitionEdgeSmoothness"), "defaults still contain retired edge setting");
+    console.log("I5_MIGRATIONS: EDGE_PASS");
+    Qt.exit(0);
+  }
   function verify() {
     Object.keys(spec.expected).forEach(function (path) {
       var value = cfg;
@@ -340,7 +375,9 @@ ShellRoot {
   Component.onCompleted: {
     Qt.callLater(function () {
       try {
-        if (spec.parity)
+        if (spec.retiredEdge)
+          retiredEdge();
+        else if (spec.parity)
           parity();
         else {
           store = (spec.productionStore ? productionStoreComponent : storeComponent).createObject(root);

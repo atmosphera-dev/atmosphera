@@ -86,16 +86,17 @@ def wallpaper_v63_cases():
     for name, saved, expected in transitions:
         setting = dict(transitionType=saved, transitionEdgeSmoothness=.07)
         yield ('wallpaper-v63-legacy-' + name, 62, dict(settingsVersion=62, wallpaper=setting),
-               {'wallpaper.transitionType': expected, 'wallpaper.transitionEdgeSmoothness': .07}, {})
+               {'wallpaper.transitionType': expected}, {})
         yield ('wallpaper-v63-split-' + name, 62, None,
-               {'wallpaper.transitionType': expected, 'wallpaper.transitionEdgeSmoothness': .07},
+               {'wallpaper.transitionType': expected},
                {'wallpaper': setting | {'futureField': {'keep': True}}})
     for old, expected in [('none', ['none']), ('wipe', ['fade']), ('random', ['fade'])]:
         yield ('wallpaper-v63-v58-' + old, 58, dict(settingsVersion=58, wallpaper=dict(transitionType=old)),
                {'wallpaper.transitionType': expected}, {})
     yield ('wallpaper-v63-shadow', 62, dict(settingsVersion=62, wallpaper=dict(transitionType=[])),
            {'wallpaper.transitionType': ['fade']}, {'wallpaper': {'transitionType': ['disc']}})
-    yield ('wallpaper-v63-absent', 62, None, {'wallpaper.transitionType': ['fade']}, {})
+    yield ('wallpaper-v63-absent', 62, None, {'wallpaper.transitionType': ['fade'],
+           'wallpaper.parallax.enabled': False, 'wallpaper.workspaceMode': 'shared'}, {})
 
 
 def main():
@@ -136,7 +137,8 @@ def main():
             assert result.returncode == 2 and negative in text, (name, result.returncode, text[-6000:])
             assert 'I5_MIGRATIONS: PARITY_PASS' not in text
         else:
-            marker = 'PARITY_PASS' if spec.get('parity') else 'RESTART_PASS' if spec.get('restart') else 'SAVED_PASS'
+            marker = ('EDGE_PASS' if spec.get('retiredEdge') else 'PARITY_PASS' if spec.get('parity')
+                      else 'RESTART_PASS' if spec.get('restart') else 'SAVED_PASS')
             assert result.returncode == 0 and 'I5_MIGRATIONS: '+marker in text, (name, result.returncode, text[-6000:])
             assert not any(token in text for token in ['TypeError:', 'ReferenceError:', 'SyntaxError:', 'I5_MIGRATION_ASSERT:'])
         rows.append(dict(id=name, status='PASS', negative=bool(negative)))
@@ -177,6 +179,7 @@ def main():
             wallpaperIdentity=wallpaper_before, sparseFiles=actual)), flush=True)
 
     try:
+        run('wallpaper-retired-edge', dict(retiredEdge=True, defaults=defaults))
         for case in wallpaper_v63_cases():
             check_store(*case, production=True)
 

@@ -40,6 +40,15 @@ GROUPS = {
 }
 
 
+def desktop_wallpaper_variant(case, source, baseline_source):
+    """Use the historical tree only for the desktop negative control."""
+    if case == 'parallax-wallpaper':
+        return source, True, False
+    if baseline_source is not None:
+        return baseline_source, False, True
+    return source, False, False
+
+
 def peer_closed(connection):
     """Observe the held HTTP client, independent of handler scheduling."""
     try:
@@ -175,7 +184,7 @@ class Run:
         # admitted profile already owns a short disk-backed IPC runtime root.
         return address_for(self.profile)
 
-    def _qt(self, source, fixture_text, inputs, name, extra_env=None, assembled=False, launcher=None, clean_environment=False):
+    def _qt(self, source, fixture_text, inputs, name, extra_env, assembled, launcher, clean_environment):
         # Actual production imports are copied, never mocked or rewritten. Only
         # the separate test entry and private XDG preferences are synthesized.
         shell = source if assembled else self.work / name
@@ -211,6 +220,14 @@ class Run:
             defaults['wallpaper'].update(enabled=True, useSolidColor=False, automationEnabled=False,
                                          linkLightAndDarkWallpapers=False, setWallpaperOnAllMonitors=False)
             defaults['colorSchemes']['darkMode'] = False
+        if self.args.case == 'wallpaper-pickers':
+            defaults['wallpaper'].update(directory=str(inputs / 'main'), enabled=True, useSolidColor=False,
+                                         automationEnabled=False, linkLightAndDarkWallpapers=False,
+                                         setWallpaperOnAllMonitors=False, useOriginalImages=True)
+            defaults['colorSchemes'].update(darkMode=True, useWallpaperColors=False)
+        if self.args.case == 'wallpaper-browse-root':
+            defaults['wallpaper'].update(directory=str(inputs / 'main'), enabled=True, viewMode='browse',
+                                         automationEnabled=False, enableMultiMonitorDirectories=False, useWallhaven=False)
         if self.args.case == 'wallpaper-admission':
             defaults['wallpaper'].update(enabled=True, useSolidColor=False, linkLightAndDarkWallpapers=False,
                                          setWallpaperOnAllMonitors=False, automationEnabled=False)
@@ -387,10 +404,10 @@ class Run:
         if self.args.case == 'wallpaper-remote':
             lint_paths += [str(shell / p) for p in ('Services/UI/WallhavenService.qml', 'Services/UI/WallpaperService.qml',
                 'Services/UI/ImageCacheService.qml', *owner_paths, 'Modules/Panels/Wallpaper/WallpaperPanel.qml')]
-        if self.args.case == 'desktop-wallpaper':
+        if self.args.case in ('desktop-wallpaper', 'parallax-wallpaper'):
             lint_paths += [str(shell / p) for p in ('Modules/Background/Background.qml', 'Modules/Background/Overview.qml')]
         if self.args.case == 'parallax-wallpaper':
-            lint_paths += [str(shell / 'Modules/Background/Overview.qml'), str(self.args.plugins / 'parallax-wallpaper/ParallaxBackground.qml')]
+            lint_paths += [str(shell / 'Modules/Background/WallpaperLayer.qml')]
         if self.args.case in ('producer-capture', 'producer-retirement-red', 'notification-adapter'):
             lint_paths += [str(shell / p) for p in (*owner_paths, 'Services/UI/ImageCacheService.qml')]
         if self.args.case == 'notification-body':
@@ -847,28 +864,34 @@ class Run:
         shutil.copyfile(fixture.with_name(module.name), module)
         return fixture, fixture.read_text().replace(f'import "{module.name}"', f'import "{module.as_uri()}"')
 
-    def desktop_wallpaper(self, prefix='desktop-wallpaper', root=''):
-        """The shell's desktop background, or a plugin background root with the
-        same per-screen contract (parallax-wallpaper), and the shell overview."""
+    def desktop_wallpaper(self, prefix='desktop-wallpaper'):
+        """Exercise the native background and overview, with or without parallax."""
         installed = self.command(['pacman', '-Q', 'qt6-imageformats']).returncode == 0
         self.check('genuine-qt-webp-package-condition', installed == (self.args.qt_webp == 'present'), dict(installed=installed))
         inputs = self.work/'fixtures'
         manifest = create_fixtures(inputs, self.commands)
         (self.out/'fixture-manifest.json').write_text(json.dumps(manifest, indent=2)+'\n')
-        plain_fade = not root and not self.args.baseline_source
-        red = bool(self.args.baseline_source and not root)
+        source, native_parallax, red = desktop_wallpaper_variant(prefix, self.args.source, self.args.baseline_source)
+        plain_fade = not red
+        mode = dict(IMAGE_DESKTOP_NATIVE_PARALLAX='1' if native_parallax else '0')
         fixture, fixture_text = self.desktop_wallpaper_fixture()
-        result, output = self.qt(self.args.baseline_source or self.args.source, fixture,
-                                 inputs, prefix, dict(IMAGE_DESKTOP_RED='1' if red else '0',
-                                                      IMAGE_DESKTOP_PLAIN_FADE='1' if plain_fade else '0',
-                                                      IMAGE_DESKTOP_ROOT=root), fixture_text=fixture_text)
+        result, output = self.qt(source, fixture,
+                                 inputs, prefix, dict(mode, IMAGE_DESKTOP_RED='1' if red else '0',
+                                                       IMAGE_DESKTOP_PLAIN_FADE='1' if plain_fade else '0'), fixture_text=fixture_text)
         if red:
             self.check('desktop-acknowledged-before-qt-presentation', any(not row['visible'] or row['transitioning']
                        for row in result['completions']), result, red=True)
             return result
         self.check(prefix+'-actual-fixture-configuration', result['effective'] == dict(overviewBlur=0, overviewTint=0,
                    transitionDuration=850 if plain_fade else 200), result['effective'])
-        transitions = ('none', 'fade') if plain_fade else ('none', 'fade', 'wipe', 'disc', 'stripes', 'pixelate', 'honeycomb')
+        transitions = ('none', 'fade')
+        if native_parallax:
+            positions = {row['name']: row['parallax'] for row in result['snapshots']}
+            moving = dict(active=True, offset=-20, drawnOffset=-20, verticalOffset=0)
+            stationary = dict(active=False, offset=0, drawnOffset=0, verticalOffset=0)
+            expected = dict.fromkeys(('valid', 'invalid', 'newest', 'none', 'fade'), moving)
+            expected.update(dict.fromkeys(('solid', 'solid-invalid'), stationary))
+            self.check(prefix+'-native-horizontal-drawer-translation', positions == expected, positions)
         if plain_fade:
             starts = result['starts']
             self.check(prefix+'-none-does-not-animate', not any(row['choice'] == 'none' for row in starts), starts)
@@ -893,7 +916,7 @@ class Run:
                        result['fadeCompletionCount'] == 0 and overview_mid == list(old),
                        dict(mid=overview_mid, acknowledgments=result['fadeCompletionCount']))
             skipped, skip_output = self.qt(self.args.source, fixture, inputs, prefix+'-startup-skip',
-                                           dict(IMAGE_DESKTOP_PLAIN_FADE='1', IMAGE_DESKTOP_STARTUP_SKIP='1'), fixture_text=fixture_text)
+                                           dict(mode, IMAGE_DESKTOP_PLAIN_FADE='1', IMAGE_DESKTOP_STARTUP_SKIP='1'), fixture_text=fixture_text)
             first = pixel(skip_output/'startup-end-desktop.png')
             self.check(prefix+'-startup-skip-presents-without-animation', not skipped['starts']
                        and first == list(COLORS[1]) and skipped['startupPresentation'] == str(inputs/'frame-1.png'),
@@ -961,7 +984,31 @@ class Run:
         inputs = self.work/'fixtures'
         manifest = create_fixtures(inputs, self.commands)
         (self.out/'fixture-manifest.json').write_text(json.dumps(manifest, indent=2)+'\n')
+        gallery = inputs/'gallery'
+        gallery.mkdir()
+        for index, name in enumerate(('Motion.webp', 'Corrupt.webp', 'Still.heic')):
+            shutil.copyfile(inputs/name, gallery/f'{index}-{name}')
+        fixture = self.args.source/'Scripts/dev/fixtures/image-decoding/wallpaper-gallery.qml'
+        module = self.out/'wallpaper-gallery-readiness.js'
+        shutil.copyfile(fixture.with_name(module.name), module)
+        # The synthesized entry lives at the root of the product copy, but
+        # its helper belongs to the fixture, not to the chosen baseline.
+        fixture_text = fixture.read_text().replace(f'import "{module.name}"', f'import "{module.as_uri()}"')
         requests = []
+        stopping = threading.Event()
+        bad_released = threading.Event()
+
+        def wait_for_motion_capture():
+            # Keep the corrupt request in flight until the fixture has actually
+            # recorded a motion preview. This forces independent readiness order.
+            captures = self.out/'wallpaper-gallery'
+            while not stopping.is_set():
+                if next(captures.glob('remote-image-0-*.png'), None) is not None:
+                    bad_released.set()
+                    return True
+                stopping.wait(0.02)
+            return False
+
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 requests.append(self.path)
@@ -969,6 +1016,8 @@ class Run:
                 name = mapping.get(self.path)
                 if not name:
                     self.send_error(404)
+                    return
+                if self.path == '/bad.jpg' and not wait_for_motion_capture():
                     return
                 data = (inputs/name).read_bytes()
                 self.send_response(200)
@@ -983,13 +1032,16 @@ class Run:
         thread.start()
         try:
             result, output = self.qt(self.args.baseline_source or self.args.source,
-                self.args.source/'Scripts/dev/fixtures/image-decoding/wallpaper-gallery.qml', inputs, 'wallpaper-gallery',
-                dict(IMAGE_GALLERY_URL='http://127.0.0.1:'+str(server.server_port)))
+                fixture, inputs, 'wallpaper-gallery',
+                dict(IMAGE_GALLERY_URL='http://127.0.0.1:'+str(server.server_port)),
+                fixture_text=fixture_text)
         finally:
+            stopping.set()
             server.shutdown()
             server.server_close()
             thread.join()
         (self.out/'http-requests.json').write_text(json.dumps(requests,indent=2)+'\n')
+        self.check('wallpaper-gallery-corrupt-response-follows-motion-capture', bad_released.is_set(), requests)
         for cohort in ('local','remote'):
             motion = [row for row in result['snapshots'] if row['cohort'] == cohort and row['index'] == 0]
             centers = [pixel(path) for path in output.glob(cohort+'-image-0-*.png')]
@@ -1080,6 +1132,120 @@ os.execv('/usr/bin/find', ['find', *args])
                    and all('sh' not in row['argv'] and '-c' not in row['argv'] for row in rows), rows)
         self.check('wallpaper-scan-owned-processes-retired', all(not Path('/proc/'+str(row['pid'])).exists() for row in rows), rows)
         return result
+
+    def wallpaper_browse_root(self):
+        inputs = self.work / 'fixtures'
+        create_fixtures(inputs, self.commands)
+        main = inputs / 'main'
+        inner, custom = main / 'inner', main / 'custom'
+        nested, trip = inner / 'nested', custom / 'trip'
+        for directory in (main, inner, custom, nested, trip):
+            directory.mkdir(exist_ok=True)
+            shutil.copyfile(inputs / 'frame-1.png', directory / 'image.png')
+        (inputs / 'empty').mkdir()
+        (nested / 'not-an-image.txt').write_text('excluded from the wallpaper scan\n')
+        fixture = self.args.source / 'Scripts/dev/fixtures/image-decoding/wallpaper-browse-root.qml'
+        result, _ = self.qt(self.args.source, fixture, inputs, 'wallpaper-browse-root')
+        self.check('browse-probe-reached-end', not result['error'], result)
+        snapshots = result['snapshots']
+
+        def row(directory, *children):
+            return dict(path=str(directory), images=[str(directory / 'image.png')],
+                        directories=sorted(map(str, children)))
+
+        def check(name, expected):
+            actual = snapshots[name]
+            observed = [dict(entry, directories=sorted(entry['directories'])) for entry in actual]
+            self.check('browse-' + name, observed == expected, dict(actual=observed, expected=expected))
+
+        for name, expected in (
+            ('before-single-edit', [row(nested), row(nested)]),
+            ('before-enable-multi', [row(nested), row(trip)]),
+            ('before-multi-edit', [row(nested), row(trip)]),
+            ('before-disable-multi', [row(nested), row(trip)]),
+            ('single-edit', [row(inner, nested), row(inner, nested)]),
+            ('enable-multi', [row(main, inner, custom), row(custom, trip)]),
+            ('multi-edit', [row(inner, nested), row(trip)]),
+            ('disable-multi', [row(main, inner, custom)] * 2),
+        ):
+            check(name, expected)
+
+        recursive = dict(path=str(inner), images=[str(inner / 'image.png'), str(nested / 'image.png')], directories=[])
+        empty = dict(path=str(inputs / 'empty'), images=[], directories=[])
+        for name, baseline, expected in (
+            ('flat', 'before-flat', row(inner, nested)),
+            ('recursive', 'before-recursive', recursive),
+            ('empty', 'before-recursive', empty),
+        ):
+            first, other = snapshots[name]
+            first = dict(first, images=sorted(first['images']), directories=sorted(first['directories']))
+            events = result['publications'][name]
+            self.check('browse-scan-' + name, first == expected and other == snapshots[baseline][1]
+                       and events == [result['target']], dict(actual=first, expected=expected, other=other,
+                                                             other_before=snapshots[baseline][1], events=events))
+
+    def wallpaper_pickers(self):
+        inputs = self.work / 'fixtures'
+        create_fixtures(inputs, self.commands)
+        pool, nested, main, hidden = ('pool/same #%.png', 'main/nested/nested.png', 'main/same #%.png', 'main/.hidden.png')
+        for name in (pool, nested, main, hidden):
+            path = inputs / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(inputs / 'frame-1.png', path)
+        fixture = self.args.source / 'Scripts/dev/fixtures/image-decoding/wallpaper-pickers.qml'
+        source = self.args.baseline_source or self.args.source
+        with private_bus(self.profile, self.out) as address:
+            result, _ = self.qt(source, fixture, inputs, 'wallpaper-pickers', dict(DBUS_SESSION_BUS_ADDRESS=address))
+        self.check('picker-probe-reached-end', result['error'] == '', result)
+        snapshots = result['snapshots']
+        replies = result['replies']
+        recursive = [str(inputs / name) for name in (pool, nested, main)]
+        if self.args.baseline_source:
+            row = snapshots['recursive']
+            self.check('old-pickers-disagree-with-no-carousel-ipc', set(row['panel']) == set(recursive)
+                       and row['wizard'] != row['panel'] and not row['carousel'] and not result['action']
+                       and replies['open']['text'] == 'Target not found.' and not replies['open']['diagnostic'],
+                       result, red=True)
+            return
+        before = result['wizardBeforeFavorite']
+        self.check('picker-wizard-reorders-while-open', set(before) == set(recursive) and before[0] != recursive[0]
+                   and snapshots['recursive']['wizard'] == recursive, dict(before=before, after=snapshots['recursive']['wizard']))
+        search = result['search']
+        self.check('gallery-search-keeps-favorites-first', search.get('matches') == [recursive[0], recursive[2]], search)
+        self.check('gallery-favorite-partition-keeps-other-order', search.get('partition') == [
+            recursive[0] + ':false', recursive[2] + ':false', recursive[0] + ':true'], search)
+        for key in ('recursive', 'hidden', 'infinite'):
+            row = snapshots[key]
+            self.check('picker-list-' + key, row['panel'] == row['wizard'] == row['carousel']
+                       and row['panel'][0] == recursive[0]
+                       and set(row['panel']) == set(recursive + ([] if key == 'recursive' else [str(inputs / hidden)]))
+                       and row['carouselScreen'] == result['monitor'] and row['carouselUrl'].endswith('/same%20%23%25.png'), row)
+        self.check('carousel-mode-keeps-highlight', snapshots['infinite']['highlight'] == result['highlighted']
+                   and result['highlighted'] != recursive[0], result)
+        self.check('pickers-apply-to-selected-slot', result['applied'] == dict(carousel=recursive[0], panel=recursive[2],
+                   wizard=recursive[1], light=str(inputs / 'frame-1.png')), result['applied'])
+        if result['secondMonitor']:
+            seed = str(inputs / 'frame-2.png')
+            scope = result['monitorScope']
+            self.check('carousel-honors-manual-monitor-scope', scope == dict(before=seed, single=seed, all=recursive[1]), scope)
+        expected = dict(open='opened', cycleNext='index:1', cyclePrevious='index:0', action='opened', close='closed', toggle='opened')
+        self.check('carousel-ipc-verbs-and-registered-action', result['action'] == 'atmosphera ipc wallpaperCarousel toggle'
+                   and all(replies[name]['code'] == 0 and replies[name]['text'] == text and not replies[name]['diagnostic']
+                           for name, text in expected.items()), replies)
+        cleared = result['wizardDirectoryClear']
+        self.check('wizard-empty-directory-hides-active-pool',
+                   cleared['before'] == snapshots['hidden']['wizard'] and recursive[0] in cleared['before']
+                   and cleared['immediate'] == cleared['refreshed'] == []
+                   and cleared['directory'] == '' and cleared['shared'] == [recursive[0]], cleared)
+        slot = result['invalidAppearance']
+        before, after = slot['before'], slot['after']
+        self.check('invalid-picker-slot-applies-picture-and-favorite-in-active-slot',
+                   slot['state'] == 'ready' and slot['screens'] == [result['monitor']]
+                   and before['linked'] is after['linked'] is False
+                   and before['darkMode'] is after['darkMode'] is True
+                   and before['light'] == after['light'] == str(inputs / 'frame-1.png')
+                   and before['dark'] == recursive[1] and after['dark'] == recursive[0]
+                   and before['useWallpaperColors'] != slot['favoriteUsesWallpaperColors'] == after['useWallpaperColors'], slot)
 
     def wallpaper_wizard(self):
         red = self.args.case == 'wizard-red'
@@ -1207,6 +1373,10 @@ os.execv('/usr/bin/find', ['find', *args])
         inputs = self.work/'fixtures'
         manifest = create_fixtures(inputs, self.commands)
         (self.out/'fixture-manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
+        gallery = inputs/'setup-gallery'
+        gallery.mkdir()
+        for name in ('Motion.webp', 'Corrupt.webp'):
+            shutil.copyfile(inputs/name, gallery/name)
         result, output = self.qt(self.args.source, self.args.source/'Scripts/dev/fixtures/image-decoding/wallpaper-setup.qml',
                                  inputs, 'wallpaper-setup')
         stages = {row['name']:row for row in result['snapshots']}
@@ -2561,7 +2731,7 @@ def main():
     parser.add_argument('--baseline-plugins', type=Path)
     parser.add_argument('--lint-baseline-source', type=Path, help='Immutable shell baseline for changed-QML reporting, never a red control')
     parser.add_argument('--qt-webp', choices=('present', 'absent'), default='absent', help=argparse.SUPPRESS)
-    parser.add_argument('--case', choices=(*CASES, 'formats', 'map-favicon', 'rotated-video', 'owner-fault', 'wallpaper-software-baseline', 'staging-restart'), required=True)
+    parser.add_argument('--case', choices=(*CASES, 'formats', 'map-favicon', 'rotated-video', 'owner-fault', 'wallpaper-software-baseline', 'wallpaper-pickers', 'wallpaper-browse-root', 'staging-restart'), required=True)
     parser.add_argument('--results', type=Path)
     parser.add_argument('--job-control', type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -2637,6 +2807,10 @@ def execute(args, profile):
             run.wallpaper_setup()
         elif args.case == 'wallpaper-scan':
             run.wallpaper_scan()
+        elif args.case == 'wallpaper-pickers':
+            run.wallpaper_pickers()
+        elif args.case == 'wallpaper-browse-root':
+            run.wallpaper_browse_root()
         elif args.case == 'wallpaper-gallery':
             run.wallpaper_gallery()
         elif args.case == 'notification-body':
@@ -2644,7 +2818,7 @@ def execute(args, profile):
         elif args.case == 'desktop-wallpaper':
             run.desktop_wallpaper()
         elif args.case == 'parallax-wallpaper':
-            run.desktop_wallpaper('parallax-wallpaper', str(args.plugins / 'parallax-wallpaper/ParallaxBackground.qml'))
+            run.desktop_wallpaper('parallax-wallpaper')
         elif args.case == 'wallpaper-software-baseline':
             run.software_wallpaper_baseline()
         elif args.case == 'chooser':

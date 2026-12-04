@@ -1,5 +1,13 @@
 # Third-Party Notices
 
+## Wallpaper Carousel
+
+The core Wallpaper Carousel is adapted from the MIT-licensed Wallpaper
+Carousel plugin by yngwe, based on the original picker by [ilyamiro]. The
+MIT permission and warranty terms reproduced below also apply to this port.
+
+[ilyamiro]: https://github.com/ilyamiro/nixos-configuration
+
 ## Noctalia Shell (Original)
 
 Copyright (c) 2025 noctalia-dev
@@ -33,5 +41,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ---
+
+## Parallax Wallpaper
+
+Built-in wallpaper parallax is based on the Parallax Wallpaper plugin by Qholin,
+released under the MIT License reproduced above.
 
 For a list of other third-party dependencies and assets used in this project, see [CREDITS.md](./CREDITS.md).

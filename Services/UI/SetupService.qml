@@ -38,13 +38,12 @@ Singleton {
     try {
       if (work.wallpaperDirectory !== Settings.data.wallpaper.directory) {
         Settings.data.wallpaper.directory = work.wallpaperDirectory;
-        WallpaperService.refreshWallpapersList();
       }
       if (!work.wallpaper) {
         save();
         return;
       }
-      WallpaperService.changeWallpaper(work.wallpaper, undefined, undefined, null, undefined, function (outcome) {
+      function onSettled(outcome) {
         if (outcome.state === "ready" && outcome.names.length === outcome.targets.length) {
           save();
         } else {
@@ -58,7 +57,11 @@ Singleton {
                    }
                  });
         }
-      });
+      }
+      WallpaperLibrary.apply(WallpaperLibrary.entry(work.wallpaper), {
+                               restoreFavoriteTheme: false,
+                               onSettled: onSettled
+                             });
     } catch (error) {
       finish({
                status: "failed",

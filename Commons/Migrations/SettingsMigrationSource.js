@@ -80,6 +80,14 @@ var transform = `function(input) {
     var retained = transitions.filter(function(type) { return type === "fade" || type === "none"; });
     put(values, path, transitions.length === 0 ? ["none"] : retained.length ? retained : ["fade"]);
   }
+  function retireWallpaperEdge(path) {
+    var effective = read(values, path);
+    var compatible = read(compatibilityRaw, path);
+    if (object(effective))
+      delete effective.transitionEdgeSmoothness;
+    if (object(compatible))
+      delete compatible.transitionEdgeSmoothness;
+  }
 
   if (input.source.presence !== "present")
     return {values: values, compatibilityRaw: compatibilityRaw, effects: [], diagnostics: []};
@@ -88,6 +96,7 @@ var transform = `function(input) {
   if (input.source.sourceId === "wallpaper") {
     if (Array.isArray(raw.transitionType))
       wallpaperTransitions(["transitionType"]);
+    retireWallpaperEdge([]);
     return {values: values, compatibilityRaw: compatibilityRaw, effects: [], diagnostics: []};
   }
 
@@ -226,6 +235,7 @@ var transform = `function(input) {
     put(values, ["general", "keybinds", "keyRemove"], ["Shift+Del"]);
   if (version < 63 && wallpaper && (Array.isArray(wallpaper.transitionType) || (version < 59 && typeof wallpaper.transitionType === "string")))
     wallpaperTransitions(["wallpaper", "transitionType"]);
+  retireWallpaperEdge(["wallpaper"]);
   values.settingsVersion = 63;
   return {values: values, compatibilityRaw: compatibilityRaw, effects: effects, diagnostics: []};
 }`;
