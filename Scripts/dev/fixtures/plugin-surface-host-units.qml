@@ -5,6 +5,26 @@ import "../../../Services/Plugins/PluginSurfaceInventory.js" as Inventory
 import qs.Services.Plugins
 
 QtObject {
+  function runLeasePlacement(check, window) {
+    const lease = PluginLoader.createPreviewLease(window.contentItem, {
+                                                    pluginKey: "surface-a",
+                                                    entryPoint: "panel",
+                                                    relativeFile: "Parts/Body.qml",
+                                                    manifest: ({}),
+                                                    revision: ({
+                                                                 root: "/unused"
+                                                               }),
+                                                    onResult: null,
+                                                    onReleased: null,
+                                                    settingsSnapshot: ({}),
+                                                    stateSnapshot: ({}),
+                                                    translationsSnapshot: ({}),
+                                                    hooks: null
+                                                  });
+    check(lease?.parent === window.contentItem && lease.Window.window === window, "lease factory unit: lease belongs to the live host scene");
+    lease.retire();
+  }
+
   function runReleaseOrder(host, rendered, check, duringAcknowledgement) {
     const item = rendered(host);
     const events = [];
