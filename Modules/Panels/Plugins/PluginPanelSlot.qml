@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 import "../../../Services/Plugins/PluginViewLayout.js" as ViewLayout
@@ -134,6 +135,21 @@ SmartPanel {
           id: pluginContentLoader
           anchors.fill: parent
           property var request: null
+          PluginSurfaceObservation {
+            registry: Service._surfaceRegistry
+            pluginKey: pluginContentLoader.request?.pluginKey ?? ""
+            entryPoint: "panel"
+            hostKind: "panel"
+            hostId: "plugin-panel:" + (root.screen?.name ?? "") + ":" + root.slotNumber
+            placement: ({
+                          output: root.screen?.name ?? "",
+                          slot: root.slotNumber
+                        })
+            revisionId: pluginContentLoader.request?.revisionId ?? null
+            mounted: root.isPanelOpen && (root._openRequest === pluginContentLoader.request || !!root.pluginInstance) && revisionId !== null
+            status: pluginContentLoader.status === Loader.Error ? "failed" : root.pluginInstance ? "instantiated" : "loading"
+            visible: status === "instantiated" && root.isPanelVisible && !!root.pluginInstance?.visible && !!pluginContentLoader.Window.window?.visible
+          }
           onLoaded: root._contentReady(request, item)
           onStatusChanged: {
             if (status === Loader.Error && root._isPending(request))
@@ -163,13 +179,13 @@ SmartPanel {
   }
 
   function _loadPanel(request, loader) {
-    const id = request.api.pluginId;
-    const entry = Service.loadedPlugins[id]?.manifest?.entryPoints?.panel;
+    const id = request.pluginKey;
+    const entry = request.entryFile;
     if (!entry) {
       _failOpen(request, "No panel entry for the selected plugin");
       return;
     }
-    request.url = Registry.pluginFileUrl(id, entry);
+    request.url = Registry.pluginFileUrl(id, entry, request.revisionId);
     const probe = Qt.createComponent(request.url, Component.PreferSynchronous, root);
     request.probe = probe;
     function probeReady() {
@@ -235,6 +251,9 @@ SmartPanel {
     currentPluginId = api.pluginId;
     const request = {
       api: api,
+      pluginKey: api.pluginId,
+      entryFile: api.manifest?.entryPoints?.panel,
+      revisionId: api.pluginDir,
       url: "",
       probe: null,
       failure: ""

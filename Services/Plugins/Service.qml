@@ -6,6 +6,7 @@ import Quickshell.Io
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import "../../Helpers/SettingsListCommands.js" as Lists
 import "../../Helpers/WallpaperOutput.js" as WallpaperOutput
+import "PluginLoadReceipt.js" as Receipts
 import "PluginSettingsRead.js" as SettingsRead
 import "PluginShellRequests.js" as ShellRequests
 import "PluginViewLayout.js" as ViewLayout
@@ -29,6 +30,7 @@ Singleton {
   signal allPluginsLoaded
   signal pluginSettingsCompleted(string pluginId, var result)
   signal pluginSaveCoverageChanged
+  signal pluginSurfacesChanged
 
   property var _settingsOwners: Object.create(null)
   property var _pluginEntries: Object.create(null)
@@ -39,6 +41,15 @@ Singleton {
   property var _pluginSaveStores: []
   property int _pluginSaveSequence: 0
   property var _pluginReplacements: Object.create(null)
+  property int _workingCopyRequestSequence: 0
+
+  readonly property PluginSurfaceRegistry _surfaceRegistry: PluginSurfaceRegistry {
+    on_RowsChanged: root.pluginSurfacesChanged()
+  }
+
+  function pluginSurfaces(pluginId, previewOwner = null) {
+    return _surfaceRegistry.pluginSurfaces(pluginId, previewOwner);
+  }
   property var _updateInterceptor: null
   property var _pluginCaptures: Object.create(null)
   readonly property string _captureNamespace: Quickshell.instanceId + ":" + Date.now() + ":" + Math.random()
@@ -225,25 +236,34 @@ Singleton {
     }
   }
 
-  function setPluginWorkingCopy(pluginId, dir, ownerPluginId = "", callback = null) {
+  function setPluginWorkingCopy(pluginId, dir, ownerPluginId = "", callback = null, options = null) {
+    const request = root._workingCopyRequest(pluginId, dir, options);
     const ownerOperation = root._pluginReplacements[ownerPluginId];
     if (ownerPluginId && (!Registry.isPluginEnabled(ownerPluginId) || !Registry.isPluginDownloaded(ownerPluginId) || ownerOperation?.kind === "disable" || ownerOperation?.kind === "remove"))
-      return root._completeWorkingCopy(callback, "plugin-owner-unavailable");
+      return root._completeWorkingCopy(callback, "plugin-owner-unavailable", request, "refused");
     const directory = Registry.validatePluginWorkingCopy(pluginId, dir);
-    return directory ? root._requestPluginWorkingCopy(pluginId, directory, ownerPluginId, callback) : root._completeWorkingCopy(callback, "plugin-working-copy-invalid");
+    return directory ? root._requestPluginWorkingCopy(pluginId, directory, ownerPluginId, callback, false, request) : root._completeWorkingCopy(callback, "plugin-working-copy-invalid", request, "refused");
   }
 
-  function clearPluginWorkingCopy(pluginId, callback = null) {
-    return root._requestPluginWorkingCopy(pluginId, "", "", callback);
+  function clearPluginWorkingCopy(pluginId, callback = null, options = null) {
+    return root._requestPluginWorkingCopy(pluginId, "", "", callback, false, root._workingCopyRequest(pluginId, Registry.getInstalledPluginDir(pluginId), options));
   }
 
-  function _completeWorkingCopy(callback, error) {
+  function _workingCopyRequest(pluginId, directory, options = null) {
+    const suppliedId = options?.requestId;
+    return {
+      pluginKey: pluginId,
+      requestId: typeof suppliedId === "string" || typeof suppliedId === "number" ? suppliedId : "working-copy:" + (++root._workingCopyRequestSequence),
+      requestedRevisionId: Receipts.nativeRevision(directory),
+      entries: Receipts.notAttemptedEntries(Registry.getPluginManifest(pluginId))
+    };
+  }
+
+  function _completeWorkingCopy(callback, error, request, outcome) {
     if (typeof callback === "function") {
       try {
-        callback({
-                   ok: !error,
-                   error: error || null
-                 });
+        const loaded = root.loadedPlugins[request.pluginKey];
+        callback(Receipts.nativeCompletion(request, loaded?.serving ? Receipts.nativeRevision(loaded.api.pluginDir) : null, outcome, error));
       } catch (exception) {
         Logger.e("PluginService", "Working copy callback failed:", exception);
       }
@@ -252,26 +272,28 @@ Singleton {
   }
 
   // True means accepted; the receipt attests that the runtime is serving.
-  function _requestPluginWorkingCopy(pluginId, dir, owner, callback, releaseInactive = false) {
+  function _requestPluginWorkingCopy(pluginId, dir, owner, callback, releaseInactive = false, request = null) {
+    request = request || root._workingCopyRequest(pluginId, dir || Registry.getInstalledPluginDir(pluginId));
     if (root._pluginReplacements[pluginId] || root._retiringPlugins[pluginId])
-      return root._completeWorkingCopy(callback, "plugin-replacement-in-progress");
+      return root._completeWorkingCopy(callback, "plugin-replacement-in-progress", request, "refused");
     const previous = Registry.workingCopySelection(pluginId);
     if (!Registry.isPluginEnabled(pluginId)) {
       // Legacy callers can still select bytes for the next enable. An owner
       // teardown can also release an inactive selection with no consumers.
       if ((callback && !releaseInactive) || root._settingsOwners[pluginId] || root._pluginLoads[pluginId] || root.isPluginLoaded(pluginId))
-        return root._completeWorkingCopy(callback, "plugin-not-enabled");
+        return root._completeWorkingCopy(callback, "plugin-not-enabled", request, "refused");
       Registry.selectPluginWorkingCopy(pluginId, dir, owner);
-      return root._completeWorkingCopy(callback, null);
+      return root._completeWorkingCopy(callback, null, request, "selected-not-loaded");
     }
     const api = root.getPluginAPI(pluginId);
     if ((previous?.dir || "") === dir && api?.pluginDir === Registry.getPluginDir(pluginId) && !root._pluginLoads[pluginId] && !root.hasPluginError(pluginId)) {
       Registry.selectPluginWorkingCopy(pluginId, dir, owner);
-      return root._completeWorkingCopy(callback, null);
+      return root._completeWorkingCopy(callback, null, request, "unchanged");
     }
     // A directory selection is a reload, not a request to stage a local catalog.
     return root._requestPluginReplacement(pluginId, "reload", null, callback, {
                                             previous,
+                                            request,
                                             previousRuntime: api ? {
                                                                      manifest: api.manifest,
                                                                      dir: api.pluginDir
@@ -1605,6 +1627,8 @@ Singleton {
               var failed = root.hasPluginError(pluginId);
               var loaded = root.loadedPlugins[pluginId];
               if (!failed) {
+                if (loaded)
+                  loaded.serving = true;
                 if (loaded && loaded.barWidget)
                   operation.barCallbacks.forEach(function (barCallback) {
                     root._notifyBarRegistered(pluginId, loaded.barWidget, loaded.manifest, barCallback);
@@ -1635,7 +1659,7 @@ Singleton {
 
             // Full-load completion is independent of the existing bar-only callback.
             // Only a request admitted by init owns startup accounting.
-            function loadPlugin(pluginId, onBarRegistered, callback, startup, replacement, runtime = null) {
+            function loadPlugin(pluginId, onBarRegistered, callback, startup, replacement, runtime = null, workingCopyRequest = null) {
               if (Registry.isRetired(pluginId)) {
                 if (callback)
                   Qt.callLater(callback, root._cancelledPluginLoadResult());
@@ -1678,6 +1702,7 @@ Singleton {
                 cancelled: false,
                 owner: null,
                 runtime,
+                workingCopyRequest,
                 parts: 1,
                 startup: startup === true,
                 callbacks: typeof callback === "function" ? [callback] : [],
@@ -1738,6 +1763,31 @@ Singleton {
               });
             }
 
+            function _recordLoadEntry(operation, entryPoint, phase, status, message = "") {
+              const request = operation.workingCopyRequest;
+              if (!request)
+                return;
+              const file = operation.runtime.manifest.entryPoints?.[entryPoint] ?? "";
+              const errors = message ? Receipts.diagnostics(message, operation.runtime.dir, file) : [];
+              request.entries = Receipts.withEntry(request.entries, Receipts.entry(entryPoint, file, phase, status, errors));
+            }
+
+            function _compileLoadEntry(pluginId, operation, entryPoint) {
+              const {
+                manifest,
+                dir
+              } = operation.runtime;
+              const selection = PluginLoader.compileNativeEntry(pluginId, manifest.entryPoints[entryPoint], dir);
+              const component = selection.component;
+              if (component.status === Component.Ready)
+                root._recordLoadEntry(operation, entryPoint, "compile", "compiled");
+              else if (component.status === Component.Error)
+                root._recordLoadEntry(operation, entryPoint, "compile", "failed", component.errorString());
+              else
+                root._recordLoadEntry(operation, entryPoint, "compile", "pending");
+              return selection;
+            }
+
             function _loadPluginRuntime(pluginId, operation) {
               const {
                 manifest,
@@ -1768,6 +1818,7 @@ Singleton {
                   desktopWidget: null,
                   launcherProvider: null,
                   mainInstance: null,
+                  serving: false,
                   api: pluginApi,
                   manifest: manifest
                 };
@@ -1780,7 +1831,7 @@ Singleton {
                 for (const entry of ["settings", "desktopWidgetSettings", "panel"]) {
                   const file = manifest.entryPoints?.[entry];
                   if (file) {
-                    const component = Qt.createComponent(Registry.pluginFileUrl(pluginId, file, pluginDir));
+                    const component = root._compileLoadEntry(pluginId, operation, entry).component;
                     if (component.status === Component.Error)
                       root.recordPluginError(pluginId, entry, component.errorString());
                     component.destroy();
@@ -1789,12 +1840,13 @@ Singleton {
 
                 // Load Main.qml entry point if it exists
                 if (manifest.entryPoints && manifest.entryPoints.main) {
-                  var mainComponent = Qt.createComponent(Registry.pluginFileUrl(pluginId, manifest.entryPoints.main, pluginDir));
+                  var mainComponent = root._compileLoadEntry(pluginId, operation, "main").component;
 
                   if (mainComponent.status === Component.Ready) {
                     // Get the plugin container from shell.qml (must be in graphics scene)
                     if (!root.pluginContainer) {
                       Logger.e("PluginService", "Plugin container not set. Shell must set Service.pluginContainer.");
+                      root._recordLoadEntry(operation, "main", "create", "failed", "Plugin container not set");
                       root.recordPluginError(pluginId, "main", "Plugin container not set");
                       root._finishPluginLoad(pluginId, operation, {
                                                status: "failed",
@@ -1806,7 +1858,9 @@ Singleton {
                     }
 
                     // Instantiate Main.qml through the shared loader (records the error on failure)
-                    var mainInstance = PluginLoader.createObject(pluginId, "main", mainComponent, root.pluginContainer, pluginApi, {});
+                    var mainInstance = PluginLoader.createObject(pluginId, "main", mainComponent, root.pluginContainer, pluginApi, {}, function captureMainFailure(message) {
+                      root._recordLoadEntry(operation, "main", "create", "failed", message);
+                    });
                     if (!root._pluginLoadCurrent(pluginId, operation)) {
                       if (mainInstance)
                         mainInstance.destroy();
@@ -1814,6 +1868,7 @@ Singleton {
                     }
 
                     if (mainInstance) {
+                      root._recordLoadEntry(operation, "main", "create", "instantiated");
                       root.loadedPlugins[pluginId].mainInstance = mainInstance;
                       pluginApi.mainInstance = mainInstance;
                       Logger.i("PluginService", "Loaded Main.qml for plugin:", pluginId);
@@ -1827,20 +1882,23 @@ Singleton {
                 if (manifest.entryPoints && manifest.entryPoints.barWidget) {
                   if (!root._pluginLoadCurrent(pluginId, operation))
                     return;
-                  var widgetComponent = Qt.createComponent(Registry.pluginFileUrl(pluginId, manifest.entryPoints.barWidget, pluginDir));
+                  const selection = root._compileLoadEntry(pluginId, operation, "barWidget");
+                  const widgetComponent = selection.component;
 
                   if (widgetComponent.status === Component.Ready) {
                     root.loadedPlugins[pluginId].barWidget = widgetComponent;
                     pluginApi.barWidget = widgetComponent;
 
                     // Register with BarWidgetRegistry
-                    var registered = BarWidgetRegistry.registerPluginWidget(pluginId, widgetComponent, manifest.metadata);
+                    var registered = BarWidgetRegistry.registerPluginSelection(pluginId, selection, manifest.metadata);
                     Logger.i("PluginService", "Loaded bar widget for plugin:", pluginId);
 
                     // Now that the widget is registered, bump widgetsRevision so the bar can render it
                     BarService.widgetsRevision++;
-                    if (!registered)
+                    if (!registered) {
+                      root._recordLoadEntry(operation, "barWidget", "register", "failed", "Plugin widget registration failed");
                       root.recordPluginError(pluginId, "barWidget", "Plugin widget registration failed");
+                    }
                   } else if (widgetComponent.status === Component.Error) {
                     root.recordPluginError(pluginId, "barWidget", widgetComponent.errorString());
                   }
@@ -1850,14 +1908,15 @@ Singleton {
                 if (manifest.entryPoints && manifest.entryPoints.desktopWidget) {
                   if (!root._pluginLoadCurrent(pluginId, operation))
                     return;
-                  var desktopWidgetComponent = Qt.createComponent(Registry.pluginFileUrl(pluginId, manifest.entryPoints.desktopWidget, pluginDir));
+                  const selection = root._compileLoadEntry(pluginId, operation, "desktopWidget");
+                  const desktopWidgetComponent = selection.component;
 
                   if (desktopWidgetComponent.status === Component.Ready) {
                     root.loadedPlugins[pluginId].desktopWidget = desktopWidgetComponent;
                     pluginApi.desktopWidget = desktopWidgetComponent;
 
                     // Register with DesktopWidgetRegistry
-                    DesktopWidgetRegistry.registerPluginWidget(pluginId, desktopWidgetComponent, manifest.metadata);
+                    DesktopWidgetRegistry.registerPluginSelection(pluginId, selection, manifest.metadata);
                     Logger.i("PluginService", "Loaded desktop widget for plugin:", pluginId);
                   } else if (desktopWidgetComponent.status === Component.Error) {
                     root.recordPluginError(pluginId, "desktopWidget", desktopWidgetComponent.errorString());
@@ -1868,7 +1927,7 @@ Singleton {
                 if (manifest.entryPoints && manifest.entryPoints.launcherProvider) {
                   if (!root._pluginLoadCurrent(pluginId, operation))
                     return;
-                  var launcherProviderComponent = Qt.createComponent(Registry.pluginFileUrl(pluginId, manifest.entryPoints.launcherProvider, pluginDir));
+                  var launcherProviderComponent = root._compileLoadEntry(pluginId, operation, "launcherProvider").component;
 
                   if (launcherProviderComponent.status === Component.Ready) {
                     root.loadedPlugins[pluginId].launcherProvider = launcherProviderComponent;
@@ -1886,14 +1945,15 @@ Singleton {
                 if (manifest.entryPoints && manifest.entryPoints.controlCenterWidget) {
                   if (!root._pluginLoadCurrent(pluginId, operation))
                     return;
-                  var ccWidgetComponent = Qt.createComponent(Registry.pluginFileUrl(pluginId, manifest.entryPoints.controlCenterWidget, pluginDir));
+                  const selection = root._compileLoadEntry(pluginId, operation, "controlCenterWidget");
+                  const ccWidgetComponent = selection.component;
 
                   if (ccWidgetComponent.status === Component.Ready) {
                     root.loadedPlugins[pluginId].controlCenterWidget = ccWidgetComponent;
                     pluginApi.controlCenterWidget = ccWidgetComponent;
 
                     // Register with ControlCenterWidgetRegistry
-                    ControlCenterWidgetRegistry.registerPluginWidget(pluginId, ccWidgetComponent, manifest.metadata);
+                    ControlCenterWidgetRegistry.registerPluginSelection(pluginId, selection, manifest.metadata);
                     Logger.i("PluginService", "Loaded control center widget for plugin:", pluginId);
                   } else if (ccWidgetComponent.status === Component.Error) {
                     root.recordPluginError(pluginId, "controlCenterWidget", ccWidgetComponent.errorString());
@@ -1904,7 +1964,7 @@ Singleton {
                 if (manifest.entryPoints && manifest.entryPoints.lockScreen) {
                   if (!root._pluginLoadCurrent(pluginId, operation))
                     return;
-                  var lockScreenComponent = Qt.createComponent(Registry.pluginFileUrl(pluginId, manifest.entryPoints.lockScreen, pluginDir));
+                  var lockScreenComponent = root._compileLoadEntry(pluginId, operation, "lockScreen").component;
 
                   if (lockScreenComponent.status === Component.Ready) {
                     root.loadedPlugins[pluginId].lockScreen = lockScreenComponent;
@@ -1930,9 +1990,11 @@ Singleton {
                         throw new Error(result.error);
                       var iconsData = JSON.parse(result.stdout);
                       IconRegistry.register(pluginId, iconsData, pluginDir, relPath => Registry.pluginFileUrl(pluginId, relPath, pluginDir));
+                      root._recordLoadEntry(operation, "icons", "register", "registered");
                       Logger.i("PluginService", "Loaded icon set for plugin:", pluginId);
                     } catch (e) {
                       Logger.e("PluginService", "Failed to load icons.json for plugin:", pluginId, e);
+                      root._recordLoadEntry(operation, "icons", "register", "failed", e.toString());
                       root.recordPluginError(pluginId, "icons", e.toString());
                     } finally {
                       root._completePluginLoadPart(pluginId, operation);
@@ -1962,10 +2024,12 @@ Singleton {
                   return;
                 try {
                   if (!result.success) {
+                    root._recordLoadEntry(operation, "wallpapers", "register", "failed", result.error || result.stderr.trim());
                     Logger.w("PluginService", "Wallpaper pack scan failed:", packDir, result.error, result.stderr.trim());
                     return;
                   }
                   if (!directories.length) {
+                    root._recordLoadEntry(operation, "wallpapers", "register", "unchanged");
                     Logger.w("PluginService", "No wallpaper images found in pack:", packDir);
                     return;
                   }
@@ -1980,6 +2044,7 @@ Singleton {
                                                              pluginId: pluginId
                                                            });
                   }
+                  root._recordLoadEntry(operation, "wallpapers", "register", "registered");
                 } finally {
                   root._completePluginLoadPart(pluginId, operation);
                 }
@@ -2983,7 +3048,7 @@ Singleton {
                                                                                         delete root._pluginReplacements[pluginId];
                                                                                         Qt.callLater(root._drivePluginCaptures);
                                                                                         if (operation.workingCopy)
-                                                                                        root._completeWorkingCopy(operation.callback, result.status === "completed" ? null : result.error?.code || "plugin-working-copy-failed");
+                                                                                        root._completeWorkingCopy(operation.callback, result.status === "completed" ? null : result.error?.code || "plugin-working-copy-failed", operation.workingCopy.request, Receipts.replacementOutcome(result));
                                                                                         if (operation.kind === "install") {
                                                                                         var pending = Object.assign({}, root.installingPlugins);
                                                                                         delete pending[pluginId];
@@ -3027,7 +3092,7 @@ Singleton {
                                                                                         function _requestPluginReplacement(pluginId, kind, sourceUrl, callback, workingCopy = null) {
                                                                                         if (root._pluginReplacements[pluginId]) {
                                                                                         if (workingCopy)
-                                                                                        return root._completeWorkingCopy(callback, "plugin-replacement-in-progress");
+                                                                                        return root._completeWorkingCopy(callback, "plugin-replacement-in-progress", workingCopy.request, "refused");
                                                                                         if (callback)
                                                                                         Qt.callLater(callback, {
                                                                                         status: "failed",
@@ -3264,7 +3329,7 @@ Singleton {
                                                                                       }
                                                                                         root._finishPluginReplacement(pluginId, operation, failure || result);
                                                                                       });
-                                                                                      }, false, operation, runtime);
+                                                                                      }, false, operation, runtime, failure ? null : operation.workingCopy?.request);
                                                                                       }
 
                                                                                         function _restoreWorkingCopy(pluginId, operation) {

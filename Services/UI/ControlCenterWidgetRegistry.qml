@@ -106,12 +106,23 @@ Singleton {
   // Plugin widget registration
 
   // Track plugin widgets separately
-  property var pluginWidgets: ({})
+  property var _pluginSelections: ({})
   property var pluginWidgetMetadata: ({})
 
   // Register a plugin widget
   function registerPluginWidget(pluginId, component, metadata) {
-    if (!pluginId || !component) {
+    return registerPluginSelection(pluginId, {
+                                     component,
+                                     revisionId: null
+                                   }, metadata);
+  }
+
+  function getPluginSelection(id) {
+    return _pluginSelections[id] ?? null;
+  }
+
+  function registerPluginSelection(pluginId, selection, metadata) {
+    if (!pluginId || !selection?.component) {
       Logger.e("ControlCenterWidgetRegistry", "Cannot register plugin widget: invalid parameters");
       return false;
     }
@@ -129,13 +140,13 @@ Singleton {
     nextWidgetMetadata[widgetId] = metadata || {};
     widgetMetadata = nextWidgetMetadata;
 
-    var nextPluginWidgets = Object.assign({}, pluginWidgets);
-    nextPluginWidgets[widgetId] = component;
-    pluginWidgets = nextPluginWidgets;
+    var nextPluginSelections = Object.assign({}, _pluginSelections);
+    nextPluginSelections[widgetId] = selection;
+    _pluginSelections = nextPluginSelections;
 
     // Also add to main widgets object for unified access
     var nextWidgets = Object.assign({}, widgets);
-    nextWidgets[widgetId] = component;
+    nextWidgets[widgetId] = selection.component;
     widgets = nextWidgets;
 
     Logger.i("ControlCenterWidgetRegistry", "Registered plugin widget:", widgetId);
@@ -147,7 +158,7 @@ Singleton {
   function unregisterPluginWidget(pluginId) {
     var widgetId = "plugin:" + pluginId;
 
-    if (!pluginWidgets[widgetId]) {
+    if (!_pluginSelections[widgetId]) {
       Logger.w("ControlCenterWidgetRegistry", "Plugin widget not registered:", widgetId);
       return false;
     }
@@ -162,9 +173,9 @@ Singleton {
     delete nextWidgetMetadata[widgetId];
     widgetMetadata = nextWidgetMetadata;
 
-    var nextPluginWidgets = Object.assign({}, pluginWidgets);
-    delete nextPluginWidgets[widgetId];
-    pluginWidgets = nextPluginWidgets;
+    var nextPluginSelections = Object.assign({}, _pluginSelections);
+    delete nextPluginSelections[widgetId];
+    _pluginSelections = nextPluginSelections;
 
     var nextWidgets = Object.assign({}, widgets);
     delete nextWidgets[widgetId];
@@ -182,7 +193,7 @@ Singleton {
 
   // Get list of plugin widget IDs
   function getPluginWidgets() {
-    return Object.keys(pluginWidgets);
+    return Object.keys(_pluginSelections);
   }
 
   function isCpuIntensive(id) {

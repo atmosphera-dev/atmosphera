@@ -1,0 +1,179 @@
+import QtQuick
+import "PluginLoadReceipt.js" as Receipts
+import "PluginSurface.js" as Surface
+import qs.Services.Plugins as Plugins
+
+// One editor-owned view. Native plugin loading and placement are not involved.
+Item {
+  id: root
+
+  required property string pluginKey
+  required property string entryPoint
+  required property string hostId
+  property QtObject surfaceOwner: root
+  property var placement: ({})
+  property var context: ({})
+  property var hostLayout: ({})
+  property var settingsSnapshot: undefined
+  property var stateSnapshot: undefined
+  property var translationsSnapshot: undefined
+  property var requestHooks: null
+
+  readonly property string viewId: _viewId
+  readonly property string status: _candidate ? "loading" : _receipt?.outcome ?? "idle"
+  readonly property var receipt: _receipt
+  readonly property real preferredWidth: _serving?.implicitWidth ?? 0
+  readonly property real preferredHeight: _serving?.implicitHeight ?? 0
+  readonly property var _contextValues: Surface.previewContext(entryPoint, context, width, height)
+  property PluginSurfaceLease _candidate: null
+  property PluginSurfaceLease _serving: null
+  property var _receipt: null
+  property string _viewId: ""
+  property string _releasePhase: "idle"
+
+  // Host acknowledgement is not the revision's folder-safe callback.
+  signal releaseAcknowledged
+
+  implicitWidth: preferredWidth
+  implicitHeight: preferredHeight
+  clip: true
+
+  PluginSurfaceObservation {
+    registry: Plugins.Service._surfaceRegistry
+    pluginKey: root._serving?.pluginKey ?? root._candidate?.pluginKey ?? root.pluginKey
+    entryPoint: root._serving?.entryPoint ?? root._candidate?.entryPoint ?? root.entryPoint
+    hostKind: "playground"
+    hostId: root.hostId
+    previewOwner: root.surfaceOwner ?? root
+    viewId: root.viewId
+    placement: root.placement
+    revisionId: root._serving?.revision.revisionId ?? root._candidate?.revision.revisionId ?? root.receipt?.requestedRevisionId ?? null
+    mounted: !!root._serving || !!root._candidate || root.status === "failed" || root.status === "refused"
+    status: root._serving ? "instantiated" : root.status
+    visible: status === "instantiated" && !!root._serving.contentItem?.visible && root._serving.contentItem.opacity > 0 && !!root.Window.window?.visible
+  }
+
+  function requestRevision(revision, onReleased = undefined): bool {
+    const request = {
+      pluginKey,
+      root: revision?.root,
+      revisionId: revision?.revisionId ?? null,
+      requestId: revision?.requestId ?? revision?.revisionId ?? null
+    };
+    if (_releasePhase !== "idle") {
+      if (typeof onReleased === "function")
+        Qt.callLater(onReleased, request);
+      return false;
+    }
+    const previous = _candidate;
+    _candidate = null;
+    _receipt = null;
+    previous?.retire();
+
+    const manifest = Plugins.Registry.getPluginManifest(pluginKey);
+    const relativeFile = Surface.relativeEntry(manifest, entryPoint);
+    const entries = Receipts.notAttemptedEntries(manifest);
+    if (!Surface.isVisualEntry(entryPoint) || !relativeFile || !Surface.isRevisionId(request.revisionId) || !Surface.validPaths(request.root, relativeFile)) {
+      const refused = Receipts.entry(entryPoint, relativeFile, "admission", "failed", [
+                                       {
+                                         relativeFile,
+                                         message: "Invalid preview revision, entry path or host"
+                                       }
+                                     ]);
+      publishReceipt(request, "refused", Surface.isVisualEntry(entryPoint) ? Receipts.withEntry(entries, refused) : entries);
+      if (typeof onReleased === "function")
+        Qt.callLater(onReleased, request);
+      return false;
+    }
+
+    _candidate = Plugins.PluginLoader.createPreviewLease(root, {
+                                                           pluginKey,
+                                                           entryPoint,
+                                                           manifest,
+                                                           relativeFile,
+                                                           revision: request,
+                                                           width: Qt.binding(function bindWidth() {
+                                                             return root.width;
+                                                           }),
+                                                           height: Qt.binding(function bindHeight() {
+                                                             return root.height;
+                                                           }),
+                                                           placement: Qt.binding(function bindPlacement() {
+                                                             return root.placement;
+                                                           }),
+                                                           context: Qt.binding(function bindContext() {
+                                                             return root._contextValues;
+                                                           }),
+                                                           hostLayout: Qt.binding(function bindLayout() {
+                                                             return root.hostLayout;
+                                                           }),
+                                                           hooks: requestHooks,
+                                                           settingsSnapshot: settingsSnapshot ?? manifest.metadata?.defaultSettings ?? {},
+                                                           stateSnapshot: stateSnapshot ?? {},
+                                                           translationsSnapshot: translationsSnapshot ?? {},
+                                                           onResult: finishCandidate,
+                                                           onReleased
+                                                         });
+    _candidate.begin();
+    return true;
+  }
+
+  function finishCandidate(candidate, outcome, entry) {
+    if (_releasePhase !== "idle" || _candidate !== candidate || candidate.retired)
+      return;
+    _candidate = null;
+    const entries = Receipts.withEntry(Receipts.notAttemptedEntries(candidate.manifest), entry);
+    if (outcome === "loaded") {
+      const previous = _serving;
+      _serving = candidate;
+      candidate.promoted = true;
+      publishReceipt(candidate.revision, outcome, entries);
+      previous?.retire();
+    } else {
+      publishReceipt(candidate.revision, outcome, entries);
+      candidate.retire();
+    }
+  }
+
+  function publishReceipt(revision, outcome, entries) {
+    _receipt = Receipts.receipt(revision.pluginKey, revision.requestId, revision.revisionId, _serving?.revision.revisionId ?? null, outcome, entries, viewId);
+  }
+
+  function release() {
+    if (_releasePhase !== "idle")
+      return;
+    _releasePhase = "requested";
+    _candidate?.revoke();
+    _serving?.revoke();
+    _releasePhase = "acknowledged";
+    try {
+      releaseAcknowledged();
+    } finally {
+      teardownReleasedLeases();
+    }
+  }
+
+  function teardownReleasedLeases() {
+    _releasePhase = "teardown";
+    const pending = _candidate;
+    const serving = _serving;
+    _candidate = null;
+    _serving = null;
+    if (pending)
+      publishReceipt(pending.revision, "cancelled", Receipts.notAttemptedEntries(pending.manifest));
+    else
+      _receipt = null;
+    try {
+      pending?.retire();
+    } finally {
+      try {
+        serving?.retire();
+      } finally {
+        _releasePhase = "idle";
+      }
+    }
+  }
+
+  Component.onCompleted: _viewId = Plugins.PluginLoader.nextSurfaceId()
+  Component.onDestruction: teardownReleasedLeases()
+}
