@@ -24,6 +24,37 @@ Singleton {
   }
 
   property var _declaredCache: ({})
+  property var _previewCounts: Object.create(null)
+  property int _surfaceSequence: 0
+  function nextSurfaceId(): string {
+    return "surface:" + (++_surfaceSequence);
+  }
+
+  function retainPreviewDeclarations(url) {
+    _previewCounts[url] = (_previewCounts[url] ?? 0) + 1;
+  }
+
+  function releasePreviewDeclarations(url) {
+    if (_previewCounts[url] > 1) {
+      --_previewCounts[url];
+    } else {
+      delete _previewCounts[url];
+      delete _declaredCache[url];
+    }
+  }
+
+  // Factories created from the singleton outlive individual host Items. In
+  // particular, DeferredDelete can finish after the owner's window is gone.
+  function createPreviewLease(parent, properties): PluginSurfaceLease {
+    const lease = leaseFactory.createObject(root, properties) as PluginSurfaceLease;
+    lease.parent = parent;
+    return lease;
+  }
+
+  Component {
+    id: leaseFactory
+    PluginSurfaceLease {}
+  }
 
   function _hasOwn(obj, name) {
     return obj !== null && obj !== undefined && Object.prototype.hasOwnProperty.call(obj, name);
@@ -70,6 +101,10 @@ Singleton {
     if (!item || !context)
       return;
     Service.retainPluginEntry(item);
+    assignContext(item, entryPoint, context);
+  }
+
+  function assignContext(item, entryPoint, context) {
     var names = PluginContract.contextNames(entryPoint);
     for (var i = 0; i < names.length; i++) {
       var name = names[i];

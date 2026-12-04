@@ -1,7 +1,9 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Effects
 import Quickshell
 import "../../Helpers/DesktopWidgetGeometry.js" as Geometry
+import "../../Services/Plugins/PluginSurface.js" as Surface
 import qs.Commons
 import qs.Services.Plugins
 import qs.Services.UI
@@ -14,11 +16,14 @@ Item {
   property var widgetData: null
   property int widgetIndex: -1
   property QtObject _menuApi: null
+  readonly property bool _island: Surface.isIslandItem(root)
+  readonly property bool _editMode: !_island && DesktopWidgetRegistry.editMode
 
   readonly property PluginViewPresentation _pluginPresentation: PluginViewPresentation {
     view: root
     api: root._menuApi
     screen: root.screen
+    available: !root._island
     placementKey: root.layoutOwner + ":" + root.widgetIndex + ":" + (root.widgetData?.id ?? "")
     extraRows: root.contextMenuModel
     triggerExtra: (action, popup) => root.captureContextMenuAction(popup)(action)
@@ -46,7 +51,7 @@ Item {
   readonly property real scaleUpdateThreshold: 0.015
   readonly property real cornerScaleSensitivity: 0.0003  // Much lower sensitivity for corner handles
 
-  readonly property string layoutOwner: DesktopWidgetRegistry.ownerForScreen(screen?.name || "")
+  readonly property string layoutOwner: _island ? "" : DesktopWidgetRegistry.ownerForScreen(screen?.name || "")
 
   QtObject {
     id: internal
@@ -92,7 +97,7 @@ Item {
   }
 
   function updateWidgetData(properties, capturedEditor) {
-    if (widgetIndex < 0 || !screen || !screen.name) {
+    if (_island || widgetIndex < 0 || !screen || !screen.name) {
       return false;
     }
     return DesktopWidgetRegistry.updateWidgetData(layoutOwner, widgetIndex, properties, function () {
@@ -102,6 +107,8 @@ Item {
   }
 
   function openWidgetSettings() {
+    if (_island)
+      return false;
     // Pass current on-screen rect so dialog can position itself beside the widget
     DesktopWidgetRegistry.openWidgetSettings(screen, widgetIndex, widgetData.id, widgetData, undefined, root.x, root.y, root.width, root.height);
   }
@@ -122,6 +129,10 @@ Item {
 
   // The popup callback survives delegate replacement without looking up a new row.
   function captureContextMenuAction(popup) {
+    if (_island)
+      return function refuseIslandAction() {
+        return false;
+      };
     var capturedScreen = root.screen;
     var index = root.widgetIndex;
     var owner = root.layoutOwner;
@@ -205,9 +216,9 @@ Item {
     id: decorationRect
     anchors.fill: parent
     anchors.margins: -outlineMargin
-    color: DesktopWidgetRegistry.editMode ? Qt.rgba(AtmoColor.mPrimary.r, AtmoColor.mPrimary.g, AtmoColor.mPrimary.b, 0.1) : "transparent"
-    border.color: (DesktopWidgetRegistry.editMode || internal.isDragging) ? (internal.isDragging ? AtmoColor.mOutline : AtmoColor.mPrimary) : "transparent"
-    border.width: DesktopWidgetRegistry.editMode ? 3 : 0
+    color: root._editMode ? Qt.rgba(AtmoColor.mPrimary.r, AtmoColor.mPrimary.g, AtmoColor.mPrimary.b, 0.1) : "transparent"
+    border.color: (root._editMode || internal.isDragging) ? (internal.isDragging ? AtmoColor.mOutline : AtmoColor.mPrimary) : "transparent"
+    border.width: root._editMode ? 3 : 0
     radius: Math.min(Math.round(Style.radiusL * root.widgetScale), Style.radiusL, width / 2, height / 2)
     z: -1
   }
@@ -291,7 +302,7 @@ Item {
     id: dragArea
     anchors.fill: parent
     z: 1000
-    visible: DesktopWidgetRegistry.editMode
+    visible: root._editMode
     cursorShape: internal.isDragging ? Qt.ClosedHandCursor : Qt.OpenHandCursor
     hoverEnabled: true
     acceptedButtons: Qt.LeftButton
@@ -365,7 +376,7 @@ Item {
     id: contextMenuArea
     anchors.fill: parent
     z: 1001
-    visible: true
+    visible: !root._island
     acceptedButtons: Qt.RightButton
     hoverEnabled: true
 
@@ -436,7 +447,7 @@ Item {
       required property var modelData
       required property int index
 
-      visible: DesktopWidgetRegistry.editMode && !internal.isDragging
+      visible: root._editMode && !internal.isDragging
       // Position handles at corners of decoration rectangle (which extends by outlineMargin)
       x: modelData.xMult === 0 ? -outlineMargin : (root.width + outlineMargin - cornerHandleSize)
       y: modelData.yMult === 0 ? -outlineMargin : (root.height + outlineMargin - cornerHandleSize)
