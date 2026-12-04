@@ -236,17 +236,22 @@ Singleton {
     }
   }
 
+  function _workingCopyOwnerAvailable(ownerPluginId) {
+    const ownerOperation = root._pluginReplacements[ownerPluginId];
+    return Registry.isPluginEnabled(ownerPluginId) && Registry.isPluginDownloaded(ownerPluginId) && ownerOperation?.kind !== "disable" && ownerOperation?.kind !== "remove";
+  }
+
   function setPluginWorkingCopy(pluginId, dir, ownerPluginId = "", callback = null, options = null) {
     const request = root._workingCopyRequest(pluginId, dir, options);
-    const ownerOperation = root._pluginReplacements[ownerPluginId];
-    if (ownerPluginId && (!Registry.isPluginEnabled(ownerPluginId) || !Registry.isPluginDownloaded(ownerPluginId) || ownerOperation?.kind === "disable" || ownerOperation?.kind === "remove"))
+    if (ownerPluginId && !root._workingCopyOwnerAvailable(ownerPluginId))
       return root._completeWorkingCopy(callback, "plugin-owner-unavailable", request, "refused");
     const directory = Registry.validatePluginWorkingCopy(pluginId, dir);
     return directory ? root._requestPluginWorkingCopy(pluginId, directory, ownerPluginId, callback, false, request) : root._completeWorkingCopy(callback, "plugin-working-copy-invalid", request, "refused");
   }
 
   function clearPluginWorkingCopy(pluginId, callback = null, options = null) {
-    return root._requestPluginWorkingCopy(pluginId, "", "", callback, false, root._workingCopyRequest(pluginId, Registry.getInstalledPluginDir(pluginId), options));
+    const owner = typeof options?.ownerPluginId === "string" ? options.ownerPluginId : "";
+    return root._requestPluginWorkingCopy(pluginId, "", owner, callback, false, root._workingCopyRequest(pluginId, Registry.getInstalledPluginDir(pluginId), options));
   }
 
   function _workingCopyRequest(pluginId, directory, options = null) {
@@ -271,17 +276,33 @@ Singleton {
     return !error;
   }
 
-  // True means accepted; the receipt attests that the runtime is serving.
+  function _inactiveWorkingCopyError(pluginId, dir, owner, callback, releaseInactive, previous) {
+    // An inactive selection must not pass a live consumer or a pending load.
+    if (root._settingsOwners[pluginId] || root._pluginLoads[pluginId] || root.isPluginLoaded(pluginId))
+      return "plugin-not-enabled";
+    // Keep callback-less legacy calls and service-owned teardown unchanged.
+    if (!callback || releaseInactive)
+      return null;
+    if (!owner)
+      return "plugin-not-enabled";
+    if (Registry.isRetired(pluginId) || !Registry.isPluginDownloaded(pluginId))
+      return "plugin-working-copy-invalid";
+    if (!root._workingCopyOwnerAvailable(owner))
+      return "plugin-owner-unavailable";
+    // A set arrives only after validation; a clear must name the dormant owner.
+    return !dir && previous?.owner !== owner ? "plugin-working-copy-owner-mismatch" : null;
+  }
+
+  // True means accepted; the receipt distinguishes selection from serving.
   function _requestPluginWorkingCopy(pluginId, dir, owner, callback, releaseInactive = false, request = null) {
     request = request || root._workingCopyRequest(pluginId, dir || Registry.getInstalledPluginDir(pluginId));
     if (root._pluginReplacements[pluginId] || root._retiringPlugins[pluginId])
       return root._completeWorkingCopy(callback, "plugin-replacement-in-progress", request, "refused");
     const previous = Registry.workingCopySelection(pluginId);
     if (!Registry.isPluginEnabled(pluginId)) {
-      // Legacy callers can still select bytes for the next enable. An owner
-      // teardown can also release an inactive selection with no consumers.
-      if ((callback && !releaseInactive) || root._settingsOwners[pluginId] || root._pluginLoads[pluginId] || root.isPluginLoaded(pluginId))
-        return root._completeWorkingCopy(callback, "plugin-not-enabled", request, "refused");
+      const error = root._inactiveWorkingCopyError(pluginId, dir, owner, callback, releaseInactive, previous);
+      if (error)
+        return root._completeWorkingCopy(callback, error, request, "refused");
       Registry.selectPluginWorkingCopy(pluginId, dir, owner);
       return root._completeWorkingCopy(callback, null, request, "selected-not-loaded");
     }
@@ -299,7 +320,7 @@ Singleton {
                                                                      dir: api.pluginDir
                                                                    } : null,
                                             dir,
-                                            owner
+                                            owner: dir ? owner : ""
                                           });
   }
 
