@@ -82,6 +82,7 @@ Services/Networking/NmIpConfig.qml
 Services/Networking/NmProfile.qml
 Services/Networking/NmSsid.js
 Services/Networking/NmState.qml
+Services/Plugins/PluginShellRequests.js
 Services/Power/PowerProfileService.qml
 Services/System/HostService.qml
 Services/System/ProgramCheckerService.qml
@@ -99,6 +100,7 @@ Services/UI/ImageInput.qml
 Services/UI/ImageOriginalStore.qml
 Services/UI/ImageRetention.qml
 Services/UI/PanelService.qml
+Services/UI/SettingsPanelService.qml
 Services/UI/ToastService.qml
 Services/UI/TooltipService.qml
 Services/UI/WallhavenService.qml
