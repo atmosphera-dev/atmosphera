@@ -1762,8 +1762,6 @@
       "automation-random-wallpaper-description": "Plan willekeurige achtergrondwissels op vaste intervallen.",
       "automation-scheduled-change-description": "Wissel automatisch achtergronden op vaste intervallen.",
       "automation-scheduled-change-label": "Geplande wissel",
-      "look-feel-edge-smoothness-description": "Past een zacht, vervaagd effect toe op de rand van overgangen.",
-      "look-feel-edge-smoothness-label": "Overgangsranden verzachten",
       "look-feel-fill-color-description": "Kies een vulkleur die achter de achtergrond kan verschijnen.",
       "look-feel-fill-mode-description": "Selecteer hoe de afbeelding moet schalen om overeen te komen met de resolutie van je monitor.",
       "look-feel-fill-mode-label": "Vulmodus",

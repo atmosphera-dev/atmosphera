@@ -1762,8 +1762,6 @@
       "automation-random-wallpaper-description": "Planifiez des changements de fond d'écran aléatoires à intervalles réguliers.",
       "automation-scheduled-change-description": "Changer automatiquement les fonds d'écran à intervalles réguliers.",
       "automation-scheduled-change-label": "Changement programmé",
-      "look-feel-edge-smoothness-description": "Applique un effet de flou progressif au bord des transitions.",
-      "look-feel-edge-smoothness-label": "Adoucir le bord de la transition",
       "look-feel-fill-color-description": "Choisissez une couleur de remplissage qui peut apparaître derrière le fond d'écran.",
       "look-feel-fill-mode-description": "Sélectionnez comment l'image doit être mise à l'échelle pour correspondre à la résolution de votre moniteur.",
       "look-feel-fill-mode-label": "Mode de remplissage",

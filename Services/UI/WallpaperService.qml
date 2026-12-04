@@ -3,8 +3,11 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/WallpaperOutput.js" as WallpaperOutput
 import "../../Helpers/WallpaperSelection.js" as WallpaperSelection
+import "../../Helpers/WallpaperWorkspace.js" as WallpaperWorkspace
 import qs.Commons
+import qs.Services.Compositor
 import qs.Services.Power
 import qs.Services.Theming
 import qs.Services.UI
@@ -13,8 +16,33 @@ Singleton {
   id: root
 
   readonly property ListModel fillModeModel: ListModel {}
+  // Keep the settings choices and the drawer's easing lookup in sync. The
+  // keys are also the values saved by the retired Parallax Wallpaper plugin.
+  readonly property var _parallaxEasings: ({
+                                             Linear: Easing.Linear,
+                                             InQuad: Easing.InQuad,
+                                             OutQuad: Easing.OutQuad,
+                                             InOutQuad: Easing.InOutQuad,
+                                             InCubic: Easing.InCubic,
+                                             OutCubic: Easing.OutCubic,
+                                             InOutCubic: Easing.InOutCubic,
+                                             InQuart: Easing.InQuart,
+                                             OutQuart: Easing.OutQuart,
+                                             InOutQuart: Easing.InOutQuart,
+                                             InExpo: Easing.InExpo,
+                                             OutExpo: Easing.OutExpo,
+                                             InOutExpo: Easing.InOutExpo
+                                           })
+  readonly property var parallaxEasingModel: Object.keys(_parallaxEasings).map(key => ({
+    key: key,
+    name: I18n.tr("panels.wallpaper.parallax-easing." + key)
+  }))
   readonly property string defaultDirectory: Settings.preprocessPath(Settings.data.wallpaper.directory)
   readonly property string solidColorPrefix: "solid://"
+
+  function parallaxEasing(key) {
+    return WallpaperWorkspace.easing(_parallaxEasings, key, Easing.OutCubic);
+  }
 
   // All available wallpaper transitions
   readonly property ListModel transitionsModel: ListModel {}
@@ -24,11 +52,15 @@ Singleton {
                                                      "length": transitionsModel.count
                                                    }, (_, i) => transitionsModel.get(i).key).filter(key => key !== "random" && key != "none")
 
-  property var wallpaperLists: ({})
-  property int scanningCount: 0
+  readonly property int scanningCount: WallpaperLibrary.scanningCount
 
   // Cache for current wallpapers - can be updated directly since we use signals for notifications
   property var currentWallpapers: ({})
+  property var _workspaceWallpapers: ({})
+  property var _activeWorkspaceKeys: ({})
+  property var _firstWorkspaceKeys: ({})
+  property var _colorPaths: ({})
+  readonly property bool perWorkspace: Settings.data.wallpaper.workspaceMode === "perWorkspace"
 
   // A selection is intent until the shared still renderer acknowledges Ready.
   // Reservations are per screen and appearance; unrelated selections coexist.
@@ -46,11 +78,11 @@ Singleton {
   property bool isInitialized: false
   property string wallpaperCacheFile: ""
 
-  readonly property bool scanning: (scanningCount > 0)
   property string defaultWallpaper: ""
 
   // Signals for reactive UI updates
   signal wallpaperChanged(string screenName, string path)
+  signal colorWallpaperChanged(string screenName)
   // Emitted when a wallpaper changes
   signal wallpaperProcessingComplete(string screenName, string path, string cachedPath)
   // Emitted when wallpaper processing (resize/cache) is complete. cachedPath is the resized version.
@@ -61,7 +93,6 @@ Singleton {
   // Emitted when available wallpapers list changes
 
   // Browse mode: track current browse path per screen (separate from root directory)
-  property var currentBrowsePaths: ({})
 
   // Wallpaper panel: which appearance slot (light/dark) new selections apply to — like picking a monitor tab
   property string wallpaperSelectionAppearance: "light"
@@ -70,7 +101,12 @@ Singleton {
   property var pendingFavoriteSchemeRefresh: null
 
   // Signal emitted when browse path changes for a screen
-  signal browsePathChanged(string screenName, string path)
+  Connections {
+    target: WallpaperLibrary
+    function onEntriesChanged(screenName, count) {
+      root.wallpaperListChanged(screenName, count);
+    }
+  }
 
   // Rescan when wallpaper pools register/unregister (plugin load happens
   // after the boot-time scan, so pools would otherwise never reach the lists)
@@ -115,36 +151,22 @@ Singleton {
     }
   }
 
+  function _handleDirectoryChange(modeChanged) {
+    usedRandomWallpapers = {};
+    const defaultOnly = !modeChanged && Settings.data.wallpaper.enableMultiMonitorDirectories;
+    const names = WallpaperSelection.directoryChangeScreens(Quickshell.screens, defaultOnly, root.getMonitorConfig);
+    WallpaperLibrary.refreshAfterDirectoryChange(names);
+    for (const name of names)
+      wallpaperDirectoryChanged(name, modeChanged ? getMonitorDirectory(name) : defaultDirectory);
+  }
+
   Connections {
     target: Settings.data.wallpaper
     function onDirectoryChanged() {
-      root.usedRandomWallpapers = {};
-      root.refreshWallpapersList();
-      // Emit directory change signals for monitors using the default directory
-      if (!Settings.data.wallpaper.enableMultiMonitorDirectories) {
-        // All monitors use the main directory
-        for (var i = 0; i < Quickshell.screens.length; i++) {
-          root.wallpaperDirectoryChanged(Quickshell.screens[i].name, root.defaultDirectory);
-        }
-      } else {
-        // Only monitors without custom directories are affected
-        for (var i = 0; i < Quickshell.screens.length; i++) {
-          var screenName = Quickshell.screens[i].name;
-          var monitor = root.getMonitorConfig(screenName);
-          if (!monitor || !monitor.directory) {
-            root.wallpaperDirectoryChanged(screenName, root.defaultDirectory);
-          }
-        }
-      }
+      root._handleDirectoryChange(false);
     }
     function onEnableMultiMonitorDirectoriesChanged() {
-      root.usedRandomWallpapers = {};
-      root.refreshWallpapersList();
-      // Notify all monitors about potential directory changes
-      for (var i = 0; i < Quickshell.screens.length; i++) {
-        var screenName = Quickshell.screens[i].name;
-        root.wallpaperDirectoryChanged(screenName, root.getMonitorDirectory(screenName));
-      }
+      root._handleDirectoryChange(true);
     }
     function onAutomationEnabledChanged() {
       root.toggleRandomWallpaper();
@@ -161,7 +183,7 @@ Singleton {
     }
     function onViewModeChanged() {
       // Reset browse paths to root when mode changes
-      root.currentBrowsePaths = {};
+      WallpaperLibrary.resetBrowsePaths();
       root.refreshWallpapersList();
     }
     function onShowHiddenFilesChanged() {
@@ -180,6 +202,7 @@ Singleton {
           root.wallpaperChanged(screenName, root.getWallpaper(screenName) || root.defaultWallpaper);
         }
       }
+      root._notifyColorWallpapersChanged();
     }
     function onSolidColorChanged() {
       if (Settings.data.wallpaper.useSolidColor) {
@@ -189,6 +212,7 @@ Singleton {
           root.wallpaperChanged(Quickshell.screens[i].name, solidPath);
         }
       }
+      root._notifyColorWallpapersChanged();
     }
     function onSortOrderChanged() {
       root.refreshWallpapersList();
@@ -213,6 +237,72 @@ Singleton {
       root.reapplyFavoriteThemeForActiveWallpaper();
       root._notifyAllWallpapersChanged();
     }
+  }
+
+  onPerWorkspaceChanged: {
+    if (!isInitialized)
+      return;
+    _cancelWallpaperChanges(function publishWorkspaceModeRoutes() {
+      root._alphabeticalPaths = {};
+      root._refreshWorkspaceRoutes(true);
+    });
+    saveTimer.restart();
+    _notifyAllWallpapersChanged();
+    if (!perWorkspace)
+      _colorPaths = {};
+  }
+
+  Connections {
+    target: CompositorService
+    function onWorkspaceChanged() {
+      root._refreshWorkspaceRoutes(false);
+    }
+  }
+
+  Connections {
+    target: Quickshell
+    function onScreensChanged() {
+      root._refreshWorkspaceRoutes(false);
+      root.refreshWallpapersList();
+    }
+  }
+
+  function _workspaceKey(screenName) {
+    return WallpaperWorkspace.activeKey(perWorkspace, _activeWorkspaceKeys, screenName);
+  }
+
+  function _refreshWorkspaceRoutes(quiet) {
+    if (!isInitialized || !perWorkspace)
+      return;
+    const compositor = CompositorService;
+    const model = compositor.workspaces;
+    const rows = compositor.isNiri ? compositor.snapshot.workspaces : Array.from({
+                                                                                   length: model.count
+                                                                                 }, (_, i) => model.get(i));
+    const old = _activeWorkspaceKeys;
+    const routes = WallpaperWorkspace.routes(rows, Quickshell.screens, compositor.isNiri, compositor.globalWorkspaces, compositor.isLabwc || compositor.isExtWorkspace);
+    _firstWorkspaceKeys = routes.first;
+    _activeWorkspaceKeys = routes.active;
+    if (JSON.stringify(old) !== JSON.stringify(routes.active)) {
+      saveTimer.restart();
+      if (!quiet)
+        _notifyWorkspaceRouteChanges(old, routes.active);
+    }
+    _notifyColorWallpapersChanged();
+  }
+
+  function _notifyWorkspaceRouteChanges(old, active) {
+    for (const name of WallpaperWorkspace.changedScreens(Quickshell.screens, old, active))
+      wallpaperChanged(name, getWallpaper(name));
+  }
+
+  function _notifyColorWallpapersChanged() {
+    if (!isInitialized || !perWorkspace)
+      return;
+    const update = WallpaperWorkspace.colorPaths(Quickshell.screens, _colorPaths, root.getColorWallpaper);
+    _colorPaths = update.next;
+    for (const name of update.changed)
+      colorWallpaperChanged(name);
   }
 
   Connections {
@@ -369,22 +459,7 @@ Singleton {
   }
 
   function _pathsFromEntry(entry) {
-    if (!entry) {
-      return {
-        light: "",
-        dark: ""
-      };
-    }
-    if (typeof entry === "string") {
-      return {
-        light: entry,
-        dark: entry
-      };
-    }
-    return {
-      light: entry.light || "",
-      dark: entry.dark || ""
-    };
+    return WallpaperOutput.pathsFromEntry(entry);
   }
 
   function _cloneWallpaperEntry(entry) {
@@ -428,10 +503,7 @@ Singleton {
   }
 
   function _defaultAppearanceSlotForChange(slot) {
-    if (slot === "light" || slot === "dark") {
-      return slot;
-    }
-    return Settings.data.colorSchemes.darkMode ? "dark" : "light";
+    return WallpaperSelection.resolveChangeSlot(slot, Settings.data.colorSchemes.darkMode);
   }
 
   function getWallpaperPathForSlot(screenName, appearanceSlot) {
@@ -439,7 +511,7 @@ Singleton {
       return createSolidColorPath(Settings.data.wallpaper.solidColor.toString());
     }
     var slot = _normalizeAppearanceSlot(appearanceSlot);
-    var entry = currentWallpapers[screenName];
+    var entry = _workspaceWallpapers[_workspaceKey(screenName)] || currentWallpapers[screenName];
     if (!entry) {
       return "";
     }
@@ -457,6 +529,12 @@ Singleton {
       out[n] = getWallpaper(n);
     }
     return out;
+  }
+
+  // Profile capture keeps both saved appearances, including disconnected
+  // outputs and deliberately empty slots. Do not return service-owned entries.
+  function wallpaperSnapshot() {
+    return WallpaperOutput.snapshot(currentWallpapers);
   }
 
   function _ensureObjectWallpaperEntries() {
@@ -507,6 +585,7 @@ Singleton {
       var n = Quickshell.screens[i].name;
       root.wallpaperChanged(n, getWallpaper(n));
     }
+    _notifyColorWallpapersChanged();
   }
 
   // -------------------------------------------------------------------
@@ -567,16 +646,19 @@ Singleton {
 
     // Update Settings with new array to ensure proper persistence
     Settings.data.wallpaper.monitorDirectories = newMonitors.slice();
+    WallpaperLibrary.navigateToRoot(screenName);
     root.wallpaperDirectoryChanged(screenName, Settings.preprocessPath(directory));
   }
 
   // -------------------------------------------------------------------
   // Get specific monitor wallpaper - now from cache
-  function getWallpaper(screenName) {
+  function getWallpaper(screenName, readOnly = false) {
     // Return solid color path when in solid color mode
     if (Settings.data.wallpaper.useSolidColor) {
       return createSolidColorPath(Settings.data.wallpaper.solidColor.toString());
     }
+    if (perWorkspace)
+      return _getWorkspaceWallpaper(screenName, _workspaceKey(screenName));
     var entry = currentWallpapers[screenName];
     if (entry) {
       var effective = _entryToEffectivePath(entry);
@@ -586,7 +668,7 @@ Singleton {
     }
 
     // Try to inherit wallpaper from another active screen
-    var inherited = _inheritWallpaperFromExistingScreen(screenName);
+    var inherited = _inheritWallpaperFromExistingScreen(screenName, readOnly || !!entry);
     if (inherited) {
       return inherited;
     }
@@ -596,28 +678,49 @@ Singleton {
     return result;
   }
 
+  function _getWorkspaceWallpaper(screenName, key) {
+    return WallpaperSelection.workspacePath(_workspaceWallpapers[key], currentWallpapers, Quickshell.screens, screenName, Settings.data.colorSchemes.darkMode, defaultWallpaper);
+  }
+
+  function getColorWallpaper(screenName) {
+    return WallpaperSelection.colorWallpaper(screenName, perWorkspace, Settings.data.wallpaper.useSolidColor, _firstWorkspaceKeys, root.getWallpaper, root._getWorkspaceWallpaper);
+  }
+
   // -------------------------------------------------------------------
-  function changeWallpaper(path, screenName, appearanceSlot, onComplete, retentionDirectory, onSettled, automatic) {
+  function changeWallpaper(path, screenName, appearanceSlot, onComplete, retentionDirectory, onSettled, automatic, scope) {
+    if (WallpaperOutput.invalidTarget(scope, screenName, appearanceSlot)) {
+      _rejectWallpaperChange(onSettled, "invalid-target");
+      return null;
+    }
+    const restoreOutput = scope === "output";
+    const clearSlot = WallpaperOutput.clearsSlot(restoreOutput, path);
     // Setup supplies no explicit destination; capture the configured directory
     // with remote intent instead of submitting HTTP to local-only validation.
     if (!retentionDirectory && /^https?:\/\//i.test(String(path)))
       retentionDirectory = Settings.preprocessPath(Settings.data.wallpaper.directory) || Settings.defaultWallpapersDirectory;
-    if (!path) {
+    if (!path && !clearSlot) {
       _rejectWallpaperChange(onSettled, "empty-source");
       return null;
     }
     var slot = _defaultAppearanceSlotForChange(appearanceSlot);
-    var names = new Set();
+    const capability = CompositorService.getWorkspaceRouting();
+    const names = new Set();
     if (screenName !== undefined) {
       names.add(screenName);
     } else {
-      Object.keys(currentWallpapers).forEach(name => names.add(name));
+      // In routed mode, cached entries for disconnected outputs are not
+      // selections and cannot participate in the all-outputs admission check.
+      if (!WallpaperWorkspace.usesWorkspaceSlots(perWorkspace, capability) || automatic === true)
+        Object.keys(currentWallpapers).forEach(name => names.add(name));
       for (var i = 0; i < Quickshell.screens.length; i++) {
         names.add(Quickshell.screens[i].name);
       }
     }
-    if (!names.size) {
-      _rejectWallpaperChange(onSettled, "no-target");
+    const selection = WallpaperWorkspace.requestTargets(names, perWorkspace, restoreOutput, automatic, capability, _activeWorkspaceKeys);
+    if (selection.reason) {
+      if (selection.reason === "workspace-route-unavailable")
+        ToastService.showError(I18n.tr("widgets.file-picker.preview-unavailable"), "The active workspace is temporarily unavailable. Try again when it is ready.");
+      _rejectWallpaperChange(onSettled, selection.reason);
       return null;
     }
     var ticket = {
@@ -626,7 +729,9 @@ Singleton {
       path: String(path),
       slot: slot,
       slots: Settings.data.wallpaper.linkLightAndDarkWallpapers ? ["light", "dark"] : [slot],
-      targets: Array.from(names),
+      restoreOutput: restoreOutput,
+      targets: selection.targets,
+      workspaceKeys: selection.keys,
       request: null,
       completed: onComplete,
       settled: onSettled,
@@ -637,7 +742,7 @@ Singleton {
     _wallpaperChanges[ticket.id] = ticket;
     ticket.targets.forEach(function (name) {
       ticket.slots.forEach(function (appearance) {
-        root._wallpaperReservations[JSON.stringify([name, appearance])] = ticket.id;
+        root._wallpaperReservations[root._reservationKey(ticket, name, appearance)] = ticket.id;
       });
     });
     Object.keys(_wallpaperChanges).forEach(function (id) {
@@ -649,10 +754,10 @@ Singleton {
     // A retired ticket must never start a new, now-unowned decoder interest.
     if (_wallpaperChanges[ticket.id] !== ticket)
       return ticket;
-    if (isSolidColorPath(ticket.path)) {
+    if (clearSlot || isSolidColorPath(ticket.path)) {
       // callLater coalesces the same function; independent tickets must each settle.
       Qt.callLater(() => root._completeWallpaperChange(ticket, ticket.path, true, {
-                                                         format: "solid"
+                                                         format: clearSlot ? "empty-slot" : "solid"
                                                        }));
     } else if (retentionDirectory) {
       ticket.request = ImageCacheService.retainImage(ticket.path, retentionDirectory, function (output, success, detail) {
@@ -671,9 +776,13 @@ Singleton {
       return [];
     return ticket.targets.filter(function (name) {
       return ticket.slots.every(function (slot) {
-        return root._wallpaperReservations[JSON.stringify([name, slot])] === ticket.id;
+        return root._wallpaperReservations[root._reservationKey(ticket, name, slot)] === ticket.id;
       });
     });
+  }
+
+  function _reservationKey(ticket, name, slot) {
+    return WallpaperWorkspace.reservationKey(ticket.workspaceKeys, name, slot);
   }
 
   function _rejectWallpaperChange(callback, code) {
@@ -711,7 +820,7 @@ Singleton {
     delete _wallpaperChanges[ticket.id];
     ticket.targets.forEach(function (name) {
       ticket.slots.forEach(function (slot) {
-        var key = JSON.stringify([name, slot]);
+        var key = root._reservationKey(ticket, name, slot);
         if (root._wallpaperReservations[key] === ticket.id)
           delete root._wallpaperReservations[key];
       });
@@ -729,8 +838,12 @@ Singleton {
                              });
   }
 
-  function _cancelWallpaperChanges() {
-    Object.keys(_wallpaperChanges).forEach(id => root.cancelWallpaperChange(root._wallpaperChanges[id], "superseded"));
+  function _cancelWallpaperChanges(publishState) {
+    WallpaperWorkspace.retireChanges(_wallpaperChanges, root._releaseWallpaperChange, publishState, function settleRetired(ticket) {
+      root._settleWallpaperChange(ticket, "cancelled", [], {
+                                    code: "superseded"
+                                  });
+    });
   }
 
   function _completeWallpaperChange(ticket, output, success, detail) {
@@ -746,7 +859,7 @@ Singleton {
                              });
       return;
     }
-    if (!success || !output) {
+    if (!success || (!output && !WallpaperOutput.clearsSlot(ticket.restoreOutput, ticket.path))) {
       var reason = detail && detail.reason ? detail.reason : "The wallpaper could not be displayed";
       names.forEach(name => root.wallpaperChangeFailed(name, ticket.path, reason));
       Logger.w("Wallpaper", reason);
@@ -763,10 +876,14 @@ Singleton {
       ticket.path = detail.originalPath;
     else if (!isSolidColorPath(ticket.path))
       ticket.path = output;
-    names.forEach(name => root._saveOutgoingFavorites(ticket.path, name, ticket.slot));
-    if (Settings.data.wallpaper.useSolidColor)
-      Settings.data.wallpaper.useSolidColor = false;
-    names.forEach(name => root._setWallpaper(name, ticket.path, ticket.slot));
+    if (ticket.restoreOutput) {
+      root._setWallpaper(names[0], ticket.path, ticket.slot, undefined, true);
+    } else {
+      names.forEach(name => root._saveOutgoingFavorites(ticket.path, name, ticket.slot, ticket.workspaceKeys[name]));
+      if (Settings.data.wallpaper.useSolidColor)
+        Settings.data.wallpaper.useSolidColor = false;
+      names.forEach(name => root._setWallpaper(name, ticket.path, ticket.slot, ticket.workspaceKeys[name]));
+    }
     try {
       if (ticket.completed)
         ticket.completed(true, names, detail);
@@ -775,30 +892,10 @@ Singleton {
     }
   }
 
-  // UI selection applies its favorite theme only to an accepted color monitor.
-  // Automation/IPC keep their existing changeWallpaper policy.
-  function selectWallpaper(path, screenName, appearanceSlot) {
-    var slot = _defaultAppearanceSlotForChange(appearanceSlot);
-    return changeWallpaper(path, screenName, slot, function (success, names) {
-      if (success)
-        names.forEach(name => root.applyFavoriteTheme(path, name, slot));
-    });
-  }
-
-  function selectRemoteWallpaper(source, directory, screenName, appearanceSlot, onComplete) {
-    var slot = _defaultAppearanceSlotForChange(appearanceSlot);
-    return changeWallpaper(source, screenName, slot, function (success, names, detail) {
-      if (success)
-        names.forEach(name => root.applyFavoriteTheme(detail.originalPath, name, slot));
-      if (onComplete)
-        onComplete(success, names, detail);
-    }, directory);
-  }
-
   // -------------------------------------------------------------------
   // Save the color scheme of any favorited wallpapers that are about
   // to be replaced, while the current settings still reflect them.
-  function _saveOutgoingFavorites(newPath, screenName, appearanceSlot) {
+  function _saveOutgoingFavorites(newPath, screenName, appearanceSlot, workspaceKey) {
     var paths = [];
     var slot = _normalizeAppearanceSlot(appearanceSlot);
 
@@ -831,7 +928,12 @@ Singleton {
       }
     }
 
-    if (screenName !== undefined) {
+    if (workspaceKey) {
+      const monitor = Settings.data.colorSchemes.monitorForColors || Quickshell.screens[0]?.name;
+      if (workspaceKey !== _firstWorkspaceKeys[monitor])
+        return;
+      collectFromEntry(_workspaceWallpapers[workspaceKey] || currentWallpapers[monitor]);
+    } else if (screenName !== undefined) {
       collectFromEntry(currentWallpapers[screenName]);
     } else {
       var names = new Set(Object.keys(currentWallpapers));
@@ -864,7 +966,7 @@ Singleton {
   }
 
   // -------------------------------------------------------------------
-  function _inheritWallpaperFromExistingScreen(screenName) {
+  function _inheritWallpaperFromExistingScreen(screenName, readOnly) {
     for (var i = 0; i < Quickshell.screens.length; i++) {
       var otherName = Quickshell.screens[i].name;
       if (otherName === screenName) {
@@ -875,16 +977,19 @@ Singleton {
         continue;
       }
       var cloned = _cloneWallpaperEntry(entry);
-      if (_entriesEqual(currentWallpapers[screenName], cloned)) {
-        return _entryToEffectivePath(cloned);
+      const effective = _entryToEffectivePath(cloned);
+      if (!effective)
+        continue;
+      if (readOnly || _entriesEqual(currentWallpapers[screenName], cloned)) {
+        return effective;
       }
       currentWallpapers[screenName] = cloned;
       saveTimer.restart();
-      root.wallpaperChanged(screenName, _entryToEffectivePath(cloned));
+      root.wallpaperChanged(screenName, effective);
       if (randomWallpaperTimer.running) {
         randomWallpaperTimer.restart();
       }
-      return _entryToEffectivePath(cloned);
+      return effective;
     }
     return "";
   }
@@ -912,15 +1017,24 @@ Singleton {
       }
       currentWallpapers[name] = merged;
       saveTimer.restart();
-      root.wallpaperChanged(name, eff);
+      if (!root.perWorkspace)
+        root.wallpaperChanged(name, eff);
     });
+    for (const key of Object.keys(_workspaceWallpapers)) {
+      const path = _entryToEffectivePath(_workspaceWallpapers[key]);
+      if (path)
+        _workspaceWallpapers[key] = {
+          light: path,
+          dark: path
+        };
+    }
     if (randomWallpaperTimer.running) {
       randomWallpaperTimer.restart();
     }
   }
 
-  function _setWallpaper(screenName, path, appearanceSlot) {
-    if (path === "" || path === undefined) {
+  function _setWallpaper(screenName, path, appearanceSlot, workspaceKey, restoreOutput) {
+    if ((!restoreOutput && path === "") || path === undefined) {
       return;
     }
 
@@ -930,33 +1044,34 @@ Singleton {
     }
 
     var slot = _normalizeAppearanceSlot(appearanceSlot);
-    var oldEntry = currentWallpapers[screenName];
-    var p = _pathsFromEntry(oldEntry);
-    var newEntry;
-    if (Settings.data.wallpaper.linkLightAndDarkWallpapers) {
-      newEntry = {
-        light: path,
-        dark: path
-      };
-    } else if (slot === "dark") {
-      newEntry = {
-        light: p.light || "",
-        dark: path
-      };
-    } else {
-      newEntry = {
-        light: path,
-        dark: p.dark || ""
-      };
-    }
+    var oldEntry = workspaceKey ? _workspaceWallpapers[workspaceKey] : currentWallpapers[screenName];
+    const linked = Settings.data.wallpaper.linkLightAndDarkWallpapers;
+    const seed = workspaceKey ? WallpaperSelection.workspaceEntryForWrite(oldEntry, linked, currentWallpapers, Quickshell.screens, screenName, defaultWallpaper) : oldEntry;
+    const newEntry = WallpaperOutput.updatedEntry(seed, path, slot, linked);
 
     if (_entriesEqual(oldEntry, newEntry)) {
       return;
     }
 
-    currentWallpapers[screenName] = newEntry;
+    if (workspaceKey) {
+      _workspaceWallpapers[workspaceKey] = newEntry;
+      for (const screen of Quickshell.screens) {
+        if (_workspaceKey(screen.name) === workspaceKey)
+          wallpaperChanged(screen.name, getWallpaper(screen.name));
+      }
+      _notifyColorWallpapersChanged();
+    } else {
+      const before = restoreOutput ? getWallpaper(screenName, true) : "";
+      currentWallpapers[screenName] = newEntry;
+      if (restoreOutput) {
+        const after = getWallpaper(screenName, true);
+        WallpaperOutput.notifyRestoredPath(root.wallpaperChanged, screenName, before, after);
+        _notifyColorWallpapersChanged();
+      } else {
+        wallpaperChanged(screenName, _entryToEffectivePath(newEntry));
+      }
+    }
     saveTimer.restart();
-    root.wallpaperChanged(screenName, _entryToEffectivePath(newEntry));
 
     if (randomWallpaperTimer.running) {
       randomWallpaperTimer.restart();
@@ -965,6 +1080,17 @@ Singleton {
 
   // -------------------------------------------------------------------
   function setRandomWallpaper(screen, automatic) {
+    if (WallpaperWorkspace.usesWorkspaceSlots(perWorkspace, CompositorService.getWorkspaceRouting())) {
+      for (const output of Quickshell.screens) {
+        if (screen !== undefined && output.name !== screen)
+          continue;
+        const key = _workspaceKey(output.name);
+        const list = getWallpapersList(output.name);
+        if (key && list.length)
+          _changeRotatingWallpaper(_pickUnusedRandom(key, list), output.name, automatic);
+      }
+      return;
+    }
     Logger.d("Wallpaper", "setRandomWallpaper");
 
     if (Settings.data.wallpaper.enableMultiMonitorDirectories) {
@@ -1050,11 +1176,13 @@ Singleton {
       changeWallpaper(path, screen, undefined, undefined, undefined, undefined, automatic);
   }
 
-  function _advanceAlphabeticalWallpaper(listScreen, changeScreen, automatic) {
+  function _advanceAlphabeticalWallpaper(listScreen, changeScreen, automatic, useWorkspace) {
     var list = getWallpapersList(listScreen);
     if (!list.length)
       return;
-    var key = changeScreen === undefined ? "all" : changeScreen;
+    var key = useWorkspace ? _workspaceKey(changeScreen) : changeScreen === undefined ? "all" : changeScreen;
+    if (!key)
+      return;
     var lastPath = _alphabeticalPaths[key];
     var index = lastPath === undefined ? -1 : list.indexOf(lastPath);
     if (index < 0)
@@ -1068,13 +1196,14 @@ Singleton {
   function setAlphabeticalWallpaper(automatic) {
     Logger.d("Wallpaper", "setAlphabeticalWallpaper");
 
-    if (Settings.data.wallpaper.enableMultiMonitorDirectories) {
+    const useWorkspace = WallpaperWorkspace.usesWorkspaceSlots(perWorkspace, CompositorService.getWorkspaceRouting());
+    if (useWorkspace || Settings.data.wallpaper.enableMultiMonitorDirectories) {
       for (var i = 0; i < Quickshell.screens.length; i++) {
         var screenName = Quickshell.screens[i].name;
-        _advanceAlphabeticalWallpaper(screenName, screenName, automatic);
+        _advanceAlphabeticalWallpaper(screenName, screenName, automatic, useWorkspace);
       }
     } else
-      _advanceAlphabeticalWallpaper(Screen.name, undefined, automatic);
+      _advanceAlphabeticalWallpaper(Screen.name, undefined, automatic, false);
   }
 
   // -------------------------------------------------------------------
@@ -1110,374 +1239,17 @@ Singleton {
   }
 
   // -------------------------------------------------------------------
+  // Raw scan order for rotation; picker ordering belongs to WallpaperLibrary.
   function getWallpapersList(screenName) {
-    if (screenName != undefined && wallpaperLists[screenName] != undefined) {
-      return wallpaperLists[screenName];
-    }
-    return [];
-  }
-
-  // -------------------------------------------------------------------
-  // Browse mode helper functions
-  // -------------------------------------------------------------------
-  function getCurrentBrowsePath(screenName) {
-    if (currentBrowsePaths[screenName] !== undefined) {
-      var stored = currentBrowsePaths[screenName];
-      var root = getMonitorDirectory(screenName);
-      if (root && stored.startsWith(root)) {
-        return stored;
-      }
-      // Stored path is outside the root directory, reset it
-      delete currentBrowsePaths[screenName];
-    }
-    return getMonitorDirectory(screenName);
-  }
-
-  function setBrowsePath(screenName, path) {
-    if (!screenName)
-      return;
-    currentBrowsePaths[screenName] = path;
-    browsePathChanged(screenName, path);
-  }
-
-  function navigateUp(screenName) {
-    if (!screenName)
-      return;
-    var currentPath = getCurrentBrowsePath(screenName);
-    var rootPath = getMonitorDirectory(screenName);
-
-    // Don't navigate if root is invalid or we're already at root
-    if (!rootPath || currentPath === rootPath)
-      return;
-
-    // Get parent directory
-    var parentPath = currentPath.replace(/\/[^\/]+\/?$/, "");
-    if (parentPath === "")
-      parentPath = rootPath;
-
-    // Don't go above root
-    if (!parentPath.startsWith(rootPath)) {
-      parentPath = rootPath;
-    }
-
-    setBrowsePath(screenName, parentPath);
-  }
-
-  function navigateToRoot(screenName) {
-    if (!screenName)
-      return;
-    var rootPath = getMonitorDirectory(screenName);
-    setBrowsePath(screenName, rootPath);
-  }
-
-  // Scan directory with optional directory listing (for browse mode)
-  // callback receives { files: [], directories: [] }
-  function scanDirectoryWithDirs(screenName, directory, callback) {
-    if (!directory || directory === "") {
-      callback({
-                 files: [],
-                 directories: []
-               });
-      return;
-    }
-
-    var result = {
-      files: [],
-      directories: []
-    };
-    var pendingScans = 2;
-
-    function checkComplete() {
-      pendingScans--;
-      if (pendingScans === 0) {
-        // Files are already sorted by _scanDirectoryInternal according to sortOrder setting
-        // Only sort directories alphabetically
-        result.directories.sort();
-        callback(result);
-      }
-    }
-
-    // Scan for files
-    _scanDirectoryInternal(screenName, directory, false, false, function (files) {
-      result.files = files;
-      checkComplete();
-    });
-
-    // Scan for directories
-    _scanForDirectories(directory, function (dirs) {
-      result.directories = dirs;
-      checkComplete();
-    });
-  }
-
-  function _scanForDirectories(directory, callback) {
-    var findArgs = ["find", "-L", directory, "-maxdepth", "1", "-mindepth", "1", "-type", "d", "-print0"];
-    var processObject = directoryScanComponent.createObject(root, {
-                                                              command: findArgs
-                                                            });
-
-    processObject.exited.connect(function (exitCode) {
-      var dirs = [];
-      if (exitCode === 0) {
-        var lines = processObject.stdout.text.split('\0');
-        for (var i = 0; i < lines.length; i++) {
-          var line = lines[i];
-          if (line !== '') {
-            var showHidden = Settings.data.wallpaper.showHiddenFiles;
-            var name = line.split('/').pop();
-            if (showHidden || !name.startsWith('.')) {
-              dirs.push(line);
-            }
-          }
-        }
-      }
-      callback(dirs);
-      processObject.destroy();
-    });
-
-    processObject.running = true;
-  }
-
-  // -------------------------------------------------------------------
-  // Publication belongs to a captured refresh group, never an individual find.
-  // Browse-only callers own independent processes and cannot retire this group.
-  property var _wallpaperListScans: ({})
-
-  Component {
-    id: directoryScanComponent
-    Process {
-      stdout: StdioCollector {}
-      stderr: StdioCollector {}
-    }
-  }
-
-  function _retireWallpaperListScan(screenName) {
-    var scan = _wallpaperListScans[screenName];
-    if (!scan)
-      return;
-    delete _wallpaperListScans[screenName];
-    --scanningCount;
-    scan.jobs.forEach(job => job.cancel());
-  }
-
-  function _publishWallpaperList(screenName, files) {
-    wallpaperLists[screenName] = files;
-    wallpaperListChanged(screenName, files.length);
-  }
-
-  function _startWallpaperListScan(screenName, directories) {
-    _retireWallpaperListScan(screenName);
-    var scan = {
-      pending: directories.length,
-      results: [],
-      jobs: []
-    };
-    _wallpaperListScans[screenName] = scan;
-    ++scanningCount;
-    directories.forEach(function (directory, index) {
-      var job = root._scanDirectoryInternal(screenName, directory.path, directory.recursive, false, function (files) {
-        if (root._wallpaperListScans[screenName] !== scan)
-          return;
-        scan.results[index] = files;
-        if (--scan.pending)
-          return;
-        delete root._wallpaperListScans[screenName];
-        --root.scanningCount;
-        // Main directory first, followed by each pool's existing sort order.
-        var merged = [];
-        var seen = new Set();
-        scan.results.forEach(paths => paths.forEach(function (path) {
-          if (!seen.has(path)) {
-            seen.add(path);
-            merged.push(path);
-          }
-        }));
-        root._publishWallpaperList(screenName, merged);
-      });
-      if (job)
-        scan.jobs.push(job);
-    });
+    return WallpaperLibrary.paths(screenName);
   }
 
   function refreshWallpapersList() {
-    if (typeof WallpaperProviderRegistry === "undefined") {
-      // Services not ready yet, retry
-      Qt.callLater(refreshWallpapersList);
-      return;
-    }
-
-    var mode = Settings.data.wallpaper.viewMode;
-    Logger.d("Wallpaper", "refreshWallpapersList", "viewMode:", mode);
-    Object.keys(_wallpaperListScans).forEach(name => root._retireWallpaperListScan(name));
-
-    for (var i = 0; i < Quickshell.screens.length; i++) {
-      var screenName = Quickshell.screens[i].name;
-      var directories = [
-            {
-              path: mode === "browse" ? getCurrentBrowsePath(screenName) : getMonitorDirectory(screenName),
-              recursive: mode === "recursive"
-            }
-          ];
-
-      // Scan active pack pools
-      var activePools = WallpaperProviderRegistry.getActivePools(screenName);
-      for (var p = 0; p < activePools.length; p++) {
-        var pool = activePools[p];
-        if (pool.source === "plugin") {
-          directories.push({
-                             path: pool.dir,
-                             recursive: false
-                           });
-        }
-      }
-      _startWallpaperListScan(screenName, directories);
-    }
+    WallpaperLibrary.refresh();
   }
 
-  // Internal scan function
-  // recursive: whether to scan subdirectories
-  // updateList: whether to update wallpaperLists and emit signal
-  // callback: optional callback with files array
-  function _scanDirectoryInternal(screenName, directory, recursive, updateList, callback) {
-    if (updateList) {
-      _startWallpaperListScan(screenName, [
-                                {
-                                  path: directory,
-                                  recursive: recursive
-                                }
-                              ]);
-      return null;
-    }
-    if (!directory || directory === "") {
-      Logger.w("Wallpaper", "Empty directory for", screenName);
-      if (callback)
-        callback([]);
-      return null;
-    }
-    Logger.i("Wallpaper", "Starting scan for", screenName, "in", directory, "recursive:", recursive);
-
-    // Build find command args dynamically from ImageCacheService filters
-    var filters = ImageCacheService.imageFilters;
-    var findArgs = ["find", "-L", directory];
-
-    // Add depth limit for non-recursive
-    if (!recursive) {
-      findArgs.push("-maxdepth", "1", "-mindepth", "1");
-    }
-
-    findArgs.push("-type", "f", "(");
-    for (var i = 0; i < filters.length; i++) {
-      if (i > 0) {
-        findArgs.push("-o");
-      }
-      findArgs.push("-iname");
-      findArgs.push(filters[i]);
-    }
-    findArgs.push(")");
-    // Add printf to get modification time
-    findArgs.push("-printf", "%T@|%p\\0");
-    var processObject = directoryScanComponent.createObject(root, {
-                                                              command: findArgs
-                                                            });
-    var ticket = {
-      process: processObject,
-      cancel: function () {
-        if (!ticket.process)
-          return;
-        ticket.process.exited.disconnect(handler);
-        ticket.process.running = false;
-        ticket.process.destroy();
-        ticket.process = null;
-      }
-    };
-
-    var handler = function (exitCode) {
-      Logger.d("Wallpaper", "Process exited with code", exitCode, "for", screenName);
-
-      var files = [];
-      if (exitCode === 0) {
-        var lines = processObject.stdout.text.split('\0');
-        var parsedFiles = [];
-
-        for (var i = 0; i < lines.length; i++) {
-          var line = lines[i];
-          if (line !== '') {
-            var parts = line.split('|');
-            if (parts.length >= 2) { // Handle potential extra pipes in filename by joining rest
-              var timestamp = parseFloat(parts[0]);
-              var path = parts.slice(1).join('|');
-
-              var showHidden = Settings.data.wallpaper.showHiddenFiles;
-              var name = path.split('/').pop();
-              if (showHidden || !name.startsWith('.')) {
-                parsedFiles.push({
-                                   path: path,
-                                   time: timestamp,
-                                   name: name
-                                 });
-              }
-            } else if (line.indexOf('|') === -1) {
-              // Fallback for unexpected output format or old find versions (unlikely but safe)
-              var path = line;
-              var showHidden = Settings.data.wallpaper.showHiddenFiles;
-              var name = path.split('/').pop();
-              if (showHidden || !name.startsWith('.')) {
-                parsedFiles.push({
-                                   path: path,
-                                   time: 0,
-                                   name: name
-                                 });
-              }
-            }
-          }
-        }
-        // Sort files based on settings
-        var sortOrder = Settings.data.wallpaper.sortOrder || "name";
-
-        // Fischer-Yates shuffle
-        if (sortOrder === "random") {
-          for (let i = parsedFiles.length - 1; i > 0; i--) {
-            const j = Math.floor(Math.random() * (i + 1));
-            const temp = parsedFiles[i];
-            parsedFiles[i] = parsedFiles[j];
-            parsedFiles[j] = temp;
-          }
-        } else {
-          parsedFiles.sort(function (a, b) {
-            if (sortOrder === "date_desc") { // Newest first
-              return b.time - a.time;
-            } else if (sortOrder === "date_asc") { // Oldest first
-              return a.time - b.time;
-            } else if (sortOrder === "name_desc") {
-              return b.name.localeCompare(a.name);
-            } else { // name (asc)
-              return a.name.localeCompare(b.name);
-            }
-          });
-        }
-
-        // Map back to string array
-        files = parsedFiles.map(f => f.path);
-      } else {
-        Logger.w("Wallpaper", "Scan failed for", screenName, "exit code:", exitCode, "(directory might not exist)");
-      }
-
-      // Clean up
-      ticket.process = null;
-      if (callback)
-        callback(files);
-      processObject.destroy();
-    };
-
-    processObject.exited.connect(handler);
-    Logger.d("Wallpaper", "Starting process for", screenName);
-    processObject.running = true;
-    return ticket;
-  }
-
-  // -------------------------------------------------------------------
-  function scanDirectoryRecursive(screenName, directory) {
-    _scanDirectoryInternal(screenName, directory, true, true, null);
+  function scanDirectoryWithDirs(screenName, directory, callback) {
+    WallpaperLibrary.scanDirectoryWithDirs(screenName, directory, callback);
   }
 
   // -------------------------------------------------------------------
@@ -1681,7 +1453,7 @@ Singleton {
     if (effectiveMonitor === "" || effectiveMonitor === undefined) {
       effectiveMonitor = Quickshell.screens.length > 0 ? Quickshell.screens[0].name : "";
     }
-    var wp = getWallpaper(effectiveMonitor);
+    var wp = getColorWallpaper(effectiveMonitor);
     if (!wp || isSolidColorPath(wp)) {
       return;
     }
@@ -1703,6 +1475,9 @@ Singleton {
     if (screenName !== undefined && screenName !== effectiveMonitor) {
       return;
     }
+
+    if (perWorkspace && path !== getColorWallpaper(effectiveMonitor))
+      return;
 
     var slot;
     if (appearanceSlot !== undefined && appearanceSlot !== null && appearanceSlot !== "") {
@@ -1753,7 +1528,7 @@ Singleton {
     if (effectiveMonitor === "" || effectiveMonitor === undefined) {
       effectiveMonitor = Quickshell.screens.length > 0 ? Quickshell.screens[0].name : "";
     }
-    var wp = getWallpaper(effectiveMonitor);
+    var wp = getColorWallpaper(effectiveMonitor);
     if (!wp) {
       return;
     }
@@ -1788,6 +1563,9 @@ Singleton {
     adapter: JsonAdapter {
       id: wallpaperCacheAdapter
       property var wallpapers: ({})
+      property var workspaceWallpapers: ({})
+      // The standalone locker reads the shell's resolved routes without starting a compositor backend.
+      property var activeWorkspaceWallpapers: ({})
       property string defaultWallpaper: ""
       property var usedRandomWallpapers: ({})
     }
@@ -1795,6 +1573,7 @@ Singleton {
     onLoaded: {
       // Load wallpapers from cache file
       root.currentWallpapers = wallpaperCacheAdapter.wallpapers || {};
+      root._workspaceWallpapers = wallpaperCacheAdapter.workspaceWallpapers || {};
       root.usedRandomWallpapers = wallpaperCacheAdapter.usedRandomWallpapers || {};
 
       root._ensureObjectWallpaperEntries();
@@ -1815,6 +1594,7 @@ Singleton {
 
       Logger.d("Wallpaper", "Loaded wallpapers from cache file:", Object.keys(root.currentWallpapers).length, "screens");
       root.isInitialized = true;
+      root._refreshWorkspaceRoutes(true);
       root._scheduleThemeSyncFromCachedWallpaper();
     }
 
@@ -1823,6 +1603,7 @@ Singleton {
       root.currentWallpapers = {};
       Logger.d("Wallpaper", "Cache file doesn't exist or failed to load, starting with empty wallpapers");
       root.isInitialized = true;
+      root._refreshWorkspaceRoutes(true);
       root._scheduleThemeSyncFromCachedWallpaper();
     }
   }
@@ -1831,12 +1612,16 @@ Singleton {
     id: saveTimer
     interval: 500
     repeat: false
-    onTriggered: {
-      wallpaperCacheAdapter.wallpapers = root.currentWallpapers;
-      wallpaperCacheAdapter.defaultWallpaper = root.defaultWallpaper;
-      wallpaperCacheAdapter.usedRandomWallpapers = root.usedRandomWallpapers;
-      wallpaperCacheView.writeAdapter();
-      Logger.d("Wallpaper", "Saved wallpapers to cache file");
-    }
+    onTriggered: root._writeWallpaperCache()
+  }
+
+  function _writeWallpaperCache() {
+    wallpaperCacheAdapter.wallpapers = root.currentWallpapers;
+    wallpaperCacheAdapter.workspaceWallpapers = root._workspaceWallpapers;
+    wallpaperCacheAdapter.activeWorkspaceWallpapers = WallpaperWorkspace.activeEntries(root.perWorkspace, root._activeWorkspaceKeys, root._workspaceWallpapers);
+    wallpaperCacheAdapter.defaultWallpaper = root.defaultWallpaper;
+    wallpaperCacheAdapter.usedRandomWallpapers = root.usedRandomWallpapers;
+    wallpaperCacheView.writeAdapter();
+    Logger.d("Wallpaper", "Saved wallpapers to cache file");
   }
 }

@@ -28,6 +28,7 @@ import qs.Modules.OSD
 
 import qs.Modules.Panels.Launcher
 import qs.Modules.Panels.Settings
+import qs.Modules.Panels.Wallpaper
 import qs.Modules.Toast
 import qs.Portals
 import qs.Services
@@ -138,6 +139,7 @@ ShellRoot {
           Notification {}
           ToastOverlay {}
           OSD {}
+          WallpaperCarousel {}
 
           // Launcher overlay window (for overlay layer mode)
           Loader {

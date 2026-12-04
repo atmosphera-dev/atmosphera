@@ -81,7 +81,13 @@ ShellRoot {
     check(wrapperComponent.status === Component.Ready, "shared-source Migration62 wrapper component");
     var wrapper = wrapperComponent.createObject(root);
     [["Del"], ["F9"], []].forEach(function (remove) {
-      var raw = {general: {keybinds: {keyRemove: remove}}};
+      var raw = {
+        general: {
+          keybinds: {
+            keyRemove: remove
+          }
+        }
+      };
       var expected = copy(raw);
       var actual = copy(raw);
       check(components[62].migrate(expected, logger, raw), "independent original Migration62 oracle");
@@ -107,7 +113,23 @@ ShellRoot {
         else
           check(components[version].migrate(adapter, logger, raw), test.id + " oracle " + version);
       });
-      adapter.settingsVersion = 62;
+      // v63 follows the original v59 oracle and does not materialize an
+      // inherited transition. Keep this expectation independent of the worker.
+      var savedTransition = original.wallpaper && original.wallpaper.transitionType;
+      if ((original.settingsVersion || 0) < 63 && (Array.isArray(savedTransition) || ((original.settingsVersion || 0) < 59 && typeof savedTransition === "string"))) {
+        var prior = adapter.wallpaper.transitionType;
+        if (!prior.length) {
+          adapter.wallpaper.transitionType = ["none"];
+        } else {
+          var allowed = [];
+          for (var i = 0; i < prior.length; ++i) {
+            if (prior[i] === "none" || prior[i] === "fade")
+              allowed.push(prior[i]);
+          }
+          adapter.wallpaper.transitionType = allowed.length > 0 ? allowed : ["fade"];
+        }
+      }
+      adapter.settingsVersion = 63;
       var input = {
         raw: copy(original),
         source: {
@@ -175,6 +197,41 @@ ShellRoot {
     console.log("I5_MIGRATIONS: PARITY_PASS");
     Qt.exit(0);
   }
+  function retiredEdge() {
+    const transform = eval("(" + MigrationSource.transform + ")");
+    for (const [id, path, version] of [["legacy", "wallpaper", 62], ["legacy", "wallpaper", 63], ["wallpaper", "", 0]]) {
+      const setting = {
+        transitionType: ["none"],
+        transitionEdgeSmoothness: 0.07,
+        futureField: {
+          keep: true
+        }
+      };
+      const raw = path ? {
+                           settingsVersion: version,
+                           wallpaper: setting
+                         } : setting;
+      const result = transform({
+                                 source: {
+                                   presence: "present",
+                                   sourceId: id
+                                 },
+                                 raw: raw,
+                                 values: copy(raw),
+                                 compatibilityRaw: copy(raw),
+                                 defaults: spec.defaults
+                               });
+      for (const projected of [result.values, result.compatibilityRaw]) {
+        const wallpaper = path ? projected[path] : projected;
+        check(!Object.prototype.hasOwnProperty.call(wallpaper, "transitionEdgeSmoothness"), id + " v" + version + " still projects retired edge setting");
+        check(wallpaper.futureField.keep, id + " dropped an unrelated unknown field");
+      }
+      check(setting.transitionEdgeSmoothness === 0.07, id + " changed original data");
+    }
+    check(!Object.prototype.hasOwnProperty.call(spec.defaults.wallpaper, "transitionEdgeSmoothness"), "defaults still contain retired edge setting");
+    console.log("I5_MIGRATIONS: EDGE_PASS");
+    Qt.exit(0);
+  }
   function verify() {
     Object.keys(spec.expected).forEach(function (path) {
       var value = cfg;
@@ -183,7 +240,7 @@ ShellRoot {
       });
       check(canonical(value) === canonical(spec.expected[path]), "worker consumer " + path + ": " + canonical(value));
     });
-    check(cfg.settingsVersion === 62, "compatibility version is not durable schema version");
+    check(cfg.settingsVersion === 63, "compatibility version is not durable schema version");
   }
   function ready() {
     if (!store || !store.ready || started)
@@ -244,6 +301,26 @@ ShellRoot {
     overridesDirectory: root.spec.directory + "/settings"
   }
   Component {
+    id: productionStoreComponent
+    Main.SettingsStore {
+      legacyFile: root.spec.directory + "/settings.json"
+      overridesDirectory: root.spec.directory + "/settings"
+      evidencePath: root.spec.directory + "/evidence"
+      homeDirectory: "/inert/home"
+      defaultFont: "Test Sans"
+      fixedFont: "Test Mono"
+      autoSave: false
+      onProjectionEffects: function (event) {
+        root.observedEffects = root.observedEffects.concat(event.effects);
+      }
+      onReadyChanged: Qt.callLater(root.ready)
+      onStatusChanged: {
+        if (status === ConfigStore.Error)
+          root.fail("worker initialization: " + error);
+      }
+    }
+  }
+  Component {
     id: storeComponent
     ConfigStore {
       autoSave: false
@@ -298,10 +375,12 @@ ShellRoot {
   Component.onCompleted: {
     Qt.callLater(function () {
       try {
-        if (spec.parity)
+        if (spec.retiredEdge)
+          retiredEdge();
+        else if (spec.parity)
           parity();
         else {
-          store = storeComponent.createObject(root);
+          store = (spec.productionStore ? productionStoreComponent : storeComponent).createObject(root);
           ready();
         }
       } catch (error) {

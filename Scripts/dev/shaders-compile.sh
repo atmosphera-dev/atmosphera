@@ -76,7 +76,7 @@ fi
 # Loop through the list of shaders to compile.
 for shader in "${SHADERS_TO_COMPILE[@]}"; do
 
-    # Get the base name of the file (e.g., wp_fade).
+    # Get the base name of the file.
     shader_name=$(basename "$shader" .frag)
 
     # Construct the output path for the compiled shader.

@@ -5,10 +5,12 @@ import Quickshell
 import Quickshell.Io
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import "../../Helpers/SettingsListCommands.js" as Lists
+import "../../Helpers/WallpaperOutput.js" as WallpaperOutput
 import "PluginLoadReceipt.js" as Receipts
 import "PluginSettingsRead.js" as SettingsRead
 import "PluginShellRequests.js" as ShellRequests
 import "PluginViewLayout.js" as ViewLayout
+import "WallpaperRetirement.js" as WallpaperRetirement
 import qs.Commons
 import qs.Modules.Panels.Settings
 import qs.Services
@@ -812,13 +814,7 @@ Singleton {
             property int _catalogStateRevision: 0
             readonly property var availablePlugins: {
               void (_catalogStateRevision);
-              return _catalogRows.map(row => {
-                const downloaded = Registry.isPluginDownloaded(row.key);
-                return Object.assign({}, row, {
-                                       downloaded: downloaded,
-                                       enabled: downloaded && Registry.isPluginEnabled(row.key)
-                                     });
-              });
+              return WallpaperRetirement.availablePlugins(_catalogRows, Registry.isRetired, Registry.isPluginDownloaded, Registry.isPluginEnabled);
             }
             onAvailablePluginsChanged: availablePluginsUpdated()
 
@@ -905,9 +901,22 @@ Singleton {
               }
             }
 
+            function openWallpaperSettings() {
+              SettingsPanelService.openToTab(SettingsPanel.Tab.Wallpaper, -1, Quickshell.screens[0]);
+            }
+
+            function showWallpaperRetirementNotice(noticeKeys) {
+              // A single toast covers every retired plugin even when new toasts replace older ones.
+              ToastService.showNotice(I18n.tr("toast.wallpaper-retired"), WallpaperRetirement.noticeMessage(noticeKeys, I18n.tr), "", 12000, I18n.tr("toast.open-wallpaper-settings"), root.openWallpaperSettings);
+            }
+
             // Listen for PluginRegistry to finish loading
             Connections {
               target: Registry
+
+              function onWallpaperPluginsRetired(noticeKeys) {
+                root.showWallpaperRetirementNotice(noticeKeys);
+              }
 
               function onPluginsChanged() {
                 root._catalogStateRevision++;
@@ -1217,6 +1226,11 @@ Singleton {
 
             function installPlugin(pluginMetadata, skipCollisionCheck, callback) {
               var pluginId = Registry.parseCompositeKey(pluginMetadata.id).pluginId;
+              if (Registry.isRetired(pluginId)) {
+                if (callback)
+                  callback(false, "plugin-retired");
+                return false;
+              }
               var source = pluginMetadata.source;
               var key = Registry.generateCompositeKey(pluginId, source.url);
               var collision = skipCollisionCheck ? null : checkPluginCollision(pluginMetadata);
@@ -1241,6 +1255,8 @@ Singleton {
 
             // Enable a plugin (compositeKey is the full key like "abc123:my-plugin" or plain "my-plugin")
             function enablePlugin(compositeKey, skipAddToBar) {
+              if (Registry.isRetired(compositeKey))
+                return false;
               if (Registry.isPluginEnabled(compositeKey)) {
                 Logger.w("PluginService", "Plugin already enabled:", compositeKey);
                 return true;
@@ -1644,6 +1660,13 @@ Singleton {
             // Full-load completion is independent of the existing bar-only callback.
             // Only a request admitted by init owns startup accounting.
             function loadPlugin(pluginId, onBarRegistered, callback, startup, replacement, runtime = null, workingCopyRequest = null) {
+              if (Registry.isRetired(pluginId)) {
+                if (callback)
+                  Qt.callLater(callback, root._cancelledPluginLoadResult());
+                if (startup)
+                  root._onPluginLoadComplete();
+                return;
+              }
               if (root._pluginReplacements[pluginId] && root._pluginReplacements[pluginId] !== replacement) {
                 if (callback)
                   Qt.callLater(callback, root._cancelledPluginLoadResult());
@@ -2073,6 +2096,9 @@ Singleton {
 
               Logger.i("PluginService", "Unloading plugin:", pluginId);
 
+              // The API can outlive the subscription while preferences settle.
+              plugin.api._stopWallpaperEvents();
+
               // Remove hot reload watcher
               removePluginFileWatcher(pluginId);
 
@@ -2143,6 +2169,21 @@ Singleton {
                 readonly property string pluginId: selectedPluginId
                 readonly property string pluginDir: selectedPluginDir
                 readonly property string dataDir: Registry.getPluginDataDir(selectedPluginId)
+                readonly property PluginWallpaperApi wallpaper: PluginWallpaperApi {
+                  currentRoute: screenName => WallpaperService.getWallpaper(screenName, true)
+                  snapshotRoute: () => WallpaperService.wallpaperSnapshot()
+                  requestRoute: (path, target, settle) => WallpaperOutput.forwardRequest(WallpaperService.changeWallpaper, path, target, settle)
+                }
+                property Connections wallpaperEvents: Connections {
+                  id: wallpaperEventConnection
+                  target: WallpaperService
+                  function onWallpaperChanged(screenName, path) {
+                    api.wallpaper.changed(screenName, path);
+                  }
+                }
+                function _stopWallpaperEvents() {
+                  wallpaperEventConnection.target = null;
+                }
                 function layoutFor(item: Item): var {
                   return ViewLayout.layoutFor(item);
                 }

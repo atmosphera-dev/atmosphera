@@ -1762,8 +1762,6 @@
       "automation-random-wallpaper-description": "Schemalägg slumpmässiga bakgrundsbildsbyten med jämna mellanrum.",
       "automation-scheduled-change-description": "Byt bakgrundsbilder automatiskt med jämna mellanrum.",
       "automation-scheduled-change-label": "Schemalagd ändring",
-      "look-feel-edge-smoothness-description": "Tillämpar en mjuk, uttonad effekt på övergångarnas kanter.",
-      "look-feel-edge-smoothness-label": "Mjuk övergångskant",
       "look-feel-fill-color-description": "Välj en fyllningsfärg som kan visas bakom bakgrundsbilden.",
       "look-feel-fill-mode-description": "Välj hur bilden ska skalas för att passa din skärms upplösning.",
       "look-feel-fill-mode-label": "Fyllningsläge",

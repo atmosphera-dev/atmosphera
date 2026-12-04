@@ -17,16 +17,23 @@ Scope {
   function getWallpaper(name) {
     if (useSolidColor)
       return "solid://" + solidColor;
-    return WallpaperSelection.select(cache.wallpapers, Quickshell.screens, name, darkMode, cache.defaultWallpaper);
+    return WallpaperSelection.workspacePath(cache.activeWorkspaceWallpapers[name], cache.wallpapers, Quickshell.screens, name, darkMode, cache.defaultWallpaper);
   }
 
-  function isSolidColorPath(path) { return typeof path === "string" && path.startsWith("solid://"); }
+  function isSolidColorPath(path) {
+    return typeof path === "string" && path.startsWith("solid://");
+  }
 
   function notify() {
     if (!isInitialized)
       return;
     for (var screen of Quickshell.screens)
       wallpaperChanged(screen.name, getWallpaper(screen.name));
+  }
+
+  function finishCacheLoad() {
+    isInitialized = true;
+    notify();
   }
 
   onDarkModeChanged: notify()
@@ -41,9 +48,10 @@ Scope {
     adapter: JsonAdapter {
       id: cache
       property var wallpapers: ({})
+      property var activeWorkspaceWallpapers: ({})
       property string defaultWallpaper: ""
     }
-    onLoaded: { root.isInitialized = true; root.notify(); }
-    onLoadFailed: { root.isInitialized = true; root.notify(); }
+    onLoaded: root.finishCacheLoad()
+    onLoadFailed: root.finishCacheLoad()
   }
 }

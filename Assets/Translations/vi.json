@@ -1762,8 +1762,6 @@
       "automation-random-wallpaper-description": "Lên lịch thay đổi hình nền ngẫu nhiên theo các khoảng thời gian đều đặn.",
       "automation-scheduled-change-description": "Tự động thay đổi hình nền định kỳ.",
       "automation-scheduled-change-label": "Thay đổi theo lịch trình",
-      "look-feel-edge-smoothness-description": "Áp dụng hiệu ứng làm mờ viền mềm mại cho các chuyển đổi.",
-      "look-feel-edge-smoothness-label": "Làm mềm cạnh chuyển tiếp",
       "look-feel-fill-color-description": "Chọn một màu nền có thể xuất hiện phía sau hình nền.",
       "look-feel-fill-mode-description": "Chọn cách hình ảnh sẽ điều chỉnh kích thước để phù hợp với độ phân giải màn hình của bạn.",
       "look-feel-fill-mode-label": "Chế độ lấp đầy",

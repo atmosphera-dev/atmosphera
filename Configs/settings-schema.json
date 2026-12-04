@@ -1,8 +1,8 @@
 {
   "format": 1,
   "inputs": {
-    "Configs/defaults.json": "e764edecb63a782ff4659a3e483f170359669ae39ee1b5d127b5fdc26452c10b",
-    "Configs/settings-schema-overlay.json": "4e8f5f59c3391eb1e61026ccd979c1b48cb8b4b98dcf3361cb808d1e89c5a6e7"
+    "Configs/defaults.json": "e0aba02d4f0dbedab87113dedc9577cd9f1bb491f33bb9dd49b8d653eeb04edb",
+    "Configs/settings-schema-overlay.json": "8214cea861bea89f88659337babeeed6b7983066de44bf367cf8555a0bc05f19"
   },
   "paths": [
     {
@@ -8979,6 +8979,109 @@
       "type": "Boolean"
     },
     {
+      "path": [
+        "wallpaper",
+        "carousel"
+      ],
+      "type": "Group"
+    },
+    {
+      "path": [
+        "wallpaper",
+        "carousel",
+        "borderWidth"
+      ],
+      "type": "Real"
+    },
+    {
+      "path": [
+        "wallpaper",
+        "carousel",
+        "carouselMode"
+      ],
+      "type": "String"
+    },
+    {
+      "path": [
+        "wallpaper",
+        "carousel",
+        "cornerRadius"
+      ],
+      "type": "Real"
+    },
+    {
+      "path": [
+        "wallpaper",
+        "carousel",
+        "enableHoldExpand"
+      ],
+      "type": "String"
+    },
+    {
+      "path": [
+        "wallpaper",
+        "carousel",
+        "expandMultiplier"
+      ],
+      "type": "Real"
+    },
+    {
+      "path": [
+        "wallpaper",
+        "carousel",
+        "expandSelected"
+      ],
+      "type": "String"
+    },
+    {
+      "path": [
+        "wallpaper",
+        "carousel",
+        "holdDelay"
+      ],
+      "type": "Real"
+    },
+    {
+      "path": [
+        "wallpaper",
+        "carousel",
+        "holdExpandRatio"
+      ],
+      "type": "Real"
+    },
+    {
+      "path": [
+        "wallpaper",
+        "carousel",
+        "itemHeight"
+      ],
+      "type": "Real"
+    },
+    {
+      "path": [
+        "wallpaper",
+        "carousel",
+        "itemWidth"
+      ],
+      "type": "Real"
+    },
+    {
+      "path": [
+        "wallpaper",
+        "carousel",
+        "overlayOpacity"
+      ],
+      "type": "Real"
+    },
+    {
+      "path": [
+        "wallpaper",
+        "carousel",
+        "selectedScale"
+      ],
+      "type": "Real"
+    },
+    {
       "machineLocal": true,
       "path": [
         "wallpaper",
@@ -9158,6 +9261,73 @@
       "type": "String"
     },
     {
+      "path": [
+        "wallpaper",
+        "parallax"
+      ],
+      "type": "Group"
+    },
+    {
+      "minimum": 0,
+      "path": [
+        "wallpaper",
+        "parallax",
+        "amount"
+      ],
+      "type": "Real"
+    },
+    {
+      "path": [
+        "wallpaper",
+        "parallax",
+        "autoZoom"
+      ],
+      "type": "Boolean"
+    },
+    {
+      "maximum": 2147483647,
+      "minimum": 0,
+      "path": [
+        "wallpaper",
+        "parallax",
+        "duration"
+      ],
+      "type": "Integer"
+    },
+    {
+      "path": [
+        "wallpaper",
+        "parallax",
+        "easing"
+      ],
+      "type": "String"
+    },
+    {
+      "path": [
+        "wallpaper",
+        "parallax",
+        "enabled"
+      ],
+      "type": "Boolean"
+    },
+    {
+      "path": [
+        "wallpaper",
+        "parallax",
+        "invert"
+      ],
+      "type": "Boolean"
+    },
+    {
+      "minimum": 1,
+      "path": [
+        "wallpaper",
+        "parallax",
+        "zoom"
+      ],
+      "type": "Real"
+    },
+    {
       "maximum": 2147483647,
       "minimum": -2147483648,
       "path": [
@@ -9165,6 +9335,17 @@
         "randomIntervalSec"
       ],
       "type": "Integer"
+    },
+    {
+      "element": {
+        "type": "String"
+      },
+      "machineLocal": true,
+      "path": [
+        "wallpaper",
+        "retiredPlugins"
+      ],
+      "type": "List"
     },
     {
       "path": [
@@ -9210,13 +9391,6 @@
         "transitionDuration"
       ],
       "type": "Integer"
-    },
-    {
-      "path": [
-        "wallpaper",
-        "transitionEdgeSmoothness"
-      ],
-      "type": "Real"
     },
     {
       "element": {
@@ -9331,6 +9505,13 @@
       "path": [
         "wallpaper",
         "wallpaperChangeMode"
+      ],
+      "type": "String"
+    },
+    {
+      "path": [
+        "wallpaper",
+        "workspaceMode"
       ],
       "type": "String"
     }

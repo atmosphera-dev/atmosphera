@@ -1,11 +1,12 @@
 import QtQuick
 import Quickshell
 import Quickshell.Wayland
+import "../../Helpers/WallpaperDrawer.js" as WallpaperDrawer
+import "../../Helpers/WallpaperWorkspace.js" as WallpaperWorkspace
 import qs.Commons
 import qs.Services.Compositor
 import qs.Services.Power
 import qs.Services.UI
-import qs.Widgets
 
 Variants {
   id: backgroundVariants
@@ -21,7 +22,6 @@ Variants {
       id: root
 
       // Internal state management
-      property string transitionType: "fade"
       property real transitionProgress: 0
       property bool isStartupTransition: true
       property bool wallpaperReady: false
@@ -31,70 +31,44 @@ Variants {
       property int _generation: 0
       property int _candidateGeneration: -1
       property bool _animateCandidate: false
+      property bool _pictureCandidate: false
       property string _displayedPath: ""
       property var _acknowledgment: null
       property var _presentationConnection: null
-      readonly property var _presentationWindow: shaderLoader.Window.window
-      readonly property var currentWallpaper: _front === 0 ? firstWallpaper : secondWallpaper
-      readonly property var nextWallpaper: _front === 0 ? secondWallpaper : firstWallpaper
+      readonly property var _presentationWindow: drawer.Window.window
+      readonly property WallpaperLayer _currentLayer: _front === 0 ? firstLayer : secondLayer
+      readonly property WallpaperLayer _nextLayer: _front === 0 ? secondLayer : firstLayer
+      readonly property var currentWallpaper: _currentLayer.image
+      readonly property var nextWallpaper: _nextLayer.image
 
-      // ImvImage decodes only in a visible scene. The transparent layer owns
-      // the pending texture; nothing is drawn until the shader has a frame.
+      // Keep both layers visible to the scene graph while a candidate decodes.
+      // Its opacity stays at zero until it can present a frame.
       visible: true
 
-      readonly property real edgeSmoothness: Settings.data.wallpaper.transitionEdgeSmoothness
-      readonly property var allTransitions: WallpaperService.allTransitions
       readonly property bool transitioning: transitionAnimation.running
-
-      // Wipe direction: 0=left, 1=right, 2=up, 3=down
-      property real wipeDirection: 0
-
-      // Disc
-      property real discCenterX: 0.5
-      property real discCenterY: 0.5
-
-      // Stripe
-      property real stripesCount: 16
-      property real stripesAngle: 0
-
-      // Pixelate
-      property real pixelateMaxBlockSize: 64.0
-
-      // Honeycomb
-      property real honeycombCellSize: 0.04
-      property real honeycombCenterX: 0.5
-      property real honeycombCenterY: 0.5
 
       // Used to debounce wallpaper changes
       property string futureWallpaper: ""
       // Track the original wallpaper path being transitioned to (before caching)
       property string transitioningToOriginalPath: ""
 
-      // Fillmode default is "crop"
-      property real fillMode: WallpaperService.getFillModeUniform()
-      property color _fillColor: Settings.data.wallpaper.fillColor
-      property vector4d fillColor: Qt.vector4d(_fillColor.r, _fillColor.g, _fillColor.b, 1.0)
-
-      // Solid color mode - track whether current/next are solid colors
-      property bool isSolid1: false
-      property bool isSolid2: false
-      property color _solidColor1: Settings.data.wallpaper.solidColor
-      property color _solidColor2: Settings.data.wallpaper.solidColor
-      property vector4d solidColor1: Qt.vector4d(_solidColor1.r, _solidColor1.g, _solidColor1.b, 1.0)
-      property vector4d solidColor2: Qt.vector4d(_solidColor2.r, _solidColor2.g, _solidColor2.b, 1.0)
+      readonly property string fillMode: Settings.data.wallpaper.fillMode
+      readonly property var parallax: Settings.data.wallpaper.parallax
+      readonly property bool parallaxActive: WallpaperWorkspace.parallaxActive(parallax.enabled, CompositorService.isNiri, Settings.data.wallpaper.useSolidColor)
+      readonly property real parallaxOffset: WallpaperWorkspace.parallaxOffset(parallaxActive, CompositorService.snapshot, modelData.name, parallax.amount, parallax.invert)
 
       Component.onCompleted: setWallpaperInitial()
       on_PresentationWindowChanged: _bindPresentation()
+      onFillModeChanged: _applyFillMode()
 
       Component.onDestruction: {
         _clearAcknowledgment();
         transitionAnimation.stop();
         startupTransitionTimer.stop();
         debounceTimer.stop();
-        shaderLoader.active = false;
         ++_generation;
-        firstWallpaper.active = secondWallpaper.active = false;
-        firstWallpaper.source = secondWallpaper.source = "";
+        firstLayer.reset();
+        secondLayer.reset();
       }
 
       function _unbindPresentation() {
@@ -118,17 +92,19 @@ Variants {
         if (!acknowledgment || !window)
           return;
         let synchronized = false;
+        function markSynchronized() {
+          synchronized = true;
+        }
+        function acknowledgeSwap() {
+          if (!WallpaperDrawer.canAcknowledge(synchronized, root._presentationConnection, fence, root._generation, acknowledgment.generation))
+            return;
+          root._clearAcknowledgment();
+          WallpaperService.wallpaperProcessingComplete(modelData.name, acknowledgment.path, acknowledgment.output);
+        }
         const fence = {
           window: window,
-          sync: () => {
-            synchronized = true;
-          },
-          swap: () => {
-            if (!synchronized || root._presentationConnection !== fence || acknowledgment.generation !== root._generation)
-              return;
-            root._clearAcknowledgment();
-            WallpaperService.wallpaperProcessingComplete(modelData.name, acknowledgment.path, acknowledgment.output);
-          }
+          sync: markSynchronized,
+          swap: acknowledgeSwap
         };
         _presentationConnection = fence;
         // Subscribe after promotion, so any sync we observe includes the
@@ -137,13 +113,6 @@ Variants {
         window.afterSynchronizing.connect(fence.sync);
         window.frameSwapped.connect(fence.swap);
         window.update();
-      }
-
-      Connections {
-        target: Settings.data.wallpaper
-        function onFillModeChanged() {
-          fillMode = WallpaperService.getFillModeUniform();
-        }
       }
 
       // External state management
@@ -202,253 +171,40 @@ Variants {
         onTriggered: _executeStartupTransition()
       }
 
-      NImage {
-        id: firstWallpaper
+      Item {
+        id: drawer
         anchors.fill: parent
-        active: false
-        source: ""
-        animationIntent: "still"
-        imageTransform: "contain"
-        fillMode: Image.Stretch // The wallpaper shader owns fit/crop exactly once.
-        smooth: true
-        mipmap: false
-        textureOnly: true
-        onStatusChanged: Qt.callLater(root._settleCandidate, 0)
-      }
+        clip: true
+        scale: WallpaperWorkspace.parallaxScale(root.parallaxActive, root.parallax.zoom, root.parallax.autoZoom, width, parallaxTranslation.x)
+        transform: Translate {
+          id: parallaxTranslation
+          x: root.parallaxOffset
 
-      NImage {
-        id: secondWallpaper
-        anchors.fill: parent
-        active: false
-        source: ""
-        animationIntent: "still"
-        imageTransform: "contain"
-        fillMode: Image.Stretch
-        smooth: true
-        mipmap: false
-        textureOnly: true
-        onStatusChanged: Qt.callLater(root._settleCandidate, 1)
-      }
-
-      // Dynamic shader loader - only loads the active transition shader
-      Loader {
-        id: shaderLoader
-        anchors.fill: parent
-        active: true
-        visible: root.wallpaperReady
-
-        sourceComponent: {
-          switch (transitionType) {
-          case "wipe":
-            return wipeShaderComponent;
-          case "disc":
-            return discShaderComponent;
-          case "stripes":
-            return stripesShaderComponent;
-          case "pixelate":
-            return pixelateShaderComponent;
-          case "honeycomb":
-            return honeycombShaderComponent;
-          case "fade":
-          case "none":
-          default:
-            return fadeShaderComponent;
+          Behavior on x {
+            enabled: root.parallaxActive
+            NumberAnimation {
+              duration: root.parallax.duration
+              easing.type: WallpaperService.parallaxEasing(root.parallax.easing)
+            }
           }
         }
-      }
 
-      // Fade or None transition shader component
-      Component {
-        id: fadeShaderComponent
-        ShaderEffect {
+        WallpaperLayer {
+          id: firstLayer
           anchors.fill: parent
-
-          property variant source1: root.currentWallpaper.textureItem
-          property variant source2: root.nextWallpaper.status === Image.Ready ? root.nextWallpaper.textureItem : root.currentWallpaper.textureItem
-          property real progress: root.transitionProgress
-
-          // Fill mode properties
-          property real fillMode: root.fillMode
-          property vector4d fillColor: root.fillColor
-          property real imageWidth1: root.currentWallpaper.decodedSize.width
-          property real imageHeight1: root.currentWallpaper.decodedSize.height
-          property real imageWidth2: root.nextWallpaper.status === Image.Ready ? root.nextWallpaper.decodedSize.width : imageWidth1
-          property real imageHeight2: root.nextWallpaper.status === Image.Ready ? root.nextWallpaper.decodedSize.height : imageHeight1
-          property real screenWidth: width
-          property real screenHeight: height
-
-          // Solid color mode
-          property real isSolid1: root.isSolid1 ? 1.0 : 0.0
-          property real isSolid2: root.isSolid2 ? 1.0 : 0.0
-          property vector4d solidColor1: root.solidColor1
-          property vector4d solidColor2: root.solidColor2
-
-          fragmentShader: Qt.resolvedUrl(Quickshell.shellDir + "/Shaders/qsb/wp_fade.frag.qsb")
+          fillColor: Settings.data.wallpaper.fillColor
+          z: root._front === 0 ? 0 : 1
+          opacity: WallpaperDrawer.layerOpacity(0, root._front, root._displayedPath, root.transitionProgress)
+          onImageStatusChanged: Qt.callLater(root._settleCandidate, 0)
         }
-      }
 
-      // Wipe transition shader component
-      Component {
-        id: wipeShaderComponent
-        ShaderEffect {
+        WallpaperLayer {
+          id: secondLayer
           anchors.fill: parent
-
-          property variant source1: root.currentWallpaper.textureItem
-          property variant source2: root.nextWallpaper.status === Image.Ready ? root.nextWallpaper.textureItem : root.currentWallpaper.textureItem
-          property real progress: root.transitionProgress
-          property real smoothness: root.edgeSmoothness
-          property real direction: root.wipeDirection
-
-          // Fill mode properties
-          property real fillMode: root.fillMode
-          property vector4d fillColor: root.fillColor
-          property real imageWidth1: root.currentWallpaper.decodedSize.width
-          property real imageHeight1: root.currentWallpaper.decodedSize.height
-          property real imageWidth2: root.nextWallpaper.status === Image.Ready ? root.nextWallpaper.decodedSize.width : imageWidth1
-          property real imageHeight2: root.nextWallpaper.status === Image.Ready ? root.nextWallpaper.decodedSize.height : imageHeight1
-          property real screenWidth: width
-          property real screenHeight: height
-
-          // Solid color mode
-          property real isSolid1: root.isSolid1 ? 1.0 : 0.0
-          property real isSolid2: root.isSolid2 ? 1.0 : 0.0
-          property vector4d solidColor1: root.solidColor1
-          property vector4d solidColor2: root.solidColor2
-
-          fragmentShader: Qt.resolvedUrl(Quickshell.shellDir + "/Shaders/qsb/wp_wipe.frag.qsb")
-        }
-      }
-
-      // Disc reveal transition shader component
-      Component {
-        id: discShaderComponent
-        ShaderEffect {
-          anchors.fill: parent
-
-          property variant source1: root.currentWallpaper.textureItem
-          property variant source2: root.nextWallpaper.status === Image.Ready ? root.nextWallpaper.textureItem : root.currentWallpaper.textureItem
-          property real progress: root.transitionProgress
-          property real smoothness: root.edgeSmoothness
-          property real aspectRatio: root.width / root.height
-          property real centerX: root.discCenterX
-          property real centerY: root.discCenterY
-
-          // Fill mode properties
-          property real fillMode: root.fillMode
-          property vector4d fillColor: root.fillColor
-          property real imageWidth1: root.currentWallpaper.decodedSize.width
-          property real imageHeight1: root.currentWallpaper.decodedSize.height
-          property real imageWidth2: root.nextWallpaper.status === Image.Ready ? root.nextWallpaper.decodedSize.width : imageWidth1
-          property real imageHeight2: root.nextWallpaper.status === Image.Ready ? root.nextWallpaper.decodedSize.height : imageHeight1
-          property real screenWidth: width
-          property real screenHeight: height
-
-          // Solid color mode
-          property real isSolid1: root.isSolid1 ? 1.0 : 0.0
-          property real isSolid2: root.isSolid2 ? 1.0 : 0.0
-          property vector4d solidColor1: root.solidColor1
-          property vector4d solidColor2: root.solidColor2
-
-          fragmentShader: Qt.resolvedUrl(Quickshell.shellDir + "/Shaders/qsb/wp_disc.frag.qsb")
-        }
-      }
-
-      // Diagonal stripes transition shader component
-      Component {
-        id: stripesShaderComponent
-        ShaderEffect {
-          anchors.fill: parent
-
-          property variant source1: root.currentWallpaper.textureItem
-          property variant source2: root.nextWallpaper.status === Image.Ready ? root.nextWallpaper.textureItem : root.currentWallpaper.textureItem
-          property real progress: root.transitionProgress
-          property real smoothness: root.edgeSmoothness
-          property real aspectRatio: root.width / root.height
-          property real stripeCount: root.stripesCount
-          property real angle: root.stripesAngle
-
-          // Fill mode properties
-          property real fillMode: root.fillMode
-          property vector4d fillColor: root.fillColor
-          property real imageWidth1: root.currentWallpaper.decodedSize.width
-          property real imageHeight1: root.currentWallpaper.decodedSize.height
-          property real imageWidth2: root.nextWallpaper.status === Image.Ready ? root.nextWallpaper.decodedSize.width : imageWidth1
-          property real imageHeight2: root.nextWallpaper.status === Image.Ready ? root.nextWallpaper.decodedSize.height : imageHeight1
-          property real screenWidth: width
-          property real screenHeight: height
-
-          // Solid color mode
-          property real isSolid1: root.isSolid1 ? 1.0 : 0.0
-          property real isSolid2: root.isSolid2 ? 1.0 : 0.0
-          property vector4d solidColor1: root.solidColor1
-          property vector4d solidColor2: root.solidColor2
-
-          fragmentShader: Qt.resolvedUrl(Quickshell.shellDir + "/Shaders/qsb/wp_stripes.frag.qsb")
-        }
-      }
-
-      // Pixelate transition shader component
-      Component {
-        id: pixelateShaderComponent
-        ShaderEffect {
-          anchors.fill: parent
-
-          property variant source1: root.currentWallpaper.textureItem
-          property variant source2: root.nextWallpaper.status === Image.Ready ? root.nextWallpaper.textureItem : root.currentWallpaper.textureItem
-          property real progress: root.transitionProgress
-          property real maxBlockSize: root.pixelateMaxBlockSize
-
-          // Fill mode properties
-          property real fillMode: root.fillMode
-          property vector4d fillColor: root.fillColor
-          property real imageWidth1: root.currentWallpaper.decodedSize.width
-          property real imageHeight1: root.currentWallpaper.decodedSize.height
-          property real imageWidth2: root.nextWallpaper.status === Image.Ready ? root.nextWallpaper.decodedSize.width : imageWidth1
-          property real imageHeight2: root.nextWallpaper.status === Image.Ready ? root.nextWallpaper.decodedSize.height : imageHeight1
-          property real screenWidth: width
-          property real screenHeight: height
-
-          // Solid color mode
-          property real isSolid1: root.isSolid1 ? 1.0 : 0.0
-          property real isSolid2: root.isSolid2 ? 1.0 : 0.0
-          property vector4d solidColor1: root.solidColor1
-          property vector4d solidColor2: root.solidColor2
-
-          fragmentShader: Qt.resolvedUrl(Quickshell.shellDir + "/Shaders/qsb/wp_pixelate.frag.qsb")
-        }
-      }
-
-      // Honeycomb transition shader component
-      Component {
-        id: honeycombShaderComponent
-        ShaderEffect {
-          anchors.fill: parent
-
-          property variant source1: root.currentWallpaper.textureItem
-          property variant source2: root.nextWallpaper.status === Image.Ready ? root.nextWallpaper.textureItem : root.currentWallpaper.textureItem
-          property real progress: root.transitionProgress
-          property real cellSize: root.honeycombCellSize
-          property real centerX: root.honeycombCenterX
-          property real centerY: root.honeycombCenterY
-          property real aspectRatio: root.width / root.height
-
-          // Fill mode properties
-          property real fillMode: root.fillMode
-          property vector4d fillColor: root.fillColor
-          property real imageWidth1: root.currentWallpaper.decodedSize.width
-          property real imageHeight1: root.currentWallpaper.decodedSize.height
-          property real imageWidth2: root.nextWallpaper.status === Image.Ready ? root.nextWallpaper.decodedSize.width : imageWidth1
-          property real imageHeight2: root.nextWallpaper.status === Image.Ready ? root.nextWallpaper.decodedSize.height : imageHeight1
-          property real screenWidth: width
-          property real screenHeight: height
-
-          // Solid color mode
-          property real isSolid1: root.isSolid1 ? 1.0 : 0.0
-          property real isSolid2: root.isSolid2 ? 1.0 : 0.0
-          property vector4d solidColor1: root.solidColor1
-          property vector4d solidColor2: root.solidColor2
-
-          fragmentShader: Qt.resolvedUrl(Quickshell.shellDir + "/Shaders/qsb/wp_honeycomb.frag.qsb")
+          fillColor: Settings.data.wallpaper.fillColor
+          z: root._front === 1 ? 0 : 1
+          opacity: WallpaperDrawer.layerOpacity(1, root._front, root._displayedPath, root.transitionProgress)
+          onImageStatusChanged: Qt.callLater(root._settleCandidate, 1)
         }
       }
 
@@ -492,9 +248,7 @@ Variants {
           _promote(false);
         }
         _pending = -1;
-        nextWallpaper.active = false;
-        nextWallpaper.source = "";
-        isSolid2 = false;
+        _nextLayer.reset();
         errorReason = "";
         futureWallpaper = String(originalPath);
         transitioningToOriginalPath = futureWallpaper;
@@ -504,140 +258,79 @@ Variants {
           debounceTimer.restart();
       }
 
-      // ------------------------------------------------------
-      function setWallpaperImmediate(source) {
-        _startTransitionTo(source, WallpaperService.isSolidColorPath(source), false);
+      function _applyFillMode() {
+        WallpaperDrawer.applyFillMode({
+                                        transitioning: transitioning,
+                                        pending: _pending,
+                                        transitioningToOriginalPath: transitioningToOriginalPath,
+                                        displayedPath: _displayedPath,
+                                        fillMode: fillMode
+                                      }, _nextLayer, _currentLayer, _startTransitionTo);
       }
 
-      // ------------------------------------------------------
-      function setWallpaperWithTransition(source) {
-        _startTransitionTo(source, WallpaperService.isSolidColorPath(source), true);
-      }
-
-      // Helper to start transition to a new source
-      function _startTransitionTo(source, isSolidSource, animate) {
+      function _startTransitionTo(source, isSolidSource, animate, pictureChange) {
         _pending = 1 - _front;
         _candidateGeneration = _generation;
         _animateCandidate = animate;
-        isSolid2 = isSolidSource;
-        nextWallpaper.active = false;
-        nextWallpaper.source = "";
+        _pictureCandidate = pictureChange;
+        _nextLayer.reset();
+        _nextLayer.fillMode = fillMode;
         if (isSolidSource) {
-          _solidColor2 = WallpaperService.getSolidColor(source);
+          _nextLayer.solidColor = WallpaperService.getSolidColor(source);
+          _nextLayer.solid = true;
           _candidateReady();
         } else {
-          var scale = CompositorService.getDisplayScale(modelData.name);
-          // Capture the preference on the candidate, not the displayed slot.
-          // A preference change must not invalidate the front texture.
-          nextWallpaper.normalize = !Settings.data.wallpaper.useOriginalImages;
-          nextWallpaper.sourceSize = Qt.size(Math.max(1, Math.round(modelData.width * scale)), Math.max(1, Math.round(modelData.height * scale)));
-          nextWallpaper.source = source;
-          nextWallpaper.active = true;
+          const scale = CompositorService.getDisplayScale(modelData.name);
+          WallpaperDrawer.loadImageCandidate(nextWallpaper, source, modelData.width, modelData.height, scale, pictureChange ? !Settings.data.wallpaper.useOriginalImages : currentWallpaper.normalize);
         }
       }
 
       function _settleCandidate(index) {
-        if (_pending !== index || _candidateGeneration !== _generation || isSolid2 || transitioning)
-          return;
-        if (nextWallpaper.status === Image.Ready) {
-          _candidateReady();
-        } else if (nextWallpaper.status === Image.Error) {
-          errorReason = nextWallpaper.errorReason;
-          Logger.w("Background", "Wallpaper unavailable:", errorReason);
-          _pending = -1;
-          transitioningToOriginalPath = "";
-          nextWallpaper.active = false;
-          nextWallpaper.source = "";
-        }
+        const outcome = WallpaperDrawer.candidateOutcome(index, _pending, _candidateGeneration, _generation, _nextLayer.solid, transitioning, nextWallpaper.status);
+        WallpaperDrawer.settleCandidate(outcome, _pictureCandidate, _candidateReady, _rejectCandidate, _applyFillMode);
+      }
+
+      function _rejectCandidate() {
+        errorReason = nextWallpaper.errorReason;
+        Logger.w("Background", "Wallpaper unavailable:", errorReason);
+        _pending = -1;
+        transitioningToOriginalPath = "";
+        _nextLayer.reset();
       }
 
       function _candidateReady() {
         wallpaperReady = true;
-        if (_animateCandidate)
+        function startAnimation() {
           transitionAnimation.start();
-        else
-          _promote(true);
+        }
+        WallpaperDrawer.presentCandidate(_animateCandidate, startAnimation, _promote);
       }
 
       function _promote(acknowledge) {
         if (_pending < 0)
           return;
         var generation = _generation;
-        var path = transitioningToOriginalPath;
-        isSolid1 = isSolid2;
-        _solidColor1 = _solidColor2;
+        var path = WallpaperDrawer.promotedPath(_pictureCandidate, transitioningToOriginalPath, _displayedPath);
         _front = _pending;
         _pending = -1;
         _displayedPath = path;
         transitionProgress = 0;
-        nextWallpaper.active = false;
-        nextWallpaper.source = "";
-        isSolid2 = false;
+        _nextLayer.reset();
         isStartupTransition = false;
         transitioningToOriginalPath = "";
-        var output = isSolid1 ? "" : currentWallpaper.outputUrl;
-        if (acknowledge) {
-          _acknowledgment = {
-            generation: generation,
-            path: path,
-            output: output
-          };
+        const acknowledgment = WallpaperDrawer.pictureAcknowledgment(acknowledge, _pictureCandidate, generation, path, _currentLayer.solid, currentWallpaper.outputUrl);
+        if (acknowledgment) {
+          _acknowledgment = acknowledgment;
           _bindPresentation();
         }
+        if (acknowledge)
+          _applyFillMode();
       }
 
       // ------------------------------------------------------
       // Main method that actually trigger the wallpaper change
       function changeWallpaper() {
-        // Pick a transition from the user's selected list
-        var selected = Settings.data.wallpaper.transitionType;
-        if ((isStartupTransition && Settings.data.wallpaper.skipStartupTransition) || !selected || selected.length === 0) {
-          transitionType = "none";
-        } else if (selected.length === 1) {
-          transitionType = selected[0];
-        } else {
-          var index = Math.floor(Math.random() * selected.length);
-          transitionType = selected[index];
-        }
-
-        // Ensure the transition type really exists
-        if (transitionType !== "none" && !allTransitions.includes(transitionType)) {
-          transitionType = "fade";
-        }
-
-        //Logger.i("Background", "New wallpaper: ", futureWallpaper, "On:", modelData.name, "Transition:", transitionType)
-        switch (transitionType) {
-        case "none":
-          setWallpaperImmediate(futureWallpaper);
-          break;
-        case "wipe":
-          wipeDirection = Math.random() * 4;
-          setWallpaperWithTransition(futureWallpaper);
-          break;
-        case "disc":
-          discCenterX = isStartupTransition ? 0.5 : Math.random();
-          discCenterY = isStartupTransition ? 0.5 : Math.random();
-          setWallpaperWithTransition(futureWallpaper);
-          break;
-        case "stripes":
-          stripesCount = Math.round(Math.random() * 20 + 4);
-          stripesAngle = Math.random() * 360;
-          setWallpaperWithTransition(futureWallpaper);
-          break;
-        case "pixelate":
-          pixelateMaxBlockSize = isStartupTransition ? 64.0 : Math.round(Math.random() * 80 + 32);
-          setWallpaperWithTransition(futureWallpaper);
-          break;
-        case "honeycomb":
-          honeycombCellSize = isStartupTransition ? 0.04 : Math.random() * 0.04 + 0.02;
-          honeycombCenterX = isStartupTransition ? 0.5 : Math.random();
-          honeycombCenterY = isStartupTransition ? 0.5 : Math.random();
-          setWallpaperWithTransition(futureWallpaper);
-          break;
-        default:
-          setWallpaperWithTransition(futureWallpaper);
-          break;
-        }
+        WallpaperDrawer.stagePicture(futureWallpaper, Settings.data.wallpaper.transitionType, isStartupTransition, Settings.data.wallpaper.skipStartupTransition, WallpaperService.isSolidColorPath, _startTransitionTo, Math.random);
       }
 
       // ------------------------------------------------------

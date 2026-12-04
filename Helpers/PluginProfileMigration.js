@@ -1,5 +1,16 @@
 .pragma library
 
+function normalizeStateSources(states) {
+    if (!Object.values(states).some(row => row.sourceUrl === undefined))
+        return states;
+    const normalized = Object.assign({}, states);
+    for (const id of Object.keys(states)) {
+        // This migration owns sourceUrl, not the shape of the plugin's state.
+        normalized[id] = Object.assign({}, states[id], { sourceUrl: states[id].sourceUrl || null });
+    }
+    return normalized;
+}
+
 // Pure decision logic for the plugins.json v5 migration (M11). No file or
 // process access: the caller reads plugins.json and the plugin settings
 // directory, passes them in, and applies the returned plan (M12).

@@ -1762,8 +1762,6 @@
       "automation-random-wallpaper-description": "정기적인 간격으로 랜덤 배경화면 변경을 예약합니다.",
       "automation-scheduled-change-description": "정기적인 간격으로 배경화면을 자동으로 변경합니다.",
       "automation-scheduled-change-label": "자동 변경",
-      "look-feel-edge-smoothness-description": "전환 가장자리에 부드러운 페더링 효과를 적용합니다.",
-      "look-feel-edge-smoothness-label": "전환 가장자리 부드럽게",
       "look-feel-fill-color-description": "배경화면 뒤에 나타날 수 있는 채우기 색상을 선택하세요.",
       "look-feel-fill-mode-description": "이미지가 모니터 해상도에 맞춰 스케일링되는 방식을 선택하세요.",
       "look-feel-fill-mode-label": "채우기 모드",
