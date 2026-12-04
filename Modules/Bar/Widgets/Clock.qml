@@ -182,7 +182,7 @@ Item {
     hoverEnabled: true
     acceptedButtons: Qt.LeftButton | Qt.RightButton
     onEntered: {
-      if (!PanelService.getPanel("clockPanel", screen)?.isPanelOpen) {
+      if (!PanelService.nativeHoverPanelOpen("clockPanel", screen)) {
         root.pluginApi?.showTooltip(root, buildTooltipText());
         tooltipRefreshTimer.start();
       }
@@ -206,7 +206,7 @@ Item {
     interval: 1000
     repeat: true
     onTriggered: {
-      if (clockMouseArea.containsMouse && !PanelService.getPanel("clockPanel", screen)?.isPanelOpen) {
+      if (clockMouseArea.containsMouse && !PanelService.nativeHoverPanelOpen("clockPanel", screen)) {
         root.pluginApi?.updateTooltip(root, buildTooltipText());
       }
     }

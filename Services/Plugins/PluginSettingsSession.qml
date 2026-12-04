@@ -197,7 +197,7 @@ QtObject {
     var result = Object.create(null);
     var lifetime = base._lifetime ?? base._contextLifetime;
     for (var name of ["pluginId", "pluginDir", "manifest", "mainInstance", "barWidget", "desktopWidget", "launcherProvider", "controlCenterWidget", "panelOpenScreen", "ipcHandlers", "pluginTranslations", "pluginFallbackTranslations", "currentLanguage", "translationVersion", "state", "stateLoaded", "saveState", "getConfig", "openPanel", "closePanel", "togglePanel",
-                      "openLauncher", "closeLauncher", "toggleLauncher", "withCurrentScreen", "tr", "trp", "hasTranslation"])
+                      "openLauncher", "closeLauncher", "toggleLauncher", "_ownLauncherQuery", "withCurrentScreen", "tr", "trp", "hasTranslation"])
       _forward(result, base, lifetime, name);
     Object.assign(result, {
                     scopeKind: selectedFields.scopeKind,

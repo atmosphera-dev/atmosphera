@@ -270,6 +270,58 @@ the API retires. Plain QtQuick windows and detached Settings facades are not
 supported. If a mounted host refuses a request, or if a capability is absent
 or returns `false`, do not fall back to shell singletons.
 
+### Shell panels, launcher, and capture (since 0.14)
+
+Pass the visible requesting `Item` to use its host and output. This also
+works with an item inside a visible plugin-owned Quickshell window. A
+playground host can handle a request locally or refuse it; an absent or
+refused capability never falls through to the real shell.
+
+| `requestShellPanel(item, destination, {action, anchor?})` destination | Actions |
+|---|---|
+| `battery` | `toggle` |
+| `sessionMenu` | `open`, `toggle` |
+| `controlCenter` | `close` |
+
+The bar anchors opens to `item` by default. An explicit `anchor` must be a
+visible item in the same view. Other native views use default panel placement.
+`isShellPanelOpen(item, destination)` checks only that output. If the output
+does not allow panels, neither method falls back to another output. Use
+`openPanel`/`togglePanel`/`closePanel` for your own plugin panel.
+
+```qml
+pluginApi?.requestShellPanel?.(root, "battery", { action: "toggle" })
+pluginApi?.requestLauncher?.(root, {
+  action: "toggle", query: ">run ", matchPrefix: ">run"
+}, restoreFocus)
+```
+
+`requestLauncher(item, {action, query?, matchPrefix?}, onClosed?)` supports
+`open`, `toggle` and `close`. The shell picks panel or overview mode. An
+explicit query is used verbatim, including `""` to clear it. Omit the query
+to keep existing text on a reused launcher; a new launcher starts empty. Use
+`query: { provider: "self" }` to seed the plugin's own provider prefix.
+`matchPrefix` is optional and only for `toggle`: open if closed, close if
+the current text starts with that prefix, otherwise retarget in place. Without
+`matchPrefix`, toggle closes an open launcher on that output. `onClosed` is
+only registered by an admitted open or retarget and runs once on dismissal
+of that presentation, while the owning plugin revision is still current.
+Provider result actions can call `resultHost?.requestLauncher?.(options,
+onClosed)` using the launcher that dispatched the result.
+
+`prepareCapture(item, callback)` requests dismissal of shell UI on the
+requesting output and does not initiate capture itself. If it returns `false`
+immediately, do not start capture. When it returns `true`, wait for
+`callback(true)` before asking the portal; `callback(false)` means the handoff
+did not finish. Dirty Settings can refuse dismissal. These methods do not
+affect the UI of a preview host unless it implements the capability.
+
+In Main, `requestLauncher(options, onClosed?)` and `prepareCapture(callback)`
+may omit the item. The native host picks the current eligible output at
+admission. That lookup can be asynchronous: `true` may mean the intent was
+queued, not that the launcher has opened. A newer queued intent can supersede
+it. Existing explicit-screen launcher and own-panel methods remain available.
+
 ### What each entry point receives
 
 Every entry point receives `pluginApi`. The table lists the other values the

@@ -648,8 +648,10 @@ Rectangle {
         return false;
       }
     };
-    if (id && !calculator)
+    if (id && !calculator) {
       host.deferToast = deferredResultToast(current, LauncherProviderRegistry.toastReceiptAdmission(id, provider, display));
+      host.requestLauncher = LauncherProviderRegistry.launcherRequestCapability(id, provider, display, current);
+    }
     return Object.freeze(host);
   }
 

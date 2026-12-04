@@ -1,4 +1,5 @@
 .pragma library
+.import "PluginShellRequests.js" as Requests
 
 function layoutFor(item) {
   // The marker lives on the visual host, not in the placement cache. It is
@@ -62,6 +63,36 @@ function updateTooltip(api, item, content, anchor, detached = null) {
 
 function hideTooltip(api, item, anchor, options, detached = null) {
   return feedbackFor(api, item, detached)?.hideTooltip(item, anchor, options) ?? false;
+}
+
+function shellRequestsFor(api, item, detached) {
+  if (!api || !item?.visible)
+    return null;
+  for (let host = item; host; host = host.parent) {
+    const requests = host._pluginShellRequests ?? host._pluginPresentation;
+    if (requests || host._pluginViewFeedback || host._pluginViewLayout)
+      return (requests?.acceptsShellRequest?.(api, item) ?? requests?.accepts?.(api, item)) ? requests : null;
+  }
+  return detached;
+}
+
+function requestShellPanel(api, item, destination, options, detached = null) {
+  const request = Requests.panelRequest(destination, options);
+  return !!request && shellRequestsFor(api, item, detached)?.requestShellPanel?.(item, destination, request) === true;
+}
+
+function isShellPanelOpen(api, item, destination, detached = null) {
+  return !!Requests.panelName(destination) && shellRequestsFor(api, item, detached)?.isShellPanelOpen?.(item, destination) === true;
+}
+
+function requestLauncher(api, item, options, onClosed, detached = null) {
+  const host = shellRequestsFor(api, item, detached);
+  const request = Requests.launcherRequest(options, api?._ownLauncherQuery);
+  return !!request && (onClosed === undefined || typeof onClosed === "function") && host?.requestLauncher?.(item, request, onClosed) === true;
+}
+
+function prepareCapture(api, item, callback, detached = null) {
+  return typeof callback === "function" && shellRequestsFor(api, item, detached)?.prepareCapture?.(item, callback) === true;
 }
 
 function tooltipDirection(edge) {

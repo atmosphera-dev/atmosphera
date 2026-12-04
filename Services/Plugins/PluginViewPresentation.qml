@@ -50,8 +50,43 @@ QtObject {
     return false;
   }
 
+  function ownsVisibleItem(requester, item): bool {
+    return available && !!screen && !!api && api === requester && !!view?.visible && !!item?.visible && contains(item, view);
+  }
+
   function accepts(requester, item): bool {
-    return available && !!screen && !!api && api === requester && !!view?.visible && !!item?.visible && contains(item, view) && (_pluginApi?.settingsContext?.current() ?? true);
+    return ownsVisibleItem(requester, item) && (_pluginApi?.settingsContext?.current() ?? true);
+  }
+
+  function acceptsShellRequest(requester, item): bool {
+    // A mounted revision can request a shell presentation before its Settings overlay is ready.
+    return ownsVisibleItem(requester, item) && (requester._feedbackCurrent?.() ?? requester.runtimeContext?.current?.() ?? true);
+  }
+
+  function shellRequestCurrent(): var {
+    const owner = api;
+    return () => !!owner && (owner._feedbackCurrent?.() ?? owner.runtimeContext?.current?.() ?? true);
+  }
+
+  function requestShellPanel(item: Item, destination: string, request): bool {
+    // SmartPanel's item mapping is relative to the native bar window, not
+    // arbitrary popup/desktop/Settings windows.
+    const candidate = request.anchor === undefined ? item : request.anchor;
+    if (!(candidate instanceof Item) || !candidate.visible || !contains(candidate, view))
+      return false;
+    return PanelService.requestShellPanel(screen, destination, request.action, barEdge !== "none" ? candidate : null);
+  }
+
+  function isShellPanelOpen(item: Item, destination: string): bool {
+    return PanelService.isShellPanelOpen(screen, destination);
+  }
+
+  function requestLauncher(item: Item, request, onClosed): bool {
+    return PanelService.requestLauncher(screen, request, onClosed, shellRequestCurrent());
+  }
+
+  function prepareCapture(item: Item, callback): bool {
+    return PanelService.prepareCapture(screen, callback, shellRequestCurrent());
   }
 
   function openSettings(item: Item, options = null): bool {

@@ -2,6 +2,7 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
+import "../Plugins/PluginShellRequests.js" as ShellRequests
 import "LauncherToastReceipt.js" as ToastReceipt
 import qs.Commons
 import qs.Services.Plugins
@@ -128,6 +129,19 @@ Singleton {
       if (!receipt)
         receipt = ToastReceipt.issue(output, current, dispatch, Date.now, warn);
       return receipt;
+    };
+  }
+
+  function launcherRequestCapability(providerId, provider, output, active): var {
+    const revision = Service.getPluginAPI(providerId.slice("plugin:".length));
+    function current() {
+      return root.isToastOriginCurrent(providerId, provider, revision, output);
+    }
+    return function requestLauncher(options, onClosed) {
+      if (!active() || !current() || (onClosed !== undefined && typeof onClosed !== "function"))
+        return false;
+      const request = ShellRequests.launcherRequest(options, revision._ownLauncherQuery);
+      return !!request && UI.PanelService.requestLauncher(output, request, onClosed, current);
     };
   }
 

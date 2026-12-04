@@ -258,6 +258,26 @@ QtObject {
     return ViewLayout.hideTooltip(root, item, anchor, options, _detachedFeedback);
   }
 
+  function _ownLauncherQuery(): var {
+    return base?._ownLauncherQuery?.();
+  }
+
+  function requestShellPanel(item: Item, destination: string, options): bool {
+    return ViewLayout.requestShellPanel(root, item, destination, options, _detachedFeedback);
+  }
+
+  function isShellPanelOpen(item: Item, destination: string): bool {
+    return ViewLayout.isShellPanelOpen(root, item, destination, _detachedFeedback);
+  }
+
+  function requestLauncher(item: Item, request, onClosed = undefined): bool {
+    return ViewLayout.requestLauncher(root, item, request, onClosed, _detachedFeedback);
+  }
+
+  function prepareCapture(item: Item, callback): bool {
+    return ViewLayout.prepareCapture(root, item, callback, _detachedFeedback);
+  }
+
   function openPanel(screen, buttonItem) {
     return Service.invokePluginPanel(pluginId, "open", screen, buttonItem, root);
   }

@@ -87,7 +87,7 @@ Item {
       root.openWidgetMenu(pill);
     }
     tooltipText: {
-      if (PanelService.getPanel("networkPanel", screen)?.isPanelOpen) {
+      if (PanelService.nativeHoverPanelOpen("networkPanel", screen)) {
         return "";
       }
       return NetworkService.getStatusText(true);
