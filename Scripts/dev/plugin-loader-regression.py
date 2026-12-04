@@ -742,10 +742,20 @@ def case_sites(source, output, runtime, failures):
             if "Failed to instantiate " not in line or site + ".qml" not in line:
                 failures.append(f"{FAILURE_FIXTURE}/{site}: creation failure lacks phase/source: {line}")
 
+    # Keep the real preview lifecycle in its private shell; it mounts all
+    # four island entries and proves the same construction contract as above.
+    preview = case_dir / "preview"
+    island = subprocess.run([sys.executable, "-B", str(SCRIPT_DIR / "plugin-surface-host-regression.py"),
+                             "--source", str(source), "--output", str(preview)],
+                            capture_output=True, text=True, timeout=60)
+    if island.returncode != 0:
+        failures.append(f"island host construction failed: {island.stdout}{island.stderr}")
+
     (case_dir / "sites.json").write_text(json.dumps({
         "screen": screen, "keys": keys, "placements": placements, "ipc": ipc_calls,
         "fx": rows, "failing_error_lines": failing, "other_error_lines": other_errors,
         "construction": construction,
+        "island_construction": json.loads((preview / "result.json").read_text()) if (preview / "result.json").is_file() else None,
         "recorded_failures": recorded_failures,
     }, indent=2) + "\n")
     (case_dir / "hashes.json").write_text(json.dumps(hashes, indent=2) + "\n")

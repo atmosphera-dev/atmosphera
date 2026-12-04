@@ -74,6 +74,27 @@ disabled target, Keep Editing, or a load failure reports `ok: false` and keeps
 the previous selection. Wait for `ok` before deleting an old revision.
 Existing calls without an owner or callback still work.
 
+The callback also receives `pluginKey`, `requestId`, `requestedRevisionId`,
+`servingRevisionId`, `outcome`, and `entries`. Pass `{requestId}` after the
+callback to correlate with your own request; otherwise the shell assigns an
+ID. Native revision IDs are absolute serving-directory paths without trailing
+slashes (or `null` when unavailable); a clear requests the installed version's
+directory. Use distinct immutable directories for distinct revisions.
+`loaded` and `unchanged` are successes. `refused`, `cancelled`, and `failed`
+keep the existing selection semantics; for example, a load failure can report
+the previous revision after rollback. Legacy selection while disabled does
+not load an entry (`selected-not-loaded`). An owner-aware callback request on
+a disabled plugin is still refused.
+
+Each declared entry has `{entryPoint, relativeEntryFile, phase, status, errors}`.
+For example, Main can be `instantiated` while a closed panel is only `compiled`.
+Unrun entries are `not-attempted`. Failures preserve the attempted revision's
+errors even if the shell has since restored the old runtime. Errors contain
+`relativeFile` and `message`, plus `line` and `column` when Qt provides them
+inside the revision. A missing location is not evidence of a particular line.
+This is a load receipt, not a claim about delayed view creation, subsequent
+binding warnings, or whether any view is visible.
+
 Disabling or uninstalling the owner first releases all its working copies.
 If a target refuses to switch, the owner operation is cancelled and reported;
 the owner's data is retained. Targets already released stay on their installed
@@ -135,6 +156,76 @@ manifest. It does not mean the owner has finished capturing those events.
 Acknowledgements from an earlier registration do nothing. The callback can schedule a
 replacement working copy and does not change the outcome of activation. If
 the store did not commit the activation, no `updated` event is delivered.
+
+### Preview islands and rendered surfaces
+
+`PluginSurfaceHost` (`import qs.Services.Plugins`) is an Item for one preview
+of one installed plugin entry: `barWidget`, `panel`, `desktopWidget`, or
+`controlCenterWidget`. It does not require a native placement or an enabled
+plugin. Set `pluginKey`, `entryPoint`, and `hostId`; give it local `placement`,
+the entry's `context`, and, for a bar or panel, optional `hostLayout` facts.
+Set `surfaceOwner` to the workspace QObject if several islands should be
+observed together; otherwise the host is its own owner. Place and size the
+host normally; `preferredWidth` and `preferredHeight` describe the serving
+item's implicit size. Bar items fill the cross axis. Panel layout and work
+area are local to the island, not inherited from the native opener.
+
+`pluginApi.theme` is already available when a preview entry is constructed.
+Its identity stays stable across this host's revisions. The host accepts
+optional `themePalette` and `themeStyleValues` providers with the corresponding
+theme tokens; omit either to use neutral local defaults instead of desktop
+preferences. The bar compatibility reads, including those taking a screen
+name, use this host's layout, never the desktop output's layout.
+
+Call `requestRevision({root, revisionId, requestId}, onReleased)`, using an
+absolute immutable revision directory and a fresh URL for different bytes.
+`revisionId` is a string or number; `requestId` defaults to it. The installed
+manifest supplies the entry path. The host checks that it resolves to a
+regular file under the revision root. The candidate replaces the old item
+only once it is ready; read `status` and `receipt`, including the requested
+and serving revision IDs and this host's `viewId`. Old content can still be
+visible on a failed request. Main, settings, desktop settings, lock screen,
+and provider entries are never created here (`not-attempted`). Preview errors
+do not enter the native error map.
+
+Call `release()` before removing the host. It revokes preview requests and
+pending callbacks, emits `releaseAcknowledged` while the host and serving item
+are still mounted, then tears down the leases. Destroying the host directly
+also retires its leases but does not acknowledge an explicit host release.
+Only the separate `onReleased` callback from `requestRevision` is safe for
+directory pruning: it receives the released request after the lease's item,
+facade and declaration-cache reference are gone. Wait for every lease using
+the directory. Neither a load receipt nor `releaseAcknowledged` permits pruning.
+
+The facade uses copies of `settingsSnapshot`, `stateSnapshot`, and
+`translationsSnapshot` rather than a native owner. Settings default to the
+manifest defaults, and state and translations default to empty objects.
+There is no writable shell data directory or native Main instance. Host
+requests are refused unless the owner provides the corresponding local
+`requestHooks` function (with the same item-first shape, and normalized shell
+panel and launcher options). Only a current item and an in-island anchor
+can request a presentation. Hooks return `true` to accept; the renderer
+must keep its presentations in the island and close that revision's UI on
+`closePresentations(revision)`. Captured actions do not dispatch after their
+lease retires. Detached and explicit-screen routes and native persistence
+are refused. Do not supply hooks that call native presentation services.
+
+**This is not a sandbox.** A hidden candidate can execute QML during
+construction. The facade constrains host-mediated requests, not arbitrary
+code, direct shell service access, processes, or plugin-owned windows. Only
+preview trusted code admitted for in-process preview.
+
+`Service.pluginSurfaces(key[, surfaceOwner])` returns value-only snapshots
+with `{viewId, hostKind, hostId, entryPoint, revisionId, placement, status,
+visible}`. Bind to it or listen to `Service.pluginSurfacesChanged`. Without
+an owner it reports native shell rows only. Supplying the same QObject
+adds only that workspace's `playground` rows. `hostId` identifies the host;
+`placement` supplies local slot facts such as an output, edge, list and index.
+Rows describe actual load attempts and instantiated views, not manifest
+declarations, configuration placeholders, or closed panel slots. Visibility
+does not promise an unobscured pixel. On a failed preview candidate an older
+visible row continues to identify the serving revision; diagnostics are on the
+host receipt. The inventory contains no items or placement mutators.
 
 ```
 your-plugin/

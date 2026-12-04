@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Effects
 import QtQuick.Layouts
@@ -264,9 +265,16 @@ Variants {
             readonly property bool _isPlugin: DesktopWidgetRegistry.isPluginWidget(modelData.id)
             entryPoint: "desktopWidget"
             pluginKey: _isPlugin ? modelData.id.substring(7) : ""
-            pluginComponent: _isPlugin ? root.registeredWidgets[modelData.id] ?? null : null
+            pluginSelection: _isPlugin ? DesktopWidgetRegistry.getPluginSelection(modelData.id) : null
             pluginApi: _placedApi
             pluginContext: _currentContext
+            surfaceHostId: "desktop-widgets:" + (window.screen?.name ?? "")
+            surfaceHostKind: "desktop"
+            surfacePlacement: ({
+                                 output: window.screen?.name ?? "",
+                                 layoutOwner: screenLoader.layoutOwner,
+                                 index: widgetLoader.index
+                               })
 
             // Widgets use setSource() so that their context values are set as
             // initial properties, available during Component.onCompleted. This

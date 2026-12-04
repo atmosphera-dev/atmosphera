@@ -21,6 +21,7 @@ ShellRoot {
   property int ownerDisables: 0
   property bool monitorDisable: false
   property bool monitorRemove: false
+  property var completions: ({})
 
   SettingsBootstrap {}
 
@@ -239,7 +240,16 @@ ShellRoot {
     root.check(release, "could not hold target retirement");
     const clearing = new Promise(resolve => Service.clearPluginWorkingCopy(root.first, resolve));
     const reports = root.ownerReports;
-    return root.waitFor(() => held, "target retirement held").then(() => root.disableIpc(root.owner)).then(reply => {
+    return root.waitFor(() => held, "target retirement held").then(() => new Promise(resolve => {
+      root.check(!Service.clearPluginWorkingCopy(root.first, resolve, {
+                                                   requestId: "busy"
+                                                 }), "busy working-copy request rejected");
+    })).then(receipt => {
+      if (root.missingReceipts(receipt))
+        return new Promise(function leaveShell() {});
+      root.check(receipt.outcome === "refused" && receipt.requestId === "busy" && receipt.error === "plugin-replacement-in-progress" && receipt.servingRevisionId === root.dataDir + "/" + root.first, "busy receipt preserves serving revision");
+      return root.disableIpc(root.owner);
+    }).then(reply => {
       root.check(reply !== "disabled: " + root.owner, "busy disable reported success");
       return root.waitFor(() => root.ownerReports > reports, "busy disable reported");
     }).then(() => root.uninstall()).then(receipt => {
@@ -249,7 +259,32 @@ ShellRoot {
       return clearing;
     }).then(receipt => {
       root.check(!receipt.ok && receipt.error && root.main(root.first) === live && root.serves(root.first, "working"), "cancelled clear disturbed the selection");
+      root.check(receipt.outcome === "cancelled" && receipt.servingRevisionId === root.dataDir + "/" + root.first && receipt.entries.every(entry => entry.status === "not-attempted"), "Keep Editing/cancelled retirement did not load entries");
       return root.dataExists();
+    });
+  }
+
+  function missingReceipts(receipt) {
+    if (receipt.outcome !== undefined || Quickshell.env("M8_RECEIPTS_RED") !== "1")
+      return false;
+    console.log("M8_MISSING|native working-copy receipt has no revision or outcome");
+    Qt.exit(3);
+    return true;
+  }
+
+  function requestCopy(id, dir, expectedAcceptance = true) {
+    return new Promise(resolve => {
+      function completed(receipt) {
+        root.completions[id] = (root.completions[id] ?? 0) + 1;
+        root.check(receipt.requestId === id && receipt.pluginKey === root.first, "completion belongs to " + id);
+        resolve(receipt);
+      }
+      const accepted = dir === null ? Service.clearPluginWorkingCopy(root.first, completed, {
+                                                                       requestId: id
+                                                                     }) : Service.setPluginWorkingCopy(root.first, dir, root.owner, completed, {
+                                                                                                         requestId: id
+                                                                                                       });
+      root.check(accepted === expectedAcceptance, "working-copy acceptance for " + id);
     });
   }
 
@@ -259,15 +294,35 @@ ShellRoot {
       root.check(!Service.setPluginWorkingCopy(root.first, "relative", root.owner, resolve), "invalid working copy accepted");
     }).then(receipt => {
       root.check(!receipt.ok && receipt.error && root.main(root.first) === live && root.serves(root.first, "working"), "refused set disturbed the selection");
-      return new Promise(resolve => {
-        root.check(Service.setPluginWorkingCopy(root.first, root.dataDir + "/broken", root.owner, resolve), "did not try the load-failure fixture");
-      });
+      if (root.missingReceipts(receipt))
+        return new Promise(function leaveShell() {});
+      root.check(receipt.outcome === "refused" && receipt.pluginKey === root.first && receipt.requestedRevisionId === null, "refused native receipt");
+      return root.requestCopy("broken", root.dataDir + "/broken");
     }).then(receipt => {
       root.check(!receipt.ok && receipt.error && root.serves(root.first, "working"), "failed set did not restore the previous runtime before completion");
-      return new Promise(resolve => Service.clearPluginWorkingCopy(root.first, resolve));
+      const errors = receipt.entries.find(entry => entry.entryPoint === "main" && entry.phase === "compile" && entry.status === "failed")?.errors ?? [];
+      root.check(receipt.outcome === "failed" && receipt.requestedRevisionId === root.dataDir + "/broken" && receipt.servingRevisionId === root.dataDir + "/" + root.first && errors.some(error => error.relativeFile === "Main.qml") && errors.some(error => error.relativeFile === "Broken.qml" && error.line === 2),
+                 "native nested compiler diagnostics survive rollback");
+      const serving = root.main(root.first);
+      return root.requestCopy("unchanged", root.dataDir + "/" + root.first).then(unchanged => {
+        root.check(unchanged.ok && unchanged.outcome === "unchanged" && root.main(root.first) === serving && unchanged.requestedRevisionId === unchanged.servingRevisionId && unchanged.entries.every(entry => entry.status === "not-attempted"), "unchanged selection does not reinstantiate");
+        root.check(popup.openPluginSettings(Registry.getPluginManifest(root.first), "settings"), "could not open Settings before clear");
+        return root.waitFor(() => popup.visible && popup.loadedPage(), "Settings page before clear");
+      });
+    }).then(() => {
+      popup.loadedPage().edit();
+      const clear = root.requestCopy("clear", null);
+      return root.waitFor(() => popup.discardPending, "clear prompts to discard dirty settings").then(() => {
+        root.check(popup.dirty && popup.visible && root.serves(root.first, "working") && root.completions.clear === undefined, "clear waits for confirmation without changing serving revision");
+        popup.confirmDiscard();
+        return clear;
+      });
     }).then(receipt => {
       root.check(receipt.ok && !receipt.error && root.serves(root.first, "installed"), "clear completion preceded serving the installed copy");
-      return root.armCopies();
+      root.check(receipt.outcome === "loaded" && receipt.requestedRevisionId === receipt.servingRevisionId && receipt.servingRevisionId === Registry.getInstalledPluginDir(root.first) && receipt.entries.some(entry => entry.entryPoint === "main" && entry.status === "instantiated"), "native clear reports installed Main instantiation");
+      return root.requestCopy("revert", root.dataDir + "/" + root.first);
+    }).then(receipt => {
+      root.check(receipt.ok && receipt.outcome === "loaded" && receipt.requestedRevisionId === receipt.servingRevisionId && root.serves(root.first, "working"), "set restores the selected working copy");
     });
   }
 
@@ -316,6 +371,7 @@ ShellRoot {
       return root.uninstall();
     }).then(receipt => {
       root.check(receipt.ok && !receipt.error && !root.main(root.owner) && !Registry.isPluginDownloaded(root.owner) && root.serves(root.first, "installed") && root.serves(root.second, "installed"), "owner removal did not restore installed copies");
+      root.check(["broken", "unchanged", "clear", "revert"].every(id => root.completions[id] === 1), "each replacement completes once");
       root.pass("owner-remove");
       Qt.exit(0);
     }).catch(error => root.fail(error.message));

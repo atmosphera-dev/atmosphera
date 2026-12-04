@@ -43,6 +43,8 @@ Item {
     id: placed
     entryPoint: "barWidget"
     pluginKey: fakeApi.pluginId
+    surfaceHostId: "loader-core:placed"
+    surfaceHostKind: "bar"
     asynchronous: true
     onLoaded: probe.placedLoads++
   }
@@ -88,7 +90,11 @@ Item {
 
   function checkPlacedConstruction() {
     const component = Qt.createComponent(probe.fixtureRoot + "AttemptConsumer.qml");
-    placed.pluginComponent = component;
+    const selection = {
+      component: component,
+      revisionId: "loader-core:revision-1"
+    };
+    placed.pluginSelection = selection;
     placed.pluginContext = {
       widgetId: "initial-placement"
     };
@@ -105,7 +111,7 @@ Item {
           placed.loaded.disconnect(advance);
           const item = placed.item;
           const stale = placed._attempt;
-          ok = ok && item.constructionMatches(fakeApi, fakeApi.theme) && item.widgetId === "initial-placement";
+          ok = ok && stale.revisionId === selection.revisionId && item.constructionMatches(fakeApi, fakeApi.theme) && item.widgetId === "initial-placement";
           placed.pluginContext = {
             widgetId: "updated-placement"
           };
@@ -118,7 +124,7 @@ Item {
             placed.loaded.disconnect(verifyReplacement);
             Qt.callLater(function settleReplacement() {
               placed._fail(stale);
-              constructionPassed = ok && destroyedWithOriginal && placed.item !== item && placed.item.constructionMatches(replacementApi, replacementApi.theme) && placed.item.widgetId === "updated-placement" && placedLoads === 2 && !Service.getPluginError(fakeApi.pluginId);
+              constructionPassed = ok && destroyedWithOriginal && placed._attempt.revisionId === selection.revisionId && placed.item !== item && placed.item.constructionMatches(replacementApi, replacementApi.theme) && placed.item.widgetId === "updated-placement" && placedLoads === 2 && !Service.getPluginError(fakeApi.pluginId);
               constructionDone = true;
             });
           }

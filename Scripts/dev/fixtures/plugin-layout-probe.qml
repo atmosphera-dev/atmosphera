@@ -11,6 +11,17 @@ import qs.Services.UI
 
 ShellRoot {
   id: root
+
+  property bool sawVisibleNativePanel: false
+  property bool sawRemovedNativePanel: false
+
+  function recordNativePanelObservation() {
+    const panels = Service.pluginSurfaces("layout-fixture").filter(row => row.entryPoint === "panel");
+    if (panels.some(row => row.visible && row.status === "instantiated"))
+      sawVisibleNativePanel = true;
+    if (sawVisibleNativePanel && panels.length === 0)
+      sawRemovedNativePanel = true;
+  }
   readonly property string key: "layout-fixture"
   readonly property string widget: "plugin:" + key
   readonly property var outputs: [...Quickshell.screens].sort((a, b) => a.name.localeCompare(b.name))
@@ -184,12 +195,40 @@ ShellRoot {
       const core = view(0, "Spacer", "left", 0);
       checkBar(core, "top", "mini", 21, 19, "bottom");
       check(!core.pluginApi.pluginId && core.observedLayout !== firstLayout && writer.layoutFor(bars) === null, "core identity or outside-host lookup");
+      if (Quickshell.env("M8_NATIVE_INVENTORY") === "1") {
+        if (typeof Service.pluginSurfaces !== "function") {
+          console.log("M8_MISSING|native panel inventory unavailable");
+          Qt.exit(3);
+          return new Promise(function leaving() {});
+        }
+        const rows = Service.pluginSurfaces("layout-fixture");
+        const barRows = rows.filter(row => row.entryPoint === "barWidget");
+        const places = [];
+        for (const [output, screen] of outputs.entries()) {
+          for (const index of [0, 1]) {
+            const item = view(output, widget, "center", index);
+            check(item?.visible && item.opacity > 0, "fixture bar placement is visible on " + screen.name + " at " + index);
+            places.push([screen.name, item.observedLayout.barPosition, index]);
+          }
+        }
+        check(barRows.length === places.length && new Set(barRows.map(row => row.viewId)).size === places.length, "inventory contains one row per native bar placement");
+        for (const [output, edge, index] of places) {
+          const matching = barRows.filter(row => row.hostKind === "bar" && row.hostId === "bar:" + output && row.visible && row.status === "instantiated" && row.revisionId === writer.pluginDir && row.placement.output === output && row.placement.edge === edge && row.placement.section === "center" && row.placement.index === index);
+          check(matching.length === 1, "inventory identifies the visible native bar placement on " + output + " at " + index);
+        }
+        check(!rows.some(row => row.entryPoint === "panel"), "compiled panel is not an open surface");
+        Service.pluginSurfacesChanged.connect(root.recordNativePanelObservation);
+      }
       check(writer.openPanel(outputs[1]), "cross-output panel request failed");
       return waitFor(() => panel.pluginInstance && panel.isPanelVisible, "cross-output panel");
     }).then(() => {
       const item = panel.pluginInstance;
       const layout = item.observedLayout;
       check(item.pluginApi === writer && panel.currentPluginApi === writer && writer.panelOpenScreen === outputs[1], "panel owner does not match opener");
+      if (Quickshell.env("M8_NATIVE_INVENTORY") === "1") {
+        const rows = Service.pluginSurfaces("layout-fixture").filter(row => row.entryPoint === "panel");
+        check(rows.length === 1 && rows[0].hostKind === "panel" && rows[0].visible && rows[0].revisionId === writer.pluginDir && rows[0].status === "instantiated", "inventory reports the open panel and its actual revision");
+      }
       check(layout && item.layoutAtCompletion === layout && layout.workArea === item.panelWorkArea && layout.workArea.width > 0, "panel work area at completion");
       check(layout.barPosition === "left" && layout.capsuleHeight === 33 && layout.tooltipDirection === "right" && firstLayout.barPosition === "top", "panel borrowed opener layout");
       check(Settings.setScreenOverride(outputs[0].name, "position", "bottom"), "horizontal same-axis edit not queued");
@@ -203,6 +242,15 @@ ShellRoot {
       checkBar(secondView, "right", "spacious", 49, 33, "left");
       check(panel.pluginInstance.observedLayout.tooltipDirection === "left", "open panel layout stayed stale");
       check(writer.closePanel(outputs[1]), "same owner could not close its panel");
+      if (Quickshell.env("M8_NATIVE_INVENTORY") === "1") {
+        return waitFor(() => !Service.pluginSurfaces("layout-fixture").some(row => row.entryPoint === "panel"), "closed panel removed from inventory").then(() => {
+          check(sawVisibleNativePanel && sawRemovedNativePanel, "native panel open and close deliver inventory change signals");
+          Service.pluginSurfacesChanged.disconnect(root.recordNativePanelObservation);
+          console.log("M8_PASS|native-panel-inventory");
+          check(Settings.setScreenOverride(outputs[0].name, "density", "comfortable"), "density edit not queued");
+          return waitFor(() => firstLayout.barDensity === "comfortable", "active density update");
+        });
+      }
       check(Settings.setScreenOverride(outputs[0].name, "density", "comfortable"), "density edit not queued");
       return waitFor(() => firstLayout.barDensity === "comfortable", "active density update");
     }).then(() => {

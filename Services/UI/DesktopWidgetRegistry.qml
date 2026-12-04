@@ -211,7 +211,7 @@ Singleton {
   property var cpuIntensiveWidgets: ["SystemStat", "AudioVisualizer"]
 
   // Plugin widget storage (mirroring BarWidgetRegistry pattern)
-  property var pluginWidgets: ({})
+  property var _pluginSelections: ({})
   property var pluginWidgetMetadata: ({})
 
   function init() {
@@ -253,7 +253,7 @@ Singleton {
 
   // Get list of plugin widget IDs
   function getPluginWidgets() {
-    return Object.keys(pluginWidgets);
+    return Object.keys(_pluginSelections);
   }
 
   // Get display name for a widget ID
@@ -269,7 +269,18 @@ Singleton {
 
   // Register a plugin desktop widget
   function registerPluginWidget(pluginId, component, metadata) {
-    if (!pluginId || !component) {
+    return registerPluginSelection(pluginId, {
+                                     component,
+                                     revisionId: null
+                                   }, metadata);
+  }
+
+  function getPluginSelection(id) {
+    return _pluginSelections[id] ?? null;
+  }
+
+  function registerPluginSelection(pluginId, selection, metadata) {
+    if (!pluginId || !selection?.component) {
       Logger.e("DesktopWidgetRegistry", "Cannot register plugin widget: invalid parameters");
       return false;
     }
@@ -288,13 +299,13 @@ Singleton {
                                           }, metadata || {});
     widgetMetadata = newMetadata;
 
-    var newPluginWidgets = Object.assign({}, pluginWidgets);
-    newPluginWidgets[widgetId] = component;
-    pluginWidgets = newPluginWidgets;
+    var newPluginSelections = Object.assign({}, _pluginSelections);
+    newPluginSelections[widgetId] = selection;
+    _pluginSelections = newPluginSelections;
 
     // Also add to main widgets object for unified access - reassign to trigger change
     var newWidgets = Object.assign({}, widgets);
-    newWidgets[widgetId] = component;
+    newWidgets[widgetId] = selection.component;
     widgets = newWidgets;
 
     Logger.i("DesktopWidgetRegistry", "Registered plugin widget:", widgetId);
@@ -306,7 +317,7 @@ Singleton {
   function unregisterPluginWidget(pluginId) {
     var widgetId = "plugin:" + pluginId;
 
-    if (!pluginWidgets[widgetId]) {
+    if (!_pluginSelections[widgetId]) {
       Logger.w("DesktopWidgetRegistry", "Plugin widget not registered:", widgetId);
       return false;
     }
@@ -321,9 +332,9 @@ Singleton {
     delete newMetadata[widgetId];
     widgetMetadata = newMetadata;
 
-    var newPluginWidgets = Object.assign({}, pluginWidgets);
-    delete newPluginWidgets[widgetId];
-    pluginWidgets = newPluginWidgets;
+    var newPluginSelections = Object.assign({}, _pluginSelections);
+    delete newPluginSelections[widgetId];
+    _pluginSelections = newPluginSelections;
 
     var newWidgets = Object.assign({}, widgets);
     delete newWidgets[widgetId];

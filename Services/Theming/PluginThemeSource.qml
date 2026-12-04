@@ -10,6 +10,7 @@ QtObject {
   required property var styleValues
   required property var palette
   required property var barSizes
+  property var barValues: styleValues
 
   // The host retains this adapter. Consumers get only the values object.
   readonly property Values values: root._publishedValues
@@ -126,9 +127,9 @@ QtObject {
       return StyleMath.toOdd(n);
     }
 
-    readonly property real barHeight: root.styleValues.barHeight
-    readonly property real capsuleHeight: root.styleValues.capsuleHeight
-    readonly property real barFontSize: root.styleValues.barFontSize
+    readonly property real barHeight: root.barValues.barHeight
+    readonly property real capsuleHeight: root.barValues.capsuleHeight
+    readonly property real barFontSize: root.barValues.barFontSize
 
     function getBarHeightForScreen(screenName): real {
       return root.barSizes.getBarHeightForScreen(screenName);
