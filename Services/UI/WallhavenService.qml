@@ -2,6 +2,7 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
+import "../../Helpers/WallpaperSelection.js" as WallpaperSelection
 import qs.Commons
 
 Singleton {
@@ -221,10 +222,16 @@ Singleton {
 
   function selectWallpaper(wallpaper, screenName, appearanceSlot) {
     var wallpaperId = wallpaper.id;
-    return WallpaperService.selectRemoteWallpaper(getWallpaperUrl(wallpaper), wallpaperDirectory(), screenName, appearanceSlot, function (success, names, detail) {
-      if (success)
-        wallpaperDownloaded(wallpaperId, detail.originalPath);
-    });
+    return WallpaperLibrary.apply({
+                                    path: getWallpaperUrl(wallpaper),
+                                    retentionDirectory: wallpaperDirectory()
+                                  }, {
+                                    screenName: screenName,
+                                    appearance: appearanceSlot,
+                                    onComplete: function finishDownload(success, names, detail) {
+                                      WallpaperSelection.notifyDownload(success, wallpaperId, detail, root.wallpaperDownloaded);
+                                    }
+                                  });
   }
 
   // -------------------------------------------------

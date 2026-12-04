@@ -6,7 +6,7 @@ ConfigSchema {
   property string homeDirectory: ""
   property string defaultFont: ""
   property string fixedFont: ""
-  property int compatibilityVersion: 62
+  property int compatibilityVersion: 63
   readonly property var groupFields: ({
                                         "[\"appLauncher\"]": ["autoPasteClipboard", "clipboardWatchImageCommand", "clipboardWatchTextCommand", "clipboardWrapText", "customLaunchPrefix", "customLaunchPrefixEnabled", "density", "enableClipPreview", "enableClipboardChips", "enableClipboardHistory", "enableClipboardSmartIcons", "enableSessionSearch",
                                           "enableSettingsSearch", "enableWindowsSearch", "iconMode", "ignoreMouseInput", "overviewLayer", "pinnedApps", "position", "screenshotAnnotationTool", "showCategories", "showIconBackground", "sortByMostUsed", "terminalCommand", "viewMode"],
@@ -63,9 +63,11 @@ ConfigSchema {
                                           "memWarningThreshold", "swapCriticalThreshold", "swapWarningThreshold", "tempCriticalThreshold", "tempWarningThreshold", "useCustomColors", "warningColor"],
                                         "[\"templates\"]": ["activeTemplates", "enableUserTheming"],
                                         "[\"ui\"]": ["boxBorderEnabled", "fontDefault", "fontDefaultScale", "fontFixed", "fontFixedScale", "panelBackgroundOpacity", "panelsAttachedToBar", "scrollbarAlwaysVisible", "settingsPanelMode", "settingsPanelSideBarCardStyle", "tooltipsEnabled", "translucentWidgets"],
-                                        "[\"wallpaper\"]": ["automationEnabled", "directory", "enableMultiMonitorDirectories", "enabled", "favorites", "fillColor", "fillMode", "hideWallpaperFilenames", "linkLightAndDarkWallpapers", "monitorDirectories", "monitorPools", "overviewBlur", "overviewEnabled", "overviewTint", "panelPosition", "randomIntervalSec",
-                                          "setWallpaperOnAllMonitors", "showHiddenFiles", "skipStartupTransition", "solidColor", "sortOrder", "transitionDuration", "transitionEdgeSmoothness", "transitionType", "useOriginalImages", "useSolidColor", "useWallhaven", "viewMode", "wallhavenApiKey", "wallhavenCategories", "wallhavenOrder", "wallhavenPurity", "wallhavenQuery",
-                                          "wallhavenRatios", "wallhavenResolutionHeight", "wallhavenResolutionMode", "wallhavenResolutionWidth", "wallhavenSorting", "wallpaperChangeMode"],
+                                        "[\"wallpaper\",\"carousel\"]": ["borderWidth", "carouselMode", "cornerRadius", "enableHoldExpand", "expandMultiplier", "expandSelected", "holdDelay", "holdExpandRatio", "itemHeight", "itemWidth", "overlayOpacity", "selectedScale"],
+                                        "[\"wallpaper\",\"parallax\"]": ["amount", "autoZoom", "duration", "easing", "enabled", "invert", "zoom"],
+                                        "[\"wallpaper\"]": ["automationEnabled", "carousel", "directory", "enableMultiMonitorDirectories", "enabled", "favorites", "fillColor", "fillMode", "hideWallpaperFilenames", "linkLightAndDarkWallpapers", "monitorDirectories", "monitorPools", "overviewBlur", "overviewEnabled", "overviewTint", "panelPosition", "parallax",
+                                          "randomIntervalSec", "retiredPlugins", "setWallpaperOnAllMonitors", "showHiddenFiles", "skipStartupTransition", "solidColor", "sortOrder", "transitionDuration", "transitionType", "useOriginalImages", "useSolidColor", "useWallhaven", "viewMode", "wallhavenApiKey", "wallhavenCategories", "wallhavenOrder",
+                                          "wallhavenPurity", "wallhavenQuery", "wallhavenRatios", "wallhavenResolutionHeight", "wallhavenResolutionMode", "wallhavenResolutionWidth", "wallhavenSorting", "wallpaperChangeMode", "workspaceMode"],
                                         "[]": ["appLauncher", "atmospheraPerformance", "audio", "bar", "bindings", "brightness", "calendar", "colorSchemes", "controlCenter", "desktopContextMenu", "desktopWidgets", "dock", "general", "hardwareHealth", "hooks", "icons", "idle", "inputMethod", "location", "network", "nightLight", "notifications", "osd", "plugins", "sessionMenu",
                                           "settingsVersion", "systemMonitor", "templates", "ui", "wallpaper"]
                                       })
@@ -141,15 +143,18 @@ ConfigSchema {
     ["systemMonitor", "diskWarningThreshold"], ["systemMonitor", "enableDgpuMonitoring"], ["systemMonitor", "externalMonitor"], ["systemMonitor", "gpuCriticalThreshold"], ["systemMonitor", "gpuWarningThreshold"], ["systemMonitor", "memCriticalThreshold"], ["systemMonitor", "memWarningThreshold"], ["systemMonitor", "swapCriticalThreshold"], ["systemMonitor",
                                                                                                                                                                                                                                                                                                                                                        "swapWarningThreshold"],
     ["systemMonitor", "tempCriticalThreshold"], ["systemMonitor", "tempWarningThreshold"], ["systemMonitor", "useCustomColors"], ["systemMonitor", "warningColor"], ["templates", "activeTemplates"], ["templates", "enableUserTheming"], ["ui", "boxBorderEnabled"], ["ui", "fontDefault"], ["ui", "fontDefaultScale"], ["ui", "fontFixed"], ["ui", "fontFixedScale"],
-    ["ui", "panelBackgroundOpacity"], ["ui", "panelsAttachedToBar"], ["ui", "scrollbarAlwaysVisible"], ["ui", "settingsPanelMode"], ["ui", "settingsPanelSideBarCardStyle"], ["ui", "tooltipsEnabled"], ["ui", "translucentWidgets"], ["wallpaper", "automationEnabled"], ["wallpaper", "directory"], ["wallpaper", "enableMultiMonitorDirectories"], ["wallpaper",
-                                                                                                                                                                                                                                                                                                                                                       "enabled"],
-    ["wallpaper", "favorites"], ["wallpaper", "fillColor"], ["wallpaper", "fillMode"], ["wallpaper", "hideWallpaperFilenames"], ["wallpaper", "linkLightAndDarkWallpapers"], ["wallpaper", "monitorDirectories"], ["wallpaper", "monitorPools"], ["wallpaper", "overviewBlur"], ["wallpaper", "overviewEnabled"], ["wallpaper", "overviewTint"], ["wallpaper",
-                                                                                                                                                                                                                                                                                                                                                  "panelPosition"],
-    ["wallpaper", "randomIntervalSec"], ["wallpaper", "setWallpaperOnAllMonitors"], ["wallpaper", "showHiddenFiles"], ["wallpaper", "skipStartupTransition"], ["wallpaper", "solidColor"], ["wallpaper", "sortOrder"], ["wallpaper", "transitionDuration"], ["wallpaper", "transitionEdgeSmoothness"], ["wallpaper", "transitionType"], ["wallpaper",
-                                                                                                                                                                                                                                                                                                                                         "useOriginalImages"],
-    ["wallpaper", "useSolidColor"], ["wallpaper", "useWallhaven"], ["wallpaper", "viewMode"], ["wallpaper", "wallhavenApiKey"], ["wallpaper", "wallhavenCategories"], ["wallpaper", "wallhavenOrder"], ["wallpaper", "wallhavenPurity"], ["wallpaper", "wallhavenQuery"], ["wallpaper", "wallhavenRatios"], ["wallpaper", "wallhavenResolutionHeight"], ["wallpaper",
-                                                                                                                                                                                                                                                                                                                                                         "wallhavenResolutionMode"],
-    ["wallpaper", "wallhavenResolutionWidth"], ["wallpaper", "wallhavenSorting"], ["wallpaper", "wallpaperChangeMode"]]
+    ["ui", "panelBackgroundOpacity"], ["ui", "panelsAttachedToBar"], ["ui", "scrollbarAlwaysVisible"], ["ui", "settingsPanelMode"], ["ui", "settingsPanelSideBarCardStyle"], ["ui", "tooltipsEnabled"], ["ui", "translucentWidgets"], ["wallpaper", "automationEnabled"], ["wallpaper", "carousel", "borderWidth"], ["wallpaper", "carousel", "carouselMode"],
+    ["wallpaper", "carousel", "cornerRadius"], ["wallpaper", "carousel", "enableHoldExpand"], ["wallpaper", "carousel", "expandMultiplier"], ["wallpaper", "carousel", "expandSelected"], ["wallpaper", "carousel", "holdDelay"], ["wallpaper", "carousel", "holdExpandRatio"], ["wallpaper", "carousel", "itemHeight"], ["wallpaper", "carousel", "itemWidth"], ["wallpaper",
+                                                                                                                                                                                                                                                                                                                                                                  "carousel",
+                                                                                                                                                                                                                                                                                                                                                                  "overlayOpacity"],
+    ["wallpaper", "carousel", "selectedScale"], ["wallpaper", "directory"], ["wallpaper", "enableMultiMonitorDirectories"], ["wallpaper", "enabled"], ["wallpaper", "favorites"], ["wallpaper", "fillColor"], ["wallpaper", "fillMode"], ["wallpaper", "hideWallpaperFilenames"], ["wallpaper", "linkLightAndDarkWallpapers"], ["wallpaper", "monitorDirectories"],
+    ["wallpaper", "monitorPools"], ["wallpaper", "overviewBlur"], ["wallpaper", "overviewEnabled"], ["wallpaper", "overviewTint"], ["wallpaper", "panelPosition"], ["wallpaper", "parallax", "amount"], ["wallpaper", "parallax", "autoZoom"], ["wallpaper", "parallax", "duration"], ["wallpaper", "parallax", "easing"], ["wallpaper", "parallax", "enabled"], ["wallpaper",
+                                                                                                                                                                                                                                                                                                                                                                  "parallax",
+                                                                                                                                                                                                                                                                                                                                                                  "invert"],
+    ["wallpaper", "parallax", "zoom"], ["wallpaper", "randomIntervalSec"], ["wallpaper", "retiredPlugins"], ["wallpaper", "setWallpaperOnAllMonitors"], ["wallpaper", "showHiddenFiles"], ["wallpaper", "skipStartupTransition"], ["wallpaper", "solidColor"], ["wallpaper", "sortOrder"], ["wallpaper", "transitionDuration"], ["wallpaper", "transitionType"],
+    ["wallpaper", "useOriginalImages"], ["wallpaper", "useSolidColor"], ["wallpaper", "useWallhaven"], ["wallpaper", "viewMode"], ["wallpaper", "wallhavenApiKey"], ["wallpaper", "wallhavenCategories"], ["wallpaper", "wallhavenOrder"], ["wallpaper", "wallhavenPurity"], ["wallpaper", "wallhavenQuery"], ["wallpaper", "wallhavenRatios"], ["wallpaper",
+                                                                                                                                                                                                                                                                                                                                                 "wallhavenResolutionHeight"],
+    ["wallpaper", "wallhavenResolutionMode"], ["wallpaper", "wallhavenResolutionWidth"], ["wallpaper", "wallhavenSorting"], ["wallpaper", "wallpaperChangeMode"], ["wallpaper", "workspaceMode"]]
 
   ConfigGroup {
     key: "appLauncher"
@@ -9659,6 +9664,69 @@ ConfigSchema {
       valueType: ConfigValue.Boolean
       defaultValue: false
     }
+    ConfigGroup {
+      key: "carousel"
+      ConfigValue {
+        key: "borderWidth"
+        valueType: ConfigValue.Real
+        defaultValue: 3.0
+      }
+      ConfigValue {
+        key: "carouselMode"
+        valueType: ConfigValue.String
+        defaultValue: "wrap"
+      }
+      ConfigValue {
+        key: "cornerRadius"
+        valueType: ConfigValue.Real
+        defaultValue: 0.0
+      }
+      ConfigValue {
+        key: "enableHoldExpand"
+        valueType: ConfigValue.String
+        defaultValue: "false"
+      }
+      ConfigValue {
+        key: "expandMultiplier"
+        valueType: ConfigValue.Real
+        defaultValue: 120.0
+      }
+      ConfigValue {
+        key: "expandSelected"
+        valueType: ConfigValue.String
+        defaultValue: "false"
+      }
+      ConfigValue {
+        key: "holdDelay"
+        valueType: ConfigValue.Real
+        defaultValue: 1500.0
+      }
+      ConfigValue {
+        key: "holdExpandRatio"
+        valueType: ConfigValue.Real
+        defaultValue: 35.0
+      }
+      ConfigValue {
+        key: "itemHeight"
+        valueType: ConfigValue.Real
+        defaultValue: 420.0
+      }
+      ConfigValue {
+        key: "itemWidth"
+        valueType: ConfigValue.Real
+        defaultValue: 300.0
+      }
+      ConfigValue {
+        key: "overlayOpacity"
+        valueType: ConfigValue.Real
+        defaultValue: 80.0
+      }
+      ConfigValue {
+        key: "selectedScale"
+        valueType: ConfigValue.Real
+        defaultValue: 108.0
+      }
+    }
     ConfigValue {
       key: "directory"
       valueType: ConfigValue.String
@@ -9818,12 +9886,63 @@ ConfigSchema {
       valueType: ConfigValue.String
       defaultValue: "follow_bar"
     }
+    ConfigGroup {
+      key: "parallax"
+      ConfigValue {
+        key: "amount"
+        valueType: ConfigValue.Real
+        defaultValue: 20.0
+        minimum: 0
+      }
+      ConfigValue {
+        key: "autoZoom"
+        valueType: ConfigValue.Boolean
+        defaultValue: false
+      }
+      ConfigValue {
+        key: "duration"
+        valueType: ConfigValue.Integer
+        defaultValue: 300
+        minimum: 0
+        maximum: 2147483647
+      }
+      ConfigValue {
+        key: "easing"
+        valueType: ConfigValue.String
+        defaultValue: "OutCubic"
+      }
+      ConfigValue {
+        key: "enabled"
+        valueType: ConfigValue.Boolean
+        defaultValue: false
+      }
+      ConfigValue {
+        key: "invert"
+        valueType: ConfigValue.Boolean
+        defaultValue: false
+      }
+      ConfigValue {
+        key: "zoom"
+        valueType: ConfigValue.Real
+        defaultValue: 1.2
+        minimum: 1
+      }
+    }
     ConfigValue {
       key: "randomIntervalSec"
       valueType: ConfigValue.Integer
       defaultValue: 300
       minimum: -2147483648
       maximum: 2147483647
+    }
+    ConfigValue {
+      key: "retiredPlugins"
+      valueType: ConfigValue.List
+      defaultValue: []
+      machineLocal: true
+      ConfigValue {
+        valueType: ConfigValue.String
+      }
     }
     ConfigValue {
       key: "setWallpaperOnAllMonitors"
@@ -9860,14 +9979,9 @@ ConfigSchema {
       maximum: 2147483647
     }
     ConfigValue {
-      key: "transitionEdgeSmoothness"
-      valueType: ConfigValue.Real
-      defaultValue: 0.05
-    }
-    ConfigValue {
       key: "transitionType"
       valueType: ConfigValue.List
-      defaultValue: ["fade", "disc", "stripes", "wipe", "pixelate", "honeycomb"]
+      defaultValue: ["fade"]
       ConfigValue {
         valueType: ConfigValue.String
       }
@@ -9947,6 +10061,11 @@ ConfigSchema {
       key: "wallpaperChangeMode"
       valueType: ConfigValue.String
       defaultValue: "random"
+    }
+    ConfigValue {
+      key: "workspaceMode"
+      valueType: ConfigValue.String
+      defaultValue: "shared"
     }
   }
 }

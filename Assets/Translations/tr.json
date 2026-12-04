@@ -1762,8 +1762,6 @@
       "automation-random-wallpaper-description": "Düzenli aralıklarla rastgele duvar kâğıdı değişiklikleri planlayın.",
       "automation-scheduled-change-description": "Düzenli aralıklarla duvar kâğıtlarını otomatik olarak değiştirin.",
       "automation-scheduled-change-label": "Zamanlanmış değişiklik",
-      "look-feel-edge-smoothness-description": "Geçişlerin kenarına yumuşak, tüylü bir efekt uygular.",
-      "look-feel-edge-smoothness-label": "Geçiş kenarını yumuşat",
       "look-feel-fill-color-description": "Duvar kâğıdının arkasında görünebilecek bir dolgu rengi seçin.",
       "look-feel-fill-mode-description": "Görüntünün ekran çözünürlüğünüzle eşleşmesi için nasıl ölçekleneceğini seçin.",
       "look-feel-fill-mode-label": "Doldurma modu",

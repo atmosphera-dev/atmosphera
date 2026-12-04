@@ -1762,8 +1762,6 @@
       "automation-random-wallpaper-description": "Планувати випадкову зміну шпалер через регулярні інтервали.",
       "automation-scheduled-change-description": "Автоматично змінювати шпалери через регулярні інтервали.",
       "automation-scheduled-change-label": "Запланована зміна",
-      "look-feel-edge-smoothness-description": "Застосовує м'який, розмитий ефект до краю переходів.",
-      "look-feel-edge-smoothness-label": "Пом'якшення краю переходу",
       "look-feel-fill-color-description": "Виберіть колір заповнення, що може з'являтися за шпалерами.",
       "look-feel-fill-mode-description": "Виберіть, як зображення має масштабуватися відповідно до роздільної здатності монітора.",
       "look-feel-fill-mode-label": "Режим заповнення",

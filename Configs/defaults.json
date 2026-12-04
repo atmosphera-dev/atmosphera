@@ -229,15 +229,34 @@
     "randomIntervalSec": 300,
     "transitionDuration": 1500,
     "transitionType": [
-      "fade",
-      "disc",
-      "stripes",
-      "wipe",
-      "pixelate",
-      "honeycomb"
+      "fade"
     ],
     "skipStartupTransition": false,
-    "transitionEdgeSmoothness": 0.05,
+    "workspaceMode": "shared",
+    "parallax": {
+      "enabled": false,
+      "amount": 20.0,
+      "duration": 300,
+      "easing": "OutCubic",
+      "invert": false,
+      "autoZoom": false,
+      "zoom": 1.2
+    },
+    "carousel": {
+      "carouselMode": "wrap",
+      "overlayOpacity": 80.0,
+      "cornerRadius": 0.0,
+      "itemWidth": 300.0,
+      "itemHeight": 420.0,
+      "borderWidth": 3.0,
+      "expandSelected": "false",
+      "selectedScale": 108.0,
+      "expandMultiplier": 120.0,
+      "enableHoldExpand": "false",
+      "holdExpandRatio": 35.0,
+      "holdDelay": 1500.0
+    },
+    "retiredPlugins": [],
     "panelPosition": "follow_bar",
     "hideWallpaperFilenames": false,
     "useOriginalImages": false,

@@ -1582,19 +1582,19 @@
     },
     {
       "key": "shell:Widgets/NImage.qml:imv-boundary:ImvImage:1",
-      "line": 73,
+      "line": 74,
       "repository": "shell",
       "path": "Widgets/NImage.qml",
       "rule": "imv-boundary",
       "node": "ImvImage",
-      "nodeSha256": "2b51adfc397bde52593a61583ec307f5fb2ffc6a549b603cc3c7719e05e33637",
+      "nodeSha256": "868ec30b842afdd2295a3f97e931c7cc6ceba05d90d15bd8668e3de9af2cdc7c",
       "disposition": "imv-entrypoint",
       "reason": "The shared renderer passes only admitted local, provider or inline URLs to ImvQml.",
       "definitions": [
         {
           "path": "Widgets/NImage.qml",
           "name": "*",
-          "sha256": "ce6b49c87ffc9efe16f6ee5841df86413cfa637f4643da83aed9bf849f33b7c5"
+          "sha256": "8df5d05a7c752563a97fa710e0edacc0522f4dba1749f6b31f3df10accb6b310"
         }
       ]
     },

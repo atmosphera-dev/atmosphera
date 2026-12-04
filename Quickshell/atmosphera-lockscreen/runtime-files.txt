@@ -27,6 +27,7 @@ Helpers/ImageTextSources.js
 Helpers/ImageTypes.js
 Helpers/LockerLifecycle.js
 Helpers/LockerSettingsInput.js
+Helpers/ImageFill.js
 Helpers/NiriEdgeNavigation.js
 Helpers/NiriReply.js
 Helpers/NiriStateApi.js
@@ -39,7 +40,11 @@ Helpers/SettingsDefaults.js
 Helpers/SettingsDraftEditor.js
 Helpers/SettingsListCommands.js
 Helpers/sha256.js
+Helpers/SwayWorkspace.js
+Helpers/WallpaperOutput.js
+Helpers/WallpaperScan.js
 Helpers/WallpaperSelection.js
+Helpers/WallpaperWorkspace.js
 Modules/LockScreen/BuiltInLockScreen.qml
 Modules/LockScreen/LockContext.qml
 Modules/LockScreen/LockPasswordInput.qml
@@ -104,6 +109,7 @@ Services/UI/SettingsPanelService.qml
 Services/UI/ToastService.qml
 Services/UI/TooltipService.qml
 Services/UI/WallhavenService.qml
+Services/UI/WallpaperLibrary.qml
 Services/UI/WallpaperProviderRegistry.qml
 Services/UI/WallpaperService.qml
 Widgets/AtmoIcon.qml

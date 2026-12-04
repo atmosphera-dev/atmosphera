@@ -1762,8 +1762,6 @@
       "automation-random-wallpaper-description": "Agende mudanças aleatórias de papel de parede em intervalos regulares.",
       "automation-scheduled-change-description": "Alterar automaticamente os papéis de parede em intervalos regulares.",
       "automation-scheduled-change-label": "Alteração agendada",
-      "look-feel-edge-smoothness-description": "Aplica um efeito suave e esfumaçado à borda das transições.",
-      "look-feel-edge-smoothness-label": "Suavizar borda da transição",
       "look-feel-fill-color-description": "Escolha uma cor de preenchimento que pode aparecer atrás do papel de parede.",
       "look-feel-fill-mode-description": "Selecione como a imagem deve ser dimensionada para corresponder à resolução do seu monitor.",
       "look-feel-fill-mode-label": "Modo de preenchimento",

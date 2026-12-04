@@ -1,0 +1,5 @@
+{
+  "parallax-wallpaper": {"replacement": "parallax", "notice": "toast.wallpaper-retired-parallax"},
+  "wallpaper-carousel": {"replacement": "carousel", "notice": "toast.wallpaper-retired-carousel"},
+  "wallcards": {"notice": "toast.wallpaper-retired-wallcards"}
+}

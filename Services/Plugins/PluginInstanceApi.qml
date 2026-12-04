@@ -44,6 +44,7 @@ QtObject {
   property var saveState: base ? base.saveState : null
 
   property var getConfig: base ? base.getConfig : null
+  readonly property PluginWallpaperApi wallpaper: base?.wallpaper ?? null
   property var openLauncher: base ? base.openLauncher : null
   property var closeLauncher: base ? base.closeLauncher : null
   property var toggleLauncher: base ? base.toggleLauncher : null
