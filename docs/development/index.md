@@ -24,6 +24,11 @@ provides PDF preview in the file chooser; without QtPdf, PDFs show file
 information. The Nix package includes `qt6.qtimageformats`; its
 `pdfPreviewSupport` option adds `qt6.qtwebengine` for PDF previews.
 
+Install the optional `syntax-highlighting` package on Arch for QML Playground
+syntax colors. On Nix, set `playgroundSyntaxSupport = true` in an Atmosphera
+package override to add the KDE QML highlighter. Without it, the editor uses
+plain text.
+
 ### Nix
 
 ```sh
