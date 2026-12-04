@@ -94,7 +94,7 @@ def setup(work):
 
 
 def main():
-    source, out, env = parse_guest_args(__doc__)
+    source, out, env = parse_guest_args(__doc__, loader_workspace=True)
     with tempfile.TemporaryDirectory(prefix="m8-", dir=os.environ["TMPDIR"]) as scratch:
         work = Path(scratch)
         setup(work)

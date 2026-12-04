@@ -8,8 +8,11 @@ import subprocess
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from guest_profile import activate_profile
+
 
 ROOT = Path("/home/tester/Projects/plugin-overlay")
+LEGACY_LOADER_ROOT = Path("/home/tester/Projects/atmosphera-plugin-cleanup")
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
@@ -68,17 +71,36 @@ def run_probe(source, work, output, fixture, env, replacements=None):
     return result.returncode, (output / "run.log").read_text(errors="replace")
 
 
-def parse_guest_args(description):
+def probe_workspaces(profile_path, legacy_loader):
+    if profile_path is not None:
+        workspace = activate_profile(profile_path).workspace
+        return workspace, workspace / "tmp"
+    # The frozen loader stages source and output in its historical checkout,
+    # but temporary data must still stay under the disk-backed pool workspace.
+    return (LEGACY_LOADER_ROOT if legacy_loader else ROOT), ROOT / "tmp"
+
+
+def probe_paths_valid(source, output, tmp, workspace, tmp_root):
+    return (source.is_relative_to(workspace) and (source / "shell.qml").is_file()
+            and output.is_relative_to(workspace) and not output.is_relative_to(source)
+            and tmp.is_relative_to(tmp_root) and tmp.is_dir())
+
+
+def parse_guest_args(description, *, loader_workspace=False):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--source", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.set_defaults(guest_profile=None, legacy_loader_workspace=False)
+    if loader_workspace:
+        choice = parser.add_mutually_exclusive_group()
+        choice.add_argument("--guest-profile", type=Path)
+        choice.add_argument("--legacy-loader-workspace", action="store_true")
     args = parser.parse_args()
+    workspace, tmp_root = probe_workspaces(args.guest_profile, args.legacy_loader_workspace)
     source, output = args.source.resolve(), args.output.resolve()
     tmp = Path(os.environ.get("TMPDIR", "/")).resolve()
     if (Path.home() != Path("/home/tester") or os.getuid() != 1000
-            or not source.is_relative_to(ROOT) or not (source / "shell.qml").is_file()
-            or not output.is_relative_to(ROOT) or output.is_relative_to(source)
-            or not tmp.is_relative_to(ROOT / "tmp") or not tmp.is_dir()):
+            or not probe_paths_valid(source, output, tmp, workspace, tmp_root)):
         parser.error("BLOCKED: run as tester with source, fresh output and TMPDIR in the guest workspace")
     sockets = list(Path("/run/user/1000").glob("niri.*.sock"))
     if len(sockets) != 1 or not Path("/run/user/1000/wayland-1").is_socket():

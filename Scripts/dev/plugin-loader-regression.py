@@ -109,13 +109,14 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 from guest_profile import activate_profile, profile_argument
+from plugin_core_probe import LEGACY_LOADER_ROOT
 from plugin_construction_fixture import observe_entry
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 PROBE_SRC = SCRIPT_DIR / "fixtures" / "plugin-loader-core.qml"
 PROBE_NAME = "plugin-loader-core-probe.qml"
 FIXTURE_DIR = "Scripts/dev/fixtures/plugin-loader"
-ROOT = Path("/home/tester/Projects/atmosphera-plugin-cleanup")
+ROOT = LEGACY_LOADER_ROOT
 PANELS = ["fx-declares", "fx-bare", "fx-inherits", "fx-broken"]
 ERRORS = re.compile(r"Cannot assign to non-existent property|TypeError|ReferenceError|"
                     r"is not a function|Component is not ready|Binding loop detected")
@@ -479,7 +480,14 @@ def fx_completed(log, entry, names):
                for n in names)
 
 
-def case_sites(source, output, runtime, failures):
+def surface_host_command(source, output, profile_path):
+    workspace_args = (["--guest-profile", str(profile_path)] if profile_path is not None
+                      else ["--legacy-loader-workspace"])
+    return [sys.executable, "-B", str(SCRIPT_DIR / "plugin-surface-host-regression.py"),
+            "--source", str(source), "--output", str(output), *workspace_args]
+
+
+def case_sites(source, output, runtime, failures, profile_path):
     niri_sock = guest_checks()
     fixtures = SCRIPT_DIR / "fixtures" / "plugin-loader"
     case_dir = output / "sites"
@@ -745,8 +753,7 @@ def case_sites(source, output, runtime, failures):
     # Keep the real preview lifecycle in its private shell; it mounts all
     # four island entries and proves the same construction contract as above.
     preview = case_dir / "preview"
-    island = subprocess.run([sys.executable, "-B", str(SCRIPT_DIR / "plugin-surface-host-regression.py"),
-                             "--source", str(source), "--output", str(preview)],
+    island = subprocess.run(surface_host_command(source, preview, profile_path),
                             capture_output=True, text=True, timeout=60)
     if island.returncode != 0:
         failures.append(f"island host construction failed: {island.stdout}{island.stderr}")
@@ -1268,9 +1275,11 @@ def main():
     profile_argument(ap, required=False)
     args = ap.parse_args()
 
+    profile_path = None
     if args.guest_profile:
         profile = activate_profile(args.guest_profile)
         ROOT = profile.workspace
+        profile_path = profile.path
 
     source = Path(args.source).resolve()
     output = Path(args.output).resolve()
@@ -1293,7 +1302,7 @@ def main():
         if args.case == "core":
             detail = case_core(source, output, runtime, failures)
         elif args.case == "sites":
-            detail = case_sites(source, output, runtime, failures)
+            detail = case_sites(source, output, runtime, failures, profile_path)
         elif args.case == "instances":
             detail = case_instances(source, output, runtime, failures)
         elif args.case == "settings-ui":
