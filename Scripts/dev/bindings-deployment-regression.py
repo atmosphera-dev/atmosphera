@@ -876,7 +876,7 @@ class Runner:
         self.live_started = False
         self.gates = []
         shutil.copy2(HERE / "fixtures/bindings-deployment.qml", self.tree / "deployment-probe.qml")
-        native_build, native_record = prepare_native_controls(self.source)
+        native_build, native_record = prepare_native_controls(self.source, profile=self.workspace.profile)
         atomic_json(self.case / "native-controls.json", native_record)
         self.native_schedule = self.case / "native-schedule.json"
         self.native_rules = []

@@ -55,6 +55,41 @@ PipeWire pointed at the real session: systemctl's direct user-manager socket doe
 not honor DBUS_SESSION_BUS_ADDRESS alone. Profile selftests query the actual
 manager through this environment; no replies or activation are simulated.
 
+### Native bindings fixture
+
+The bindings deployment runner passes its active version 1 VM profile to the
+native controls builder. Make the disk workspace and its canonical `TMPDIR`
+subdirectory private (`0700`) and owned by the guest account. Keep the real
+niri session and original named Quickshell console running. Other native
+controls callers still use their legacy workspace and guest check.
+
+Read the source commit, version and Qt version from the candidate's
+`Scripts/dev/native-metadata/dependencies/configqml-055/manifest.json`. For the
+current ConfigQml 0.5.5 pin, stage the Git archive and unmodified extraction under
+the guest workspace:
+
+```sh
+mkdir -m 700 "$WORKSPACE/configqml-fixture"
+git -C "$CONFIGQML_REPO" archive --format=tar --prefix=configqml-0.5.5/ \
+  09dfa03ff3c1af0ee655b1be97d7585b97c95477 > "$WORKSPACE/configqml-fixture/source.tar"
+tar -xf "$WORKSPACE/configqml-fixture/source.tar" -C "$WORKSPACE/configqml-fixture"
+```
+
+Build and install that same release against Qt 6.12.1 from a separate copy,
+changing only `CONFIGQML_PRIVATE_QT_VERSION` in `CMakeLists.txt` from 6.12.0 to
+6.12.1. Do not patch the archived headers or substitute a later runtime with
+matching QML metadata. The builder checks the archive's embedded commit, the
+extracted headers, and installed ConfigQml QML metadata before building the
+instrumentation with CMake and Ninja. Run selected cases with `--guest-profile`,
+fresh `--output` and `--work-root` children of the profile roots, and a disjoint
+`--source` tree.
+
+For `fifo-generation` and `generation-failure`, use a fresh niri session per
+case and a valid original `atmosphera-session.kdl` without a pending legacy
+input-method migration. That migration also invokes the session generator and
+can consume the one-shot fault meant for the bindings request. This baseline
+is for binding faults, not for testing upgrades or input-method migration.
+
 ## Headless Wayland container consumers
 
 Version 1 VM profiles and their identity/session checks are unchanged. The image
