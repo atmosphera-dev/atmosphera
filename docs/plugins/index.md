@@ -508,7 +508,7 @@ Each result is immutable; retain the binding, not a one-time result. Use
 `layoutFor(item)` for a mounted view's own layout.
 
 `pluginApi.globalBarEdge` is a live, read-only view of the configured global
-edge (`top`, `bottom`, `left`, or `right`). It ignores output overrides and
+edge (`top`, `bottom`, `left`, `right`, or `none`). It ignores output overrides and
 whether any bar is visible. Bind to it on installed runtime APIs or native
 plugin settings pages when a control deliberately follows the global setting,
 not the output that hosts the control.
