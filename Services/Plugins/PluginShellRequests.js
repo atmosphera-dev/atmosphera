@@ -46,12 +46,12 @@ function launcherTransition(request, open, currentQuery) {
   return "reuse";
 }
 
-function canRequestProfileThemeReload(mainEntry, current, reload, callback) {
-  return !!mainEntry && typeof reload === "function" && typeof callback === "function" && current();
+function canRequestProfileThemeReload(mainEntry, canAdmit, reload, callback) {
+  return !!mainEntry && typeof reload === "function" && typeof callback === "function" && canAdmit();
 }
 
-function requestProfileThemeReload(mainEntry, current, reload, callback) {
-  if (!canRequestProfileThemeReload(mainEntry, current, reload, callback))
+function requestProfileThemeReload(mainEntry, canAdmit, reload, callback, isCurrent) {
+  if (!canRequestProfileThemeReload(mainEntry, canAdmit, reload, callback))
     return false;
 
   let pending = true;
@@ -59,7 +59,7 @@ function requestProfileThemeReload(mainEntry, current, reload, callback) {
     if (!pending)
       return;
     pending = false;
-    if (current())
+    if (isCurrent())
       callback(receipt);
   }
 

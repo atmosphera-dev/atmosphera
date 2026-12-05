@@ -1,12 +1,13 @@
 import QtQuick
 import Quickshell
-import "Services/Plugins/PluginShellRequests.js" as Requests
+import "../../../Services/Plugins/PluginShellRequests.js" as Requests
 
 ShellRoot {
   id: root
 
   property int failures: 0
   property bool current: true
+  property bool staging: false
   property var issued: []
   property var events: []
 
@@ -26,6 +27,10 @@ ShellRoot {
     return current;
   }
 
+  function canAdmit(): bool {
+    return current && !staging;
+  }
+
   function queue(settle): void {
     issued.push(settle);
   }
@@ -35,11 +40,11 @@ ShellRoot {
   }
 
   function checkRefusals(): void {
-    same("no Main", Requests.requestProfileThemeReload(null, isCurrent, queue, record), false);
-    same("no native route", Requests.requestProfileThemeReload("Main.qml", isCurrent, null, record), false);
-    same("invalid callback", Requests.requestProfileThemeReload("Main.qml", isCurrent, queue, "not callable"), false);
+    same("no Main", Requests.requestProfileThemeReload(null, canAdmit, queue, record, isCurrent), false);
+    same("no native route", Requests.requestProfileThemeReload("Main.qml", canAdmit, null, record, isCurrent), false);
+    same("invalid callback", Requests.requestProfileThemeReload("Main.qml", canAdmit, queue, "not callable", isCurrent), false);
     current = false;
-    same("retired at admission", Requests.requestProfileThemeReload("Main.qml", isCurrent, queue, record), false);
+    same("retired at admission", Requests.requestProfileThemeReload("Main.qml", canAdmit, queue, record, isCurrent), false);
     same("refusal neither queues nor delivers", [issued.length, events.length], [0, 0]);
     current = true;
   }
@@ -57,20 +62,28 @@ ShellRoot {
         code: "colors-load"
       }
     };
-    same("admission", Requests.requestProfileThemeReload("Main.qml", isCurrent, queue, record), true);
+    same("admission", Requests.requestProfileThemeReload("Main.qml", canAdmit, queue, record, isCurrent), true);
     same("admission is not completion", [issued.length, events.length], [1, 0]);
     issued[0](success);
     issued[0](failure);
     same("first completion only", events, [success]);
-    same("second request admitted", Requests.requestProfileThemeReload("Main.qml", isCurrent, queue, record), true);
+    same("second request admitted", Requests.requestProfileThemeReload("Main.qml", canAdmit, queue, record, isCurrent), true);
     issued[1](failure);
     same("native failure receipt unchanged", events, [success, failure]);
-    same("third request admitted", Requests.requestProfileThemeReload("Main.qml", isCurrent, queue, record), true);
+    same("third request admitted", Requests.requestProfileThemeReload("Main.qml", canAdmit, queue, record, isCurrent), true);
     current = false;
     issued[2](success);
     current = true;
     issued[2](success);
     same("stale completion stays inert", events, [success, failure]);
+    same("admitted before staging", Requests.requestProfileThemeReload("Main.qml", canAdmit, queue, record, isCurrent), true);
+    staging = true;
+    same("new request refused while staging", Requests.requestProfileThemeReload("Main.qml", canAdmit, queue, record, isCurrent), false);
+    issued[3](success);
+    same("staging preserves the current revision receipt", events, [success, failure, success]);
+    staging = false;
+    issued[3](failure);
+    same("settled receipt not repeated after staging", events, [success, failure, success]);
   }
 
   function run(): void {
