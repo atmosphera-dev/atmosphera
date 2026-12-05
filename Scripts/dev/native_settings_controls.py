@@ -7,15 +7,33 @@ import shutil
 import subprocess
 import tarfile
 
+from guest_profile import GuestProfile, ProfileBlocked, current_profile
+
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def prepare(source):
-    workspace = Path(os.environ['TMPDIR']).parent
-    assert workspace == Path('/home/tester/Projects/atcq')
-    assert subprocess.check_output(['sudo', '-n', 'cat', '/sys/class/dmi/id/product_uuid'], text=True).strip() == '12f17a02-25e9-474c-9dae-fea092c2d2be'
+def fixture_workspace(profile):
+    if profile is None:
+        workspace = Path(os.environ['TMPDIR']).parent
+        assert workspace == Path('/home/tester/Projects/atcq')
+        assert subprocess.check_output(['sudo', '-n', 'cat', '/sys/class/dmi/id/product_uuid'], text=True).strip() == '12f17a02-25e9-474c-9dae-fea092c2d2be'
+        return workspace
+    if type(profile) is not GuestProfile or profile is not current_profile():
+        raise ProfileBlocked('native controls require the active VM profile')
+    profile.verify(require_console=True)
+    workspace = profile.workspace
+    temporary = Path(os.environ['TMPDIR'])
+    if (temporary == workspace or not temporary.is_relative_to(workspace)
+            or any(path != path.resolve() or path.stat().st_uid != profile.uid
+                   or path.stat().st_mode & 0o077 for path in (workspace, temporary))):
+        raise ProfileBlocked('native controls require private canonical workspace and TMPDIR')
+    return workspace
+
+
+def prepare(source, *, profile=None):
+    workspace = fixture_workspace(profile)
     metadata = json.loads((source/'Scripts/dev/native-metadata/dependencies/configqml-055/manifest.json').read_text())
     pin = metadata['sourceCommit']
     version = metadata['version']
