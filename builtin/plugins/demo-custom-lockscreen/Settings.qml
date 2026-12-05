@@ -25,7 +25,7 @@ ColumnLayout {
     }
   ]
 
-  spacing: Style.marginL
+  spacing: root.pluginApi.theme.marginL
 
   NPluginSettingsField {
     field: root.pluginApi?.field("showMediaControls") ?? null

@@ -39,7 +39,7 @@ AtmoIconButton {
   enabled: Settings.data.wallpaper.enabled
   baseSize: layout?.capsuleHeight ?? 0
   applyUiScale: false
-  customRadius: Style.radiusL
+  customRadius: root.pluginApi.theme.radiusL
   icon: Icon.wallpaperSelector
   tooltipText: {
     if (PanelService.getPanel("wallpaperPanel", screen)?.isPanelOpen) {
@@ -49,9 +49,9 @@ AtmoIconButton {
     }
   }
   tooltipDirection: layout?.tooltipDirection ?? "bottom"
-  colorBg: Style.capsuleColor
-  colorFg: AtmoColor.resolveColorKey(iconColorKey)
-  border.color: Style.capsuleBorderColor
+  colorBg: root.pluginApi.theme.capsuleColor
+  colorFg: root.pluginApi.theme.resolveColorKey(iconColorKey)
+  border.color: root.pluginApi.theme.capsuleBorderColor
   border.width: root.layout?.capsuleBorderWidth ?? 0
 
   function openWidgetMenu(item) {

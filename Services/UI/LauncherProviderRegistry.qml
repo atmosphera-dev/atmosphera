@@ -26,7 +26,7 @@ Singleton {
   }
 
   // Register a plugin launcher provider and instantiate it immediately
-  function registerPluginProvider(pluginId, component, metadata) {
+  function registerPluginProvider(pluginId, component, metadata, pluginApi) {
     if (!pluginId || !component) {
       Logger.e("LauncherProviderRegistry", "Cannot register plugin provider: invalid parameters");
       return false;
@@ -45,7 +45,6 @@ Singleton {
     pluginProviders = nextPluginProviders;
 
     // Instantiate immediately so data loading starts in the background
-    var pluginApi = Service.getPluginAPI(pluginId);
     if (pluginApi) {
       var instance = PluginLoader.createObject(pluginId, "launcherProvider", component, null, pluginApi, {});
       if (instance) {

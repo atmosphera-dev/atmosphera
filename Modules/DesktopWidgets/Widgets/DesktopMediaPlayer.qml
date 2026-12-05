@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Effects
 import QtQuick.Layouts
@@ -5,12 +7,15 @@ import Quickshell
 import qs.Commons
 import qs.Modules.DesktopWidgets
 import qs.Services.Media
+import qs.Services.Theming
 import qs.Services.UI
 import qs.Widgets
 import qs.Widgets.AudioSpectrum
 
 DraggableDesktopWidget {
   id: root
+
+  required property PluginThemeSource.Values theme
 
   defaultY: 200
 
@@ -59,7 +64,7 @@ DraggableDesktopWidget {
   readonly property int visibleButtonCount: root.showButtons ? (1 + (showPrev ? 1 : 0) + (showNext ? 1 : 0)) : 0
 
   implicitWidth: Math.round(400 * widgetScale)
-  implicitHeight: Math.round(64 * widgetScale + Style.margin2M * widgetScale)
+  implicitHeight: Math.round(64 * root.widgetScale + root.theme.margin2M * root.widgetScale)
   width: implicitWidth
   height: implicitHeight
 
@@ -76,9 +81,9 @@ DraggableDesktopWidget {
   // Completely disabled during scaling to avoid expensive canvas redraws
   Loader {
     anchors.fill: parent
-    anchors.leftMargin: Math.round(Style.marginXS * widgetScale)
-    anchors.rightMargin: Math.round(Style.marginXS * widgetScale)
-    anchors.topMargin: Math.round(Style.marginXS * widgetScale)
+    anchors.leftMargin: Math.round(root.theme.marginXS * root.widgetScale)
+    anchors.rightMargin: Math.round(root.theme.marginXS * root.widgetScale)
+    anchors.topMargin: Math.round(root.theme.marginXS * root.widgetScale)
     anchors.bottomMargin: 0
     z: 0
     clip: true
@@ -89,9 +94,9 @@ DraggableDesktopWidget {
       maskEnabled: root.playerRoundedCorners
       maskSource: ShaderEffectSource {
         sourceItem: Rectangle {
-          width: root.width - Math.round(Style.marginXS * widgetScale) * 2
-          height: root.height - Math.round(Style.marginXS * widgetScale)
-          radius: root.playerRoundedCorners ? Math.round(Math.max(0, (Style.radiusL - Style.marginXS) * widgetScale)) : 0
+          width: root.width - Math.round(root.theme.marginXS * root.widgetScale) * 2
+          height: root.height - Math.round(root.theme.marginXS * root.widgetScale)
+          radius: root.playerRoundedCorners ? Math.round(Math.max(0, (root.theme.radiusL - root.theme.marginXS) * root.widgetScale)) : 0
           color: "white"
         }
       }
@@ -115,7 +120,7 @@ DraggableDesktopWidget {
       NLinearSpectrum {
         anchors.fill: parent
         values: SpectrumService.values
-        fillColor: AtmoColor.mPrimary
+        fillColor: root.theme.mPrimary
         opacity: 0.5
         mirrored: Settings.data.audio.spectrumMirrored
       }
@@ -126,7 +131,7 @@ DraggableDesktopWidget {
       NMirroredSpectrum {
         anchors.fill: parent
         values: SpectrumService.values
-        fillColor: AtmoColor.mPrimary
+        fillColor: root.theme.mPrimary
         opacity: 0.5
         mirrored: Settings.data.audio.spectrumMirrored
       }
@@ -137,7 +142,7 @@ DraggableDesktopWidget {
       NWaveSpectrum {
         anchors.fill: parent
         values: SpectrumService.values
-        fillColor: AtmoColor.mPrimary
+        fillColor: root.theme.mPrimary
         opacity: 0.5
         mirrored: Settings.data.audio.spectrumMirrored
       }
@@ -186,8 +191,8 @@ DraggableDesktopWidget {
         }
       }
     ]
-    anchors.margins: Math.round(Style.marginM * widgetScale)
-    spacing: Math.round(Style.marginS * widgetScale)
+    anchors.margins: Math.round(root.theme.marginM * root.widgetScale)
+    spacing: Math.round(root.theme.marginS * root.widgetScale)
     z: 2
 
     Item {
@@ -199,7 +204,7 @@ DraggableDesktopWidget {
       NImageRounded {
         visible: hasPlayer
         anchors.fill: parent
-        radius: Math.round(Style.radiusM * widgetScale)
+        radius: Math.round(root.theme.radiusM * root.widgetScale)
         imagePath: MediaService.trackArtUrl
         imageFillMode: Image.PreserveAspectCrop
         fallbackIcon: isPlaying ? "media-pause" : "media-play"
@@ -212,7 +217,7 @@ DraggableDesktopWidget {
         anchors.centerIn: parent
         icon: Icon.disc
         pointSize: Math.round(24 * widgetScale)
-        color: AtmoColor.mOnSurfaceVariant
+        color: root.theme.mOnSurfaceVariant
       }
     }
 
@@ -225,9 +230,9 @@ DraggableDesktopWidget {
       NText {
         Layout.fillWidth: true
         text: hasPlayer ? (MediaService.trackTitle || "Unknown Track") : "No media playing"
-        pointSize: Math.round(Style.fontSizeS * widgetScale)
-        font.weight: Style.fontWeightSemiBold
-        color: AtmoColor.mOnSurface
+        pointSize: Math.round(root.theme.fontSizeS * root.widgetScale)
+        font.weight: root.theme.fontWeightSemiBold
+        color: root.theme.mOnSurface
         elide: Text.ElideRight
         maximumLineCount: 1
       }
@@ -236,9 +241,9 @@ DraggableDesktopWidget {
         visible: hasPlayer && MediaService.trackArtist
         Layout.fillWidth: true
         text: MediaService.trackArtist || ""
-        pointSize: Math.round(Style.fontSizeXS * widgetScale)
-        font.weight: Style.fontWeightRegular
-        color: AtmoColor.mSecondary
+        pointSize: Math.round(root.theme.fontSizeXS * root.widgetScale)
+        font.weight: root.theme.fontWeightRegular
+        color: root.theme.mSecondary
         elide: Text.ElideRight
         maximumLineCount: 1
       }
@@ -246,7 +251,7 @@ DraggableDesktopWidget {
 
     RowLayout {
       id: controlsRow
-      spacing: Math.round(Style.marginXS * widgetScale)
+      spacing: Math.round(root.theme.marginXS * root.widgetScale)
       z: 10
       visible: root.showButtons
       Layout.alignment: root.showAlbumArt ? Qt.AlignVCenter : Qt.AlignCenter
@@ -255,16 +260,16 @@ DraggableDesktopWidget {
         opacity: showPrev ? 1 : 0
         Behavior on opacity {
           NumberAnimation {
-            duration: Style.animationSlow
+            duration: root.theme.animationSlow
             easing.type: Easing.InOutQuad
           }
         }
         baseSize: Math.round(32 * widgetScale)
         icon: Icon.mediaPrev
         enabled: hasPlayer && MediaService.canGoPrevious
-        colorBg: AtmoColor.mSurfaceVariant
-        colorFg: enabled ? AtmoColor.mPrimary : AtmoColor.mOnSurfaceVariant
-        customRadius: Math.round(Style.radiusS * widgetScale)
+        colorBg: root.theme.mSurfaceVariant
+        colorFg: enabled ? root.theme.mPrimary : root.theme.mOnSurfaceVariant
+        customRadius: Math.round(root.theme.radiusS * root.widgetScale)
         onClicked: {
           if (enabled)
             MediaService.previous();
@@ -275,11 +280,11 @@ DraggableDesktopWidget {
         baseSize: Math.round(36 * widgetScale)
         icon: isPlaying ? "media-pause" : "media-play"
         enabled: hasPlayer && (MediaService.canPlay || MediaService.canPause)
-        colorBg: AtmoColor.mPrimary
-        colorFg: AtmoColor.mOnPrimary
-        colorBgHover: Qt.lighter(AtmoColor.mPrimary, 1.1)
-        colorFgHover: AtmoColor.mOnPrimary
-        customRadius: Math.round(Style.radiusS * widgetScale)
+        colorBg: root.theme.mPrimary
+        colorFg: root.theme.mOnPrimary
+        colorBgHover: Qt.lighter(root.theme.mPrimary, 1.1)
+        colorFgHover: root.theme.mOnPrimary
+        customRadius: Math.round(root.theme.radiusS * root.widgetScale)
         onClicked: {
           if (enabled) {
             MediaService.playPause();
@@ -291,16 +296,16 @@ DraggableDesktopWidget {
         opacity: showNext ? 1 : 0
         Behavior on opacity {
           NumberAnimation {
-            duration: Style.animationSlow
+            duration: root.theme.animationSlow
             easing.type: Easing.InOutQuad
           }
         }
         baseSize: Math.round(32 * widgetScale)
         icon: Icon.mediaNext
         enabled: hasPlayer && MediaService.canGoNext
-        colorBg: AtmoColor.mSurfaceVariant
-        colorFg: enabled ? AtmoColor.mPrimary : AtmoColor.mOnSurfaceVariant
-        customRadius: Math.round(Style.radiusS * widgetScale)
+        colorBg: root.theme.mSurfaceVariant
+        colorFg: enabled ? root.theme.mPrimary : root.theme.mOnSurfaceVariant
+        customRadius: Math.round(root.theme.radiusS * root.widgetScale)
         onClicked: {
           if (enabled)
             MediaService.next();

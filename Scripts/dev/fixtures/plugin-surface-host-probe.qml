@@ -22,6 +22,8 @@ ShellRoot {
   property var localFolderSafe: null
   property bool releaseUnitChecked: false
   property string removedViewId: ""
+  property var firstTheme: null
+  property color firstPrimary: "#123456"
   readonly property var localHooks: ({
                                        showContextMenu: function menu(origin, model, action) {
                                          root.check(model()[0].id === "one", "local menu model evaluated");
@@ -98,6 +100,32 @@ ShellRoot {
     return null;
   }
 
+  function previewPalette(primary) {
+    const white = Qt.color("white"), black = Qt.color("black");
+    return {
+      mPrimary: primary,
+      mOnPrimary: white,
+      mSecondary: white,
+      mOnSecondary: black,
+      mTertiary: white,
+      mOnTertiary: black,
+      mStandout: white,
+      mOnStandout: black,
+      mError: white,
+      mOnError: black,
+      mSurface: black,
+      mOnSurface: white,
+      mSurfaceVariant: black,
+      mOnSurfaceVariant: white,
+      mOutline: white,
+      mShadow: black,
+      mHover: white,
+      mOnHover: black,
+      isTransitioning: false,
+      colorKeyModel: []
+    };
+  }
+
   function mount(factory, key, entry, placement, context, x, y, width, height) {
     const host = factory.createObject(window.contentItem, {
                                         pluginKey: key,
@@ -122,6 +150,15 @@ ShellRoot {
                                         height
                                       });
     check(host !== null, "host construction: " + factory.errorString());
+    const index = hosts.length;
+    if ("themePalette" in host && index < 2) {
+      host.themePalette = index === 0 ? Qt.binding(() => root.previewPalette(root.firstPrimary)) : previewPalette(Qt.color("#234567"));
+      host.hostLayout = {
+        barHeight: 31 + index,
+        capsuleHeight: 19 + index,
+        barFontSize: 13 + index
+      };
+    }
     hosts.push(host);
     submit(host, good, "good");
   }
@@ -255,6 +292,30 @@ ShellRoot {
     pass("geometry");
   }
 
+  function checkThemeConstruction() {
+    const a = rendered(hosts[0]), b = rendered(hosts[1]);
+    const nativeColor = nativeApi.theme.mPrimary;
+    const screen = Quickshell.screens[0].name;
+    const themes = new Set();
+    for (const host of hosts) {
+      const item = rendered(host);
+      const api = item.pluginApi;
+      const theme = api?.theme;
+      check(api?.boundary?.parent === host && item.constructionMatches(api, theme), "theme facade supplied before binding and completion: " + host.entryPoint);
+      check(theme !== nativeApi.theme && !themes.has(theme), "preview has one distinct host projection");
+      themes.add(theme);
+    }
+    firstTheme = a.pluginApi.theme;
+    check(a.swatchColor === firstPrimary && b.swatchColor === Qt.color("#234567"), "first preview swatches use local providers");
+    check(String(a.constructionColor) === "#123456" && String(b.constructionColor) === "#234567", "initial binding saw each provider");
+    check(firstTheme.getBarHeightForScreen(screen) === 31 && firstTheme.getCapsuleHeightForScreen(screen) === 19 && firstTheme.getBarFontSizeForScreen(screen) === 13 && b.pluginApi.theme.getBarHeightForScreen(screen) === 32, "real connector resolves to independent local layouts");
+    firstPrimary = "#345678";
+    check(rendered(hosts[0]) === a && a.pluginApi.theme === firstTheme && String(a.swatchColor) === "#345678", "live local palette change keeps renderer and projection");
+    check(String(b.swatchColor) === "#234567" && nativeApi.theme.mPrimary === nativeColor, "live palette change does not reach other hosts");
+    unitChecks.runTheme(root.check, screen);
+    pass("theme-construction");
+  }
+
   function checkLocalRoutes() {
     const item = rendered(hosts[1]);
     const api = item.pluginApi;
@@ -366,7 +427,10 @@ ShellRoot {
     }
     const host = hosts[0];
     const receipt = host?.receipt;
+    if (phase === "initial")
+      check(!hosts.some(candidate => candidate.receipt?.outcome === "failed"), "initial preview failed construction");
     if (phase === "initial" && nativeSelectionChecked && hosts.every(candidate => candidate.receipt?.outcome === "loaded" && rendered(candidate)?.imageReady)) {
+      checkThemeConstruction();
       checkGeometry();
       checkLocalRoutes();
       checkIsolation();
@@ -390,6 +454,8 @@ ShellRoot {
       submit(host, fixtureRoot + "/new", "new");
     } else if (phase === "rapid" && receipt?.servingRevisionId === "new" && released.includes("skipped")) {
       check(rendered(host).marker === "new:new", "newest generation visible and superseded generation released");
+      const item = rendered(host);
+      check(item.constructionMatches(item.pluginApi, firstTheme) && String(item.swatchColor) === "#345678", "replacement uses same host theme at construction");
       pass("newest");
       phase = "escape";
       submit(host, fixtureRoot + "/escape", "escape");

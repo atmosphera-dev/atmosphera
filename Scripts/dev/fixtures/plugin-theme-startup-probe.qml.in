@@ -1,0 +1,63 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import Quickshell
+import qs.Commons
+import qs.Services.Plugins
+import qs.Services.Theming
+import "Helpers/SettingsPresentation.js" as Presentation
+
+ShellRoot {
+  id: root
+
+  readonly property PluginThemeSource.Values theme: Service.nativeTheme
+  readonly property var scaleSetting: Settings.presentationSection?.("general")?.scaleRatio
+  property bool passed: true
+
+  function check(phase, condition) {
+    console.info("THEME_STARTUP_" + phase, condition ? "PASS" : "FAIL");
+    root.passed = root.passed && condition;
+  }
+
+  function checkPresentationRead() {
+    const defaults = { scaleRatio: 1 };
+    const stored = { scaleRatio: 1.5 };
+    const provider = {
+      isLoaded: false,
+      data: { general: stored },
+      getDefaultValue: path => path.length === 1 && path[0] === "general" ? defaults : undefined
+    };
+    root.check("SECTION_DEFAULTS", Presentation.presentationSection(provider, "general") === defaults);
+    provider.isLoaded = true;
+    root.check("SECTION_STORED", Presentation.presentationSection(provider, "general") === stored);
+  }
+
+  Component.onCompleted: {
+    root.checkPresentationRead();
+    const theme = root.theme;
+    root.check("DEFAULTS", !Settings.isLoaded && !!theme && theme.uiScaleRatio === 1 && theme.radiusM === 16 && theme.iRadiusM === 16 && theme.animationNormal === 300 && theme.barHeight === 31 && theme.getBarHeightForScreen("unknown-output") === 31 && String(theme.mPrimary) === "#0a84ff" && Style.effectiveBarOpacity === 0.7 && Style.effectiveSessionMenuOpacity === 0.55 && Style.shadowHorizontalOffset === 2 && Style.shadowVerticalOffset === 3);
+    root.check("DEFAULT_SECTION", root.scaleSetting === 1);
+  }
+
+  function checkLoaded() {
+    const theme = root.theme;
+    root.check("LOADED", Settings.isLoaded && !!theme && theme.uiScaleRatio === 1.5 && theme.radiusM === 24 && theme.iRadiusM === 8 && theme.animationNormal === 150 && theme.barHeight === 27 && theme.getBarHeightForScreen("unknown-output") === 27 && Style.effectiveBarOpacity === 0.5 && Style.effectiveSessionMenuOpacity === 0.75 && Style.shadowHorizontalOffset === 4 && Style.shadowVerticalOffset === 5);
+    root.check("LOADED_SECTION", root.scaleSetting === 1.5);
+    Settings.data.general.scaleRatio = 2;
+    Qt.callLater(root.checkLive);
+  }
+
+  function checkLive() {
+    root.check("LIVE", root.theme.uiScaleRatio === 2);
+    root.check("LIVE_SECTION", root.scaleSetting === 2);
+    console.info(root.passed ? "THEME_STARTUP_PASS" : "THEME_STARTUP_RED");
+    Qt.quit();
+  }
+
+  Connections {
+    target: Settings
+    function onSettingsLoaded() {
+      Qt.callLater(root.checkLoaded);
+    }
+  }
+}

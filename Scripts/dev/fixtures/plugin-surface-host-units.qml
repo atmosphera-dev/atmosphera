@@ -5,7 +5,26 @@ import "../../../Services/Plugins/PluginSurfaceInventory.js" as Inventory
 import qs.Services.Plugins
 
 QtObject {
+  function runTheme(check, screen) {
+    const source = PluginLoader.createPreviewTheme({
+                                                     entryPoint: "barWidget",
+                                                     height: 23
+                                                   });
+    const theme = source.values;
+    check(theme.barHeight === 23 && theme.getBarHeightForScreen(screen) === 23 && theme.getCapsuleHeightForScreen(screen) === 23 && theme.getBarFontSizeForScreen(screen) === 12, "island theme unit: defaults read local cross-axis layout");
+    source.layout = {
+      barHeight: 41,
+      capsuleHeight: 30,
+      barFontSize: 17
+    };
+    check(source.values === theme && theme.barHeight === 41 && theme.capsuleHeight === 30 && theme.barFontSize === 17 && theme.getBarHeightForScreen(screen) === 41 && theme.getCapsuleHeightForScreen(screen) === 30 && theme.getBarFontSizeForScreen(screen) === 17, "island theme unit: live layout feeds all compatibility readers");
+    check(String(theme.resolveColorKey("primary")) === String(theme.mPrimary) && theme.colorKeyModel.length === 5, "island theme unit: neutral default palette has the shared key contract");
+  }
+
   function runLeasePlacement(check, window) {
+    const themeSource = PluginLoader.createPreviewTheme({
+                                                          entryPoint: "panel"
+                                                        });
     const lease = PluginLoader.createPreviewLease(window.contentItem, {
                                                     pluginKey: "surface-a",
                                                     entryPoint: "panel",
@@ -19,6 +38,7 @@ QtObject {
                                                     settingsSnapshot: ({}),
                                                     stateSnapshot: ({}),
                                                     translationsSnapshot: ({}),
+                                                    themeSource: themeSource,
                                                     hooks: null
                                                   });
     check(lease?.parent === window.contentItem && lease.Window.window === window, "lease factory unit: lease belongs to the live host scene");

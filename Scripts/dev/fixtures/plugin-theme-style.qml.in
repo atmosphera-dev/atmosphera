@@ -1,0 +1,69 @@
+import QtQuick
+
+QtObject {
+  required property real scale
+  required property real heightValue
+
+  readonly property real uiScaleRatio: scale
+  readonly property real fontSizeXXS: 8
+  readonly property real fontSizeXS: 9
+  readonly property real fontSizeS: 10
+  readonly property real fontSizeM: 11
+  readonly property real fontSizeL: 13
+  readonly property real fontSizeXL: 16
+  readonly property real fontSizeXXL: 18
+  readonly property real fontSizeXXXL: 24
+  readonly property int fontWeightRegular: 400
+  readonly property int fontWeightMedium: 500
+  readonly property int fontWeightSemiBold: 600
+  readonly property int fontWeightBold: 700
+  readonly property real opacityNone: 0
+  readonly property real opacityMedium: 0.5
+  readonly property real opacityHeavy: 0.75
+  readonly property real opacityFull: 1
+  readonly property int shadowBlurMax: 22
+  readonly property int tooltipDelay: 300
+  readonly property int tooltipDelayLong: 1200
+  readonly property int pillDelay: 500
+  readonly property real baseWidgetSize: 33
+  readonly property real sliderWidth: 200
+  readonly property int borderS: 1
+  readonly property int borderM: 2
+  readonly property int borderL: 3
+  readonly property int marginXXXS: 1
+  readonly property int marginXXS: 2
+  readonly property int marginXS: 4
+  readonly property int marginS: 6
+  readonly property int marginM: Math.round(9 * scale)
+  readonly property int marginL: 13
+  readonly property int marginXL: 18
+  readonly property int margin2XXS: 4
+  readonly property int margin2XS: 8
+  readonly property int margin2S: 12
+  readonly property int margin2M: 2 * marginM
+  readonly property int margin2L: 26
+  readonly property int margin2XL: 36
+  readonly property int radiusXXXS: 3
+  readonly property int radiusXXS: 4
+  readonly property int radiusXS: 8
+  readonly property int radiusS: 12
+  readonly property int radiusM: 16
+  readonly property int radiusL: 20
+  readonly property int iRadiusXXXS: 3
+  readonly property int iRadiusXXS: 4
+  readonly property int iRadiusXS: 8
+  readonly property int iRadiusS: 12
+  readonly property int iRadiusM: 16
+  readonly property int iRadiusL: 20
+  readonly property int animationFast: 0
+  readonly property int animationNormal: 0
+  readonly property int animationSlow: 0
+  readonly property int animationSlowest: 0
+  readonly property color capsuleColor: "transparent"
+  readonly property color capsuleBorderColor: "transparent"
+  readonly property int capsuleBorderWidth: 0
+  readonly property color boxBorderColor: "transparent"
+  readonly property real barHeight: heightValue
+  readonly property real capsuleHeight: heightValue - 2
+  readonly property real barFontSize: heightValue / 2
+}

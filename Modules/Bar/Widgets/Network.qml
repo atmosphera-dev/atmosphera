@@ -72,8 +72,8 @@ Item {
     barLayout: root.layout
     screen: root.screen
     oppositeDirection: root.layout?.pillOppositeDirection ?? false
-    customIconColor: AtmoColor.resolveColorKeyOptional(root.iconColorKey)
-    customTextColor: AtmoColor.resolveColorKeyOptional(root.textColorKey)
+    customIconColor: root.pluginApi.theme.resolveColorKeyOptional(root.iconColorKey)
+    customTextColor: root.pluginApi.theme.resolveColorKeyOptional(root.textColorKey)
     icon: NetworkService.getIcon()
     text: NetworkService.getStatusText(false)
     autoHide: false

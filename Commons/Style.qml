@@ -2,10 +2,17 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
+import "../Helpers/StyleMath.js" as StyleMath
+import qs.Commons
 import qs.Services.Power
 
 Singleton {
   id: root
+
+  readonly property var _general: Settings.presentationSection("general")
+  readonly property var _bar: Settings.presentationSection("bar")
+  readonly property var _ui: Settings.presentationSection("ui")
+  readonly property var _sessionMenu: Settings.presentationSection("sessionMenu")
 
   // Font size
   readonly property real fontSizeXXS: 8
@@ -24,22 +31,22 @@ Singleton {
   readonly property int fontWeightBold: 700
 
   // Container Radii: major layout sections (sidebars, cards, content panels)
-  readonly property int radiusXXXS: Math.round(3 * Settings.data.general.radiusRatio)
-  readonly property int radiusXXS: Math.round(4 * Settings.data.general.radiusRatio)
-  readonly property int radiusXS: Math.round(8 * Settings.data.general.radiusRatio)
-  readonly property int radiusS: Math.round(12 * Settings.data.general.radiusRatio)
-  readonly property int radiusM: Math.round(16 * Settings.data.general.radiusRatio)
-  readonly property int radiusL: Math.round(20 * Settings.data.general.radiusRatio)
+  readonly property int radiusXXXS: Math.round(3 * _general.radiusRatio)
+  readonly property int radiusXXS: Math.round(4 * _general.radiusRatio)
+  readonly property int radiusXS: Math.round(8 * _general.radiusRatio)
+  readonly property int radiusS: Math.round(12 * _general.radiusRatio)
+  readonly property int radiusM: Math.round(16 * _general.radiusRatio)
+  readonly property int radiusL: Math.round(20 * _general.radiusRatio)
 
   // Input radii: interactive elements (buttons, toggles, text fields)
-  readonly property int iRadiusXXXS: Math.round(3 * Settings.data.general.iRadiusRatio)
-  readonly property int iRadiusXXS: Math.round(4 * Settings.data.general.iRadiusRatio)
-  readonly property int iRadiusXS: Math.round(8 * Settings.data.general.iRadiusRatio)
-  readonly property int iRadiusS: Math.round(12 * Settings.data.general.iRadiusRatio)
-  readonly property int iRadiusM: Math.round(16 * Settings.data.general.iRadiusRatio)
-  readonly property int iRadiusL: Math.round(20 * Settings.data.general.iRadiusRatio)
+  readonly property int iRadiusXXXS: Math.round(3 * _general.iRadiusRatio)
+  readonly property int iRadiusXXS: Math.round(4 * _general.iRadiusRatio)
+  readonly property int iRadiusXS: Math.round(8 * _general.iRadiusRatio)
+  readonly property int iRadiusS: Math.round(12 * _general.iRadiusRatio)
+  readonly property int iRadiusM: Math.round(16 * _general.iRadiusRatio)
+  readonly property int iRadiusL: Math.round(20 * _general.iRadiusRatio)
 
-  readonly property int screenRadius: Math.round(20 * Settings.data.general.screenRadiusRatio)
+  readonly property int screenRadius: Math.round(20 * _general.screenRadiusRatio)
 
   // Border
   readonly property int borderS: Math.max(1, Math.round(1 * uiScaleRatio))
@@ -73,24 +80,24 @@ Singleton {
   readonly property real opacityAlmost: 0.95
   readonly property real opacityFull: 1.0
 
-  readonly property real effectivePanelOpacity: PowerProfileService.atmospheraPerformanceMode ? 1.0 : AtmoColor.adaptiveOpacity(Settings.data.ui.panelBackgroundOpacity)
-  readonly property real effectiveBarOpacity: PowerProfileService.atmospheraPerformanceMode ? 1.0 : Settings.data.bar.backgroundOpacity
+  readonly property real effectivePanelOpacity: PowerProfileService.atmospheraPerformanceMode ? 1.0 : AtmoColor.adaptiveOpacity(_ui.panelBackgroundOpacity)
+  readonly property real effectiveBarOpacity: PowerProfileService.atmospheraPerformanceMode ? 1.0 : _bar.backgroundOpacity
 
-  readonly property real effectiveSessionMenuOpacity: Settings.data.sessionMenu.useSharedOpacity ? effectivePanelOpacity : Settings.data.sessionMenu.backgroundOpacity
+  readonly property real effectiveSessionMenuOpacity: _sessionMenu.useSharedOpacity ? effectivePanelOpacity : _sessionMenu.backgroundOpacity
 
   // Shadows
   readonly property real shadowOpacity: 0.85
   readonly property real shadowBlur: 1.0
   readonly property int shadowBlurMax: 22
-  readonly property real shadowHorizontalOffset: Settings.data.general.shadowOffsetX
-  readonly property real shadowVerticalOffset: Settings.data.general.shadowOffsetY
+  readonly property real shadowHorizontalOffset: _general.shadowOffsetX
+  readonly property real shadowVerticalOffset: _general.shadowOffsetY
 
   // Animation duration (ms)
-  readonly property int animationFaster: (Settings.data.general.animationDisabled || PowerProfileService.atmospheraPerformanceMode) ? 0 : Math.round(75 / Settings.data.general.animationSpeed)
-  readonly property int animationFast: (Settings.data.general.animationDisabled || PowerProfileService.atmospheraPerformanceMode) ? 0 : Math.round(150 / Settings.data.general.animationSpeed)
-  readonly property int animationNormal: (Settings.data.general.animationDisabled || PowerProfileService.atmospheraPerformanceMode) ? 0 : Math.round(300 / Settings.data.general.animationSpeed)
-  readonly property int animationSlow: (Settings.data.general.animationDisabled || PowerProfileService.atmospheraPerformanceMode) ? 0 : Math.round(450 / Settings.data.general.animationSpeed)
-  readonly property int animationSlowest: (Settings.data.general.animationDisabled || PowerProfileService.atmospheraPerformanceMode) ? 0 : Math.round(750 / Settings.data.general.animationSpeed)
+  readonly property int animationFaster: (_general.animationDisabled || PowerProfileService.atmospheraPerformanceMode) ? 0 : Math.round(75 / _general.animationSpeed)
+  readonly property int animationFast: (_general.animationDisabled || PowerProfileService.atmospheraPerformanceMode) ? 0 : Math.round(150 / _general.animationSpeed)
+  readonly property int animationNormal: (_general.animationDisabled || PowerProfileService.atmospheraPerformanceMode) ? 0 : Math.round(300 / _general.animationSpeed)
+  readonly property int animationSlow: (_general.animationDisabled || PowerProfileService.atmospheraPerformanceMode) ? 0 : Math.round(450 / _general.animationSpeed)
+  readonly property int animationSlowest: (_general.animationDisabled || PowerProfileService.atmospheraPerformanceMode) ? 0 : Math.round(750 / _general.animationSpeed)
 
   // Delays
   readonly property int tooltipDelay: 300
@@ -101,27 +108,27 @@ Singleton {
   readonly property real baseWidgetSize: 33
   readonly property real sliderWidth: 200
 
-  readonly property real uiScaleRatio: Settings.data.general.scaleRatio
+  readonly property real uiScaleRatio: _general.scaleRatio
 
   // Bar Height
   readonly property real barHeight: {
     let h;
-    switch (Settings.data.bar.density) {
+    switch (_bar.density) {
     case "mini":
-      h = (Settings.data.bar.position === "left" || Settings.data.bar.position === "right") ? 23 : 21;
+      h = (_bar.position === "left" || _bar.position === "right") ? 23 : 21;
       break;
     case "compact":
-      h = (Settings.data.bar.position === "left" || Settings.data.bar.position === "right") ? 27 : 25;
+      h = (_bar.position === "left" || _bar.position === "right") ? 27 : 25;
       break;
     case "comfortable":
-      h = (Settings.data.bar.position === "left" || Settings.data.bar.position === "right") ? 39 : 37;
+      h = (_bar.position === "left" || _bar.position === "right") ? 39 : 37;
       break;
     case "spacious":
-      h = (Settings.data.bar.position === "left" || Settings.data.bar.position === "right") ? 49 : 47;
+      h = (_bar.position === "left" || _bar.position === "right") ? 49 : 47;
       break;
     default:
     case "default":
-      h = (Settings.data.bar.position === "left" || Settings.data.bar.position === "right") ? 33 : 31;
+      h = (_bar.position === "left" || _bar.position === "right") ? 33 : 31;
     }
     return toOdd(h);
   }
@@ -131,7 +138,7 @@ Singleton {
   // Qt Quick Rectangle borders are drawn centered on edges (half inside, half outside)
   readonly property real capsuleHeight: {
     let h;
-    switch (Settings.data.bar.density) {
+    switch (_bar.density) {
     case "mini":
       h = Math.round(barHeight * 0.90);
       break;
@@ -153,23 +160,23 @@ Singleton {
 
   // The base/default font size for all texts in the bar
   readonly property real _barBaseFontSize: Math.max(1, (Style.barHeight / Style.capsuleHeight) * Style.fontSizeXXS)
-  readonly property real barFontSize: (Settings.data.bar.position === "left" || Settings.data.bar.position === "right") ? _barBaseFontSize * 0.9 * Settings.data.bar.fontScale : _barBaseFontSize * Settings.data.bar.fontScale
+  readonly property real barFontSize: (_bar.position === "left" || _bar.position === "right") ? _barBaseFontSize * 0.9 * _bar.fontScale : _barBaseFontSize * _bar.fontScale
 
-  readonly property color capsuleColor: Settings.data.bar.showCapsule ? Qt.alpha(Settings.data.bar.capsuleColorKey !== "none" ? AtmoColor.resolveColorKey(Settings.data.bar.capsuleColorKey) : AtmoColor.mSurfaceVariant, Settings.data.bar.capsuleOpacity) : "transparent"
+  readonly property color capsuleColor: _bar.showCapsule ? Qt.alpha(_bar.capsuleColorKey !== "none" ? AtmoColor.resolveColorKey(_bar.capsuleColorKey) : AtmoColor.mSurfaceVariant, _bar.capsuleOpacity) : "transparent"
 
-  readonly property color capsuleBorderColor: Settings.data.bar.showOutline ? AtmoColor.mPrimary : "transparent"
-  readonly property int capsuleBorderWidth: Settings.data.bar.showOutline ? Style.borderS : 0
+  readonly property color capsuleBorderColor: _bar.showOutline ? AtmoColor.mPrimary : "transparent"
+  readonly property int capsuleBorderWidth: _bar.showOutline ? Style.borderS : 0
 
-  readonly property color boxBorderColor: Settings.data.ui.boxBorderEnabled ? AtmoColor.mOutline : "transparent"
+  readonly property color boxBorderColor: _ui.boxBorderEnabled ? AtmoColor.mOutline : "transparent"
 
   // Pixel-perfect utility for centering content without subpixel positioning
   function pixelAlignCenter(containerSize, contentSize) {
-    return Math.round((containerSize - contentSize) / 2);
+    return StyleMath.pixelAlignCenter(containerSize, contentSize);
   }
 
   // Ensures a number is always odd (rounds down to nearest odd)
   function toOdd(n) {
-    return Math.floor(n / 2) * 2 + 1;
+    return StyleMath.toOdd(n);
   }
 
   // Ensures a number is always even (rounds down to nearest even)
@@ -226,7 +233,7 @@ Singleton {
   // Get bar font size for a specific bar height, capsule height, and orientation
   function getBarFontSizeForDensity(barHeight, capsuleHeight, isVertical) {
     const baseFontSize = Math.max(1, (barHeight / capsuleHeight) * Style.fontSizeXXS);
-    return isVertical ? baseFontSize * 0.9 * Settings.data.bar.fontScale : baseFontSize * Settings.data.bar.fontScale;
+    return isVertical ? baseFontSize * 0.9 * root._bar.fontScale : baseFontSize * root._bar.fontScale;
   }
 
   // Convenience functions for per-screen bar sizing

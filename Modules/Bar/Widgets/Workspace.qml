@@ -53,14 +53,14 @@ Item {
     var fontWeightSetting = (widgetSettings.fontWeight !== undefined) ? widgetSettings.fontWeight : widgetMetadata.fontWeight;
 
     if (fontWeightSetting === "regular")
-      return Style.fontWeightRegular;
+      return root.pluginApi.theme.fontWeightRegular;
     if (fontWeightSetting === "medium")
-      return Style.fontWeightMedium;
+      return root.pluginApi.theme.fontWeightMedium;
     if (fontWeightSetting === "semibold")
-      return Style.fontWeightSemiBold;
+      return root.pluginApi.theme.fontWeightSemiBold;
     if (fontWeightSetting === "bold")
-      return Style.fontWeightBold;
-    return Style.fontWeightBold;
+      return root.pluginApi.theme.fontWeightBold;
+    return root.pluginApi.theme.fontWeightBold;
   }
   readonly property bool hideUnoccupied: (widgetSettings.hideUnoccupied !== undefined) ? widgetSettings.hideUnoccupied : widgetMetadata.hideUnoccupied
   readonly property bool followFocusedScreen: (widgetSettings.followFocusedScreen !== undefined) ? widgetSettings.followFocusedScreen : widgetMetadata.followFocusedScreen
@@ -91,8 +91,8 @@ Item {
   readonly property bool showBadge: (widgetSettings.showBadge !== undefined) ? widgetSettings.showBadge : widgetMetadata.showBadge
 
   // Only for grouped mode / show apps
-  readonly property int baseItemSize: Style.toOdd(capsuleHeight * 0.8)
-  readonly property int iconSize: Style.toOdd(baseItemSize * iconScale)
+  readonly property int baseItemSize: root.pluginApi.theme.toOdd(capsuleHeight * 0.8)
+  readonly property int iconSize: root.pluginApi.theme.toOdd(baseItemSize * iconScale)
   readonly property real textRatio: 0.50
 
   // Helper to get the current window object from ID
@@ -122,10 +122,10 @@ Item {
   property var lastFocusedWorkspaceId: null
   property real masterProgress: 0.0
   property bool effectsActive: false
-  property color effectColor: AtmoColor.mPrimary
+  property color effectColor: root.pluginApi.theme.mPrimary
 
-  property int horizontalPadding: Style.marginS
-  property int spacingBetweenPills: Style.marginXS
+  property int horizontalPadding: root.pluginApi.theme.marginS
+  property int spacingBetweenPills: root.pluginApi.theme.marginXS
 
   // Wheel scroll handling
   property int wheelAccumulatedDelta: 0
@@ -178,7 +178,7 @@ Item {
 
     // Don't calculate text width if labels are off
     if (labelMode === "none") {
-      return Style.toOdd(d * factor);
+      return root.pluginApi.theme.toOdd(d * factor);
     }
 
     var displayText = ws.idx.toString();
@@ -193,14 +193,14 @@ Item {
 
     const textWidth = displayText.length * (d * 0.4); // Approximate width per character
     const padding = d * 0.6;
-    return Style.toOdd(Math.max(d * factor, textWidth + padding));
+    return root.pluginApi.theme.toOdd(Math.max(d * factor, textWidth + padding));
   }
 
   function getWorkspaceHeight(ws, activeOverride) {
     const d = Math.round(capsuleHeight * root.baseDimensionRatio);
     const isActive = activeOverride !== undefined ? activeOverride : ws.isActive;
     const factor = isActive ? 2.2 : 1;
-    return Style.toOdd(d * factor);
+    return root.pluginApi.theme.toOdd(d * factor);
   }
 
   function computeWidth() {
@@ -211,7 +211,7 @@ Item {
     }
     total += Math.max(localWorkspaces.count - 1, 0) * spacingBetweenPills;
     total += horizontalPadding * 2;
-    return Style.toOdd(total);
+    return root.pluginApi.theme.toOdd(total);
   }
 
   function computeHeight() {
@@ -222,7 +222,7 @@ Item {
     }
     total += Math.max(localWorkspaces.count - 1, 0) * spacingBetweenPills;
     total += horizontalPadding * 2;
-    return Style.toOdd(total);
+    return root.pluginApi.theme.toOdd(total);
   }
 
   function getFocusedLocalIndex() {
@@ -410,7 +410,7 @@ Item {
   }
 
   function triggerUnifiedWave() {
-    effectColor = AtmoColor.mPrimary;
+    effectColor = root.pluginApi.theme.mPrimary;
     masterAnimation.restart();
   }
 
@@ -422,7 +422,7 @@ Item {
           root.triggerUnifiedWave();
         }
         root.lastFocusedWorkspaceId = ws.id;
-        root.workspaceChanged(ws.id, AtmoColor.mPrimary);
+        root.workspaceChanged(ws.id, root.pluginApi.theme.mPrimary);
         return;
       }
     }
@@ -441,7 +441,7 @@ Item {
       property: "masterProgress"
       from: 0.0
       to: 1.0
-      duration: Style.animationSlow * 2
+      duration: root.pluginApi.theme.animationSlow * 2
       easing.type: Easing.OutQuint
     }
     PropertyAction {
@@ -461,13 +461,13 @@ Item {
     visible: !appVisible
     width: isVertical ? capsuleHeight : parent.width
     height: isVertical ? parent.height : capsuleHeight
-    radius: Style.radiusM
-    color: Style.capsuleColor
-    border.color: Style.capsuleBorderColor
+    radius: root.pluginApi.theme.radiusM
+    color: root.pluginApi.theme.capsuleColor
+    border.color: root.pluginApi.theme.capsuleBorderColor
     border.width: root.layout?.capsuleBorderWidth ?? 0
 
-    x: isVertical ? Style.pixelAlignCenter(parent.width, width) : 0
-    y: isVertical ? 0 : Style.pixelAlignCenter(parent.height, height)
+    x: isVertical ? root.pluginApi.theme.pixelAlignCenter(parent.width, width) : 0
+    y: isVertical ? 0 : root.pluginApi.theme.pixelAlignCenter(parent.height, height)
 
     MouseArea {
       anchors.fill: parent
@@ -533,7 +533,7 @@ Item {
     scale: visible ? 1.0 : 0.8
     Behavior on scale {
       NumberAnimation {
-        duration: Style.animationFast
+        duration: root.pluginApi.theme.animationFast
         easing.type: Easing.OutBack
         easing.overshoot: 1.2
       }
@@ -576,7 +576,7 @@ Item {
     scale: visible ? 1.0 : 0.8
     Behavior on scale {
       NumberAnimation {
-        duration: Style.animationFast
+        duration: root.pluginApi.theme.animationFast
         easing.type: Easing.OutBack
         easing.overshoot: 1.2
       }
@@ -648,22 +648,22 @@ Item {
         id: groupHoverHandler
       }
 
-      width: Style.toOdd((hasWindows ? groupedIconsFlow.implicitWidth : root.iconSize) + (root.isVertical ? (root.baseItemSize - root.iconSize + Style.marginXS) : Style.marginXL))
-      height: Style.toOdd((hasWindows ? groupedIconsFlow.implicitHeight : root.iconSize) + (root.isVertical ? Style.marginL : (root.baseItemSize - root.iconSize + Style.marginXS)))
-      color: Style.capsuleColor
-      radius: Style.radiusS
-      border.color: (root.layout?.showOutline ?? false) ? Style.capsuleBorderColor : Qt.alpha((workspaceModel.isFocused ? AtmoColor.mPrimary : (groupHoverHandler.hovered ? AtmoColor.mHover : AtmoColor.mOutline)), root.groupedBorderOpacity)
-      border.width: Style.borderS
+      width: root.pluginApi.theme.toOdd((hasWindows ? groupedIconsFlow.implicitWidth : root.iconSize) + (root.isVertical ? (root.baseItemSize - root.iconSize + root.pluginApi.theme.marginXS) : root.pluginApi.theme.marginXL))
+      height: root.pluginApi.theme.toOdd((hasWindows ? groupedIconsFlow.implicitHeight : root.iconSize) + (root.isVertical ? root.pluginApi.theme.marginL : (root.baseItemSize - root.iconSize + root.pluginApi.theme.marginXS)))
+      color: root.pluginApi.theme.capsuleColor
+      radius: root.pluginApi.theme.radiusS
+      border.color: (root.layout?.showOutline ?? false) ? root.pluginApi.theme.capsuleBorderColor : Qt.alpha((workspaceModel.isFocused ? root.pluginApi.theme.mPrimary : (groupHoverHandler.hovered ? root.pluginApi.theme.mHover : root.pluginApi.theme.mOutline)), root.groupedBorderOpacity)
+      border.width: root.pluginApi.theme.borderS
 
       Behavior on width {
         NumberAnimation {
-          duration: Style.animationFast
+          duration: root.pluginApi.theme.animationFast
           easing.type: Easing.OutCubic
         }
       }
       Behavior on height {
         NumberAnimation {
-          duration: Style.animationFast
+          duration: root.pluginApi.theme.animationFast
           easing.type: Easing.OutCubic
         }
       }
@@ -691,8 +691,8 @@ Item {
       Flow {
         id: groupedIconsFlow
 
-        x: Style.pixelAlignCenter(parent.width, width)
-        y: Style.pixelAlignCenter(parent.height, height)
+        x: root.pluginApi.theme.pixelAlignCenter(parent.width, width)
+        y: root.pluginApi.theme.pixelAlignCenter(parent.height, height)
         spacing: 2
         flow: root.isVertical ? Flow.TopToBottom : Flow.LeftToRight
 
@@ -721,7 +721,7 @@ Item {
 
               name: ThemeIcons.iconNameForAppId(modelData?.appId?.toLowerCase())
               smooth: true
-              opacity: groupedTaskbarItem.isFocused ? Style.opacityFull : unfocusedIconsOpacity
+              opacity: groupedTaskbarItem.isFocused ? root.pluginApi.theme.opacityFull : unfocusedIconsOpacity
               layer.enabled: root.colorizeIcons && !groupedTaskbarItem.isFocused
 
               Rectangle {
@@ -730,14 +730,14 @@ Item {
                 anchors.bottomMargin: -2
                 anchors.bottom: parent.bottom
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: Style.toOdd(root.iconSize * 0.25)
+                width: root.pluginApi.theme.toOdd(root.iconSize * 0.25)
                 height: 4
-                color: groupedTaskbarItem.isFocused ? AtmoColor.mPrimary : AtmoColor.mHover
-                radius: Math.min(Style.radiusXXS, width / 2)
+                color: groupedTaskbarItem.isFocused ? root.pluginApi.theme.mPrimary : root.pluginApi.theme.mHover
+                radius: Math.min(root.pluginApi.theme.radiusXXS, width / 2)
               }
 
               layer.effect: ShaderEffect {
-                property color targetColor: Settings.data.colorSchemes.darkMode ? AtmoColor.mOnSurface : AtmoColor.mSurfaceVariant
+                property color targetColor: Settings.data.colorSchemes.darkMode ? root.pluginApi.theme.mOnSurface : root.pluginApi.theme.mSurfaceVariant
                 property real colorizeMode: 0
                 fragmentShader: Qt.resolvedUrl(Quickshell.shellDir + "/Shaders/qsb/appicon_colorize.frag.qsb")
               }
@@ -784,43 +784,43 @@ Item {
         anchors {
           left: parent.left
           top: parent.top
-          leftMargin: -Style.fontSizeXS * 0.55
-          topMargin: -Style.fontSizeXS * 0.25
+          leftMargin: -root.pluginApi.theme.fontSizeXS * 0.55
+          topMargin: -root.pluginApi.theme.fontSizeXS * 0.25
         }
 
-        width: Math.max(groupedWorkspaceNumber.implicitWidth + Style.margin2XS, Style.fontSizeXXS * 2)
-        height: Math.max(groupedWorkspaceNumber.implicitHeight + Style.marginXS, Style.fontSizeXXS * 2)
+        width: Math.max(groupedWorkspaceNumber.implicitWidth + root.pluginApi.theme.margin2XS, root.pluginApi.theme.fontSizeXXS * 2)
+        height: Math.max(groupedWorkspaceNumber.implicitHeight + root.pluginApi.theme.marginXS, root.pluginApi.theme.fontSizeXXS * 2)
 
         Rectangle {
           id: groupedWorkspaceNumberBackground
 
           anchors.fill: parent
-          radius: Math.min(Style.radiusL, width / 2)
+          radius: Math.min(root.pluginApi.theme.radiusL, width / 2)
 
           color: {
             if (groupedContainer.workspaceModel.isFocused)
-              return AtmoColor.resolveColorKey(root.focusedColor);
+              return root.pluginApi.theme.resolveColorKey(root.focusedColor);
             if (groupedContainer.workspaceModel.isUrgent)
-              return AtmoColor.mError;
+              return root.pluginApi.theme.mError;
             if (groupedContainer.hasWindows)
-              return AtmoColor.resolveColorKey(root.occupiedColor);
+              return root.pluginApi.theme.resolveColorKey(root.occupiedColor);
 
-            return AtmoColor.resolveColorKey(root.emptyColor);
+            return root.pluginApi.theme.resolveColorKey(root.emptyColor);
           }
 
           scale: groupedContainer.workspaceModel.isActive ? 1.0 : 0.8
 
           Behavior on scale {
             NumberAnimation {
-              duration: Style.animationNormal
+              duration: root.pluginApi.theme.animationNormal
               easing.type: Easing.OutBack
             }
           }
 
           Behavior on color {
-            enabled: !AtmoColor.isTransitioning
+            enabled: !root.pluginApi.theme.isTransitioning
             ColorAnimation {
-              duration: Style.animationFast
+              duration: root.pluginApi.theme.animationFast
               easing.type: Easing.InOutCubic
             }
           }
@@ -868,18 +868,18 @@ Item {
 
           color: {
             if (groupedContainer.workspaceModel.isFocused)
-              return AtmoColor.resolveOnColorKey(root.focusedColor);
+              return root.pluginApi.theme.resolveOnColorKey(root.focusedColor);
             if (groupedContainer.workspaceModel.isUrgent)
-              return AtmoColor.mOnError;
+              return root.pluginApi.theme.mOnError;
             if (groupedContainer.hasWindows)
-              return AtmoColor.resolveOnColorKey(root.occupiedColor);
+              return root.pluginApi.theme.resolveOnColorKey(root.occupiedColor);
 
-            return AtmoColor.resolveOnColorKey(root.emptyColor);
+            return root.pluginApi.theme.resolveOnColorKey(root.emptyColor);
           }
 
           Behavior on opacity {
             NumberAnimation {
-              duration: Style.animationFast
+              duration: root.pluginApi.theme.animationFast
               easing.type: Easing.InOutCubic
             }
           }
@@ -887,7 +887,7 @@ Item {
 
         Behavior on opacity {
           NumberAnimation {
-            duration: Style.animationFast
+            duration: root.pluginApi.theme.animationFast
             easing.type: Easing.InOutCubic
           }
         }
@@ -901,16 +901,16 @@ Item {
     scale: visible ? 1.0 : 0.8
     Behavior on scale {
       NumberAnimation {
-        duration: Style.animationFast
+        duration: root.pluginApi.theme.animationFast
         easing.type: Easing.OutCubic
         easing.overshoot: 1.2
       }
     }
 
-    x: root.isVertical ? Style.pixelAlignCenter(parent.width, width) : Math.round(horizontalPadding * root.hasLabel)
-    y: root.isVertical ? Math.round(horizontalPadding * 0.4 * root.hasLabel) : Style.pixelAlignCenter(parent.height, height)
+    x: root.isVertical ? root.pluginApi.theme.pixelAlignCenter(parent.width, width) : Math.round(horizontalPadding * root.hasLabel)
+    y: root.isVertical ? Math.round(horizontalPadding * 0.4 * root.hasLabel) : root.pluginApi.theme.pixelAlignCenter(parent.height, height)
 
-    spacing: Style.marginS
+    spacing: root.pluginApi.theme.marginS
     flow: root.isVertical ? Flow.TopToBottom : Flow.LeftToRight
 
     Repeater {

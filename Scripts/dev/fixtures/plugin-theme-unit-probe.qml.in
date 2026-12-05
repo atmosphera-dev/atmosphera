@@ -1,0 +1,189 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import Quickshell
+import qs.Commons
+import qs.Services.Theming
+import "Helpers/StyleMath.js" as StyleMath
+import "Services/Theming/ThemeColorKeys.js" as ColorKeys
+
+ShellRoot {
+  id: root
+
+  NativePluginTheme { id: nativeThemeAdapter }
+
+  property var calls: []
+  readonly property var firstRows: nativeThemeAdapter.theme.colorKeyModel
+  readonly property var secondRows: nativeThemeAdapter.theme.colorKeyModel
+  property string expectedTranslation: ""
+  property bool started: false
+
+  Item {
+    Repeater {
+      id: colorKeys
+      model: nativeThemeAdapter.theme.colorKeyModel
+      delegate: Item { required property var modelData }
+    }
+  }
+
+  Connections {
+    target: AtmoColor
+    function onColorKeyModelChanged() {
+      Qt.callLater(root.checkTranslatedModel);
+    }
+  }
+
+  Connections {
+    target: Settings
+    function onSettingsLoaded() {
+      Qt.callLater(root.run);
+    }
+  }
+
+  Connections {
+    target: I18n
+    function onIsLoadedChanged() {
+      Qt.callLater(root.run);
+    }
+  }
+
+  QtObject {
+    id: sizes
+
+    function getBarHeightForScreen(screen: string): real {
+      root.calls.push(["bar", screen]);
+      return 0;
+    }
+    function getCapsuleHeightForScreen(screen: string): real {
+      root.calls.push(["capsule", screen]);
+      return 43;
+    }
+    function getBarFontSizeForScreen(screen: string): real {
+      root.calls.push(["font", screen]);
+      return 16;
+    }
+  }
+
+  PluginThemeSource {
+    id: projection
+    styleValues: Style
+    palette: AtmoColor
+    barSizes: sizes
+  }
+
+  function check(condition: bool, label: string): void {
+    if (!condition)
+      throw new Error(label);
+  }
+
+  function checkKeyReaders(theme): void {
+    const table = [["primary", "Primary"], ["secondary", "Secondary"], ["tertiary", "Tertiary"], ["standout", "Standout"], ["error", "Error"], ["unknown", ""], [null, ""], [undefined, ""], ["", ""]];
+    for (const row of table) {
+      const [key, suffix] = row;
+      const color = AtmoColor[suffix ? "m" + suffix : "mOnSurface"];
+      const onColor = AtmoColor[suffix ? "mOn" + suffix : "mSurface"];
+      const optional = suffix ? color : "transparent";
+      check(ColorKeys.resolveColorKey(AtmoColor, key) === color && AtmoColor.resolveColorKey(key) === color && theme.resolveColorKey(key) === color, "resolveColorKey " + key);
+      check(ColorKeys.resolveOnColorKey(AtmoColor, key) === onColor && AtmoColor.resolveOnColorKey(key) === onColor && theme.resolveOnColorKey(key) === onColor, "resolveOnColorKey " + key);
+      check(ColorKeys.resolveColorKeyOptional(AtmoColor, key) === optional && AtmoColor.resolveColorKeyOptional(key) === optional && theme.resolveColorKeyOptional(key) === optional, "resolveColorKeyOptional " + key);
+    }
+  }
+
+  function checkModel(theme, secondTheme): void {
+    const input = [{ key: "one", name: "One", secret: 1 }, { key: "two", name: "Two" }];
+    const model = ColorKeys.freezeColorKeyModel(input);
+    check(model !== input && model[0] !== input[0] && model[0].secret === undefined, "copy only public fields");
+    input[0].name = "Edited";
+    check(JSON.stringify(model) === '[{"key":"one","name":"One"},{"key":"two","name":"Two"}]', "preserve order, detached rows");
+    const nativeBefore = JSON.stringify(AtmoColor.colorKeyModel);
+    const secondBefore = JSON.stringify(secondTheme.colorKeyModel);
+    check(secondBefore === nativeBefore && JSON.stringify(theme.colorKeyModel) === nativeBefore, "native model order and names");
+    const pluginRows = root.firstRows;
+    const originalName = pluginRows[0].name;
+    try { pluginRows[0].name = "Edited"; } catch (error) {}
+    check(pluginRows[0].name === originalName, "read-only snapshot row");
+    try { pluginRows.push({ key: "three", name: "Three" }); } catch (error) {}
+    try { Array.prototype.push.call(pluginRows, { key: "four", name: "Four" }); } catch (error) {}
+    check(JSON.stringify(AtmoColor.colorKeyModel) === nativeBefore, "plugin mutation cannot change shell model");
+    check(JSON.stringify(secondTheme.colorKeyModel) === secondBefore, "plugin mutation cannot change another consumer's model");
+    check(JSON.stringify(root.secondRows) === secondBefore && root.firstRows !== root.secondRows, "independent live bindings");
+    check(JSON.stringify(theme.colorKeyModel) === nativeBefore, "plugin mutation cannot change subsequent model reads");
+    try { theme.colorKeyModel = []; } catch (error) {}
+    gc();
+    check(JSON.stringify(theme.colorKeyModel) === nativeBefore, "read-only model assignment survives wrapper collection");
+    for (const rows of [model, theme.colorKeyModel])
+      check(Array.isArray(rows) && Object.isFrozen(rows) && rows.every(row => Object.isFrozen(row)), "freeze array and each row");
+    const rows = theme.colorKeyModel;
+    check([...rows].map(row => row.key).join(",") === AtmoColor.colorKeyModel.map(row => row.key).join(","), "array indexing and iteration preserve native keys");
+    check(colorKeys.count === rows.length && colorKeys.itemAt(0).modelData.name === rows[0].name, "actual Repeater retains unmodified rows");
+  }
+
+  function checkTranslatedModel(): void {
+    if (!root.expectedTranslation || AtmoColor.colorKeyModel[0].name !== root.expectedTranslation)
+      return;
+    try {
+      check(root.firstRows[0].name === root.expectedTranslation && root.secondRows[0].name === root.expectedTranslation, "both bindings track language");
+      check(colorKeys.count === root.secondRows.length && colorKeys.itemAt(0).modelData.name === root.expectedTranslation, "Repeater tracks language");
+      console.log("THEME_UNITS_PASS");
+      Qt.quit();
+    } catch (error) {
+      console.error("THEME_UNITS_ERROR", error);
+      Qt.exit(1);
+    }
+  }
+
+  function checkMath(theme): void {
+    for (const [container, content, expected] of [[6, 3, 2], [4.5, 1.5, 2], [3, 6, -1], [5, 5, 0], [1, 2, -0]]) {
+      check(Object.is(StyleMath.pixelAlignCenter(container, content), expected), "shared rounding " + container + "/" + content);
+      check(Style.pixelAlignCenter(container, content) === expected && theme.pixelAlignCenter(container, content) === expected, "wrapper rounding " + container + "/" + content);
+    }
+    for (const [input, expected] of [[0, 1], [1, 1], [2, 3], [3.9, 3], [-0.25, -1], [-2, -1], [-3, -3]])
+      check(StyleMath.toOdd(input) === expected && Style.toOdd(input) === expected && theme.toOdd(input) === expected, "toOdd " + input);
+  }
+
+  function checkReaders(theme): void {
+    const screen = Quickshell.screens[0]?.name ?? "fixture-connector";
+    check(theme.getBarHeightForScreen(screen) === 0 && theme.getCapsuleHeightForScreen(screen) === 43 && theme.getBarFontSizeForScreen(screen) === 16, "preserve routed values and barless zero");
+    check(JSON.stringify(calls) === JSON.stringify([["bar", screen], ["capsule", screen], ["font", screen]]), "pass the connector to the intended reader");
+    const native = nativeThemeAdapter.theme;
+    for (const member of ["getBarHeightForScreen", "getCapsuleHeightForScreen", "getBarFontSizeForScreen"]) {
+      const expected = Style[member](screen);
+      const actual = native[member](screen);
+      check(Number.isFinite(expected) && Object.is(actual, expected), `native adapter ${member}: Style=${expected}, theme=${actual}`);
+    }
+  }
+
+  function run(): void {
+    if (root.started || !Settings.isLoaded || !I18n.isLoaded)
+      return;
+    root.started = true;
+    try {
+      const theme = projection.values;
+      const initial = theme.mPrimary;
+      check(theme === projection.values && theme !== AtmoColor && theme !== Style, "stable projected values object");
+      check(theme.palette === undefined && theme.styleValues === undefined && theme.barSizes === undefined && theme.reloadFromDisk === undefined, "no provider or write capability");
+      check(initial === AtmoColor.mPrimary && initial.a === AtmoColor.mPrimary.a, "typed color");
+      try { theme.mPrimary = "transparent"; } catch (error) {}
+      check(theme.mPrimary === initial, "read-only color assignment");
+      checkKeyReaders(theme);
+      checkModel(nativeThemeAdapter.theme, nativeThemeAdapter.theme);
+      checkMath(theme);
+      checkReaders(theme);
+      const useGerman = I18n.langCode !== "de" && AtmoColor.colorKeyModel[0].name !== "Keine";
+      root.expectedTranslation = useGerman ? "Keine" : "None";
+      I18n.setLanguage(useGerman ? "de" : "en");
+    } catch (error) {
+      console.error("THEME_UNITS_ERROR", error);
+      Qt.exit(1);
+    }
+  }
+
+  Component.onCompleted: {
+    if (!Array.isArray(nativeThemeAdapter.theme.colorKeyModel)) {
+      console.error("THEME_UNITS_ERROR", "model is available during construction");
+      Qt.exit(1);
+    } else {
+      Qt.callLater(root.run);
+    }
+  }
+}

@@ -15,10 +15,17 @@ import qs.Commons
 import qs.Modules.Panels.Settings
 import qs.Services
 import qs.Services.Plugins
+import qs.Services.Theming
 import qs.Services.UI
 
 Singleton {
   id: root
+
+  readonly property PluginThemeSource.Values nativeTheme: nativeThemeAdapter.theme
+
+  NativePluginTheme {
+    id: nativeThemeAdapter
+  }
 
   signal pluginLoaded(string pluginId)
   signal pluginUnloaded(string pluginId)
@@ -1842,7 +1849,7 @@ Singleton {
                 var pluginApi = createPluginAPI(pluginId, manifest, settings, bundle.primary, bundle.fallback, state, bundle.language, pluginDir);
 
                 // Initialize plugin entry with API and manifest
-                root.loadedPlugins[pluginId] = {
+                const registration = {
                   barWidget: null,
                   desktopWidget: null,
                   launcherProvider: null,
@@ -1851,6 +1858,9 @@ Singleton {
                   api: pluginApi,
                   manifest: manifest
                 };
+                root.loadedPlugins = Object.assign({}, root.loadedPlugins, {
+                                                     [pluginId]: registration
+                                                   });
 
                 // Clear any previous errors for this plugin
                 root.clearPluginError(pluginId);
@@ -1963,7 +1973,7 @@ Singleton {
                     pluginApi.launcherProvider = launcherProviderComponent;
 
                     // Register with LauncherProviderRegistry
-                    LauncherProviderRegistry.registerPluginProvider(pluginId, launcherProviderComponent, manifest.metadata);
+                    LauncherProviderRegistry.registerPluginProvider(pluginId, launcherProviderComponent, manifest.metadata, pluginApi);
                     Logger.i("PluginService", "Loaded launcher provider for plugin:", pluginId);
                   } else if (launcherProviderComponent.status === Component.Error) {
                     root.recordPluginError(pluginId, "launcherProvider", launcherProviderComponent.errorString());
@@ -2175,7 +2185,9 @@ Singleton {
                 plugin.mainInstance.destroy();
               }
 
-              delete root.loadedPlugins[pluginId];
+              const remaining = Object.assign({}, root.loadedPlugins);
+              delete remaining[pluginId];
+              root.loadedPlugins = remaining;
               root.pluginUnloaded(pluginId);
               retirement.notified = true;
               root._settlePluginUnload(pluginId);
@@ -2198,6 +2210,7 @@ Singleton {
                 readonly property string pluginId: selectedPluginId
                 readonly property string pluginDir: selectedPluginDir
                 readonly property string dataDir: Registry.getPluginDataDir(selectedPluginId)
+                readonly property PluginThemeSource.Values theme: root.nativeTheme
                 readonly property PluginWallpaperApi wallpaper: PluginWallpaperApi {
                   currentRoute: screenName => WallpaperService.getWallpaper(screenName, true)
                   snapshotRoute: () => WallpaperService.wallpaperSnapshot()

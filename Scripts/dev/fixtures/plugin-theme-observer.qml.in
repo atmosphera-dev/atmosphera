@@ -1,0 +1,219 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import Quickshell.Wayland
+import qs.Commons
+import qs.Services.Plugins
+import qs.Services.Theming
+import qs.Services.UI
+import qs.Widgets
+
+Item {
+  id: root
+
+  readonly property bool islands: Quickshell.env("M6B_CASE") === "island"
+  property var mounted: null
+  property string capture: ""
+
+  PanelWindow {
+    visible: settingsPopup._presenting
+    anchors.bottom: true
+    implicitWidth: 900
+    implicitHeight: 560
+    exclusionMode: ExclusionMode.Ignore
+
+    NPluginSettingsPopup {
+      id: settingsPopup
+      screen: Quickshell.screens[0]
+    }
+  }
+
+  PanelWindow {
+    id: islandWindow
+    visible: root.islands
+    anchors.bottom: true
+    implicitWidth: 340
+    implicitHeight: 50
+    exclusionMode: ExclusionMode.Ignore
+    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+
+    Row {
+      Loader {
+        id: first
+        width: 170
+        height: 50
+      }
+      Loader {
+        id: second
+        width: 170
+        height: 50
+      }
+    }
+  }
+
+  function api(): var {
+    return Service.getPluginAPI("m6b-fixture");
+  }
+
+  function nativeConsumer(): var {
+    return api()?.mainInstance?.bars[Quickshell.screens[0]?.name] ?? null;
+  }
+
+  function consumer(name: string): var {
+    if (name === "native")
+      return nativeConsumer();
+    const media = BarService.getWidgetWithMetadata("MediaMini")?.instance;
+    if (name === "bar")
+      return media;
+    if (name === "ring")
+      return media?.m6bRing;
+    if (name === "desktop")
+      return PanelService.m6bDesktop;
+    return (name === "a" ? first.item : second.item)?.consumer ?? null;
+  }
+
+  function paintedItem(item): bool {
+    return !!item?.visible && item.width > 0 && item.height > 0 && !!item.QsWindow.window?.backingWindowVisible;
+  }
+
+  function facadeState(): var {
+    const lock = PanelService.m6bLockView;
+    const page = settingsPopup._pageApi;
+    const settingsItem = settingsPopup._currentLoader?.item;
+    const lockPlugin = Service.getPluginAPI("demo-custom-lockscreen");
+    const projection = api()?.theme;
+    const views = [api(), nativeConsumer()?.pluginApi, settingsItem?.pluginApi, lock?.pluginApi];
+    const screen = PanelService.lockScreen;
+    const lockComponent = LockScreenRegistry.plugins["demo-custom-lockscreen"];
+    return {
+      settingsVisible: settingsPopup.visible && !!settingsItem?.visible,
+      previewReady: !!screen && lockComponent?.status === Component.Ready && LockScreenRegistry.selectedComponent() === lockComponent,
+      lockVisible: screen?.previewMode && !!lockPlugin && lock?.pluginApi === lockPlugin && !!lock?.lockScreenApi && paintedItem(lock),
+      fallbackVisible: screen?.previewMode && !!lockPlugin && !!lock?.passwordInput && !lock.pluginApi && paintedItem(lock),
+      same: !!projection && views.every(view => view?.theme === projection),
+      constructed: !!settingsItem?.constructionMatches?.(page, projection) &&
+          !!lock?.constructionMatches?.(lockPlugin, projection),
+      colors: views.map(view => String(view?.theme?.mPrimary)),
+      scoped: !!page && !!lockPlugin && page === settingsItem?.pluginApi && page !== lockPlugin &&
+              page.apiRole === "settings-editor" && page.scopeKind === "plugin" && page.pluginId === lockPlugin.pluginId &&
+              page.pluginDir === lockPlugin.pluginDir && page.mainInstance === lockPlugin.mainInstance &&
+              !!page.theme && page.theme !== Style && page.theme !== AtmoColor &&
+              page.theme.styleValues === undefined && page.theme.palette === undefined && page.theme.barSizes === undefined &&
+              page.theme.reloadFromDisk === undefined
+    };
+  }
+
+  function observation(item): var {
+    if (!item)
+      return null;
+    const theme = item.theme;
+    const screenName = Quickshell.screens[0]?.name ?? "";
+    return {
+      visible: item.visible && !!item.QsWindow.window?.backingWindowVisible,
+      color: String(item.color), width: item.implicitWidth, paintedWidth: item.width,
+      margin: item.margin, doubleMargin: item.doubleMargin, border: item.borderSize,
+      radius: item.corner, inputRadius: item.inputCorner, font: item.fontToken, scaledText: item.scaledText,
+      layout: theme ? [theme.getBarHeightForScreen(screenName), theme.getCapsuleHeightForScreen(screenName), theme.getBarFontSizeForScreen(screenName)] : null,
+      frames: Array.from(item.transitionSamples)
+    };
+  }
+
+  function saveSwatch(name: string, path: string): bool {
+    const item = consumer(name);
+    capture = "pending";
+    return paintedItem(item) && item.grabToImage(function saved(result) {
+      root.capture = result.saveToFile(path) ? path : "error";
+    });
+  }
+
+  function mountIslands(): void {
+    const entry = Registry.pluginFileUrl("m6b-fixture", "Bar.qml", api().pluginDir);
+    first.setSource("ThemeFixtureLocalHost.qml", { entry: entry, initialColor: "#3a7190", initialScale: 1.5, layoutHeight: 42 });
+    second.setSource("ThemeFixtureLocalHost.qml", { entry: entry, initialColor: "#8b415e", initialScale: 0.75, layoutHeight: 26 });
+  }
+
+  function readState(): var {
+    const native = nativeConsumer();
+    const a = first.item;
+    const b = second.item;
+    const media = consumer("bar");
+    const desktop = consumer("desktop");
+    const ring = consumer("ring");
+    const catalogId = Quickshell.env("M6B_CATALOG_PLUGIN");
+    const catalog = catalogId ? BarService.getWidgetWithMetadata("plugin:" + catalogId)?.instance : null;
+    return {
+      loaded: Settings.isLoaded && !!api()?.mainInstance,
+      mounted: !!native && native === mounted,
+      capture: capture,
+      native: observation(native), a: observation(a?.consumer), b: observation(b?.consumer),
+      providers: a && b ? [String(a.primary), a.scaleValue, String(b.primary), b.scaleValue] : null,
+      separate: !!native?.theme && !!a?.localTheme && !!b?.localTheme && native.theme !== a.localTheme && native.theme !== b.localTheme && a.localTheme !== b.localTheme,
+      runtimeTheme: !!api()?.theme,
+      facades: root.facadeState(),
+      catalog: !!catalogId && paintedItem(catalog) && !!catalog.pluginApi && !!Service.getPluginAPI(catalogId),
+      catalogConstruction: !!catalog?.constructionMatches?.(catalog.pluginApi, Service.getPluginAPI(catalogId)?.theme),
+      core: {
+        bar: paintedItem(media), desktop: paintedItem(desktop), ring: paintedItem(ring),
+        vertical: media?.isVertical ?? false, progress: ring?.progress ?? -1,
+        shared: !!media?.pluginApi?.theme && media.pluginApi.theme === desktop?.theme && media.pluginApi.theme === ring?.theme,
+        primary: String(desktop?.theme?.mPrimary),
+        output: media?.screen ? [media.screen.width, media.screen.height, media.screen.devicePixelRatio] : null
+      },
+      palette: String(AtmoColor.mPrimary), transitioning: AtmoColor.isTransitioning,
+      style: [Style.uiScaleRatio, Style.marginM, Style.margin2M, Style.borderM, Style.radiusXS, Style.iRadiusXS, Style.fontSizeM],
+      screen: Quickshell.screens[0]?.name ?? ""
+    };
+  }
+
+  IpcHandler {
+    target: "m6bFixture"
+
+    function readback(): string {
+      return JSON.stringify(root.readState());
+    }
+    function remember(): bool {
+      root.mounted = root.nativeConsumer();
+      return !!root.mounted;
+    }
+    function scheme(path: string, animate: bool): void {
+      Settings.data.general.animationDisabled = !animate;
+      ColorSchemeService.applyScheme(path);
+    }
+    function scale(value: real): void {
+      Settings.data.general.scaleRatio = value;
+    }
+    function radii(container: real, input: real): void {
+      Settings.data.general.radiusRatio = container;
+      Settings.data.general.iRadiusRatio = input;
+    }
+    function mount(): void {
+      root.mountIslands();
+    }
+    function changeIsland(): void {
+      first.item.primary = "#b25427";
+      first.item.scaleValue = 2;
+    }
+    function openSettings(): bool {
+      const manifest = Registry.getPluginManifest("demo-custom-lockscreen");
+      return !!manifest && settingsPopup.openPluginSettings(manifest, "settings");
+    }
+    function previewLock(): void {
+      PanelService.lockScreen.showPreview();
+    }
+    function previewFallback(): void {
+      PanelService.lockScreen.active = false;
+      LockScreenRegistry.unregister("demo-custom-lockscreen");
+      Qt.callLater(PanelService.lockScreen.showPreview);
+    }
+    function grab(name: string, path: string): bool {
+      return root.saveSwatch(name, path);
+    }
+    function quit(): void {
+      if (PanelService.lockScreen?.previewMode)
+        PanelService.lockScreen.active = false;
+      Qt.quit();
+    }
+  }
+}

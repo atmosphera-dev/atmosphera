@@ -12,6 +12,8 @@
 // unregister and re-register (the instance must unload and load again).
 import QtQuick
 import Quickshell
+import Quickshell.Io
+import qs.Commons
 import qs.Modules.Bar.Extras
 import qs.Modules.Panels.ControlCenter
 import qs.Services.Plugins
@@ -25,8 +27,16 @@ Item {
   readonly property string iconName: "m09-test-icon"
   readonly property var phaseNames: ["cold", "registered", "unregistered", "registered-again"]
   property int tick: 0
+  property var runtimeApi: null
 
   readonly property var widgetComponent: Qt.createComponent(Qt.resolvedUrl("plugin-registry-reactivity-widget.qml"))
+
+  FileView {
+    id: manifestFile
+
+    path: Settings.configDir + "plugins/" + root.pluginId + "/0.0.0/manifest.json"
+    blockLoading: true
+  }
 
   // The bindings under test: each reads its registry's public lookup.
   readonly property bool barBinding: BarWidgetRegistry.hasWidget(root.widgetKey)
@@ -144,6 +154,7 @@ Item {
 
   function report(phase) {
     const name = root.phaseNames[phase];
+    const provider = LauncherProviderRegistry.getProviderInstance(root.widgetKey);
     root.publish({
                    phase: name,
                    registry: "bar",
@@ -178,21 +189,55 @@ Item {
                    phase: name,
                    registry: "bar-loader",
                    unavailable: barLoader._pluginUnavailable,
-                   realWidget: root.realWidgetLoaded()
+                   realWidget: root.realWidgetLoaded(),
+                   launcherTheme: provider?.pluginApi?.theme === root.runtimeApi.theme
                  });
   }
 
   // Installed but not registered: the placeholder path needs the plugin to
   // count as installed (Registry.isPluginDownloaded reads installedPlugins).
   function seedInstalled() {
+    let manifest;
+    try {
+      manifest = JSON.parse(manifestFile.text());
+      const validation = Registry.validateManifest(manifest);
+      if (!validation.valid || manifest.id !== root.pluginId)
+        throw new Error(validation.error || "wrong probe plugin ID");
+    } catch (error) {
+      root.publish({
+                     phase: "setup",
+                     registry: "preferences",
+                     error: "probe manifest: " + error
+                   });
+      Qt.exit(2);
+      return;
+    }
     Registry.installedPlugins = Object.assign({}, Registry.installedPlugins, {
-                                                "test:x": {
-                                                  "id": "test:x",
-                                                  "name": "M09 registry probe",
-                                                  "version": "0.0.0",
-                                                  "entryPoints": {}
-                                                }
+                                                [root.pluginId]: manifest
                                               });
+    Service._openSettingsOwner(root.pluginId, function (owner) {
+      if (!owner) {
+        root.publish({
+                       phase: "setup",
+                       registry: "preferences",
+                       error: "probe settings owner did not open"
+                     });
+        Qt.exit(2);
+        return;
+      }
+      root.runtimeApi = Service.createPluginAPI(root.pluginId, manifest, owner, {}, {}, {});
+      root.publish({
+                     phase: "setup",
+                     registry: "preferences",
+                     ready: root.runtimeApi.settingsReady && !!root.runtimeApi.theme
+                   });
+      Service.loadedPlugins = Object.assign({}, Service.loadedPlugins, {
+                                              [root.pluginId]: {
+                                                api: root.runtimeApi,
+                                                manifest: manifest
+                                              }
+                                            });
+    });
   }
 
   function registerAll() {
@@ -208,7 +253,7 @@ Item {
       "bar": BarWidgetRegistry.registerPluginWidget(root.pluginId, root.widgetComponent, {}),
       "control-center": ControlCenterWidgetRegistry.registerPluginWidget(root.pluginId, root.widgetComponent, {}),
       "desktop": DesktopWidgetRegistry.registerPluginWidget(root.pluginId, root.widgetComponent, {}),
-      "launcher": LauncherProviderRegistry.registerPluginProvider(root.pluginId, root.widgetComponent, {})
+      "launcher": LauncherProviderRegistry.registerPluginProvider(root.pluginId, root.widgetComponent, {}, root.runtimeApi)
     };
     IconRegistry.register(root.pluginId, {
                             "icons": {
@@ -248,6 +293,8 @@ Item {
     running: true
     repeat: true
     onTriggered: {
+      if (!Settings.isLoaded || (root.tick > 0 && !root.runtimeApi))
+        return;
       if (root.ccPending !== "") {
         root.publishCc(root.ccPending);
         root.ccPending = "";

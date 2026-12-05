@@ -1,0 +1,11 @@
+{
+  "id": "test:x",
+  "name": "M09 registry probe",
+  "version": "0.0.0",
+  "author": "Atmosphera",
+  "description": "Registry probe with no authored settings",
+  "entryPoints": {},
+  "metadata": {
+    "settingsSchema": { "version": 1, "fields": {} }
+  }
+}

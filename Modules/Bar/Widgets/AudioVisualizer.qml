@@ -44,7 +44,7 @@ Item {
   readonly property bool hideWhenIdle: widgetSettings.hideWhenIdle !== undefined ? widgetSettings.hideWhenIdle : widgetMetadata.hideWhenIdle
   readonly property string colorName: widgetSettings.colorName !== undefined ? widgetSettings.colorName : widgetMetadata.colorName
 
-  readonly property color fillColor: AtmoColor.resolveColorKey(colorName)
+  readonly property color fillColor: root.pluginApi.theme.resolveColorKey(colorName)
 
   readonly property bool shouldShow: (currentVisualizerType !== "" && currentVisualizerType !== "none") && (!hideWhenIdle || MediaService.isPlaying)
 
@@ -76,13 +76,13 @@ Item {
 
   Behavior on implicitWidth {
     NumberAnimation {
-      duration: Style.animationNormal
+      duration: root.pluginApi.theme.animationNormal
       easing.type: Easing.InOutCubic
     }
   }
   Behavior on implicitHeight {
     NumberAnimation {
-      duration: Style.animationNormal
+      duration: root.pluginApi.theme.animationNormal
       easing.type: Easing.InOutCubic
     }
   }
@@ -96,9 +96,9 @@ Item {
     width: root.contentWidth
     height: root.contentHeight
     anchors.centerIn: parent
-    radius: Style.radiusS
-    color: Style.capsuleColor
-    border.color: Style.capsuleBorderColor
+    radius: root.pluginApi.theme.radiusS
+    color: root.pluginApi.theme.capsuleColor
+    border.color: root.pluginApi.theme.capsuleBorderColor
     border.width: root.layout?.capsuleBorderWidth ?? 0
 
     // When visualizer type or playback changes, shouldShow updates automatically
@@ -106,7 +106,7 @@ Item {
     Loader {
       id: visualizerLoader
       anchors.fill: parent
-      anchors.margins: Style.marginS
+      anchors.margins: root.pluginApi.theme.marginS
       active: shouldShow
       asynchronous: true
 

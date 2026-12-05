@@ -17,7 +17,7 @@ Item {
   property string entryPoint: ""
   property string url: ""
   property var api: null
-  readonly property bool apiReady: api !== null && api.settingsReady !== false
+  readonly property bool apiReady: !!api?.theme && api.settingsReady !== false
   property var context: ({})
   property bool active: true
   property bool asynchronous: true
@@ -42,10 +42,10 @@ Item {
   function _reload() {
     _failed = false;
     _initial = null;
-    if (!active || !apiReady || url === "") {
-      loader.sourceComponent = null;
+    // A new API may use the same URL. Destroy the old entry before loading it.
+    loader.sourceComponent = null;
+    if (!active || !apiReady || url === "")
       return;
-    }
     var props;
     try {
       props = PluginLoader.initialProperties(entryPoint, url, api, context);
@@ -72,15 +72,15 @@ Item {
   // Input handlers only act after creation; the first load is the one in
   // Component.onCompleted, so initial bindings never trigger extra loads.
   onUrlChanged: if (_ready)
-                  _reload()
+                  Qt.callLater(root._reload)
   onApiChanged: if (_ready)
-                  _reload()
+                  Qt.callLater(root._reload)
   onApiReadyChanged: if (_ready)
-                       _reload()
+                       Qt.callLater(root._reload)
   onEntryPointChanged: if (_ready)
-                         _reload()
+                         Qt.callLater(root._reload)
   onActiveChanged: if (_ready)
-                     _reload()
+                     Qt.callLater(root._reload)
 
   // Context values change without reloading; only names the item has apply.
   onContextChanged: if (_ready)
@@ -88,7 +88,7 @@ Item {
 
   Component.onCompleted: {
     _ready = true;
-    _reload();
+    Qt.callLater(root._reload);
   }
 
   Loader {

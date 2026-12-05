@@ -20,7 +20,8 @@ after the four phases: the widget loads when test:x registers; registering and
 unregistering an unrelated id (test:other) leaves that same widget instance
 loaded (no reload, no second creation); unregistering test:x unloads it; and
 registering it again loads a new instance.
-The widget component file is generated here, into the runtime copy only.
+The widget component is generated in the runtime copy. The settings owner and
+registry read the same installed fixture manifest, with no authored settings.
 
 Writes result.json and the qs log into --output (must not exist). Everything
 the shell writes (config, cache, the copied shell tree) stays under
@@ -43,6 +44,7 @@ from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 PROBE_SRC = SCRIPT_DIR / "fixtures" / "plugin-registry-reactivity.qml"
+MANIFEST_SRC = SCRIPT_DIR / "fixtures" / "plugin-registry-reactivity-manifest.json"
 PROBE_NAME = "plugin-registry-reactivity-probe.qml"
 WIDGET_NAME = "plugin-registry-reactivity-widget.qml"
 ROOT = Path("/home/tester/Projects/qt612-atmocolor/081-integrity")
@@ -129,6 +131,9 @@ def judge(rows, failures):
     for phase in PHASES:
         if phase not in by_phase:
             raise Blocked(f"no rows for phase {phase}")
+    setup = by_phase.get("setup", {}).get("preferences")
+    if setup is None or setup.get("ready") is not True:
+        failures.append("installed manifest without authored settings did not produce a ready runtime API")
     verdict = {}
     for reg in REGISTRIES:
         phases = {}
@@ -150,12 +155,17 @@ def judge(rows, failures):
         row = by_phase[phase].get("bar-loader")
         if row is None:
             raise Blocked(f"no bar-loader row for phase {phase}")
-        loader[phase] = {"unavailable": row["unavailable"], "realWidget": row["realWidget"]}
+        loader[phase] = {
+            "unavailable": row["unavailable"], "realWidget": row["realWidget"],
+            "launcherTheme": row["launcherTheme"],
+        }
         if phase in LOADER_CHECK_PHASES:
             if row["unavailable"] is not False:
                 loader_reasons.append(f"{phase}: unavailable is {row['unavailable']}, expected False (placeholder stuck)")
             if row["realWidget"] is not True:
                 loader_reasons.append(f"{phase}: realWidget is {row['realWidget']}, expected True")
+        if row["launcherTheme"] != EXPECTED[phase]:
+            loader_reasons.append(f"{phase}: launcher theme is {row['launcherTheme']}, expected {EXPECTED[phase]}")
     verdict["bar-loader"] = {"pass": not loader_reasons, "phases": loader, "failures": loader_reasons}
     failures.extend(f"bar-loader {r}" for r in loader_reasons)
     return verdict
@@ -213,6 +223,17 @@ def main():
     settings = json.loads((source / "Configs/defaults.json").read_text())
     settings["general"]["showChangelogOnStartup"] = False
     (profile / "config/settings.json").write_text(json.dumps(settings))
+    manifest = json.loads(MANIFEST_SRC.read_text())
+    plugin_dir = profile / "config/plugins" / manifest["id"] / manifest["version"]
+    plugin_dir.mkdir(parents=True)
+    shutil.copyfile(MANIFEST_SRC, plugin_dir / "manifest.json")
+    # The real placed loaders must have an admitted placement, not just a
+    # registered component and a fake widget id in the Loader.
+    settings_dir = profile / "config/settings"
+    settings_dir.mkdir()
+    widget = {"id": "plugin:test:x"}
+    (settings_dir / "bar.json").write_text(json.dumps({"widgets": {"left": [widget], "center": [], "right": []}}))
+    (settings_dir / "controlCenter.json").write_text(json.dumps({"shortcuts": {"left": [widget], "right": []}}))
 
     failures = []
     hashes = {
@@ -243,7 +264,8 @@ def main():
         failures.append(f"{len(error_lines)} TypeError/ReferenceError/non-existent-property line(s) in the run log")
 
     if proc.returncode != 0:
-        result.update(status="blocked", reason=f"probe exit {proc.returncode}")
+        setup_error = next((row.get("error") for row in rows if row.get("phase") == "setup" and row.get("error")), None)
+        result.update(status="blocked", reason=setup_error or f"probe exit {proc.returncode}")
         (output / "result.json").write_text(json.dumps(result, indent=2) + "\n")
         print(json.dumps(result, indent=2))
         return 2

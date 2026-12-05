@@ -22,8 +22,8 @@ runner = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(runner)
 
 CONTROLS = {
-    'admission': ('Services/Plugins/PluginLoader.qml',
-                  'if (!PluginContract.acceptsApi(entryPoint, api))', 'if (false)'),
+    'admission': ('Services/Plugins/PluginContract.js',
+                  'if (!acceptsApi(entryPoint, api))', 'if (false)'),
     'direct': ('Services/Plugins/PluginLoader.qml',
                'initial = initialProperties(entryPoint, component.url, api, context);', 'initial = {pluginApi: api};'),
     'view': ('Services/Plugins/PluginView.qml',

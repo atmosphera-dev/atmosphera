@@ -1,8 +1,11 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Quickshell
 import "../../../Services/Plugins/PluginViewLayout.js" as ViewLayout
 import qs.Commons
 import qs.Services.Plugins
+import qs.Services.Theming
 import qs.Services.UI
 import qs.Widgets
 
@@ -13,6 +16,7 @@ Item {
   required property var widgetScreen
   required property var widgetProps
   property var hostLayout: null
+  property PluginThemeSource.Values coreTheme: null
 
   readonly property PluginViewPresentation _pluginPresentation: PluginViewPresentation {
     view: loader.item as Item
@@ -43,6 +47,7 @@ Item {
 
   QtObject {
     id: coreApi
+    readonly property PluginThemeSource.Values theme: root.coreTheme
 
     // Native Workspace keeps hover-only tiles alive while their menu owns the popup.
     readonly property bool _contextMenuOpen: PanelService.getPluginPopupMenuWindow(root.widgetScreen)?.ownsPluginMenu(root._pluginPresentation) ?? false
@@ -144,16 +149,12 @@ Item {
     };
   }
 
-  // A reactive snapshot owns delivery both during and after asynchronous load.
+  // PluginWidgetLoader receives this snapshot through pluginContext and owns
+  // both initial delivery and updates through syncPluginContext.
   readonly property var _currentContext: _contextProps()
-  on_CurrentContextChanged: {
-    if (_isPlugin)
-      _repointInstanceApi();
-  }
 
   // The plugin instance this widget is placed as (plugin-instances design, 4).
-  // A move in the bar changes the placement, so the loaded widget is handed the
-  // api of its new place.
+  // A move can replace the placement API and therefore the loaded widget.
   function _instancePlacement() {
     return {
       "kind": "bar",
@@ -164,14 +165,6 @@ Item {
   }
 
   readonly property var _placedApi: _isPlugin ? PluginInstances.apiFor(root.widgetId.substring(7), _instancePlacement()) : null
-  on_PlacedApiChanged: _repointInstanceApi()
-
-  function _repointInstanceApi() {
-    if (!loader.item || !("pluginApi" in loader.item))
-      return;
-    if (loader.item.pluginApi !== _placedApi)
-      loader.item.pluginApi = _placedApi;
-  }
 
   PluginInvocationPlacement {
     api: root._isPlugin ? loader.item?.pluginApi ?? null : null
@@ -262,7 +255,6 @@ Item {
       if (root._isPlugin) {
         // Synchronize values that changed during asynchronous creation too.
         syncPluginContext();
-        root._repointInstanceApi();
       } else {
         // Apply remaining widget properties (screen is already set as initial prop)
         for (var prop in widgetProps) {

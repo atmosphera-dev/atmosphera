@@ -14,6 +14,8 @@ Item {
   property var placement: ({})
   property var context: ({})
   property var hostLayout: ({})
+  property var themePalette: null
+  property var themeStyleValues: null
   property var settingsSnapshot: undefined
   property var stateSnapshot: undefined
   property var translationsSnapshot: undefined
@@ -30,6 +32,9 @@ Item {
   property var _receipt: null
   property string _viewId: ""
   property string _releasePhase: "idle"
+  // The singleton's factory has a longer-lived creation context. The host
+  // and each lease retain this source until their references are gone.
+  property var _themeSource: null
 
   // Host acknowledgement is not the revision's folder-safe callback.
   signal releaseAcknowledged
@@ -86,12 +91,24 @@ Item {
       return false;
     }
 
+    if (!_themeSource) {
+      _themeSource = Plugins.PluginLoader.createPreviewTheme({
+                                                               palette: Qt.binding(() => root.themePalette),
+                                                               styleValues: Qt.binding(() => root.themeStyleValues),
+                                                               layout: Qt.binding(() => root.hostLayout),
+                                                               placement: Qt.binding(() => root.placement),
+                                                               entryPoint: Qt.binding(() => root.entryPoint),
+                                                               width: Qt.binding(() => root.width),
+                                                               height: Qt.binding(() => root.height)
+                                                             });
+    }
     _candidate = Plugins.PluginLoader.createPreviewLease(root, {
                                                            pluginKey,
                                                            entryPoint,
                                                            manifest,
                                                            relativeFile,
                                                            revision: request,
+                                                           themeSource: _themeSource,
                                                            width: Qt.binding(function bindWidth() {
                                                              return root.width;
                                                            }),

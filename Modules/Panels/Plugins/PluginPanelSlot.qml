@@ -166,6 +166,11 @@ SmartPanel {
     return request && _openRequest === request && isPanelOpen && !isClosing;
   }
 
+  function _invocationCurrent(request) {
+    const id = request.api.pluginId;
+    return request.api === currentPluginApi && Service.canPresentPlugin(id) && PluginInstances.ownsInvocationApi(Service.getPluginAPI(id), request.api);
+  }
+
   function _scheduleLoad(loader) {
     const request = _openRequest;
     if (!request)
@@ -179,6 +184,10 @@ SmartPanel {
   }
 
   function _loadPanel(request, loader) {
+    if (!_invocationCurrent(request)) {
+      _settleOpen(request, "cancelled", true);
+      return;
+    }
     const id = request.pluginKey;
     const entry = request.entryFile;
     if (!entry) {
@@ -191,6 +200,10 @@ SmartPanel {
     function probeReady() {
       if (!root._isPending(request) || probe?.status === Component.Loading)
         return;
+      if (!root._invocationCurrent(request)) {
+        root._settleOpen(request, "cancelled", true);
+        return;
+      }
       if (probe?.status !== Component.Ready) {
         root._failOpen(request, PluginLoader.failureMessage(probe, request.url));
         return;

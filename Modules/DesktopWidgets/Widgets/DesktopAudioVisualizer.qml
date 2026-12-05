@@ -4,12 +4,15 @@ import Quickshell
 import qs.Commons
 import qs.Modules.DesktopWidgets
 import qs.Services.Media
+import qs.Services.Theming
 import qs.Services.UI
 import qs.Widgets
 import qs.Widgets.AudioSpectrum
 
 DraggableDesktopWidget {
   id: root
+
+  required property PluginThemeSource.Values theme
 
   defaultY: 280
 
@@ -21,7 +24,7 @@ DraggableDesktopWidget {
   readonly property bool hideWhenIdle: (widgetData && widgetData.hideWhenIdle !== undefined) ? widgetData.hideWhenIdle : (widgetMetadata?.hideWhenIdle ?? false)
   readonly property string colorName: (widgetData && widgetData.colorName !== undefined) ? widgetData.colorName : (widgetMetadata?.colorName ?? "primary")
 
-  readonly property color fillColor: AtmoColor.resolveColorKey(colorName)
+  readonly property color fillColor: root.theme.resolveColorKey(colorName)
 
   readonly property bool shouldShow: visualizerType !== "" && visualizerType !== "none" && (!hideWhenIdle || MediaService.isPlaying)
   readonly property bool isHidden: !shouldShow
@@ -59,13 +62,13 @@ DraggableDesktopWidget {
     id: visualizerMask
     anchors.fill: parent
     color: "transparent"
-    radius: root.roundedCorners ? Math.min(Math.round(Style.radiusL * root.widgetScale), Style.radiusL, width / 2, height / 2) : 0
+    radius: root.roundedCorners ? Math.min(Math.round(root.theme.radiusL * root.widgetScale), root.theme.radiusL, width / 2, height / 2) : 0
     clip: true
 
     Loader {
       id: visualizerLoader
       anchors.fill: parent
-      anchors.margins: root.showBackground ? Math.round(Style.marginXS * root.widgetScale) : 0
+      anchors.margins: root.showBackground ? Math.round(root.theme.marginXS * root.widgetScale) : 0
       active: root.shouldShow
       asynchronous: true
 

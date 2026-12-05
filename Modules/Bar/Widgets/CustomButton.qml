@@ -162,15 +162,15 @@ Item {
     const baseColor = (function () {
       switch (colorName) {
       case "primary":
-        return AtmoColor.mPrimary;
+        return root.pluginApi.theme.mPrimary;
       case "secondary":
-        return AtmoColor.mSecondary;
+        return root.pluginApi.theme.mSecondary;
       case "tertiary":
-        return AtmoColor.mTertiary;
+        return root.pluginApi.theme.mTertiary;
       case "standout":
-        return AtmoColor.mStandout;
+        return root.pluginApi.theme.mStandout;
       case "error":
-        return AtmoColor.mError;
+        return root.pluginApi.theme.mError;
       default:
         return null;
       }
@@ -182,7 +182,7 @@ Item {
   function _resolveIconColor(dynamicColorName, staticColorName, isHover) {
     if (dynamicColorName && dynamicColorName !== "") {
       if (dynamicColorName === "none") {
-        return isHover ? AtmoColor.mOnHover : AtmoColor.mOnSurface;
+        return isHover ? root.pluginApi.theme.mOnHover : root.pluginApi.theme.mOnSurface;
       }
       const color = _getColorValue(dynamicColorName, isHover);
       if (color !== null)
@@ -195,7 +195,7 @@ Item {
         return color;
     }
 
-    return isHover ? AtmoColor.mOnHover : AtmoColor.mOnSurface;
+    return isHover ? root.pluginApi.theme.mOnHover : root.pluginApi.theme.mOnSurface;
   }
 
   readonly property color iconColor: _resolveIconColor(_dynamicIconColor || _dynamicColor, colorizeSystemIcon, false)

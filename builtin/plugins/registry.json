@@ -30,8 +30,8 @@
     {
       "id": "demo-custom-lockscreen",
       "name": "Example Custom Lock Screen",
-      "version": "1.0.5",
-      "minAtmospheraVersion": "0.8.0",
+      "version": "1.0.6",
+      "minAtmospheraVersion": "0.14.0",
       "minNoctaliaVersion": "0.0.0",
       "official": true,
       "author": "Atmosphera",

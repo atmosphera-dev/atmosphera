@@ -9,6 +9,7 @@ QtObject {
   required property string pluginDir
   required property var manifest
   required property var pluginSettings
+  required property QtObject _themeValues
   property var state: ({})
   property var translations: ({})
   property var layout: null
@@ -16,6 +17,7 @@ QtObject {
   property Item boundary: null
   property bool active: false
   readonly property bool settingsReady: true
+  readonly property QtObject theme: _themeValues
   readonly property var settingsView: pluginSettings
   readonly property bool stateLoaded: true
   readonly property string dataDir: ""

@@ -6,6 +6,7 @@ import Quickshell
 import "../Helpers/SettingsDefaults.js" as Defaults
 import "../Helpers/SettingsDraftEditor.js" as DraftEditor
 import "../Helpers/SettingsListCommands.js" as Lists
+import "../Helpers/SettingsPresentation.js" as Presentation
 import qs.Commons
 
 Singleton {
@@ -122,6 +123,9 @@ Singleton {
   }
   function getDefaultValue(path) {
     return Defaults.defaultValue(typeof path === "string" ? path.split(".") : path);
+  }
+  function presentationSection(section) {
+    return Presentation.presentationSection(root, section);
   }
   function isValueChanged(path, value) {
     var initial = getDefaultValue(path);
@@ -304,7 +308,7 @@ Singleton {
   }
 
   function _findScreenOverride(screenName) {
-    var overrides = data.bar.screenOverrides;
+    var overrides = presentationSection("bar").screenOverrides;
     if (!overrides)
       return null;
     for (var i = 0; screenName && i < overrides.length; ++i)
@@ -327,7 +331,7 @@ Singleton {
   }
   function getBarPositionForScreen(screenName) {
     var row = _findScreenOverride(screenName);
-    return row && row.enabled !== false && row.position !== undefined ? row.position : data.bar.position || "top";
+    return row && row.enabled !== false && row.position !== undefined ? row.position : presentationSection("bar").position || "top";
   }
   function getBarWidgetsForScreen(screenName) {
     var row = _findScreenOverride(screenName);
@@ -335,7 +339,7 @@ Singleton {
   }
   function getBarDensityForScreen(screenName) {
     var row = _findScreenOverride(screenName);
-    return row && row.enabled !== false && row.density !== undefined ? row.density : data.bar.density || "default";
+    return row && row.enabled !== false && row.density !== undefined ? row.density : presentationSection("bar").density || "default";
   }
   function getBarDisplayModeForScreen(screenName) {
     var row = _findScreenOverride(screenName);

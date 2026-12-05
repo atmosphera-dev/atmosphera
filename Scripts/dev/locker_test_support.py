@@ -32,7 +32,7 @@ def wait_for(predicate, timeout=10):
     raise AssertionError(f'condition did not settle within {timeout}s, last={last!r}')
 
 
-def require_guest(work, source):
+def require_guest(work, source, *, workspace=WORKSPACE):
     install_cancellation()
     assert run(['id', '-un']).stdout.strip() == 'tester', 'guest tester account required'
     expected = os.environ['LOCKER_TEST_VM_UUID']
@@ -40,9 +40,9 @@ def require_guest(work, source):
     assert run(['systemd-detect-virt', '--vm']).stdout.strip() in ('qemu', 'kvm'), 'QEMU guest required'
     source = source.resolve(strict=True)
     work = work.resolve()
-    assert source.is_relative_to(WORKSPACE) and work.is_relative_to(WORKSPACE), 'workspace must be inside the guest task disk'
+    assert source.is_relative_to(workspace) and work.is_relative_to(workspace), 'workspace must be inside the guest task disk'
     temporary = Path(os.environ['TMPDIR']).resolve(strict=True)
-    assert temporary.is_relative_to(WORKSPACE), 'TMPDIR must be in the disk-backed workspace'
+    assert temporary.is_relative_to(workspace), 'TMPDIR must be in the disk-backed workspace'
     for path in (source, work.parent, temporary):
         assert run(['findmnt', '-T', str(path), '-n', '-o', 'FSTYPE']).stdout.strip() not in ('tmpfs', 'ramfs'), 'disk-backed paths required'
     os.environ.update(XDG_RUNTIME_DIR='/run/user/1000', DBUS_SESSION_BUS_ADDRESS='unix:path=/run/user/1000/bus')

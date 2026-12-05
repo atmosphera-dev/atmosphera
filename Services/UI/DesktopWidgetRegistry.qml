@@ -1,4 +1,5 @@
 pragma Singleton
+pragma ComponentBehavior: Bound
 
 import QtQuick
 import Quickshell
@@ -8,6 +9,7 @@ import "../../Helpers/SectionWidgetCommands.js" as SectionCommands
 import qs.Commons
 import qs.Modules.DesktopWidgets.Widgets
 import qs.Services.Plugins
+import qs.Services.Theming
 import qs.Services.UI
 
 Singleton {
@@ -78,23 +80,36 @@ Singleton {
   signal pluginWidgetRegistryUpdated
 
   // Component definitions
+  readonly property PluginThemeSource.Values coreTheme: Service.nativeTheme
   property Component clockComponent: Component {
-    DesktopClock {}
+    DesktopClock {
+      theme: root.coreTheme
+    }
   }
   property Component mediaPlayerComponent: Component {
-    DesktopMediaPlayer {}
+    DesktopMediaPlayer {
+      theme: root.coreTheme
+    }
   }
   property Component weatherComponent: Component {
-    DesktopWeather {}
+    DesktopWeather {
+      theme: root.coreTheme
+    }
   }
   property Component systemStatComponent: Component {
-    DesktopSystemStat {}
+    DesktopSystemStat {
+      theme: root.coreTheme
+    }
   }
   property Component audioVisualizerComponent: Component {
-    DesktopAudioVisualizer {}
+    DesktopAudioVisualizer {
+      theme: root.coreTheme
+    }
   }
   property Component appShortcutComponent: Component {
-    DesktopAppShortcut {}
+    DesktopAppShortcut {
+      theme: root.coreTheme
+    }
   }
 
   // Widget registry object mapping widget names to components

@@ -4,6 +4,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import "../Services/Theming/SchemeSnapshot.js" as SchemeSnapshot
+import "../Services/Theming/ThemeColorKeys.js" as ColorKeys
 import qs.Commons
 import qs.Services.Power
 import qs.Services.Theming
@@ -43,7 +44,7 @@ Singleton {
   }
 
   function reloadFromDisk(callback) {
-    if (!Settings.directoriesCreated || customColorsFile.path === undefined) {
+    if (!Settings.directoriesCreated || customColorsFile.path === "") {
       Qt.callLater(function () {
         callback({
                    status: "failed",
@@ -67,7 +68,7 @@ Singleton {
     running: false
     interval: 200
     onTriggered: {
-      if (customColorsFile.path !== undefined) {
+      if (customColorsFile.path !== "") {
         Logger.d("Color", "Reloading colors from disk");
         root._colorReloadPending = true;
         root._startColorRead();
@@ -76,7 +77,7 @@ Singleton {
   }
 
   function scheduleExternalColorReload() {
-    if (!Settings.directoriesCreated || customColorsFile.path === undefined) {
+    if (!Settings.directoriesCreated || customColorsFile.path === "") {
       return;
     }
     externalColorReloadTimer.restart();
@@ -368,71 +369,33 @@ Singleton {
   }
 
   function resolveColorKey(key) {
-    switch (key) {
-    case "primary":
-      return root.mPrimary;
-    case "secondary":
-      return root.mSecondary;
-    case "tertiary":
-      return root.mTertiary;
-    case "standout":
-      return root.mStandout;
-    case "error":
-      return root.mError;
-    default:
-      return root.mOnSurface;
-    }
+    return ColorKeys.resolveColorKey(root, key);
   }
 
   function resolveOnColorKey(key) {
-    switch (key) {
-    case "primary":
-      return root.mOnPrimary;
-    case "secondary":
-      return root.mOnSecondary;
-    case "tertiary":
-      return root.mOnTertiary;
-    case "standout":
-      return root.mOnStandout;
-    case "error":
-      return root.mOnError;
-    default:
-      return root.mSurface;
-    }
+    return ColorKeys.resolveOnColorKey(root, key);
   }
 
   function resolveColorKeyOptional(key) {
-    switch (key) {
-    case "primary":
-      return root.mPrimary;
-    case "secondary":
-      return root.mSecondary;
-    case "tertiary":
-      return root.mTertiary;
-    case "standout":
-      return root.mStandout;
-    case "error":
-      return root.mError;
-    default:
-      return "transparent";
-    }
+    return ColorKeys.resolveColorKeyOptional(root, key);
   }
 
   // Adaptive opacity calculation: automatically makes light mode more transparent
   function adaptiveOpacity(baseOpacity) {
     if (PowerProfileService.atmospheraPerformanceMode)
       return 1.0;
-    return Settings.data.colorSchemes.darkMode ? baseOpacity : Math.pow(baseOpacity, 1.5);
+    return Settings.presentationSection("colorSchemes").darkMode ? baseOpacity : Math.pow(baseOpacity, 1.5);
   }
 
   function smartAlpha(baseColor, minAlpha = 0.4) {
     if (PowerProfileService.atmospheraPerformanceMode)
       return baseColor;
 
-    if (!Settings.data.ui.translucentWidgets)
+    const ui = Settings.presentationSection("ui");
+    if (!ui.translucentWidgets)
       return baseColor;
 
-    let alpha = Math.max(adaptiveOpacity(Settings.data.ui.panelBackgroundOpacity), minAlpha);
+    let alpha = Math.max(adaptiveOpacity(ui.panelBackgroundOpacity), minAlpha);
 
     // Combine with the base color's existing alpha
     let resultAlpha = Math.max(0, baseColor.a - (1.0 - alpha));
@@ -498,7 +461,7 @@ Singleton {
   function settleColorLoad(version, normalized, failure, read) {
     const current = version === _loadVersion;
     if (current && normalized) {
-      const variant = normalized[Settings.data.colorSchemes.darkMode ? "dark" : "light"];
+      const variant = normalized[Settings.presentationSection("colorSchemes").darkMode ? "dark" : "light"];
       for (const key of root.roleKeys)
         customColorsData[key] = variant[key];
     } else if (current) {
@@ -539,7 +502,7 @@ Singleton {
 
   FileView {
     id: customColorsFile
-    path: Settings.directoriesCreated ? (Settings.configDir + "colors.json") : undefined
+    path: Settings.directoriesCreated ? (Settings.configDir + "colors.json") : ""
     printErrors: false
     watchChanges: true
     onFileChanged: scheduleExternalColorReload()
@@ -604,7 +567,7 @@ Singleton {
   // colors.json may be replaced atomically (e.g., symlink/store-path swap).
   FileView {
     id: colorsDirWatcher
-    path: Settings.directoriesCreated ? Settings.configDir : undefined
+    path: Settings.directoriesCreated ? Settings.configDir : ""
     printErrors: false
     watchChanges: true
     onFileChanged: scheduleExternalColorReload()

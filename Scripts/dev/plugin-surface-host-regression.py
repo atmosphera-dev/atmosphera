@@ -8,12 +8,13 @@ import re
 import tempfile
 
 from plugin_core_probe import manifest, parse_guest_args, put_json, run_probe
+from plugin_construction_fixture import observe_entry
 
 
 PLUGIN_KEYS = ("surface-a", "surface-b")
 ENTRIES = {"barWidget": "Parts/Strip.qml", "panel": "Parts/Body.qml",
            "desktopWidget": "Parts/Tile.qml", "controlCenterWidget": "Parts/Button.qml"}
-CASES = ("geometry", "isolation", "last-good", "creation-failed", "newest", "containment", "release")
+CASES = ("theme-construction", "geometry", "isolation", "last-good", "creation-failed", "newest", "containment", "release")
 
 
 def make_revision(path, name, broken=False):
@@ -48,13 +49,19 @@ import "Value.js" as Value
   readonly property string marker: label.text + ":" + Value.label
   implicitWidth: 70
   implicitHeight: 50
-  {"" if desktop else 'color: "red"'}
+  Rectangle {{ id: swatch; width: 10; height: 10; color: root.constructionColor }}
+  readonly property color swatchColor: swatch.color
   readonly property bool imageReady: pixel.status === Image.Ready
   Image {{ id: pixel; source: "pixel.svg" }}
   Label {{ id: label }}
   Component.onDestruction: console.log("M8_DESTROYED|" + Value.label)
 }}
 ''')
+        if name != "installed":
+            observe_entry(path / relative, "  id: root")
+        else:
+            text = (path / relative).read_text()
+            (path / relative).write_text(text.replace("root.constructionColor", '"red"'))
 
 
 def setup(work):
@@ -87,7 +94,7 @@ def setup(work):
 
 
 def main():
-    source, out, env = parse_guest_args(__doc__)
+    source, out, env = parse_guest_args(__doc__, loader_workspace=True)
     with tempfile.TemporaryDirectory(prefix="m8-", dir=os.environ["TMPDIR"]) as scratch:
         work = Path(scratch)
         setup(work)

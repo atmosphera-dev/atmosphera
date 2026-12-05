@@ -38,16 +38,16 @@ AtmoIconButton {
 
   baseSize: layout?.capsuleHeight ?? 0
   applyUiScale: false
-  customRadius: Style.radiusL
+  customRadius: root.pluginApi.theme.radiusL
   visible: PowerProfileService.available
   icon: PowerProfileService.getIcon()
   tooltipText: I18n.tr("tooltips.power-profile", {
                          "profile": PowerProfileService.getName()
                        })
   tooltipDirection: layout?.tooltipDirection ?? "bottom"
-  colorBg: (PowerProfileService.profile === PowerProfile.Balanced) ? Style.capsuleColor : AtmoColor.mPrimary
-  colorFg: (PowerProfileService.profile === PowerProfile.Balanced) ? AtmoColor.resolveColorKey(iconColorKey) : AtmoColor.mOnPrimary
-  border.color: Style.capsuleBorderColor
+  colorBg: (PowerProfileService.profile === PowerProfile.Balanced) ? root.pluginApi.theme.capsuleColor : root.pluginApi.theme.mPrimary
+  colorFg: (PowerProfileService.profile === PowerProfile.Balanced) ? root.pluginApi.theme.resolveColorKey(iconColorKey) : root.pluginApi.theme.mOnPrimary
+  border.color: root.pluginApi.theme.capsuleBorderColor
   border.width: root.layout?.capsuleBorderWidth ?? 0
   onClicked: PowerProfileService.cycleProfile()
 

@@ -20,6 +20,7 @@ QtObject {
 
   readonly property string pluginId: capability.pluginId
   readonly property string pluginDir: capability.pluginDir
+  readonly property var theme: capability.theme ?? null
   readonly property var manifest: capability.manifest
   readonly property var mainInstance: capability.mainInstance
   readonly property var barWidget: capability.barWidget

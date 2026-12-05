@@ -1,4 +1,5 @@
 import QtQuick
+import "PluginContract.js" as PluginContract
 import qs.Services.Plugins as Plugins
 
 // Owns the placed plugin entry, not its placement. When there is no selected
@@ -18,6 +19,7 @@ Loader {
 
   property bool _complete: false
   property var _attempt: null
+  readonly property bool _apiAdmitted: PluginContract.acceptsApi(entryPoint, pluginApi) && pluginApi.pluginId === pluginKey
   property bool _attemptFailed: false
 
   PluginSurfaceObservation {
@@ -36,6 +38,8 @@ Loader {
 
   onPluginSelectionChanged: _updateSelection()
   onPluginKeyChanged: _updateSelection()
+  onPluginApiChanged: _updateSelection()
+  on_ApiAdmittedChanged: _updateSelection()
   onActiveChanged: _updateSelection()
   onPluginContextChanged: syncPluginContext()
   onStatusChanged: {
@@ -51,21 +55,34 @@ Loader {
   function _updateSelection() {
     if (!_complete)
       return;
-    const selection = active && pluginKey ? pluginSelection : null;
-    if (_attempt && _attempt.selection === selection && _attempt.key === pluginKey)
+    if (_isCurrent(_attempt))
       return;
     if (_attempt) {
+      // Destroy the old item with its own API still installed. Never retarget
+      // a live item, even when its replacement will use the same URL.
       _attempt = null;
       sourceComponent = null;
     }
+    // Independently bound placement/key/registry changes may arrive in any
+    // order. Only admit the settled tuple, including on cold API publication.
+    Qt.callLater(root._startAttempt);
+  }
+
+  function _isCurrent(attempt) {
+    return !!attempt && active && _apiAdmitted && pluginSelection === attempt.selection && pluginKey === attempt.key && pluginApi === attempt.api;
+  }
+
+  function _startAttempt() {
+    const selection = pluginSelection;
     const component = selection?.component;
-    if (!component)
+    if (!active || !pluginKey || !component || !_apiAdmitted || _attempt)
       return;
 
     const attempt = {
       "key": pluginKey,
       "selection": selection,
       "component": component,
+      "api": pluginApi,
       "url": String(component.url),
       "viewId": Plugins.PluginLoader.nextSurfaceId(),
       "revisionId": selection.revisionId,
@@ -80,11 +97,13 @@ Loader {
 
     // Properties must be present during construction when the entry declares
     // them. Loader.setSource uses the URL from the exact registry selection.
-    setSource(attempt.url, Plugins.PluginLoader.initialProperties(entryPoint, attempt.url, pluginApi, pluginContext));
+    const properties = Plugins.PluginLoader.initialProperties(entryPoint, attempt.url, attempt.api, pluginContext);
+    if (_isCurrent(attempt))
+      setSource(attempt.url, properties);
   }
 
   function _fail(attempt) {
-    if (!attempt || attempt.failed)
+    if (attempt !== _attempt || !_isCurrent(attempt) || attempt.failed)
       return;
     attempt.failed = true;
     _attemptFailed = true;
@@ -92,7 +111,7 @@ Loader {
   }
 
   function syncPluginContext() {
-    if (_attempt && !_attempt.failed)
+    if (_isCurrent(_attempt) && !_attempt.failed)
       Plugins.PluginLoader.applyLateContext(item, entryPoint, pluginContext, {});
   }
 }

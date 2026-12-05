@@ -1,0 +1,79 @@
+import QtQuick
+import Quickshell
+import qs.Services.Plugins
+
+Item {
+  id: root
+
+  required property url entry
+  required property color initialColor
+  required property real initialScale
+  required property real layoutHeight
+  readonly property var localTheme: projection.item?.values ?? null
+  readonly property var api: QtObject {
+    readonly property var theme: root.localTheme
+  }
+  property var consumer: null
+  property color primary: initialColor
+  property real scaleValue: initialScale
+
+  readonly property var palette: QtObject {
+    readonly property color mPrimary: root.primary
+    // Supply all other required roles without consulting the native palette.
+    readonly property color mOnPrimary: "black"
+    readonly property color mSecondary: "white"
+    readonly property color mOnSecondary: "black"
+    readonly property color mTertiary: "white"
+    readonly property color mOnTertiary: "black"
+    readonly property color mStandout: "white"
+    readonly property color mOnStandout: "black"
+    readonly property color mError: "white"
+    readonly property color mOnError: "black"
+    readonly property color mSurface: "black"
+    readonly property color mOnSurface: "white"
+    readonly property color mSurfaceVariant: "black"
+    readonly property color mOnSurfaceVariant: "white"
+    readonly property color mOutline: "white"
+    readonly property color mShadow: "black"
+    readonly property color mHover: "white"
+    readonly property color mOnHover: "black"
+    readonly property bool isTransitioning: false
+    readonly property var colorKeyModel: []
+  }
+
+  readonly property var styleValues: ThemeFixtureStyle {
+    scale: root.scaleValue
+    heightValue: root.layoutHeight
+  }
+
+  readonly property var barSizes: QtObject {
+    function getBarHeightForScreen(_screen: string): real {
+      return root.styleValues.barHeight;
+    }
+    function getCapsuleHeightForScreen(_screen: string): real {
+      return root.styleValues.capsuleHeight;
+    }
+    function getBarFontSizeForScreen(_screen: string): real {
+      return root.styleValues.barFontSize;
+    }
+  }
+
+  Loader {
+    id: projection
+  }
+
+  function mount(): void {
+    const component = Qt.createComponent(entry);
+    consumer = PluginLoader.createObject("m6b-fixture", "barWidget", component, root, api, {});
+    if (consumer) {
+      consumer.width = Qt.binding(() => consumer.implicitWidth);
+      consumer.height = Qt.binding(() => consumer.implicitHeight);
+    }
+  }
+
+  Component.onCompleted: {
+    if (Quickshell.env("M6B_HAS_PROJECTION") === "1")
+      projection.setSource("Services/Theming/PluginThemeSource.qml", { styleValues: root.styleValues, palette: root.palette, barSizes: root.barSizes });
+    mount();
+  }
+}

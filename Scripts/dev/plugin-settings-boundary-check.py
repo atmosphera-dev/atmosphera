@@ -1001,7 +1001,7 @@ def shell_boundary(source, overrides=None):
         body = child(method, 'body')
         first = next((node for node in body.named_children if node.type != 'comment'), None)
         consequence = child(first, 'consequence')
-        return first and first.type == 'if_statement' and compact(unit, child(first, 'condition')) == '(!PluginContract.acceptsApi(entryPoint,api))' and \
+        return first and first.type == 'if_statement' and compact(unit, child(first, 'condition')) == '(!acceptsApi(entryPoint,api))' and \
             exits(consequence, 'throw_statement') and \
             contains(unit, method, 'props={"pluginApi":api}') and \
             [compact(unit, node) for node in walk(method) if node.type == 'return_statement'] == ['returnprops;']
@@ -1036,7 +1036,9 @@ def shell_boundary(source, overrides=None):
         following = statements(body)[statements(body).index(attempt) + 1:]
         return len(protected) == 1 and [compact(unit, part).rstrip(';') for part in following] == ['_initial=' + target, construction]
 
-    require(paths[0], 'initialProperties', guarded, 'generic-role-not-admitted-before-properties')
+    require(paths[0], 'initialProperties', lambda unit, fn: [compact(unit, node) for node in statements(child(fn, 'body'))] ==
+            ['returnPluginContract.initialProperties(entryPoint,api,context,declaredNames(url),url);'], 'loader-construction-bypasses-shared-properties')
+    require(paths[1], 'initialProperties', guarded, 'generic-role-not-admitted-before-properties')
     require(paths[0], 'createObject', lambda unit, fn: admitted_construction(unit, fn, 'initial',
             'initialProperties(entryPoint,component.url,api,context)', 'createObject', 'component.createObject(parent,initial)', True),
             'direct-construction-bypasses-admission')
@@ -1045,7 +1047,8 @@ def shell_boundary(source, overrides=None):
             'view-construction-bypasses-admission')
     require(paths[1], 'apiRole', lambda unit, fn: contains(unit, fn, 'entryPoint==="settings"?"settings-editor":"runtime"'), 'generic-role-declaration')
     require(paths[1], 'acceptsApi', lambda unit, fn: [compact(unit, node) for node in walk(fn) if node.type == 'return_statement'] ==
-            ['returnapiRole(entryPoint)!=="settings-editor"||(api!==null&&api!==undefined&&api.apiRole==="settings-editor"&&typeofapi.field==="function"&&typeofapi.contentField==="function");'], 'generic-capability-role-check')
+            ['returnfalse;', 'returnapi.apiRole!=="settings-editor";',
+             'returnapi.apiRole==="settings-editor"&&typeofapi.field==="function"&&typeofapi.contentField==="function";'], 'generic-capability-role-check')
     require(paths[3], '_open', lambda unit, fn: contains(unit, fn, 'currentPluginApi.createSettingsEditor(true)'), 'session-field-capture-required')
     for name in (paths[3], paths[5]):
         for node in walk(units[name].tree.root_node):
@@ -1071,9 +1074,8 @@ def shell_boundary(source, overrides=None):
             for node in walk(unit.tree.root_node):
                 if node.type == 'ui_object_definition' and unit.text(child(node, 'type_name')) in ('PluginSettingsPageApi', 'PluginSettingsFields') and name != paths[3]:
                     issues.append(dict(file=name, code='second-generic-editor-owner'))
-                if node.type == 'pair' and unit.text(child(node, 'key')).strip('"\'') == 'pluginApi' and name not in (paths[0], 'Modules/LockScreen/LockScreen.qml'):
-                    # Entry property dictionaries belong to PluginLoader. Lock
-                    # surfaces use their separate process/protocol contract.
+                if node.type == 'pair' and unit.text(child(node, 'key')).strip('"\'') == 'pluginApi':
+                    # Entry property dictionaries belong to PluginContract.
                     issues.append(dict(file=name, code='plugin-api-properties-bypass-loader'))
     # Keep the already proven focused safety replacement contract as a separate
     # gate, not a weaker reimplementation or an alternative publishing path.
@@ -1089,7 +1091,8 @@ def shell_boundary(source, overrides=None):
 
 def shell_controls(source):
     cases = [
-        ('role', 'Services/Plugins/PluginLoader.qml', 'if (!PluginContract.acceptsApi(entryPoint, api))', 'if (false)', 'generic-role-not-admitted-before-properties'),
+        ('role', 'Services/Plugins/PluginContract.js', 'if (!acceptsApi(entryPoint, api))', 'if (false)', 'generic-role-not-admitted-before-properties'),
+        ('builder', 'Services/Plugins/PluginLoader.qml', 'return PluginContract.initialProperties(entryPoint, api, context, declaredNames(url), url);', 'return {pluginApi: api};', 'loader-construction-bypasses-shared-properties'),
         ('direct', 'Services/Plugins/PluginLoader.qml', 'initialProperties(entryPoint, component.url, api, context)', '({pluginApi: api})', 'direct-construction-bypasses-admission'),
         ('direct-conditional', 'Services/Plugins/PluginLoader.qml', 'initial = initialProperties(entryPoint, component.url, api, context);', 'if (false) initial = initialProperties(entryPoint, component.url, api, context);', 'direct-construction-bypasses-admission'),
         ('view', 'Services/Plugins/PluginView.qml', 'PluginLoader.initialProperties(entryPoint, url, api, context)', '({pluginApi: api})', 'view-construction-bypasses-admission'),
@@ -1097,7 +1100,7 @@ def shell_controls(source):
         ('settings-loader', 'Widgets/NPluginSettingsPageLoader.qml', 'PluginLoader.initialProperties(entryPoint, url, api, context)', '({pluginApi: api})', 'settings-page-loader-bypasses-admission'),
         ('apply', 'Services/Plugins/PluginSettingsSession.qml', 'editor.apply(editor.values, completed)', 'editor.apply(pageApi.pluginSettings, completed)', 'generic-apply-values-identity'),
         ('capture', 'Services/Plugins/PluginSettingsSession.qml', 'currentPluginApi.createSettingsEditor(true)', 'currentPluginApi.createSettingsEditor()', 'session-field-capture-required'),
-        ('contract', 'Services/Plugins/PluginContract.js', 'apiRole(entryPoint) !== "settings-editor" ||', 'true ||', 'generic-capability-role-check'),
+        ('contract', 'Services/Plugins/PluginContract.js', 'return api.apiRole === "settings-editor" &&', 'return true ||', 'generic-capability-role-check'),
     ]
     rows = []
     for identity, name, old, new, expected in cases:

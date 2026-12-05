@@ -51,7 +51,7 @@ Item {
   readonly property bool smartWidth: (widgetSettings.smartWidth !== undefined) ? widgetSettings.smartWidth : widgetMetadata.smartWidth
   readonly property int maxTaskbarWidthPercent: (widgetSettings.maxTaskbarWidth !== undefined) ? widgetSettings.maxTaskbarWidth : widgetMetadata.maxTaskbarWidth
   readonly property real iconScale: (widgetSettings.iconScale !== undefined) ? widgetSettings.iconScale : widgetMetadata.iconScale
-  readonly property int itemSize: Style.toOdd(capsuleHeight * Math.max(0.1, iconScale))
+  readonly property int itemSize: root.pluginApi.theme.toOdd(capsuleHeight * Math.max(0.1, iconScale))
 
   // Maximum width for the taskbar widget to prevent overlapping with other widgets
   readonly property real maxTaskbarWidth: {
@@ -68,7 +68,7 @@ Item {
     if (smartWidth && combinedModel.length > 0) {
       if (maxTaskbarWidth > 0) {
         var entriesCount = combinedModel.length;
-        var maxWidthPerEntry = (maxTaskbarWidth / entriesCount) - itemSize - Style.marginS - Style.margin2M;
+        var maxWidthPerEntry = (maxTaskbarWidth / entriesCount) - itemSize - root.pluginApi.theme.marginS - root.pluginApi.theme.margin2M;
         calculatedWidth = Math.min(calculatedWidth, maxWidthPerEntry);
       }
 
@@ -537,7 +537,7 @@ Item {
   opacity: ((hideMode !== "hidden" && hideMode !== "transparent") || hasWindow) ? 1.0 : 0.0
   Behavior on opacity {
     NumberAnimation {
-      duration: Style.animationNormal
+      duration: root.pluginApi.theme.animationNormal
       easing.type: Easing.OutCubic
     }
   }
@@ -549,7 +549,7 @@ Item {
     if (isVerticalBar)
       return barHeight;
 
-    var calculatedWidth = showTitle ? taskbarLayout.implicitWidth : taskbarLayout.implicitWidth + Style.margin2M;
+    var calculatedWidth = showTitle ? taskbarLayout.implicitWidth : taskbarLayout.implicitWidth + root.pluginApi.theme.margin2M;
 
     // Apply maximum width constraint when smartWidth is enabled
     if (smartWidth && maxTaskbarWidth > 0) {
@@ -558,7 +558,7 @@ Item {
 
     return Math.round(calculatedWidth);
   }
-  readonly property real contentHeight: visible ? (isVerticalBar ? Math.round(taskbarLayout.implicitHeight + Style.margin2S) : capsuleHeight) : 0
+  readonly property real contentHeight: visible ? (isVerticalBar ? Math.round(taskbarLayout.implicitHeight + root.pluginApi.theme.margin2S) : capsuleHeight) : 0
 
   implicitWidth: contentWidth
   implicitHeight: contentHeight
@@ -569,24 +569,24 @@ Item {
     width: root.contentWidth
     height: root.contentHeight
     anchors.centerIn: parent
-    radius: Style.radiusM
-    color: Style.capsuleColor
-    border.color: Style.capsuleBorderColor
+    radius: root.pluginApi.theme.radiusM
+    color: root.pluginApi.theme.capsuleColor
+    border.color: root.pluginApi.theme.capsuleBorderColor
     border.width: root.layout?.capsuleBorderWidth ?? 0
 
     GridLayout {
       id: taskbarLayout
 
       // Pixel-perfect centering
-      x: isVerticalBar ? Style.pixelAlignCenter(parent.width, width) : ((root.showTitle) ? Style.pixelAlignCenter(parent.width, width) : Style.marginM)
-      y: Style.pixelAlignCenter(parent.height, height)
+      x: isVerticalBar ? root.pluginApi.theme.pixelAlignCenter(parent.width, width) : ((root.showTitle) ? root.pluginApi.theme.pixelAlignCenter(parent.width, width) : root.pluginApi.theme.marginM)
+      y: root.pluginApi.theme.pixelAlignCenter(parent.height, height)
 
       // Configure GridLayout to behave like RowLayout or ColumnLayout
       rows: isVerticalBar ? -1 : 1 // -1 means unlimited
       columns: isVerticalBar ? 1 : -1 // -1 means unlimited
 
-      rowSpacing: isVerticalBar ? Style.marginXXS : 0
-      columnSpacing: isVerticalBar ? 0 : Style.marginXXS
+      rowSpacing: isVerticalBar ? root.pluginApi.theme.marginXXS : 0
+      columnSpacing: isVerticalBar ? 0 : root.pluginApi.theme.marginXXS
 
       Repeater {
         model: root.combinedModel
@@ -603,14 +603,14 @@ Item {
           readonly property bool isHovered: root.hoveredWindowId === modelData.id
 
           readonly property bool shouldShowTitle: root.showTitle && modelData.type !== "pinned"
-          readonly property real itemSpacing: Style.marginS
+          readonly property real itemSpacing: root.pluginApi.theme.marginS
           readonly property real contentWidth: shouldShowTitle ? root.itemSize + itemSpacing + root.titleWidth : root.itemSize
 
           readonly property string title: modelData.title || modelData.appId || "Unknown application"
-          readonly property color titleBgColor: (isHovered || isFocused) ? AtmoColor.mHover : Style.capsuleColor
-          readonly property color titleFgColor: (isHovered || isFocused) ? AtmoColor.mOnHover : AtmoColor.mOnSurface
+          readonly property color titleBgColor: (isHovered || isFocused) ? root.pluginApi.theme.mHover : root.pluginApi.theme.capsuleColor
+          readonly property color titleFgColor: (isHovered || isFocused) ? root.pluginApi.theme.mOnHover : root.pluginApi.theme.mOnSurface
 
-          Layout.preferredWidth: root.isVerticalBar ? root.barHeight : (root.showTitle ? Math.round(contentWidth + Style.margin2M) : Math.round(contentWidth)) // Add margins for both pinned and running apps
+          Layout.preferredWidth: root.isVerticalBar ? root.barHeight : (root.showTitle ? Math.round(contentWidth + root.pluginApi.theme.margin2M) : Math.round(contentWidth)) // Add margins for both pinned and running apps
           Layout.preferredHeight: root.isVerticalBar ? root.itemSize : root.barHeight
           Layout.alignment: Qt.AlignCenter
 
@@ -682,13 +682,13 @@ Item {
 
               Behavior on x {
                 NumberAnimation {
-                  duration: Style.animationFast
+                  duration: root.pluginApi.theme.animationFast
                   easing.type: Easing.OutQuad
                 }
               }
               Behavior on y {
                 NumberAnimation {
-                  duration: Style.animationFast
+                  duration: root.pluginApi.theme.animationFast
                   easing.type: Easing.OutQuad
                 }
               }
@@ -728,7 +728,7 @@ Item {
             scale: dragging ? 1.05 : 1.0
             Behavior on scale {
               NumberAnimation {
-                duration: Style.animationFast
+                duration: root.pluginApi.theme.animationFast
               }
             }
 
@@ -739,11 +739,11 @@ Item {
               width: parent.width
               height: root.capsuleHeight
               color: titleBgColor
-              radius: Style.radiusM
+              radius: root.pluginApi.theme.radiusM
 
               Behavior on color {
                 ColorAnimation {
-                  duration: Style.animationFast
+                  duration: root.pluginApi.theme.animationFast
                   easing.type: Easing.InOutQuad
                 }
               }
@@ -775,7 +775,7 @@ Item {
                     // Apply dock shader to all taskbar icons
                     layer.enabled: widgetSettings.colorizeIcons !== false
                     layer.effect: ShaderEffect {
-                      property color targetColor: Settings.data.colorSchemes.darkMode ? AtmoColor.mOnSurface : AtmoColor.mSurfaceVariant
+                      property color targetColor: Settings.data.colorSchemes.darkMode ? root.pluginApi.theme.mOnSurface : root.pluginApi.theme.mSurfaceVariant
                       property real colorizeMode: 0.0 // Dock mode (grayscale)
 
                       fragmentShader: Qt.resolvedUrl(Quickshell.shellDir + "/Shaders/qsb/appicon_colorize.frag.qsb")
@@ -788,14 +788,14 @@ Item {
                     anchors.bottomMargin: -2
                     anchors.bottom: parent.bottom
                     anchors.horizontalCenter: parent.horizontalCenter
-                    width: Style.toOdd(root.itemSize * 0.25)
+                    width: root.pluginApi.theme.toOdd(root.itemSize * 0.25)
                     height: 4
-                    color: taskbarItem.isFocused ? AtmoColor.mPrimary : (taskbarItem.isHovered ? AtmoColor.mHover : "transparent")
-                    radius: Math.min(Style.radiusXXS, width / 2)
+                    color: taskbarItem.isFocused ? root.pluginApi.theme.mPrimary : (taskbarItem.isHovered ? root.pluginApi.theme.mHover : "transparent")
+                    radius: Math.min(root.pluginApi.theme.radiusXXS, width / 2)
 
                     Behavior on color {
                       ColorAnimation {
-                        duration: Style.animationFast
+                        duration: root.pluginApi.theme.animationFast
                         easing.type: Easing.OutCubic
                       }
                     }
@@ -817,7 +817,7 @@ Item {
 
                   pointSize: barFontSize
                   color: titleFgColor
-                  opacity: Style.opacityFull
+                  opacity: root.pluginApi.theme.opacityFull
                 }
               }
             }

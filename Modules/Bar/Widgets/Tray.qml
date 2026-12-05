@@ -60,16 +60,16 @@ Item {
 
   readonly property string barPosition: layout?.barPosition ?? Settings.getBarPositionForScreen(screenName)
   readonly property bool isVertical: layout?.barIsVertical ?? (barPosition === "left" || barPosition === "right")
-  readonly property real barHeight: layout?.barHeight ?? Style.getBarHeightForScreen(screenName)
-  readonly property real capsuleHeight: layout?.capsuleHeight ?? Style.getCapsuleHeightForScreen(screenName)
-  readonly property int iconSize: Style.toOdd(capsuleHeight * 0.65)
+  readonly property real barHeight: layout?.barHeight ?? root.pluginApi.theme.getBarHeightForScreen(screenName)
+  readonly property real capsuleHeight: layout?.capsuleHeight ?? root.pluginApi.theme.getCapsuleHeightForScreen(screenName)
+  readonly property int iconSize: root.pluginApi.theme.toOdd(capsuleHeight * 0.65)
 
   property var blacklist: widgetSettings.blacklist || widgetMetadata.blacklist || [] // Read from settings
   property var pinned: widgetSettings.pinned || widgetMetadata.pinned || [] // Pinned items (shown inline)
   property bool drawerEnabled: widgetSettings.drawerEnabled !== undefined ? widgetSettings.drawerEnabled : (widgetMetadata.drawerEnabled !== undefined ? widgetMetadata.drawerEnabled : true) // Enable drawer panel
   property bool hidePassive: widgetSettings.hidePassive !== undefined ? widgetSettings.hidePassive : true // Hide passive status items
   readonly property string chevronColorKey: widgetSettings.chevronColor !== undefined ? widgetSettings.chevronColor : widgetMetadata.chevronColor
-  readonly property color chevronColor: AtmoColor.resolveColorKey(chevronColorKey)
+  readonly property color chevronColor: root.pluginApi.theme.resolveColorKey(chevronColorKey)
   property var filteredItems: [] // Items to show inline (pinned)
   property var dropdownItems: [] // Items to show in drawer (unpinned)
   property int hoveredItemIndex: -1 // Track hovered item for dot indicator
@@ -309,12 +309,12 @@ Item {
     id: visualCapsule
     width: capsuleWidth
     height: capsuleContentHeight
-    x: Style.pixelAlignCenter(parent.width, width)
-    y: Style.pixelAlignCenter(parent.height, height)
-    radius: Style.radiusM
-    color: Style.capsuleColor
-    border.color: Style.capsuleBorderColor
-    border.width: root.layout?.capsuleBorderWidth ?? Style.capsuleBorderWidth
+    x: root.pluginApi.theme.pixelAlignCenter(parent.width, width)
+    y: root.pluginApi.theme.pixelAlignCenter(parent.height, height)
+    radius: root.pluginApi.theme.radiusM
+    color: root.pluginApi.theme.capsuleColor
+    border.color: root.pluginApi.theme.capsuleBorderColor
+    border.width: root.layout?.capsuleBorderWidth ?? root.pluginApi.theme.capsuleBorderWidth
   }
 
   Flow {
@@ -342,7 +342,7 @@ Item {
       tooltipDirection: root.layout?.tooltipDirection ?? BarService.getTooltipDirection(root.screen?.name)
       baseSize: capsuleHeight
       applyUiScale: false
-      customRadius: Style.radiusL
+      customRadius: root.pluginApi.theme.radiusL
       colorBg: "transparent"
       colorFg: root.chevronColor
       colorBorder: "transparent"
@@ -398,14 +398,14 @@ Item {
             const calculateAndShow = () => {
               let menuX, menuY;
               if (root.barPosition === "left") {
-                menuX = tooltipAnchor.width + Style.marginL;
+                menuX = tooltipAnchor.width + root.pluginApi.theme.marginL;
                 menuY = 0;
               } else if (root.barPosition === "right") {
-                menuX = -trayMenu.item.implicitWidth - Style.marginL;
+                menuX = -trayMenu.item.implicitWidth - root.pluginApi.theme.marginL;
                 menuY = 0;
               } else {
                 menuX = tooltipAnchor.width / 2 - trayMenu.item.implicitWidth / 2;
-                menuY = tooltipAnchor.height + Style.marginS;
+                menuY = tooltipAnchor.height + root.pluginApi.theme.marginS;
               }
               PanelService.showTrayMenu(root.screen, modelData, trayMenu.item, tooltipAnchor, menuX, menuY, root.section, root.sectionWidgetIndex);
             };
@@ -440,16 +440,16 @@ Item {
           readonly property var presentationIdentity: trayDelegate.modelData
           width: capsuleHeight
           height: capsuleHeight
-          x: Style.pixelAlignCenter(parent.width, width)
-          y: Style.pixelAlignCenter(parent.height, height)
+          x: root.pluginApi.theme.pixelAlignCenter(parent.width, width)
+          y: root.pluginApi.theme.pixelAlignCenter(parent.height, height)
         }
 
         NImageIcon {
           id: trayIcon
           width: iconSize
           height: iconSize
-          x: Style.pixelAlignCenter(parent.width, width)
-          y: Style.pixelAlignCenter(parent.height, height)
+          x: root.pluginApi.theme.pixelAlignCenter(parent.width, width)
+          y: root.pluginApi.theme.pixelAlignCenter(parent.height, height)
 
           source: {
             let icon = modelData?.icon || "";
@@ -470,7 +470,7 @@ Item {
           // NImageIcon owns both image readiness and the unavailable badge.
           layer.enabled: widgetSettings.colorizeIcons !== false
           layer.effect: ShaderEffect {
-            property color targetColor: Settings.data.colorSchemes.darkMode ? AtmoColor.mOnSurface : AtmoColor.mSurfaceVariant
+            property color targetColor: Settings.data.colorSchemes.darkMode ? root.pluginApi.theme.mOnSurface : root.pluginApi.theme.mSurfaceVariant
             property real colorizeMode: 1.0
 
             fragmentShader: Qt.resolvedUrl(Quickshell.shellDir + "/Shaders/qsb/appicon_colorize.frag.qsb")
@@ -482,14 +482,14 @@ Item {
           anchors.bottom: trayIcon.bottom
           anchors.bottomMargin: -2
           anchors.horizontalCenter: trayIcon.horizontalCenter
-          width: Style.toOdd(iconSize * 0.25)
+          width: root.pluginApi.theme.toOdd(iconSize * 0.25)
           height: 4
-          color: trayDelegate.isHovered ? AtmoColor.mHover : "transparent"
-          radius: Math.min(Style.radiusXXS, width / 2)
+          color: trayDelegate.isHovered ? root.pluginApi.theme.mHover : "transparent"
+          radius: Math.min(root.pluginApi.theme.radiusXXS, width / 2)
 
           Behavior on color {
             ColorAnimation {
-              duration: Style.animationFast
+              duration: root.pluginApi.theme.animationFast
               easing.type: Easing.OutCubic
             }
           }
@@ -555,7 +555,7 @@ Item {
       tooltipDirection: root.layout?.tooltipDirection ?? BarService.getTooltipDirection(root.screen?.name)
       baseSize: capsuleHeight
       applyUiScale: false
-      customRadius: Style.radiusL
+      customRadius: root.pluginApi.theme.radiusL
       colorBg: "transparent"
       colorFg: root.chevronColor
       colorBorder: "transparent"

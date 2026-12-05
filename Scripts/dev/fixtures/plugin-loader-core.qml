@@ -18,10 +18,127 @@ Item {
   // Plugins live outside the Quickshell VFS (file:// urls); load fixtures the same way.
   readonly property string fixtureRoot: "file://" + Quickshell.shellDir + "/Scripts/dev/fixtures/plugin-loader/"
 
+  PluginEntryProperties {
+    id: entryProperties
+  }
+
   QtObject {
     id: fakeApi
 
-    property string pluginId: "probe"
+    property string pluginId: "s3-placed"
+    property var theme: ({
+                           mPrimary: "#235783"
+                         })
+  }
+
+  QtObject {
+    id: replacementApi
+    property string pluginId: "s3-placed"
+    property var theme: ({
+                           mPrimary: "#de9033"
+                         })
+  }
+
+  PluginWidgetLoader {
+    id: placed
+    entryPoint: "barWidget"
+    pluginKey: fakeApi.pluginId
+    surfaceHostId: "loader-core:placed"
+    surfaceHostKind: "bar"
+    asynchronous: true
+    onLoaded: probe.placedLoads++
+  }
+
+  property int placedLoads: 0
+  property bool constructionPassed: false
+  property bool constructionDone: false
+
+  function checkInitialProperties() {
+    const themedEditor = {
+      theme: fakeApi.theme,
+      apiRole: "settings-editor",
+      field: function () {},
+      contentField: function () {}
+    };
+    const ctx = {
+      screen: screenRef,
+      widgetId: "not-declared",
+      pluginApi: replacementApi
+    };
+    const runtime = entryProperties.initialProperties("barWidget", fakeApi, ctx, ["screen", "pluginApi"]);
+    const editor = entryProperties.initialProperties("settings", themedEditor, ctx, []);
+    const lockNames = entryProperties.contextNames("lockScreen");
+    const lock = entryProperties.initialProperties("lockScreen", fakeApi, {
+                                                     lockContext: probe,
+                                                     screen: screenRef
+                                                   }, ["lockContext", "screen"]);
+    let refused = false;
+    try {
+      entryProperties.initialProperties("main", null, {}, []);
+    } catch (error) {
+      refused = String(error).includes("themed-plugin-api-required");
+    }
+    return refused && lockNames.join(",") === "lockContext,screen,lockScreenApi" && runtime.pluginApi === fakeApi && runtime.screen === screenRef && !("widgetId" in runtime) && editor.pluginApi === themedEditor && !("screen" in editor) && lock.pluginApi === fakeApi && lock.lockContext === probe && lock.screen === screenRef && !entryProperties.acceptsApi("main",
+                                                                                                                                                                                                                                                                                                                                                                    null) &&
+        !entryProperties.acceptsApi("main", {}) && !entryProperties.acceptsApi("main", {
+                                                                                 theme: true
+                                                                               }) && !entryProperties.acceptsApi("settings", fakeApi) && !entryProperties.acceptsApi("main", themedEditor) && !entryProperties.acceptsApi("settings", {
+                                                                                                                                                                                                                            theme: fakeApi.theme,
+                                                                                                                                                                                                                            apiRole: "settings-editor"
+                                                                                                                                                                                                                          });
+  }
+
+  function checkPlacedConstruction() {
+    const component = Qt.createComponent(probe.fixtureRoot + "AttemptConsumer.qml");
+    const selection = {
+      component: component,
+      revisionId: "loader-core:revision-1"
+    };
+    placed.pluginSelection = selection;
+    placed.pluginContext = {
+      widgetId: "initial-placement"
+    };
+    Qt.callLater(function waitWithoutApi() {
+      let ok = !placed.item && !placed._attempt;
+      placed.pluginApi = fakeApi;
+      placed.pluginKey = "s3-obsolete";
+      Qt.callLater(function cancelled() {
+        ok = ok && !placed.item && !placed._attempt && !placedLoads;
+        placed.pluginKey = fakeApi.pluginId;
+        function advance() {
+          if (!placed.item)
+            return;
+          placed.loaded.disconnect(advance);
+          const item = placed.item;
+          const stale = placed._attempt;
+          ok = ok && stale.revisionId === selection.revisionId && item.constructionMatches(fakeApi, fakeApi.theme) && item.widgetId === "initial-placement";
+          placed.pluginContext = {
+            widgetId: "updated-placement"
+          };
+          ok = ok && placed.item === item && item.widgetId === "updated-placement" && item.pluginApi === fakeApi && placedLoads === 1;
+          let destroyedWithOriginal = false;
+          item.Component.destruction.connect(function verifyDestruction() {
+            destroyedWithOriginal = item.constructionMatches(fakeApi, fakeApi.theme);
+          });
+          function verifyReplacement() {
+            placed.loaded.disconnect(verifyReplacement);
+            Qt.callLater(function settleReplacement() {
+              placed._fail(stale);
+              constructionPassed = ok && destroyedWithOriginal && placed._attempt.revisionId === selection.revisionId && placed.item !== item && placed.item.constructionMatches(replacementApi, replacementApi.theme) && placed.item.widgetId === "updated-placement" && placedLoads === 2 && !Service.getPluginError(fakeApi.pluginId);
+              constructionDone = true;
+            });
+          }
+          placed.loaded.connect(verifyReplacement);
+          Qt.callLater(function replaceSameUrl() {
+            placed.pluginApi = replacementApi;
+          });
+        }
+        if (placed.item)
+          advance();
+        else
+          placed.loaded.connect(advance);
+      });
+    });
   }
 
   PluginView {
@@ -89,12 +206,16 @@ Item {
     entryPoint: "panel"
     url: probe.fixtureRoot + "fx-creation-failure/Panel.qml"
     api: fakeApi
-    onFailedChanged: if (failed) Qt.callLater(function () { viewCleared.url = ""; })
+    onFailedChanged: if (failed)
+                       Qt.callLater(function () {
+                         viewCleared.url = "";
+                       })
   }
 
   property var directResults: ({})
 
   Component.onCompleted: {
+    Qt.callLater(probe.checkPlacedConstruction);
     var creation = Qt.createComponent(probe.fixtureRoot + "fx-creation-failure/Panel.qml");
     var broken = Qt.createComponent(probe.fixtureRoot + "fx-broken/Panel.qml");
     directResults = {
@@ -132,13 +253,20 @@ Item {
     console.log("PLUGIN_LOADER|VIEWS|" + JSON.stringify(rows));
     console.log("PLUGIN_LOADER|ERRORS|" + JSON.stringify(errors));
     console.log("PLUGIN_LOADER|FAILURES|" + JSON.stringify({
-      "errors": failureErrors,
-      "direct": directResults,
-      "creationFailed": viewCreationFailure.failed && !viewCreationFailure.item && viewCreationFailure.placeholder.visible,
-      "missingFailed": viewMissing.failed && !viewMissing.item && viewMissing.placeholder.visible,
-      "cleared": viewCleared.url === "" && !viewCleared.failed && !viewCleared.item
-    }));
+                                                             "errors": failureErrors,
+                                                             "direct": directResults,
+                                                             "creationFailed": viewCreationFailure.failed && !viewCreationFailure.item && viewCreationFailure.placeholder.visible,
+                                                             "missingFailed": viewMissing.failed && !viewMissing.item && viewMissing.placeholder.visible,
+                                                             "cleared": viewCleared.url === "" && !viewCleared.failed && !viewCleared.item
+                                                           }));
     console.log("PLUGIN_LOADER|DONE|" + (settled ? "settled" : "timeout"));
+    let unit = false;
+    try {
+      unit = checkInitialProperties();
+    } catch (error) {
+      console.log("PLUGIN_LOADER|INITIAL_PROPERTIES_ERROR|" + error);
+    }
+    console.log("PLUGIN_LOADER|CONSTRUCTION|" + JSON.stringify(unit && constructionPassed));
     Qt.exit(settled ? 0 : 2);
   }
 
@@ -156,7 +284,7 @@ Item {
         if (!v.item && !v.failed)
           settled = false;
       }
-      if (!viewCreationFailure.failed || !viewMissing.failed || viewCleared.url !== "")
+      if (!viewCreationFailure.failed || !viewMissing.failed || viewCleared.url !== "" || !probe.constructionDone)
         settled = false;
       if (settled || probe._polls > 100) {
         pollTimer.stop();

@@ -19,6 +19,7 @@ Item {
   required property var stateSnapshot
   required property var translationsSnapshot
   required property var hooks
+  required property var themeSource
   property var context: ({})
   property var hostLayout: ({})
   property var placement: ({})
@@ -42,6 +43,7 @@ Item {
     pluginDir: root.checkedRoot
     manifest: Surface.valueCopy(root.manifest)
     pluginSettings: Surface.valueCopy(root.settingsSnapshot) ?? ({})
+    _themeValues: root.themeSource.values
     state: Surface.valueCopy(root.stateSnapshot) ?? ({})
     translations: Surface.valueCopy(root.translationsSnapshot) ?? ({})
     layout: root.bar ? barLayout : root.entryPoint === "panel" ? panelLayout : null
