@@ -45,3 +45,24 @@ function launcherTransition(request, open, currentQuery) {
     return "close";
   return "reuse";
 }
+
+function canRequestProfileThemeReload(mainEntry, current, reload, callback) {
+  return !!mainEntry && typeof reload === "function" && typeof callback === "function" && current();
+}
+
+function requestProfileThemeReload(mainEntry, current, reload, callback) {
+  if (!canRequestProfileThemeReload(mainEntry, current, reload, callback))
+    return false;
+
+  let pending = true;
+  function complete(receipt) {
+    if (!pending)
+      return;
+    pending = false;
+    if (current())
+      callback(receipt);
+  }
+
+  reload(complete);
+  return true;
+}

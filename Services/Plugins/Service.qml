@@ -2293,6 +2293,10 @@ Singleton {
                       itemOrCallback(false);
                   });
                 }
+                function requestProfileThemeReload(callback): bool {
+                  const owner = api;
+                  return ShellRequests.requestProfileThemeReload(manifest?.entryPoints?.main, () => !!owner && owner._feedbackCurrent(), AtmoColor.reloadFromDisk, callback);
+                }
                 property var settingsOwner: null
                 property int _pendingSettingsSaves: 0
                 property var _lastSettingsSave: null
