@@ -16,15 +16,11 @@ ColumnLayout {
 
   property string pluginSearchText: ""
   property string selectedTag: ""
-  property int tagsRefreshCounter: 0
-  property int availablePluginsRefreshCounter: 0
 
   // Pseudo tags for filtering
   readonly property var pseudoTags: ["official", "downloaded", "notDownloaded"]
 
   readonly property var availableTags: {
-    // Reference counter to force re-evaluation
-    void (root.tagsRefreshCounter);
     var tags = {};
     var plugins = Service.availablePlugins || [];
     for (var i = 0; i < plugins.length; i++) {
@@ -87,8 +83,8 @@ ColumnLayout {
       tooltipText: I18n.tr("panels.plugins.refresh-tooltip")
       baseSize: Style.baseWidgetSize * 0.9
       onClicked: {
-        Service.refreshAvailablePlugins();
-        checkUpdatesTimer.restart();
+        // The service fetches the catalog and checks for updates in one batch.
+        Service.checkForUpdates();
         root.feedback?.showToast(root, {
                                    kind: "notice",
                                    title: I18n.tr("panels.plugins.title"),
@@ -113,9 +109,6 @@ ColumnLayout {
       id: availablePluginsRepeater
 
       model: {
-        // Reference counter to force re-evaluation when plugins are updated
-        void (root.availablePluginsRefreshCounter);
-
         var all = Service.availablePlugins || [];
         var filtered = [];
 
@@ -364,15 +357,6 @@ ColumnLayout {
     }
   }
 
-  // Timer to check for updates after refresh starts
-  Timer {
-    id: checkUpdatesTimer
-    interval: 100
-    onTriggered: {
-      Service.checkForUpdates();
-    }
-  }
-
   function installPlugin(pluginMetadata) {
     root.feedback?.showToast(root, {
                                kind: "notice",
@@ -403,21 +387,5 @@ ColumnLayout {
                                  });
       }
     });
-  }
-
-  // Listen to plugin service signals
-  Connections {
-    target: Service
-
-    function onAvailablePluginsUpdated() {
-      // Force tags and plugins model to re-evaluate
-      root.tagsRefreshCounter++;
-      root.availablePluginsRefreshCounter++;
-
-      // Manually trigger update check after a small delay to ensure all registries are loaded
-      Qt.callLater(function () {
-        Service.checkForUpdates();
-      });
-    }
   }
 }

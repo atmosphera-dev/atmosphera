@@ -178,8 +178,16 @@ class Probe:
                 self.ipc("catalogProbe", "manualRefresh")
                 stream.write(data)
             self.wait("obsolete reply cannot publish or complete the manual check",
-                      lambda state: not state["fetching"] and state["manual"] is not None and
+                       lambda state: not state["fetching"] and state["manual"] is not None and
                        {row["source"] for row in state["catalog"] if row["id"] == PLUGIN} == {current})
+
+    def available_refresh(self, url):
+        with self.running():
+            self.ipc("catalogProbe", "observeAvailableRefresh", url)
+            self.wait("open Available tab observed catalog publication",
+                      lambda state: state["availableRefreshStarts"] is not None, required=True)
+            self.check("catalog publication does not start a second refresh from Available",
+                       self.snapshot()["availableRefreshStarts"] == 1, self.snapshot())
 
     def local_install(self, urls):
         sourced = {hashlib.sha256(url.encode()).hexdigest()[:6] + ":" + PLUGIN for url in urls}
@@ -270,6 +278,9 @@ def main():
     late = Probe(work / "late", source)
     late.late_reply(*urls)
     failures.extend(late.errors)
+    available = Probe(work / "available", source)
+    available.available_refresh(urls[1])
+    failures.extend(available.errors)
     cleanup = Probe(work / "cleanup", source)
     cleanup.failed_quit_endpoint()
     failures.extend(cleanup.errors)
