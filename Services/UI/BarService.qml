@@ -24,6 +24,36 @@ Singleton {
 
   property var readyBars: ({})
 
+  readonly property string globalBarEdge: Settings.getBarPositionForScreen()
+  property list<QtObject> _barContentWindows: []
+
+  function registerBarContentWindow(window: QtObject): void {
+    if (!_barContentWindows.includes(window))
+      _barContentWindows = [..._barContentWindows, window];
+  }
+
+  function unregisterBarContentWindow(window: QtObject): void {
+    _barContentWindows = _barContentWindows.filter(function keepOtherWindow(candidate) {
+      return candidate !== window;
+    });
+  }
+
+  function barPlacementFor(screenName: string): var {
+    // Read the same properties that size and show the actual bar surface.
+    // Keep the window and its mutable state inside the shell.
+    for (const window of _barContentWindows) {
+      if (window?.screen?.name === screenName && window.visible)
+        return Object.freeze({
+                               edge: window.barPosition,
+                               thickness: window.barHeight
+                             });
+    }
+    return Object.freeze({
+                           edge: "none",
+                           thickness: 0
+                         });
+  }
+
   // Revision counter - increment when widget list structure changes (add/remove/reorder)
   // This triggers Bar.qml to re-sync its ListModels
   property int widgetsRevision: 0

@@ -19,6 +19,7 @@ QtObject {
   readonly property string pluginId: base ? base.pluginId : ""
   readonly property string pluginDir: base ? base.pluginDir : ""
   readonly property string dataDir: base ? base.dataDir : ""
+  readonly property var globalBarEdge: base?.globalBarEdge
   readonly property var theme: base?.theme ?? null
   property var manifest: base ? base.manifest : ({})
 
@@ -234,6 +235,10 @@ QtObject {
 
   function layoutFor(item: Item): var {
     return ViewLayout.layoutFor(item);
+  }
+
+  function barPlacementFor(screenName: string): var {
+    return base?.barPlacementFor(screenName);
   }
 
   function showContextMenu(item: Item, itemsOrBuilder, onTriggered, options): bool {
