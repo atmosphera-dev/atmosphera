@@ -2238,6 +2238,9 @@ Singleton {
                 function _feedbackCurrent(): bool {
                   return root.getPluginAPI(api.pluginId) === api && root.canPresentPlugin(api.pluginId);
                 }
+                function _reloadOwnerCurrent(): bool {
+                  return root.getPluginAPI(api.pluginId) === api && !root._retiringPlugins[api.pluginId];
+                }
                 readonly property PluginDetachedFeedback _detachedFeedback: PluginDetachedFeedback {
                   owner: api
                   revision: api
@@ -2292,6 +2295,11 @@ Singleton {
                     if (owner?._feedbackCurrent())
                       itemOrCallback(false);
                   });
+                }
+                function requestProfileThemeReload(callback): bool {
+                  const owner = api;
+                  // Replacement staging suspends new requests, not receipts for the serving revision.
+                  return ShellRequests.requestProfileThemeReload(manifest?.entryPoints?.main, owner._feedbackCurrent, AtmoColor.reloadFromDisk, callback, () => !!owner && owner._reloadOwnerCurrent());
                 }
                 property var settingsOwner: null
                 property int _pendingSettingsSaves: 0
