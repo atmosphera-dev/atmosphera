@@ -31,7 +31,9 @@ PanelWindow {
     Logger.d("BarContentWindow", "Bar content window created for screen:", barWindow.screen?.name);
     if (!isHidden)
       contentLoaded = true;
+    BarService.registerBarContentWindow(barWindow);
   }
+  Component.onDestruction: BarService.unregisterBarContentWindow(barWindow)
 
   // Wayland layer configuration
   WlrLayershell.namespace: "atmosphera-bar-content-" + (barWindow.screen?.name || "unknown")

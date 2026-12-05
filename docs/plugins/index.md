@@ -492,6 +492,27 @@ it is `bottom`, bar sizes, font size, available width and border width are
 zero, and bar booleans are false. A panel without a bar still has its own
 work area.
 
+Detached plugin windows have no Item mounted in a bar or panel. In an
+installed plugin's Main or placed runtime API, bind to
+`pluginApi.barPlacementFor(screenName)` for the selected output instead:
+
+```qml
+readonly property var barPlacement: pluginApi.barPlacementFor(panelScreen?.name ?? "")
+```
+
+The result contains only `edge` (`top`, `bottom`, `left`, `right`, or `none`)
+and `thickness` (the bar's cross-axis size in logical pixels, without margins).
+A hidden or absent bar, including an unknown output, gives `none` and `0`.
+The binding updates when the native bar moves, resizes, appears, or hides.
+Each result is immutable; retain the binding, not a one-time result. Use
+`layoutFor(item)` for a mounted view's own layout.
+
+`pluginApi.globalBarEdge` is a live, read-only view of the configured global
+edge (`top`, `bottom`, `left`, or `right`). It ignores output overrides and
+whether any bar is visible. Bind to it on installed runtime APIs or native
+plugin settings pages when a control deliberately follows the global setting,
+not the output that hosts the control.
+
 **Identity and manifest**
 - **`pluginId`** — Unique plugin identifier
 - **`pluginDir`** — Plugin directory path

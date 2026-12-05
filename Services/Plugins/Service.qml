@@ -2218,6 +2218,7 @@ Singleton {
                 readonly property string pluginId: selectedPluginId
                 readonly property string pluginDir: selectedPluginDir
                 readonly property string dataDir: Registry.getPluginDataDir(selectedPluginId)
+                readonly property string globalBarEdge: BarService.globalBarEdge
                 readonly property PluginThemeSource.Values theme: root.nativeTheme
                 readonly property PluginWallpaperApi wallpaper: PluginWallpaperApi {
                   currentRoute: screenName => WallpaperService.getWallpaper(screenName, true)
@@ -2236,6 +2237,9 @@ Singleton {
                 }
                 function layoutFor(item: Item): var {
                   return ViewLayout.layoutFor(item);
+                }
+                function barPlacementFor(screenName: string): var {
+                  return BarService.barPlacementFor(screenName);
                 }
                 function showContextMenu(item: Item, itemsOrBuilder, onTriggered, options): bool {
                   return ViewLayout.showContextMenu(api, item, itemsOrBuilder, onTriggered, options);
