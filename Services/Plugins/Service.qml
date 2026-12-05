@@ -877,6 +877,14 @@ Singleton {
             property var shellRequestScreenDetector: null
             property var _pendingShellRequest: null
 
+            function openPluginSettingsOnCurrentScreen(owner, current): bool {
+              function present(output) {
+                const popup = PanelService.getPluginPopupMenuWindow(output);
+                return !!popup && current() && BarService.openPluginSettingsIn(popup, output, owner.manifest, current);
+              }
+              return dispatchMainShellRequest(owner, present, null);
+            }
+
             function dispatchMainShellRequest(owner, dispatch, refused): bool {
               if (!owner._feedbackCurrent())
                 return false;
@@ -2232,8 +2240,10 @@ Singleton {
                 function showContextMenu(item: Item, itemsOrBuilder, onTriggered, options): bool {
                   return ViewLayout.showContextMenu(api, item, itemsOrBuilder, onTriggered, options);
                 }
-                function openSettings(item: Item, options = null): bool {
-                  return ViewLayout.openSettings(api, item, options);
+                function openSettings(itemOrOptions, options = undefined): bool {
+                  if (itemOrOptions instanceof Item)
+                    return ViewLayout.openSettings(api, itemOrOptions, options);
+                  return options === undefined && ViewLayout.openSettingsWithoutItem(api, itemOrOptions, PluginInstances.openPanelPresentation, root.openPluginSettingsOnCurrentScreen);
                 }
                 function _feedbackCurrent(): bool {
                   return root.getPluginAPI(api.pluginId) === api && root.canPresentPlugin(api.pluginId);

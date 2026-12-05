@@ -89,7 +89,7 @@ QtObject {
     return PanelService.prepareCapture(screen, callback, shellRequestCurrent());
   }
 
-  function openSettings(item: Item, options = null): bool {
+  function openSettings(item: Item, options = null, requestCurrent = null): bool {
     const requester = api;
     if (!accepts(requester, item) || !canOpenSettings)
       return false;
@@ -100,7 +100,7 @@ QtObject {
     const host = root;
     const sourceView = view;
     const sourceScreen = screen;
-    const current = () => !!host && host.view === sourceView && host.screen === sourceScreen && host.placementKey === key && host.accepts(requester, item);
+    const current = () => !!host && host.view === sourceView && host.screen === sourceScreen && host.placementKey === key && host.accepts(requester, item) && (!requestCurrent || requestCurrent());
     if (openNativeSettings)
       return openNativeSettings() !== false;
     const closePanel = options?.closeSource === true ? closeSourcePanel : null;

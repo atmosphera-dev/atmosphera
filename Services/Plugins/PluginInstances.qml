@@ -135,6 +135,13 @@ Singleton {
     // influence invocation selection. Prefer the newest hosted instance.
     return _latestApi(base, record => !!record.api.panelHost)?.panelOpenScreen ?? null;
   }
+  function openPanelPresentation(base) {
+    const api = _latestApi(base, function ownsOpenPanel(record) {
+      const host = record.api.panelHost;
+      return host?.currentPluginApi === record.api && host._pluginPresentation.available;
+    });
+    return api?.panelHost?._pluginPresentation ?? null;
+  }
   function _latestApi(base, matches) {
     void invocationRevision;
     void revision;

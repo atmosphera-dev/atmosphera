@@ -27,6 +27,17 @@ function openSettings(api, item, options) {
   return presentationFor(api, item)?.openSettings(item, options) ?? false;
 }
 
+function openSettingsWithoutItem(api, options, findPanel, openOnCurrentScreen) {
+  function current() {
+    return !!api && api._feedbackCurrent() && api.settingsContext?.current();
+  }
+
+  if (options?.closeSource !== true || !current() || !api.manifest?.entryPoints?.settings)
+    return false;
+  const source = findPanel(api);
+  return source ? source.openSettings(source.view, options, current) : openOnCurrentScreen(api, current);
+}
+
 function containsVisibleItem(view, item) {
   if (!item?.visible)
     return false;
