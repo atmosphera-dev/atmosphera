@@ -86,7 +86,7 @@ function migrationPlan(pending, seen, texts, retired, carousel, reportError) {
             }
         }
         seen.push(id);
-        notices.push(retirement.notice);
+        notices.push({message: retirement.notice, destination: retirement.destination});
     }
     return { changes, notices };
 }
@@ -110,6 +110,12 @@ function availablePlugins(rows, retired, downloaded, enabled) {
     });
 }
 
-function noticeMessage(noticeKeys, translate) {
-    return noticeKeys.map(key => translate(key)).join("\n");
+function noticeMessage(notices, translate) {
+    return notices.map(notice => translate(notice.message)).join("\n");
+}
+
+function noticeDestination(notices) {
+    // When both kinds retire during the same boot, keep one toast and point
+    // to the explicitly configured destination. Wallpaper is the legacy route.
+    return notices.find(notice => notice.destination)?.destination ?? "wallpaper";
 }
