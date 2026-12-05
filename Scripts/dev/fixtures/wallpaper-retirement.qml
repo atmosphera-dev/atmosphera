@@ -7,8 +7,9 @@ import qs.Services.UI
 ShellRoot {
   id: root
 
-  readonly property var retiredIds: ["parallax-wallpaper", "wallpaper-carousel", "wallcards"]
+  readonly property var retiredIds: ["parallax-wallpaper", "wallpaper-carousel", "wallcards"].concat(Quickshell.env("ATMOSPHERA_RETIREMENT_TEST_MANAGER") === "1" ? ["plugin-manager"] : [])
   property var notices: []
+  property var managerNotices: []
   property int readyTicks: 0
   property var loadedAtStartup: null
   property var explicitLoads: ({})
@@ -24,13 +25,16 @@ ShellRoot {
   Connections {
     target: ToastService
     function onNotify(title, description, icon, type, duration, actionLabel, actionCallback) {
-      if (title === I18n.tr("toast.wallpaper-retired"))
-        root.notices.push({
-                            description,
-                            type,
-                            actionLabel,
-                            actionable: typeof actionCallback === "function"
-                          });
+      const record = {
+        description,
+        type,
+        actionLabel,
+        actionable: typeof actionCallback === "function"
+      };
+      if (title === I18n.tr("toast.wallpaper-retired") || title === I18n.tr("toast.plugins-retired"))
+        root.notices.push(record);
+      if (description.includes("Plugin Manager has been retired"))
+        root.managerNotices.push(record);
     }
   }
 
@@ -76,6 +80,7 @@ ShellRoot {
                                                       errors: Object.keys(Service.pluginErrors),
                                                       browser: Service.availablePlugins.map(row => row.key),
                                                       notices: root.notices,
+                                                      managerNotices: root.managerNotices,
                                                       receipt: wallpaper.retiredPlugins ?? [],
                                                       parallax: wallpaper.parallax ? {
                                                                                        enabled: wallpaper.parallax.enabled,

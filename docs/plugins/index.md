@@ -783,6 +783,9 @@ plugin records for itself: caches, last-known values, counters.
   Commands from disabled installs or for already configured shell corners remain
   available in that backup. Failed reads, backup or settings saves leave the
   migration pending and the plugin installed for a later start.
+- `plugin-manager` is retired in 0.14. The shell disables installed copies at
+  startup without removing their files or settings. Install plugins via
+  Settings -> Plugins -> Available.
 
 ## Example Plugin
 

@@ -10,7 +10,7 @@ from workspace_guard import require_disk_backed_paths
 QML = r'''
 import QtQuick
 import Quickshell
-import "Services/Plugins/WallpaperRetirement.js" as Retirement
+import "Services/Plugins/PluginRetirement.js" as Retirement
 
 ShellRoot {
   Timer {

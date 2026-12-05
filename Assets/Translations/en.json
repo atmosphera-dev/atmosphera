@@ -2303,6 +2303,8 @@
     "lockscreen-plugin-missing-desc": "The configured lock screen plugin ({id}) is not installed; using the built-in lock screen.",
     "plugin-widget-added": "Plugin widget added",
     "wallpaper-retired": "Wallpaper plugins retired",
+    "plugins-retired": "Plugins retired",
+    "plugin-manager-retired": "Plugin Manager has been retired. Install plugins from Settings -> Plugins -> Available.",
     "wallpaper-retired-parallax": "Parallax Wallpaper is built into Atmosphera. Vertical motion is not available in 0.14.",
     "wallpaper-retired-carousel": "Wallpaper Carousel is built into Atmosphera.",
     "wallpaper-retired-wallcards": "Wallcards has been retired.",
