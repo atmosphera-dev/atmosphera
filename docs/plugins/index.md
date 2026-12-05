@@ -497,7 +497,8 @@ installed plugin's Main or placed runtime API, bind to
 `pluginApi.barPlacementFor(screenName)` for the selected output instead:
 
 ```qml
-readonly property var barPlacement: pluginApi.barPlacementFor(panelScreen?.name ?? "")
+// Replace DP-1 with the selected output's name.
+readonly property var barPlacement: pluginApi.barPlacementFor("DP-1")
 ```
 
 The result contains only `edge` (`top`, `bottom`, `left`, `right`, or `none`)
