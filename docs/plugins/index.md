@@ -318,7 +318,13 @@ to have the host close that panel only after the editor is presented. A refused
 request or cancelling a dirty dialog's discard prompt leaves the panel open.
 With the option omitted (or on other surfaces), `openSettings` does not close
 the source view. Main, settings pages, retired views and items outside a
-compatible host cannot use these requests.
+compatible host cannot use the item-based requests.
+
+From Main (for example, in an IPC handler), use
+`pluginApi.openSettings({ closeSource: true })` without an Item. The host opens
+the plugin-wide editor on the plugin's own open panel's screen and closes only
+that panel after the editor is presented. If the plugin has no open panel, the
+host opens the editor on the current screen without closing any plugin panel.
 
 ### Toasts and tooltips (since 0.14)
 
