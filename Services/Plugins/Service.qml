@@ -7,10 +7,10 @@ import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import "../../Helpers/SettingsListCommands.js" as Lists
 import "../../Helpers/WallpaperOutput.js" as WallpaperOutput
 import "PluginLoadReceipt.js" as Receipts
+import "PluginRetirement.js" as PluginRetirement
 import "PluginSettingsRead.js" as SettingsRead
 import "PluginShellRequests.js" as ShellRequests
 import "PluginViewLayout.js" as ViewLayout
-import "WallpaperRetirement.js" as WallpaperRetirement
 import qs.Commons
 import qs.Modules.Panels.Settings
 import qs.Services
@@ -842,7 +842,7 @@ Singleton {
             property int _catalogStateRevision: 0
             readonly property var availablePlugins: {
               void (_catalogStateRevision);
-              return WallpaperRetirement.availablePlugins(_catalogRows, Registry.isRetired, Registry.isPluginDownloaded, Registry.isPluginEnabled);
+              return PluginRetirement.availablePlugins(_catalogRows, Registry.isRetired, Registry.isPluginDownloaded, Registry.isPluginEnabled);
             }
             onAvailablePluginsChanged: availablePluginsUpdated()
 
@@ -933,17 +933,25 @@ Singleton {
               SettingsPanelService.openToTab(SettingsPanel.Tab.Wallpaper, -1, Quickshell.screens[0]);
             }
 
-            function showWallpaperRetirementNotice(noticeKeys) {
+            function openAvailablePlugins() {
+              SettingsPanelService.openToTab(SettingsPanel.Tab.Plugins, 1, Quickshell.screens[0]);
+            }
+
+            function showRetirementNotice(notices) {
               // A single toast covers every retired plugin even when new toasts replace older ones.
-              ToastService.showNotice(I18n.tr("toast.wallpaper-retired"), WallpaperRetirement.noticeMessage(noticeKeys, I18n.tr), "", 12000, I18n.tr("toast.open-wallpaper-settings"), root.openWallpaperSettings);
+              const description = PluginRetirement.noticeMessage(notices, I18n.tr);
+              if (PluginRetirement.noticeDestination(notices) === "available-plugins")
+                ToastService.showNotice(I18n.tr("toast.plugins-retired"), description, "", 12000, I18n.tr("panels.plugins.open-plugins-tab"), root.openAvailablePlugins);
+              else
+                ToastService.showNotice(I18n.tr("toast.wallpaper-retired"), description, "", 12000, I18n.tr("toast.open-wallpaper-settings"), root.openWallpaperSettings);
             }
 
             // Listen for PluginRegistry to finish loading
             Connections {
               target: Registry
 
-              function onWallpaperPluginsRetired(noticeKeys) {
-                root.showWallpaperRetirementNotice(noticeKeys);
+              function onPluginsRetired(notices) {
+                root.showRetirementNotice(notices);
               }
 
               function onPluginsChanged() {

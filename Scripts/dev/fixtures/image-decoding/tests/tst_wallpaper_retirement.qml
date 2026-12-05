@@ -1,6 +1,6 @@
 import QtTest
 import "../../../../../Helpers/PluginProfileMigration.js" as PluginProfileMigration
-import "../../../../../Services/Plugins/WallpaperRetirement.js" as Retirement
+import "../../../../../Services/Plugins/PluginRetirement.js" as Retirement
 
 TestCase {
   name: "WallpaperRetirement"
@@ -116,7 +116,8 @@ TestCase {
         notice: "b-notice"
       },
       notice: {
-        notice: "n-notice"
+        notice: "n-notice",
+        destination: "available-plugins"
       }
     };
     const seen = ["seen"];
@@ -128,7 +129,9 @@ TestCase {
                                               speed: 5
                                             }, key => failures.push(key));
     compare(result.changes, [["carousel.speed", 0]]);
-    compare(result.notices, ["c-notice", "n-notice"]);
+    compare(result.notices.map(notice => notice.message), ["c-notice", "n-notice"]);
+    compare(Retirement.noticeDestination(result.notices), "available-plugins");
+    compare(Retirement.noticeDestination(result.notices.slice(0, 1)), "wallpaper");
     compare(seen, ["seen", "carousel", "notice"]);
     compare(failures, ["b"]);
   }
@@ -181,6 +184,13 @@ TestCase {
               }
             ]);
     compare(rows[0].downloaded, undefined);
-    compare(Retirement.noticeMessage(["first", "second"], key => "translation:" + key), "translation:first\ntranslation:second");
+    compare(Retirement.noticeMessage([
+                                       {
+                                         message: "first"
+                                       },
+                                       {
+                                         message: "second"
+                                       }
+                                     ], key => "translation:" + key), "translation:first\ntranslation:second");
   }
 }

@@ -7,7 +7,7 @@ import Quickshell.Io
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import "../../Helpers/PluginProfileMigration.js" as PluginProfileMigration
 import "../../Helpers/sha256.js" as Crypto
-import "WallpaperRetirement.js" as WallpaperRetirement
+import "PluginRetirement.js" as PluginRetirement
 import qs.Commons
 
 Singleton {
@@ -18,8 +18,8 @@ Singleton {
 
   readonly property int currentVersion: 6
   readonly property var _retiredPlugins: JSON.parse(retiredPluginFile.text())
-  property bool _retiringWallpaperPlugins: false
-  signal wallpaperPluginsRetired(var noticeKeys)
+  property bool _retiringPlugins: false
+  signal pluginsRetired(var notices)
 
   FileView {
     id: retiredPluginFile
@@ -28,7 +28,7 @@ Singleton {
   }
 
   function isRetired(pluginKey) {
-    return WallpaperRetirement.isRetired(root._retiredPlugins, root._retirementPluginId(pluginKey));
+    return PluginRetirement.isRetired(root._retiredPlugins, root._retirementPluginId(pluginKey));
   }
 
   function _retirementPluginId(pluginKey) {
@@ -1186,7 +1186,7 @@ Singleton {
         root._pendingDataCleanup = pending;
         root.previousVersions = previous;
         root.installedPlugins = installed;
-        root._retireWallpaperPlugins(installed);
+        root._retirePlugins(installed);
         for (const key of Object.keys(root._pluginWorkingCopies)) {
           if (!root.isPluginDownloaded(key))
             root.selectPluginWorkingCopy(key, "");
@@ -1203,47 +1203,48 @@ Singleton {
     Qt.callLater(root._pumpRegistry);
   }
 
-  function _retireWallpaperPlugins(installed) {
-    const plan = WallpaperRetirement.collectCandidates(installed, root.pluginStates, root._retiredPlugins, root._retirementPluginId);
+  function _retirePlugins(installed) {
+    const plan = PluginRetirement.collectCandidates(installed, root.pluginStates, root._retiredPlugins, root._retirementPluginId);
     if (plan.disabled)
       root.save();
-    if (root._retiringWallpaperPlugins || !plan.candidates.size)
+    if (root._retiringPlugins || !plan.candidates.size)
       return;
-    root._retiringWallpaperPlugins = true;
+    root._retiringPlugins = true;
     root._whenSettingsLoaded(function readRetirementSettings(ready) {
-      root._readWallpaperRetirementSettings(ready, plan.candidates);
+      root._readRetirementSettings(ready, plan.candidates);
     });
   }
 
-  function _readWallpaperRetirementSettings(ready, candidates) {
+  function _readRetirementSettings(ready, candidates) {
     if (!ready) {
-      root._retiringWallpaperPlugins = false;
+      root._retiringPlugins = false;
       return;
     }
+    // Keep the existing durable receipt so earlier migrations do not repeat.
     const seen = Settings.data.wallpaper.retiredPlugins.slice();
-    const plan = WallpaperRetirement.readPlan(candidates, seen, root._retiredPlugins, root.getPluginSettingsFile, root.getLegacyPluginSettingsFile);
+    const plan = PluginRetirement.readPlan(candidates, seen, root._retiredPlugins, root.getPluginSettingsFile, root.getLegacyPluginSettingsFile);
     root._readTexts(plan.files, function settleRetirementRead(texts, error) {
-      root._finishWallpaperRetirement(plan.pending, seen, texts, error);
+      root._finishRetirement(plan.pending, seen, texts, error);
     });
   }
 
-  function _reportWallpaperMigrationError(key, exception) {
-    Logger.e("PluginRegistry", "Wallpaper retirement: could not migrate", key, exception);
+  function _reportRetirementMigrationError(key, exception) {
+    Logger.e("PluginRegistry", "Plugin retirement: could not migrate", key, exception);
   }
 
-  function _finishWallpaperRetirement(pending, seen, texts, error) {
+  function _finishRetirement(pending, seen, texts, error) {
     if (error || pending.length === 0) {
-      root._retiringWallpaperPlugins = false;
+      root._retiringPlugins = false;
       if (error)
-        Logger.e("PluginRegistry", "Wallpaper retirement: could not read", error);
+        Logger.e("PluginRegistry", "Plugin retirement: could not read", error);
       return;
     }
     const {
       changes,
       notices
-    } = WallpaperRetirement.migrationPlan(pending, seen, texts, root._retiredPlugins, Settings.data.wallpaper.carousel, root._reportWallpaperMigrationError);
+    } = PluginRetirement.migrationPlan(pending, seen, texts, root._retiredPlugins, Settings.data.wallpaper.carousel, root._reportRetirementMigrationError);
     if (!notices.length) {
-      root._retiringWallpaperPlugins = false;
+      root._retiringPlugins = false;
       return;
     }
     // Save the receipt in the same settings section as the migrated tuning.
@@ -1259,11 +1260,11 @@ Singleton {
     for (const [path, value] of changes)
       write(path, value);
     Settings.saveSelected(changes.map(([path]) => ["wallpaper", ...path.split(".")]), function settleRetirementSave(result) {
-      root._retiringWallpaperPlugins = false;
-      if (WallpaperRetirement.finishSave(result.status, changes, previous, read, write)) {
-        root.wallpaperPluginsRetired(notices);
+      root._retiringPlugins = false;
+      if (PluginRetirement.finishSave(result.status, changes, previous, read, write)) {
+        root.pluginsRetired(notices);
       } else {
-        Logger.e("PluginRegistry", "Wallpaper retirement: could not save settings");
+        Logger.e("PluginRegistry", "Plugin retirement: could not save settings");
       }
     });
   }
