@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from qml_lexer import IDENT, NUMBER, lex
+from qml_lexer import CONTROL_HEADERS, IDENT, NUMBER, REGEX_KEYWORDS, lex
 
 
 THEME = "pluginApi.theme"
@@ -56,6 +56,10 @@ PREFIXES = {route[:n] for route in ROUTES for n in range(1, len(route) + 1)}
 OPERATORS = ("...", "===", "!==", "??=", "&&=", "||=", "?.", "??", "&&", "||", "=>", "==",
              "!=", ">=", "<=", "+=", "-=", "*=", "/=", "++", "--")
 PAIRS = {"(": ")", "[": "]", "{": "}"}
+# Tokens that can continue an expression across a newline rather than
+# triggering automatic semicolon insertion.
+CONTINUATIONS = {".", "?.", "(", "[", "`", "?", "??", "||", "&&", "=", "+", "-", "*", "/", "%", "&", "|", "^",
+                 "==", "===", "!=", "!==", "<", ">", "<=", ">=", "in", "instanceof"}
 
 
 @dataclass(frozen=True)
@@ -83,6 +87,16 @@ class Assessment:
     retired: set = field(default_factory=set)
     imports: list = field(default_factory=list)
     unsafe: list = field(default_factory=list)
+
+
+@dataclass
+class Write:
+    start: int
+    end: int
+    block: int
+    execution: int
+    replaces: bool
+    facts: set = field(default_factory=set)
 
 
 def string_value(text):
@@ -202,6 +216,7 @@ class Source:
         self.tokens = [word for word, _ in stream]
         self.lines = [line for _, line in stream]
         self.pairs, self.outside = groups(self.tokens)
+        self.openings = {end: start for start, end in self.pairs.items()}
         self.skip = set()
         self.imports = []
         self.exports = []
@@ -211,6 +226,9 @@ class Source:
         self.parameters = {}
         self.function_bodies = set()
         self.initializers = []
+        self.mutable = set()
+        self.initializer_heads = {}
+        self.writes = {}
         self.globals = defaultdict(set)
         self.facts = defaultdict(set)
         self.scope = []
@@ -218,6 +236,7 @@ class Source:
             self.scope.append(parent if self.token(parent) == "{" else self.scope[parent] if parent >= 0 else -1)
         self.read_imports()
         self.read_declarations()
+        self.read_writes()
 
     def inherits_qml_imports(self):
         return (self.path.suffix == ".js" and not self.imports
@@ -329,6 +348,7 @@ class Source:
                 for start, _ in self.arguments(opening):
                     self.declare(start, body)
                     params.append((body, self.token(start)))
+                    self.mutable.add(params[-1])
                 if name is not None:
                     self.declare(name, scope)
                     binding = (scope, self.token(name))
@@ -349,6 +369,7 @@ class Source:
                     self.function_bodies.add(i)
                     for param in params:
                         self.declare(param, i)
+                        self.mutable.add((i, self.token(param)))
                     for j in range(i + 1, end):
                         if self.scope[j] == scope or self.scope[j] == i + 1:
                             self.scope[j] = i
@@ -365,6 +386,10 @@ class Source:
                 while IDENT.fullmatch(self.token(j)):
                     equals = self.token(j + 1) == "="
                     self.declare(j, binding_scope, j + 2 if equals else None)
+                    if token != "const":
+                        self.mutable.add((binding_scope, self.token(j)))
+                        if equals:
+                            self.initializer_heads[j + 2] = i
                     if self.token(i - 1) == "export":
                         self.exports.append((self.token(j), self.token(j)))
                     end = self.expression_end(j + 2) if equals else j + 1
@@ -392,18 +417,104 @@ class Source:
         while i < len(self.tokens):
             if self.token(i) in (",", ";", ")", "]", "}"):
                 break
-            if i > start and self.lines[i] > self.lines[i - 1] and self.token(i) not in (".", "?.", "??", "||", "&&"):
+            if i > start and self.lines[i] > self.lines[i - 1] and self.token(i) not in CONTINUATIONS:
                 break
             i = self.pairs.get(i, i) + 1
         return i
 
-    def lookup(self, scope, name):
+    def binding(self, scope, name):
         while scope >= 0:
             if name in self.declared[scope]:
-                return self.facts[self.declared[scope][name]]
+                return self.declared[scope][name]
             scope = self.scope[scope]
-        if name in self.declared[-1]:
-            return self.facts[self.declared[-1][name]]
+        return self.declared[-1].get(name)
+
+    def execution(self, index):
+        scope = self.scope[index]
+        while scope >= 0 and scope not in self.function_bodies:
+            scope = self.scope[scope]
+        return scope
+
+    def header_ending(self, index):
+        opening = self.openings.get(index, -1)
+        owner = opening - 1
+        if self.token(owner) == "await" and self.token(owner - 1) == "for":
+            owner -= 1
+        name = self.token(owner)
+        return name if name in CONTROL_HEADERS and self.token(owner - 1) not in (".", "?.") else ""
+
+    def statement_head(self, index):
+        block = self.outside[index]
+        if block >= 0 and (self.token(block) != "{" or self.header_ending(block - 1) == "switch"):
+            return False
+        previous = self.token(index - 1)
+        if index == 0 or previous in ("{", "}", ";"):
+            return True
+        # A newline may terminate a statement, but not a control header or
+        # an unfinished expression (e.g. `condition &&\n alias = local`).
+        return (self.lines[index] > self.lines[index - 1] and not self.header_ending(index - 1)
+                and (previous in (")", "]", "++", "--", "<regex>") or previous.startswith(("'", '"'))
+                     or NUMBER.fullmatch(previous)
+                     or IDENT.fullmatch(previous) and previous not in REGEX_KEYWORDS))
+
+    def write(self, head, start):
+        end = self.expression_end(start)
+        first = self.token(start)
+        # Only the forms understood by the literal resolver can replace old
+        # facts. An unmodelled call or expression could return the old value.
+        literal = (first in ("{", "[") and self.pairs.get(start, -1) + 1 == end
+                   or first.startswith(("'", '"')) and start + 1 == end
+                   or NUMBER.fullmatch(first) and start + 1 == end)
+        direct = IDENT.fullmatch(first) and self.chain(start)[1] == end
+        return Write(start, end, self.outside[head], self.execution(head),
+                     bool((literal or direct) and self.statement_head(head)))
+
+    def read_writes(self):
+        """Version lexical mutable aliases, not runtime QML property bindings."""
+        writes = defaultdict(list)
+        for i in self.references():
+            if self.token(i + 1) != "=":
+                continue
+            binding = self.binding(self.scope[i], self.token(i))
+            if binding in self.mutable:
+                writes[binding].append(self.write(i, i + 2))
+                self.skip.add(i)  # this use replaces the binding, it does not read it
+        for binding, start in self.initializers:
+            if binding in writes and start in self.initializer_heads:
+                writes[binding].append(self.write(self.initializer_heads[start], start))
+        self.writes = writes
+
+    def reaching_facts(self, binding, index):
+        writes = self.writes.get(binding, ())
+        seed = self.facts[binding]
+        if not writes:
+            return seed
+        if index is None:
+            return seed.union(*(write.facts for write in writes))
+        blocks = {-1}
+        parent = self.outside[index]
+        while parent >= 0:
+            blocks.add(parent)
+            parent = self.outside[parent]
+        execution = self.execution(index)
+        # An earlier write in this statement list or an enclosing list is
+        # definite. Branches outside that path and other functions may add
+        # candidate facts but cannot kill it. No interprocedural ordering.
+        cutoff = max((write.end for write in writes if write.replaces and write.execution == execution
+                      and write.block in blocks and write.end <= index), default=-1)
+        # A write later in a braced loop can reach the next iteration unless
+        # a write in that iteration already replaces the value before the use.
+        loops = [(block, self.pairs[block]) for block in blocks
+                 if block in self.pairs and cutoff <= block and self.token(block) == "{"
+                 and (self.token(block - 1) == "do" or self.header_ending(block - 1) in ("for", "while"))]
+        return (set() if cutoff >= 0 else set(seed)).union(*(
+            write.facts for write in writes if write.execution != execution or cutoff <= write.end <= index
+            or any(start < write.end <= end for start, end in loops)))
+
+    def lookup(self, scope, name, index=None):
+        binding = self.binding(scope, name)
+        if binding is not None:
+            return self.reaching_facts(binding, index)
         if name in self.objects:
             return {("object", self, self.objects[name])}
         return self.globals[name]
@@ -533,7 +644,7 @@ class Payload:
 
     def resolve(self, doc, start):
         """Facts for a literal chain, and any retired prefix it reaches."""
-        values = set(doc.lookup(doc.scope[start], doc.token(start)))
+        values = set(doc.lookup(doc.scope[start], doc.token(start), start))
         names, end = doc.chain(start)
         routes = {value[1] for value in values if value[0] == "native" and value[1] in ROUTES}
         for name in names:
@@ -587,10 +698,16 @@ class Payload:
                 for name, public in doc.exports:
                     add(self.public[doc.export_key][public], doc.lookup(-1, name))
                 for binding, start in doc.initializers:
-                    if start < len(doc.tokens):
+                    if binding not in doc.writes and start < len(doc.tokens):
                         facts, end, _ = self.resolve(doc, start)
                         if end == doc.expression_end(start):
                             add(doc.facts[binding], facts)
+                for writes in doc.writes.values():
+                    for write in writes:
+                        if write.start < len(doc.tokens):
+                            facts, end, _ = self.resolve(doc, write.start)
+                            if end == write.end:
+                                add(write.facts, facts)
                 for i in indices:
                     facts, end, _ = self.resolve(doc, i)
                     opening = end + (doc.token(end) == "?.")

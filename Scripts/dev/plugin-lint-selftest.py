@@ -346,6 +346,81 @@ function toast() { UI.TooltipService.hide() }
             self.assertTrue(any(finding.startswith(f"one/{line}; use ") for finding in findings), (line, findings))
         self.assertFalse(any("View.qml:12:" in finding for finding in findings), findings)
 
+    def test_alias_reassignment_respects_statement_order(self):
+        self.plugin("one", {
+            "Main.qml": '''import QtQuick
+import qs.Services.UI as UI
+Item {
+  function sample(local, flag) {
+    let panels = UI.PanelService
+    panels.getPanel("before")
+    if (flag) panels = local
+    panels.getPanel("after-conditional")
+    if (flag) { let panels = local; panels = local }
+    panels.getPanel("after-shadow")
+    panels = local
+    panels.getPanel("after-overwrite")
+    const forwarded = panels
+    forwarded.getPanel("forwarded-local")
+    panels = UI.PanelService
+    panels.getPanel("after-rebind")
+  }
+}
+''',
+            "script.mjs": '''import { PanelService } from "qs.Services.UI";
+let panels = PanelService;
+panels = {};
+panels.getPanel("after-overwrite");
+function untouched() { let panels = PanelService; panels.getPanel("untouched"); }
+''',
+            "branches.js": '''.import qs.Services.UI 1.0 as UI
+function sample(local, flag) {
+  var panels = UI.PanelService;
+  if (flag)
+    panels = local;
+  panels.getPanel("after-unbraced-conditional");
+  panels = local;
+  while (flag()) {
+    panels.getPanel("from-previous-iteration");
+    panels = UI.PanelService;
+  }
+  if (flag()) {
+    panels = local;
+    panels.getPanel("after-branch-overwrite");
+  }
+}
+''',
+        })
+        self.assertEqual(self.source_findings(), [
+            f"one/{location}: retired plugin route qs.Services.UI.PanelService.getPanel; "
+            "use pluginApi.requestShellPanel / pluginApi.isShellPanelOpen"
+            for location in ("Main.qml:6", "Main.qml:8", "Main.qml:10", "Main.qml:16",
+                             "branches.js:6", "branches.js:9", "script.mjs:5")
+        ])
+
+    def test_regex_after_control_header_is_not_source(self):
+        self.plugin("one", {
+            "Main.qml": '''import QtQuick
+import qs.Services.UI as UI
+Item {
+  function sample(flag, value) {
+    if ((flag)) /* comment */ /UI.PanelService.getPanel/.test(value);
+    while (flag) /[\\/]UI.PanelService.getPanel/.test(value);
+    for (; flag;) /UI.PanelService.getPanel/.test(value);
+    if (flag) /UI.PanelService.getPanel/.test(value); else /UI.PanelService.getPanel/.test(value);
+    const nested = `${flag ? (() => { if (flag) /UI.PanelService.getPanel/.test(value); }) : 0}`;
+    return value() / UI.PanelService.getPanel("division");
+  }
+  function member(obj, flag) { return obj.if(flag) / UI.PanelService.getPanel("division"); }
+}
+''',
+        })
+        self.assertEqual(self.source_findings(), [
+            f"one/Main.qml:{line}: retired plugin route qs.Services.UI.PanelService.getPanel; "
+            "use pluginApi.requestShellPanel / pluginApi.isShellPanelOpen"
+            for line in (10, 12)
+        ])
+
     def test_transitive_local_exports_and_shadowing(self):
         self.plugin("one", {
             "Main.qml": '''import QtQuick
