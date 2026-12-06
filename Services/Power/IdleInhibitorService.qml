@@ -3,7 +3,7 @@ import DBus 1.0
 
 import QtQuick
 import Quickshell
-import Quickshell.Io
+import "../../Helpers" as Helpers
 import qs.Commons
 import qs.Services.UI
 
@@ -23,64 +23,12 @@ Singleton {
   // interface in-process and gates its idle notifier on it). Should the
   // shell ever serve org.freedesktop.ScreenSaver itself, the owner
   // detection here must not self-deal.
-  property bool _fdoAvailable: false
-  property var _fdoCookie: null   // null = not held
-
-  DBus {
+  Helpers.BusLease {
     id: screenSaver
+    bus: SessionBus
     service: "org.freedesktop.ScreenSaver"
-    path: "/org/freedesktop/ScreenSaver"
-    iface: "org.freedesktop.ScreenSaver"
-    connection: SessionBus
-    watchServiceStatus: true
-
-    onServiceAvailableChanged: {
-      root._fdoAvailable = serviceAvailable;
-      if (serviceAvailable) {
-        // Appeared while inhibited (late provider start) — take the cookie now.
-        if (root.isInhibited && root._fdoCookie === null)
-        root._fdoInhibit();
-      } else {
-        // Vanished while held: drop the cookie; the compositor cleans
-        // dead senders itself, and UnInhibit would fail anyway.
-        root._fdoCookie = null;
-      }
-    }
-  }
-
-  function _fdoInhibit() {
-    var reply = screenSaver.call("Inhibit", ["Atmosphera", reason]);
-    if (!reply)
-      return;
-    var done = function () {
-      if (reply.isError)
-        return;
-      var result = reply.values;
-      if (result && result.length > 0) {
-        root._fdoCookie = result[0];
-        Logger.i("IdleInhibitor", "fdo ScreenSaver inhibit held, cookie", root._fdoCookie);
-      }
-    };
-    reply.finished.connect(done);
-    if (reply.isFinished)
-      done();
-  }
-
-  function _fdoRelease() {
-    if (_fdoCookie === null)
-      return;
-    var cookie = _fdoCookie;
-    _fdoCookie = null;
-    var reply = screenSaver.call("UnInhibit", [cookie]);
-    if (!reply)
-      return;
-    var done = function () {
-      if (reply.isError)
-        Logger.w("IdleInhibitor", "fdo ScreenSaver UnInhibit failed");
-    };
-    reply.finished.connect(done);
-    if (reply.isFinished)
-      done();
+    kind: "screensaver"
+    onFailed: error => Logger.w("IdleInhibitor", error)
   }
 
   function init() {
@@ -133,19 +81,12 @@ Singleton {
   // Start system inhibition
   function startInhibition(newReason) {
     reason = newReason;
-
-    if (nativeInhibitorAvailable) {
-      // Native IdleInhibitor in MainScreen handles it via isInhibited binding
-      Logger.d("IdleInhibitor", "Native inhibitor active");
-    } else {
-      startSubprocessInhibition();
-    }
-
     isInhibited = true;
-
-    if (_fdoAvailable && _fdoCookie === null)
-      _fdoInhibit();
-
+    screenSaver.setWanted("/org/freedesktop/ScreenSaver", {
+                            key: newReason,
+                            reason: newReason
+                          });
+    reconcileFallback();
     Logger.i("IdleInhibitor", "Started inhibition:", reason);
   }
 
@@ -154,38 +95,23 @@ Singleton {
     if (!isInhibited)
       return;
 
-    if (!nativeInhibitorAvailable && inhibitorProcess.running) {
-      inhibitorProcess.signal(15); // SIGTERM
-    }
-
     isInhibited = false;
-
-    _fdoRelease();
-
+    screenSaver.setWanted("/org/freedesktop/ScreenSaver", null);
+    reconcileFallback();
     Logger.i("IdleInhibitor", "Stopped inhibition");
   }
 
-  // Subprocess fallback using systemd-inhibit
-  function startSubprocessInhibition() {
-    inhibitorProcess.command = ["systemd-inhibit", "--what=idle", "--why=" + reason, "--mode=block", "sleep", "infinity"];
-    inhibitorProcess.running = true;
+  function reconcileFallback() {
+    const command = isInhibited && !nativeInhibitorAvailable ? ["systemd-inhibit", "--what=idle", "--why=" + reason, "--mode=block", "sleep", "infinity"] : null;
+    inhibitorProcess.setCommand(command);
   }
 
-  // Process for maintaining the inhibition (subprocess fallback only)
-  Process {
+  onNativeInhibitorAvailableChanged: reconcileFallback()
+
+  Helpers.ProcessLease {
     id: inhibitorProcess
-    running: false
-
-    onExited: function (exitCode) {
-      if (isInhibited) {
-        Logger.w("IdleInhibitor", "Inhibitor process exited unexpectedly:", exitCode);
-        isInhibited = false;
-      }
-    }
-
-    onStarted: function () {
-      Logger.d("IdleInhibitor", "Inhibitor process started successfully");
-    }
+    onFailed: error => Logger.w("IdleInhibitor", error)
+    onStarted: command => Logger.d("IdleInhibitor", "Inhibitor process started successfully")
   }
 
   Timer {
@@ -283,10 +209,5 @@ Singleton {
       Logger.i("IdleInhibitor", "Manual inhibition timeout cleared");
       return;
     }
-  }
-
-  // Clean up on shutdown
-  Component.onDestruction: {
-    stopInhibition();
   }
 }
