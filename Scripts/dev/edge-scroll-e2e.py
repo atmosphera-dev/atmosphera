@@ -30,12 +30,13 @@ PROBE = r'''
     function state(): string {
       var widget = BarService.lookupWidget("ControlCenter", "Virtual-1");
       var point = widget ? widget.mapToItem(null, 0, 0) : null;
+      const tip = widget ? ViewLayout.feedbackFor(widget.tooltipApi, widget)?.tip : null;
       return JSON.stringify({ready: Settings.isLoaded, enabled: EdgeScrollService.enabled,
         active: EdgeScrollService.activeZone, progress: EdgeScrollService.progress,
         pulse: EdgeScrollService.stepPulse, reducedMotion: EdgeScrollService.reducedMotion,
         pulseCount: shellRoot.edgePulseCount, reducedPulseFrames: shellRoot.edgeReducedPulseFrames,
         zones: ScreenZonesService.edgeZones, dock: DockGeometryService.revealRect("Virtual-1"),
-        panel: PanelService.openedPanel?.objectName || "", tooltip: TooltipService.activeTooltip?.visible || false,
+        panel: PanelService.openedPanel?.objectName || "", tooltip: tip?.visible === true && tip.targetItem === widget,
         widget: widget ? {x: point.x + 8, y: point.y, width: widget.width, height: widget.height,
                           hovered: widget.hovering} : null});
     }
@@ -388,7 +389,8 @@ def main():
     shell = work / 'shell'
     shutil.copytree(source, shell, ignore=shutil.ignore_patterns('.git', '.envrc', '.qmlls.ini', '__pycache__', '*.bak'))
     owner = probe_owner_path(shell)
-    owner.write_text('import Quickshell.Io\nimport Quickshell.Services.UPower\nimport qs.Services.Power\n' + inject_probe(owner.read_text(), PROBE))
+    owner.write_text('import Quickshell.Io\nimport Quickshell.Services.UPower\nimport qs.Services.Power\n'
+                     'import "Services/Plugins/PluginViewLayout.js" as ViewLayout\n' + inject_probe(owner.read_text(), PROBE))
     screen = shell / 'Modules/MainScreen/MainScreen.qml'
     screen.write_text('import Quickshell.Io\n' + inject_probe(screen.read_text(), SCREEN_PROBE, root_id='root'))
     dock = shell / 'Modules/Dock/Dock.qml'
