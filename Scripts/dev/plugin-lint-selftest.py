@@ -27,7 +27,7 @@ class Regression(unittest.TestCase):
         self.plugin.mkdir()
         self.manifest = {"id": "example", "version": "1.0.1",
                          "minAtmospheraVersion": "0.8.0", "entryPoints": {"barWidget": "Bar.qml"}}
-        self.write("import QtQuick\nimport qs.Commons\nimport qs.Widgets\nAtmoIconButton { colorFg: AtmoColor.mPrimary }\n")
+        self.write("import QtQuick\nimport qs.Commons\nimport qs.Widgets\nAtmoIconButton { colorFg: pluginApi.theme.mPrimary }\n")
 
     def write(self, source):
         (self.plugin / "manifest.json").write_text(json.dumps(self.manifest))
@@ -56,6 +56,19 @@ Item {{
 """)
                 self.assertEqual(len(self.errors()), 1, self.errors())
                 self.assertIn(":7: field-bound spin must use NSpinBox.requestValue", self.errors()[0])
+
+    def test_compatibility_uses_target_shell_lexer(self):
+        scripts = self.root / "target" / "Scripts"
+        (scripts / "dev").mkdir(parents=True)
+        (scripts / "python").mkdir()
+        for directory, name in (("dev", "qml-identifiers.py"), ("python", "qml_lexer.py")):
+            original = lint.SHELL_ROOT / "Scripts" / directory / name
+            source = original.read_text()
+            if directory == "python":
+                source += '\n\ndef lex(src):\n    return [], [("target", 0, len(src))]\n'
+            (scripts / directory / name).write_text(source)
+        self.assertEqual(lint.load_lexer(scripts.parent).lex("Style"), ([], [("target", 0, 5)]))
+        self.assertEqual([token.text for token in lint.load_lexer(lint.SHELL_ROOT).lex("Style")[0]], ["Style"])
 
     def test_field_wrapper_checks_nested_spin_without_following_value_alias(self):
         self.write("""import QtQuick
@@ -89,8 +102,10 @@ NPluginSettingsField {
         self.assertTrue(any("not a root API member" in e for e in self.errors()))
 
     def test_comments_strings_regex_and_template_interpolation(self):
-        self.write('import QtQuick\nimport qs.Commons\nItem {\n// Color.mPrimary NIconButton\nproperty string x: "Color.mPrimary NIconButton"\nproperty var r: /Color.mPrimary/\nproperty string t: `Color.mPrimary ${AtmoColor.mPrimary}`\n}\n')
+        self.write('import QtQuick\nimport qs.Commons\nItem {\n// Color.mPrimary NIconButton\nproperty string x: "Color.mPrimary NIconButton"\nproperty var r: /Color.mPrimary/\nproperty string t: `Color.mPrimary ${pluginApi.theme.mPrimary}`\n}\n')
         self.assertEqual(self.errors(), [])
+        self.write('import QtQuick\nimport qs.Commons\nItem { property string t: `${AtmoColor.mPrimary}` }\n')
+        self.assertTrue(any("retired plugin route qs.Commons.AtmoColor" in e for e in self.errors()))
         self.write('import QtQuick\nimport qs.Commons\nItem { property string t: `${Color.mPrimary}` }\n')
         self.assertTrue(any("bare Color" in e for e in self.errors()))
 
@@ -174,6 +189,446 @@ NPluginSettingsField {
         self.write("import QtQuick\nimport qs.Widgets\nNIconButton {}\n")
         self.assertTrue(self.errors())
         self.assertEqual(self.errors({"checked_plugins": [], "previous_versions": {}}), [])
+
+
+class SourcePolicyRegression(unittest.TestCase):
+    FIXTURES = CHECKER.parent / "fixtures/plugin-source-policy"
+
+    def test_cli_retired_route_modes(self):
+        self.plugin("example", {
+            "First.js": ".import qs.Commons 1.0 as Core\nconst old = Core.AtmoColor\n",
+            "Second.js": ".import qs.Commons 1.0 as Core\nconst old = Core.Style\n",
+        })
+        diagnostics = [
+            f"{self.root}/example/First.js:2: retired plugin route qs.Commons.AtmoColor; use pluginApi.theme",
+            f"{self.root}/example/Second.js:2: retired plugin route qs.Commons.Style; use pluginApi.theme",
+        ]
+        command = [sys.executable, "-B", str(CHECKER), "--root", str(self.root), "--qml-dir", "/not-installed"]
+        for mode in ("warn", "enforce"):
+            with self.subTest(mode=mode):
+                result = subprocess.run([*command, "--retired-route-mode", mode],
+                                        text=True, capture_output=True)
+                self.assertEqual(result.stderr, "")
+                self.assertEqual(result.returncode, int(mode == "enforce"))
+                expected = ([f"Warning: {line}" for line in diagnostics] +
+                            ["plugin compatibility: 0 problem(s), 2 warning(s)"] if mode == "warn" else
+                            [*diagnostics, "plugin compatibility: 2 problem(s)"])
+                self.assertEqual(result.stdout.splitlines(), expected)
+                if mode == lint.RETIRED_ROUTE_MODE:
+                    default = subprocess.run(command, text=True, capture_output=True)
+                    self.assertEqual((default.returncode, default.stdout, default.stderr),
+                                     (result.returncode, result.stdout, result.stderr))
+
+        (self.root / "example" / "BadImport.js").write_text(".import Quickshell.Services.Pam 1.0 as Native\n")
+        result = subprocess.run([*command, "--retired-route-mode", "warn"], text=True, capture_output=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout.splitlines(), [
+            f"{self.root}/example/BadImport.js:1: Quickshell import Quickshell.Services.Pam is not allowed for example",
+            *(f"Warning: {line}" for line in diagnostics),
+            "plugin compatibility: 1 problem(s), 2 warning(s)",
+        ])
+
+    def test_checked_fixture_roots(self):
+        for fixture, expected in {
+            "allowed": [],
+            "retired": ["Legacy.qml:5: retired plugin route qs.Commons.AtmoColor; use pluginApi.theme"],
+            "denied": ["BadImport.qml:3: Quickshell import Quickshell.Services.Pam is not allowed for fixture-denied"],
+        }.items():
+            with self.subTest(fixture=fixture):
+                errors = lint.lint(self.FIXTURES / fixture, qml_dir="/not-installed")
+                self.assertEqual([item.rsplit("/", 1)[-1] for item in errors], expected)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def plugin(self, plugin_id, files, entries=None):
+        root = self.root / plugin_id
+        root.mkdir(exist_ok=True)
+        (root / "manifest.json").write_text(json.dumps({
+            "id": plugin_id, "version": "1.0.0", "minAtmospheraVersion": "0.14.0",
+            "entryPoints": entries or {},
+        }))
+        for name, source in files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(source)
+        return root
+
+    def source_findings(self, changes=None):
+        return [error.replace(f"{self.root}/", "") for error in
+                lint.lint(self.root, changes=changes, qml_dir=str(self.root / "absent"))]
+
+    def test_exact_quickshell_grants_independent_of_installed_modules(self):
+        grants = {
+            "Hyprland": ("clipper", "hermes-ssh-chat", "screen-shot-and-record", "special-workspaces", "workspace-overview"),
+            "Services.Pipewire": ("niri-windows-map", "privacy-indicator"),
+            "Services.UPower": ("battery-actions", "battery-monitor-plus", "custom-battery"),
+            "Services.Mpris": ("mpris-lyric", "niri-windows-map"),
+            "Services.Notifications": ("niri-urgent-on-notification", "noctalia-supergfxctl"),
+            "Services.Polkit": ("polkit-agent",),
+        }
+        for submodule, permitted in grants.items():
+            uri = f"Quickshell.{submodule}"
+            for plugin_id in (*permitted, "not-a-grantee"):
+                self.plugin(plugin_id, {f"{submodule}.qml": f"import QtQuick\nimport {uri} 1.0 as Native\nItem {{}}\n"})
+            self.plugin(permitted[0], {f"{submodule}Child.qml": f"import QtQuick\nimport {uri}.Extra\nItem {{}}\n"})
+        wrong_id = self.root / "not-a-grantee" / "manifest.json"
+        wrong_id.write_text(json.dumps({**json.loads(wrong_id.read_text()), "name": "clipper"}))
+        self.assertEqual(self.source_findings(), sorted([
+            finding for submodule, permitted in grants.items() for finding in (
+                f"not-a-grantee/{submodule}.qml:2: Quickshell import Quickshell.{submodule} is not allowed for not-a-grantee",
+                f"{permitted[0]}/{submodule}Child.qml:2: Quickshell import Quickshell.{submodule}.Extra is not allowed for {permitted[0]}",
+            )
+        ]))
+
+    def test_payload_and_import_syntax_including_changed_mode(self):
+        self.plugin("one", {
+            "tests/Helper.js": '.import Quickshell.Services.Pam 1.0 as Native\n.import "../utils.mjs" as Utils\n',
+            "utils.mjs": 'export { thing } from "Quickshell.Services.PowerProfiles";\nexport const local = 2;\n',
+            "qmldir": 'module Example\noptional import Quickshell.Services.Greetd auto\ndepends Quickshell.Services.SystemTray 1.0\n',
+            "Main.qml": 'import QtQuick\nimport ImvQml\nimport "tests" as Helpers\nItem {}\n',
+        }, {"main": "Main.qml"})
+        expected = [
+            "one/qmldir:2: Quickshell import Quickshell.Services.Greetd is not allowed for one",
+            "one/qmldir:3: Quickshell import Quickshell.Services.SystemTray is not allowed for one",
+            "one/tests/Helper.js:1: Quickshell import Quickshell.Services.Pam is not allowed for one",
+            "one/utils.mjs:1: Quickshell import Quickshell.Services.PowerProfiles is not allowed for one",
+        ]
+        self.assertEqual(self.source_findings(), expected)
+        self.assertEqual(self.source_findings({"checked_plugins": ["one"]}), expected)
+        self.assertEqual(self.source_findings({"checked_plugins": []}), [])
+
+    def test_native_prefixed_mjs_filename_stays_local(self):
+        self.plugin("one", {
+            "entry.mjs": 'import { read } from "Quickshell.mjs";\nimport "Quickshell.Services.Pam";\n',
+            "Quickshell.mjs": 'export const read = 42;\n',
+        })
+        self.assertEqual(self.source_findings(), [
+            "one/entry.mjs:2: Quickshell import Quickshell.Services.Pam is not allowed for one",
+        ])
+
+    def test_var_scopes_catch_and_arrow(self):
+        self.plugin("one", {
+            "arrows.js": '''.import qs.Commons 1.0 as Core
+function render() {
+  const callback = () => { if (true) { var Core = {} } return Core.Style }
+  return Core.Style
+}
+''',
+            "catch.qml": '''import QtQuick
+import qs.Commons
+Item {
+  function sameFunction() {
+    try { throw 0 } catch (e) { var Style = {} }
+    return Style
+  }
+  function otherFunction() { return Style }
+}
+''',
+        })
+        self.assertEqual(self.source_findings(), [
+            "one/arrows.js:4: retired plugin route qs.Commons.Style; use pluginApi.theme",
+            "one/catch.qml:8: retired plugin route qs.Commons.Style; use pluginApi.theme",
+        ])
+
+    def test_quoted_qml_paths_are_not_uri_grants(self):
+        self.plugin("one", {
+            "Main.qml": 'import QtQuick\nimport "parts" as Parts\nItem {}\n',
+            "parts/Example.qml": 'import QtQuick\nimport ".." as Root\nimport "../.." as Escape\n'
+                                 'import "/usr/lib/qt6/qml" as Absolute\nimport "file:///external" as Url\nItem {}\n',
+            "parts/Other.qml": 'import QtQuick\nimport "helpers.js" as Helpers\nItem {}\n',
+            "helpers.js": 'function answer() { return 42 }\n',
+        })
+        errors = self.source_findings()
+        self.assertEqual([finding.split(":", 2)[:2] for finding in errors],
+                         [["one/parts/Example.qml", line] for line in ("3", "4", "5")])
+
+    def test_retired_core_routes_and_forwarded_receivers(self):
+        self.plugin("one", {
+            "View.qml": '''import QtQuick
+import qs.Commons 1.0 as Core
+import qs.Services.UI 1.0 as UI
+import "helper.js" as Helper
+Item {
+  id: root
+  property var settings: Core.Settings
+  property var panels: UI.PanelService
+  property var mainColor: Core["AtmoColor"]
+  readonly property var side: root.settings?.["getBarPositionForScreen"]("DP-1")
+  function open() { Helper.open(root.panels) }
+  function local(panels) { panels.getPanel("private") }
+  Connections { target: UI.ToastService }
+  Component.onCompleted: { const bar = UI.BarService; bar.getTooltipDirection("DP-1") }
+}
+''',
+            "helper.js": '''.import qs.Services.UI 1.0 as UI
+function open(service) { const panel = service["getPanel"]("launcher"); panel.toggle() }
+function toast() { UI.TooltipService.hide() }
+''',
+        }, {"barWidget": "View.qml"})
+        findings = self.source_findings()
+        for line in (
+            "View.qml:9: retired plugin route qs.Commons.AtmoColor",
+            "View.qml:10: retired plugin route qs.Commons.Settings.getBarPositionForScreen",
+            "View.qml:13: retired plugin route qs.Services.UI.ToastService",
+            "View.qml:14: retired plugin route qs.Services.UI.BarService.getTooltipDirection",
+            "helper.js:2: retired plugin route qs.Services.UI.PanelService.getPanel",
+            "helper.js:3: retired plugin route qs.Services.UI.TooltipService",
+        ):
+            self.assertTrue(any(finding.startswith(f"one/{line}; use ") for finding in findings), (line, findings))
+        self.assertFalse(any("View.qml:12:" in finding for finding in findings), findings)
+
+    def test_alias_reassignment_respects_statement_order(self):
+        self.plugin("one", {
+            "Main.qml": '''import QtQuick
+import qs.Services.UI as UI
+Item {
+  function sample(local, flag) {
+    let panels = UI.PanelService
+    panels.getPanel("before")
+    if (flag) panels = local
+    panels.getPanel("after-conditional")
+    if (flag) { let panels = local; panels = local }
+    panels.getPanel("after-shadow")
+    panels = local
+    panels.getPanel("after-overwrite")
+    const forwarded = panels
+    forwarded.getPanel("forwarded-local")
+    panels = UI.PanelService
+    panels.getPanel("after-rebind")
+  }
+}
+''',
+            "script.mjs": '''import { PanelService } from "qs.Services.UI";
+let panels = PanelService;
+panels = {};
+panels.getPanel("after-overwrite");
+function untouched() { let panels = PanelService; panels.getPanel("untouched"); }
+''',
+            "branches.js": '''.import qs.Services.UI 1.0 as UI
+function sample(local, flag) {
+  var panels = UI.PanelService;
+  if (flag)
+    panels = local;
+  panels.getPanel("after-unbraced-conditional");
+  panels = local;
+  while (flag()) {
+    panels.getPanel("from-previous-iteration");
+    panels = UI.PanelService;
+  }
+  if (flag()) {
+    panels = local;
+    panels.getPanel("after-branch-overwrite");
+  }
+}
+''',
+        })
+        self.assertEqual(self.source_findings(), [
+            f"one/{location}: retired plugin route qs.Services.UI.PanelService.getPanel; "
+            "use pluginApi.requestShellPanel / pluginApi.isShellPanelOpen"
+            for location in ("Main.qml:6", "Main.qml:8", "Main.qml:10", "Main.qml:16",
+                             "branches.js:6", "branches.js:9", "script.mjs:5")
+        ])
+
+    def test_loop_body_groups_only_repeated_clauses(self):
+        from plugin_source_policy import Source
+
+        for text, repeated in (
+            ("while (test) { body }", ("test",)),
+            ("for (init; test; step) { body }", ("test", "step")),
+            ("for (const key of iterable) { body }", ()),
+        ):
+            doc = Source(Path("loop.js"), text)
+            header, body = (doc.tokens.index(token) for token in ("(", "{"))
+            self.assertEqual(doc.loop_body(body, doc.tokens.index("body")), body)
+            for name in ("init", "test", "step", "iterable"):
+                if name in doc.tokens:
+                    with self.subTest(text=text, token=name):
+                        self.assertEqual(doc.loop_body(header, doc.tokens.index(name)),
+                                         body if name in repeated else None)
+
+    def test_loop_body_aliases_reach_repeated_headers(self):
+        self.plugin("one", {
+            "loops.js": '''.import qs.Services.UI 1.0 as UI
+function whileLoop(local) {
+  let panels = local;
+  while ((panels.getPanel("while"))) { panels = UI.PanelService; }
+}
+function forLoop(local) {
+  let panels = local;
+  for (panels.getPanel("initializer");
+       panels.getPanel("for");
+       panels.getPanel("update")) {
+    panels = UI.PanelService;
+  }
+}
+function controls(local, allowed) {
+  let panels = local;
+  while (panels.getPanel("local")) { let panels = UI.PanelService; }
+  for (; panels.getPanel("local");) { panels = allowed; }
+  do { panels = UI.PanelService; } while (panels.getPanel("do"));
+  panels = local;
+  panels.getPanel("after-reset");
+}
+''',
+        })
+        self.assertEqual(self.source_findings(), [
+            f"one/loops.js:{line}: retired plugin route qs.Services.UI.PanelService.getPanel; "
+            "use pluginApi.requestShellPanel / pluginApi.isShellPanelOpen"
+            for line in (4, 9, 10, 18)
+        ])
+
+    def test_regex_after_control_header_is_not_source(self):
+        self.plugin("one", {
+            "Main.qml": '''import QtQuick
+import qs.Services.UI as UI
+Item {
+  function sample(flag, value) {
+    if ((flag)) /* comment */ /UI.PanelService.getPanel/.test(value);
+    while (flag) /[\\/]UI.PanelService.getPanel/.test(value);
+    for (; flag;) /UI.PanelService.getPanel/.test(value);
+    if (flag) /UI.PanelService.getPanel/.test(value); else /UI.PanelService.getPanel/.test(value);
+    const nested = `${flag ? (() => { if (flag) /UI.PanelService.getPanel/.test(value); }) : 0}`;
+    return value() / UI.PanelService.getPanel("division");
+  }
+  function member(obj, flag) { return obj.if(flag) / UI.PanelService.getPanel("division"); }
+}
+''',
+        })
+        self.assertEqual(self.source_findings(), [
+            f"one/Main.qml:{line}: retired plugin route qs.Services.UI.PanelService.getPanel; "
+            "use pluginApi.requestShellPanel / pluginApi.isShellPanelOpen"
+            for line in (10, 12)
+        ])
+
+    def test_transitive_local_exports_and_shadowing(self):
+        self.plugin("one", {
+            "Main.qml": '''import QtQuick
+import "./exports" as Local
+import "relay.mjs" as Relay
+Item {
+  readonly property color p: Local.AtmoColor.p
+  function run() { Relay.present() }
+}
+''',
+            "exports/qmldir": 'import qs.Commons auto\n',
+            "relay.mjs": 'export { present } from "./work.mjs";\n',
+            "work.mjs": 'import { PanelService as Panels } from "qs.Services.UI";\n'
+                        'export function present() { Panels.openLauncher(null) }\n',
+        })
+        self.assertEqual(self.source_findings(), [
+            "one/Main.qml:5: retired plugin route qs.Commons.AtmoColor; use pluginApi.theme",
+            "one/work.mjs:2: retired plugin route qs.Services.UI.PanelService.openLauncher; use pluginApi.requestLauncher",
+        ])
+
+    def test_plain_js_inherits_its_own_qml_imports(self):
+        self.plugin("one", {
+            "Native.qml": '''import QtQuick
+import qs.Commons
+import qs.Commons as Core
+import "view.js" as View
+import "explicit.js" as Explicit
+import "library.js" as Library
+import "module.mjs" as Module
+Item {}
+''',
+            "Private.qml": '''import QtQuick
+import "local" as Core
+import "view.js" as View
+import "worker.js" as Worker
+Item { Component.onCompleted: View.pass() }
+''',
+            "local/qmldir": 'singleton Settings 1.0 Settings.qml\n',
+            "local/Settings.qml": 'pragma Singleton\nimport QtQuick\nQtObject {}\n',
+            "view.js": '''function paint() { return Core.AtmoColor.mPrimary }
+function edge() { return Settings.getBarPositionForScreen("DP-1") }
+function local(Core) { return Core.Style.background }
+function pass() { Worker.read(Core.Settings) }
+''',
+            "worker.js": 'function read(receiver) { return receiver.getBarDensityForScreen("DP-1") }\n',
+            "explicit.js": '.import QtQuick 2.0 as Quick\nfunction read() { return Core.Style.background }\n',
+            "library.js": '.pragma library\nfunction read() { return Core.Style.background }\n',
+            "module.mjs": 'export function read() { return Core.Style.background }\n',
+        })
+        self.assertEqual(self.source_findings(), [
+            "one/view.js:1: retired plugin route qs.Commons.AtmoColor; use pluginApi.theme",
+            "one/view.js:2: retired plugin route qs.Commons.Settings.getBarPositionForScreen; use pluginApi.layoutFor(item)",
+        ])
+
+    def test_qml_settings_import_precedence(self):
+        read = 'QtObject { readonly property string edge: Settings.getBarPositionForScreen("DP-1") }\n'
+        self.plugin("one", {
+            "Settings.qml": "import QtQuick\nQtObject {}\n",
+            "local/in/PrivateSettings.qml": '''pragma Singleton
+import QtQuick
+QtObject { function getBarPositionForScreen(screenName) { return "private" } }
+''',
+            "local/qmldir": "singleton Settings 1.0 in/PrivateSettings.qml\n",
+            "Sibling.qml": "import QtQuick\nimport qs.Commons\n" + read,
+            "PrivateLast.qml": 'import QtQuick\nimport qs.Commons\nimport "local"\n' + read,
+            "NativeLast.qml": 'import QtQuick\nimport "local"\nimport qs.Commons\n' + read,
+            "Qualified.qml": 'import QtQuick\nimport qs.Commons as Native\nimport "local"\n' +
+                             read.replace("Settings.", "Native.Settings."),
+            "PrivateQualified.qml": 'import QtQuick\nimport qs.Commons\nimport "local" as Private\n' +
+                                    read.replace("Settings.", "Private.Settings."),
+            "Lexical.qml": '''import QtQuick
+import qs.Commons
+QtObject { function local(Settings) { return Settings.getBarPositionForScreen("DP-1") } }
+''',
+            "Inline.qml": '''import QtQuick
+import qs.Widgets
+Item {
+  component NPopupContextMenu: Item {}
+  NPopupContextMenu {}
+}
+''',
+        })
+        self.assertEqual(self.source_findings(), [
+            f"one/{name}: retired plugin route qs.Commons.Settings.getBarPositionForScreen; use pluginApi.layoutFor(item)"
+            for name in ("NativeLast.qml:4", "Qualified.qml:4", "Sibling.qml:3")
+        ])
+
+    def test_density_policy_does_not_hide_render_reads(self):
+        self.plugin("any-id", {
+            "Main.qml": '''import QtQuick
+import qs.Commons as C
+Item {
+  readonly property string visualDensity: C.Settings.data.bar.density
+  function setDensity(next) {
+    if (C.Settings.data.bar.density !== next)
+      C.Settings.data.bar.density = next
+  }
+}
+''',
+        }, {"main": "Main.qml"})
+        self.assertEqual(self.source_findings(), [
+            "any-id/Main.qml:4: retired plugin route qs.Commons.Settings.data.bar.density; use pluginApi.layoutFor(item)",
+        ])
+
+    def test_density_snapshot_checks_calls_through_object_aliases(self):
+        source = '''import QtQuick
+import qs.Commons as Core
+Item {
+  id: root
+  property alias owner: root
+  property string saved
+  function readDensity() { return Core.Settings.data.bar.density }
+  function save(next) {
+    root.saved = root.readDensity()
+    Core.Settings.data.bar.density = next
+  }
+  function restore() { Core.Settings.data.bar.density = root.saved }
+%s}
+'''
+        self.plugin("one", {
+            "SaveOnly.qml": (source % "").replace("= root.readDensity()", "= owner.readDensity()"),
+            "Render.qml": source % '  readonly property string visualDensity: owner.readDensity()\n',
+        })
+        self.assertEqual(self.source_findings(), [
+            "one/Render.qml:7: retired plugin route qs.Commons.Settings.data.bar.density; use pluginApi.layoutFor(item)",
+        ])
 
 
 class RegistryRegression(unittest.TestCase):

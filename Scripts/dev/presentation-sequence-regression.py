@@ -346,6 +346,8 @@ def main():
     shutil.copy2(Path(__file__).parent / 'workspace_guard.py', shell / 'Scripts/dev/workspace_guard.py')
     shutil.copy2(Path(__file__).parent / 'qml_probe.py', shell / 'Scripts/dev/qml_probe.py')
     shutil.copy2(Path(__file__).parent / 'qml-identifiers.py', shell / 'Scripts/dev/qml-identifiers.py')
+    (shell / 'Scripts/python').mkdir(exist_ok=True)
+    shutil.copy2(Path(__file__).parents[1] / 'python/qml_lexer.py', shell / 'Scripts/python/qml_lexer.py')
     main_qml = probe_owner_path(shell)
     text = main_qml.read_text().replace('import Quickshell\n', 'import Quickshell\nimport Quickshell.Io\nimport Quickshell.Wayland\nimport Quickshell.Services.SystemTray\nimport qs.Modules.Dock\nimport qs.Modules.Bar.Extras\n')
     text = text.replace('      OSD {}', '      OSD { Component.onCompleted: shellRoot._sequenceOsd = this }')
