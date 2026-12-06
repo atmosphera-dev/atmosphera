@@ -2,6 +2,7 @@
 
 W, WS = 9007199254740993, 9007199254740992
 A, B, C, D = 0, 1, 2, 3
+DEST = 0  # Separate namespace from window IDs; both rows are on Virtual-1.
 
 
 def action(name, **args):
@@ -19,12 +20,12 @@ def move(index):
     return action('MoveColumnToIndex', index=index)
 
 
-def gap(anchor):
-    return dict(kind='gap', workspaceId=str(WS), anchorId=None if anchor is None else str(anchor))
+def gap(anchor, workspace=WS):
+    return dict(kind='gap', workspaceId=str(workspace), anchorId=None if anchor is None else str(anchor))
 
 
-def stack(anchor, index):
-    return dict(kind='stack', workspaceId=str(WS), anchorId=str(anchor), index=index)
+def stack(anchor, index, workspace=WS):
+    return dict(kind='stack', workspaceId=str(workspace), anchorId=str(anchor), index=index)
 
 
 def layout(columns, focused):
@@ -36,6 +37,25 @@ def case(initial, target, steps, observed, ok=True, delayed=False):
     position = next(([i, col.index(W) + 1] for i, col in enumerate(columns, 1) if W in col), [])
     return dict(initial=initial, steps=steps, delayed=delayed, qml=dict(windowId=str(W), target=target,
                 result=[ok, not ok, dict(workspaceId=str(WS), posInScrollingLayout=position, focused=focused == W)]))
+
+
+def two_rows(source, dest, focused_workspace):
+    return ({WS: source, DEST: dest}, focused_workspace)
+
+
+def across(initial, target, steps, observed_workspace, observed_position, focused, ok=True, delayed=False,
+           method='moveWindowToPosition'):
+    return dict(initial=initial, steps=steps, delayed=delayed, cross=True,
+                qml=dict(windowId=str(W), target=target, method=method, result=[ok, not ok,
+                         dict(workspaceId=str(observed_workspace), posInScrollingLayout=observed_position,
+                              focused=focused)]))
+
+
+transfer = action('MoveWindowToWorkspace', window_id=W, reference={'Id': DEST}, focus=False)
+singleton_start = two_rows(layout([[W], [D]], W), layout([[A], [B]], B), WS)
+singleton_arrived = two_rows(layout([[D]], D), layout([[A], [B], [W]], B), WS)
+singleton_activated = two_rows(layout([[D]], D), layout([[A], [B], [W]], W), DEST)
+stacked_start = two_rows(layout([[D, W]], D), layout([[A, B], [C]], A), WS)
 
 
 CASES = {
@@ -85,4 +105,28 @@ CASES = {
     ], layout([[B], [W], [A]], W), ok=False),
     'row-error': case(layout([[A], [W], [B]], A), gap(B), [(focus, 'fixture rejection')],
                       layout([[A], [W], [B]], A), ok=False),
+    'across-singleton-gap': across(singleton_start, gap(A, DEST), [
+        (transfer, singleton_arrived), (focus, singleton_activated),
+        (move(2), two_rows(layout([[D]], D), layout([[A], [W], [B]], W), DEST)),
+    ], DEST, [2, 1], True),
+    'across-stacked-stack': across(stacked_start, stack(A, 2, DEST), [
+        (transfer, two_rows(layout([[D]], D), layout([[A, B], [W], [C]], A), WS)),
+        (left, two_rows(layout([[D]], D), layout([[A, B, W], [C]], A), WS)),
+        (focus, two_rows(layout([[D]], D), layout([[A, B, W], [C]], W), DEST)),
+        (up, two_rows(layout([[D]], D), layout([[A, W, B], [C]], W), DEST)),
+    ], DEST, [1, 2], True),
+    'across-arrival-already-positioned': across(singleton_start, gap(B, DEST), [
+        (transfer, singleton_arrived), (focus, singleton_activated),
+    ], DEST, [3, 1], True),
+    'across-delayed-membership': across(singleton_start, gap(B, DEST), [
+        (transfer, singleton_arrived), (focus, singleton_activated),
+    ], DEST, [3, 1], True, delayed=True),
+    'across-error': across(singleton_start, gap(B, DEST), [(transfer, 'fixture rejection')],
+                           WS, [1, 1], True, ok=False),
+    'across-concurrent': across(singleton_start, gap(A, DEST), [
+        (transfer, two_rows(layout([[D]], D), layout([[B], [A], [W]], B), WS)),
+    ], DEST, [3, 1], False, ok=False),
+    'across-stale-anchor': across(singleton_start, stack(D, 1, DEST), [], WS, [1, 1], True, ok=False),
+    'across-legacy-rejected': across(singleton_start, gap(B, DEST), [], WS, [1, 1], True, ok=False,
+                                     method='moveWindowWithinWorkspace'),
 }

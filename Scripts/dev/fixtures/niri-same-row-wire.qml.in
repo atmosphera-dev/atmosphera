@@ -18,13 +18,13 @@ ShellRoot {
         console.info("NIRI_ACTION_WIRE_RESULT|" + passed + "|" + JSON.stringify(result));
         Qt.exit(passed ? 0 : 3);
       };
-      const move = CompositorService.moveWindowWithinWorkspace;
-      if (typeof move !== "function") {
-        console.warn("Missing moveWindowWithinWorkspace");
+      const method = test.method ?? "moveWindowWithinWorkspace";
+      if (typeof CompositorService[method] !== "function") {
+        console.warn("Missing " + method);
         Qt.exit(2);
         return;
       }
-      CompositorService.moveWindowWithinWorkspace(test.windowId, test.target, done);
+      CompositorService[method](test.windowId, test.target, done);
     }
   }
 }
