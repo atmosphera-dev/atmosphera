@@ -310,7 +310,7 @@ class LiveShell:
         defaults["inputMethod"].update(launchFcitx5=False, legacyI18nChecked=True)
         defaults["bar"].update(widgets={"left": [], "center": [
             {"id": "VPN", "displayMode": "alwaysShow"}], "right": [{"id": "Network"}]},
-            edgeScrolling=False, position="top", barType="simple")
+            edgeScrollingColumns=False, edgeScrollingWorkspaces=False, position="top", barType="simple")
         directory = owner.work / "config/atmosphera"
         directory.mkdir(parents=True)
         (directory / "settings.json").write_text(json.dumps(defaults))

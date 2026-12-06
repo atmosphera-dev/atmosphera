@@ -24,7 +24,7 @@ ColumnLayout {
       objectName: "edgeScrollingNotice"
       Layout.fillWidth: true
       implicitHeight: edgeScrollNotice.implicitHeight + Style.marginL * 2
-      visible: Settings.data.bar.barType !== "framed"
+      visible: Settings.data.bar.barType !== "framed" && (Settings.data.bar.edgeScrollingColumns || Settings.data.bar.edgeScrollingWorkspaces)
 
       NText {
         id: edgeScrollNotice
@@ -36,14 +36,25 @@ ColumnLayout {
     }
 
     NToggle {
-      objectName: "edgeScrollingToggle"
+      objectName: "edgeScrollingColumnsToggle"
       Layout.fillWidth: true
-      label: I18n.tr("panels.bar.edge-scrolling-label")
-      description: I18n.tr("panels.bar.edge-scrolling-description")
+      label: I18n.tr("panels.bar.edge-scrolling-columns-label")
+      description: I18n.tr("panels.bar.edge-scrolling-columns-description")
       enabled: Settings.data.bar.barType === "framed"
-      checked: Settings.data.bar.edgeScrolling
-      defaultValue: Settings.getDefaultValue("bar.edgeScrolling")
-      onToggled: checked => Settings.data.bar.edgeScrolling = checked
+      checked: Settings.data.bar.edgeScrollingColumns
+      defaultValue: Settings.getDefaultValue("bar.edgeScrollingColumns")
+      onToggled: checked => Settings.data.bar.edgeScrollingColumns = checked
+    }
+
+    NToggle {
+      objectName: "edgeScrollingWorkspacesToggle"
+      Layout.fillWidth: true
+      label: I18n.tr("panels.bar.edge-scrolling-workspaces-label")
+      description: I18n.tr("panels.bar.edge-scrolling-workspaces-description")
+      enabled: Settings.data.bar.barType === "framed"
+      checked: Settings.data.bar.edgeScrollingWorkspaces
+      defaultValue: Settings.getDefaultValue("bar.edgeScrollingWorkspaces")
+      onToggled: checked => Settings.data.bar.edgeScrollingWorkspaces = checked
     }
 
     NValueSlider {

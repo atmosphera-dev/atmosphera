@@ -42,7 +42,12 @@ PROBE = r'''
     }
     function configure(text: string) {
       var values = JSON.parse(text);
-      if (values.setting !== undefined) Settings.data.bar.edgeScrolling = values.setting;
+      if (values.setting !== undefined) {
+        Settings.data.bar.edgeScrollingColumns = values.setting;
+        Settings.data.bar.edgeScrollingWorkspaces = values.setting;
+      }
+      if (values.columns !== undefined) Settings.data.bar.edgeScrollingColumns = values.columns;
+      if (values.workspaces !== undefined) Settings.data.bar.edgeScrollingWorkspaces = values.workspaces;
       if (values.hold !== undefined) Settings.data.bar.edgeScrollHoldMs = values.hold;
       if (values.framed !== undefined) Settings.data.bar.barType = values.framed ? "framed" : "simple";
       if (values.hideOnOverview !== undefined) Settings.data.bar.hideOnOverview = values.hideOnOverview;
@@ -242,6 +247,19 @@ def inside(shell, work, daemon=False):
         before = workspace(); hold(600, 799, .75); assert workspace() == before + 1
         hold(600, 0, .75); assert workspace() == before
         passed('bottom and top bar outer row switch workspaces')
+        configure(columns=True, workspaces=False)
+        assert {zone['edge'] for zone in state()['zones']['Virtual-1']} == {'left', 'right'}
+        hold(600, 799, .8, active=False); assert workspace() == before
+        hold(1279, 400, .75); assert column() == start + 1
+        hold(0, 400, .75); assert column() == start
+        passed('windows only: left/right move, bottom does not switch workspaces')
+        configure(columns=False, workspaces=True)
+        assert {zone['edge'] for zone in state()['zones']['Virtual-1']} == {'top', 'bottom'}
+        hold(1279, 400, .8, active=False); assert column() == start
+        hold(600, 799, .75); assert workspace() == before + 1
+        hold(600, 0, .75); assert workspace() == before
+        passed('workspaces only: top/bottom move, right does not switch columns')
+        configure(setting=True)
         before = (column(), workspace())
         hold(1279, 0, 2, active=False)
         assert (column(), workspace()) == before
@@ -264,6 +282,11 @@ def inside(shell, work, daemon=False):
         passed('held button on entry and stationary press both suppress steps')
         configure(setting=False)
         hold(1279, 400, 1, active=False); assert column() == before[0]
+        assert not state()['zones'].get('Virtual-1'), state()['zones']
+        before_disabled = (column(), workspace())
+        for x, y in [(0, 400), (600, 0), (600, 799)]:
+            hold(x, y, 1, active=False)
+            assert (column(), workspace()) == before_disabled, (x, y, before_disabled)
         mask = json.loads(run(['qs', 'ipc', '--pid', str(instance_pid), 'call', 'edgeScreen-Virtual-1', 'mask']))
         assert mask['sensorRegions'] == 0 and mask['all'] == mask['base'], mask
         passed('setting off: no action, input mask equals original regions', mask=mask)

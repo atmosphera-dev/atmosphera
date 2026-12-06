@@ -41,10 +41,11 @@ PROBE = r'''
       if (!panel.isPanelVisible || !panel.sizeAnimationComplete) return;
       let group = panel._settingsContent ? shellRoot.edgeSettingsFind(panel._settingsContent, "edgeScrollingSettings") : null;
       if (!group) return;
-      let toggle = shellRoot.edgeSettingsFind(group, "edgeScrollingToggle");
+      let columns = shellRoot.edgeSettingsFind(group, "edgeScrollingColumnsToggle");
+      let workspaces = shellRoot.edgeSettingsFind(group, "edgeScrollingWorkspacesToggle");
       let slider = shellRoot.edgeSettingsFind(group, "edgeScrollHoldSlider");
       let notice = shellRoot.edgeSettingsFind(group, "edgeScrollingNotice");
-      if (!toggle || !slider || !notice) return;
+      if (!columns || !workspaces || !slider || !notice) return;
       try {
         if (Quickshell.env("EDGE_EXPECT_NIRI") === "0") {
           shellRoot.edgeSettingsAssert(!group.visible, "controls visible outside niri");
@@ -53,23 +54,40 @@ PROBE = r'''
         }
         if (shellRoot.edgeSettingsStep === 0) {
           const expected = Number(Quickshell.env("EDGE_EXPECT_HOLD"));
-          shellRoot.edgeSettingsAssert(group.visible && toggle.enabled && slider.enabled && !notice.visible,
+          shellRoot.edgeSettingsAssert(group.visible && columns.enabled && workspaces.enabled && slider.enabled && !notice.visible,
                                        "framed controls unavailable");
-          shellRoot.edgeSettingsAssert(toggle.checked && slider.value === expected, "stored/default first delay changed");
+          shellRoot.edgeSettingsAssert(columns.checked && workspaces.checked && slider.value === expected, "stored/default first delay changed");
           shellRoot.edgeSettingsAssert(slider.text === String(expected), "displayed hold time differs from value");
           shellRoot.edgeSettingsAssert(slider.description.includes(String(Math.round(expected*1.5))), "derived repeat not displayed");
           Settings.data.bar.barType = "simple";
         } else if (shellRoot.edgeSettingsStep === 1) {
-          shellRoot.edgeSettingsAssert(!toggle.enabled && !slider.enabled && notice.visible,
+          shellRoot.edgeSettingsAssert(!columns.enabled && !workspaces.enabled && !slider.enabled && notice.visible,
                                        "non-framed controls/banner");
+          Settings.data.bar.edgeScrollingColumns = false;
+        } else if (shellRoot.edgeSettingsStep === 2) {
+          shellRoot.edgeSettingsAssert(notice.visible, "workspaces alone need the framed-bar notice");
+          Settings.data.bar.edgeScrollingColumns = true;
+          Settings.data.bar.edgeScrollingWorkspaces = false;
+        } else if (shellRoot.edgeSettingsStep === 3) {
+          shellRoot.edgeSettingsAssert(notice.visible, "columns alone need the framed-bar notice");
+          Settings.data.bar.edgeScrollingColumns = false;
+        } else if (shellRoot.edgeSettingsStep === 4) {
+          shellRoot.edgeSettingsAssert(!notice.visible, "notice visible with both toggles off");
           Settings.data.bar.barType = "framed";
         } else {
-          toggle.toggled(false);
+          columns.toggled(true);
+          shellRoot.edgeSettingsAssert(Settings.data.bar.edgeScrollingColumns && !Settings.data.bar.edgeScrollingWorkspaces,
+                                       "columns toggle changed both axes");
+          workspaces.toggled(true);
+          shellRoot.edgeSettingsAssert(Settings.data.bar.edgeScrollingColumns && Settings.data.bar.edgeScrollingWorkspaces,
+                                       "workspaces toggle did not reach its owner");
+          columns.toggled(false);
+          workspaces.toggled(false);
           slider.moved(650);
-          shellRoot.edgeSettingsAssert(!Settings.data.bar.edgeScrolling && Settings.data.bar.edgeScrollHoldMs === 650,
+          shellRoot.edgeSettingsAssert(!Settings.data.bar.edgeScrollingColumns && !Settings.data.bar.edgeScrollingWorkspaces && Settings.data.bar.edgeScrollHoldMs === 650,
                                        "controls did not reach owner");
           stop();
-          Settings.saveSelected([["bar", "barType"], ["bar", "edgeScrolling"], ["bar", "edgeScrollHoldMs"]], function (result) {
+          Settings.saveSelected([["bar", "barType"], ["bar", "edgeScrollingColumns"], ["bar", "edgeScrollingWorkspaces"], ["bar", "edgeScrollHoldMs"]], function (result) {
             shellRoot.edgeSettingsAssert(result.status === "saved", "save did not acknowledge");
             console.log("EDGE_SETTINGS: PASS");
             Qt.quit();
@@ -118,7 +136,9 @@ def main():
     errors = [line for line in text.splitlines() if re.search(
         r'Failed to load configuration|TypeError:|ReferenceError:|SyntaxError:|Error: EDGE_SETTINGS', line)]
     bar = json.loads((settings / 'bar.json').read_text()) if (settings / 'bar.json').exists() else {}
-    persistence = args.non_niri or (bar.get('edgeScrolling') is False and bar.get('edgeScrollHoldMs') == 650)
+    persistence = args.non_niri or (bar.get('edgeScrollingColumns') is False
+                                    and bar.get('edgeScrollingWorkspaces') is False
+                                    and 'edgeScrolling' not in bar and bar.get('edgeScrollHoldMs') == 650)
     receipt = dict(passed='EDGE_SETTINGS: PASS' in text and not errors and persistence,
                    persisted=bar, qml_errors=errors)
     write_receipt(work, receipt, execution)

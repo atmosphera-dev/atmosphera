@@ -48,7 +48,7 @@ def original(version):
 
 
 def parity_cases():
-    cases = [dict(id='version-'+str(v), raw=original(v)) for v in range(0, 64)]
+    cases = [dict(id='version-'+str(v), raw=original(v)) for v in range(0, 65)]
     for name, patch in [
         ('attach-true', dict(ui=dict(settingsPanelAttachToBar=True))),
         ('missing-v33-v45', {}),
@@ -99,6 +99,20 @@ def wallpaper_v63_cases():
            'wallpaper.parallax.enabled': False, 'wallpaper.workspaceMode': 'shared'}, {})
 
 
+def edge_scroll_v64_cases():
+    def expected(columns, workspaces):
+        return {'bar.edgeScrollingColumns': columns, 'bar.edgeScrollingWorkspaces': workspaces}
+
+    for old in [True, False]:
+        bar = dict(edgeScrolling=old)
+        yield (f'edge-scroll-v64-legacy-{old}', 63, dict(settingsVersion=63, bar=bar), expected(old, old), {})
+        yield (f'edge-scroll-v64-shard-{old}', 63, None, expected(old, old), {'bar': bar})
+    yield ('edge-scroll-v64-mixed', 63, dict(settingsVersion=63, bar=dict(edgeScrolling=True)),
+           expected(True, False), {'bar': dict(edgeScrolling=False, edgeScrollingColumns=True)})
+    yield ('edge-scroll-v64-current', 64, dict(settingsVersion=64, bar=dict(edgeScrolling=False)),
+           expected(True, True), {})
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, required=True)
@@ -137,7 +151,8 @@ def main():
             assert result.returncode == 2 and negative in text, (name, result.returncode, text[-6000:])
             assert 'I5_MIGRATIONS: PARITY_PASS' not in text
         else:
-            marker = ('EDGE_PASS' if spec.get('retiredEdge') else 'PARITY_PASS' if spec.get('parity')
+            marker = ('EDGE_SCROLL_SPLIT_PASS' if spec.get('splitEdgeScrolling')
+                      else 'EDGE_PASS' if spec.get('retiredEdge') else 'PARITY_PASS' if spec.get('parity')
                       else 'RESTART_PASS' if spec.get('restart') else 'SAVED_PASS')
             assert result.returncode == 0 and 'I5_MIGRATIONS: '+marker in text, (name, result.returncode, text[-6000:])
             assert not any(token in text for token in ['TypeError:', 'ReferenceError:', 'SyntaxError:', 'I5_MIGRATION_ASSERT:'])
@@ -179,8 +194,9 @@ def main():
             wallpaperIdentity=wallpaper_before, sparseFiles=actual)), flush=True)
 
     try:
+        run('edge-scroll-split-v64', dict(splitEdgeScrolling=True))
         run('wallpaper-retired-edge', dict(retiredEdge=True, defaults=defaults))
-        for case in wallpaper_v63_cases():
+        for case in [*edge_scroll_v64_cases(), *wallpaper_v63_cases()]:
             check_store(*case, production=True)
 
         parity = dict(parity=True, directory=str(args.work_root), defaults=defaults, cases=parity_cases())
@@ -225,7 +241,7 @@ def main():
         assert resource.read_bytes() == original_resource
         (args.output/'result.json').write_text(json.dumps(dict(status='PASS', cases=rows,
             historicalCases=len(parity['cases']), versions=VERSIONS), indent=2)+'\n')
-        print('SETTINGS_MIGRATIONS: PASS (historical parity, 3 rejecting controls, worker save/restart pairs including v63)')
+        print('SETTINGS_MIGRATIONS: PASS (historical parity, 3 rejecting controls, worker save/restart pairs including v63 and v64)')
     finally:
         resource.write_bytes(original_resource)
         probe.unlink()

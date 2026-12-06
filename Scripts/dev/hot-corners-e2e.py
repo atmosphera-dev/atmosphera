@@ -89,7 +89,10 @@ PROBE = r'''
     function configure(text: string) {
       var values = JSON.parse(text);
       if (values.barType !== undefined) Settings.data.bar.barType = values.barType;
-      if (values.edgeScrolling !== undefined) Settings.data.bar.edgeScrolling = values.edgeScrolling;
+      if (values.edgeScrolling !== undefined) {
+        Settings.data.bar.edgeScrollingColumns = values.edgeScrolling;
+        Settings.data.bar.edgeScrollingWorkspaces = values.edgeScrolling;
+      }
       if (values.delayMs !== undefined) Settings.data.general.hotCorners.delayMs = values.delayMs;
     }
     function openPage() {

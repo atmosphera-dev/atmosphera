@@ -69,7 +69,8 @@
         }
       ]
     },
-    "edgeScrolling": true,
+    "edgeScrollingColumns": true,
+    "edgeScrollingWorkspaces": true,
     "edgeScrollHoldMs": 600,
     "mouseWheelAction": "none",
     "reverseScroll": false,

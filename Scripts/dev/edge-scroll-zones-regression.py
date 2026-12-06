@@ -13,6 +13,18 @@ vm.createContext(scope);
 vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), scope);
 const screen = {name: 'A', x: 0, y: 0, width: 1000, height: 800};
 const plain = value => JSON.parse(JSON.stringify(value));
+for (const [columns, workspaces, expected] of [
+    [true, false, ['left', 'right']],
+    [false, true, ['top', 'bottom']],
+    [true, true, ['left', 'right', 'top', 'bottom']],
+    [false, false, []],
+]) {
+    const edges = scope.enabledEdges(columns, workspaces);
+    assert.deepStrictEqual(plain(edges), expected);
+    const zones = scope.zones(screen, [screen], 8, 'top', 40, null, [], edges);
+    assert.deepStrictEqual(plain(zones.map(z => z.edge)), expected);
+}
+console.log('PASS edge zones follow both toggles independently');
 function build(all=[screen], bar='top', dock=null, own=screen) {
     return plain(scope.zones(own, all, 8, bar, 40, dock));
 }

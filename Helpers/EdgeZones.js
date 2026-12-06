@@ -55,7 +55,16 @@ function subtractRect(rect, cut) {
   ].filter(function (part) { return part.width > 0 && part.height > 0; });
 }
 
-function zones(screen, screens, frame, barPosition, barThickness, dockReveal, configuredCorners) {
+function enabledEdges(columns, workspaces) {
+  var edges = [];
+  if (columns)
+    edges.push("left", "right");
+  if (workspaces)
+    edges.push("top", "bottom");
+  return edges;
+}
+
+function zones(screen, screens, frame, barPosition, barThickness, dockReveal, configuredCorners, edges = enabledEdges(true, true)) {
   if (!screen || screen.width <= 0 || screen.height <= 0 || frame <= 0)
     return [];
   var sides = {left: frame, right: frame, top: frame, bottom: frame};
@@ -65,7 +74,7 @@ function zones(screen, screens, frame, barPosition, barThickness, dockReveal, co
   var cornerCuts = corners(screen, configuredCorners).map(function (zone) {
     return zone.rect;
   });
-  ["left", "right", "top", "bottom"].forEach(function (edge) {
+  edges.forEach(function (edge) {
     var vertical = edge === "left" || edge === "right";
     var start = vertical ? sides.top : sides.left;
     var end = vertical ? screen.height - sides.bottom : screen.width - sides.right;
