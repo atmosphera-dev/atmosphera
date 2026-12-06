@@ -21,15 +21,20 @@ and regex literals (a "/" at input start, after an operator or one of
 return/typeof/case). A spread "...Name" is code, not a member access.
 """
 import argparse
+import importlib.util
 import os
 import re
 import sys
 from pathlib import Path
 
-_SHARED = str(Path(__file__).resolve().parents[1] / "python")
-if _SHARED not in sys.path:
-    sys.path.insert(0, _SHARED)
-from qml_lexer import IDENT, IDENT_START, NUMBER, REGEX_KEYWORDS, REGEX_PRECEDERS, Token, lex
+# Compatibility lint may load this wrapper from a different shell checkout.
+_path = Path(__file__).resolve().parents[1] / "python/qml_lexer.py"
+_spec = importlib.util.spec_from_file_location("_target_qml_lexer", _path)
+_lexer = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_lexer)
+IDENT, IDENT_START, NUMBER = _lexer.IDENT, _lexer.IDENT_START, _lexer.NUMBER
+REGEX_KEYWORDS, REGEX_PRECEDERS = _lexer.REGEX_KEYWORDS, _lexer.REGEX_PRECEDERS
+Token, lex = _lexer.Token, _lexer.lex
 
 SKIP_DIRS = {".git", "node_modules", ".opencode"}
 EXTENSIONS = (".qml", ".js")

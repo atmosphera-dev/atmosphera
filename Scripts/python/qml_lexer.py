@@ -22,7 +22,7 @@ class Token:
         self.next_char = ""
 
 
-def lex(src):
+def lex(src, *, javascript=True):
     """Return (identifier tokens in code, non-code spans [(kind, start, end)])."""
     tokens = []
     spans = []
@@ -76,13 +76,13 @@ def lex(src):
         if c in " \t\r\n":
             i += 1
             continue
-        if c == "/" and i + 1 < n and src[i + 1] == "/":
+        if javascript and c == "/" and i + 1 < n and src[i + 1] == "/":
             end = src.find("\n", i)
             end = n if end < 0 else end
             spans.append(("comment", i, end))
             i = end
             continue
-        if c == "/" and i + 1 < n and src[i + 1] == "*":
+        if javascript and c == "/" and i + 1 < n and src[i + 1] == "*":
             end = src.find("*/", i + 2)
             end = n if end < 0 else end + 2
             spans.append(("comment", i, end))
@@ -97,11 +97,11 @@ def lex(src):
             spans.append(("string", start, i))
             code_char(c)
             continue
-        if c == "`":
+        if javascript and c == "`":
             i += 1
             stack.append(["template"])
             continue
-        if c == "/":
+        if javascript and c == "/":
             postfix = prev_char in "+-" and prev_prev == prev_char  # i++ / 2
             is_regex = (prev_char == "" or (prev_char in REGEX_PRECEDERS and not postfix)
                         or (prev_token is not None and prev_token.text in REGEX_KEYWORDS))

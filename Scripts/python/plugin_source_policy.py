@@ -131,9 +131,9 @@ def local_target(root, importer, specifier):
         return None
 
 
-def source_tokens(source):
+def source_tokens(source, *, javascript=True):
     """Augment the shared lexer's identifiers/spans with structural punctuation."""
-    words, spans = lex(source)
+    words, spans = lex(source, javascript=javascript)
     items = {word.start: (word.text, word.end) for word in words}
     items.update({start: (source[start:end] if kind == "string" else
                           "<regex>" if kind == "regex" else "", end)
@@ -193,11 +193,12 @@ def imported_names(tokens):
 class Source:
     """One tokenized QML/JS document and its local declaration/reference edges."""
 
-    def __init__(self, path, text):
+    def __init__(self, path, text, contextual=False):
         self.path = path
+        self.export_key = self if contextual else path
         if path.name == "qmldir":
             text = "\n".join("" if line.lstrip().startswith("#") else line for line in text.split("\n"))
-        stream = list(source_tokens(text))
+        stream = list(source_tokens(text, javascript=path.name != "qmldir"))
         self.tokens = [word for word, _ in stream]
         self.lines = [line for _, line in stream]
         self.pairs, self.outside = groups(self.tokens)
@@ -217,6 +218,10 @@ class Source:
             self.scope.append(parent if self.token(parent) == "{" else self.scope[parent] if parent >= 0 else -1)
         self.read_imports()
         self.read_declarations()
+
+    def inherits_qml_imports(self):
+        return (self.path.suffix == ".js" and not self.imports
+                and self.tokens[:3] != [".", "pragma", "library"])
 
     def token(self, index):
         return self.tokens[index] if 0 <= index < len(self.tokens) else ""
@@ -287,7 +292,7 @@ class Source:
                 # ES imports normally name a URL; recognize explicit QML URI
                 # spellings for the native and Qt module families, never paths.
                 pieces = target.split(".")
-                local = not (all(IDENT.fullmatch(part) for part in pieces)
+                local = target.endswith(".mjs") or not (all(IDENT.fullmatch(part) for part in pieces)
                              and (pieces[0] in {"qs", "Quickshell", "ImvQml"} or pieces[0].startswith("Qt")))
             self.imports.append(Import(self.path, self.lines[i], target, local, names, mode, version))
             self.skip.update(range(i, j))
@@ -318,7 +323,8 @@ class Source:
                     body += 2
                 if self.token(body) != "{":
                     continue
-                self.function_bodies.add(body)
+                if token == "function":
+                    self.function_bodies.add(body)
                 params = []
                 for start, _ in self.arguments(opening):
                     self.declare(start, body)
@@ -326,7 +332,7 @@ class Source:
                 if name is not None:
                     self.declare(name, scope)
                     binding = (scope, self.token(name))
-                    self.facts[binding].add(("function", self.path, body))
+                    self.facts[binding].add(("function", self, body))
                     if (self.token(i - 1) in ("export", "default") or
                             scope == -1 and self.path.suffix == ".js"):
                         public = "default" if self.token(i - 1) == "default" else binding[1]
@@ -340,6 +346,7 @@ class Source:
                           else [i - 1])
                 end = self.pairs.get(i + 1) if self.token(i + 1) == "{" else self.expression_end(i + 1)
                 if end is not None:
+                    self.function_bodies.add(i)
                     for param in params:
                         self.declare(param, i)
                     for j in range(i + 1, end):
@@ -398,7 +405,7 @@ class Source:
         if name in self.declared[-1]:
             return self.facts[self.declared[-1][name]]
         if name in self.objects:
-            return {("object", self.path, self.objects[name])}
+            return {("object", self, self.objects[name])}
         return self.globals[name]
 
     def chain(self, start):
@@ -428,7 +435,9 @@ class Payload:
     """Resolve local import/export and forwarding edges inside a manifest root."""
 
     def __init__(self, root, files):
-        self.documents = {path: Source(path, (root / path).read_text(encoding="utf-8")) for path in files}
+        texts = {path: (root / path).read_text(encoding="utf-8") for path in files}
+        self.documents = {path: Source(path, text) for path, text in texts.items()}
+        self.script_contexts = {}
         self.result = Assessment()
         self.modules = {}
         self.singletons = defaultdict(lambda: defaultdict(set))
@@ -461,6 +470,11 @@ class Payload:
                     self.result.imports.append(entry)
                     target = self.modules.get(entry.target, entry.target)
                 self.edges.append((doc, entry, target))
+                script = self.documents.get(target)
+                if doc.path.suffix == ".qml" and entry.mode == "import" and script and script.inherits_qml_imports():
+                    key = doc, target
+                    if key not in self.script_contexts:
+                        self.script_contexts[key] = Source(target, texts[target], contextual=True)
 
     def exported(self, target, name):
         if isinstance(target, str):
@@ -488,7 +502,8 @@ class Payload:
         for doc, entry, target in reversed(self.edges):
             if doc.path.suffix == ".qml" and entry.mode == "import":
                 alias = entry.names[0][1] if entry.names else None
-                namespaces[doc][alias].append((target, entry.version))
+                script = self.script_contexts.get((doc, target))
+                namespaces[doc][alias].append((script if script is not None else target, entry.version))
         for doc, imports_by_alias in namespaces.items():
             for alias, imports in imports_by_alias.items():
                 if alias is not None:
@@ -497,6 +512,10 @@ class Payload:
             # displace an explicit value binding. Only seed known route roots.
             for name in {route[1] for route in ROUTES} - doc.inline_types - imports_by_alias.keys():
                 doc.globals[name].update(self.qml_exported(imports_by_alias.get(None, ()), name))
+        # Keep each importing document's namespace and each script instance's
+        # forwarded arguments separate. QML locals are not import bindings.
+        for (importer, _), script in self.script_contexts.items():
+            script.globals.update({name: set(facts) for name, facts in importer.globals.items()})
 
     def member(self, value, name):
         kind, *key = value
@@ -508,8 +527,8 @@ class Payload:
         if kind == "qml-namespace":
             return self.qml_exported(key[0], name)
         if kind == "object":
-            path, scope = key
-            return self.documents[path].facts[(scope, name)]
+            doc, scope = key
+            return doc.facts[(scope, name)]
         return set()
 
     def resolve(self, doc, start):
@@ -524,7 +543,8 @@ class Payload:
 
     def link(self):
         """Copy definite direct edges to a fixed point, including re-export cycles."""
-        references = [(doc, list(doc.references())) for doc in self.documents.values() if doc.path.name != "qmldir"]
+        documents = (*self.documents.values(), *self.script_contexts.values())
+        references = [(doc, list(doc.references())) for doc in documents if doc.path.name != "qmldir"]
 
         def add(bucket, facts):
             nonlocal changed
@@ -565,7 +585,7 @@ class Payload:
             link_imports(script_edges)
             for doc, indices in references:
                 for name, public in doc.exports:
-                    add(self.public[doc.path][public], doc.lookup(-1, name))
+                    add(self.public[doc.export_key][public], doc.lookup(-1, name))
                 for binding, start in doc.initializers:
                     if start < len(doc.tokens):
                         facts, end, _ = self.resolve(doc, start)
@@ -579,27 +599,26 @@ class Payload:
                     for kind, *key in facts:
                         if kind != "function":
                             continue
-                        path, body = key
-                        destination = self.documents[path]
+                        destination, body = key
                         for (start, stop), binding in zip(doc.arguments(opening), destination.parameters[body]):
                             values, end, _ = self.resolve(doc, start)
                             if end == stop:
                                 add(destination.facts[binding], values)
 
     def retired_routes(self):
-        for doc in self.documents.values():
+        for doc in (*self.documents.values(), *self.script_contexts.values()):
             if doc.path.name == "qmldir":
                 continue
             hits = [(i, end, route) for i in doc.references()
                     for _, end, routes in [self.resolve(doc, i)] for route in routes]
-            allowed_density = density_policy(doc, hits)
+            allowed_density = density_policy(doc, hits, self.resolve)
             for i, _, route in hits:
                 if route == DENSITY and i in allowed_density:
                     continue
                 self.result.retired.add(Finding(doc.path, doc.lines[i], ".".join(route), ROUTES[route]))
 
 
-def density_policy(doc, hits):
+def density_policy(doc, hits, resolve):
     """Allow a density write, its own comparison guard, and a confined snapshot.
 
     A snapshot helper must only be called to store a previous value within a
@@ -639,15 +658,13 @@ def density_policy(doc, hits):
         body = doc.scope[i]
         if doc.token(i - 1) != "return" or body not in doc.function_bodies:
             continue
-        target = ("function", doc.path, body)
+        target = ("function", doc, body)
         calls = []
         for start in doc.references():
-            values = doc.lookup(doc.scope[start], doc.token(start))
-            names, call = doc.chain(start)
-            if names and doc.token(start) in doc.objects:
-                values = doc.facts[(doc.objects[doc.token(start)], names[0])] if len(names) == 1 else ()
+            values, end, _ = resolve(doc, start)
             if target not in values:
                 continue
+            call = end + (doc.token(end) == "?.")
             inside = doc.scope[start]
             while inside >= 0 and inside not in doc.function_bodies:
                 inside = doc.scope[inside]

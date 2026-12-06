@@ -57,6 +57,19 @@ Item {{
                 self.assertEqual(len(self.errors()), 1, self.errors())
                 self.assertIn(":7: field-bound spin must use NSpinBox.requestValue", self.errors()[0])
 
+    def test_compatibility_uses_target_shell_lexer(self):
+        scripts = self.root / "target" / "Scripts"
+        (scripts / "dev").mkdir(parents=True)
+        (scripts / "python").mkdir()
+        for directory, name in (("dev", "qml-identifiers.py"), ("python", "qml_lexer.py")):
+            original = lint.SHELL_ROOT / "Scripts" / directory / name
+            source = original.read_text()
+            if directory == "python":
+                source += '\n\ndef lex(src):\n    return [], [("target", 0, len(src))]\n'
+            (scripts / directory / name).write_text(source)
+        self.assertEqual(lint.load_lexer(scripts.parent).lex("Style"), ([], [("target", 0, 5)]))
+        self.assertEqual([token.text for token in lint.load_lexer(lint.SHELL_ROOT).lex("Style")[0]], ["Style"])
+
     def test_field_wrapper_checks_nested_spin_without_following_value_alias(self):
         self.write("""import QtQuick
 import qs.Widgets
@@ -253,6 +266,39 @@ class SourcePolicyRegression(unittest.TestCase):
         self.assertEqual(self.source_findings({"checked_plugins": ["one"]}), expected)
         self.assertEqual(self.source_findings({"checked_plugins": []}), [])
 
+    def test_native_prefixed_mjs_filename_stays_local(self):
+        self.plugin("one", {
+            "entry.mjs": 'import { read } from "Quickshell.mjs";\nimport "Quickshell.Services.Pam";\n',
+            "Quickshell.mjs": 'export const read = 42;\n',
+        })
+        self.assertEqual(self.source_findings(), [
+            "one/entry.mjs:2: Quickshell import Quickshell.Services.Pam is not allowed for one",
+        ])
+
+    def test_var_scopes_catch_and_arrow(self):
+        self.plugin("one", {
+            "arrows.js": '''.import qs.Commons 1.0 as Core
+function render() {
+  const callback = () => { if (true) { var Core = {} } return Core.Style }
+  return Core.Style
+}
+''',
+            "catch.qml": '''import QtQuick
+import qs.Commons
+Item {
+  function sameFunction() {
+    try { throw 0 } catch (e) { var Style = {} }
+    return Style
+  }
+  function otherFunction() { return Style }
+}
+''',
+        })
+        self.assertEqual(self.source_findings(), [
+            "one/arrows.js:4: retired plugin route qs.Commons.Style; use pluginApi.theme",
+            "one/catch.qml:8: retired plugin route qs.Commons.Style; use pluginApi.theme",
+        ])
+
     def test_quoted_qml_paths_are_not_uri_grants(self):
         self.plugin("one", {
             "Main.qml": 'import QtQuick\nimport "parts" as Parts\nItem {}\n',
@@ -320,15 +366,49 @@ Item {
             "one/work.mjs:2: retired plugin route qs.Services.UI.PanelService.openLauncher; use pluginApi.requestLauncher",
         ])
 
+    def test_plain_js_inherits_its_own_qml_imports(self):
+        self.plugin("one", {
+            "Native.qml": '''import QtQuick
+import qs.Commons
+import qs.Commons as Core
+import "view.js" as View
+import "explicit.js" as Explicit
+import "library.js" as Library
+import "module.mjs" as Module
+Item {}
+''',
+            "Private.qml": '''import QtQuick
+import "local" as Core
+import "view.js" as View
+import "worker.js" as Worker
+Item { Component.onCompleted: View.pass() }
+''',
+            "local/qmldir": 'singleton Settings 1.0 Settings.qml\n',
+            "local/Settings.qml": 'pragma Singleton\nimport QtQuick\nQtObject {}\n',
+            "view.js": '''function paint() { return Core.AtmoColor.mPrimary }
+function edge() { return Settings.getBarPositionForScreen("DP-1") }
+function local(Core) { return Core.Style.background }
+function pass() { Worker.read(Core.Settings) }
+''',
+            "worker.js": 'function read(receiver) { return receiver.getBarDensityForScreen("DP-1") }\n',
+            "explicit.js": '.import QtQuick 2.0 as Quick\nfunction read() { return Core.Style.background }\n',
+            "library.js": '.pragma library\nfunction read() { return Core.Style.background }\n',
+            "module.mjs": 'export function read() { return Core.Style.background }\n',
+        })
+        self.assertEqual(self.source_findings(), [
+            "one/view.js:1: retired plugin route qs.Commons.AtmoColor; use pluginApi.theme",
+            "one/view.js:2: retired plugin route qs.Commons.Settings.getBarPositionForScreen; use pluginApi.layoutFor(item)",
+        ])
+
     def test_qml_settings_import_precedence(self):
         read = 'QtObject { readonly property string edge: Settings.getBarPositionForScreen("DP-1") }\n'
         self.plugin("one", {
             "Settings.qml": "import QtQuick\nQtObject {}\n",
-            "local/PrivateSettings.qml": '''pragma Singleton
+            "local/in/PrivateSettings.qml": '''pragma Singleton
 import QtQuick
 QtObject { function getBarPositionForScreen(screenName) { return "private" } }
 ''',
-            "local/qmldir": "singleton Settings 1.0 PrivateSettings.qml\n",
+            "local/qmldir": "singleton Settings 1.0 in/PrivateSettings.qml\n",
             "Sibling.qml": "import QtQuick\nimport qs.Commons\n" + read,
             "PrivateLast.qml": 'import QtQuick\nimport qs.Commons\nimport "local"\n' + read,
             "NativeLast.qml": 'import QtQuick\nimport "local"\nimport qs.Commons\n' + read,
@@ -368,6 +448,29 @@ Item {
         }, {"main": "Main.qml"})
         self.assertEqual(self.source_findings(), [
             "any-id/Main.qml:4: retired plugin route qs.Commons.Settings.data.bar.density; use pluginApi.layoutFor(item)",
+        ])
+
+    def test_density_snapshot_checks_calls_through_object_aliases(self):
+        source = '''import QtQuick
+import qs.Commons as Core
+Item {
+  id: root
+  property alias owner: root
+  property string saved
+  function readDensity() { return Core.Settings.data.bar.density }
+  function save(next) {
+    root.saved = root.readDensity()
+    Core.Settings.data.bar.density = next
+  }
+  function restore() { Core.Settings.data.bar.density = root.saved }
+%s}
+'''
+        self.plugin("one", {
+            "SaveOnly.qml": (source % "").replace("= root.readDensity()", "= owner.readDensity()"),
+            "Render.qml": source % '  readonly property string visualDensity: owner.readDensity()\n',
+        })
+        self.assertEqual(self.source_findings(), [
+            "one/Render.qml:7: retired plugin route qs.Commons.Settings.data.bar.density; use pluginApi.layoutFor(item)",
         ])
 
 
