@@ -1,7 +1,7 @@
 {
   "format": 1,
   "inputs": {
-    "Configs/defaults.json": "e0aba02d4f0dbedab87113dedc9577cd9f1bb491f33bb9dd49b8d653eeb04edb",
+    "Configs/defaults.json": "e386059834aa3113fe2c0b6104a501f7c8b0914697c328c506e7fe28ab3ab2e8",
     "Configs/settings-schema-overlay.json": "8214cea861bea89f88659337babeeed6b7983066de44bf367cf8555a0bc05f19"
   },
   "paths": [
@@ -372,7 +372,14 @@
     {
       "path": [
         "bar",
-        "edgeScrolling"
+        "edgeScrollingColumns"
+      ],
+      "type": "Boolean"
+    },
+    {
+      "path": [
+        "bar",
+        "edgeScrollingWorkspaces"
       ],
       "type": "Boolean"
     },

@@ -36,7 +36,7 @@ ConfigStore {
   projections: [
     ConfigProjection {
       projectionId: "settings-migrations"
-      sourceIds: ["legacy", "wallpaper"]
+      sourceIds: ["legacy", "wallpaper", "bar"]
       transform: MigrationSource.transform
     },
     ConfigProjection {

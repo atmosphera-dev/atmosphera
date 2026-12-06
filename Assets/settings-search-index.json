@@ -399,8 +399,20 @@
     ]
   },
   {
-    "labelKey": "panels.bar.edge-scrolling-label",
-    "descriptionKey": "panels.bar.edge-scrolling-description",
+    "labelKey": "panels.bar.edge-scrolling-columns-label",
+    "descriptionKey": "panels.bar.edge-scrolling-columns-description",
+    "widget": "NToggle",
+    "tab": 4,
+    "tabLabel": "panels.bar.title",
+    "subTab": 2,
+    "subTabLabel": "common.behavior",
+    "visibleWhen": [
+      "CompositorService.isNiri"
+    ]
+  },
+  {
+    "labelKey": "panels.bar.edge-scrolling-workspaces-label",
+    "descriptionKey": "panels.bar.edge-scrolling-workspaces-description",
     "widget": "NToggle",
     "tab": 4,
     "tabLabel": "panels.bar.title",

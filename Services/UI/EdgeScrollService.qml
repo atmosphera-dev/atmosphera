@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Services.UPower
+import "../../Helpers/EdgeZones.js" as EdgeZones
 import qs.Commons
 import qs.Services.Compositor
 import qs.Services.Power
@@ -11,6 +12,7 @@ Singleton {
   id: root
 
   readonly property bool enabled: controller.enabled
+  readonly property var edges: Settings.isLoaded ? EdgeZones.enabledEdges(Settings.data.bar.edgeScrollingColumns, Settings.data.bar.edgeScrollingWorkspaces) : []
   readonly property var activeZone: controller.activeZone
   readonly property real progress: controller.progress
   readonly property bool reducedMotion: (Settings.isLoaded && Settings.data.general.animationDisabled) || PowerProfileService.atmospheraPerformanceMode || PowerProfileService.profile === PowerProfile.PowerSaver
@@ -25,7 +27,7 @@ Singleton {
   EdgeScrollController {
     id: controller
     gates: ({
-              setting: Settings.isLoaded && Settings.data.bar.edgeScrolling === true,
+              setting: root.edges.length > 0,
               niri: CompositorService.isNiri,
               framed: Settings.data.bar.barType === "framed",
               barVisible: BarService.isVisible,

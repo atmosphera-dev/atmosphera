@@ -88,9 +88,34 @@ var transform = `function(input) {
     if (object(compatible))
       delete compatible.transitionEdgeSmoothness;
   }
+  function splitEdgeScrolling(path, migrate) {
+    var previous = read(raw, path.concat("edgeScrolling"));
+    if (previous === undefined)
+      return;
+    if (migrate && typeof previous === "boolean") {
+      ["edgeScrollingColumns", "edgeScrollingWorkspaces"].forEach(function(key) {
+        var target = path.concat(key);
+        if (typeof read(raw, target) !== "boolean")
+          put(values, target, previous);
+      });
+    }
+    var effective = read(values, path);
+    var compatible = read(compatibilityRaw, path);
+    if (object(effective))
+      delete effective.edgeScrolling;
+    if (object(compatible))
+      delete compatible.edgeScrolling;
+  }
 
   if (input.source.presence !== "present")
     return {values: values, compatibilityRaw: compatibilityRaw, effects: [], diagnostics: []};
+
+  // A bar shard has no settingsVersion. An authored new toggle wins over the
+  // old value for its axis, including after the first save or reload.
+  if (input.source.sourceId === "bar") {
+    splitEdgeScrolling([], true);
+    return {values: values, compatibilityRaw: compatibilityRaw, effects: [], diagnostics: []};
+  }
 
   // A split file is already scoped to wallpaper and has no settingsVersion.
   if (input.source.sourceId === "wallpaper") {
@@ -236,6 +261,7 @@ var transform = `function(input) {
   if (version < 63 && wallpaper && (Array.isArray(wallpaper.transitionType) || (version < 59 && typeof wallpaper.transitionType === "string")))
     wallpaperTransitions(["wallpaper", "transitionType"]);
   retireWallpaperEdge(["wallpaper"]);
-  values.settingsVersion = 63;
+  splitEdgeScrolling(["bar"], version < 64);
+  values.settingsVersion = 64;
   return {values: values, compatibilityRaw: compatibilityRaw, effects: effects, diagnostics: []};
 }`;

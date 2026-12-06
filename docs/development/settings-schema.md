@@ -40,7 +40,13 @@ and RGB display boundaries are adapted at cutover.
 
 Construction inputs resolve HOME/avatar/wallpaper and system fonts before the
 store starts. Reference defaults remain unpatched for tooltips/reset comparison;
-`settingsVersion` is compatibility metadata (62), outside writable shard routes,
+`settingsVersion` is compatibility metadata (64), outside writable shard routes,
 and is not configqml's durable schema version. Environment defaults are never
 materialized as explicit user choices. These generated components are inert
 until explicitly constructed; adding them does not switch the production owner.
+
+Compatibility version 64 replaces `bar.edgeScrolling` with
+`bar.edgeScrollingColumns` (left and right edges) and `bar.edgeScrollingWorkspaces`
+(top and bottom edges). The projection carries the old choice to both toggles
+unless an axis already has a choice in that source. Both default to on; they
+share `bar.edgeScrollHoldMs` and require the framed bar on niri.

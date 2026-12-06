@@ -129,7 +129,7 @@ ShellRoot {
           adapter.wallpaper.transitionType = allowed.length > 0 ? allowed : ["fade"];
         }
       }
-      adapter.settingsVersion = 63;
+      adapter.settingsVersion = 64;
       var input = {
         raw: copy(original),
         source: {
@@ -232,6 +232,46 @@ ShellRoot {
     console.log("I5_MIGRATIONS: EDGE_PASS");
     Qt.exit(0);
   }
+  function splitEdgeScrolling() {
+    const transform = eval("(" + MigrationSource.transform + ")");
+    for (const id of ["legacy", "bar"]) {
+      for (const previous of [true, false]) {
+        const bar = {
+          edgeScrolling: previous,
+          edgeScrollHoldMs: 710
+        };
+        const raw = id === "legacy" ? {
+                                        settingsVersion: 63,
+                                        bar: bar
+                                      } : bar;
+        const source = {
+          presence: "present",
+          sourceId: id
+        };
+        const result = transform({
+                                   source: source,
+                                   raw: raw,
+                                   values: copy(raw),
+                                   compatibilityRaw: copy(raw)
+                                 });
+        const projected = id === "legacy" ? result.values.bar : result.values;
+        const compatible = id === "legacy" ? result.compatibilityRaw.bar : result.compatibilityRaw;
+        check(projected.edgeScrollingColumns === previous && projected.edgeScrollingWorkspaces === previous, id + " did not copy " + previous + " to both axes");
+        check(!Object.prototype.hasOwnProperty.call(projected, "edgeScrolling"), id + " still projects old value");
+        check(!Object.prototype.hasOwnProperty.call(compatible, "edgeScrolling"), id + " still exposes old compatibility key");
+        check(projected.edgeScrollHoldMs === 710 && bar.edgeScrolling === previous, id + " changed hold time or authored data");
+        const rerun = transform({
+                                  source: source,
+                                  raw: copy(result.values),
+                                  values: copy(result.values),
+                                  compatibilityRaw: copy(result.compatibilityRaw)
+                                });
+        check(canonical(rerun) === canonical(result), id + " split projection is not idempotent");
+      }
+    }
+    console.log("I5_MIGRATIONS: EDGE_SCROLL_SPLIT_PASS");
+    Qt.exit(0);
+  }
   function verify() {
     Object.keys(spec.expected).forEach(function (path) {
       var value = cfg;
@@ -240,7 +280,7 @@ ShellRoot {
       });
       check(canonical(value) === canonical(spec.expected[path]), "worker consumer " + path + ": " + canonical(value));
     });
-    check(cfg.settingsVersion === 63, "compatibility version is not durable schema version");
+    check(cfg.settingsVersion === 64, "compatibility version is not durable schema version");
   }
   function ready() {
     if (!store || !store.ready || started)
@@ -375,7 +415,9 @@ ShellRoot {
   Component.onCompleted: {
     Qt.callLater(function () {
       try {
-        if (spec.retiredEdge)
+        if (spec.splitEdgeScrolling)
+          splitEdgeScrolling();
+        else if (spec.retiredEdge)
           retiredEdge();
         else if (spec.parity)
           parity();
