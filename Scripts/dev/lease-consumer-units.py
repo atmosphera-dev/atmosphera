@@ -34,6 +34,7 @@ def mock_module(work):
     types = {
         'Trace': '''property var busCalls: []
                     property var processCalls: []
+                    property QtObject retryTimer
                     function expect(actual, expected) {
                         if (JSON.stringify(actual) !== JSON.stringify(expected))
                             throw new Error(`Expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
@@ -130,8 +131,53 @@ QtObject {
     return replace_once(source, 'Process {\n    id: pairingProcess', 'PairingStub {\n    id: pairingProcess')
 
 
+def night_light(work, source):
+    mock_singletons(work, {
+        'Time': 'signal resumed()',
+        'LocationService': '''property bool coordinatesReady: false
+                              property real stableLatitude: 47
+                              property real stableLongitude: -122''',
+        'Settings': '''property QtObject data: QtObject {
+                           property QtObject nightLight: QtObject {
+                               property bool enabled: false
+                               property bool forced: false
+                               property bool autoSchedule: true
+                               property int nightTemp: 3000
+                               property int dayTemp: 6500
+                               property string manualSunrise: "06:00"
+                               property string manualSunset: "18:00"
+                           }
+                       }''',
+    })
+    # Deliver retry expiry by event, not by waiting for the production delay.
+    write(work, 'Mocks/RetryTimer.qml', '''import QtQuick
+QtObject {
+    property int interval
+    property bool repeat
+    property bool running: false
+    signal triggered()
+    function start() { running = true; }
+    function stop() { running = false; }
+    function expire() {
+        if (!running) return;
+        running = repeat;
+        triggered();
+    }
+    Component.onCompleted: Trace.retryTimer = this
+}
+''')
+    with (work / 'Mocks/qmldir').open('a') as qmldir:
+        qmldir.write('RetryTimer RetryTimer.qml\n')
+    source = replace_once(source, 'Timer {\n    id: restartTimer', 'RetryTimer {\n    id: restartTimer')
+    # The manual-schedule case moves sunset while staying in the night phase.
+    source = source.replace('var now = new Date();', 'var now = new Date(2026, 0, 1, 20, 0, 0);')
+    # Stub the legacy startup sweep: no fixture may signal an unrelated child.
+    return replace_once(source, 'command: ["pkill", "-x", "wlsunset"]', 'command: ["/usr/bin/true"]')
+
+
 if __name__ == '__main__':
     cases = {'idle': ('Power/IdleInhibitorService.qml', idle),
-             'bluetooth': ('Networking/BluetoothService.qml', bluetooth)}
+             'bluetooth': ('Networking/BluetoothService.qml', bluetooth),
+             'night-light': ('Location/NightLightService.qml', night_light)}
     for case in sys.argv[1:] or cases:
         run(case, *cases[case])
