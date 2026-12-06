@@ -30,12 +30,13 @@ PROBE = r'''
     function state(): string {
       var widget = BarService.lookupWidget("ControlCenter", "Virtual-1");
       var point = widget ? widget.mapToItem(null, 0, 0) : null;
+      const tip = widget ? ViewLayout.feedbackFor(widget.tooltipApi, widget)?.tip : null;
       return JSON.stringify({ready: Settings.isLoaded, enabled: EdgeScrollService.enabled,
         active: EdgeScrollService.activeZone, progress: EdgeScrollService.progress,
         pulse: EdgeScrollService.stepPulse, reducedMotion: EdgeScrollService.reducedMotion,
         pulseCount: shellRoot.edgePulseCount, reducedPulseFrames: shellRoot.edgeReducedPulseFrames,
         zones: ScreenZonesService.edgeZones, dock: DockGeometryService.revealRect("Virtual-1"),
-        panel: PanelService.openedPanel?.objectName || "", tooltip: TooltipService.activeTooltip?.visible || false,
+        panel: PanelService.openedPanel?.objectName || "", tooltip: tip?.visible === true && tip.targetItem === widget,
         widget: widget ? {x: point.x + 8, y: point.y, width: widget.width, height: widget.height,
                           hovered: widget.hovering} : null});
     }
@@ -206,11 +207,15 @@ def inside(shell, work, daemon=False):
         configure(setting=False, dock=False, hideOnOverview=False)
         action('close-overview')
         primary = []
+        temporary_workspaces = []
         for index in range(1, 4):
             action('focus-workspace', str(index))
             for col in range(3 if index == 1 else 1):
                 window = spawn(f'edge-{index}-{col}')
-                if index == 1: primary.append(window['id'])
+                if index == 1:
+                    primary.append(window['id'])
+                else:
+                    temporary_workspaces.append((window['id'], window['workspace_id']))
         action('focus-window', '--id', str(primary[0]))
         wait_for(lambda: focused()['id'] == primary[0], 'first fixture focused')
         rest()
@@ -342,6 +347,15 @@ def inside(shell, work, daemon=False):
         configure(framed=False); time.sleep(.3); screenshot('edge-settings-simple')
         configure(framed=True); ipc('closePanel')
         passed('settings framed and non-framed captures')
+        # Exercise workspace row removal while the shell is still running.
+        # The outer QML-error gate must also pass during delegate teardown.
+        action('focus-window', '--id', str(primary[0]))
+        wait_for(lambda: (focused() or {}).get('id') == primary[0], 'first fixture focused before workspace removal')
+        for window_id, workspace_id in temporary_workspaces:
+            action('close-window', '--id', str(window_id))
+            wait_for(lambda: all(ws['id'] != workspace_id for ws in json.loads(niri('-j', 'workspaces'))),
+                     f'empty fixture workspace {workspace_id} removed')
+        passed('closing fixture windows removes their workspace rows before shell shutdown')
         print('EDGE_SCROLL_E2E: PASS', flush=True)
     finally:
         if pointer is not None:
@@ -375,7 +389,8 @@ def main():
     shell = work / 'shell'
     shutil.copytree(source, shell, ignore=shutil.ignore_patterns('.git', '.envrc', '.qmlls.ini', '__pycache__', '*.bak'))
     owner = probe_owner_path(shell)
-    owner.write_text('import Quickshell.Io\nimport Quickshell.Services.UPower\nimport qs.Services.Power\n' + inject_probe(owner.read_text(), PROBE))
+    owner.write_text('import Quickshell.Io\nimport Quickshell.Services.UPower\nimport qs.Services.Power\n'
+                     'import "Services/Plugins/PluginViewLayout.js" as ViewLayout\n' + inject_probe(owner.read_text(), PROBE))
     screen = shell / 'Modules/MainScreen/MainScreen.qml'
     screen.write_text('import Quickshell.Io\n' + inject_probe(screen.read_text(), SCREEN_PROBE, root_id='root'))
     dock = shell / 'Modules/Dock/Dock.qml'

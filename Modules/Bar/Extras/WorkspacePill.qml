@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import qs.Commons
 import qs.Services.Compositor
@@ -37,6 +39,29 @@ Item {
   // Container uses full barHeight on cross-axis for larger click area
   width: isVertical ? barHeight : getWorkspaceWidth(workspace, false)
   height: isVertical ? getWorkspaceHeight(workspace, false) : barHeight
+
+  // Resolve the row in the delegate's scope. The Loader may still evaluate
+  // its item while Qt is tearing down the Repeater's model context.
+  readonly property string labelText: {
+    const name = workspace.name;
+    const index = workspace.idx.toString();
+    if (name && labelMode === "name")
+      return name.substring(0, characterCount);
+    if (name && labelMode === "index+name")
+      return isVertical ? index + name.substring(0, 1) : index + " " + name.substring(0, characterCount);
+    return index;
+  }
+  readonly property color labelColor: {
+    if (pillMouseArea.containsMouse)
+      return AtmoColor.mOnHover;
+    if (workspace.isFocused)
+      return AtmoColor.resolveOnColorKey(focusedColor);
+    if (workspace.isUrgent)
+      return AtmoColor.mOnError;
+    if (workspace.isOccupied)
+      return AtmoColor.resolveOnColorKey(occupiedColor);
+    return AtmoColor.resolveOnColorKey(emptyColor);
+  }
 
   states: [
     State {
@@ -99,42 +124,17 @@ Item {
       anchors.fill: parent
       sourceComponent: Component {
         NText {
-          text: {
-            if (workspace.name && workspace.name.length > 0) {
-              if (labelMode === "name") {
-                return workspace.name.substring(0, characterCount);
-              }
-              if (labelMode === "index+name") {
-                // Vertical mode: compact format (no space, first char only)
-                // Horizontal mode: full format (space, more chars)
-                if (isVertical) {
-                  return workspace.idx.toString() + workspace.name.substring(0, 1);
-                }
-                return workspace.idx.toString() + " " + workspace.name.substring(0, characterCount);
-              }
-            }
-            return workspace.idx.toString();
-          }
+          text: pillContainer.labelText
           family: Settings.data.ui.fontFixed
           // Size based on the fixed dimension (cross-axis) of the visual pill
-          pointSize: (isVertical ? pillContainer.pillWidth : pillContainer.pillHeight) * textRatio
+          pointSize: (pillContainer.isVertical ? pillContainer.pillWidth : pillContainer.pillHeight) * pillContainer.textRatio
           applyUiScale: false
           font.capitalization: Font.AllUppercase
-          font.weight: fontWeight
+          font.weight: pillContainer.fontWeight
           horizontalAlignment: Text.AlignHCenter
           verticalAlignment: Text.AlignVCenter
           wrapMode: Text.Wrap
-          color: {
-            if (pillMouseArea.containsMouse)
-              return AtmoColor.mOnHover;
-            if (workspace.isFocused)
-              return AtmoColor.resolveOnColorKey(focusedColor);
-            if (workspace.isUrgent)
-              return AtmoColor.mOnError;
-            if (workspace.isOccupied)
-              return AtmoColor.resolveOnColorKey(occupiedColor);
-            return AtmoColor.resolveOnColorKey(emptyColor);
-          }
+          color: pillContainer.labelColor
 
           Behavior on color {
             enabled: !AtmoColor.isTransitioning
