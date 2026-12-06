@@ -372,6 +372,33 @@ Singleton {
                                            });
   }
 
+  // Version 65's placement migration requires a measured desktop mount. The
+  // list editor fences these measurements against the captured owner/rows;
+  // the settings worker itself has no knowledge of connected outputs.
+  function migrateMountedPlacement(owner, output, measurements, viewport) {
+    if (root.placementMigrationBlocked || !Settings.isLoaded || owner !== root.ownerForScreen(output) || !Geometry.legacyMountValid(owner, output, measurements, viewport))
+      return false;
+    const edits = Geometry.legacyPlacementEdits(measurements, viewport);
+    if (edits.length === 0)
+      return false;
+    const path = ["desktopWidgets", "monitorWidgets"];
+    const commands = Settings.createRecordListEditor(path, root._widgetAddress(owner));
+    if (!commands)
+      return false;
+    if (commands.initialValue.length !== measurements.length || edits.some(edit => Lists.stamp(commands.initialValue[edit.index]) !== Lists.stamp(measurements[edit.index].row))) {
+      commands.detach();
+      return false;
+    }
+    return commands.submit(edits, function (result) {
+      commands.detach();
+      if (result.status === "admitted" && result.refreshState === "current")
+        Settings.saveSelected([path], function (receipt) {
+          if (receipt.status === "failed")
+            Logger.e("DesktopWidgetRegistry", "Could not save migrated desktop widget placement:", owner, receipt.error?.code || "settings-save");
+        });
+    });
+  }
+
   // New rows are explicit input. Existing rows only cross field/transfer commands.
   function addWidget(monitorName, widgetData, callback) {
     const mainScreen = monitorName === _mainRole && Quickshell.screens.length === 1 ? Quickshell.screens[0].name : "";
@@ -416,11 +443,49 @@ Singleton {
                                        y: pos.y,
                                        scale: 1.0
                                      },
+                                     transferUnsetFields: ["screenPlacement"],
                                      later: function (callback) {
                                        Qt.callLater(callback);
                                      },
                                      onChanged: function () {}
                                    }, monitorName, index);
+  }
+
+  // Every monitor publishes the same leaf. Give an admitted placement gesture
+  // first use of its press-time capture; a drop writes its own anchor. Keep the
+  // hold through the save even if publication replaces the delegate.
+  property int _placementGestures: 0
+  readonly property bool placementMigrationBlocked: settingsEditing || _placementGestures > 0
+
+  function capturePlacementGesture(monitorName, index) {
+    const editor = root.createWidgetSettingsEditor(monitorName, index);
+    if (!editor)
+      return null;
+    let submitted = false;
+    let released = false;
+    root._placementGestures++;
+    function release() {
+      if (released)
+        return;
+      released = true;
+      editor.detach();
+      root._placementGestures--;
+    }
+    return {
+      submit: function (fields) {
+        if (submitted || released)
+          return false;
+        submitted = true;
+        const accepted = root.updateWidgetData(monitorName, index, fields, release, editor);
+        if (!accepted)
+          release();
+        return accepted;
+      },
+      cancel: function () {
+        if (!submitted)
+          release();
+      }
+    };
   }
 
   // Retain this editor through component loading, saves, Retry and close cleanup.
@@ -432,6 +497,28 @@ Singleton {
         commands.detach();
       return null;
     }
+    function setField(key, value) {
+      return {
+        op: "set",
+        index: index,
+        field: key,
+        value: value
+      };
+    }
+    function submitAndSave(edits, callback) {
+      return commands.submit(edits, function (result) {
+        if (result.status === "admitted" && result.refreshState === "current") {
+          Settings.saveSelected([ownerPath], callback);
+        } else if (typeof callback === "function") {
+          callback({
+                     status: "failed",
+                     error: result.error || {
+                       code: "list-edit-conflict"
+                     }
+                   });
+        }
+      });
+    }
     return {
       layoutOwner: monitorName,
       initialValue: Settings.store.copyValue(commands.initialValue[index]),
@@ -439,25 +526,21 @@ Singleton {
         var edits = fields && typeof fields === "object" && !Array.isArray(fields) ? Object.keys(fields).filter(function (key) {
           return key !== "id";
         }).map(function (key) {
-          return {
-            op: "set",
-            index: index,
-            field: key,
-            value: fields[key]
-          };
+          return setField(key, fields[key]);
         }) : [];
-        return commands.submit(edits, function (result) {
-          if (result.status === "admitted" && result.refreshState === "current") {
-            Settings.saveSelected([ownerPath], callback);
-          } else if (typeof callback === "function") {
-            callback({
-                       status: "failed",
-                       error: result.error || {
-                         code: "list-edit-conflict"
-                       }
+        return submitAndSave(edits, callback);
+      },
+      resetPlacement: function (position, callback) {
+        const edits = [setField("x", position.x), setField("y", position.y), setField("scale", 1)];
+        // The mounted widget will anchor from its actual reset footprint, not
+        // the prior scale or a prediction about a plugin's implicit size.
+        if (Object.prototype.hasOwnProperty.call(commands.initialValue[index], "screenPlacement"))
+          edits.push({
+                       op: "unset",
+                       index: index,
+                       field: "screenPlacement"
                      });
-          }
-        });
+        return submitAndSave(edits, callback);
       },
       removeIfUnassigned: function (callback) {
         var row = commands.initialValue[index];
@@ -491,6 +574,7 @@ Singleton {
 
   property var currentSettingsDialog: null
   property bool _settingsOpening: false
+  readonly property bool settingsEditing: _settingsOpening || currentSettingsDialog !== null
 
   function openWidgetSettings(screen, widgetIndex, widgetId, widgetData, onCloseCallback, anchorX, anchorY, anchorW, anchorH, capturedEditor, presentationHost) {
     // Capture before any presentation refusal: insert-and-open callers also
@@ -516,7 +600,7 @@ Singleton {
       return refused(editor);
     }
 
-    if (root.currentSettingsDialog || root._settingsOpening) {
+    if (root.settingsEditing) {
       if (root.currentSettingsDialog)
         root.currentSettingsDialog.forceActiveFocus();
       return refused(editor);
@@ -583,31 +667,33 @@ Singleton {
         "sectionId": screen.name,
         "screen": screen
       };
-      if (!genericManifest && anchorX !== undefined && anchorX >= 0) {
+      if (!genericManifest && Number.isFinite(anchorX)) {
+        dialogProps.hasAnchor = true;
         dialogProps.anchorX = anchorX;
         dialogProps.anchorY = anchorY !== undefined ? anchorY : 0;
         dialogProps.anchorW = anchorW !== undefined ? anchorW : 0;
         dialogProps.anchorH = anchorH !== undefined ? anchorH : 0;
       }
       var dialog = component.createObject(popupMenuWindow.dialogParent, dialogProps);
-      root._settingsOpening = false;
-
       if (dialog) {
         if (popupMenuWindow.showDialog(dialog, generation) === false) {
           if (genericEditor)
             genericEditor.release();
           dialog.destroy();
           refused(editor);
+          root._settingsOpening = false;
           return;
         }
         root.currentSettingsDialog = dialog;
+        root._settingsOpening = false;
         function finish() {
-          if (root.currentSettingsDialog === dialog) {
-            root.currentSettingsDialog = null;
-          }
           dialog.destroy();
-
-          releaseEditor(editor);
+          try {
+            releaseEditor(editor);
+          } finally {
+            if (root.currentSettingsDialog === dialog)
+              root.currentSettingsDialog = null;
+          }
         }
         if (genericManifest) {
           dialog.presentationClosed.connect(finish);
@@ -620,6 +706,7 @@ Singleton {
         if (genericEditor)
           genericEditor.release();
         refused(editor);
+        root._settingsOpening = false;
         Logger.e("DesktopWidgetRegistry", "Failed to create widget settings dialog");
       }
     }
@@ -629,8 +716,8 @@ Singleton {
     } else if (component.status === Component.Error) {
       if (genericEditor)
         genericEditor.release();
-      root._settingsOpening = false;
       refused(editor);
+      root._settingsOpening = false;
       Logger.e("DesktopWidgetRegistry", "Error loading settings dialog component:", component.errorString());
     } else {
       component.statusChanged.connect(() => {
@@ -639,8 +726,8 @@ Singleton {
         } else if (component.status === Component.Error) {
           if (genericEditor)
             genericEditor.release();
-          root._settingsOpening = false;
           refused(editor);
+          root._settingsOpening = false;
           Logger.e("DesktopWidgetRegistry", "Error loading settings dialog component:", component.errorString());
         }
       });

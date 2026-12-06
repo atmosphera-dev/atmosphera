@@ -14,7 +14,7 @@ Singleton {
   readonly property var data: owner.values
   readonly property alias store: owner
   readonly property bool readOnly: Quickshell.env("ATMOSPHERA_LOCKSCREEN") === "1"
-  readonly property int settingsVersion: 64
+  readonly property int settingsVersion: 65
   readonly property string shellName: SettingsPaths.shellName
   readonly property string configDir: SettingsPaths.configDir
   readonly property string cacheDir: SettingsPaths.cacheDir

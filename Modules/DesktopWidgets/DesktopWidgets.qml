@@ -5,6 +5,8 @@ import QtQuick.Layouts
 import Quickshell
 import Quickshell.Wayland
 import "../../Helpers/DesktopWidgetGeometry.js" as Geometry
+import "../../Helpers/RecordListEditor.js" as Lists
+import "../../Helpers/ViewportGeometry.js" as Viewport
 import qs.Commons
 import qs.Modules.Panels.Settings
 import qs.Services.Compositor
@@ -51,6 +53,46 @@ Variants {
       WlrLayershell.exclusionMode: ExclusionMode.Ignore
       WlrLayershell.namespace: "atmosphera-desktop-widgets-" + (screen?.name || "unknown")
 
+      readonly property size viewport: Qt.size(widgetsContainer.width, widgetsContainer.height)
+      readonly property bool viewportReady: viewport.width > 0 && viewport.height > 0 && viewport.width === screen?.width && viewport.height === screen?.height
+      property int mountRevision: 0
+      readonly property var measurements: measureMountedWidgets(mountRevision)
+      readonly property bool legacyDisplayValid: viewportReady && Geometry.legacyDisplayValid(screenLoader.layoutOwner, screen?.name, measurements, viewport)
+
+      function measureMountedWidgets(revision) {
+        return screenLoader.screenWidgets.map((row, index) => {
+          const loader = widgetRepeater.itemAt(index) as PluginWidgetLoader;
+          // The repeater and the settings view expose separate QML copies.
+          if (!loader || !loader.item || Lists.stamp(loader.modelData) !== Lists.stamp(row))
+            return null;
+          const wrapper = loader.item as DraggableDesktopWidget;
+          if (!wrapper)
+            return false; // A loaded bare plugin does not use this placement contract.
+          return {
+            row: row,
+            savedRect: wrapper.savedRect,
+            placement: wrapper.savedPlacement
+          };
+        });
+      }
+
+      function migrateMountedWidgets() {
+        if (legacyDisplayValid)
+          DesktopWidgetRegistry.migrateMountedPlacement(screenLoader.layoutOwner, screen?.name, measurements, viewport);
+      }
+
+      onLegacyDisplayValidChanged: Qt.callLater(migrateMountedWidgets)
+      onMeasurementsChanged: Qt.callLater(migrateMountedWidgets)
+      onViewportChanged: Qt.callLater(migrateMountedWidgets)
+
+      Connections {
+        target: DesktopWidgetRegistry
+        function onPlacementMigrationBlockedChanged() {
+          if (!DesktopWidgetRegistry.placementMigrationBlocked)
+            Qt.callLater(window.migrateMountedWidgets);
+        }
+      }
+
       anchors {
         top: true
         bottom: true
@@ -88,10 +130,12 @@ Variants {
         // estimate until their own content determines their footprint.
         const grid = Settings.data.desktopWidgets.gridSnap;
         const tile = Geometry.shortcutSize(1, newWidget.showLabel ?? true, grid);
-        const pos = Geometry.centeredPosition(x ?? screen.width / 2, y ?? screen.height / 2, screen.width, screen.height, tile, grid);
+        const pos = Geometry.centeredPosition(x ?? viewport.width / 2, y ?? viewport.height / 2, viewport.width, viewport.height, tile, grid);
         newWidget.x = pos.x;
         newWidget.y = pos.y;
         newWidget.scale = 1.0;
+        if (widgetId === "AppShortcut" && viewportReady)
+          newWidget.screenPlacement = Geometry.anchorFromRect(Qt.rect(pos.x, pos.y, tile.width, tile.height), viewport);
 
         return DesktopWidgetRegistry.addWidget(owner, newWidget, function (result, index) {
           if (result.status === "admitted" && result.refreshState === "current" && typeof onAdded === "function")
@@ -253,7 +297,10 @@ Variants {
 
         // Load widgets dynamically from per-monitor array
         Repeater {
+          id: widgetRepeater
           model: screenLoader.screenWidgets
+          onItemAdded: window.mountRevision++
+          onItemRemoved: window.mountRevision++
 
           delegate: PluginWidgetLoader {
             id: widgetLoader
@@ -330,13 +377,17 @@ Variants {
 
             onLoaded: {
               if (item) {
+                const wrapper = item as DraggableDesktopWidget;
                 if (_isPlugin) {
                   syncPluginContext();
-                  const wrapper = item as DraggableDesktopWidget;
                   if (wrapper)
                     wrapper._menuApi = item.pluginApi;
                 }
                 item.parent = widgetsContainer;
+                if (wrapper) {
+                  wrapper.desktopViewport = Qt.binding(() => window.viewport);
+                  wrapper.preserveLegacyPlacement = Qt.binding(() => window.legacyDisplayValid);
+                }
               }
             }
           }
@@ -398,21 +449,30 @@ Variants {
             property real dragOffsetX: 0
             property real dragOffsetY: 0
             // Default position: top-right corner accounting for bar
-            property real baseX: widgetsContainer.width - editModeControlsPanel.width - editModeControlsPanel.barOffsetRight
-            property real baseY: editModeControlsPanel.barOffsetTop
+            property var remembered: null
           }
 
           // Reset position when bar position changes
           Connections {
             target: Settings.data.bar
             function onPositionChanged() {
-              panelInternal.baseX = widgetsContainer.width - editModeControlsPanel.width - editModeControlsPanel.barOffsetRight;
-              panelInternal.baseY = editModeControlsPanel.barOffsetTop;
+              panelInternal.remembered = null;
             }
           }
 
-          x: panelInternal.isDragging ? panelInternal.dragOffsetX : panelInternal.baseX
-          y: panelInternal.isDragging ? panelInternal.dragOffsetY : panelInternal.baseY
+          readonly property var fittedRect: fitToolbar()
+
+          function fitToolbar() {
+            const preferred = panelInternal.isDragging ? Qt.point(panelInternal.dragOffsetX, panelInternal.dragOffsetY) : panelInternal.remembered ?? Qt.point(window.viewport.width - width - barOffsetRight, barOffsetTop);
+            return Viewport.fitViewportRect(Qt.rect(preferred.x, preferred.y, width, height), window.viewport, {
+                                              preserveAspect: true
+                                            });
+          }
+
+          x: fittedRect.x
+          y: fittedRect.y
+          transformOrigin: Item.TopLeft
+          scale: width > 0 ? fittedRect.width / width : 1
 
           width: controlsLayout.implicitWidth + Style.margin2XL
           height: controlsLayout.implicitHeight + Style.margin2XL
@@ -432,9 +492,11 @@ Variants {
             cursorShape: panelInternal.isDragging ? Qt.ClosedHandCursor : Qt.OpenHandCursor
 
             property point pressPos: Qt.point(0, 0)
+            property point dragOrigin: Qt.point(0, 0)
 
             onPressed: mouse => {
               pressPos = mapToItem(widgetsContainer, mouse.x, mouse.y);
+              dragOrigin = Qt.point(editModeControlsPanel.x, editModeControlsPanel.y);
               panelInternal.dragOffsetX = editModeControlsPanel.x;
               panelInternal.dragOffsetY = editModeControlsPanel.y;
               panelInternal.isDragging = true;
@@ -446,22 +508,16 @@ Variants {
                 var deltaX = currentPos.x - pressPos.x;
                 var deltaY = currentPos.y - pressPos.y;
 
-                var newX = panelInternal.baseX + deltaX;
-                var newY = panelInternal.baseY + deltaY;
-
-                // Boundary clamping
-                newX = Math.max(0, Math.min(newX, widgetsContainer.width - editModeControlsPanel.width));
-                newY = Math.max(0, Math.min(newY, widgetsContainer.height - editModeControlsPanel.height));
-
-                panelInternal.dragOffsetX = newX;
-                panelInternal.dragOffsetY = newY;
+                panelInternal.dragOffsetX = dragOrigin.x + deltaX;
+                panelInternal.dragOffsetY = dragOrigin.y + deltaY;
               }
             }
 
             onReleased: {
               if (panelInternal.isDragging) {
-                panelInternal.baseX = panelInternal.dragOffsetX;
-                panelInternal.baseY = panelInternal.dragOffsetY;
+                // A viewport refit changes the preview, not the pointer's displacement.
+                if (panelInternal.dragOffsetX !== dragOrigin.x || panelInternal.dragOffsetY !== dragOrigin.y)
+                  panelInternal.remembered = Qt.point(editModeControlsPanel.x, editModeControlsPanel.y);
                 panelInternal.isDragging = false;
               }
             }

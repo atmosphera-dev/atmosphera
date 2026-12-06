@@ -32,6 +32,9 @@ function capture(options, section, index) {
         Object.keys(fields).forEach(function (key) {
             edits.push({op: "set", index: target.length, field: key, value: fields[key], at: editor.target(1)});
         });
+        (options.transferUnsetFields || []).forEach(function (key) {
+            edits.push({op: "unset", index: target.length, field: key, at: editor.target(1)});
+        });
         transfers.push({id: target.id, editor: editor, edits: edits});
     }
     var initial = Lists.copy(local.initialValue[index]);

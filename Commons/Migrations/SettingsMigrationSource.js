@@ -262,6 +262,8 @@ var transform = `function(input) {
     wallpaperTransitions(["wallpaper", "transitionType"]);
   retireWallpaperEdge(["wallpaper"]);
   splitEdgeScrolling(["bar"], version < 64);
-  values.settingsVersion = 64;
+  // Desktop placement is migrated lazily by DesktopWidgetRegistry when its
+  // owning viewport becomes known. Projection must not guess a screen size.
+  values.settingsVersion = 65;
   return {values: values, compatibilityRaw: compatibilityRaw, effects: effects, diagnostics: []};
 }`;

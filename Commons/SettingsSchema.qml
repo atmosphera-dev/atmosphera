@@ -6,7 +6,7 @@ ConfigSchema {
   property string homeDirectory: ""
   property string defaultFont: ""
   property string fixedFont: ""
-  property int compatibilityVersion: 64
+  property int compatibilityVersion: 65
   readonly property var groupFields: ({
                                         "[\"appLauncher\"]": ["autoPasteClipboard", "clipboardWatchImageCommand", "clipboardWatchTextCommand", "clipboardWrapText", "customLaunchPrefix", "customLaunchPrefixEnabled", "density", "enableClipPreview", "enableClipboardChips", "enableClipboardHistory", "enableClipboardSmartIcons", "enableSessionSearch",
                                           "enableSettingsSearch", "enableWindowsSearch", "iconMode", "ignoreMouseInput", "overviewLayer", "pinnedApps", "position", "screenshotAnnotationTool", "showCategories", "showIconBackground", "sortByMostUsed", "terminalCommand", "viewMode"],
@@ -1014,6 +1014,35 @@ ConfigSchema {
                 optional: true
               }
               ConfigValue {
+                key: "screenPlacement"
+                valueType: ConfigValue.Record
+                optional: true
+                ConfigValue {
+                  key: "viewportHeight"
+                  valueType: ConfigValue.Real
+                }
+                ConfigValue {
+                  key: "viewportWidth"
+                  valueType: ConfigValue.Real
+                }
+                ConfigValue {
+                  key: "xAnchor"
+                  valueType: ConfigValue.String
+                }
+                ConfigValue {
+                  key: "xOffset"
+                  valueType: ConfigValue.Real
+                }
+                ConfigValue {
+                  key: "yAnchor"
+                  valueType: ConfigValue.String
+                }
+                ConfigValue {
+                  key: "yOffset"
+                  valueType: ConfigValue.Real
+                }
+              }
+              ConfigValue {
                 key: "scrollLockIcon"
                 valueType: ConfigValue.String
                 optional: true
@@ -1803,6 +1832,35 @@ ConfigSchema {
                 optional: true
               }
               ConfigValue {
+                key: "screenPlacement"
+                valueType: ConfigValue.Record
+                optional: true
+                ConfigValue {
+                  key: "viewportHeight"
+                  valueType: ConfigValue.Real
+                }
+                ConfigValue {
+                  key: "viewportWidth"
+                  valueType: ConfigValue.Real
+                }
+                ConfigValue {
+                  key: "xAnchor"
+                  valueType: ConfigValue.String
+                }
+                ConfigValue {
+                  key: "xOffset"
+                  valueType: ConfigValue.Real
+                }
+                ConfigValue {
+                  key: "yAnchor"
+                  valueType: ConfigValue.String
+                }
+                ConfigValue {
+                  key: "yOffset"
+                  valueType: ConfigValue.Real
+                }
+              }
+              ConfigValue {
                 key: "scrollLockIcon"
                 valueType: ConfigValue.String
                 optional: true
@@ -2590,6 +2648,35 @@ ConfigSchema {
                 key: "scale"
                 valueType: ConfigValue.Real
                 optional: true
+              }
+              ConfigValue {
+                key: "screenPlacement"
+                valueType: ConfigValue.Record
+                optional: true
+                ConfigValue {
+                  key: "viewportHeight"
+                  valueType: ConfigValue.Real
+                }
+                ConfigValue {
+                  key: "viewportWidth"
+                  valueType: ConfigValue.Real
+                }
+                ConfigValue {
+                  key: "xAnchor"
+                  valueType: ConfigValue.String
+                }
+                ConfigValue {
+                  key: "xOffset"
+                  valueType: ConfigValue.Real
+                }
+                ConfigValue {
+                  key: "yAnchor"
+                  valueType: ConfigValue.String
+                }
+                ConfigValue {
+                  key: "yOffset"
+                  valueType: ConfigValue.Real
+                }
               }
               ConfigValue {
                 key: "scrollLockIcon"
@@ -3417,6 +3504,35 @@ ConfigSchema {
             optional: true
           }
           ConfigValue {
+            key: "screenPlacement"
+            valueType: ConfigValue.Record
+            optional: true
+            ConfigValue {
+              key: "viewportHeight"
+              valueType: ConfigValue.Real
+            }
+            ConfigValue {
+              key: "viewportWidth"
+              valueType: ConfigValue.Real
+            }
+            ConfigValue {
+              key: "xAnchor"
+              valueType: ConfigValue.String
+            }
+            ConfigValue {
+              key: "xOffset"
+              valueType: ConfigValue.Real
+            }
+            ConfigValue {
+              key: "yAnchor"
+              valueType: ConfigValue.String
+            }
+            ConfigValue {
+              key: "yOffset"
+              valueType: ConfigValue.Real
+            }
+          }
+          ConfigValue {
             key: "scrollLockIcon"
             valueType: ConfigValue.String
             optional: true
@@ -4220,6 +4336,35 @@ ConfigSchema {
             key: "scale"
             valueType: ConfigValue.Real
             optional: true
+          }
+          ConfigValue {
+            key: "screenPlacement"
+            valueType: ConfigValue.Record
+            optional: true
+            ConfigValue {
+              key: "viewportHeight"
+              valueType: ConfigValue.Real
+            }
+            ConfigValue {
+              key: "viewportWidth"
+              valueType: ConfigValue.Real
+            }
+            ConfigValue {
+              key: "xAnchor"
+              valueType: ConfigValue.String
+            }
+            ConfigValue {
+              key: "xOffset"
+              valueType: ConfigValue.Real
+            }
+            ConfigValue {
+              key: "yAnchor"
+              valueType: ConfigValue.String
+            }
+            ConfigValue {
+              key: "yOffset"
+              valueType: ConfigValue.Real
+            }
           }
           ConfigValue {
             key: "scrollLockIcon"
@@ -5028,6 +5173,35 @@ ConfigSchema {
             key: "scale"
             valueType: ConfigValue.Real
             optional: true
+          }
+          ConfigValue {
+            key: "screenPlacement"
+            valueType: ConfigValue.Record
+            optional: true
+            ConfigValue {
+              key: "viewportHeight"
+              valueType: ConfigValue.Real
+            }
+            ConfigValue {
+              key: "viewportWidth"
+              valueType: ConfigValue.Real
+            }
+            ConfigValue {
+              key: "xAnchor"
+              valueType: ConfigValue.String
+            }
+            ConfigValue {
+              key: "xOffset"
+              valueType: ConfigValue.Real
+            }
+            ConfigValue {
+              key: "yAnchor"
+              valueType: ConfigValue.String
+            }
+            ConfigValue {
+              key: "yOffset"
+              valueType: ConfigValue.Real
+            }
           }
           ConfigValue {
             key: "scrollLockIcon"
@@ -6021,6 +6195,35 @@ ConfigSchema {
             optional: true
           }
           ConfigValue {
+            key: "screenPlacement"
+            valueType: ConfigValue.Record
+            optional: true
+            ConfigValue {
+              key: "viewportHeight"
+              valueType: ConfigValue.Real
+            }
+            ConfigValue {
+              key: "viewportWidth"
+              valueType: ConfigValue.Real
+            }
+            ConfigValue {
+              key: "xAnchor"
+              valueType: ConfigValue.String
+            }
+            ConfigValue {
+              key: "xOffset"
+              valueType: ConfigValue.Real
+            }
+            ConfigValue {
+              key: "yAnchor"
+              valueType: ConfigValue.String
+            }
+            ConfigValue {
+              key: "yOffset"
+              valueType: ConfigValue.Real
+            }
+          }
+          ConfigValue {
             key: "scrollLockIcon"
             valueType: ConfigValue.String
             optional: true
@@ -6821,6 +7024,35 @@ ConfigSchema {
             key: "scale"
             valueType: ConfigValue.Real
             optional: true
+          }
+          ConfigValue {
+            key: "screenPlacement"
+            valueType: ConfigValue.Record
+            optional: true
+            ConfigValue {
+              key: "viewportHeight"
+              valueType: ConfigValue.Real
+            }
+            ConfigValue {
+              key: "viewportWidth"
+              valueType: ConfigValue.Real
+            }
+            ConfigValue {
+              key: "xAnchor"
+              valueType: ConfigValue.String
+            }
+            ConfigValue {
+              key: "xOffset"
+              valueType: ConfigValue.Real
+            }
+            ConfigValue {
+              key: "yAnchor"
+              valueType: ConfigValue.String
+            }
+            ConfigValue {
+              key: "yOffset"
+              valueType: ConfigValue.Real
+            }
           }
           ConfigValue {
             key: "scrollLockIcon"
@@ -7688,6 +7920,35 @@ ConfigSchema {
               key: "scale"
               valueType: ConfigValue.Real
               optional: true
+            }
+            ConfigValue {
+              key: "screenPlacement"
+              valueType: ConfigValue.Record
+              optional: true
+              ConfigValue {
+                key: "viewportHeight"
+                valueType: ConfigValue.Real
+              }
+              ConfigValue {
+                key: "viewportWidth"
+                valueType: ConfigValue.Real
+              }
+              ConfigValue {
+                key: "xAnchor"
+                valueType: ConfigValue.String
+              }
+              ConfigValue {
+                key: "xOffset"
+                valueType: ConfigValue.Real
+              }
+              ConfigValue {
+                key: "yAnchor"
+                valueType: ConfigValue.String
+              }
+              ConfigValue {
+                key: "yOffset"
+                valueType: ConfigValue.Real
+              }
             }
             ConfigValue {
               key: "scrollLockIcon"

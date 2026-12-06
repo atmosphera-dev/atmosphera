@@ -32,6 +32,48 @@ Item {
   property real defaultX: 100
   property real defaultY: 100
 
+  // Supplied only by the desktop window, never by island or bare plugin hosts.
+  property var desktopViewport: null
+  property bool preserveLegacyPlacement: false
+  readonly property size gestureViewport: desktopViewport ?? Qt.size(parent?.width ?? 0, parent?.height ?? 0)
+  readonly property var savedPlacement: Geometry.screenPlacement(widgetData)
+  readonly property var savedRect: Geometry.savedLegacyRect(widgetData?.x ?? defaultX, widgetData?.y ?? defaultY, width, height)
+  readonly property var displayedRect: displayPlacement()
+
+  function displayPlacement() {
+    if (internal.isDragging && internal.dragMoved)
+      return Geometry.fitDragRect(Qt.rect(internal.dragOffsetX, internal.dragOffsetY, width, height), gestureViewport, Settings.data.desktopWidgets.gridSnap);
+    if (!desktopViewport)
+      return savedRect;
+    const grid = Settings.data.desktopWidgets.gridSnap;
+    if (savedPlacement)
+      return Geometry.fitAnchoredRect(Geometry.rectFromAnchor(savedPlacement, savedRect, desktopViewport), desktopViewport, grid);
+    return Geometry.legacyRect(savedRect, desktopViewport, grid, preserveLegacyPlacement);
+  }
+
+  function placementFields(rect) {
+    const fields = {
+      x: rect.x,
+      y: rect.y
+    };
+    if (desktopViewport && desktopViewport.width > 0 && desktopViewport.height > 0)
+      fields.screenPlacement = Geometry.anchorFromRect(rect, desktopViewport, Qt.size(width, height));
+    return fields;
+  }
+
+  function cancelOperation() {
+    if (internal.operationEditor)
+      internal.operationEditor.cancel();
+    internal.operationEditor = null;
+    if (internal.isScaling)
+      root.widgetScale = root.widgetData?.scale ?? 1.0;
+    internal.isScaling = false;
+    internal.isDragging = false;
+    internal.operationType = "";
+  }
+
+  onGestureViewportChanged: cancelOperation()
+
   default property alias content: contentContainer.data
 
   readonly property bool isDragging: internal.isDragging
@@ -60,8 +102,7 @@ Item {
     property point dragOrigin: Qt.point(0, 0)
     property real dragOffsetX: 0
     property real dragOffsetY: 0
-    property real baseX: (root.widgetData && root.widgetData.x !== undefined) ? root.widgetData.x : root.defaultX
-    property real baseY: (root.widgetData && root.widgetData.y !== undefined) ? root.widgetData.y : root.defaultY
+    property bool dragMoved: false
     property real initialWidth: 0
     property real initialHeight: 0
     property point initialMousePos: Qt.point(0, 0)
@@ -96,21 +137,23 @@ Item {
     return Math.max(minScale, Math.min(maxScale, snappedScale));
   }
 
-  function updateWidgetData(properties, capturedEditor) {
-    if (_island || widgetIndex < 0 || !screen || !screen.name) {
+  function finishPlacementGesture(properties) {
+    const gesture = internal.operationEditor;
+    internal.operationEditor = null;
+    if (!gesture)
+      return false;
+    if (!properties || _island || widgetIndex < 0 || !screen?.name) {
+      gesture.cancel();
       return false;
     }
-    return DesktopWidgetRegistry.updateWidgetData(layoutOwner, widgetIndex, properties, function () {
-      if (capturedEditor)
-        capturedEditor.detach();
-    }, capturedEditor);
+    return gesture.submit(properties);
   }
 
   function openWidgetSettings() {
     if (_island)
       return false;
     // Pass current on-screen rect so dialog can position itself beside the widget
-    DesktopWidgetRegistry.openWidgetSettings(screen, widgetIndex, widgetData.id, widgetData, undefined, root.x, root.y, root.width, root.height);
+    DesktopWidgetRegistry.openWidgetSettings(screen, widgetIndex, widgetData.id, widgetData, undefined, displayedRect.x, displayedRect.y, displayedRect.width, displayedRect.height);
   }
 
   function handleContextMenuAction(action) {
@@ -139,14 +182,8 @@ Item {
     var editor = owner ? DesktopWidgetRegistry.createWidgetSettingsEditor(owner, index) : null;
     var interaction = owner ? DesktopWidgetRegistry.captureWidgetInteraction(owner, index) : null;
     var last = owner ? DesktopWidgetRegistry.getWidgetsForMonitor(owner).length - 1 : -1;
-    var anchor = {
-      x: root.x,
-      y: root.y,
-      width: root.width,
-      height: root.height
-    };
+    var anchor = root.displayedRect;
     var reset = Geometry.position(root.defaultX, root.defaultY, Settings.data.desktopWidgets.gridSnap, -Infinity, -Infinity, Infinity, Infinity);
-    reset.scale = 1.0;
     return function (action) {
       if (!editor || !interaction) {
         if (editor)
@@ -162,7 +199,7 @@ Item {
       }
       if (action === "reset") {
         interaction.detach();
-        editor.submit(reset, function () {
+        editor.resetPlacement(reset, function () {
           editor.detach();
         });
       } else {
@@ -182,15 +219,16 @@ Item {
 
   Component.onDestruction: {
     if (internal.operationEditor)
-      internal.operationEditor.detach();
+      internal.operationEditor.cancel();
   }
 
-  x: internal.isDragging ? internal.dragOffsetX : Math.round(internal.baseX)
-  y: internal.isDragging ? internal.dragOffsetY : Math.round(internal.baseY)
+  x: displayedRect.x
+  y: displayedRect.y
 
-  // Note: We no longer use transform-based scaling (scale property)
-  // Instead, child widgets multiply their dimensions by widgetScale
-  // This prevents blurry text at fractional scale values
+  // User scale remains a natural-size layout. Only oversized presentation
+  // transforms the entire widget, including its mouse areas and handles.
+  transformOrigin: Item.TopLeft
+  scale: desktopViewport && width > 0 ? displayedRect.width / width : 1
 
   Component.onCompleted: {
     // Initialize scale from widgetData when component is first created
@@ -201,8 +239,6 @@ Item {
 
   onWidgetDataChanged: {
     if (!internal.isDragging && !internal.isScaling) {
-      internal.baseX = (widgetData && widgetData.x !== undefined) ? widgetData.x : defaultX;
-      internal.baseY = (widgetData && widgetData.y !== undefined) ? widgetData.y : defaultY;
       if (widgetData && widgetData.scale !== undefined) {
         widgetScale = widgetData.scale;
       } else if (widgetData) {
@@ -316,7 +352,7 @@ Item {
       }
 
       pressPos = mapToItem(root.parent, mouse.x, mouse.y);
-      internal.operationEditor = layoutOwner ? DesktopWidgetRegistry.createWidgetSettingsEditor(layoutOwner, widgetIndex) : null;
+      internal.operationEditor = layoutOwner ? DesktopWidgetRegistry.capturePlacementGesture(layoutOwner, widgetIndex) : null;
       if (!internal.operationEditor) {
         mouse.accepted = false;
         return;
@@ -325,6 +361,7 @@ Item {
       internal.dragOrigin = Qt.point(root.x, root.y);
       internal.dragOffsetX = root.x;
       internal.dragOffsetY = root.y;
+      internal.dragMoved = false;
       internal.isDragging = true;
     }
 
@@ -334,41 +371,22 @@ Item {
         const newX = internal.dragOrigin.x + current.x - pressPos.x;
         const newY = internal.dragOrigin.y + current.y - pressPos.y;
 
-        // Preserve the existing partially visible bounds, in whole cells when
-        // snapping. Off-grid edge clamps would otherwise break alignment.
-        const visibleX = root.width / 4;
-        const visibleY = root.height / 4;
-        const pos = Geometry.position(newX, newY, Settings.data.desktopWidgets.gridSnap, -root.width + visibleX, -root.height + visibleY, root.parent.width - visibleX, root.parent.height - visibleY);
-        internal.dragOffsetX = pos.x;
-        internal.dragOffsetY = pos.y;
+        internal.dragOffsetX = newX;
+        internal.dragOffsetY = newY;
+        internal.dragMoved = current.x !== pressPos.x || current.y !== pressPos.y;
       }
     }
 
     onReleased: mouse => {
-      if (internal.isDragging && internal.operationType === "drag" && widgetIndex >= 0 && screen && screen.name) {
-        var roundedX = internal.dragOffsetX;
-        var roundedY = internal.dragOffsetY;
-        var editor = internal.operationEditor;
-        internal.operationEditor = null;
-        var accepted = root.updateWidgetData({
-                                               "x": roundedX,
-                                               "y": roundedY
-                                             }, editor);
-
-        internal.baseX = accepted ? roundedX : (root.widgetData?.x ?? root.defaultX);
-        internal.baseY = accepted ? roundedY : (root.widgetData?.y ?? root.defaultY);
+      if (internal.isDragging && internal.operationType === "drag") {
+        const moved = internal.dragMoved && (root.x !== internal.dragOrigin.x || root.y !== internal.dragOrigin.y);
+        root.finishPlacementGesture(moved ? root.placementFields(root.displayedRect) : null);
         internal.isDragging = false;
         internal.operationType = "";
       }
     }
 
-    onCanceled: {
-      if (internal.operationEditor)
-        internal.operationEditor.detach();
-      internal.operationEditor = null;
-      internal.isDragging = false;
-      internal.operationType = "";
-    }
+    onCanceled: root.cancelOperation()
   }
 
   // Right-click MouseArea for context menu
@@ -495,7 +513,7 @@ Item {
             return;
           }
           pressPos = mapToItem(root.parent, mouse.x, mouse.y);
-          internal.operationEditor = layoutOwner ? DesktopWidgetRegistry.createWidgetSettingsEditor(layoutOwner, widgetIndex) : null;
+          internal.operationEditor = layoutOwner ? DesktopWidgetRegistry.capturePlacementGesture(layoutOwner, widgetIndex) : null;
           if (!internal.operationEditor) {
             mouse.accepted = false;
             return;
@@ -534,11 +552,13 @@ Item {
 
         onReleased: mouse => {
           if (internal.isScaling && internal.operationType === "scale") {
-            var editor = internal.operationEditor;
-            internal.operationEditor = null;
-            var accepted = root.updateWidgetData({
-                                                   "scale": root.widgetScale
-                                                 }, editor);
+            if (root.widgetScale === internal.initialScale) {
+              root.cancelOperation();
+              return;
+            }
+            var accepted = root.finishPlacementGesture({
+                                                         "scale": root.widgetScale
+                                                       });
             internal.isScaling = false;
             internal.operationType = "";
             root.widgetScale = accepted ? root.snapScaleToGrid(root.widgetScale) : (root.widgetData?.scale ?? 1.0);
@@ -546,14 +566,7 @@ Item {
           }
         }
 
-        onCanceled: {
-          if (internal.operationEditor)
-            internal.operationEditor.detach();
-          internal.operationEditor = null;
-          internal.isScaling = false;
-          internal.operationType = "";
-          internal.lastScale = root.widgetScale;
-        }
+        onCanceled: root.cancelOperation()
       }
     }
   }
