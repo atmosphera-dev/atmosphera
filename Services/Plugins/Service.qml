@@ -1668,9 +1668,10 @@ Singleton {
               operation.parts--;
               if (operation.parts !== 0)
                 return;
-              var failed = root.hasPluginError(pluginId);
+              var failed = root.hasPluginError(pluginId) && root.getPluginError(pluginId).entryPoint !== "sourcePolicy";
               var loaded = root.loadedPlugins[pluginId];
               if (!failed) {
+                root.clearPluginError(pluginId);
                 if (loaded)
                   loaded.serving = true;
                 if (loaded && loaded.barWidget)
@@ -1790,8 +1791,73 @@ Singleton {
                 return;
               }
 
-              Registry._runInstallStore(["ensure-data", pluginId], function (_receipt, error) {
-                if (!root._pluginLoadCurrent(pluginId, operation))
+              root._preflightPluginSource(pluginId, operation);
+            }
+
+            function _validPluginSourceFinding(finding) {
+              return finding && typeof finding.file === "string" && finding.file !== "" && !finding.file.startsWith("/") && !/(^|\/)\.\.(\/|$)/.test(finding.file) && Number.isInteger(finding.line) && finding.line > 0 && typeof finding.route === "string" && finding.route.trim() !== "" && typeof finding.replacement === "string" && finding.replacement.trim()
+                  !== "";
+            }
+
+            function _decodePluginSourceCheck(result) {
+              if (result?.success === true && result.exitCode === 0 && typeof result.stdout === "string") {
+                try {
+                  const verdict = JSON.parse(result.stdout);
+                  if (verdict?.status === "accepted" && Object.keys(verdict).length === 1)
+                    return verdict;
+                  if (verdict?.status === "retired-route" && Array.isArray(verdict.findings) && verdict.findings.length > 0 && verdict.findings.every(root._validPluginSourceFinding))
+                    return verdict;
+                } catch (_) {
+                  // Missing or malformed protocol is a retryable failure, not acceptance.
+                }
+              }
+              return {
+                status: "check-error"
+              };
+            }
+
+            function _preflightPluginSource(pluginId, operation) {
+              if (operation.done || operation.sourceCheck || !root._pluginLoadCurrent(pluginId, operation))
+                return;
+              const attempt = {
+                settled: false
+              };
+              operation.sourceCheck = attempt;
+              function checked(result) {
+                root._completePluginSourceCheck(pluginId, operation, attempt, result);
+              }
+              OwnedProcess.run(root, ["timeout", "--kill-after=2s", "10s", "python3", "-B", Quickshell.shellPath("Scripts/python/plugin-source-preflight.py"), "--root", operation.runtime.dir || ""], null, checked);
+            }
+
+            function _completePluginSourceCheck(pluginId, operation, attempt, result) {
+              if (attempt.settled || operation.sourceCheck !== attempt)
+                return;
+              attempt.settled = true;
+              if (operation.done || !root._pluginLoadCurrent(pluginId, operation))
+                return;
+              const verdict = root._decodePluginSourceCheck(result);
+              if (verdict.status === "accepted") {
+                root._continuePluginLoad(pluginId, operation);
+                return;
+              }
+              const key = root._pluginTargetSelector(pluginId);
+              const finding = verdict.findings?.[0];
+              const code = finding ? "plugin-retired-route" : "plugin-source-check-failed";
+              const message = finding ? `Cannot load ${key}: ${finding.file}:${finding.line}: retired plugin route ${finding.route}; use ${finding.replacement}` : `Cannot load ${key}: plugin source check failed. Check the selected files and retry loading the plugin.`;
+              root.recordPluginError(pluginId, "sourcePolicy", message);
+              root._finishPluginLoad(pluginId, operation, {
+                                       status: "failed",
+                                       error: {
+                                         code,
+                                         message,
+                                         findings: verdict.findings || []
+                                       }
+                                     });
+            }
+
+            function _continuePluginLoad(pluginId, operation) {
+              function dataReady(_receipt, error) {
+                if (operation.done || !root._pluginLoadCurrent(pluginId, operation))
                   return;
                 if (error) {
                   root.recordPluginError(pluginId, "dataDir", error);
@@ -1804,7 +1870,8 @@ Singleton {
                   return;
                 }
                 root._loadPluginRuntime(pluginId, operation);
-              });
+              }
+              Registry._runInstallStore(["ensure-data", pluginId], dataReady);
             }
 
             function _recordLoadEntry(operation, entryPoint, phase, status, message = "") {
@@ -1870,8 +1937,9 @@ Singleton {
                                                      [pluginId]: registration
                                                    });
 
-                // Clear any previous errors for this plugin
-                root.clearPluginError(pluginId);
+                // Keep a previous refusal visible until this revision actually loads.
+                if (root.getPluginError(pluginId)?.entryPoint !== "sourcePolicy")
+                  root.clearPluginError(pluginId);
 
                 // Settings and panels are presented later. Compile their entry points now
                 // so their syntax/import errors are visible in Installed immediately too.
@@ -3322,6 +3390,7 @@ Singleton {
                                                                                         function _completePluginPublication(pluginId, operation, receipt, capture) {
                                                                                         operation.published = true;
                                                                                         root._publishPluginSelection(pluginId, operation, receipt);
+                                                                                        if (root.getPluginError(pluginId)?.entryPoint !== "sourcePolicy")
                                                                                         root.clearPluginError(pluginId);
                                                                                         if (operation.kind === "update") {
                                                                                         var updates = Object.assign({}, root.pluginUpdates);

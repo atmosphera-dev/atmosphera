@@ -132,8 +132,19 @@ view's API described below. Do not fall back to the retired singleton if the
 host cannot supply a value or refuses a request. Local imports must resolve
 within the manifest's payload; a native test harness belongs outside it.
 Computed component URLs and dynamically generated QML still need manual
-review. Repository lint does not restrict execution of an installed plugin.
+review.
 
+Before any native entry loads, Atmosphera checks the selected plugin revision
+for the same retired routes, regardless of its source. A refusal in Installed
+and the shell log names the plugin key, file, line, retired route and replacement.
+Update or reload a repaired revision, or select a compatible retained version.
+A source check that cannot run or read the payload is a distinct retryable
+failure. This static check is not a sandbox: admitted plugins still run as
+trusted shared-engine code. Preview admission is separate; applying to disk
+uses the ordinary native load rules.
+
+The Quickshell import allowlist below is repository lint only, separate from
+native source checks and manifest version compatibility.
 `Quickshell`, `Quickshell.Io`, `Quickshell.Widgets` and `Quickshell.Wayland`
 are allowed in all plugins. The following exact URIs are allowed only for the
 listed manifest IDs. Other `Quickshell.*` URIs are denied, even when the module
