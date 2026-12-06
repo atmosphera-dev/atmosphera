@@ -1,0 +1,74 @@
+import QtQuick
+import Quickshell
+import "Services/Networking"
+import "Mocks"
+
+Scope {
+  QtObject { id: firstView }
+  QtObject { id: secondView }
+  QtObject {
+    id: adapter
+    property string dbusPath: "/org/bluez/hci0"
+    property bool enabled: true
+    property bool discovering: false
+    property bool discoverable: false
+    property var devices: null
+    property int state: 0
+  }
+
+  function lastWanted() {
+    return Trace.busCalls[Trace.busCalls.length - 1];
+  }
+
+  function discovery(view, wanted) {
+    BluetoothService.setScanDemand(view, wanted);
+  }
+
+  function expectWanted(spec, path = adapter.dbusPath) {
+    Trace.expect(lastWanted(), ["discovery", "org.bluez", path, spec]);
+  }
+
+  function finishTest() {
+    try {
+      // Pairing exit must use today's demand, not the scan intent at start.
+      expectWanted(null);
+      Trace.expect(BluetoothService.pinRequired, false);
+      discovery(secondView, true);
+      expectWanted({ key: "discovery" });
+      adapter.enabled = false;
+      expectWanted(null);
+      adapter.enabled = true;
+      expectWanted({ key: "discovery" });
+      Hardware.adapter = null;
+      expectWanted(null, "");
+      console.info("PASS lease-bluetooth");
+    } catch (error) {
+      console.error(error.stack, String(error));
+    }
+    Qt.callLater(Qt.quit);
+  }
+
+  function startTest() {
+    Hardware.adapter = adapter;
+    discovery(firstView, true);
+    discovery(secondView, true);
+    discovery(firstView, false);
+    expectWanted({ key: "discovery" });
+    BluetoothService.pairWithBluetoothctl({ address: "01:23:45:67:89:AB" });
+    Trace.expect(Hardware.pairing.running, true);
+    expectWanted(null);
+    discovery(secondView, false);
+    BluetoothService.pinRequired = true;
+    Hardware.pairing.finish();
+    Qt.callLater(finishTest);
+  }
+
+  Component.onCompleted: {
+    try {
+      startTest();
+    } catch (error) {
+      console.error(error.stack, String(error));
+      Qt.callLater(Qt.quit);
+    }
+  }
+}

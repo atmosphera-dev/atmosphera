@@ -1,10 +1,12 @@
 pragma Singleton
 
+import DBus 1.0
 import QtQuick
 import Quickshell
 import Quickshell.Bluetooth
 import Quickshell.Io
 import "../../Helpers/BluetoothUtils.js" as BluetoothUtils
+import "../../Helpers" as Helpers
 import qs.Commons
 import qs.Services.System
 import qs.Services.UI
@@ -53,7 +55,8 @@ Singleton {
   property bool pinRequired: false
 
   // Internal variables
-  property bool _discoveryWasRunning: false
+  property list<QtObject> _scanViews: []
+  property bool _pairingSuspended: false
   property bool _ctlInit: false
   property var _autoConnectQueue: []
 
@@ -175,7 +178,7 @@ Singleton {
   Process {
     id: rfkillUnblockProcess
     running: false
-    onExited: (exitCode) => {
+    onExited: exitCode => {
       if (exitCode !== 0) {
         Logger.w("Bluetooth", "rfkill unblock failed, exit code:", exitCode);
         ToastService.showWarning(I18n.tr("common.bluetooth"), I18n.tr("toast.bluetooth.state-change-failed"));
@@ -220,20 +223,34 @@ Singleton {
     }
   }
 
-  // Unify discovery controls
-  function setScanActive(active) {
-    if (!adapter) {
-      Logger.d("Bluetooth", "Scan request ignored: adapter unavailable");
-      return;
-    }
-    try {
-      if (active || adapter.discovering) { // Only attempt to set if activating, or if deactivating and currently currently discovering
-        adapter.discovering = active;
-      }
-    } catch (e) {
-      Logger.e("Bluetooth", "setScanActive failed", e);
-    }
+  Helpers.BusLease {
+    id: discoveryLease
+    bus: SystemBus
+    service: "org.bluez"
+    kind: "discovery"
+    onFailed: error => Logger.w("Bluetooth", error)
   }
+
+  function setScanDemand(view, active) {
+    const index = _scanViews.indexOf(view);
+    if (active && index < 0) {
+      _scanViews.push(view);
+    } else if (!active && index >= 0) {
+      _scanViews.splice(index, 1);
+    }
+    reconcileDiscovery();
+  }
+
+  function reconcileDiscovery() {
+    const path = adapter?.dbusPath ?? "";
+    discoveryLease.setWanted(path, path && enabled && !_pairingSuspended && _scanViews.length > 0 ? {
+                                                                                                      key: "discovery"
+                                                                                                    } : null);
+  }
+
+  onAdapterChanged: reconcileDiscovery()
+  onEnabledChanged: reconcileDiscovery()
+  on_PairingSuspendedChanged: reconcileDiscovery()
 
   // Toggle adapter discoverability (advertising visibility) via bluetoothctl
   function setDiscoverable(state) {
@@ -376,10 +393,14 @@ Singleton {
   }
 
   function cancelPairing() {
-    if (pairingProcess.running) {
-      pairingProcess.running = false;
-    }
+    pairingProcess.running = false;
+    reconcilePairing();
     root.pinRequired = false;
+  }
+
+  function reconcilePairing() {
+    if (!pairingProcess.running)
+      _pairingSuspended = false;
   }
 
   // Pair using bluetoothctl which registers its own BlueZ agent internally.
@@ -406,10 +427,7 @@ Singleton {
     const intervalSec = Math.max(1, Math.round(intervalMs / 1000));
 
     // Temporarily pause discovery during pair/connect to reduce HCI churn
-    root._discoveryWasRunning = root.scanningActive;
-    if (root.scanningActive) {
-      root.setScanActive(false);
-    }
+    root._pairingSuspended = true;
 
     const scriptPath = Quickshell.shellDir + "/Scripts/python/src/network/bluetooth-pair.py";
     pairingProcess.command = ["python3", scriptPath, String(addr), String(pairWait), String(attempts), String(intervalSec)];
@@ -562,17 +580,17 @@ Singleton {
         }
       }
     }
-    onExited: {
-      root.pinRequired = false;
-      Logger.i("Bluetooth", "Pairing process exited.");
-      // Restore discovery if we paused it
-      if (root._discoveryWasRunning) {
-        root.setScanActive(true);
-      }
-      root._discoveryWasRunning = false;
-    }
+    onRunningChanged: Qt.callLater(root.reconcilePairing)
+    onExited: root.pairingExited()
     environment: ({
                     "LC_ALL": "C"
                   })
+  }
+
+  function pairingExited() {
+    pinRequired = false;
+    Logger.i("Bluetooth", "Pairing process exited.");
+    // Check after a queued replacement has had the chance to begin.
+    Qt.callLater(reconcilePairing);
   }
 }
