@@ -100,7 +100,10 @@ QtObject {
       return false;
     var key = manifest.compositeKey || manifest.id;
     var api = Service.getPluginAPI(key);
-    if (!Service.canPresentPlugin(key) || api?.manifest?.version !== manifest.version || (instanceApi && instanceApi.base !== api)) {
+    // Installed and the serving working copy can advance independently. The
+    // caller must still refer to one of them; only the serving API owns code.
+    var currentSelection = manifest === api?.manifest || Registry.getPluginManifest(key)?.version === manifest.version;
+    if (!currentSelection || !Service.canPresentPlugin(key) || (instanceApi && instanceApi.base !== api)) {
       if (capturedEditor)
         capturedEditor.release();
       _openingRefused("settings-runtime-owner");

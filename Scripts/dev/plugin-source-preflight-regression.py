@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Paired native refusal and recovery evidence in the plugin-overlay VM."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -10,7 +11,8 @@ from plugin_core_probe import FIXTURES, manifest, parse_guest_args, put_json, re
 from plugin_native_load_probe import observe, prepare_profile
 
 
-CASES = ("startup", "enable", "panel-settings", "rollback", "working-copy", "superseded", "check-error", "packaged")
+CASES = ("startup", "enable", "panel-settings", "rollback", "working-copy", "superseded", "check-error", "packaged",
+         "retained-settings")
 TARGET = "fixture-retired"
 OWNER = "fixture-clean"
 
@@ -94,12 +96,72 @@ def startup(source, work, output, session, case):
     return 0
 
 
+def settings_fixture(path, file, label):
+    manifest_path = path / "manifest.json"
+    spec = json.loads(manifest_path.read_text())
+    spec["entryPoints"]["settings"] = file
+    put_json(manifest_path, spec)
+    (path / file).write_text(f'''import QtQuick
+Item {{
+  required property var pluginApi
+  objectName: "{label}:" + pluginApi.manifest.version
+  readonly property bool settingsDirty: false
+  implicitHeight: 32
+}}
+''')
+
+
+def retained_settings(source, work, output, session):
+    config = prepare_profile(work, {key: {"enabled": True} for key in (TARGET, OWNER)})
+    target = config / "plugins" / TARGET
+    settings_fixture(payload(target / "1.0.0", TARGET, "1.0.0", "start"), "Settings.qml", "installed-start")
+    settings_fixture(payload(target / "2.0.0", TARGET, "2.0.0", "new"), "Other.qml", "installed-new")
+    copy = payload(work / "working", TARGET, "1.0.0", "working")
+    settings_fixture(copy, "Settings.qml", "working-page")
+    payload(config / "plugins" / OWNER / "1.0.0", OWNER, "1.0.0", "owner")
+    install(config, TARGET, "1.0.0", "2.0.0")
+    install(config, OWNER, "1.0.0")
+    with observe(source, work, output, session, installed_ui=True) as probe:
+        require(probe.ipc("selectWorkingCopy", TARGET, str(copy), OWNER) == "true", "copy not requested")
+        completion = probe.wait("result", lambda row: row is not None)
+        require(completion["ok"], completion)
+        require(probe.ipc("claimReplacement", TARGET, OWNER) == "true", "interceptor not installed")
+        require(probe.ipc("rollback", TARGET) == "true", "activation not requested")
+        retained = probe.wait("read", lambda row: row["version"] == "2.0.0" and row["canPresent"], TARGET)
+        put_json(output / "retained.json", retained)
+        require(retained["runtimeVersion"] == "1.0.0" and retained["sentinel"] == "working" and
+                retained["directory"].rstrip("/") == str(copy) and retained["signals"] == 2, retained)
+        for caller in ("stale", "installed", "runtime"):
+            opened = probe.ipc("openSettings", TARGET, caller) == "true"
+            row = probe.wait("readSettings", lambda row: row["visible"] or row["error"])
+            put_json(output / f"settings-{caller}.json", dict(opened=opened, **row))
+            if caller == "stale":
+                require(not opened and not row["visible"] and row["error"] == "settings-runtime-owner", row)
+                continue
+            require(opened and row == dict(visible=True, label="working-page:1.0.0", error=""),
+                    f"{caller} did not open retained settings: {row}")
+            require(probe.ipc("closeSettings") == "true", "clean settings refused close")
+            probe.wait("readSettings", lambda row: not row["visible"] and not row["label"])
+        new_copy = payload(work / "next-working", TARGET, "2.0.0", "through-alias")
+        settings_fixture(new_copy, "Other.qml", "aliased-page")
+        alias = work / "alias"
+        alias.symlink_to(new_copy, target_is_directory=True)
+        require(probe.ipc("selectWorkingCopy", TARGET, str(alias), OWNER) == "true", "aliased copy not requested")
+        completion = probe.wait("result", lambda row: row is not None)
+        require(completion["ok"], completion)
+        put_json(output / "aliased-root.json", recovered(probe, TARGET, "through-alias", alias))
+    return 0
+
+
 def main():
     source, output, session, args = parse_guest_args(__doc__, arguments={
         "--case": {"required": True, "choices": CASES}})
     with tempfile.TemporaryDirectory(prefix="m7b-", dir=os.environ["TMPDIR"]) as scratch:
-        require(args.case in ("startup", "enable", "check-error", "packaged"), "case not implemented")
-        rc = startup(source, Path(scratch), output, session, args.case)
+        if args.case == "retained-settings":
+            rc = retained_settings(source, Path(scratch), output, session)
+        else:
+            require(args.case in ("startup", "enable", "check-error", "packaged"), "case not implemented")
+            rc = startup(source, Path(scratch), output, session, args.case)
     verdict = ("M7B_EXPECTED_RED legacy revision loaded and ran its sentinel" if rc else
                f"M7B_LOAD_CHECK_PASS {args.case}")
     (output / "verdict.txt").write_text(verdict + "\n")

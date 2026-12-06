@@ -45,18 +45,35 @@ class Preflight(unittest.TestCase):
         self.assertEqual(self.worker(FIXTURES / "denied" / "fixture-denied"), {"status": "accepted"})
         self.assertEqual(self.worker(FIXTURES / "allowed" / "fixture-allowed"), {"status": "accepted"})
 
-    def test_contained_sources_only(self):
-        (self.payload / "external.qml").symlink_to(FIXTURES / "retired/fixture-retired/Legacy.qml")
-        (self.payload / "tests").symlink_to(FIXTURES / "retired/fixture-retired", target_is_directory=True)
+    def test_linked_sources_and_directories_are_not_admitted(self):
+        retired = FIXTURES / "retired/fixture-retired"
+        for name in ("External.qml", "helper.js", "helper.mjs", "qmldir", "lib"):
+            with self.subTest(name=name):
+                link = self.payload / name
+                link.symlink_to(retired if name == "lib" else retired / "Legacy.qml")
+                try:
+                    self.assertEqual(self.worker(self.payload), {"status": "check-error"})
+                finally:
+                    link.unlink()
+
+    def test_selected_root_alias_and_contained_test_source(self):
+        alias = self.scratch / "working-copy"
+        alias.symlink_to(self.payload, target_is_directory=True)
+        (self.payload / "icon.svg").touch()
+        (self.payload / "icon-link.svg").symlink_to("icon.svg")
         self.assertEqual(self.worker(self.payload), {"status": "accepted"})
+        self.assertEqual(self.worker(alias), {"status": "accepted"})
         directory = self.payload / "in-payload-tests"
         directory.mkdir()
         shutil.copyfile(FIXTURES / "retired/fixture-retired/Legacy.qml", directory / "tst_legacy.qml")
-        self.assertEqual(self.worker(self.payload)["findings"][0]["file"], "in-payload-tests/tst_legacy.qml")
+        self.assertEqual(self.worker(alias)["findings"][0]["file"], "in-payload-tests/tst_legacy.qml")
 
     def test_io_and_input_are_not_policy_findings(self):
         self.assertEqual(self.worker(Path("relative")), {"status": "check-error"})
         self.assertEqual(self.worker(self.payload / "absent"), {"status": "check-error"})
+        loop = self.scratch / "loop"
+        loop.symlink_to(loop)
+        self.assertEqual(self.worker(loop), {"status": "check-error"})
         private = self.payload / "private"
         private.mkdir(mode=0)
         try:

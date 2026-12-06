@@ -2,6 +2,7 @@
 """Check the selected native payload for retired routes, without loading it."""
 import argparse
 import json
+import os
 import stat
 from pathlib import Path
 
@@ -14,22 +15,29 @@ def raise_walk_error(error):
 
 
 def payload_sources(root):
-    """Enumerate regular source in the payload without following links."""
-    if not root.is_absolute() or not stat.S_ISDIR(root.lstat().st_mode):
-        raise ValueError("Expected an absolute payload directory")
-    for directory, _, filenames in root.walk(on_error=raise_walk_error):
+    """Enumerate contained source, refusing paths the loader could follow."""
+    for folder, directories, filenames in os.walk(root, onerror=raise_walk_error, followlinks=False):
+        directory = Path(folder)
+        if any((directory / name).is_symlink() for name in directories):
+            raise ValueError("Linked payload directory")
         for name in filenames:
             path = directory / name
             if name != "qmldir" and path.suffix not in {".qml", ".js", ".mjs"}:
                 continue
             mode = path.lstat().st_mode
-            if stat.S_ISREG(mode):
-                yield path.relative_to(root)
+            if not stat.S_ISREG(mode):
+                raise ValueError("Non-regular payload source")
+            yield path.relative_to(root)
 
 
 def check_payload(root):
     """Translate only shared retired-route findings to the worker protocol."""
     try:
+        if not root.is_absolute():
+            raise ValueError("Expected an absolute payload directory")
+        # Resolve only the caller-selected root, not any entries beneath it.
+        # The native runtime keeps the original selected directory and URL.
+        root = Path(os.path.realpath(root, strict=True))
         hits = assess(root, list(payload_sources(root))).retired
     except (OSError, ValueError):
         return {"status": "check-error"}

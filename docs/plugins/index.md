@@ -139,7 +139,10 @@ for the same retired routes, regardless of its source. A refusal in Installed
 and the shell log names the plugin key, file, line, retired route and replacement.
 Update or reload a repaired revision, or select a compatible retained version.
 A source check that cannot run or read the payload is a distinct retryable
-failure. This static check is not a sandbox: admitted plugins still run as
+failure. In the selected directory, use regular QML, JS, MJS and `qmldir`
+files and avoid symlinked subdirectories. The check does not follow these
+links. The selected working-copy directory itself may be a symlink.
+This static check is not a sandbox: admitted plugins still run as
 trusted shared-engine code. Preview admission is separate; applying to disk
 uses the ordinary native load rules.
 

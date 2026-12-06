@@ -14,6 +14,7 @@ Item {
 
   property var loadedSignals: ({})
   property var requestResult: null
+  property string settingsError: ""
 
   PanelWindow {
     visible: Quickshell.env("NATIVE_LOAD_INSTALLED_UI") === "1"
@@ -28,6 +29,12 @@ Item {
       anchors.fill: parent
       active: parent.visible
       sourceComponent: InstalledSubTab {}
+    }
+
+    NPluginSettingsPopup {
+      id: settingsPopup
+
+      onSettingsCompleted: result => root.settingsError = result.error?.code ?? ""
     }
   }
 
@@ -60,6 +67,8 @@ Item {
       owner: !!Service._settingsOwners[key],
       directory: row?.api?.pluginDir ?? "",
       version: Registry.getPluginManifest(key)?.version ?? "",
+      runtimeVersion: row?.api?.manifest?.version ?? "",
+      canPresent: Service.canPresentPlugin(key),
       main: !!row?.mainInstance,
       sentinel: row?.mainInstance?.sentinel ?? "",
       bar: !!row?.barWidget,
@@ -208,6 +217,38 @@ Item {
     function selectWorkingCopy(key: string, dir: string, owner: string): bool {
       root.requestResult = null;
       return Service.setPluginWorkingCopy(key, dir, owner, root.storeResult);
+    }
+
+    function claimReplacement(key: string, owner: string): bool {
+      return Service.registerUpdateInterceptor(owner, {
+                                                 claim: update => update.pluginId === key,
+                                                 updated: event => event.acknowledge()
+                                               });
+    }
+
+    function openSettings(key: string, caller: string): bool {
+      root.settingsError = "";
+      const manifest = Registry.getPluginManifest(key);
+      if (caller === "runtime")
+        return settingsPopup.openPluginSettings(Service.getPluginAPI(key).manifest);
+      if (caller === "stale")
+        return settingsPopup.openPluginSettings(Object.assign({}, manifest, {
+                                                                version: "0.0.1"
+                                                              }));
+      return settingsPopup.openPluginSettings(manifest);
+    }
+
+    function readSettings(): string {
+      const page = settingsPopup.loadedPage();
+      return JSON.stringify({
+                              visible: settingsPopup.visible,
+                              label: page?.objectName ?? "",
+                              error: root.settingsError
+                            });
+    }
+
+    function closeSettings(): bool {
+      return settingsPopup.requestClose();
     }
 
     function result(): string {
