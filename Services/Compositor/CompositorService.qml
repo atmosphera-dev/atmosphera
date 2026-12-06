@@ -591,6 +591,18 @@ Singleton {
       completed(false, "Niri IPC unavailable", null);
   }
 
+  // Same target and result as moveWindowWithinWorkspace, with a stable-ID
+  // transfer when the destination differs from the window's workspace.
+  // A positioned move makes the window active in the destination workspace;
+  // observed.focused is false if a layer surface holds keyboard focus. A drop
+  // back at the origin is a no-op and does not change selection or focus.
+  function moveWindowToPosition(windowId, target, completed) {
+    if (niriBackend)
+      niriBackend.moveWindowToPosition(windowId, target, completed);
+    else if (typeof completed === "function")
+      completed(false, "Niri IPC unavailable", null);
+  }
+
   // Spawn command
   function spawn(command) {
     // Ensure command is a proper JS array (QML lists can behave unexpectedly in some contexts)

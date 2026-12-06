@@ -143,6 +143,13 @@ Item {
       completed(false, "Niri IPC unavailable", null);
   }
 
+  function moveWindowToPosition(windowId, target, completed) {
+    if (available)
+      loader.item.moveWindowToPosition(windowId, target, completed);
+    else if (typeof completed === "function")
+      completed(false, "Niri IPC unavailable", null);
+  }
+
   function turnOffMonitors() {
     if (available)
       loader.item.turnOffMonitors();

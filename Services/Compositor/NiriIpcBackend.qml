@@ -343,6 +343,19 @@ Item {
       handleStateAction("closeWindow", () => NiriActions.closeWindow(win.id));
   }
 
+  function transferWindow(windowId, workspaceId, completed, current) {
+    root.request("moveWindowToWorkspace", () => NiriActions.moveWindowToWorkspace(windowId, {
+                                                                                    Id: workspaceId
+                                                                                  }, false), completed, current);
+  }
+
+  function queryMoveWindows(windowId, completed, current) {
+    root.request("Confirm window move", () => NiriRequests.windows(), (ok, error, rows) => {
+      const windows = ok ? Array.from(rows) : [];
+      completed(ok, error, windows.find(win => win.id === windowId), windows);
+    }, current);
+  }
+
   // An insert moves into a live empty workspace first. Never reorder on a
   // rejected move, across stream generations, or on an unconfirmed move.
   function moveWindowToWorkspace(windowId, workspaceId, completed, insertAtIndex) {
@@ -358,17 +371,17 @@ Item {
       Id: workspaceId
     };
     const current = currentStateGuard();
-    request("moveWindowToWorkspace", () => NiriActions.moveWindowToWorkspace(windowId, reference, false), (ok, error) => {
+    transferWindow(windowId, workspaceId, (ok, error) => {
       if (!ok || !insert) {
         done(ok, error);
         return;
       }
-      root.request("Confirm insert membership", () => NiriRequests.windows(), (ok, error, rows) => {
+      root.queryMoveWindows(windowId, (ok, error, win) => {
         if (!ok) {
           done(false, error);
           return;
         }
-        if (!root.workspaceForId(workspaceId) || !Array.from(rows).some(win => win.id === windowId && win.workspaceId === workspaceId)) {
+        if (!root.workspaceForId(workspaceId) || win?.workspaceId !== workspaceId) {
           done(false, "Window did not reach the target workspace");
           return;
         }
@@ -381,9 +394,23 @@ Item {
   // compositor's actual window state after each action rather than treating
   // Handled as a layout change. Never retry an action, even on transport error.
   function moveWindowWithinWorkspace(windowId, target, completed) {
+    movePositionedWindow(windowId, target, completed, false);
+  }
+
+  // A positioned move ends with the window active in the destination workspace.
+  // observed.focused is false if a layer surface holds keyboard focus. A drop
+  // back at the origin is a no-op and does not change selection or focus.
+  function moveWindowToPosition(windowId, target, completed) {
+    movePositionedWindow(windowId, target, completed, true);
+  }
+
+  function movePositionedWindow(windowId, target, completed, allowTransfer) {
     const done = typeof completed === "function" ? completed : () => {};
     const workspaceId = target?.workspaceId;
     const current = currentStateGuard();
+    const source = windowForId(windowId);
+    const sourceId = source?.workspaceId;
+    const transfer = sourceId !== workspaceId;
     function observation(win, focusedId) {
       return win ? {
                      workspaceId: win.workspaceId,
@@ -391,11 +418,9 @@ Item {
                      focused: win.id === focusedId
                    } : null;
     }
-    function streamed() {
-      return current() ? observation(root.windowForId(windowId), root.focusedWindowId) : null;
-    }
+    let observed = current() ? observation(source, root.focusedWindowId) : null;
     if (_rowMoveBusy || !workspaceForId(workspaceId)) {
-      done(false, _rowMoveBusy ? "A same-workspace move is already running" : "Invalid or stale workspace", streamed());
+      done(false, _rowMoveBusy ? "A positioned move is already running" : "Invalid or stale workspace", observed);
       return;
     }
     const intent = {
@@ -403,46 +428,91 @@ Item {
       anchorId: target.anchorId,
       index: target.index
     };
-    const initial = NiriRowMove.columnsFor(windows, workspaceId);
+    const sourceColumns = NiriRowMove.columnsFor(windows, sourceId);
+    const initial = transfer ? NiriRowMove.columnsFor(windows, workspaceId) : sourceColumns;
     const final = NiriRowMove.destination(initial, windowId, intent);
-    if (!final) {
-      done(false, "Invalid or stale move target", streamed());
+    if (!sourceColumns || !NiriRowMove.locate(sourceColumns, windowId) || !final || (transfer && (!allowTransfer || !workspaceForId(sourceId)))) {
+      done(false, "Invalid or stale move target", observed);
       return;
     }
     _rowMoveBusy = true;
 
-    function finish(ok, error, observed) {
+    function finish(ok, error) {
       root._rowMoveBusy = false;
-      done(ok, error, observed);
+      done(ok, error, current() ? observed : null);
     }
     function snapshot(receive) {
-      root.request("Confirm same-workspace layout", () => NiriRequests.windows(), (ok, error, rows) => {
+      root.queryMoveWindows(windowId, (ok, error, moved, rows) => {
         if (!ok) {
           receive(null, error);
           return;
         }
-        const raw = Array.from(rows);
-        const wins = raw.map(root.extractWindow);
-        const focusedId = raw.find(w => w.isFocused)?.id ?? null;
+        const wins = rows.map(root.extractWindow);
+        const workspace = moved?.workspaceId;
+        const focusedId = rows.find(win => win.isFocused)?.id ?? null;
+        observed = observation(moved ? root.extractWindow(moved) : null, focusedId);
         // Relative actions use the selected tile of the active layout workspace.
         // A layer surface can hold keyboard focus even after FocusWindow selects it.
-        root.request("Confirm same-workspace selection", () => NiriRequests.workspaces(), (ok, error, workspaces) => {
+        root.request("Confirm positioned move selection", () => NiriRequests.workspaces(), (ok, error, workspaces) => {
           if (!ok) {
             receive(null, error);
             return;
           }
+          const targetWorkspace = Array.from(workspaces).find(ws => ws.id === workspaceId);
           receive({
                     columns: NiriRowMove.columnsFor(wins, workspaceId),
-                    activeId: Array.from(workspaces).find(ws => ws.isFocused)?.activeWindowId ?? null,
-                    observed: observation(wins.find(w => w.id === windowId), focusedId)
+                    sourceColumns: transfer && workspace === sourceId ? NiriRowMove.columnsFor(wins, sourceId) : null,
+                    targetExists: !!targetWorkspace,
+                    workspace,
+                    focusedId,
+                    activeId: targetWorkspace?.isFocused ? targetWorkspace.activeWindowId ?? null : null
                   }, "");
         }, current);
       }, current);
     }
+    function failAfterAction(error) {
+      snapshot(() => finish(false, error));
+    }
+    function retryObservation(confirm) {
+      rowMoveRefresh.retry = confirm;
+      rowMoveRefresh.start();
+    }
+    function transferToTarget() {
+      root.transferWindow(windowId, workspaceId, (ok, error) => {
+        if (!ok) {
+          failAfterAction(error);
+          return;
+        }
+        const deadline = Date.now() + 1000;
+        function confirm() {
+          snapshot((state, queryError) => {
+            if (!state) {
+              finish(false, queryError);
+            } else if (state.targetExists && state.workspace === workspaceId && NiriRowMove.compatibleArrival(state.columns, windowId, initial)) {
+              // Even an already-positioned arrival must select the moved tile.
+              advance(state);
+            } else if (Date.now() < deadline && matchesBeforeMove(state)) {
+              retryObservation(confirm);
+            } else {
+              finish(false, "Window did not reach an unchanged target workspace");
+            }
+          });
+        }
+        confirm();
+      }, current);
+    }
+    function matchesBeforeMove(state) {
+      return state.workspace === sourceId && NiriRowMove.sameLayout(state.columns, initial) && (!transfer || (state.targetExists && NiriRowMove.sameLayout(state.sourceColumns, sourceColumns)));
+    }
+    function focusMatchesMove(state) {
+      // No focused toplevel is valid when a layer holds keyboard focus.
+      return state.focusedId === null || state.focusedId === windowId;
+    }
     function advance(state) {
       const step = NiriRowMove.nextStep(state.columns, state.activeId, windowId, intent, final);
       if (!step) {
-        finish(true, "", state.observed);
+        const focusMatches = focusMatchesMove(state);
+        finish(focusMatches, focusMatches ? "" : "Another window has keyboard focus");
         return;
       }
       const actions = {
@@ -454,9 +524,9 @@ Item {
         up: () => NiriActions.moveWindowUp(),
         down: () => NiriActions.moveWindowDown()
       };
-      root.request("Move window within workspace (" + step.action + ")", actions[step.action], (ok, error) => {
+      root.request("Move window to position (" + step.action + ")", actions[step.action], (ok, error) => {
         if (!ok) {
-          snapshot(observed => finish(false, error, observed ? observed.observed : streamed()));
+          failAfterAction(error);
           return;
         }
         // The two queries can straddle niri's publication of this action.
@@ -466,18 +536,19 @@ Item {
         function confirm() {
           snapshot((after, queryError) => {
             if (!after) {
-              finish(false, queryError, streamed());
+              finish(false, queryError);
               return;
             }
             const layoutReached = NiriRowMove.sameLayout(after.columns, step.columns);
             const selectionReached = after.activeId === step.activeId;
-            if (layoutReached && selectionReached) {
+            // After activation the Windows reply may still show the old focused toplevel.
+            const focusConsistent = step.action !== "activate" || focusMatchesMove(after);
+            if (layoutReached && selectionReached && focusConsistent) {
               advance(after);
-            } else if (Date.now() < deadline && (layoutReached || NiriRowMove.sameLayout(after.columns, state.columns)) && (selectionReached || after.activeId === state.activeId)) {
-              rowMoveRefresh.retry = confirm;
-              rowMoveRefresh.start();
+            } else if (Date.now() < deadline && (layoutReached || NiriRowMove.sameLayout(after.columns, state.columns)) && (selectionReached || after.activeId === state.activeId) && (focusConsistent || after.focusedId === state.focusedId)) {
+              retryObservation(confirm);
             } else {
-              finish(false, "Same-workspace move did not reach its expected state", after.observed);
+              finish(false, "Positioned move did not reach its expected state");
             }
           });
         }
@@ -487,11 +558,13 @@ Item {
     // Returning to the origin must not focus or move.
     snapshot((state, error) => {
       if (!state)
-        finish(false, error, streamed());
-      else if (!NiriRowMove.sameLayout(state.columns, initial))
-        finish(false, "Workspace layout changed before the move", state.observed);
+        finish(false, error);
+      else if (!matchesBeforeMove(state))
+        finish(false, "Workspace layout changed before the move");
+      else if (transfer)
+        transferToTarget();
       else if (NiriRowMove.sameLayout(state.columns, final))
-        finish(true, "", state.observed);
+        finish(true, "");
       else
         advance(state);
     });

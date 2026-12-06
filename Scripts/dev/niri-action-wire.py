@@ -30,26 +30,70 @@ def workspace(id, idx):
                 is_focused=idx == 1, is_urgent=False, active_window_id=HI if idx == 1 else None)
 
 
-def positioned(state):
-    columns, focused = state
+def positioned(state, workspace_id, focused_id):
+    columns, _ = state
     rows = []
     for col, ids in enumerate(columns, 1):
         for tile, id in enumerate(ids, 1):
-            row = dict(window(id), is_focused=id == focused)
+            row = dict(window(id), workspace_id=workspace_id, is_focused=id == focused_id)
             row['layout']['pos_in_scrolling_layout'] = [col, tile]
             rows.append(row)
     return rows
+
+
+def layout_rows(scenario, state):
+    if scenario.get('cross'):
+        return state
+    return {LO: state, 0: ([], None)}, LO, state[1]
+
+
+def positioned_windows(scenario, state):
+    rows, _, focused_id = layout_rows(scenario, state)
+    return [window for id, layout in rows.items() for window in positioned(layout, id, focused_id)]
+
+
+def positioned_workspaces(scenario, state):
+    rows, focused, _ = layout_rows(scenario, state)
+    return [dict(workspace(id, i), active_window_id=layout[1], is_focused=id == focused, is_active=id == focused)
+            for i, (id, layout) in enumerate(rows.items(), 1)]
+
+
+def confirms_each_action(history):
+    confirming = []
+    for request in history:
+        if isinstance(request, dict) and 'Action' in request:
+            if 'Windows' not in confirming or 'Workspaces' not in confirming:
+                return False
+            confirming = []
+        elif request in ('Windows', 'Workspaces'):
+            confirming.append(request)
+    return 'Windows' in confirming and 'Workspaces' in confirming
 
 
 class Peer(socketserver.StreamRequestHandler):
     def send(self, payload):
         self.wfile.write(json.dumps(payload).encode() + b'\n')
 
+    def confirm_move_selection(self, case):
+        with self.server.lock:
+            state = self.server.layout
+            retire = case['qml'].get('retireConfirmation') and bool(self.server.actions)
+        if retire:
+            self.server.retire.set()
+            # The fixture releases this reply only after observing an unready snapshot.
+            if not self.server.release.wait(8):
+                return
+        self.send({'Ok': {'Workspaces': positioned_workspaces(case, state)}})
+
     def handle(self):
         for line in self.rfile:
             request = json.loads(line)
             scenario = self.server.scenario
             same_row = CASES.get(scenario)
+            retire_confirmation = same_row and same_row['qml'].get('retireConfirmation')
+            if same_row and same_row.get('cross'):
+                with self.server.lock:
+                    self.server.history.append(request)
             if request == 'EventStream':
                 with self.server.lock:
                     self.server.streams += 1
@@ -60,14 +104,14 @@ class Peer(socketserver.StreamRequestHandler):
                 self.send({'Ok': 'Handled'})
                 workspaces = [workspace(LO, 1), workspace(0, 2)]
                 if same_row:
-                    workspaces[0]['active_window_id'] = same_row['initial'][1]
-                rows = positioned(same_row['initial']) if same_row else [window(HI), window(0)]
+                    workspaces = positioned_workspaces(same_row, same_row['initial'])
+                rows = positioned_windows(same_row, same_row['initial']) if same_row else [window(HI), window(0)]
                 self.send({'WorkspacesChanged': {'workspaces': workspaces}})
                 self.send({'WindowsChanged': {'windows': rows}})
                 self.send({'OverviewOpenedOrClosed': {'is_open': False}})
                 self.send({'ConfigLoaded': {'failed': False}})
                 self.send({'CastsChanged': {'casts': []}})
-                if first and self.server.scenario in ('overview', 'spawn', 'edge'):
+                if first and (retire_confirmation or self.server.scenario in ('overview', 'spawn', 'edge')):
                     if not self.server.retire.wait(8):
                         return
                     if self.server.scenario == 'overview':
@@ -84,10 +128,7 @@ class Peer(socketserver.StreamRequestHandler):
                 continue
             if request == 'Workspaces':
                 if same_row:
-                    with self.server.lock:
-                        active = self.server.layout[1]
-                    self.send({'Ok': {'Workspaces': [dict(workspace(LO, 1), active_window_id=active),
-                                                     workspace(0, 2)]}})
+                    self.confirm_move_selection(same_row)
                     continue
                 if not self.server.retire.is_set():
                     self.server.retire.set()
@@ -99,10 +140,12 @@ class Peer(socketserver.StreamRequestHandler):
                 continue
             if request == 'Windows':
                 if same_row:
+                    if retire_confirmation and self.server.retire.is_set():
+                        self.server.release.set()
                     with self.server.lock:
                         state = self.server.prior_layout or self.server.layout
                         self.server.prior_layout = None
-                    self.send({'Ok': {'Windows': positioned(state)}})
+                    self.send({'Ok': {'Windows': positioned_windows(same_row, state)}})
                     continue
                 self.server.release.set()
                 with self.server.lock:
@@ -166,6 +209,7 @@ def main():
         with socketserver.ThreadingUnixStreamServer(path, Peer) as peer:
             peer.lock = threading.Lock()
             peer.actions = []
+            peer.history = []
             peer.scenario = args.scenario
             peer.layout = same_row['initial'] if same_row else None
             peer.prior_layout = None
@@ -195,10 +239,14 @@ def main():
         wire_matches = ordered == expected_order and len(unordered) == len(single) and all(row in unordered for row in single)
     elif same_row:
         wire_matches = actual == [row[0] for row in same_row['steps']]
+        if same_row.get('cross') and actual:
+            wire_matches = wire_matches and confirms_each_action(peer.history)
     else:
         wire_matches = actual == ([{'Spawn': {'command': ['fixture-spawn']}}] if args.scenario == 'spawn' else [])
     passed = marker and process.returncode == 0 and wire_matches
     result = dict(passed=passed, exit_code=process.returncode, actions=actual)
+    if same_row and same_row.get('cross'):
+        result['requests'] = peer.history
     (output / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
     print(json.dumps(result))
     return 0 if passed else 1

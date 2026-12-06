@@ -35,10 +35,10 @@ function withoutWindow(columns, column, row) {
 }
 
 function destination(columns, windowId, target) {
-  const source = columns && locate(columns, windowId);
-  if (!source || target.anchorId === windowId)
+  if (!columns || target.anchorId === windowId)
     return null;
-  const final = withoutWindow(columns, ...source);
+  const source = locate(columns, windowId);
+  const final = source ? withoutWindow(columns, ...source) : columns.map(col => col.slice());
   const anchor = locate(final, target.anchorId);
   if (target.kind === "gap" && (target.anchorId === null || anchor)) {
     final.splice(anchor ? anchor[0] + 1 : 0, 0, [windowId]);
@@ -48,6 +48,13 @@ function destination(columns, windowId, target) {
     return null;
   }
   return final;
+}
+
+// A transfer can arrive at any ordinal, but as its own column. Strip that
+// column to check that all of the destination's original anchors survived.
+function compatibleArrival(columns, windowId, before) {
+  const position = columns && locate(columns, windowId);
+  return !!position && columns[position[0]].length === 1 && sameLayout(withoutWindow(columns, ...position), before);
 }
 
 // Return one action and the exact postcondition to verify before proceeding.
