@@ -27,7 +27,7 @@ class Regression(unittest.TestCase):
         self.plugin.mkdir()
         self.manifest = {"id": "example", "version": "1.0.1",
                          "minAtmospheraVersion": "0.8.0", "entryPoints": {"barWidget": "Bar.qml"}}
-        self.write("import QtQuick\nimport qs.Commons\nimport qs.Widgets\nAtmoIconButton { colorFg: AtmoColor.mPrimary }\n")
+        self.write("import QtQuick\nimport qs.Commons\nimport qs.Widgets\nAtmoIconButton { colorFg: pluginApi.theme.mPrimary }\n")
 
     def write(self, source):
         (self.plugin / "manifest.json").write_text(json.dumps(self.manifest))
@@ -89,8 +89,10 @@ NPluginSettingsField {
         self.assertTrue(any("not a root API member" in e for e in self.errors()))
 
     def test_comments_strings_regex_and_template_interpolation(self):
-        self.write('import QtQuick\nimport qs.Commons\nItem {\n// Color.mPrimary NIconButton\nproperty string x: "Color.mPrimary NIconButton"\nproperty var r: /Color.mPrimary/\nproperty string t: `Color.mPrimary ${AtmoColor.mPrimary}`\n}\n')
+        self.write('import QtQuick\nimport qs.Commons\nItem {\n// Color.mPrimary NIconButton\nproperty string x: "Color.mPrimary NIconButton"\nproperty var r: /Color.mPrimary/\nproperty string t: `Color.mPrimary ${pluginApi.theme.mPrimary}`\n}\n')
         self.assertEqual(self.errors(), [])
+        self.write('import QtQuick\nimport qs.Commons\nItem { property string t: `${AtmoColor.mPrimary}` }\n')
+        self.assertTrue(any("retired plugin route qs.Commons.AtmoColor" in e for e in self.errors()))
         self.write('import QtQuick\nimport qs.Commons\nItem { property string t: `${Color.mPrimary}` }\n')
         self.assertTrue(any("bare Color" in e for e in self.errors()))
 
@@ -174,6 +176,199 @@ NPluginSettingsField {
         self.write("import QtQuick\nimport qs.Widgets\nNIconButton {}\n")
         self.assertTrue(self.errors())
         self.assertEqual(self.errors({"checked_plugins": [], "previous_versions": {}}), [])
+
+
+class SourcePolicyRegression(unittest.TestCase):
+    FIXTURES = CHECKER.parent / "fixtures/plugin-source-policy"
+
+    def test_checked_fixture_roots(self):
+        for fixture, expected in {
+            "allowed": [],
+            "retired": ["Legacy.qml:5: retired plugin route qs.Commons.AtmoColor; use pluginApi.theme"],
+            "denied": ["BadImport.qml:3: Quickshell import Quickshell.Services.Pam is not allowed for fixture-denied"],
+        }.items():
+            with self.subTest(fixture=fixture):
+                errors = lint.lint(self.FIXTURES / fixture, qml_dir="/not-installed")
+                self.assertEqual([item.rsplit("/", 1)[-1] for item in errors], expected)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def plugin(self, plugin_id, files, entries=None):
+        root = self.root / plugin_id
+        root.mkdir(exist_ok=True)
+        (root / "manifest.json").write_text(json.dumps({
+            "id": plugin_id, "version": "1.0.0", "minAtmospheraVersion": "0.14.0",
+            "entryPoints": entries or {},
+        }))
+        for name, source in files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(source)
+        return root
+
+    def source_findings(self, changes=None):
+        return [error.replace(f"{self.root}/", "") for error in
+                lint.lint(self.root, changes=changes, qml_dir=str(self.root / "absent"))]
+
+    def test_exact_quickshell_grants_independent_of_installed_modules(self):
+        grants = {
+            "Hyprland": ("clipper", "hermes-ssh-chat", "screen-shot-and-record", "special-workspaces", "workspace-overview"),
+            "Services.Pipewire": ("niri-windows-map", "privacy-indicator"),
+            "Services.UPower": ("battery-actions", "battery-monitor-plus", "custom-battery"),
+            "Services.Mpris": ("mpris-lyric", "niri-windows-map"),
+            "Services.Notifications": ("niri-urgent-on-notification", "noctalia-supergfxctl"),
+            "Services.Polkit": ("polkit-agent",),
+        }
+        for submodule, permitted in grants.items():
+            uri = f"Quickshell.{submodule}"
+            for plugin_id in (*permitted, "not-a-grantee"):
+                self.plugin(plugin_id, {f"{submodule}.qml": f"import QtQuick\nimport {uri} 1.0 as Native\nItem {{}}\n"})
+            self.plugin(permitted[0], {f"{submodule}Child.qml": f"import QtQuick\nimport {uri}.Extra\nItem {{}}\n"})
+        wrong_id = self.root / "not-a-grantee" / "manifest.json"
+        wrong_id.write_text(json.dumps({**json.loads(wrong_id.read_text()), "name": "clipper"}))
+        self.assertEqual(self.source_findings(), sorted([
+            finding for submodule, permitted in grants.items() for finding in (
+                f"not-a-grantee/{submodule}.qml:2: Quickshell import Quickshell.{submodule} is not allowed for not-a-grantee",
+                f"{permitted[0]}/{submodule}Child.qml:2: Quickshell import Quickshell.{submodule}.Extra is not allowed for {permitted[0]}",
+            )
+        ]))
+
+    def test_payload_and_import_syntax_including_changed_mode(self):
+        self.plugin("one", {
+            "tests/Helper.js": '.import Quickshell.Services.Pam 1.0 as Native\n.import "../utils.mjs" as Utils\n',
+            "utils.mjs": 'export { thing } from "Quickshell.Services.PowerProfiles";\nexport const local = 2;\n',
+            "qmldir": 'module Example\noptional import Quickshell.Services.Greetd auto\ndepends Quickshell.Services.SystemTray 1.0\n',
+            "Main.qml": 'import QtQuick\nimport ImvQml\nimport "tests" as Helpers\nItem {}\n',
+        }, {"main": "Main.qml"})
+        expected = [
+            "one/qmldir:2: Quickshell import Quickshell.Services.Greetd is not allowed for one",
+            "one/qmldir:3: Quickshell import Quickshell.Services.SystemTray is not allowed for one",
+            "one/tests/Helper.js:1: Quickshell import Quickshell.Services.Pam is not allowed for one",
+            "one/utils.mjs:1: Quickshell import Quickshell.Services.PowerProfiles is not allowed for one",
+        ]
+        self.assertEqual(self.source_findings(), expected)
+        self.assertEqual(self.source_findings({"checked_plugins": ["one"]}), expected)
+        self.assertEqual(self.source_findings({"checked_plugins": []}), [])
+
+    def test_quoted_qml_paths_are_not_uri_grants(self):
+        self.plugin("one", {
+            "Main.qml": 'import QtQuick\nimport "parts" as Parts\nItem {}\n',
+            "parts/Example.qml": 'import QtQuick\nimport ".." as Root\nimport "../.." as Escape\n'
+                                 'import "/usr/lib/qt6/qml" as Absolute\nimport "file:///external" as Url\nItem {}\n',
+            "parts/Other.qml": 'import QtQuick\nimport "helpers.js" as Helpers\nItem {}\n',
+            "helpers.js": 'function answer() { return 42 }\n',
+        })
+        errors = self.source_findings()
+        self.assertEqual([finding.split(":", 2)[:2] for finding in errors],
+                         [["one/parts/Example.qml", line] for line in ("3", "4", "5")])
+
+    def test_retired_core_routes_and_forwarded_receivers(self):
+        self.plugin("one", {
+            "View.qml": '''import QtQuick
+import qs.Commons 1.0 as Core
+import qs.Services.UI 1.0 as UI
+import "helper.js" as Helper
+Item {
+  id: root
+  property var settings: Core.Settings
+  property var panels: UI.PanelService
+  property var mainColor: Core["AtmoColor"]
+  readonly property var side: root.settings?.["getBarPositionForScreen"]("DP-1")
+  function open() { Helper.open(root.panels) }
+  function local(panels) { panels.getPanel("private") }
+  Connections { target: UI.ToastService }
+  Component.onCompleted: { const bar = UI.BarService; bar.getTooltipDirection("DP-1") }
+}
+''',
+            "helper.js": '''.import qs.Services.UI 1.0 as UI
+function open(service) { const panel = service["getPanel"]("launcher"); panel.toggle() }
+function toast() { UI.TooltipService.hide() }
+''',
+        }, {"barWidget": "View.qml"})
+        findings = self.source_findings()
+        for line in (
+            "View.qml:9: retired plugin route qs.Commons.AtmoColor",
+            "View.qml:10: retired plugin route qs.Commons.Settings.getBarPositionForScreen",
+            "View.qml:13: retired plugin route qs.Services.UI.ToastService",
+            "View.qml:14: retired plugin route qs.Services.UI.BarService.getTooltipDirection",
+            "helper.js:2: retired plugin route qs.Services.UI.PanelService.getPanel",
+            "helper.js:3: retired plugin route qs.Services.UI.TooltipService",
+        ):
+            self.assertTrue(any(finding.startswith(f"one/{line}; use ") for finding in findings), (line, findings))
+        self.assertFalse(any("View.qml:12:" in finding for finding in findings), findings)
+
+    def test_transitive_local_exports_and_shadowing(self):
+        self.plugin("one", {
+            "Main.qml": '''import QtQuick
+import "./exports" as Local
+import "relay.mjs" as Relay
+Item {
+  readonly property color p: Local.AtmoColor.p
+  function run() { Relay.present() }
+}
+''',
+            "exports/qmldir": 'import qs.Commons auto\n',
+            "relay.mjs": 'export { present } from "./work.mjs";\n',
+            "work.mjs": 'import { PanelService as Panels } from "qs.Services.UI";\n'
+                        'export function present() { Panels.openLauncher(null) }\n',
+        })
+        self.assertEqual(self.source_findings(), [
+            "one/Main.qml:5: retired plugin route qs.Commons.AtmoColor; use pluginApi.theme",
+            "one/work.mjs:2: retired plugin route qs.Services.UI.PanelService.openLauncher; use pluginApi.requestLauncher",
+        ])
+
+    def test_qml_settings_import_precedence(self):
+        read = 'QtObject { readonly property string edge: Settings.getBarPositionForScreen("DP-1") }\n'
+        self.plugin("one", {
+            "Settings.qml": "import QtQuick\nQtObject {}\n",
+            "local/PrivateSettings.qml": '''pragma Singleton
+import QtQuick
+QtObject { function getBarPositionForScreen(screenName) { return "private" } }
+''',
+            "local/qmldir": "singleton Settings 1.0 PrivateSettings.qml\n",
+            "Sibling.qml": "import QtQuick\nimport qs.Commons\n" + read,
+            "PrivateLast.qml": 'import QtQuick\nimport qs.Commons\nimport "local"\n' + read,
+            "NativeLast.qml": 'import QtQuick\nimport "local"\nimport qs.Commons\n' + read,
+            "Qualified.qml": 'import QtQuick\nimport qs.Commons as Native\nimport "local"\n' +
+                             read.replace("Settings.", "Native.Settings."),
+            "PrivateQualified.qml": 'import QtQuick\nimport qs.Commons\nimport "local" as Private\n' +
+                                    read.replace("Settings.", "Private.Settings."),
+            "Lexical.qml": '''import QtQuick
+import qs.Commons
+QtObject { function local(Settings) { return Settings.getBarPositionForScreen("DP-1") } }
+''',
+            "Inline.qml": '''import QtQuick
+import qs.Widgets
+Item {
+  component NPopupContextMenu: Item {}
+  NPopupContextMenu {}
+}
+''',
+        })
+        self.assertEqual(self.source_findings(), [
+            f"one/{name}: retired plugin route qs.Commons.Settings.getBarPositionForScreen; use pluginApi.layoutFor(item)"
+            for name in ("NativeLast.qml:4", "Qualified.qml:4", "Sibling.qml:3")
+        ])
+
+    def test_density_policy_does_not_hide_render_reads(self):
+        self.plugin("any-id", {
+            "Main.qml": '''import QtQuick
+import qs.Commons as C
+Item {
+  readonly property string visualDensity: C.Settings.data.bar.density
+  function setDensity(next) {
+    if (C.Settings.data.bar.density !== next)
+      C.Settings.data.bar.density = next
+  }
+}
+''',
+        }, {"main": "Main.qml"})
+        self.assertEqual(self.source_findings(), [
+            "any-id/Main.qml:4: retired plugin route qs.Commons.Settings.data.bar.density; use pluginApi.layoutFor(item)",
+        ])
 
 
 class RegistryRegression(unittest.TestCase):

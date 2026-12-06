@@ -1,0 +1,1 @@
+{"id":"fixture-allowed","version":"1.0.0","minAtmospheraVersion":"0.14.0","entryPoints":{"barWidget":"Bar.qml","main":"Policy.qml"}}

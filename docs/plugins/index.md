@@ -123,6 +123,32 @@ major 4. The external plugins CI also checks declared Atmosphera minimums agains
 released shell tags. Static checks do not prove that a plugin loads or works on
 its target compositor.
 
+Repository lint also checks QML, JS, MJS and `qmldir` across each selected
+plugin, not just its entry points. A `path:line: retired plugin route ...; use ...`
+finding names the shell route even if the file uses an alias. Replace direct
+palette and style reads with `pluginApi.theme`, view geometry with
+`pluginApi.layoutFor(item)`, and raw presentation services with the owning
+view's API described below. Do not fall back to the retired singleton if the
+host cannot supply a value or refuses a request. Local imports must resolve
+within the manifest's payload; a native test harness belongs outside it.
+Computed component URLs and dynamically generated QML still need manual
+review. Repository lint does not restrict execution of an installed plugin.
+
+`Quickshell`, `Quickshell.Io`, `Quickshell.Widgets` and `Quickshell.Wayland`
+are allowed in all plugins. The following exact URIs are allowed only for the
+listed manifest IDs. Other `Quickshell.*` URIs are denied, even when the module
+is not installed on the lint machine. Qt modules and independent modules such
+as `ImvQml` are not part of this allowlist.
+
+| Exact URI | Manifest IDs |
+|---|---|
+| `Quickshell.Hyprland` | `clipper`, `hermes-ssh-chat`, `screen-shot-and-record`, `special-workspaces`, `workspace-overview` |
+| `Quickshell.Services.Pipewire` | `niri-windows-map`, `privacy-indicator` |
+| `Quickshell.Services.UPower` | `battery-actions`, `battery-monitor-plus`, `custom-battery` |
+| `Quickshell.Services.Mpris` | `mpris-lyric`, `niri-windows-map` |
+| `Quickshell.Services.Notifications` | `niri-urgent-on-notification`, `noctalia-supergfxctl` |
+| `Quickshell.Services.Polkit` | `polkit-agent` |
+
 ### Intercepting updates of working copies
 
 From a running plugin, call `Service.registerUpdateInterceptor(pluginApi.pluginId,
@@ -470,7 +496,8 @@ view lives. Do not store the layout in Main or use it as an instance key.
 Two views can share the exact same settings and panel API while receiving
 different layouts. A panel gets its own output's layout, not its opener's.
 Items outside these hosts (including control center and desktop widgets)
-get `null`; existing layout routes remain available.
+get `null`. Pass explicit layout inputs or use neutral defaults for an
+unmounted item; do not read raw bar settings or native geometry services.
 
 ```qml
 Item {
@@ -677,11 +704,16 @@ Lock screen components receive additional properties from the shell:
 - **`pluginApi`** — The plugin API (only for non-default plugins)
 
 ### Services
-- **`qs.Commons`** — `Settings`, `I18n`, `Logger`. Older plugins may use
-  `Style` or `AtmoColor` for theme reads; use `pluginApi.theme` for new code.
-- **`qs.Services.UI`** — `ToastService`, `PanelService`, `LockScreenRegistry`
-- **`qs.Services.System`** — `AudioService`, `BatteryService`, `NetworkService`
-- **`qs.Widgets`** — `NButton`, `NIcon`, `NText`, `NTextInput`, etc.
+Some existing plugins still depend on shell data, update interception or
+shared controls (`qs.Widgets`). Those dependencies are not replacements for
+the host APIs. Prefer the documented plugin APIs for new integrations.
+
+A native Main applying the active profile can request a palette refresh with
+`pluginApi.requestProfileThemeReload(callback)`. A `true` return means only
+that the request was admitted. Wait for `status: "reloaded"` before advancing
+the profile operation; handle a failure receipt or synchronous refusal. A
+retired revision does not receive completion. This API does not accept a path
+or provide a fallback in a preview island.
 
 ### Images
 
