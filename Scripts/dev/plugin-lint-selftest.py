@@ -39,6 +39,14 @@ class Regression(unittest.TestCase):
     def test_current_api_passes(self):
         self.assertEqual(self.errors(), [])
 
+    def test_discovery_ownership_applies_to_plugin_helpers(self):
+        helper = self.plugin / "discovery.mjs"
+        helper.write_text("export const scanning = adapter => adapter.discovering;\n")
+        self.assertEqual(self.errors(), [])
+        helper.write_text("export const scan = adapter => { adapter.discovering = true; };\n")
+        self.assertEqual(len(self.errors()), 1, self.errors())
+        self.assertIn("discovery.mjs:1: discovering write: use the shared lease owner", self.errors()[0])
+
     def test_field_spin_submits_only_through_request_value(self):
         for handler in ("", "onValueModified: value => root.field.set(value)",
                         "onValueChanged: root.field.set(value)", "requestValue: null"):

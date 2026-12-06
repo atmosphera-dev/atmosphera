@@ -388,6 +388,13 @@ Scripts/dev/qmllint.sh [path ...]
 
 Uses Qt6's qmllint with severity levels configured in `.qmllint.ini`.
 
+Shell and plugin lint also check desktop lease ownership: use the owning
+service, not direct BlueZ discovery, ScreenSaver inhibition, idle inhibition
+via `systemd-inhibit`, or `wlsunset` commands. `systemd-inhibit` commands that
+request only other resources (for example `handle-lid-switch`) are allowed.
+This is a static check for direct calls and literal commands, not a runtime
+restriction. Read-only state and availability probes are permitted.
+
 **With devcontainer:** recommended — tools are pre-installed. Run via
 `.devcontainer/container-run.sh` (above), or in a devcontainer editor terminal.
 
