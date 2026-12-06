@@ -4,6 +4,7 @@ import re
 REGEX_PRECEDERS = set("(,=:[!&|?{};+-*%<>~^")
 REGEX_KEYWORDS = {"return", "typeof", "case", "else", "in", "of", "instanceof",
                   "void", "delete", "throw", "new", "do", "yield", "await"}
+CONTROL_HEADERS = {"if", "while", "for", "with", "switch", "catch"}
 IDENT_START = re.compile(r"[A-Za-z_$]")
 IDENT = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
 NUMBER = re.compile(r"[0-9][A-Za-z0-9_.]*|\.[0-9][A-Za-z0-9_]*")
@@ -32,14 +33,16 @@ def lex(src, *, javascript=True):
     prev_prev = ""      # code character before prev_char
     prev_token = None   # last identifier token, if it is the last code item
     pending_next = []   # tokens waiting for their next significant code char
-    # Stack of contexts: ("code", brace_depth) or ("template",)
-    stack = [["code", 0]]
+    after_header = False  # a control statement needs its body, not a divisor
+    # Each ${...} code context has its own brace depth and paren stack.
+    stack = [["code", 0, []]]
 
     def code_char(c):
-        nonlocal prev_char, prev_prev, prev_token, pending_next
+        nonlocal prev_char, prev_prev, prev_token, pending_next, after_header
         prev_prev = prev_char if prev_char else ""
         prev_char = c
         prev_token = None
+        after_header = False
         for t in pending_next:
             t.next_char = c
         pending_next = []
@@ -68,7 +71,7 @@ def lex(src, *, javascript=True):
                 code_char("`")
             else:  # ${
                 i += 2
-                stack.append(["code", 0])
+                stack.append(["code", 0, []])
                 code_char("{")
             continue
 
@@ -103,7 +106,7 @@ def lex(src, *, javascript=True):
             continue
         if javascript and c == "/":
             postfix = prev_char in "+-" and prev_prev == prev_char  # i++ / 2
-            is_regex = (prev_char == "" or (prev_char in REGEX_PRECEDERS and not postfix)
+            is_regex = (after_header or prev_char == "" or (prev_char in REGEX_PRECEDERS and not postfix)
                         or (prev_token is not None and prev_token.text in REGEX_KEYWORDS))
             if is_regex:
                 start = i
@@ -144,6 +147,7 @@ def lex(src, *, javascript=True):
             prev_prev = ""
             prev_char = m.group()[-1]
             prev_token = tok
+            after_header = False
             i = m.end()
             continue
         m = NUMBER.match(src, i)
@@ -151,7 +155,15 @@ def lex(src, *, javascript=True):
             i = m.end()
             code_char("0")
             continue
-        if c == "{":
+        closes_header = False
+        if c == "(":
+            owner = prev_token
+            if owner and owner.text == "await" and owner.prev_token and owner.prev_token.text == "for":
+                owner = owner.prev_token
+            top[2].append(bool(owner and owner.prev_char != "." and owner.text in CONTROL_HEADERS))
+        elif c == ")" and top[2]:
+            closes_header = top[2].pop()
+        elif c == "{":
             top[1] += 1
         elif c == "}":
             if top[1] == 0 and len(stack) > 1:
@@ -161,4 +173,5 @@ def lex(src, *, javascript=True):
             top[1] -= 1
         i += 1
         code_char(c)
+        after_header = closes_header
     return tokens, spans
