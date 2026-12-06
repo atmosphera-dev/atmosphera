@@ -28,8 +28,8 @@ def stack(anchor, index, workspace=WS):
     return dict(kind='stack', workspaceId=str(workspace), anchorId=str(anchor), index=index)
 
 
-def layout(columns, focused):
-    return (columns, focused)
+def layout(columns, active):
+    return (columns, active)
 
 
 def case(initial, target, steps, observed, ok=True, delayed=False):
@@ -39,8 +39,13 @@ def case(initial, target, steps, observed, ok=True, delayed=False):
                 result=[ok, not ok, dict(workspaceId=str(WS), posInScrollingLayout=position, focused=focused == W)]))
 
 
-def two_rows(source, dest, focused_workspace):
-    return ({WS: source, DEST: dest}, focused_workspace)
+ACTIVE_WINDOW = object()
+
+
+def two_rows(source, dest, focused_workspace, keyboard_focus=ACTIVE_WINDOW):
+    rows = {WS: source, DEST: dest}
+    focused_window = rows[focused_workspace][1] if keyboard_focus is ACTIVE_WINDOW else keyboard_focus
+    return rows, focused_workspace, focused_window
 
 
 def across(initial, target, steps, observed_workspace, observed_position, focused, ok=True, delayed=False,
@@ -118,6 +123,23 @@ CASES = {
     'across-arrival-already-positioned': across(singleton_start, gap(B, DEST), [
         (transfer, singleton_arrived), (focus, singleton_activated),
     ], DEST, [3, 1], True),
+    'across-layer-selection': across(singleton_start, gap(B, DEST), [
+        (transfer, singleton_arrived),
+        (focus, two_rows(layout([[D]], D), layout([[A], [B], [W]], W), DEST, keyboard_focus=None)),
+    ], DEST, [3, 1], False),
+    'across-layer-wrong-workspace': across(singleton_start, gap(B, DEST), [
+        (transfer, singleton_arrived),
+        # The two replies disagree: only the source workspace claims W is selected.
+        (focus, two_rows(layout([[D]], W), layout([[A], [B], [W]], B), WS, keyboard_focus=None)),
+    ], DEST, [3, 1], False, ok=False),
+    'across-other-keyboard-focus': across(singleton_start, gap(B, DEST), [
+        (transfer, singleton_arrived),
+        (focus, two_rows(layout([[D]], D), layout([[A], [B], [W]], W), DEST, keyboard_focus=B)),
+    ], DEST, [3, 1], False, ok=False),
+    'across-other-final-keyboard-focus': across(singleton_start, gap(A, DEST), [
+        (transfer, singleton_arrived), (focus, singleton_activated),
+        (move(2), two_rows(layout([[D]], D), layout([[A], [W], [B]], W), DEST, keyboard_focus=B)),
+    ], DEST, [2, 1], False, ok=False),
     'across-delayed-membership': across(singleton_start, gap(B, DEST), [
         (transfer, singleton_arrived), (focus, singleton_activated),
     ], DEST, [3, 1], True, delayed=True),
@@ -130,3 +152,13 @@ CASES = {
     'across-legacy-rejected': across(singleton_start, gap(B, DEST), [], WS, [1, 1], True, ok=False,
                                      method='moveWindowWithinWorkspace'),
 }
+
+
+def retired_confirmation_case():
+    fixture = across(singleton_start, gap(B, DEST), [(transfer, singleton_arrived)],
+                     DEST, [3, 1], False, ok=False)
+    fixture['qml'].update(retireConfirmation=True, error='IPC state retired', result=[False, True, None])
+    return fixture
+
+
+CASES['across-retired-confirmation'] = retired_confirmation_case()

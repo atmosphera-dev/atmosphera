@@ -30,12 +30,12 @@ def workspace(id, idx):
                 is_focused=idx == 1, is_urgent=False, active_window_id=HI if idx == 1 else None)
 
 
-def positioned(state, workspace_id, globally_focused):
-    columns, active = state
+def positioned(state, workspace_id, focused_id):
+    columns, _ = state
     rows = []
     for col, ids in enumerate(columns, 1):
         for tile, id in enumerate(ids, 1):
-            row = dict(window(id), workspace_id=workspace_id, is_focused=globally_focused and id == active)
+            row = dict(window(id), workspace_id=workspace_id, is_focused=id == focused_id)
             row['layout']['pos_in_scrolling_layout'] = [col, tile]
             rows.append(row)
     return rows
@@ -44,16 +44,16 @@ def positioned(state, workspace_id, globally_focused):
 def layout_rows(scenario, state):
     if scenario.get('cross'):
         return state
-    return ({LO: state, 0: ([], None)}, LO)
+    return {LO: state, 0: ([], None)}, LO, state[1]
 
 
 def positioned_windows(scenario, state):
-    rows, focused = layout_rows(scenario, state)
-    return [window for id, layout in rows.items() for window in positioned(layout, id, id == focused)]
+    rows, _, focused_id = layout_rows(scenario, state)
+    return [window for id, layout in rows.items() for window in positioned(layout, id, focused_id)]
 
 
 def positioned_workspaces(scenario, state):
-    rows, focused = layout_rows(scenario, state)
+    rows, focused, _ = layout_rows(scenario, state)
     return [dict(workspace(id, i), active_window_id=layout[1], is_focused=id == focused, is_active=id == focused)
             for i, (id, layout) in enumerate(rows.items(), 1)]
 
@@ -74,11 +74,23 @@ class Peer(socketserver.StreamRequestHandler):
     def send(self, payload):
         self.wfile.write(json.dumps(payload).encode() + b'\n')
 
+    def confirm_move_selection(self, case):
+        with self.server.lock:
+            state = self.server.layout
+            retire = case['qml'].get('retireConfirmation') and bool(self.server.actions)
+        if retire:
+            self.server.retire.set()
+            # The fixture releases this reply only after observing an unready snapshot.
+            if not self.server.release.wait(8):
+                return
+        self.send({'Ok': {'Workspaces': positioned_workspaces(case, state)}})
+
     def handle(self):
         for line in self.rfile:
             request = json.loads(line)
             scenario = self.server.scenario
             same_row = CASES.get(scenario)
+            retire_confirmation = same_row and same_row['qml'].get('retireConfirmation')
             if same_row and same_row.get('cross'):
                 with self.server.lock:
                     self.server.history.append(request)
@@ -99,7 +111,7 @@ class Peer(socketserver.StreamRequestHandler):
                 self.send({'OverviewOpenedOrClosed': {'is_open': False}})
                 self.send({'ConfigLoaded': {'failed': False}})
                 self.send({'CastsChanged': {'casts': []}})
-                if first and self.server.scenario in ('overview', 'spawn', 'edge'):
+                if first and (retire_confirmation or self.server.scenario in ('overview', 'spawn', 'edge')):
                     if not self.server.retire.wait(8):
                         return
                     if self.server.scenario == 'overview':
@@ -116,9 +128,7 @@ class Peer(socketserver.StreamRequestHandler):
                 continue
             if request == 'Workspaces':
                 if same_row:
-                    with self.server.lock:
-                        state = self.server.layout
-                    self.send({'Ok': {'Workspaces': positioned_workspaces(same_row, state)}})
+                    self.confirm_move_selection(same_row)
                     continue
                 if not self.server.retire.is_set():
                     self.server.retire.set()
@@ -130,6 +140,8 @@ class Peer(socketserver.StreamRequestHandler):
                 continue
             if request == 'Windows':
                 if same_row:
+                    if retire_confirmation and self.server.retire.is_set():
+                        self.server.release.set()
                     with self.server.lock:
                         state = self.server.prior_layout or self.server.layout
                         self.server.prior_layout = None

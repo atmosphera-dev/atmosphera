@@ -1,8 +1,23 @@
+import Niri 1.0
 import QtQuick
 import Quickshell
 import qs.Services.Compositor
 
 ShellRoot {
+  id: root
+  readonly property var test: @CASE@
+  property bool awaitingRetirement: false
+
+  Connections {
+    target: CompositorService
+    function onSnapshotChanged() {
+      if (!root.awaitingRetirement || CompositorService.snapshot.ready)
+        return;
+      root.awaitingRetirement = false;
+      NiriRequests.windows();
+    }
+  }
+
   Timer {
     interval: 20
     repeat: true
@@ -11,11 +26,11 @@ ShellRoot {
       if (!CompositorService.snapshot.ready)
         return;
       stop();
-      const test = @CASE@;
+      const test = root.test;
       const done = (ok, error, observed) => {
         const result = [ok, !!error, observed];
-        const passed = JSON.stringify(result) === JSON.stringify(test.result);
-        console.info("NIRI_ACTION_WIRE_RESULT|" + passed + "|" + JSON.stringify(result));
+        const passed = JSON.stringify(result) === JSON.stringify(test.result) && (test.error === undefined || error === test.error);
+        console.info("NIRI_ACTION_WIRE_RESULT|" + passed + "|" + JSON.stringify(result) + "|" + error);
         Qt.exit(passed ? 0 : 3);
       };
       const method = test.method ?? "moveWindowWithinWorkspace";
@@ -24,6 +39,7 @@ ShellRoot {
         Qt.exit(2);
         return;
       }
+      root.awaitingRetirement = test.retireConfirmation === true;
       CompositorService[method](test.windowId, test.target, done);
     }
   }

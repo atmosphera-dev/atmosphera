@@ -397,6 +397,9 @@ Item {
     movePositionedWindow(windowId, target, completed, false);
   }
 
+  // A positioned move ends with the window active in the destination workspace.
+  // observed.focused is false if a layer surface holds keyboard focus. A drop
+  // back at the origin is a no-op and does not change selection or focus.
   function moveWindowToPosition(windowId, target, completed) {
     movePositionedWindow(windowId, target, completed, true);
   }
@@ -436,7 +439,7 @@ Item {
 
     function finish(ok, error) {
       root._rowMoveBusy = false;
-      done(ok, error, observed);
+      done(ok, error, current() ? observed : null);
     }
     function snapshot(receive) {
       root.queryMoveWindows(windowId, (ok, error, moved, rows) => {
@@ -455,14 +458,14 @@ Item {
             receive(null, error);
             return;
           }
-          const workspaceRows = Array.from(workspaces);
+          const targetWorkspace = Array.from(workspaces).find(ws => ws.id === workspaceId);
           receive({
                     columns: NiriRowMove.columnsFor(wins, workspaceId),
                     sourceColumns: transfer && workspace === sourceId ? NiriRowMove.columnsFor(wins, sourceId) : null,
-                    targetExists: workspaceRows.some(ws => ws.id === workspaceId),
+                    targetExists: !!targetWorkspace,
                     workspace,
                     focusedId,
-                    activeId: workspaceRows.find(ws => ws.isFocused)?.activeWindowId ?? null
+                    activeId: targetWorkspace?.isFocused ? targetWorkspace.activeWindowId ?? null : null
                   }, "");
         }, current);
       }, current);
@@ -501,10 +504,15 @@ Item {
     function matchesBeforeMove(state) {
       return state.workspace === sourceId && NiriRowMove.sameLayout(state.columns, initial) && (!transfer || (state.targetExists && NiriRowMove.sameLayout(state.sourceColumns, sourceColumns)));
     }
+    function focusMatchesMove(state) {
+      // No focused toplevel is valid when a layer holds keyboard focus.
+      return state.focusedId === null || state.focusedId === windowId;
+    }
     function advance(state) {
       const step = NiriRowMove.nextStep(state.columns, state.activeId, windowId, intent, final);
       if (!step) {
-        finish(true, "");
+        const focusMatches = focusMatchesMove(state);
+        finish(focusMatches, focusMatches ? "" : "Another window has keyboard focus");
         return;
       }
       const actions = {
@@ -533,9 +541,8 @@ Item {
             }
             const layoutReached = NiriRowMove.sameLayout(after.columns, step.columns);
             const selectionReached = after.activeId === step.activeId;
-            // After activation the Windows reply may still show the old
-            // focused toplevel. Null is valid (a layer owns keyboard focus).
-            const focusConsistent = step.action !== "activate" || after.focusedId === null || after.focusedId === windowId;
+            // After activation the Windows reply may still show the old focused toplevel.
+            const focusConsistent = step.action !== "activate" || focusMatchesMove(after);
             if (layoutReached && selectionReached && focusConsistent) {
               advance(after);
             } else if (Date.now() < deadline && (layoutReached || NiriRowMove.sameLayout(after.columns, state.columns)) && (selectionReached || after.activeId === state.activeId) && (focusConsistent || after.focusedId === state.focusedId)) {
