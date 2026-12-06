@@ -23,6 +23,8 @@ SHELL_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(SHELL_ROOT / "Scripts/python"))
 from plugin_source_policy import assess
 
+RETIRED_ROUTE_MODE = "warn"  # Default for 0.14; switch to "enforce" in 0.15.
+
 PUBLIC_QUICKSHELL = {"Quickshell", "Quickshell.Io", "Quickshell.Widgets", "Quickshell.Wayland"}
 QUICKSHELL_GRANTS = {
     "Quickshell.Hyprland": {"clipper", "hermes-ssh-chat", "screen-shot-and-record", "special-workspaces", "workspace-overview"},
@@ -244,10 +246,14 @@ def lint_source(path, shell, lexer, api, foreign, unchecked=None):
     return errors
 
 
-def source_policy_errors(root, plugin_id, files):
+def source_policy_errors(root, plugin_id, files, retired_warnings=None):
     assessment = assess(root, files)
-    findings = {(hit.path, hit.line, f"retired plugin route {hit.route}; use {hit.replacement}")
-                for hit in assessment.retired}
+    retired = {(hit.path, hit.line, f"retired plugin route {hit.route}; use {hit.replacement}")
+               for hit in assessment.retired}
+    if retired_warnings is not None:
+        retired_warnings.extend(f"{root / path}:{line}: {message}" for path, line, message in sorted(retired))
+        retired.clear()
+    findings = retired
     findings.update((item.path, item.line, f"local import {item.target!r} must stay inside the plugin")
                     for item in assessment.unsafe)
     for item in assessment.imports:
@@ -258,7 +264,8 @@ def source_policy_errors(root, plugin_id, files):
     return [f"{root / path}:{line}: {message}" for path, line, message in sorted(findings)]
 
 
-def lint(root, shell=SHELL_ROOT, changes=None, qml_dir="/usr/lib/qt6/qml", paths=None, catalog=None, unchecked=None):
+def lint(root, shell=SHELL_ROOT, changes=None, qml_dir="/usr/lib/qt6/qml", paths=None, catalog=None, unchecked=None,
+         *, retired_warnings=None):
     lexer = load_lexer(shell)
     foreign = lexer.ForeignModules(qml_dir)
     api = {name: root_members(shell / f"Commons/{name}.qml", lexer)
@@ -308,7 +315,7 @@ def lint(root, shell=SHELL_ROOT, changes=None, qml_dir="/usr/lib/qt6/qml", paths
         # A path-filtered compatibility probe does not narrow the policy's
         # dependency graph. Changed mode selects entire plugins above.
         plugin_id = manifest.get("id") if manifest.get("id") == path.parent.name else "<invalid manifest id>"
-        errors.extend(source_policy_errors(path.parent, plugin_id, policy_files))
+        errors.extend(source_policy_errors(path.parent, plugin_id, policy_files, retired_warnings))
         for file in files:
             if file.is_symlink() or not file.is_file():
                 continue
@@ -382,13 +389,15 @@ def main():
     base.add_argument("--base-root", type=Path, help="base plugin snapshot for changed-plugin/version checks")
     base.add_argument("--base-ref", help="CI: lint changed plugins and require version bumps relative to this Git commit")
     parser.add_argument("--qml-dir", default="/usr/lib/qt6/qml")
+    parser.add_argument("--retired-route-mode", choices=("warn", "enforce"), default=RETIRED_ROUTE_MODE,
+                        help="how to report retired plugin routes (default: %(default)s)")
     args = parser.parse_args()
     try:
         changes = (changes_from_snapshot(args.root, args.base_root) if args.base_root is not None else
                    changes_from_git(args.root, args.base_ref) if args.base_ref is not None else None)
-        unchecked = []
+        unchecked, warnings = [], []
         errors = lint(args.root.resolve(), changes=changes, qml_dir=args.qml_dir, catalog=args.catalog,
-                      unchecked=unchecked)
+                      unchecked=unchecked, retired_warnings=warnings if args.retired_route_mode == "warn" else None)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         print(f"plugin lint: configuration/input error: {exc}")
         return 2
@@ -396,7 +405,10 @@ def main():
         print(f"{path}: types not checked, module not installed here: {', '.join(modules)}")
     for error in errors:
         print(error)
-    print(f"plugin compatibility: {len(errors)} problem(s)")
+    for warning in warnings:
+        print(f"Warning: {warning}")
+    warning_count = f", {len(warnings)} warning(s)" if warnings else ""
+    print(f"plugin compatibility: {len(errors)} problem(s){warning_count}")
     return bool(errors)
 
 
