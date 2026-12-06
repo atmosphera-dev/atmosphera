@@ -1,14 +1,26 @@
 import QtQuick
 import Quickshell
 import "Modules/Bar/Widgets" as BarWidgets
+import "Services/Plugins/PluginViewLayout.js" as ViewLayout
+import qs.Services.Plugins
 
 ShellRoot {
   id: root
 
   property var seenIds: []
 
+  QtObject {
+    id: fixtureApi
+    readonly property QtObject theme: Service.nativeTheme
+
+    function layoutFor(item) {
+      return ViewLayout.layoutFor(item);
+    }
+  }
+
   BarWidgets.Workspace {
     id: widget
+    pluginApi: fixtureApi
     visible: false
     widgetId: "Workspace"
     onWorkspaceChanged: (workspaceId, accentColor) => root.seenIds.push(workspaceId)
