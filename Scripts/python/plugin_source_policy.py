@@ -484,6 +484,29 @@ class Source:
                 writes[binding].append(self.write(self.initializer_heads[start], start))
         self.writes = writes
 
+    def loop_body(self, region, index):
+        """Find the braced loop shared by a body or a repeated header clause."""
+        end = self.pairs.get(region)
+        if end is None:
+            return None
+        if self.token(region) == "{" and (self.token(region - 1) == "do"
+                                             or self.header_ending(region - 1) in ("for", "while")):
+            return region
+        owner = self.header_ending(end)
+        body = end + 1
+        if self.token(region) != "(" or self.token(body) != "{" or body not in self.pairs:
+            return None
+        if owner == "while":
+            return body
+        if owner == "for":
+            # The initializer (or a for-in/of iterable) runs once. Only
+            # the classic for test and update can see writes from the body.
+            separator = next((i for i in range(region + 1, end)
+                              if self.outside[i] == region and self.token(i) == ";"), end)
+            if index > separator:
+                return body
+        return None
+
     def reaching_facts(self, binding, index):
         writes = self.writes.get(binding, ())
         seed = self.facts[binding]
@@ -502,14 +525,12 @@ class Source:
         # candidate facts but cannot kill it. No interprocedural ordering.
         cutoff = max((write.end for write in writes if write.replaces and write.execution == execution
                       and write.block in blocks and write.end <= index), default=-1)
-        # A write later in a braced loop can reach the next iteration unless
-        # a write in that iteration already replaces the value before the use.
-        loops = [(block, self.pairs[block]) for block in blocks
-                 if block in self.pairs and cutoff <= block and self.token(block) == "{"
-                 and (self.token(block - 1) == "do" or self.header_ending(block - 1) in ("for", "while"))]
+        # A write later in a braced loop can reach its repeated header or the
+        # next visit to its body unless replaced before the use.
+        loops = {body for region in blocks if (body := self.loop_body(region, index)) is not None and cutoff <= body}
         return (set() if cutoff >= 0 else set(seed)).union(*(
             write.facts for write in writes if write.execution != execution or cutoff <= write.end <= index
-            or any(start < write.end <= end for start, end in loops)))
+            or any(body < write.end <= self.pairs[body] for body in loops)))
 
     def lookup(self, scope, name, index=None):
         binding = self.binding(scope, name)

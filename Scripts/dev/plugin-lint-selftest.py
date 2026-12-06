@@ -432,6 +432,54 @@ function sample(local, flag) {
                              "branches.js:6", "branches.js:9", "script.mjs:5")
         ])
 
+    def test_loop_body_groups_only_repeated_clauses(self):
+        from plugin_source_policy import Source
+
+        for text, repeated in (
+            ("while (test) { body }", ("test",)),
+            ("for (init; test; step) { body }", ("test", "step")),
+            ("for (const key of iterable) { body }", ()),
+        ):
+            doc = Source(Path("loop.js"), text)
+            header, body = (doc.tokens.index(token) for token in ("(", "{"))
+            self.assertEqual(doc.loop_body(body, doc.tokens.index("body")), body)
+            for name in ("init", "test", "step", "iterable"):
+                if name in doc.tokens:
+                    with self.subTest(text=text, token=name):
+                        self.assertEqual(doc.loop_body(header, doc.tokens.index(name)),
+                                         body if name in repeated else None)
+
+    def test_loop_body_aliases_reach_repeated_headers(self):
+        self.plugin("one", {
+            "loops.js": '''.import qs.Services.UI 1.0 as UI
+function whileLoop(local) {
+  let panels = local;
+  while ((panels.getPanel("while"))) { panels = UI.PanelService; }
+}
+function forLoop(local) {
+  let panels = local;
+  for (panels.getPanel("initializer");
+       panels.getPanel("for");
+       panels.getPanel("update")) {
+    panels = UI.PanelService;
+  }
+}
+function controls(local, allowed) {
+  let panels = local;
+  while (panels.getPanel("local")) { let panels = UI.PanelService; }
+  for (; panels.getPanel("local");) { panels = allowed; }
+  do { panels = UI.PanelService; } while (panels.getPanel("do"));
+  panels = local;
+  panels.getPanel("after-reset");
+}
+''',
+        })
+        self.assertEqual(self.source_findings(), [
+            f"one/loops.js:{line}: retired plugin route qs.Services.UI.PanelService.getPanel; "
+            "use pluginApi.requestShellPanel / pluginApi.isShellPanelOpen"
+            for line in (4, 9, 10, 18)
+        ])
+
     def test_regex_after_control_header_is_not_source(self):
         self.plugin("one", {
             "Main.qml": '''import QtQuick
