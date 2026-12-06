@@ -450,12 +450,10 @@ Popup {
     // Handle plugin widgets
     if (DesktopWidgetRegistry.isPluginWidget(widgetId)) {
       var pluginId = widgetId.replace("plugin:", "");
-      var manifest = Registry.getPluginManifest(pluginId);
-
-      var pluginDir = Registry.getPluginDir(pluginId);
       var api = Service.getPluginAPI(pluginId);
+      var pluginDir = api?.pluginDir;
 
-      const entry = manifest?.entryPoints?.desktopWidgetSettings;
+      const entry = api?.manifest?.entryPoints?.desktopWidgetSettings;
       if (Service.canPresentPlugin(pluginId) && api && pluginDir && typeof entry === "string" && entry.trim()) {
         var settingsUrl = Registry.pluginFileUrl(pluginId, entry, pluginDir);
 

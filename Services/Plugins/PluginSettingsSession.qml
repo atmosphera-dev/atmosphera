@@ -99,15 +99,19 @@ QtObject {
     if (presentationOpen || busy || editor !== null)
       return false;
     var key = manifest.compositeKey || manifest.id;
-    if (!Service.canPresentPlugin(key) || Registry.getPluginManifest(key)?.version !== manifest.version) {
+    var api = Service.getPluginAPI(key);
+    // Installed and the serving working copy can advance independently. The
+    // caller must still refer to one of them; only the serving API owns code.
+    var currentSelection = manifest === api?.manifest || Registry.getPluginManifest(key)?.version === manifest.version;
+    if (!currentSelection || !Service.canPresentPlugin(key) || (instanceApi && instanceApi.base !== api)) {
       if (capturedEditor)
         capturedEditor.release();
       _openingRefused("settings-runtime-owner");
       return false;
     }
     settingsEntryPoint = entryPoint || "settings";
-    var entry = manifest.entryPoints?.[settingsEntryPoint];
-    var directory = Registry.getPluginDir(key);
+    var entry = api.manifest.entryPoints?.[settingsEntryPoint];
+    var directory = api.pluginDir;
     if (typeof entry !== "string" || !entry.trim() || !directory) {
       if (capturedEditor)
         capturedEditor.release();
@@ -115,16 +119,10 @@ QtObject {
       return false;
     }
     settingsUrl = Registry.pluginFileUrl(key, entry, directory);
-    currentPlugin = manifest;
+    currentPlugin = api.manifest;
     _instanceSession = instanceApi !== null && instanceApi !== undefined;
     currentInstanceApi = instanceApi || null;
-    currentPluginApi = instanceApi || Service.getPluginAPI(key);
-    if (!currentPluginApi) {
-      if (capturedEditor)
-        capturedEditor.release();
-      _openingRefused("settings-runtime-owner");
-      return false;
-    }
+    currentPluginApi = instanceApi || api;
     editor = capturedEditor || currentPluginApi.createSettingsEditor(true);
     if (!editor) {
       _openingRefused("settings-editor-unavailable");
