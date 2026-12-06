@@ -194,6 +194,40 @@ NPluginSettingsField {
 class SourcePolicyRegression(unittest.TestCase):
     FIXTURES = CHECKER.parent / "fixtures/plugin-source-policy"
 
+    def test_cli_retired_route_modes(self):
+        self.plugin("example", {
+            "First.js": ".import qs.Commons 1.0 as Core\nconst old = Core.AtmoColor\n",
+            "Second.js": ".import qs.Commons 1.0 as Core\nconst old = Core.Style\n",
+        })
+        diagnostics = [
+            f"{self.root}/example/First.js:2: retired plugin route qs.Commons.AtmoColor; use pluginApi.theme",
+            f"{self.root}/example/Second.js:2: retired plugin route qs.Commons.Style; use pluginApi.theme",
+        ]
+        command = [sys.executable, "-B", str(CHECKER), "--root", str(self.root), "--qml-dir", "/not-installed"]
+        for mode in ("warn", "enforce"):
+            with self.subTest(mode=mode):
+                result = subprocess.run([*command, "--retired-route-mode", mode],
+                                        text=True, capture_output=True)
+                self.assertEqual(result.stderr, "")
+                self.assertEqual(result.returncode, int(mode == "enforce"))
+                expected = ([f"Warning: {line}" for line in diagnostics] +
+                            ["plugin compatibility: 0 problem(s), 2 warning(s)"] if mode == "warn" else
+                            [*diagnostics, "plugin compatibility: 2 problem(s)"])
+                self.assertEqual(result.stdout.splitlines(), expected)
+                if mode == lint.RETIRED_ROUTE_MODE:
+                    default = subprocess.run(command, text=True, capture_output=True)
+                    self.assertEqual((default.returncode, default.stdout, default.stderr),
+                                     (result.returncode, result.stdout, result.stderr))
+
+        (self.root / "example" / "BadImport.js").write_text(".import Quickshell.Services.Pam 1.0 as Native\n")
+        result = subprocess.run([*command, "--retired-route-mode", "warn"], text=True, capture_output=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout.splitlines(), [
+            f"{self.root}/example/BadImport.js:1: Quickshell import Quickshell.Services.Pam is not allowed for example",
+            *(f"Warning: {line}" for line in diagnostics),
+            "plugin compatibility: 1 problem(s), 2 warning(s)",
+        ])
+
     def test_checked_fixture_roots(self):
         for fixture, expected in {
             "allowed": [],

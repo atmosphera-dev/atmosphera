@@ -125,9 +125,11 @@ its target compositor.
 
 Repository lint also checks QML, JS, MJS and `qmldir` across each selected
 plugin, not just its entry points. A `path:line: retired plugin route ...; use ...`
-finding names the shell route even if the file uses an alias. Replace direct
-palette and style reads with `pluginApi.theme`, view geometry with
-`pluginApi.layoutFor(item)`, and raw presentation services with the owning
+finding names the shell route even if the file uses an alias. In 0.14, retired
+routes are warnings and do not fail lint; 0.15 enforces them. The Quickshell
+import allowlist and payload containment checks still fail on violations.
+Replace direct palette and style reads with `pluginApi.theme`, view geometry
+with `pluginApi.layoutFor(item)`, and raw presentation services with the owning
 view's API described below. Do not fall back to the retired singleton if the
 host cannot supply a value or refuses a request. Local imports must resolve
 within the manifest's payload; a native test harness belongs outside it.
