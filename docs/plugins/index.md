@@ -135,9 +135,11 @@ Computed component URLs and dynamically generated QML still need manual
 review.
 
 Before any native entry loads, Atmosphera checks the selected plugin revision
-for the same retired routes, regardless of its source. A refusal in Installed
-and the shell log names the plugin key, file, line, retired route and replacement.
-Update or reload a repaired revision, or select a compatible retained version.
+for the same retired routes, regardless of its source. In 0.14, each finding
+logs a warning with the plugin key, file, line, retired route and replacement,
+then loading continues. In 0.15, the same finding refuses the load and shows
+the diagnostic in Installed and the shell log. Update or reload a repaired
+revision, or select a compatible retained version.
 A source check that cannot run or read the payload is a distinct retryable
 failure. In the selected directory, use regular QML, JS, MJS and `qmldir`
 files and avoid symlinked subdirectories. The check does not follow these

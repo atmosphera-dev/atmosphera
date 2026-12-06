@@ -12,7 +12,7 @@ from plugin_native_load_probe import observe, prepare_profile
 
 
 CASES = ("startup", "enable", "panel-settings", "rollback", "working-copy", "superseded", "check-error", "packaged",
-         "retained-settings")
+         "retained-settings", "warn")
 TARGET = "fixture-retired"
 OWNER = "fixture-clean"
 
@@ -77,7 +77,7 @@ def startup(source, work, output, session, case):
     install(config, OWNER, "1.0.0")
     hashes = digests((clean, good, bad))
     put_json(output / "fixture-hashes.json", hashes)
-    with observe(source, work, output, session, installed_ui=True) as probe:
+    with observe(source, work, output, session, installed_ui=True, retired_route_mode="enforce") as probe:
         put_json(output / "clean.json", recovered(probe, OWNER, "clean", clean))
         if case == "enable":
             require(probe.ipc("enable", TARGET) == "true", "enable was not accepted")
@@ -93,6 +93,26 @@ def startup(source, work, output, session, case):
         return 1
     require("M7B_SENTINEL legacy" not in text, "refused revision instantiated its sibling")
     require(f"Plugin load error [{TARGET}/sourcePolicy]" in text and row["installedText"] in text, "no matching log")
+    return 0
+
+
+def warning_load(source, work, output, session):
+    config = prepare_profile(work, {TARGET: {"enabled": True}})
+    bad = payload(config / "plugins" / TARGET / "1.0.0", TARGET, "1.0.0", "legacy", legacy=True)
+    shutil.copyfile(bad / "Legacy.qml", bad / "Second.qml")
+    install(config, TARGET, "1.0.0")
+    with observe(source, work, output, session, installed_ui=True, retired_route_mode="warn") as probe:
+        row = recovered(probe, TARGET, "legacy", bad)
+        require(row["main"] and not row["installedText"], row)
+        put_json(output / "serving.json", row)
+    lines = (output / "shell.log").read_text().splitlines()
+    selector = f"local:{TARGET}: "
+    warnings = [f"{file}:5: retired plugin route qs.Commons.AtmoColor; use pluginApi.theme"
+                for file in ("Legacy.qml", "Second.qml")]
+    sentinel = next(i for i, line in enumerate(lines) if "M7B_SENTINEL legacy" in line)
+    require([line.split(selector, 1)[1] for line in lines[:sentinel]
+             if line.lstrip().startswith("WARN") and selector in line and "retired plugin route" in line] == warnings,
+            "Expected ordered source warnings before Main completed; see shell.log")
     return 0
 
 
@@ -121,7 +141,7 @@ def retained_settings(source, work, output, session):
     payload(config / "plugins" / OWNER / "1.0.0", OWNER, "1.0.0", "owner")
     install(config, TARGET, "1.0.0", "2.0.0")
     install(config, OWNER, "1.0.0")
-    with observe(source, work, output, session, installed_ui=True) as probe:
+    with observe(source, work, output, session, installed_ui=True, retired_route_mode="enforce") as probe:
         require(probe.ipc("selectWorkingCopy", TARGET, str(copy), OWNER) == "true", "copy not requested")
         completion = probe.wait("result", lambda row: row is not None)
         require(completion["ok"], completion)
@@ -159,6 +179,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="m7b-", dir=os.environ["TMPDIR"]) as scratch:
         if args.case == "retained-settings":
             rc = retained_settings(source, Path(scratch), output, session)
+        elif args.case == "warn":
+            rc = warning_load(source, Path(scratch), output, session)
         else:
             require(args.case in ("startup", "enable", "check-error", "packaged"), "case not implemented")
             rc = startup(source, Path(scratch), output, session, args.case)

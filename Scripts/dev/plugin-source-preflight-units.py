@@ -88,7 +88,7 @@ def native_units(source, output, session):
     with tempfile.TemporaryDirectory(prefix="m7b-units-", dir=os.environ["TMPDIR"]) as scratch:
         work = Path(scratch)
         prepare_profile(work, {})
-        with observe(source, work, output, session) as probe:
+        with observe(source, work, output, session, retired_route_mode="enforce") as probe:
             decoded = json.loads(probe.ipc("sourceUnits"))
             stale = json.loads(probe.ipc("sourceSettlement", "true"))
             current = json.loads(probe.ipc("sourceSettlement", "false"))
@@ -100,6 +100,7 @@ def native_units(source, output, session):
                     "Legacy.qml:5" in current["error"], current)
             require(result["status"] == "failed" and result["error"]["code"] == "plugin-retired-route" and
                     result["error"]["findings"] == [dict(file="Legacy.qml", line=5, route="route", replacement="replacement")], result)
+            require(current["error"] == "Cannot load local:m7b-settlement-unit: Legacy.qml:5: retired plugin route route; use replacement", current)
     print("native preflight units: 10 decoder + current, duplicate and superseded settlement passed")
 
 

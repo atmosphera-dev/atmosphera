@@ -49,9 +49,22 @@ def prepare_profile(work, states, sources=(), placements=()):
     return config
 
 
+def set_retired_route_mode(shell, mode):
+    service = shell / "Services/Plugins/Service.qml"
+    text = service.read_text()
+    prefix = 'readonly property string _retiredRouteMode: '
+    declarations = [prefix + f'"{choice}"' for choice in ("warn", "enforce")]
+    matches = [decl for decl in declarations if decl in text]
+    require(len(matches) == 1 and text.count(matches[0]) == 1, "expected one load policy switch")
+    require(mode in ("warn", "enforce"), mode)
+    service.write_text(text.replace(matches[0], prefix + f'"{mode}"', 1))
+
+
 @contextmanager
-def observe(source, work, output, session, *, installed_ui=False):
+def observe(source, work, output, session, *, installed_ui=False, retired_route_mode=None):
     shell = copy_shell_tree(source, work)
+    if retired_route_mode is not None:
+        set_retired_route_mode(shell, retired_route_mode)
     if (shell / "Scripts/dev").exists():
         shutil.rmtree(shell / "Scripts/dev")
     owner = probe_owner_path(shell)

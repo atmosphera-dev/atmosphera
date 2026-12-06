@@ -22,6 +22,7 @@ Singleton {
   id: root
 
   readonly property PluginThemeSource.Values nativeTheme: nativeThemeAdapter.theme
+  readonly property string _retiredRouteMode: "warn" // Switch to "enforce" in 0.15.
 
   NativePluginTheme {
     id: nativeThemeAdapter
@@ -1829,6 +1830,10 @@ Singleton {
               OwnedProcess.run(root, ["timeout", "--kill-after=2s", "10s", "python3", "-B", Quickshell.shellPath("Scripts/python/plugin-source-preflight.py"), "--root", operation.runtime.dir || ""], null, checked);
             }
 
+            function _retiredRouteDiagnostic(key, finding) {
+              return `${key}: ${finding.file}:${finding.line}: retired plugin route ${finding.route}; use ${finding.replacement}`;
+            }
+
             function _completePluginSourceCheck(pluginId, operation, attempt, result) {
               if (attempt.settled || operation.sourceCheck !== attempt)
                 return;
@@ -1841,9 +1846,15 @@ Singleton {
                 return;
               }
               const key = root._pluginTargetSelector(pluginId);
+              if (verdict.status === "retired-route" && root._retiredRouteMode === "warn") {
+                for (const hit of verdict.findings)
+                  Logger.w("PluginService", root._retiredRouteDiagnostic(key, hit));
+                root._continuePluginLoad(pluginId, operation);
+                return;
+              }
               const finding = verdict.findings?.[0];
               const code = finding ? "plugin-retired-route" : "plugin-source-check-failed";
-              const message = finding ? `Cannot load ${key}: ${finding.file}:${finding.line}: retired plugin route ${finding.route}; use ${finding.replacement}` : `Cannot load ${key}: plugin source check failed. Check the selected files and retry loading the plugin.`;
+              const message = finding ? `Cannot load ${root._retiredRouteDiagnostic(key, finding)}` : `Cannot load ${key}: plugin source check failed. Check the selected files and retry loading the plugin.`;
               root.recordPluginError(pluginId, "sourcePolicy", message);
               root._finishPluginLoad(pluginId, operation, {
                                        status: "failed",
