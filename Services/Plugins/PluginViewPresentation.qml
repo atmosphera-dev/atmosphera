@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import qs.Commons
+import qs.Services.Location
 import qs.Services.UI
 
 // Owned by the visual host, never by the cached placement API.
@@ -87,6 +88,10 @@ QtObject {
 
   function prepareCapture(item: Item, callback): bool {
     return PanelService.prepareCapture(screen, callback, shellRequestCurrent());
+  }
+
+  function requestCalendarMonth(item: Item, options, callback, current): bool {
+    return CalendarService.requestMonth(item, options, callback, current);
   }
 
   function openSettings(item: Item, options = null, requestCurrent = null): bool {

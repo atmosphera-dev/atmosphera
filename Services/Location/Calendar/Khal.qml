@@ -17,9 +17,8 @@ Singleton {
   function loadCalendars() {
     listCalendarsProcess.running = true;
   }
-  function loadEvents(daysAhead, daysBehind, complete) {
-    const now = new Date();
-    const startDate = new Date(now.getTime() - (daysBehind * 24 * 60 * 60 * 1000));
+  function loadEvents(daysAhead, daysBehind, complete, now) {
+    const startDate = new Date(now - daysBehind * 86400000);
     loadEventsProcess.start(["python3", root.khalEventsScript, formatDateYMD(startDate), `${daysAhead + daysBehind + 1}d`], complete);
   }
 

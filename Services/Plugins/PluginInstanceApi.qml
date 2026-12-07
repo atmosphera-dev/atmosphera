@@ -285,6 +285,10 @@ QtObject {
     return ViewLayout.prepareCapture(root, item, callback, _detachedFeedback);
   }
 
+  function requestCalendarMonth(item: Item, options, callback): bool {
+    return ViewLayout.requestCalendarMonth(root, item, options, callback);
+  }
+
   function openPanel(screen, buttonItem) {
     return Service.invokePluginPanel(pluginId, "open", screen, buttonItem, root);
   }
