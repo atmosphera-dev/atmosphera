@@ -6,6 +6,7 @@ Atmosphera 0.13.0 could not be installed alongside current Arch Hyprland
 because both packages shipped `hyprland-session.target`. Atmosphera no
 longer ships it. Most catalog plugins now require Atmosphera 0.14.0, so
 upgrade Atmosphera before installing them from Settings > Plugins.
+Manual installs also need `qt6-imvqml` 0.1.9 or newer (`cd25010d0`).
 
 ### 2026-12-06
 
@@ -15,9 +16,12 @@ fcitx5 and macOS keyboard remapping now stop at logout. The new **Atmosphera
 manages fcitx5** toggle is on by default; on niri, Atmosphera warns rather
 than starting a second copy if your config starts fcitx5. If you already
 use the Hyprland integration, run `atmosphera setup hypr` again and ensure
-your session sources the refreshed fragment. Asynchronous system resources
-are released when their owners go away, and the packaged lock screen loads
-the imports it needs. Positioned niri moves verify where the window landed.
+your session sources the refreshed fragment. Back up any custom edits to
+the generated `atmosphera.conf` or `atmosphera.lua` before rerunning setup:
+it overwrites the fragment without a backup. Reapply your edits afterward.
+Asynchronous system resources are released when their owners go away, and the
+packaged lock screen loads the imports it needs. Positioned niri moves verify
+where the window landed.
 
 - Bind input helpers to the graphical session and use Hyprland's own target (`9988bc263`)
 - Include the lock screen's full import closure in packages (`a653575cb`)
@@ -46,16 +50,16 @@ the QML formatter. The shell now advertises 0.14.0.
 
 ### 2026-12-05
 
-**Breaking changes**
+**Deprecations**
 
-Plugins must use the host API instead of importing private shell modules.
-The loader checks for retired routes before constructing a plugin, and the
-catalog linter identifies the same routes so authors can update their plugins.
+Plugin authors should migrate retired routes to the host API. In 0.14 the
+loader and default plugin linter warn about retired routes without rejecting
+otherwise valid plugins. Enforcement is planned for 0.15.
 
-- Refuse retired plugin routes before loading components (`ee0501880`)
-- Warn about retired routes before compatibility loads (`de290f337`)
+- Check retired plugin routes before loading components (`ee0501880`)
+- Warn and continue loading otherwise valid plugins in 0.14 (`de290f337`)
 - Flag retired routes during catalog review (`694296115`)
-- Reject retired routes in plugin lint (`772ff8435`)
+- Detect retired routes in plugin lint (`772ff8435`)
 - Resolve retired-route aliases and regular expressions correctly (`167a4ec49`)
 - Resolve QML script context and density aliases in lint (`8eec9ebf9`)
 - Track aliases through repeated loop headers (`b74b9f22e`)
@@ -129,7 +133,9 @@ highlight source syntax.
 
 Wallpaper transitions now use a plain fade; the old transition effects are
 retired. Parallax and per-workspace wallpaper selection are built into the
-shell instead of relying on the retired wallpaper plugins.
+shell instead of relying on the retired wallpaper plugins. Built-in parallax
+only moves horizontally. If the old plugin was enabled with vertical-only
+motion, its tuning is carried over to horizontal motion.
 
 - Draw wallpapers with ImvQml and replace old transitions with a fade (`5b3408152`)
 - Build parallax and per-workspace wallpapers into the shell (`123c65057`)
