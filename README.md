@@ -183,8 +183,12 @@ sudo ln -sf atmosphera /usr/local/bin/atmosphera-settings
 sudo ln -sf atmosphera /usr/local/bin/atmosphera-lock
 sudo install -Dm644 Scripts/systemd/atmosphera-keyd-reload.service /usr/lib/systemd/system/atmosphera-keyd-reload.service
 sudo install -Dm644 Scripts/systemd/xremap-atmosphera.service /usr/lib/systemd/user/xremap-atmosphera.service
+sudo install -Dm644 Scripts/systemd/atmosphera-fcitx5.service /usr/lib/systemd/user/atmosphera-fcitx5.service
+sudo install -Dm644 Scripts/systemd/atmosphera-session-helpers.service /usr/lib/systemd/user/atmosphera-session-helpers.service
+sudo install -Dm644 Scripts/systemd/app-org.fcitx.Fcitx5@autostart.service.d/50-atmosphera.conf /usr/lib/systemd/user/app-org.fcitx.Fcitx5@autostart.service.d/50-atmosphera.conf
 sudo install -Dm644 Scripts/udev/80-atmosphera-uinput.rules /usr/lib/udev/rules.d/80-atmosphera-uinput.rules
 sudo install -Dm644 Scripts/polkit/atmosphera-keyd.rules /usr/share/polkit-1/rules.d/atmosphera-keyd.rules
+systemctl --user daemon-reload
 ```
 
 **5. Run it**
@@ -267,9 +271,12 @@ order of support depth.
   unsupported.** Unknown versions without a config refuse setup rather than
   guessing. Setup, theme includes and generated input binds share this resolver.
   Startup routes, probed automatically:
-  - **systemd:** the drop-in starts `hyprland-session.target`, which wants
-    `atmosphera.service` — supervised, crash-restarting shell.
-  - **non-systemd:** the drop-in carries `exec-once = qs -n -c atmosphera`.
+  - **systemd with Hyprland's own target:** the drop-in starts the compositor's
+    `hyprland-session.target`, which wants `atmosphera.service` for supervised,
+    crash-restarting startup. Atmosphera does not ship a copy of that target.
+  - **Without Hyprland's target:** the drop-in launches Quickshell directly
+    and Atmosphera binds the helpers to the compositor process. Re-run setup
+    when upgrading to a Hyprland package that adds its own target.
 - **Manual equivalent:** use the matching `Configs/hypr/atmosphera.lua` or
   `.conf` fragment, create its `atmosphera-input` module/file, and wire the
   startup route above. In hyprlang replace `@ATMOSPHERA_INPUT@` with the absolute
@@ -314,6 +321,22 @@ require additional configuration for compositor-specific features like
 workspaces and window management.
 
 ---
+
+## Input methods and session helpers
+
+**Atmosphera manages fcitx5** is on by default in Settings > General >
+Shortcuts. When fcitx5 is installed, Atmosphera starts one instance and routes
+D-Bus activation for that user to the same service. On niri, if your own config
+starts fcitx5 (for example, `spawn-at-startup "fcitx5"`), Atmosphera shows a
+notice and leaves it alone instead of starting a second instance. Remove the
+line yourself if you want Atmosphera to take over; Atmosphera never edits it.
+
+On managed sessions, fcitx5 and the `macos` profile's xremap service stop with
+the graphical session target. On direct login, they stop with the compositor
+instance. Turn off the fcitx5 toggle if you manage fcitx5 yourself or need
+normal D-Bus activation on another desktop under the same account. While the
+toggle is on and the redirect is installed, that desktop cannot activate its
+stock fcitx5 service through D-Bus.
 
 ## Known issues
 

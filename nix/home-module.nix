@@ -234,7 +234,11 @@ in
 
     home.packages = lib.optional (cfg.package != null) cfg.package;
 
-    xdg.configFile = {
+    xdg.configFile = lib.optionalAttrs (cfg.package != null) (lib.genAttrs' (import ./session-helper-units.nix) (
+      unit: lib.nameValuePair "systemd/user/${unit}" {
+        source = "${cfg.package}/etc/systemd/user/${unit}";
+      }
+    )) // {
       "atmosphera/settings.json" =
         let
           mergedSettings =

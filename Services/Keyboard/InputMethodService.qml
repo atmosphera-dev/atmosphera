@@ -36,13 +36,74 @@ Singleton {
 
   // ——— fcitx5 D-Bus proxy ———
   // Every call goes through _call(), which checks the reply.
+  readonly property string _busName: "org.fcitx.Fcitx5"
+  property string _busOwner: ""
+  property int _ownerRevision: 0
+
+  DBusSignalWatcher {
+    connection: SessionBus
+    service: "org.freedesktop.DBus"
+    path: "/org/freedesktop/DBus"
+    iface: "org.freedesktop.DBus"
+    member: "NameOwnerChanged"
+    onReceived: function (_member, args) {
+      if (args[0] === root._busName) {
+        root._ownerRevision++;
+        root._changeOwner(String(args[2] || ""));
+      }
+    }
+  }
+
+  function _changeOwner(owner) {
+    if (root._busOwner === owner)
+      return;
+    root._busOwner = "";
+    root.fcitx5Available = false;
+    root._resetState();
+    root._busOwner = owner;
+    if (owner) {
+      root.fcitx5Available = true;
+      refreshTimer.restart();
+    }
+  }
+
+  function _resolveOwner() {
+    const revision = root._ownerRevision;
+    const reply = SessionBus.asyncCall({
+                                         "service": "org.freedesktop.DBus",
+                                         "path": "/org/freedesktop/DBus",
+                                         "iface": "org.freedesktop.DBus",
+                                         "member": "GetNameOwner",
+                                         "arguments": [root._busName],
+                                         "signature": "s",
+                                         "timeout": 10000
+                                       });
+    function resolved() {
+      if (revision === root._ownerRevision)
+        root._changeOwner(reply.isError ? "" : String(reply.value));
+    }
+    if (reply.isFinished)
+      resolved();
+    else
+      reply.finished.connect(resolved);
+  }
+
+  Connections {
+    target: SessionBus
+    function onDisconnected() {
+      root._ownerRevision++;
+      root._changeOwner("");
+    }
+  }
+
   DBus {
     id: fcitx5
-    service: "org.fcitx.Fcitx5"
+    // Introspection and controller calls use the unique owner. A name that
+    // has just vanished must never start the distro D-Bus activation unit.
+    service: root._busOwner
     path: "/controller"
     iface: "org.fcitx.Fcitx.Controller1"
     connection: SessionBus
-    watchServiceStatus: true
 
     onStatusChanged: {
       if (status === 2) {                                   // Ready
@@ -51,21 +112,6 @@ Singleton {
         root._reconcileSecure();
       } else if (status === 3) {                            // Error
         Logger.w("InputMethodService", "fcitx5 controller unreachable");
-      }
-    }
-
-    onServiceAvailableChanged: {
-      // Sole writer of fcitx5Available. A name-owned-but-broken fcitx5
-      // degrades per call via reply.isError guards instead.
-      if (!serviceAvailable) {
-        root.fcitx5Available = false;
-        root._resetState();
-        Logger.w("InputMethodService", "fcitx5 service disappeared");
-      } else {
-        root.fcitx5Available = true;
-        Logger.i("InputMethodService", "fcitx5 service appeared, refreshing metadata");
-        refreshTimer.start();
-        root._reconcileSecure();
       }
     }
 
@@ -118,6 +164,7 @@ Singleton {
   // ——— Init ———
   function init() {
     Logger.i("InputMethodService", "Service started");
+    root._resolveOwner();
   }
 
   // ——— fcitx5 calls ———
@@ -129,6 +176,7 @@ Singleton {
         done("unavailable", null);
       return;
     }
+    var owner = root._busOwner;
     var reply = fcitx5.call(method, args);
     if (!reply) {
       Logger.w("InputMethodService", method, JSON.stringify(args), "no reply");
@@ -137,6 +185,11 @@ Singleton {
       return;
     }
     var finish = function () {
+      if (owner !== root._busOwner) {
+        if (done)
+          done("fcitx5 owner changed", null);
+        return;
+      }
       if (reply.isError) {
         var msg = "D-Bus: " + (reply.error && reply.error.message ? reply.error.message : "unknown error");
         Logger.w("InputMethodService", method, JSON.stringify(args), msg);

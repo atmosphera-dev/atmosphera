@@ -1,11 +1,12 @@
 pragma Singleton
 
 import Quickshell
+import "../../Helpers/CompositorEnvironment.js" as CompositorEnvironment
 import qs.Commons
 
 Singleton {
   // Match the compositor facade's precedence, even before it has initialized.
-  readonly property bool isNiriSession: !!Quickshell.env("NIRI_SOCKET") && !Quickshell.env("LABWC_PID") && !(Quickshell.env("XDG_CURRENT_DESKTOP") || "").toLowerCase().includes("mango")
+  readonly property bool isNiriSession: !!Quickshell.env("NIRI_SOCKET") && !Quickshell.env("LABWC_PID") && !CompositorEnvironment.isMangoDesktop(Quickshell.env("XDG_CURRENT_DESKTOP"))
   property bool _reported: false
 
   function reportUnavailable() {

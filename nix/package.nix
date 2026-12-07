@@ -43,6 +43,8 @@
   wlr-randr,
   coreutils,
   systemd,
+  hyprland,
+  xremap,
   wget,
   python3,
   wayland,
@@ -82,10 +84,17 @@ let
   # Source acquisition, originals and shell-owner discovery are required even
   # when the caller replaces runtimeDeps. ImvQml owns decoding and its helper.
   requiredTools = [
+    quickshell
     python3
     coreutils # dispatcher path resolution and bounded shell-owner calls
     systemd # busctl used by shell-owner discovery
   ];
+  sessionHelper = "$out/share/atmosphera/Scripts/python/src/session/session-helpers.py";
+  sessionHelperCommand = "${python3}/bin/python3 -B ${sessionHelper}";
+  sessionHelperPath = lib.makeBinPath [ systemd ];
+  # Only the two workload units resolve the direct Hyprland instance. Give
+  # those units the packaged CLI, not the desktop's ambient PATH.
+  directHelperPath = lib.makeBinPath [ systemd hyprland ];
 
   giTypelibPath = lib.makeSearchPath "lib/girepository-1.0" [
     evolution-data-server
@@ -127,6 +136,7 @@ stdenvNoCC.mkDerivation {
     mkdir -p $out/etc/xdg/quickshell
     ln -s ../../../share/atmosphera $out/etc/xdg/quickshell/atmosphera
     bash Scripts/bash/install-locker-configs "$PWD" "$out/etc/xdg/quickshell"
+    bash Scripts/bash/install-settings-query "$PWD" "$out/share/atmosphera"
 
     # atmosphera-ipc — raw IPC entry point (stays as a symlink to qs)
     ln -s ${quickshell}/bin/qs $out/bin/atmosphera-ipc
@@ -137,7 +147,33 @@ stdenvNoCC.mkDerivation {
     # Supervised shell as a systemd user service (activated per compositor
     # via `atmosphera setup <wm>`, never force-enabled)
     install -Dm644 Scripts/systemd/atmosphera.service $out/share/systemd/user/atmosphera.service
-    install -Dm644 Scripts/systemd/hyprland-session.target $out/share/systemd/user/hyprland-session.target
+    substituteInPlace $out/share/systemd/user/atmosphera.service \
+      --replace-fail '/usr/bin/qs -n -c atmosphera' "$out/bin/atmosphera"
+
+    # NixOS systemd.packages links units (including drop-ins) from etc/systemd.
+    # Keep the real files there so lndir can link them, with XDG data aliases
+    # under share/systemd. Never stage units under lib/systemd: nixpkgs moves
+    # that tree into share/systemd during fixup without merging directories.
+    for unit in ${lib.escapeShellArgs (import ./session-helper-units.nix)}; do
+      unitFile="$out/etc/systemd/user/$unit"
+      install -Dm644 "Scripts/systemd/$unit" "$unitFile"
+      if [ "$unit" = xremap-atmosphera.service ]; then
+        substituteInPlace "$unitFile" \
+          --replace-fail /usr/bin/xremap ${lib.getExe xremap.niri}
+      fi
+      substituteInPlace "$unitFile" \
+        --replace-fail '/usr/bin/env python3 -B /etc/xdg/quickshell/atmosphera/Scripts/python/src/session/session-helpers.py' "${sessionHelperCommand}"
+      case "$unit" in
+        atmosphera-fcitx5.service|xremap-atmosphera.service)
+          printf '\nEnvironment=PATH=${directHelperPath}\n' >> "$unitFile" ;;
+        */50-atmosphera.conf)
+          substituteInPlace "$unitFile" --replace-fail ' xdg-autostart' " xdg-autostart --quickshell $out/libexec/atmosphera-settings-query"
+          printf '\nEnvironment=PATH=${sessionHelperPath}\n' >> "$unitFile" ;;
+        *) printf '\nEnvironment=PATH=${sessionHelperPath}\n' >> "$unitFile" ;;
+      esac
+      mkdir -p "$out/share/systemd/user/$(dirname "$unit")"
+      ln -s "$unitFile" "$out/share/systemd/user/$unit"
+    done
   '';
 
   preFixup = ''
@@ -159,6 +195,9 @@ stdenvNoCC.mkDerivation {
   # at its installed, unchanged basename so multi-call dispatch still works.
   postFixup = ''
     makeQtWrapper "$out/share/atmosphera/Scripts/bash/atmosphera" "$out/bin/atmosphera"
+    mkdir -p "$out/libexec"
+    makeQtWrapper ${quickshell}/bin/qs "$out/libexec/atmosphera-settings-query" \
+      --prefix QML_IMPORT_PATH : ${configqml}/${qt6.qtbase.qtQmlPrefix}
   '';
 
   meta = {

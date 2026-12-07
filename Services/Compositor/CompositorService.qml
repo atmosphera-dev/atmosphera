@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/CompositorEnvironment.js" as CompositorEnvironment
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import qs.Commons
 import qs.Services.Control
@@ -119,7 +120,7 @@ Singleton {
 
     // Check for MangoWC using XDG_CURRENT_DESKTOP environment variable
     // MangoWC sets XDG_CURRENT_DESKTOP=mango
-    if (currentDesktop && currentDesktop.toLowerCase().includes("mango")) {
+    if (CompositorEnvironment.isMangoDesktop(currentDesktop)) {
       isHyprland = false;
       isNiri = false;
       isSway = false;

@@ -8,7 +8,7 @@ set -euo pipefail
 # it).
 #
 # Startup routes:
-#   systemd     hyprland-session.target wants atmosphera.service; the
+#   systemd     Hyprland's own target wants atmosphera.service; the
 #               drop-in's exec-once starts the target (DMS pattern).
 #   non-systemd drop-in's exec-once spawns the shell directly.
 
@@ -35,21 +35,32 @@ mkdir -p "$HYPR_DIR"
 # --- Startup route probe: systemd user manager + session target + unit ---
 SYSTEMD_ROUTE=false
 if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
-  if [ "$(systemctl --user show -p LoadState --value hyprland-session.target 2>/dev/null)" != "not-found" ] \
-     && [ "$(systemctl --user show -p LoadState --value atmosphera.service 2>/dev/null)" != "not-found" ]; then
+  if [ "$(systemctl --user show hyprland-session.target -p LoadState --value 2>/dev/null)" = "loaded" ] \
+      && [ "$(systemctl --user show atmosphera.service -p LoadState --value 2>/dev/null)" = "loaded" ]; then
     SYSTEMD_ROUTE=true
   fi
 fi
 
 if [ "$SYSTEMD_ROUTE" = true ]; then
-  STARTUP_CONF='exec-once = dbus-update-activation-environment --systemd --all
-exec-once = systemctl --user start --no-block hyprland-session.target'
-  STARTUP_LUA='hl.exec_cmd("dbus-update-activation-environment --systemd --all")
-hl.exec_cmd("systemctl --user start --no-block hyprland-session.target")'
+  # Both startup and live setup must publish the display before starting the target.
+  START_MANAGED_SESSION='dbus-update-activation-environment --systemd --all && systemctl --user start --no-block hyprland-session.target'
+  STARTUP_COMMAND=$START_MANAGED_SESSION
+  STARTUP_ROUTE=systemd
 else
-  STARTUP_CONF='exec-once = qs -n -c atmosphera'
-  STARTUP_LUA='hl.exec_cmd("qs -n -c atmosphera")'
+  STARTUP_COMMAND='qs -n -c atmosphera'
+  STARTUP_ROUTE=spawn
 fi
+
+write_startup() {
+  if [ "$LUA_MODE" = true ]; then
+    # Unlike exec-once, top-level hl.exec_cmd runs during config evaluation,
+    # before the display can accept clients, and again on config reload.
+    printf '\n-- Startup (route: %s)\nhl.on("hyprland.start", function() hl.exec_cmd("%s") end)\n' \
+      "$STARTUP_ROUTE" "$STARTUP_COMMAND"
+  else
+    printf '\n# Startup (route: %s)\nexec-once = %s\n' "$STARTUP_ROUTE" "$STARTUP_COMMAND"
+  fi
+}
 
 # --- Install the drop-in (baseline fragment + startup lines) ---
 if [ "$LUA_MODE" = true ]; then
@@ -58,8 +69,6 @@ if [ "$LUA_MODE" = true ]; then
   # Explicit config roots need the same module search directory as discovered roots.
   LUA_DIR=${HYPR_DIR//\\/\\\\}
   LUA_DIR=${LUA_DIR//\"/\\\"}
-  printf '\n-- Startup (route: %s)\n%s\n' \
-    "$([ "$SYSTEMD_ROUTE" = true ] && echo systemd || echo spawn)" "$STARTUP_LUA" >> "$DROPIN"
 else
   DROPIN="${HYPR_DIR}/atmosphera.conf"
   # Expand only our path token, never the user's config or other fragment text.
@@ -67,9 +76,8 @@ else
     printf '%s\n' "${line//@ATMOSPHERA_INPUT@/${HYPR_DIR}/atmosphera-input.conf}"
   done < "$FRAG_CONF_SRC" > "$DROPIN"
   chmod 0644 "$DROPIN"
-  printf '\n# Startup (route: %s)\n%s\n' \
-    "$([ "$SYSTEMD_ROUTE" = true ] && echo systemd || echo spawn)" "$STARTUP_CONF" >> "$DROPIN"
 fi
+write_startup >> "$DROPIN"
 echo "Installed: ${DROPIN}"
 
 # --- Generated input-method binds: the layer sources them, so they must exist ---
@@ -121,7 +129,7 @@ fi
 # --- Live activation, if Hyprland is running ---
 if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
   if [ "$SYSTEMD_ROUTE" = true ]; then
-    systemctl --user start --no-block hyprland-session.target \
+    bash -c "$START_MANAGED_SESSION" \
       && echo "Activated: hyprland-session.target started (shell comes up supervised)." \
       || echo "Note: could not start hyprland-session.target now (applies on next login)."
   else

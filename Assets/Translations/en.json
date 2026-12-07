@@ -1311,6 +1311,8 @@
       "input-method-keys-label": "Keys",
       "input-method-label-label": "Label",
       "input-method-label-placeholder": "Optional",
+      "input-method-management-description": "Start fcitx5 for this desktop session and stop it when you log out.",
+      "input-method-management-title": "Atmosphera manages fcitx5",
       "input-method-mode-label": "Mode",
       "input-method-mode-set": "Set",
       "input-method-mode-toggle": "Toggle",

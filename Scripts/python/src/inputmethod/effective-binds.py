@@ -211,29 +211,49 @@ def live_identity(record):
     return (record['combo'], record['mode'])
 
 
-def hypr_live(scan, rows, lua_file):
-    """Subtract only expected generated occurrences. Surplus is always external."""
-    expected = Counter((e['combo'], e['mode'], e['dispatcher'], e['arg'])
-                       for e in scan.entries if e['own'])
-    lua = Counter()
-    try:
-        text = lua_file.read_text()
-    except FileNotFoundError:
-        text = ''
-    except OSError as error:
-        scan.problem(f'cannot read generated Lua ownership: {error}')
-        text = ''
+LUA_EXEC = 'HL.Dispatcher(exec_cmd)'
+
+
+def generated_lua_binds(text):
+    """Read only our generated Lua; never evaluate or scan a user's Lua config."""
+    quoted = r'"(?:[^"\\]|\\.)*"'
+    declarations = Counter()
     for line in text.splitlines():
-        # This is exclusively our generated file, not a scan of user Lua.
-        m = re.match(r'hl\.bind\(("(?:[^"\\]|\\.)*")\s*,', line)
-        if m:
-            lua[(combo(json.loads(m[1]).replace(' ', '')), '')] += 1
-    sources = {}
-    for entry in scan.entries:
-        if not entry['own']:
-            sources.setdefault((entry['combo'], entry['mode'], entry['dispatcher'], entry['arg']), []).append(entry)
-    external = []
-    for row in rows:
+        bind = re.match(rf'hl\.bind\(({quoted})\s*,', line)
+        if not bind:
+            continue
+        # The generator escapes quotes and backslashes, but leaves literal tabs.
+        identity = (combo(json.loads(bind[1], strict=False).replace(' ', '')), '')
+        metadata = re.fullmatch(rf'\s*hl\.dsp\.exec_cmd\({quoted}\),\s*\{{\s*locked\s*=\s*true,\s*'
+                                rf'repeating\s*=\s*false,\s*description\s*=\s*({quoted})\s*\}}\)', line[bind.end():])
+        typed = (json.loads(metadata[1], strict=False), True, False) if metadata else None
+        declarations[(identity, typed)] += 1
+    return declarations
+
+
+def owned_lua_rows(rows, declarations):
+    """Spend each declaration once, preferring typed rows over legacy fallback."""
+    remaining = declarations.copy()
+    owned = set()
+    for i, identity, row in rows:
+        if row['dispatcher'] == LUA_EXEC:
+            key = (identity, (row.get('description'), row.get('locked'), row.get('repeat')))
+            if remaining[key] > 0:
+                remaining[key] -= 1
+                owned.add(i)
+    legacy = Counter()
+    for (identity, _), count in remaining.items():
+        legacy[identity] += count
+    for i, identity, row in rows:
+        if row['dispatcher'] == '__lua' and legacy[identity] > 0:
+            legacy[identity] -= 1
+            owned.add(i)
+    return owned
+
+
+def identified_hypr_rows(scan, rows):
+    identified = []
+    for i, row in enumerate(rows):
         mask = int(row['modmask'])
         key = row['key']
         if not key and row.get('keycode'):
@@ -242,20 +262,45 @@ def hypr_live(scan, rows, lua_file):
         mods = [name for bit, name in MASKS.items() if mask & bit]
         if mask & ~sum(MASKS):
             mods.append(f'mask:{mask & ~sum(MASKS)}')
-        identity = chord(mods, key)
-        mode = row.get('submap') or ''
-        dispatcher, arg = row['dispatcher'], row.get('arg', '')
-        if dispatcher == '__lua' and lua[(identity, mode)] > 0:
-            lua[(identity, mode)] -= 1
+        identified.append((i, (chord(mods, key), row.get('submap') or ''), row))
+    return identified
+
+
+def hypr_live(scan, rows, lua_file):
+    """Subtract only expected generated occurrences. Surplus is always external."""
+    expected = Counter((e['combo'], e['mode'], e['dispatcher'], e['arg'])
+                       for e in scan.entries if e['own'])
+    try:
+        text = lua_file.read_text()
+    except FileNotFoundError:
+        text = ''
+    except OSError as error:
+        scan.problem(f'cannot read generated Lua ownership: {error}')
+        text = ''
+    identified = identified_hypr_rows(scan, rows)
+    own_lua = owned_lua_rows(identified, generated_lua_binds(text))
+    sources = {}
+    for entry in scan.entries:
+        if not entry['own']:
+            sources.setdefault((entry['combo'], entry['mode'], entry['dispatcher'], entry['arg']), []).append(entry)
+    external = []
+    for i, (identity, mode), row in identified:
+        if i in own_lua:
             continue
+        dispatcher, arg = row['dispatcher'], row.get('arg', '')
+        # 0.57 exposes the handler kind and an opaque Lua registry ref, not the
+        # command. Match typed exec rows against generated metadata, not the ref
+        # or the description alone. Always retain any surplus occurrence.
+        lua = dispatcher == '__lua' or dispatcher.startswith(('HL.Dispatcher(', 'function: '))
         full = (identity, mode, dispatcher, arg)
-        if dispatcher != '__lua' and expected[full] > 0:
+        if not lua and expected[full] > 0:
             expected[full] -= 1
             continue
         attributed = sources.get(full, [])
-        entry = dict(attributed.pop(0)) if attributed and dispatcher != '__lua' else dict(
+        entry = dict(attributed.pop(0)) if attributed and not lua else dict(
             combo=identity, mode=mode, file='', line=0, own=False,
-            action='a Lua function' if dispatcher == '__lua' else (dispatcher + ' ' + arg).strip())
+            action='a Lua function' if dispatcher == '__lua' or dispatcher.startswith('function: ') else
+                   dispatcher if lua else (dispatcher + ' ' + arg).strip())
         # Registry refs and callback bodies never enter diagnostics/public data.
         entry.pop('arg', None)
         entry.pop('dispatcher', None)

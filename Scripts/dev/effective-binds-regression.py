@@ -189,6 +189,45 @@ binds {
         self.assertNotIn('999', json.dumps(surplus))
         self.assertEqual(len(M.hypr_live(scan, [self.row(submap='resize')], lua)), 1)
 
+    def test_hypr_typed_lua_dispatcher_counts_only_matching_generated_rows(self):
+        title = 'Input method: Japanese (mozc)'
+        lua = self.file('atmosphera-input.lua',
+                        'hl.bind("ALT + Space", hl.dsp.exec_cmd("atmosphera ipc inputmethod toggleIM mozc"), '
+                        '{ locked = true, repeating = false, description = "' + title + '" })\n')
+        scan = self.hypr('')
+        own = dict(self.row('HL.Dispatcher(exec_cmd)', '6'), description=title, locked=True, repeat=False)
+        external = [dict(own, dispatcher='HL.Dispatcher(exit)', arg='7'),
+                    dict(own, dispatcher='function: 0xfeed', arg='8'),
+                    dict(own, description='Another command', arg='9'),
+                    dict(own, locked=False, arg='10'),
+                    dict(own, repeat=True, arg='11'),
+                    dict(own, submap='resize', arg='12')]
+        self.assertEqual(M.hypr_live(scan, [own], lua), [])
+        for row in external:
+            with self.subTest(row=row):
+                self.assertEqual(len(M.hypr_live(scan, [row], lua)), 1)
+        # Older releases can report our typed declaration as __lua. A newer
+        # release showing both rows must only consume the matching typed one.
+        legacy = self.row('__lua', '88')
+        self.assertEqual(M.hypr_live(scan, [legacy], lua), [])
+        for rows in ([legacy, own], [own, legacy]):
+            with self.subTest(rows=rows):
+                self.assertEqual([e['action'] for e in M.hypr_live(scan, rows, lua)], ['a Lua function'])
+        surplus = M.hypr_live(scan, external + [own, dict(own, arg='999')], lua)
+        self.assertEqual(len(surplus), len(external) + 1)
+        self.assertIn('a Lua function', M.diagnostic(surplus[1]))
+        for opaque in ('999', '0xfeed'):
+            self.assertNotIn(opaque, json.dumps(surplus))
+        self.assertEqual(len(M.hypr_live(scan, [own], self.dir / 'absent.lua')), 1)
+
+    def test_hypr_typed_lua_description_with_literal_tab(self):
+        title = 'Input method: Japanese\t(mozc)'
+        lua = self.file('atmosphera-input.lua',
+                        'hl.bind("ALT + Space", hl.dsp.exec_cmd("own"), '
+                        '{ locked = true, repeating = false, description = "' + title + '" })\n')
+        own = dict(self.row('HL.Dispatcher(exec_cmd)', '6'), description=title, locked=True, repeat=False)
+        self.assertEqual(M.hypr_live(self.hypr(''), [own], lua), [])
+
     def test_stopped_lua_is_unknown_never_executed(self):
         root = self.file('hyprland.lua', 'error("must never execute config")\n')
         def fake(argv):

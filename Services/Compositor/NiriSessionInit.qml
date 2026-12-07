@@ -11,11 +11,11 @@ Singleton {
   readonly property string niriDir: root.xdgConfigHome + "/niri"
   readonly property string sessionConfig: root.niriDir + "/atmosphera-session.kdl"
   readonly property string baselineSource: Quickshell.shellDir + "/Configs/niri/atmosphera.kdl"
+  readonly property string activeConfig: root._activeConfig
+  // A new generation can use exactly the same path as the previous one.
+  signal configAccepted
+  property string _activeConfig: ""
   property bool _busy: false
-  // Set by InputMethodBinds while it retires atmosphera-i18n.kdl: the session is
-  // generated without the include first, so niri never reloads a config that
-  // includes a file that is about to be removed.
-  property bool excludeI18n: false
   property var _pendingLoader: null
   readonly property var _bridge: ipcLoader.status === Loader.Ready ? ipcLoader.item : null
 
@@ -35,15 +35,55 @@ Singleton {
       return;
     }
     root._busy = true;
+    root._generate(environment, false, function (success, error) {
+      root._busy = false;
+      if (typeof complete === "function")
+        complete(success, error, true);
+    });
+  }
+
+  // Hold the generation slot across the file operation and any rollback.
+  // A concurrent bindings request must not republish the include mid-retirement
+  // or prevent us from restoring it on failure.
+  function retireI18n(environment, remove, complete) {
+    if (!NiriIpcStatus.isNiriSession || root._busy) {
+      complete("Niri session is unavailable or busy; legacy i18n file left in place");
+      return;
+    }
+    root._busy = true;
+    function finish(error) {
+      root._busy = false;
+      complete(error);
+    }
+    root._generate(environment, true, function (success, error) {
+      if (!success) {
+        finish("session without the legacy include was not applied: " + error);
+        return;
+      }
+      remove(function (removeError) {
+        if (!removeError) {
+          finish("");
+          return;
+        }
+        root._generate(environment, false, function (restored, restoreError) {
+          finish(restored ? removeError : removeError + "; could not restore the legacy include: " + restoreError);
+        });
+      });
+    });
+  }
+
+  function _generate(environment, excludeI18n, complete) {
     var terminal = false;
     function finish(success, error) {
       if (terminal)
         return;
       terminal = true;
-      root._busy = false;
       root._pendingLoader = null;
-      if (typeof complete === "function")
-        complete(success, error || "", true);
+      if (success) {
+        root._activeConfig = root.sessionConfig;
+        root.configAccepted();
+      }
+      complete(success, error || "");
     }
     ipcLoader.active = true;
     if (ipcLoader.status === Loader.Error || (root._bridge && !root._bridge.stateApiAvailable)) {
@@ -64,7 +104,7 @@ Singleton {
     try {
       const peer = root._bridge && root._bridge.peerPid > 0 ? String(root._bridge.peerPid) : "-1";
       const command = ["python3", "-B", Quickshell.shellDir + "/Scripts/python/src/niri/session-config.py", "--directory", root.niriDir, "--baseline", root.baselineSource, "--peer-pid", peer, "--environment", environment];
-      if (root.excludeI18n)
+      if (excludeI18n)
         command.push("--exclude-i18n");
       OwnedProcess.run(root, command, null, function (generated) {
         if (!generated.success) {

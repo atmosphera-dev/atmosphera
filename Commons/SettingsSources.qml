@@ -7,6 +7,7 @@ QtObject {
   required property string settingsFile
   required property string overridesDirectory
   property bool readOnly: false
+  property bool readOnlySnapshot: false
   property list<JsonFileSource> sources: [
     JsonFileSource {
       layerId: "legacy"
@@ -15,10 +16,10 @@ QtObject {
       path: root.settingsFile
       writable: false
       optional: true
-      watchMode: JsonFileSource.Live
+      watchMode: root.readOnlySnapshot ? JsonFileSource.StartupSnapshot : JsonFileSource.Live
       unknownData: JsonFileSource.Preserve
-      conflictPolicy: JsonFileSource.StrictSourcePreimage
-      startupErrorPolicy: JsonFileSource.SkipProjectionRetainError
+      conflictPolicy: root.readOnlySnapshot ? JsonFileSource.PathIntent : JsonFileSource.StrictSourcePreimage
+      startupErrorPolicy: root.readOnlySnapshot ? JsonFileSource.FailReady : JsonFileSource.SkipProjectionRetainError
     },
     JsonFileSource {
       layerId: "user"
@@ -27,10 +28,10 @@ QtObject {
       path: root.overridesDirectory + "/appLauncher.json"
       writable: !root.readOnly
       optional: true
-      watchMode: JsonFileSource.Live
+      watchMode: root.readOnlySnapshot ? JsonFileSource.StartupSnapshot : JsonFileSource.Live
       unknownData: JsonFileSource.Preserve
-      conflictPolicy: JsonFileSource.StrictPendingRebase
-      startupErrorPolicy: JsonFileSource.SkipProjectionRetainError
+      conflictPolicy: root.readOnlySnapshot ? JsonFileSource.PathIntent : JsonFileSource.StrictPendingRebase
+      startupErrorPolicy: root.readOnlySnapshot ? JsonFileSource.FailReady : JsonFileSource.SkipProjectionRetainError
       deleteWhenEmpty: !root.readOnly
     },
     JsonFileSource {
@@ -40,10 +41,10 @@ QtObject {
       path: root.overridesDirectory + "/atmospheraPerformance.json"
       writable: !root.readOnly
       optional: true
-      watchMode: JsonFileSource.Live
+      watchMode: root.readOnlySnapshot ? JsonFileSource.StartupSnapshot : JsonFileSource.Live
       unknownData: JsonFileSource.Preserve
-      conflictPolicy: JsonFileSource.StrictPendingRebase
-      startupErrorPolicy: JsonFileSource.SkipProjectionRetainError
+      conflictPolicy: root.readOnlySnapshot ? JsonFileSource.PathIntent : JsonFileSource.StrictPendingRebase
+      startupErrorPolicy: root.readOnlySnapshot ? JsonFileSource.FailReady : JsonFileSource.SkipProjectionRetainError
       deleteWhenEmpty: !root.readOnly
     },
     JsonFileSource {
@@ -53,10 +54,10 @@ QtObject {
       path: root.overridesDirectory + "/audio.json"
       writable: !root.readOnly
       optional: true
-      watchMode: JsonFileSource.Live
+      watchMode: root.readOnlySnapshot ? JsonFileSource.StartupSnapshot : JsonFileSource.Live
       unknownData: JsonFileSource.Preserve
-      conflictPolicy: JsonFileSource.StrictPendingRebase
-      startupErrorPolicy: JsonFileSource.SkipProjectionRetainError
+      conflictPolicy: root.readOnlySnapshot ? JsonFileSource.PathIntent : JsonFileSource.StrictPendingRebase
+      startupErrorPolicy: root.readOnlySnapshot ? JsonFileSource.FailReady : JsonFileSource.SkipProjectionRetainError
       deleteWhenEmpty: !root.readOnly
     },
     JsonFileSource {
@@ -66,10 +67,10 @@ QtObject {
       path: root.overridesDirectory + "/bar.json"
       writable: !root.readOnly
       optional: true
-      watchMode: JsonFileSource.Live
+      watchMode: root.readOnlySnapshot ? JsonFileSource.StartupSnapshot : JsonFileSource.Live
       unknownData: JsonFileSource.Preserve
-      conflictPolicy: JsonFileSource.StrictPendingRebase
-      startupErrorPolicy: JsonFileSource.SkipProjectionRetainError
+      conflictPolicy: root.readOnlySnapshot ? JsonFileSource.PathIntent : JsonFileSource.StrictPendingRebase
+      startupErrorPolicy: root.readOnlySnapshot ? JsonFileSource.FailReady : JsonFileSource.SkipProjectionRetainError
       deleteWhenEmpty: !root.readOnly
     },
     JsonFileSource {
@@ -79,10 +80,10 @@ QtObject {
       path: root.overridesDirectory + "/bindings.json"
       writable: !root.readOnly
       optional: true
-      watchMode: JsonFileSource.Live
+      watchMode: root.readOnlySnapshot ? JsonFileSource.StartupSnapshot : JsonFileSource.Live
       unknownData: JsonFileSource.Preserve
-      conflictPolicy: JsonFileSource.StrictPendingRebase
-      startupErrorPolicy: JsonFileSource.SkipProjectionRetainError
+      conflictPolicy: root.readOnlySnapshot ? JsonFileSource.PathIntent : JsonFileSource.StrictPendingRebase
+      startupErrorPolicy: root.readOnlySnapshot ? JsonFileSource.FailReady : JsonFileSource.SkipProjectionRetainError
       deleteWhenEmpty: !root.readOnly
     },
     JsonFileSource {
@@ -92,10 +93,10 @@ QtObject {
       path: root.overridesDirectory + "/brightness.json"
       writable: !root.readOnly
       optional: true
-      watchMode: JsonFileSource.Live
+      watchMode: root.readOnlySnapshot ? JsonFileSource.StartupSnapshot : JsonFileSource.Live
       unknownData: JsonFileSource.Preserve
-      conflictPolicy: JsonFileSource.StrictPendingRebase
-      startupErrorPolicy: JsonFileSource.SkipProjectionRetainError
+      conflictPolicy: root.readOnlySnapshot ? JsonFileSource.PathIntent : JsonFileSource.StrictPendingRebase
+      startupErrorPolicy: root.readOnlySnapshot ? JsonFileSource.FailReady : JsonFileSource.SkipProjectionRetainError
       deleteWhenEmpty: !root.readOnly
     },
     JsonFileSource {
@@ -105,10 +106,10 @@ QtObject {
       path: root.overridesDirectory + "/calendar.json"
       writable: !root.readOnly
       optional: true
-      watchMode: JsonFileSource.Live
+      watchMode: root.readOnlySnapshot ? JsonFileSource.StartupSnapshot : JsonFileSource.Live
       unknownData: JsonFileSource.Preserve
-      conflictPolicy: JsonFileSource.StrictPendingRebase
-      startupErrorPolicy: JsonFileSource.SkipProjectionRetainError
+      conflictPolicy: root.readOnlySnapshot ? JsonFileSource.PathIntent : JsonFileSource.StrictPendingRebase
+      startupErrorPolicy: root.readOnlySnapshot ? JsonFileSource.FailReady : JsonFileSource.SkipProjectionRetainError
       deleteWhenEmpty: !root.readOnly
     },
     JsonFileSource {
@@ -118,10 +119,10 @@ QtObject {
       path: root.overridesDirectory + "/colorSchemes.json"
       writable: !root.readOnly
       optional: true
-      watchMode: JsonFileSource.Live
+      watchMode: root.readOnlySnapshot ? JsonFileSource.StartupSnapshot : JsonFileSource.Live
       unknownData: JsonFileSource.Preserve
-      conflictPolicy: JsonFileSource.StrictPendingRebase
-      startupErrorPolicy: JsonFileSource.SkipProjectionRetainError
+      conflictPolicy: root.readOnlySnapshot ? JsonFileSource.PathIntent : JsonFileSource.StrictPendingRebase
+      startupErrorPolicy: root.readOnlySnapshot ? JsonFileSource.FailReady : JsonFileSource.SkipProjectionRetainError
       deleteWhenEmpty: !root.readOnly
     },
     JsonFileSource {
@@ -131,10 +132,10 @@ QtObject {
       path: root.overridesDirectory + "/controlCenter.json"
       writable: !root.readOnly
       optional: true
-      watchMode: JsonFileSource.Live
+      watchMode: root.readOnlySnapshot ? JsonFileSource.StartupSnapshot : JsonFileSource.Live
       unknownData: JsonFileSource.Preserve
-      conflictPolicy: JsonFileSource.StrictPendingRebase
-      startupErrorPolicy: JsonFileSource.SkipProjectionRetainError
+      conflictPolicy: root.readOnlySnapshot ? JsonFileSource.PathIntent : JsonFileSource.StrictPendingRebase
+      startupErrorPolicy: root.readOnlySnapshot ? JsonFileSource.FailReady : JsonFileSource.SkipProjectionRetainError
       deleteWhenEmpty: !root.readOnly
     },
     JsonFileSource {
@@ -144,10 +145,10 @@ QtObject {
       path: root.overridesDirectory + "/desktopContextMenu.json"
       writable: !root.readOnly
       optional: true
-      watchMode: JsonFileSource.Live
+      watchMode: root.readOnlySnapshot ? JsonFileSource.StartupSnapshot : JsonFileSource.Live
       unknownData: JsonFileSource.Preserve
-      conflictPolicy: JsonFileSource.StrictPendingRebase
-      startupErrorPolicy: JsonFileSource.SkipProjectionRetainError
+      conflictPolicy: root.readOnlySnapshot ? JsonFileSource.PathIntent : JsonFileSource.StrictPendingRebase
+      startupErrorPolicy: root.readOnlySnapshot ? JsonFileSource.FailReady : JsonFileSource.SkipProjectionRetainError
       deleteWhenEmpty: !root.readOnly
     },
     JsonFileSource {
@@ -157,10 +158,10 @@ QtObject {
       path: root.overridesDirectory + "/desktopWidgets.json"
       writable: !root.readOnly
       optional: true
-      watchMode: JsonFileSource.Live
+      watchMode: root.readOnlySnapshot ? JsonFileSource.StartupSnapshot : JsonFileSource.Live
       unknownData: JsonFileSource.Preserve
-      conflictPolicy: JsonFileSource.StrictPendingRebase
-      startupErrorPolicy: JsonFileSource.SkipProjectionRetainError
+      conflictPolicy: root.readOnlySnapshot ? JsonFileSource.PathIntent : JsonFileSource.StrictPendingRebase
+      startupErrorPolicy: root.readOnlySnapshot ? JsonFileSource.FailReady : JsonFileSource.SkipProjectionRetainError
       deleteWhenEmpty: !root.readOnly
     },
     JsonFileSource {
@@ -170,10 +171,10 @@ QtObject {
       path: root.overridesDirectory + "/dock.json"
       writable: !root.readOnly
       optional: true
-      watchMode: JsonFileSource.Live
+      watchMode: root.readOnlySnapshot ? JsonFileSource.StartupSnapshot : JsonFileSource.Live
       unknownData: JsonFileSource.Preserve
-      conflictPolicy: JsonFileSource.StrictPendingRebase
-      startupErrorPolicy: JsonFileSource.SkipProjectionRetainError
+      conflictPolicy: root.readOnlySnapshot ? JsonFileSource.PathIntent : JsonFileSource.StrictPendingRebase
+      startupErrorPolicy: root.readOnlySnapshot ? JsonFileSource.FailReady : JsonFileSource.SkipProjectionRetainError
       deleteWhenEmpty: !root.readOnly
     },
     JsonFileSource {
@@ -183,10 +184,10 @@ QtObject {
       path: root.overridesDirectory + "/general.json"
       writable: !root.readOnly
       optional: true
-      watchMode: JsonFileSource.Live
+      watchMode: root.readOnlySnapshot ? JsonFileSource.StartupSnapshot : JsonFileSource.Live
       unknownData: JsonFileSource.Preserve
-      conflictPolicy: JsonFileSource.StrictPendingRebase
-      startupErrorPolicy: JsonFileSource.SkipProjectionRetainError
+      conflictPolicy: root.readOnlySnapshot ? JsonFileSource.PathIntent : JsonFileSource.StrictPendingRebase
+      startupErrorPolicy: root.readOnlySnapshot ? JsonFileSource.FailReady : JsonFileSource.SkipProjectionRetainError
       deleteWhenEmpty: !root.readOnly
     },
     JsonFileSource {
@@ -196,10 +197,10 @@ QtObject {
       path: root.overridesDirectory + "/hardwareHealth.json"
       writable: !root.readOnly
       optional: true
-      watchMode: JsonFileSource.Live
+      watchMode: root.readOnlySnapshot ? JsonFileSource.StartupSnapshot : JsonFileSource.Live
       unknownData: JsonFileSource.Preserve
-      conflictPolicy: JsonFileSource.StrictPendingRebase
-      startupErrorPolicy: JsonFileSource.SkipProjectionRetainError
+      conflictPolicy: root.readOnlySnapshot ? JsonFileSource.PathIntent : JsonFileSource.StrictPendingRebase
+      startupErrorPolicy: root.readOnlySnapshot ? JsonFileSource.FailReady : JsonFileSource.SkipProjectionRetainError
       deleteWhenEmpty: !root.readOnly
     },
     JsonFileSource {
@@ -209,10 +210,10 @@ QtObject {
       path: root.overridesDirectory + "/hooks.json"
       writable: !root.readOnly
       optional: true
-      watchMode: JsonFileSource.Live
+      watchMode: root.readOnlySnapshot ? JsonFileSource.StartupSnapshot : JsonFileSource.Live
       unknownData: JsonFileSource.Preserve
-      conflictPolicy: JsonFileSource.StrictPendingRebase
-      startupErrorPolicy: JsonFileSource.SkipProjectionRetainError
+      conflictPolicy: root.readOnlySnapshot ? JsonFileSource.PathIntent : JsonFileSource.StrictPendingRebase
+      startupErrorPolicy: root.readOnlySnapshot ? JsonFileSource.FailReady : JsonFileSource.SkipProjectionRetainError
       deleteWhenEmpty: !root.readOnly
     },
     JsonFileSource {
@@ -222,10 +223,10 @@ QtObject {
       path: root.overridesDirectory + "/icons.json"
       writable: !root.readOnly
       optional: true
-      watchMode: JsonFileSource.Live
+      watchMode: root.readOnlySnapshot ? JsonFileSource.StartupSnapshot : JsonFileSource.Live
       unknownData: JsonFileSource.Preserve
-      conflictPolicy: JsonFileSource.StrictPendingRebase
-      startupErrorPolicy: JsonFileSource.SkipProjectionRetainError
+      conflictPolicy: root.readOnlySnapshot ? JsonFileSource.PathIntent : JsonFileSource.StrictPendingRebase
+      startupErrorPolicy: root.readOnlySnapshot ? JsonFileSource.FailReady : JsonFileSource.SkipProjectionRetainError
       deleteWhenEmpty: !root.readOnly
     },
     JsonFileSource {
@@ -235,10 +236,10 @@ QtObject {
       path: root.overridesDirectory + "/idle.json"
       writable: !root.readOnly
       optional: true
-      watchMode: JsonFileSource.Live
+      watchMode: root.readOnlySnapshot ? JsonFileSource.StartupSnapshot : JsonFileSource.Live
       unknownData: JsonFileSource.Preserve
-      conflictPolicy: JsonFileSource.StrictPendingRebase
-      startupErrorPolicy: JsonFileSource.SkipProjectionRetainError
+      conflictPolicy: root.readOnlySnapshot ? JsonFileSource.PathIntent : JsonFileSource.StrictPendingRebase
+      startupErrorPolicy: root.readOnlySnapshot ? JsonFileSource.FailReady : JsonFileSource.SkipProjectionRetainError
       deleteWhenEmpty: !root.readOnly
     },
     JsonFileSource {
@@ -248,10 +249,10 @@ QtObject {
       path: root.overridesDirectory + "/inputMethod.json"
       writable: !root.readOnly
       optional: true
-      watchMode: JsonFileSource.Live
+      watchMode: root.readOnlySnapshot ? JsonFileSource.StartupSnapshot : JsonFileSource.Live
       unknownData: JsonFileSource.Preserve
-      conflictPolicy: JsonFileSource.StrictPendingRebase
-      startupErrorPolicy: JsonFileSource.SkipProjectionRetainError
+      conflictPolicy: root.readOnlySnapshot ? JsonFileSource.PathIntent : JsonFileSource.StrictPendingRebase
+      startupErrorPolicy: root.readOnlySnapshot ? JsonFileSource.FailReady : JsonFileSource.SkipProjectionRetainError
       deleteWhenEmpty: !root.readOnly
     },
     JsonFileSource {
@@ -261,10 +262,10 @@ QtObject {
       path: root.overridesDirectory + "/location.json"
       writable: !root.readOnly
       optional: true
-      watchMode: JsonFileSource.Live
+      watchMode: root.readOnlySnapshot ? JsonFileSource.StartupSnapshot : JsonFileSource.Live
       unknownData: JsonFileSource.Preserve
-      conflictPolicy: JsonFileSource.StrictPendingRebase
-      startupErrorPolicy: JsonFileSource.SkipProjectionRetainError
+      conflictPolicy: root.readOnlySnapshot ? JsonFileSource.PathIntent : JsonFileSource.StrictPendingRebase
+      startupErrorPolicy: root.readOnlySnapshot ? JsonFileSource.FailReady : JsonFileSource.SkipProjectionRetainError
       deleteWhenEmpty: !root.readOnly
     },
     JsonFileSource {
@@ -274,10 +275,10 @@ QtObject {
       path: root.overridesDirectory + "/network.json"
       writable: !root.readOnly
       optional: true
-      watchMode: JsonFileSource.Live
+      watchMode: root.readOnlySnapshot ? JsonFileSource.StartupSnapshot : JsonFileSource.Live
       unknownData: JsonFileSource.Preserve
-      conflictPolicy: JsonFileSource.StrictPendingRebase
-      startupErrorPolicy: JsonFileSource.SkipProjectionRetainError
+      conflictPolicy: root.readOnlySnapshot ? JsonFileSource.PathIntent : JsonFileSource.StrictPendingRebase
+      startupErrorPolicy: root.readOnlySnapshot ? JsonFileSource.FailReady : JsonFileSource.SkipProjectionRetainError
       deleteWhenEmpty: !root.readOnly
     },
     JsonFileSource {
@@ -287,10 +288,10 @@ QtObject {
       path: root.overridesDirectory + "/nightLight.json"
       writable: !root.readOnly
       optional: true
-      watchMode: JsonFileSource.Live
+      watchMode: root.readOnlySnapshot ? JsonFileSource.StartupSnapshot : JsonFileSource.Live
       unknownData: JsonFileSource.Preserve
-      conflictPolicy: JsonFileSource.StrictPendingRebase
-      startupErrorPolicy: JsonFileSource.SkipProjectionRetainError
+      conflictPolicy: root.readOnlySnapshot ? JsonFileSource.PathIntent : JsonFileSource.StrictPendingRebase
+      startupErrorPolicy: root.readOnlySnapshot ? JsonFileSource.FailReady : JsonFileSource.SkipProjectionRetainError
       deleteWhenEmpty: !root.readOnly
     },
     JsonFileSource {
@@ -300,10 +301,10 @@ QtObject {
       path: root.overridesDirectory + "/notifications.json"
       writable: !root.readOnly
       optional: true
-      watchMode: JsonFileSource.Live
+      watchMode: root.readOnlySnapshot ? JsonFileSource.StartupSnapshot : JsonFileSource.Live
       unknownData: JsonFileSource.Preserve
-      conflictPolicy: JsonFileSource.StrictPendingRebase
-      startupErrorPolicy: JsonFileSource.SkipProjectionRetainError
+      conflictPolicy: root.readOnlySnapshot ? JsonFileSource.PathIntent : JsonFileSource.StrictPendingRebase
+      startupErrorPolicy: root.readOnlySnapshot ? JsonFileSource.FailReady : JsonFileSource.SkipProjectionRetainError
       deleteWhenEmpty: !root.readOnly
     },
     JsonFileSource {
@@ -313,10 +314,10 @@ QtObject {
       path: root.overridesDirectory + "/osd.json"
       writable: !root.readOnly
       optional: true
-      watchMode: JsonFileSource.Live
+      watchMode: root.readOnlySnapshot ? JsonFileSource.StartupSnapshot : JsonFileSource.Live
       unknownData: JsonFileSource.Preserve
-      conflictPolicy: JsonFileSource.StrictPendingRebase
-      startupErrorPolicy: JsonFileSource.SkipProjectionRetainError
+      conflictPolicy: root.readOnlySnapshot ? JsonFileSource.PathIntent : JsonFileSource.StrictPendingRebase
+      startupErrorPolicy: root.readOnlySnapshot ? JsonFileSource.FailReady : JsonFileSource.SkipProjectionRetainError
       deleteWhenEmpty: !root.readOnly
     },
     JsonFileSource {
@@ -326,10 +327,10 @@ QtObject {
       path: root.overridesDirectory + "/plugins.json"
       writable: !root.readOnly
       optional: true
-      watchMode: JsonFileSource.Live
+      watchMode: root.readOnlySnapshot ? JsonFileSource.StartupSnapshot : JsonFileSource.Live
       unknownData: JsonFileSource.Preserve
-      conflictPolicy: JsonFileSource.StrictPendingRebase
-      startupErrorPolicy: JsonFileSource.SkipProjectionRetainError
+      conflictPolicy: root.readOnlySnapshot ? JsonFileSource.PathIntent : JsonFileSource.StrictPendingRebase
+      startupErrorPolicy: root.readOnlySnapshot ? JsonFileSource.FailReady : JsonFileSource.SkipProjectionRetainError
       deleteWhenEmpty: !root.readOnly
     },
     JsonFileSource {
@@ -339,10 +340,10 @@ QtObject {
       path: root.overridesDirectory + "/sessionMenu.json"
       writable: !root.readOnly
       optional: true
-      watchMode: JsonFileSource.Live
+      watchMode: root.readOnlySnapshot ? JsonFileSource.StartupSnapshot : JsonFileSource.Live
       unknownData: JsonFileSource.Preserve
-      conflictPolicy: JsonFileSource.StrictPendingRebase
-      startupErrorPolicy: JsonFileSource.SkipProjectionRetainError
+      conflictPolicy: root.readOnlySnapshot ? JsonFileSource.PathIntent : JsonFileSource.StrictPendingRebase
+      startupErrorPolicy: root.readOnlySnapshot ? JsonFileSource.FailReady : JsonFileSource.SkipProjectionRetainError
       deleteWhenEmpty: !root.readOnly
     },
     JsonFileSource {
@@ -352,10 +353,10 @@ QtObject {
       path: root.overridesDirectory + "/systemMonitor.json"
       writable: !root.readOnly
       optional: true
-      watchMode: JsonFileSource.Live
+      watchMode: root.readOnlySnapshot ? JsonFileSource.StartupSnapshot : JsonFileSource.Live
       unknownData: JsonFileSource.Preserve
-      conflictPolicy: JsonFileSource.StrictPendingRebase
-      startupErrorPolicy: JsonFileSource.SkipProjectionRetainError
+      conflictPolicy: root.readOnlySnapshot ? JsonFileSource.PathIntent : JsonFileSource.StrictPendingRebase
+      startupErrorPolicy: root.readOnlySnapshot ? JsonFileSource.FailReady : JsonFileSource.SkipProjectionRetainError
       deleteWhenEmpty: !root.readOnly
     },
     JsonFileSource {
@@ -365,10 +366,10 @@ QtObject {
       path: root.overridesDirectory + "/templates.json"
       writable: !root.readOnly
       optional: true
-      watchMode: JsonFileSource.Live
+      watchMode: root.readOnlySnapshot ? JsonFileSource.StartupSnapshot : JsonFileSource.Live
       unknownData: JsonFileSource.Preserve
-      conflictPolicy: JsonFileSource.StrictPendingRebase
-      startupErrorPolicy: JsonFileSource.SkipProjectionRetainError
+      conflictPolicy: root.readOnlySnapshot ? JsonFileSource.PathIntent : JsonFileSource.StrictPendingRebase
+      startupErrorPolicy: root.readOnlySnapshot ? JsonFileSource.FailReady : JsonFileSource.SkipProjectionRetainError
       deleteWhenEmpty: !root.readOnly
     },
     JsonFileSource {
@@ -378,10 +379,10 @@ QtObject {
       path: root.overridesDirectory + "/ui.json"
       writable: !root.readOnly
       optional: true
-      watchMode: JsonFileSource.Live
+      watchMode: root.readOnlySnapshot ? JsonFileSource.StartupSnapshot : JsonFileSource.Live
       unknownData: JsonFileSource.Preserve
-      conflictPolicy: JsonFileSource.StrictPendingRebase
-      startupErrorPolicy: JsonFileSource.SkipProjectionRetainError
+      conflictPolicy: root.readOnlySnapshot ? JsonFileSource.PathIntent : JsonFileSource.StrictPendingRebase
+      startupErrorPolicy: root.readOnlySnapshot ? JsonFileSource.FailReady : JsonFileSource.SkipProjectionRetainError
       deleteWhenEmpty: !root.readOnly
     },
     JsonFileSource {
@@ -391,10 +392,10 @@ QtObject {
       path: root.overridesDirectory + "/wallpaper.json"
       writable: !root.readOnly
       optional: true
-      watchMode: JsonFileSource.Live
+      watchMode: root.readOnlySnapshot ? JsonFileSource.StartupSnapshot : JsonFileSource.Live
       unknownData: JsonFileSource.Preserve
-      conflictPolicy: JsonFileSource.StrictPendingRebase
-      startupErrorPolicy: JsonFileSource.SkipProjectionRetainError
+      conflictPolicy: root.readOnlySnapshot ? JsonFileSource.PathIntent : JsonFileSource.StrictPendingRebase
+      startupErrorPolicy: root.readOnlySnapshot ? JsonFileSource.FailReady : JsonFileSource.SkipProjectionRetainError
       deleteWhenEmpty: !root.readOnly
     }
   ]

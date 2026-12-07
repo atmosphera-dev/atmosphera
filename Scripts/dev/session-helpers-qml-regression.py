@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Exercise QML session routing, accepted handoff and legacy retirement in a disposable profile."""
+
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+STRIPPED_SHA = 'a3b1e06429bee78bc0930b58ee09cfd18f1765d4e1bad881ad22ab964d6ca40c'
+
+
+class SessionQmlTests(unittest.TestCase):
+    def write(self, name, contents):
+        path = self.sandbox / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(contents)
+        return path
+
+    def singleton(self, name, contents):
+        self.write(name, f'pragma Singleton\nimport QtQuick\nimport Quickshell\nSingleton {{\n{contents}\n}}\n')
+
+    def setUp(self):
+        work = tempfile.TemporaryDirectory(prefix='session-qml-')
+        self.addCleanup(work.cleanup)
+        self.sandbox = Path(work.name)
+        for name in ('Services/Session/SessionHelpers.qml', 'Services/Compositor/NiriSessionInit.qml',
+                     'Services/Compositor/NiriIpcStatus.qml', 'Services/Keyboard/InputMethodBinds.qml',
+                     'Helpers/OwnedProcess.js', 'Helpers/OwnedProcessChild.qml', 'Helpers/CompositorEnvironment.js',
+                     'Scripts/python/src/niri', 'Configs/niri/atmosphera.kdl'):
+            source = ROOT / name
+            if name == 'Helpers/CompositorEnvironment.js' and not source.is_file():
+                continue  # Also run this regression against the pre-fix tree.
+            dest = self.sandbox / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if source.is_dir():
+                shutil.copytree(source, dest)
+            else:
+                shutil.copyfile(source, dest)
+        shutil.copyfile(ROOT / 'Scripts/dev/fixtures/session-helpers-qml.qml', self.sandbox / 'shell.qml')
+        self.singleton('Commons/Settings.qml', '''readonly property string configDir: Quickshell.env("XDG_CONFIG_HOME") + "/"
+property var data: ({"inputMethod": im, "bindings": {"environment": "none"}})
+property var settings: QtObject {
+  id: im
+  property bool launchFcitx5: true
+  property bool legacyI18nChecked: false
+  property var switches: []
+  property var nextKeys: []
+}''')
+        self.singleton('Commons/I18n.qml', 'function tr(key, params) { return key; }')
+        self.singleton('Commons/Logger.qml', '\n'.join(f'function {method}(a, b, c, d, e) {{}}' for method in 'i w d e'.split()))
+        self.singleton('Services/UI/ToastService.qml', 'function showNotice(title, text) {}')
+        self.singleton('Services/Compositor/CompositorService.qml', '''readonly property bool isNiri: true
+readonly property bool isHyprland: false
+readonly property bool isMango: false''')
+        self.singleton('Services/Keyboard/InputMethodService.qml', '''readonly property bool fcitx5Available: true
+readonly property var availableIMs: []
+function validateSwitch(sw) { return ""; }
+function switchRefusal(target) { return ""; }''')
+        self.write('Services/Compositor/NiriSessionIpc.qml', '''import QtQuick
+import Quickshell
+import qs.Commons
+import "../../Helpers/OwnedProcess.js" as OwnedProcess
+Item {
+  id: root
+  readonly property bool stateApiAvailable: true
+  readonly property int peerPid: -1
+  function activate(path, done) {
+    if (Quickshell.env("SESSION_PROBE_MODE") === "migration-race")
+      Settings.data.inputMethod.switches = [{keys: ["mod1+SPACEBAR"], target: "edited"}];
+    OwnedProcess.run(root, ["sh", "-c", 'if [ -e "$2/reject" ]; then exit 1; fi; cp "$1" "$2/accepted"', "sh", path, Quickshell.env("XDG_CONFIG_HOME")], null,
+                     function (result) { done(result.success, result.error); });
+  }
+}''')
+        self.write('Scripts/python/src/session/session-helpers.py', f'''import os, sys
+from pathlib import Path
+sys.path.insert(0, {str(ROOT / 'Scripts/python/src/session')!r})
+from helper_fcitx import startup_conflicts
+if '--niri-config' in sys.argv:
+    base = Path(sys.argv[-1])
+    for path, line in startup_conflicts(base, base.parent):
+        sys.exit(f"{{path}}:{{line}} launches fcitx5")
+''')
+        self.write('config/niri/config.kdl', 'include "nested.kdl"\n')
+        self.write('config/niri/nested.kdl', '// Initially no startup conflict.\n')
+        self.write('bin/niri', '#!/bin/sh\nif [ "$2" = "--config" ]; then exit 0; fi\nexit 3\n').chmod(0o700)
+        self.write('bin/rm', '''#!/bin/sh
+case "$*" in
+  *atmosphera-i18n.kdl) if [ -e "$XDG_CONFIG_HOME/fail-remove" ]; then
+    /usr/bin/rm "$XDG_CONFIG_HOME/fail-remove"
+    exit 42
+  fi;;
+esac
+exec /usr/bin/rm "$@"
+''').chmod(0o700)
+
+    def run_probe(self, mode, *, niri=False, desktop=''):
+        env = os.environ.copy()
+        for key in ('WAYLAND_DISPLAY', 'DISPLAY', 'HYPRLAND_INSTANCE_SIGNATURE', 'LABWC_PID', 'SWAYSOCK'):
+            env.pop(key, None)
+        for name in ('home', 'runtime', 'cache', 'data', 'state'):
+            (self.sandbox / name).mkdir(mode=0o700, exist_ok=True)
+        env.update(HOME=str(self.sandbox / 'home'), XDG_RUNTIME_DIR=str(self.sandbox / 'runtime'),
+                   XDG_CONFIG_HOME=str(self.sandbox / 'config'), XDG_CACHE_HOME=str(self.sandbox / 'cache'),
+                   XDG_DATA_HOME=str(self.sandbox / 'data'), XDG_STATE_HOME=str(self.sandbox / 'state'),
+                   XDG_CURRENT_DESKTOP=desktop, NIRI_SOCKET='fixture' if niri else '',
+                   HYPRLAND_INSTANCE_SIGNATURE='',
+                   SESSION_PROBE_MODE=mode, QT_QPA_PLATFORM='offscreen',
+                   PATH=f'{self.sandbox / "bin"}:{env["PATH"]}')
+        result = subprocess.run(['qs', '-p', str(self.sandbox / 'shell.qml')], env=env,
+                                capture_output=True, text=True, timeout=20)
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, output)
+        self.assertIn('SESSION_PROBE: PASS', output)
+        self.assertNotIn('SESSION_PROBE_FAIL', output)
+
+    def test_each_accepted_handoff_reconciles_even_if_path_is_unchanged(self):
+        self.run_probe('handoff', niri=True)
+
+    def test_mango_desktop_support_before_facade_initialization(self):
+        for desktop, mode in (('mango', 'supported'), ('wlroots:Mango', 'supported'), ('wlroots:sway', 'unsupported')):
+            with self.subTest(desktop=desktop):
+                self.run_probe(mode, desktop=desktop)
+
+    def test_failed_removal_restores_include_then_retry_commits_once(self):
+        original = (ROOT / 'Configs/niri/atmosphera-i18n.kdl').read_text()
+        self.assertEqual(hashlib.sha256(original.encode()).hexdigest(), STRIPPED_SHA)
+        self.write('config/original', original)
+        self.write('config/niri/atmosphera-i18n.kdl', original)
+        self.write('config/fail-remove', '')
+        self.run_probe('migration', niri=True)
+
+    def test_shortcuts_edit_during_retirement_keeps_user_switch_and_counts_only_new_chord(self):
+        original = (ROOT / 'Configs/niri/atmosphera-i18n.kdl').read_text()
+        self.write('config/niri/atmosphera-i18n.kdl', original)
+        self.run_probe('migration-race', niri=True)
+
+
+if __name__ == '__main__':
+    unittest.main()
