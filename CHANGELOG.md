@@ -1,14 +1,240 @@
 # Changelog
 
-## [Unreleased]
+## [0.14.0] - 2026-12-06
+
+Atmosphera 0.13.0 could not be installed alongside current Arch Hyprland
+because both packages shipped `hyprland-session.target`. Atmosphera no
+longer ships it. Most catalog plugins now require Atmosphera 0.14.0, so
+upgrade Atmosphera before installing them from Settings > Plugins.
+Manual installs also need `qt6-imvqml` 0.1.9 or newer (`cd25010d0`).
+
+### 2026-12-06
+
+**Fixes**
 
 fcitx5 and macOS keyboard remapping now stop at logout. The new **Atmosphera
-manages fcitx5** toggle is on by default. If your niri config already starts
-fcitx5, Atmosphera shows a notice rather than starting a second copy.
-If you already use Atmosphera's Hyprland integration, run
-`atmosphera setup hypr` again and ensure your session sources the refreshed
-fragment. It imports the session environment before starting the units and
-uses Hyprland's own session target when present.
+manages fcitx5** toggle is on by default; on niri, Atmosphera warns rather
+than starting a second copy if your config starts fcitx5. If you already
+use the Hyprland integration, run `atmosphera setup hypr` again and ensure
+your session sources the refreshed fragment. Back up any custom edits to
+the generated `atmosphera.conf` or `atmosphera.lua` before rerunning setup:
+it overwrites the fragment without a backup. Reapply your edits afterward.
+Asynchronous system resources are released when their owners go away, and the
+packaged lock screen loads the imports it needs. Positioned niri moves verify
+where the window landed.
+
+- Bind input helpers to the graphical session and use Hyprland's own target (`9988bc263`)
+- Include the lock screen's full import closure in packages (`a653575cb`)
+- Stop and reap the Night Light process (`239ce429b`)
+- Release owned Bluetooth discovery sessions (`6419ebc98`)
+- Release idle inhibitors even when acquisition finishes late (`8da83c865`)
+- Keep asynchronous acquisitions owned through release (`b01faadfb`)
+- Verify positioned niri window moves before reporting success (`1fe0b1ac1`)
+
+**Features**
+
+Desktop widgets now fit the available screen, with anchor-based placement
+so they can stay attached to the intended edge when the geometry changes.
+Existing widget placements are migrated on upgrade.
+
+- Fit and anchor desktop widgets across screen sizes (`89493103c`)
+
+**Build and tests**
+
+Lint now checks ownership of desktop leases and handles commands wrapped by
+the QML formatter. The shell now advertises 0.14.0.
+
+- Normalize wrapped lease commands in lint (`3b5211a90`)
+- Enforce desktop lease ownership in lint (`578040cc5`)
+- Set the shell version to 0.14.0 (`d7af2c223`)
+
+### 2026-12-05
+
+**Deprecations**
+
+Plugin authors should migrate retired routes to the host API. In 0.14 the
+loader and default plugin linter warn about retired routes without rejecting
+otherwise valid plugins. Enforcement is planned for 0.15.
+
+- Check retired plugin routes before loading components (`ee0501880`)
+- Warn and continue loading otherwise valid plugins in 0.14 (`de290f337`)
+- Flag retired routes during catalog review (`694296115`)
+- Detect retired routes in plugin lint (`772ff8435`)
+- Resolve retired-route aliases and regular expressions correctly (`167a4ec49`)
+- Resolve QML script context and density aliases in lint (`8eec9ebf9`)
+- Track aliases through repeated loop headers (`b74b9f22e`)
+- Keep valid native plugins and retained settings usable (`0169a2f55`)
+
+**Fixes**
+
+Workspace labels stay in their delegate scope. Settings profile reloads go
+through the owning host, and staging a plugin preserves the reload receipts.
+
+- Keep workspace pill labels alive in their owning delegate (`d8388af0e`)
+- Preserve profile-reload receipts through plugin staging (`6cd4c011a`)
+- Reload profile palettes through the native host (`4345095f0`)
+
+**Features**
+
+Bar edge scrolling can be configured independently for the two axes. Plugins
+can read bar placement without changing it, replace settings without owning
+a settings item, and request positioned window moves between niri workspaces.
+
+- Split horizontal and vertical edge scrolling (`6c2eee099`)
+- Expose read-only bar placement to plugins (`ae72c37de`)
+- Support itemless plugin settings replacement (`2f31c7317`)
+- Position niri windows across workspaces (`5f0488120`)
+
+**Docs and tests**
+
+The bar placement examples distinguish a configured no-bar edge from an
+explicitly selected output. Tests observe the actual bar tooltip owner and
+provide a native theme to the workspace widget fixture.
+
+- Use an explicit output in the placement example (`c041d8705`)
+- Document the configured no-bar edge (`bbb7424a3`)
+- Observe bar-owned tooltips in tests (`9e52f63ca`)
+- Supply a native theme to the workspace widget fixture (`041e63ef9`)
+
+### 2026-12-04
+
+**Breaking changes**
+
+The Plugin Manager plugin has been retired. Manage plugins through the shell's
+Settings instead.
+
+- Retire the Plugin Manager and migrate existing plugin state (`f88c87a7c`)
+
+**Fixes**
+
+Settings no longer repeatedly refreshes the Available tab. Preview surfaces
+start in the host's scene, and dev previews and binding fixtures stay in the
+selected workspace.
+
+- Stop the Available tab's catalog refresh loop (`1c358aae1`)
+- Create preview leases in the host scene (`dcc1586a4`)
+- Keep loader previews inside the selected guest workspace (`f76402551`)
+- Use the active VM profile for binding fixtures (`68796ccaf`)
+- Repair plugin theme verification fixtures (`7ce0e03c8`)
+
+**Features**
+
+Plugins can use their host API as soon as an entry is constructed. The plugin
+Playground can select owned working copies of disabled plugins and optionally
+highlight source syntax.
+
+- Provide the plugin API at entry construction (`803a9d042`)
+- Select owned working copies for disabled plugins (`dc78a61f4`)
+- Offer optional Playground syntax highlighting (`34ecf3e3c`)
+
+### 2026-12-03
+
+**Breaking changes**
+
+Wallpaper transitions now use a plain fade; the old transition effects are
+retired. Parallax and per-workspace wallpaper selection are built into the
+shell instead of relying on the retired wallpaper plugins. Built-in parallax
+only moves horizontally. If the old plugin was enabled with vertical-only
+motion, its tuning is carried over to horizontal motion.
+
+- Draw wallpapers with ImvQml and replace old transitions with a fade (`5b3408152`)
+- Build parallax and per-workspace wallpapers into the shell (`123c65057`)
+
+**Fixes**
+
+Unloaded plugins stop receiving wallpaper events. Launcher commands stay
+with their owner, and the lock screen bundles the imports and hosted feedback
+dependencies it needs. The niri API reports support separately from readiness.
+
+- Disconnect wallpaper events at plugin unload (`58d85ddf1`)
+- Restore locker package imports (`4980e8ce0`)
+- Bundle hosted feedback dependencies in the locker (`b5a880edb`)
+- Preserve launcher command ownership (`5de92ecfb`)
+- Separate niri capability from live readiness (`23b00fb6e`)
+
+**Features**
+
+Wallpaper pickers share one list, and a new carousel browses wallpapers.
+Plugins can ask the shell for wallpapers, open panels and the launcher through
+the host, and use live theme values and feedback outside mounted views. The
+hosted preview surface reports where plugin content renders and which revision
+loaded.
+
+- Share wallpaper lists and add the carousel (`9dc080b14`)
+- Let plugins ask the shell for wallpapers (`ccd297624`)
+- Route plugin panel and launcher requests through the host (`e226bafce`)
+- Expose live theme values to plugin hosts (`7b766f471`)
+- Support feedback outside mounted plugin views (`1cc83d5cb`)
+- Add a host for plugin preview surfaces (`5bae86b3b`)
+- Report plugin surface placement and revision loading (`1ccd1be97`)
+
+### 2026-12-02
+
+**Fixes**
+
+Plugin update and activation retries now keep the claimed payload and replay
+in order. Registry saves no longer block writes unnecessarily, and plugin
+data cleanup can be retried. Settings tooltips keep the right owner.
+
+- Preserve claimed plugin update payloads (`a1677b5de`)
+- Replay claimed plugin activation in order (`b4b031107`)
+- Keep redundant registry saves from blocking writes (`c3ecb3347`)
+- Make plugin data cleanup retryable (`8d24e9a34`)
+- Fix Settings tooltip ownership and cover About feedback (`2315e5694`)
+
+**Features**
+
+The shell now renders plugin toasts and tooltips, and its own controls use
+the same host route. Feedback remains optional for hosts that do not support it.
+
+- Add host-rendered plugin toasts and tooltips (`00e73f3fc`)
+- Move bar, dock, and common controls onto hosted feedback (`7bb118d2a`)
+- Move panels and the file chooser onto hosted feedback (`d4c9612a1`)
+- Keep host feedback capabilities optional (`f0d8b85e7`)
+
+**Refactors and maintenance**
+
+Named decisions keep feedback routing and presentation checks explicit.
+Fixtures no longer carry obsolete calculator settings, and the Nix lockfile
+was refreshed.
+
+- Name and test hosted feedback decisions (`eb24ed108`)
+- Name and test presentation feedback guards (`b426c95e7`)
+- Name launcher and popup feedback decisions (`d23655a59`)
+- Remove obsolete calculator fixture settings (`a8e0c801d`)
+- Refresh the Nix flake lockfile (`e082457c8`)
+
+### 2026-12-01
+
+**Fixes**
+
+Failed plugin working-copy switches restore the serving runtime. Quoted asset
+paths and bar exclusion edge names survive the move to host-owned plugin
+services. Regression copies exclude active sandboxes.
+
+- Restore the serving runtime after a failed working-copy switch (`a76cee3cd`)
+- Load plugin assets from quoted working-copy paths (`d846c0994`)
+- Preserve bar exclusion edge names (`c41e3f25b`)
+- Reclaim working copies before their owner goes away (`1d9cef63c`)
+- Exclude active sandboxes from plugin regression copies (`4946284e1`)
+- Check the image boundary for plugin file paths (`679333b96`)
+
+**Features**
+
+Plugins get host-provided layout, menus, and settings rather than building
+those routes themselves. A plugin can open its settings and close its panel,
+serve a working copy, or intercept updates for plugins it serves. Plugins also
+get separate data directories and registry-provided file paths.
+
+- Provide bar widget and panel layout through the plugin API (`995260c77`)
+- Move built-in bar widgets onto the host layout API (`4df271838`)
+- Let hosts render plugin context menus and settings (`4f41135fb`)
+- Move built-in bar widgets onto host-owned menus (`04f1a291d`)
+- Let plugins close their panel when settings open (`45fe5b67d`)
+- Let plugin owners intercept updates for plugins they serve (`7108eaaea`)
+- Give each plugin a data directory (`79c66eb13`)
+- Serve plugins from working copies (`e3f32bfdd`)
+- Resolve plugin file locations through the registry (`f217926db`)
 
 ## [0.13.0] - 2026-12-01
 
