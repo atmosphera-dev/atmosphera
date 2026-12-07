@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Effects
 import QtQuick.Layouts
 import Quickshell
+import "../../../../Helpers/ViewportGeometry.js" as Viewport
 import qs.Commons
 import qs.Services.Plugins
 import qs.Services.UI
@@ -69,6 +70,7 @@ Popup {
   property real anchorY: -1
   property real anchorW: 0
   property real anchorH: 0
+  property bool hasAnchor: anchorX >= 0
 
   readonly property real maxHeight: (screen ? screen.height : (parent ? parent.height : 800)) * 0.8
 
@@ -89,8 +91,10 @@ Popup {
   readonly property real _gap: Style.marginM
 
   // Preferred candidate positions computed once per size/anchor change
-  readonly property var _positioned: {
-    if (root.anchorX < 0) {
+  readonly property var _positioned: positionDialog()
+
+  function positionDialog() {
+    if (!root.hasAnchor) {
       // No anchor — center in parent
       return {
         "x": Math.round((_parentW - width) / 2),
@@ -102,11 +106,14 @@ Popup {
     var maxX = _parentW - width - Style.marginM;
     var minY = Style.marginM;
     var maxY = _parentH - height - Style.marginM;
+    const anchor = Viewport.fitViewportRect(Qt.rect(root.anchorX, root.anchorY, root.anchorW, root.anchorH), Qt.size(_parentW, _parentH), {
+                                              policy: "recover"
+                                            });
 
     // Try right of widget
-    var rx = root.anchorX + root.anchorW + _gap;
+    var rx = anchor.x + anchor.width + _gap;
     if (rx + width <= _parentW - Style.marginM) {
-      var ry = Math.max(minY, Math.min(root.anchorY, maxY));
+      var ry = Math.max(minY, Math.min(anchor.y, maxY));
       return {
         "x": rx,
         "y": ry
@@ -114,9 +121,9 @@ Popup {
     }
 
     // Try left of widget
-    var lx = root.anchorX - width - _gap;
+    var lx = anchor.x - width - _gap;
     if (lx >= Style.marginM) {
-      var ly = Math.max(minY, Math.min(root.anchorY, maxY));
+      var ly = Math.max(minY, Math.min(anchor.y, maxY));
       return {
         "x": lx,
         "y": ly
@@ -124,9 +131,9 @@ Popup {
     }
 
     // Try below widget
-    var by = root.anchorY + root.anchorH + _gap;
+    var by = anchor.y + anchor.height + _gap;
     if (by + height <= _parentH - Style.marginM) {
-      var bx = Math.max(minX, Math.min(root.anchorX, maxX));
+      var bx = Math.max(minX, Math.min(anchor.x, maxX));
       return {
         "x": bx,
         "y": by
@@ -134,9 +141,9 @@ Popup {
     }
 
     // Try above widget
-    var ay = root.anchorY - height - _gap;
+    var ay = anchor.y - height - _gap;
     if (ay >= Style.marginM) {
-      var ax = Math.max(minX, Math.min(root.anchorX, maxX));
+      var ax = Math.max(minX, Math.min(anchor.x, maxX));
       return {
         "x": ax,
         "y": ay
@@ -145,8 +152,8 @@ Popup {
 
     // Fallback — no space to avoid covering. Clamp on-screen.
     return {
-      "x": Math.max(minX, Math.min(root.anchorX, maxX)),
-      "y": Math.max(minY, Math.min(root.anchorY, maxY))
+      "x": Math.max(minX, Math.min(anchor.x, maxX)),
+      "y": Math.max(minY, Math.min(anchor.y, maxY))
     };
   }
 

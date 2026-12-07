@@ -2,7 +2,7 @@
   "format": 1,
   "inputs": {
     "Configs/defaults.json": "e386059834aa3113fe2c0b6104a501f7c8b0914697c328c506e7fe28ab3ab2e8",
-    "Configs/settings-schema-overlay.json": "8214cea861bea89f88659337babeeed6b7983066de44bf367cf8555a0bc05f19"
+    "Configs/settings-schema-overlay.json": "62e1f0aca2c29e1f34c0f7a32f274409ad334bc4612bea817770fdfe861eae82"
   },
   "paths": [
     {
@@ -914,6 +914,30 @@
                       "optional": true,
                       "type": "Real"
                     },
+                    "screenPlacement": {
+                      "fields": {
+                        "viewportHeight": {
+                          "type": "Real"
+                        },
+                        "viewportWidth": {
+                          "type": "Real"
+                        },
+                        "xAnchor": {
+                          "type": "String"
+                        },
+                        "xOffset": {
+                          "type": "Real"
+                        },
+                        "yAnchor": {
+                          "type": "String"
+                        },
+                        "yOffset": {
+                          "type": "Real"
+                        }
+                      },
+                      "optional": true,
+                      "type": "Record"
+                    },
                     "scrollLockIcon": {
                       "optional": true,
                       "type": "String"
@@ -1555,6 +1579,30 @@
                       "optional": true,
                       "type": "Real"
                     },
+                    "screenPlacement": {
+                      "fields": {
+                        "viewportHeight": {
+                          "type": "Real"
+                        },
+                        "viewportWidth": {
+                          "type": "Real"
+                        },
+                        "xAnchor": {
+                          "type": "String"
+                        },
+                        "xOffset": {
+                          "type": "Real"
+                        },
+                        "yAnchor": {
+                          "type": "String"
+                        },
+                        "yOffset": {
+                          "type": "Real"
+                        }
+                      },
+                      "optional": true,
+                      "type": "Record"
+                    },
                     "scrollLockIcon": {
                       "optional": true,
                       "type": "String"
@@ -2195,6 +2243,30 @@
                     "scale": {
                       "optional": true,
                       "type": "Real"
+                    },
+                    "screenPlacement": {
+                      "fields": {
+                        "viewportHeight": {
+                          "type": "Real"
+                        },
+                        "viewportWidth": {
+                          "type": "Real"
+                        },
+                        "xAnchor": {
+                          "type": "String"
+                        },
+                        "xOffset": {
+                          "type": "Real"
+                        },
+                        "yAnchor": {
+                          "type": "String"
+                        },
+                        "yOffset": {
+                          "type": "Real"
+                        }
+                      },
+                      "optional": true,
+                      "type": "Record"
                     },
                     "scrollLockIcon": {
                       "optional": true,
@@ -2895,6 +2967,30 @@
             "optional": true,
             "type": "Real"
           },
+          "screenPlacement": {
+            "fields": {
+              "viewportHeight": {
+                "type": "Real"
+              },
+              "viewportWidth": {
+                "type": "Real"
+              },
+              "xAnchor": {
+                "type": "String"
+              },
+              "xOffset": {
+                "type": "Real"
+              },
+              "yAnchor": {
+                "type": "String"
+              },
+              "yOffset": {
+                "type": "Real"
+              }
+            },
+            "optional": true,
+            "type": "Record"
+          },
           "scrollLockIcon": {
             "optional": true,
             "type": "String"
@@ -3540,6 +3636,30 @@
             "optional": true,
             "type": "Real"
           },
+          "screenPlacement": {
+            "fields": {
+              "viewportHeight": {
+                "type": "Real"
+              },
+              "viewportWidth": {
+                "type": "Real"
+              },
+              "xAnchor": {
+                "type": "String"
+              },
+              "xOffset": {
+                "type": "Real"
+              },
+              "yAnchor": {
+                "type": "String"
+              },
+              "yOffset": {
+                "type": "Real"
+              }
+            },
+            "optional": true,
+            "type": "Record"
+          },
           "scrollLockIcon": {
             "optional": true,
             "type": "String"
@@ -4184,6 +4304,30 @@
           "scale": {
             "optional": true,
             "type": "Real"
+          },
+          "screenPlacement": {
+            "fields": {
+              "viewportHeight": {
+                "type": "Real"
+              },
+              "viewportWidth": {
+                "type": "Real"
+              },
+              "xAnchor": {
+                "type": "String"
+              },
+              "xOffset": {
+                "type": "Real"
+              },
+              "yAnchor": {
+                "type": "String"
+              },
+              "yOffset": {
+                "type": "Real"
+              }
+            },
+            "optional": true,
+            "type": "Record"
           },
           "scrollLockIcon": {
             "optional": true,
@@ -5034,6 +5178,30 @@
             "optional": true,
             "type": "Real"
           },
+          "screenPlacement": {
+            "fields": {
+              "viewportHeight": {
+                "type": "Real"
+              },
+              "viewportWidth": {
+                "type": "Real"
+              },
+              "xAnchor": {
+                "type": "String"
+              },
+              "xOffset": {
+                "type": "Real"
+              },
+              "yAnchor": {
+                "type": "String"
+              },
+              "yOffset": {
+                "type": "Real"
+              }
+            },
+            "optional": true,
+            "type": "Record"
+          },
           "scrollLockIcon": {
             "optional": true,
             "type": "String"
@@ -5678,6 +5846,30 @@
           "scale": {
             "optional": true,
             "type": "Real"
+          },
+          "screenPlacement": {
+            "fields": {
+              "viewportHeight": {
+                "type": "Real"
+              },
+              "viewportWidth": {
+                "type": "Real"
+              },
+              "xAnchor": {
+                "type": "String"
+              },
+              "xOffset": {
+                "type": "Real"
+              },
+              "yAnchor": {
+                "type": "String"
+              },
+              "yOffset": {
+                "type": "Real"
+              }
+            },
+            "optional": true,
+            "type": "Record"
           },
           "scrollLockIcon": {
             "optional": true,
@@ -6398,6 +6590,30 @@
                 "scale": {
                   "optional": true,
                   "type": "Real"
+                },
+                "screenPlacement": {
+                  "fields": {
+                    "viewportHeight": {
+                      "type": "Real"
+                    },
+                    "viewportWidth": {
+                      "type": "Real"
+                    },
+                    "xAnchor": {
+                      "type": "String"
+                    },
+                    "xOffset": {
+                      "type": "Real"
+                    },
+                    "yAnchor": {
+                      "type": "String"
+                    },
+                    "yOffset": {
+                      "type": "Real"
+                    }
+                  },
+                  "optional": true,
+                  "type": "Record"
                 },
                 "scrollLockIcon": {
                   "optional": true,

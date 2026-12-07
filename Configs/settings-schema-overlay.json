@@ -86,6 +86,11 @@
       "rightClickUpdateText": {"type": "Boolean", "optional": true},
       "roundedCorners": {"type": "Boolean", "optional": true},
       "scale": {"type": "Real", "optional": true},
+      "screenPlacement": {"type": "Record", "optional": true, "fields": {
+        "xAnchor": {"type": "String"}, "yAnchor": {"type": "String"},
+        "xOffset": {"type": "Real"}, "yOffset": {"type": "Real"},
+        "viewportWidth": {"type": "Real"}, "viewportHeight": {"type": "Real"}
+      }},
       "scrollLockIcon": {"type": "String", "optional": true},
       "scrollingMode": {"type": "String", "optional": true},
       "showAlbumArt": {"type": "Boolean", "optional": true},
