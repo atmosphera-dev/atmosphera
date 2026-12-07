@@ -262,6 +262,18 @@ ShellRoot {
     check(!previewRow(releasedHost), "released preview absent from inventory");
   }
 
+  function checkImplicitFallback(host) {
+    const item = rendered(host);
+    const width = item.implicitWidth;
+    const height = item.implicitHeight;
+    item.implicitWidth = NaN;
+    item.implicitHeight = NaN;
+    check(Number.isNaN(item.implicitWidth) && Number.isNaN(item.implicitHeight), "fixture item exposes NaN implicit dimensions");
+    check(host.preferredWidth === 0 && host.preferredHeight === 0, "NaN implicit dimensions must publish zero on both axes");
+    item.implicitWidth = width;
+    item.implicitHeight = height;
+  }
+
   function checkGeometry() {
     for (const [index, host] of hosts.entries()) {
       const item = rendered(host);
@@ -284,6 +296,8 @@ ShellRoot {
     body.contentPreferredWidth = 0;
     body.contentPreferredHeight = -1;
     check(panel.preferredWidth === 70 && panel.preferredHeight === 50 && body.width === 70 && body.height === 50, "invalid panel dimensions fall back independently to live implicit size");
+    for (const host of [hosts[0], panel, hosts[9], hosts[10]])
+      checkImplicitFallback(host);
     check(rendered(hosts[9]).hostLayout === null && rendered(hosts[10]).hostLayout === null, "no invented bar layout for desktop or CC");
     const desktop = rendered(hosts[9]);
     check(desktop.widgetIndex === 0 && !desktop._editMode && DesktopWidgetRegistry.editMode, "island desktop keeps local context with native edit paths off");
