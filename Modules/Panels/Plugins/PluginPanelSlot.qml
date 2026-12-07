@@ -108,21 +108,8 @@ SmartPanel {
           return pluginContentLoader.item.allowAttach;
         return globalAllow;
       }
-      // Expose preferred dimensions from plugin panel content
-      // Only define these if the plugin provides them
-      property var contentPreferredWidth: {
-        if (pluginContentLoader.item && pluginContentLoader.item.contentPreferredWidth !== undefined && pluginContentLoader.item.contentPreferredWidth > 0) {
-          return pluginContentLoader.item.contentPreferredWidth;
-        }
-        return undefined;
-      }
-
-      property var contentPreferredHeight: {
-        if (pluginContentLoader.item && pluginContentLoader.item.contentPreferredHeight !== undefined && pluginContentLoader.item.contentPreferredHeight > 0) {
-          return pluginContentLoader.item.contentPreferredHeight;
-        }
-        return undefined;
-      }
+      readonly property var contentPreferredWidth: ViewLayout.panelPreferredDimension(pluginContentLoader.item, "contentPreferredWidth")
+      readonly property var contentPreferredHeight: ViewLayout.panelPreferredDimension(pluginContentLoader.item, "contentPreferredHeight")
 
       anchors.fill: parent
 

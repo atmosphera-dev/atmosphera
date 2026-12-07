@@ -2,6 +2,7 @@ import QtQuick
 import "../../../Services/Plugins/PluginLoadReceipt.js" as Receipt
 import "../../../Services/Plugins/PluginSurface.js" as Surface
 import "../../../Services/Plugins/PluginSurfaceInventory.js" as Inventory
+import "../../../Services/Plugins/PluginViewLayout.js" as ViewLayout
 import qs.Services.Plugins
 
 QtObject {
@@ -86,6 +87,14 @@ QtObject {
   }
 
   function run(check) {
+    const panel = {
+      contentPreferredWidth: 240,
+      contentPreferredHeight: 0
+    };
+    check(ViewLayout.panelPreferredDimension(panel, "contentPreferredWidth") === 240 && ViewLayout.panelPreferredDimension(panel, "contentPreferredHeight") === undefined, "panel declaration unit: axes are independent");
+    panel.contentPreferredWidth = -1;
+    delete panel.contentPreferredHeight;
+    check(ViewLayout.panelPreferredDimension(panel, "contentPreferredWidth") === undefined && ViewLayout.panelPreferredDimension(panel, "contentPreferredHeight") === undefined && ViewLayout.panelPreferredDimension(null, "contentPreferredWidth") === undefined, "panel declaration unit: nonpositive and missing declarations fall back");
     check(Surface.validPaths("/a %?#", "Parts/Sun.qml") && !Surface.validPaths("/a", "../Sun.qml") && !Surface.validPaths("/a", "/Sun.qml"), "lexical admission unit");
     check(Surface.entryUrl("/a %?#", "Parts/Sun.qml") === "file:///a%20%25%3F%23/Parts/Sun.qml", "URL encoding unit");
     const errors = Receipt.diagnostics("file:///a%20%25%3F%23/Parts/Sun.qml:3:5: Unknown property\nMissing required property", "/a %?#", "Entry.qml");

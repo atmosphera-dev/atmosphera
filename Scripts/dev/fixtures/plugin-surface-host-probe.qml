@@ -275,8 +275,15 @@ ShellRoot {
         check((vertical ? item.width : item.height) === 24 && item.sectionWidgetIndex === index % 2, "cross-axis geometry and initial context");
       }
     }
-    check(rendered(hosts[8]).panelWorkArea.width === 260, "panel receives local work area");
-    check(rendered(hosts[8]).hostLayout.workArea.width === 260, "panel facade layout is local");
+    const panel = hosts[8];
+    const body = rendered(panel);
+    check(body.panelWorkArea.width === 260, "panel receives local work area");
+    check(body.hostLayout.workArea.width === 260, "panel facade layout is local");
+    check(panel.preferredWidth === 210 && panel.preferredHeight === 140, "panel declares its preferred size rather than its implicit size");
+    check(body.width === 165 && body.height === 100, "panel body uses preferred size within host bounds");
+    body.contentPreferredWidth = 0;
+    body.contentPreferredHeight = -1;
+    check(panel.preferredWidth === 70 && panel.preferredHeight === 50 && body.width === 70 && body.height === 50, "invalid panel dimensions fall back independently to live implicit size");
     check(rendered(hosts[9]).hostLayout === null && rendered(hosts[10]).hostLayout === null, "no invented bar layout for desktop or CC");
     const desktop = rendered(hosts[9]);
     check(desktop.widgetIndex === 0 && !desktop._editMode && DesktopWidgetRegistry.editMode, "island desktop keeps local context with native edit paths off");

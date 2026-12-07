@@ -33,9 +33,10 @@ Item {
   property string checkedRoot: ""
   property Component compiled: null
   property Item contentItem: null
+  readonly property bool panel: entryPoint === "panel"
   visible: promoted
-  implicitWidth: contentItem?.implicitWidth || 0
-  implicitHeight: contentItem?.implicitHeight || 0
+  implicitWidth: (panel ? Layout.panelPreferredDimension(contentItem, "contentPreferredWidth") : undefined) ?? contentItem?.implicitWidth ?? 0
+  implicitHeight: (panel ? Layout.panelPreferredDimension(contentItem, "contentPreferredHeight") : undefined) ?? contentItem?.implicitHeight ?? 0
 
   PluginSurfaceApi {
     id: api

@@ -34,6 +34,8 @@ def make_revision(path, name, broken=False):
         }[entry]
         base = {"desktopWidget": "DraggableDesktopWidget", "controlCenterWidget": "InheritedTile"}.get(entry, "Rectangle")
         extra = 'required property int missingHostValue' if name == "creation" and entry == "barWidget" else ''
+        preferred = ('property real contentPreferredWidth: 210\n  property real contentPreferredHeight: 140'
+                     if entry == "panel" else '')
         desktop = entry == "desktopWidget"
         (path / relative).write_text(f'''import QtQuick
 {"import qs.Modules.DesktopWidgets" if desktop else ""}
@@ -45,6 +47,7 @@ import "Value.js" as Value
   required property var pluginApi
   {context}
   {extra}
+  {preferred}
   readonly property var hostLayout: pluginApi.layoutFor(root)
   readonly property string marker: label.text + ":" + Value.label
   implicitWidth: 70
