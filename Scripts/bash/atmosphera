@@ -135,13 +135,25 @@ case "$SUBCMD" in
     # diagnostics, as well as the process status, define the reply contract.
     # Pad a short call to the reported arity and retry once; never replay a
     # completed call or retry other errors. Keep handler output unchanged.
+    ipc_reply_diagnostic() {
+      local reply=$1
+      # Quickshell merges Qt startup logs into this stream. Strip only the
+      # known locale preamble for classification, never from caller output.
+      local lead='^('$'\033''\[[0-9;]+m)?[[:blank:]]*WARN('$'\033''\[[0-9;]+m)?: Detected locale '
+      local end=$'If this causes problems, reconfigure your locale. See the locale(1) manual\nfor more information.\n'
+      if [[ "${reply%%$'\n'*}" =~ $lead && "$reply" == *$'\nQt depends on a UTF-8 locale, and has switched to '*"$end"* ]]; then
+        reply=${reply#*"$end"}
+      fi
+      printf '%s' "$reply"
+    }
     short_reply='^Too few arguments provided \(([0-9]+) required but ([0-9]+) were provided\.\)'
     for attempt in 0 1; do
       status=0
       output=$(timeout 5 qs ipc --pid "$pid" call "${args[@]}" 2>&1) || status=$?
-      case "$output" in
+      diagnostic=$(ipc_reply_diagnostic "$output")
+      case "$diagnostic" in
         "Too few arguments provided ("*)
-          if ((attempt == 0)) && [[ "$output" =~ $short_reply ]]; then
+          if ((attempt == 0)) && [[ "$diagnostic" =~ $short_reply ]]; then
             required=${BASH_REMATCH[1]}
             provided=${BASH_REMATCH[2]}
             if ((provided == ${#args[@]} - 2 && required > provided)); then

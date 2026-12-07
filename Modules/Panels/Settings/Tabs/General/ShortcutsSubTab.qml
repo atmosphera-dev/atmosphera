@@ -6,6 +6,7 @@ import QtQuick.Layouts
 import Quickshell
 import qs.Commons
 import qs.Services.Keyboard
+import qs.Services.Session
 import qs.Widgets
 
 ColumnLayout {
@@ -226,6 +227,25 @@ ColumnLayout {
   NLabel {
     label: I18n.tr("panels.general.input-method-title")
     description: I18n.tr("panels.general.input-method-description")
+    Layout.fillWidth: true
+  }
+
+  NToggle {
+    visible: SessionHelpers.supported
+    Layout.fillWidth: true
+    label: I18n.tr("panels.general.input-method-management-title")
+    description: I18n.tr("panels.general.input-method-management-description")
+    checked: Settings.data.inputMethod.launchFcitx5
+    defaultValue: Settings.getDefaultValue("inputMethod.launchFcitx5")
+    onToggled: checked => Settings.data.inputMethod.launchFcitx5 = checked
+  }
+
+  NText {
+    visible: SessionHelpers.notice !== ""
+    text: SessionHelpers.notice
+    pointSize: Style.fontSizeS
+    color: AtmoColor.mError
+    wrapMode: Text.WordWrap
     Layout.fillWidth: true
   }
 

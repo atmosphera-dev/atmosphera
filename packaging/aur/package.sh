@@ -12,6 +12,7 @@ package() {
   # shell panels and registries. Install the reviewed runtime closure instead
   # of exposing those directories wholesale to the per-process locker.
   bash Scripts/bash/install-locker-configs "$PWD" "$pkgdir/etc/xdg/quickshell"
+  bash Scripts/bash/install-settings-query "$PWD" "$pkgdir/etc/xdg/quickshell/atmosphera"
   rm -rf "$pkgdir/etc/xdg/quickshell/atmosphera/tmp"
 
   # Install dispatcher to PATH (handlers resolved via SELF_DIR auto-detect)
@@ -32,6 +33,10 @@ package() {
   install -Dm644 Scripts/systemd/atmosphera-keyd-reload.service "$pkgdir/usr/lib/systemd/system/atmosphera-keyd-reload.service"
   # xremap user unit (env-gated by the shell via the user manager)
   install -Dm644 Scripts/systemd/xremap-atmosphera.service "$pkgdir/usr/lib/systemd/user/xremap-atmosphera.service"
+  install -Dm644 Scripts/systemd/atmosphera-session-helpers.service "$pkgdir/usr/lib/systemd/user/atmosphera-session-helpers.service"
+  install -Dm644 Scripts/systemd/atmosphera-fcitx5.service "$pkgdir/usr/lib/systemd/user/atmosphera-fcitx5.service"
+  local fcitx_dropin=app-org.fcitx.Fcitx5@autostart.service.d/50-atmosphera.conf
+  install -Dm644 "Scripts/systemd/$fcitx_dropin" "$pkgdir/usr/lib/systemd/user/$fcitx_dropin"
   # uinput access for the input group (xremap's virtual keyboard output)
   install -Dm644 Scripts/udev/80-atmosphera-uinput.rules "$pkgdir/usr/lib/udev/rules.d/80-atmosphera-uinput.rules"
   # polkit: allow active sessions/wheel to start that one service, no prompt
@@ -47,5 +52,4 @@ package() {
   # Supervised shell as a systemd user service (DMS pattern); activated per
   # compositor via `atmosphera setup <wm>` (add-wants), never force-enabled.
   install -Dm644 Scripts/systemd/atmosphera.service "$pkgdir/usr/lib/systemd/user/atmosphera.service"
-  install -Dm644 Scripts/systemd/hyprland-session.target "$pkgdir/usr/lib/systemd/user/hyprland-session.target"
 }

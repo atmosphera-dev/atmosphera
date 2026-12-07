@@ -8,7 +8,7 @@ import qs.Services.Compositor
 import qs.Services.UI
 
 // Generates the input-method binds of the running compositor from
-// Settings.data.inputMethod: the fcitx5 autostart and one bind per input-method
+// Settings.data.inputMethod: one bind per input-method
 // switch and next-key combo. niri: ~/.config/niri/atmosphera-input.kdl (its session
 // includes it). Hyprland: ~/.config/hypr/atmosphera-input.conf, plus
 // atmosphera-input.lua on the Lua route. mangowc: ~/.config/mango/atmosphera-input.conf.
@@ -40,9 +40,9 @@ Singleton {
   property bool _dirty: false
   property int _serial: 0
 
-  // Legacy atmosphera-i18n.kdl (see checkLegacy). The only shipped version is commit 95d03c3d5's.
+  // Legacy atmosphera-i18n.kdl (see checkLegacy), before and after the raw launch was retired.
   readonly property string i18nFile: root.niriDir + "/atmosphera-i18n.kdl"
-  readonly property string _shippedI18nSha256: "1a6c4aeda09bc15264c7a4c2eb031659bbb100e79d686c9510dd50234a7fdb35"
+  readonly property var _shippedI18nHashes: ["1a6c4aeda09bc15264c7a4c2eb031659bbb100e79d686c9510dd50234a7fdb35", "a3b1e06429bee78bc0930b58ee09cfd18f1765d4e1bad881ad22ab964d6ca40c"]
   readonly property string _titlePrefix: "Input method: "
   // True while the legacy file is present and kept (not converted).
   property bool customI18nFile: false
@@ -253,19 +253,17 @@ Singleton {
 
   // ——— Rendering ———
 
-  // The binds the settings ask for: {fcitx5: bool, binds: [{combo, title, args}]}.
+  // The binds the settings ask for: {binds: [{combo, title, args}]}.
   // Nothing when fcitx5 is not installed (the header-only file). plain: a comma or
   // blank in a combo or target is refused (logged), since the syntax cannot escape it.
   function _plan(installed, plain) {
     var plan = {
-      "fcitx5": false,
       "binds": []
     };
     if (!installed)
       return plan;
     var im = Settings.data.inputMethod;
     var claimed = {};
-    plan.fcitx5 = !!im.launchFcitx5;
     for (var i = 0; i < im.switches.length; i++) {
       var sw = im.switches[i];
       var refusal = InputMethodService.validateSwitch(sw);
@@ -331,8 +329,6 @@ Singleton {
   // niri KDL: no repeat, works while locked, titled.
   function _renderKdl(plan) {
     var out = [root.header];
-    if (plan.fcitx5)
-      out.push('spawn-at-startup "fcitx5"');
     if (plan.binds.length > 0) {
       out.push("binds {");
       for (var b = 0; b < plan.binds.length; b++) {
@@ -347,8 +343,6 @@ Singleton {
   // Hyprland hyprlang: bindld = no repeat (no "e"), works while locked ("l"), titled ("d").
   function _renderHyprlang(plan) {
     var out = ["# " + root.headerText];
-    if (plan.fcitx5)
-      out.push("exec-once = fcitx5");
     for (var b = 0; b < plan.binds.length; b++) {
       var bind = plan.binds[b];
       out.push("bindld = " + root._modsOf(bind.combo, " ") + ", " + root._keyOf(bind.combo) + ", " + root._plain(bind.title) + ", exec, " + bind.args.join(" "));
@@ -359,8 +353,6 @@ Singleton {
   // Hyprland Lua (Hyprland >= 0.55): locked, not repeating, titled through description.
   function _renderLua(plan) {
     var out = ["-- " + root.headerText];
-    if (plan.fcitx5)
-      out.push('hl.on("hyprland.start", function() hl.exec_cmd("fcitx5") end)');
     for (var b = 0; b < plan.binds.length; b++) {
       var bind = plan.binds[b];
       out.push("hl.bind(" + root._lua(root._modsOf(bind.combo, " + ", root._keyOf(bind.combo))) + ", hl.dsp.exec_cmd(" + root._lua(bind.args.join(" ")) + "), { locked = true, repeating = false, description = " + root._lua(bind.title) + " })");
@@ -372,8 +364,6 @@ Singleton {
   // not written (the header says so).
   function _renderMango(plan) {
     var out = ["# " + root.headerText, "# mangowc binds have no description: switch titles are not written."];
-    if (plan.fcitx5)
-      out.push("exec-once=fcitx5");
     for (var b = 0; b < plan.binds.length; b++) {
       var bind = plan.binds[b];
       var mods = root._parts(bind.combo).mods;
@@ -435,8 +425,34 @@ Singleton {
 
   // Same inventory identity: aliases/case normalize without changing rendered settings.
   function _canonical(combo) {
-    var aliases = {"super": "Super", "mod": "Super", "mod4": "Super", "win": "Super", "logo": "Super", "ctrl": "Ctrl", "control": "Ctrl", "ctl": "Ctrl", "alt": "Alt", "mod1": "Alt", "shift": "Shift", "mod5": "Mod5"};
-    var keys = {"spacebar": "space", "esc": "escape", "enter": "return", "pgup": "prior", "page_up": "prior", "pageup": "prior", "pgdown": "next", "pgdn": "next", "page_down": "next", "pagedown": "next", "backtab": "iso_left_tab", "del": "delete"};
+    var aliases = {
+      "super": "Super",
+      "mod": "Super",
+      "mod4": "Super",
+      "win": "Super",
+      "logo": "Super",
+      "ctrl": "Ctrl",
+      "control": "Ctrl",
+      "ctl": "Ctrl",
+      "alt": "Alt",
+      "mod1": "Alt",
+      "shift": "Shift",
+      "mod5": "Mod5"
+    };
+    var keys = {
+      "spacebar": "space",
+      "esc": "escape",
+      "enter": "return",
+      "pgup": "prior",
+      "page_up": "prior",
+      "pageup": "prior",
+      "pgdown": "next",
+      "pgdn": "next",
+      "page_down": "next",
+      "pagedown": "next",
+      "backtab": "iso_left_tab",
+      "del": "delete"
+    };
     var parts = String(combo).split("+");
     var key = parts.pop().trim().toLowerCase();
     var names = [];
@@ -456,6 +472,25 @@ Singleton {
     });
     names.push(keys[key] || key);
     return names.join("+");
+  }
+
+  // Check every key of each switch, including alternates of existing switches.
+  function _legacyChordInventory(switches) {
+    var known = new Set();
+    for (var i = 0; i < switches.length; i++) {
+      var keys = switches[i] && switches[i].keys ? switches[i].keys : [];
+      for (var k = 0; k < keys.length; k++)
+        known.add(root._canonical(String(keys[k])));
+    }
+    return known;
+  }
+
+  function _stageLegacySwitch(known, sw) {
+    var chords = sw.keys.map(key => root._canonical(String(key)));
+    if (chords.some(chord => known.has(chord)))
+      return false;
+    chords.forEach(chord => known.add(chord));
+    return true;
   }
 
   // ——— Legacy atmosphera-i18n.kdl ———
@@ -485,7 +520,7 @@ Singleton {
         } else if (state.missing) {
           root.customI18nFile = false;
           root._legacyBusy = false;
-        } else if (!im.legacyI18nChecked && state.sha256 === root._shippedI18nSha256 && im.switches.length === 0) {
+        } else if (!im.legacyI18nChecked && root._shippedI18nHashes.includes(state.sha256) && im.switches.length === 0) {
           root._convertLegacy(state, function (error) {
             root._legacyBusy = false;
             if (!error) {
@@ -558,26 +593,17 @@ Singleton {
         finish(0, "no legacy i18n file at " + root.i18nFile);
         return;
       }
-      var im = Settings.data.inputMethod;
-      var known = {};
-      for (var i = 0; i < im.switches.length; i++) {
-        var keys = im.switches[i] && im.switches[i].keys ? im.switches[i].keys : [];
-        for (var k = 0; k < keys.length; k++)
-          known[root._canonical(String(keys[k]))] = true;
-      }
+      var known = root._legacyChordInventory(Settings.data.inputMethod.switches);
       var parsed = root._legacyBinds(state.content);
       var added = [];
       var skipped = [];
       parsed.forEach(function (sw) {
-        var combo = root._canonical(String(sw.keys[0]));
         if (InputMethodService.validateSwitch(sw))
           skipped.push(sw.keys[0] + " (invalid)");
-        else if (known[combo])
-          skipped.push(sw.keys[0] + " (already a switch)");
-        else {
-          known[combo] = true;
+        else if (root._stageLegacySwitch(known, sw))
           added.push(sw);
-        }
+        else
+          skipped.push(sw.keys[0] + " (already a switch)");
       });
       if (parsed.length === 0) {
         finish(0, "no input-method bind found in " + root.i18nFile);
@@ -587,21 +613,20 @@ Singleton {
         finish(0, "no bind could be imported: " + skipped.join(", "));
         return;
       }
-      root._retire(state, added, function (error) {
+      root._retire(state, added, function (error, count) {
         if (error) {
           finish(0, error);
           return;
         }
         if (skipped.length > 0)
           Logger.w("InputMethodBinds", "legacy i18n import skipped:", skipped.join(", "));
-        finish(added.length, "");
+        finish(count, "");
       });
     });
   }
 
-  // Stores `added` as switches, then retires the file: the session is regenerated
-  // without the include first, then the file is backed up and removed. done(error).
-  // On error the file stays where it is.
+  // Publish switches only after the accepted exclusion and hash-checked
+  // retirement both succeed. Automatic conversion and manual import share this.
   function _retire(state, added, done) {
     // The file belongs to niri's config directory: without a niri session nothing is retired.
     if (!CompositorService.isNiri) {
@@ -611,39 +636,45 @@ Singleton {
     var environment = String(Settings.data.bindings.environment || "none");
     var backups = Settings.configDir + "backups";
     var stamp = Qt.formatDateTime(new Date(), "yyyyMMdd-hhmmss");
-    var backup = backups + "/atmosphera-i18n.kdl." + stamp;
-    var abort = function (error) {
-      NiriSessionInit.excludeI18n = false;
-      done(error);
-    };
-    NiriSessionInit.excludeI18n = true;
-    NiriSessionInit.regenerate(environment, function (success, error) {
-      if (!success) {
-        abort("session without the legacy include was not applied: " + error);
+    var backupName = "atmosphera-i18n.kdl." + stamp;
+    NiriSessionInit.retireI18n(environment, function (complete) {
+      root._removeLegacy(state.sha256, backups, backupName, complete);
+    }, function (error) {
+      if (error) {
+        done(error);
         return;
       }
-      OwnedProcess.run(root, ["sh", "-c", root._legacyBackupScript, "sh", root.i18nFile, backups, "atmosphera-i18n.kdl." + stamp, state.sha256], null, function (copied) {
-        if (!copied.success) {
-          abort("legacy i18n backup failed: " + copied.error);
-          return;
+      var im = Settings.data.inputMethod;
+      var merged = [];
+      for (var i = 0; i < im.switches.length; i++)
+        merged.push(im.switches[i]);
+      var known = root._legacyChordInventory(merged);
+      var count = 0;
+      added.forEach(function (sw) {
+        if (root._stageLegacySwitch(known, sw)) {
+          merged.push(sw);
+          count++;
+        } else {
+          Logger.w("InputMethodBinds", "legacy i18n bind no longer free at retirement:", sw.keys.join(", "));
         }
-        var im = Settings.data.inputMethod;
-        var merged = [];
-        for (var i = 0; i < im.switches.length; i++)
-          merged.push(im.switches[i]);
-        im.switches = merged.concat(added);
-        im.legacyI18nChecked = true;
-        OwnedProcess.run(root, ["sh", "-c", root._legacyRemoveScript, "sh", root.i18nFile, state.sha256], null, function (removed) {
-          NiriSessionInit.excludeI18n = false;
-          if (!removed.success) {
-            done("legacy i18n file not removed: " + removed.error);
-            return;
-          }
-          root.customI18nFile = false;
-          Logger.i("InputMethodBinds", "legacy i18n file retired; backup at", backup, "- switches added:", added.length);
-          root.schedule();
-          done("");
-        });
+      });
+      im.switches = merged;
+      im.legacyI18nChecked = true;
+      root.customI18nFile = false;
+      Logger.i("InputMethodBinds", "legacy i18n file retired; backup at", backups + "/" + backupName, "- switches added:", count);
+      root.schedule();
+      done("", count);
+    });
+  }
+
+  function _removeLegacy(sha256, backups, backupName, done) {
+    OwnedProcess.run(root, ["sh", "-c", root._legacyBackupScript, "sh", root.i18nFile, backups, backupName, sha256], null, function (copied) {
+      if (!copied.success) {
+        done("legacy i18n backup failed: " + copied.error);
+        return;
+      }
+      OwnedProcess.run(root, ["sh", "-c", root._legacyRemoveScript, "sh", root.i18nFile, sha256], null, function (removed) {
+        done(removed.success ? "" : "legacy i18n file not removed: " + removed.error);
       });
     });
   }
@@ -705,7 +736,7 @@ Singleton {
 
   function _settingsKey() {
     var im = Settings.data.inputMethod;
-    var parts = [String(Settings.data.bindings.environment), String(im.launchFcitx5)];
+    var parts = [String(Settings.data.bindings.environment)];
     for (var i = 0; i < im.switches.length; i++) {
       var sw = im.switches[i] || {};
       var keys = [];

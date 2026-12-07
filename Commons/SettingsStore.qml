@@ -15,7 +15,10 @@ ConfigStore {
   required property string defaultFont
   required property string fixedFont
   property bool readOnly: false
-  autoSave: !readOnly
+  // A pre-shell reader must not turn a failed read into an admitted default
+  // or write evidence. It needs only one generation, never a live watcher.
+  property bool readOnlySnapshot: false
+  autoSave: !readOnly && !readOnlySnapshot
   autoSaveInterval: 500
   evidenceDirectory: evidencePath
   observedPaths: [["bindings", "environment"]]
@@ -28,7 +31,8 @@ ConfigStore {
   property SettingsSources declarations: SettingsSources {
     settingsFile: root.legacyFile
     overridesDirectory: root.overridesDirectory
-    readOnly: root.readOnly
+    readOnly: root.readOnly || root.readOnlySnapshot
+    readOnlySnapshot: root.readOnlySnapshot
   }
   property SettingsRecordListPolicies policies: SettingsRecordListPolicies {}
   sources: declarations.sources

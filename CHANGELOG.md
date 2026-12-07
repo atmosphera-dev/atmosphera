@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+fcitx5 and macOS keyboard remapping now stop at logout. The new **Atmosphera
+manages fcitx5** toggle is on by default. If your niri config already starts
+fcitx5, Atmosphera shows a notice rather than starting a second copy.
+If you already use Atmosphera's Hyprland integration, run
+`atmosphera setup hypr` again and ensure your session sources the refreshed
+fragment. It imports the session environment before starting the units and
+uses Hyprland's own session target when present.
+
 ## [0.13.0] - 2026-12-01
 
 ### 2026-12-01

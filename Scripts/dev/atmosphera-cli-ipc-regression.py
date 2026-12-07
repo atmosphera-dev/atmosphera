@@ -115,6 +115,15 @@ def main():
     for rc in (0, 255):
         check(f'padding-status-{rc}', ['ipc', *short_args],
               [(short_args, SHORT, rc), (short_args + [''], 'ok\n', 0)], 'ok\n')
+    locale_warning = ('\x1b[33m  WARN\x1b[0m: Detected locale "C" with character encoding "ANSI_X3.4-1968", which is not UTF-8.\n'
+                      'Qt depends on a UTF-8 locale, and has switched to "C.UTF-8" instead.\n'
+                      'If this causes problems, reconfigure your locale. See the locale(1) manual\n'
+                      'for more information.\n')
+    check('padding-after-qt-locale-warning', ['ipc', *short_args],
+          [(short_args, locale_warning + SHORT, 0), (short_args + [''], locale_warning + 'ok\n', 0)],
+          locale_warning + 'ok\n')
+    check('unrelated-output-is-not-an-arity-diagnostic', ['ipc', *short_args],
+          [(short_args, 'handler output\n' + SHORT, 0)], 'handler output\n' + SHORT)
     many = 'Too few arguments provided (5 required but 0 were provided.)\nFunction definition: function test(a: string, b: string, c: string, d: string, e: string): string\n'
     check('pad-reported-arity', ['ipc', 'test', 'call'],
           [(['test', 'call'], many, 0), (['test', 'call', '', '', '', '', ''], 'ok\n', 0)], 'ok\n')

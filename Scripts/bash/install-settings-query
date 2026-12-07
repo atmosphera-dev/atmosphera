@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# The pre-shell query cannot import UI singletons or compositor backends.
+# Package the canonical SettingsStore's windowless closure, not a new parser.
+set -euo pipefail
+source_root=$1
+query=$2/Quickshell/atmosphera-settings-query
+cd "$source_root"
+
+install -Dm644 Quickshell/atmosphera-settings-query/shell.qml "$query/shell.qml"
+for file in Commons/Settings{Paths,RecordListPolicies,Schema,Sources,Store}.qml \
+    Commons/Migrations/Settings{Diagnostics,Migration}Source.js; do
+  install -Dm644 "$file" "$query/$file"
+done

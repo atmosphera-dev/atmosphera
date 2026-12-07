@@ -50,8 +50,8 @@ in {
     extraInputs = [ pipewire ];
   };
   niriqml = module {
-    name = "niriqml"; version = "0.2.0";
-    sha256 = "59079deeeed8dc245e35ee91846f0f7b32e005cc6ff716a1b05ed68de64e0b4f";
+    name = "niriqml"; version = "0.3.0";
+    sha256 = "d843571a03ee278d96e24e6dac7ca03194ccd2b532fcdac1cc981e721a17d3f8";
   };
   mangowcqml = module {
     name = "mangowcqml"; version = "0.1.0";

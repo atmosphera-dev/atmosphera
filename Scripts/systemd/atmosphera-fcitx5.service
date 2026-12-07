@@ -1,0 +1,12 @@
+[Unit]
+Description=fcitx5 (Atmosphera graphical session)
+BindsTo=atmosphera-session-helpers.service
+After=atmosphera-session-helpers.service
+ConditionPathExists=%t/atmosphera-fcitx5-admitted.json
+StartLimitIntervalSec=0
+
+[Service]
+Type=dbus
+BusName=org.fcitx.Fcitx5
+ExecStart=/usr/bin/env python3 -B /etc/xdg/quickshell/atmosphera/Scripts/python/src/session/session-helpers.py run-fcitx
+TimeoutStartSec=15

@@ -2,6 +2,9 @@
 Description=Atmosphera desktop shell (Quickshell)
 PartOf=graphical-session.target
 After=graphical-session.target
+# The shell can request helpers before signalling D-Bus readiness. Do not
+# let Hyprland's target wait for it when setup adds a Wants link.
+After=hyprland-session.target
 Requisite=graphical-session.target
 StartLimitIntervalSec=60
 StartLimitBurst=5

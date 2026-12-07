@@ -53,7 +53,7 @@ else:
 }
 
 apply_xremap() {
-  local operation="$1" load active
+  local operation="$1" load active admission=0
   if ! command -v systemctl >/dev/null 2>&1; then
     log "not-applicable: systemd user manager tooling is absent"
     return 0
@@ -68,10 +68,29 @@ apply_xremap() {
     log "not-applicable: xremap is already inactive"
     return 0
   fi
+  if [ "$operation" = "restart" ]; then
+    python3 -B "$SHELL_DIR/Scripts/python/src/session/session-helpers.py" admit --defer-no-display || admission=$?
+    case "$admission" in
+      0) ;;
+      3)
+        # No live display: refresh only an already-running unit.
+        if [ "$active" = "active" ] || [ "$active" = "reloading" ]; then
+          operation=try-restart
+        else
+          log "deferred: xremap will start in an admitted graphical session"
+          return 0
+        fi ;;
+      *) return 1 ;;
+    esac
+  fi
   systemctl --user "$operation" xremap-atmosphera.service || return 1
   active="$(systemctl --user show xremap-atmosphera.service -p ActiveState --value)" || return 1
   if [ "$operation" = "restart" ] && [ "$active" != "active" ]; then
     log "xremap start did not reach active state; check the user-manager XDG configuration path"
+    return 1
+  fi
+  if [ "$operation" = "try-restart" ] && [ "$active" = "failed" ]; then
+    log "xremap failed during refresh"
     return 1
   fi
   if [ "$operation" = "stop" ] && [ "$active" != "inactive" ]; then

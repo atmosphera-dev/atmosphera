@@ -1,0 +1,11 @@
+[Unit]
+Description=Atmosphera graphical helper lifetime
+PartOf=graphical-session.target
+After=graphical-session.target
+ConditionPathExists=%t/atmosphera-helper-request.json
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/env python3 -B /etc/xdg/quickshell/atmosphera/Scripts/python/src/session/session-helpers.py hold
+TimeoutStartSec=30

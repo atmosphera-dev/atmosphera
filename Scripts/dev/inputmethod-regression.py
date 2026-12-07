@@ -8,7 +8,15 @@ the host. --work must not exist: the script copies TREE to WORK/shell and writes
 the shell profile to WORK/profile. TREE is never modified. --output must not
 exist and receives result.json, trace.txt and the journals.
 
-Profiles. C is defined by a later milestone and exits 3 here.
+These profiles exercise InputMethodService with an external fcitx5 fixture,
+not the installed session unit. Management is off in the copied profile except
+in case 10, which verifies that even with management enabled no raw launch
+is generated (the external owner must be left alone). Use a dedicated guest
+account with no Atmosphera D-Bus redirect;
+session-helpers-regression.py and real installed-session relogins cover the
+managed lifecycle separately.
+
+Profiles. C has only key cases.
   A  fcitx5 running with one group, Default (keyboard-us, keyboard-de,
      keyboard-ru). Case 7: next three times cycles us -> de -> ru -> us.
      Case 14 (M24b): the guest's shipped atmosphera-i18n.kdl is still in
@@ -24,7 +32,7 @@ Profiles. C is defined by a later milestone and exits 3 here.
      input-method-secure-mode.qml) as the only shell-side client.
      Cases 10 and 11 (M24) are niri checks on the guest's own ~/.config/niri.
      Case 10: a fresh profile without atmosphera-i18n.kdl
-     gets atmosphera-input.kdl, the session does not include the i18n file, and
+     gets atmosphera-input.kdl without a raw fcitx5 launch, the session does not include the i18n file, and
      the file shows a combo change within 1 s of the shell applying it. Case 11: with the shipped i18n file
      present, a switch on Alt+Space is skipped and logged, Super+Alt+J is not.
      Case 12: on three shell starts, setIM mozc at the first available state,
@@ -37,9 +45,9 @@ Profiles. C is defined by a later milestone and exits 3 here.
      untouched, its Super+Space conflict is skipped, and importLegacyI18n()
      (run by a fixture with the shell stopped) converts it once; an
      unparseable file is refused without changes.
-  D  fcitx5 not running. The shell's DBus proxy activates org.fcitx.Fcitx5 on
-     its own (the service file in /usr/share/dbus-1/services), so D lets the
-     shell attach to the activated fcitx5, stops it, and then runs case 4.
+  D  fcitx5 not running and Atmosphera management disabled. The shell watches
+     ownership without activating org.fcitx.Fcitx5. Case 4 checks its refusal
+     and confirms that the name stays unowned.
 
 Truth comes from fcitx5 through gdbus, never from the shell. The shell is driven
 through `qs -p <work>/shell/shell.qml ipc call inputmethod ...`. The layout toast
@@ -278,7 +286,9 @@ def setup_work(ctx):
     settings['general']['showChangelogOnStartup'] = False
     # B and C start with the legacy check already done (cases 10-12 keep the shipped file); A starts unchecked
     # (case 14). Key runs never convert the legacy file (the key cases move it aside on niri).
-    settings.setdefault('inputMethod', {})['legacyI18nChecked'] = ctx.profile in ('B', 'C') or ctx.keys
+    im = settings.setdefault('inputMethod', {})
+    im['legacyI18nChecked'] = ctx.profile in ('B', 'C') or ctx.keys
+    im['launchFcitx5'] = False
     (ctx.profile_dir / 'config' / 'settings.json').write_text(json.dumps(settings))
     (ctx.work / 'focus').mkdir()
     (ctx.work / 'focus' / 'probe.qml').write_text(FOCUS_QML)
@@ -463,20 +473,21 @@ def toast_count(ctx):
     return sum(1 for line in journal(ctx).splitlines() if TOAST_MARK in line)
 
 
-def detach_fcitx5(ctx):
-    """Profile D: the shell attached to the activated fcitx5; stop it, then wait for the shell to notice."""
-    ok, took = wait_for(lambda: (shell_state(ctx) or {}).get('available') is True, 30)
-    ctx.trace(f'shell attached to fcitx5: {ok} after {took} s')
-    if not ok:
-        raise SetupError('the shell never saw an activated fcitx5 (D needs one to stop)')
-    for unit in activated_fcitx5_units():
-        sh(['systemctl', '--user', 'stop', unit], timeout=60)
-    ok, took = wait_for(lambda: not fcitx5_running(), 20)
-    ctx.trace(f'fcitx5 stopped: {ok} after {took} s')
-    if not ok:
-        raise SetupError('the activated fcitx5 did not stop')
-    ok, took = wait_for(lambda: (shell_state(ctx) or {}).get('available') is False, 10)
-    ctx.trace(f'shell saw fcitx5 gone: {ok} after {took} s')
+def fcitx5_unowned():
+    # Ask the bus itself, never the fcitx5 destination (which can activate it).
+    bus = 'org.freedesktop.DBus'
+    ownership = sh(['busctl', '--address=' + BUS, 'call', bus, '/org/freedesktop/DBus', bus,
+                    'NameHasOwner', 's', 'org.fcitx.Fcitx5'])
+    if ownership.returncode or ownership.stdout.strip() not in {'b true', 'b false'}:
+        raise SetupError('could not check fcitx5 ownership: ' + ownership.stderr.strip())
+    return ownership.stdout.strip() == 'b false'
+
+
+def require_fcitx5_absent(ctx):
+    """Profile D must stay unowned; stopping a stray owner would hide a regression."""
+    if not fcitx5_unowned() or fcitx5_running() or (shell_state(ctx) or {}).get('available') is not False:
+        raise SetupError('profile D requires an unowned fcitx5 name and an unavailable input method')
+    ctx.trace('profile D: fcitx5 is unowned and the shell reports unavailable')
 
 
 def new_record(cid, title, profile):
@@ -562,6 +573,7 @@ def case4(ctx):
     except ValueError:
         pass
     rec['checks']['state_reports_unavailable'] = bool(state) and state.get('available') is False
+    rec['checks']['no_dbus_activation'] = fcitx5_unowned()
     rec['checks']['shell_alive'] = sh(['systemctl', '--user', 'is-active', '--quiet', ctx.shell_unit]).returncode == 0
     return rec
 
@@ -686,12 +698,12 @@ def bind_lines(lines, combo):
     return [line for line in stripped(lines) if line.startswith(combo + ' ')]
 
 
-def write_im_section(ctx, switches, next_keys=(), legacy=True):
+def write_im_section(ctx, switches, next_keys=(), legacy=True, *, launch_fcitx5=False):
     """The inputMethod section file of the test profile; the shell reloads it on change."""
     path = ctx.profile_dir / 'config' / 'settings' / 'inputMethod.json'
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + '.tmp')
-    tmp.write_text(json.dumps({'switches': switches, 'nextKeys': list(next_keys), 'launchFcitx5': True,
+    tmp.write_text(json.dumps({'switches': switches, 'nextKeys': list(next_keys), 'launchFcitx5': launch_fcitx5,
                                'legacyI18nChecked': legacy}))
     os.replace(tmp, path)
 
@@ -826,13 +838,13 @@ def hypr_binds():
 
 def hypr_bind_loaded(binds, combo, lua):
     """True when Hyprland has the switch bind for combo: locked, not repeating, titled, and running the IPC call.
-    On the Lua route the command is a Lua callback (dispatcher __lua) whose text binds does not show: the
-    generated file's exact line is checked instead."""
+    On the Lua route binds shows a callback (__lua) or typed exec dispatcher,
+    not the command. The exact generated line and real keypress are checked separately."""
     parts = combo.split('+')
     key, mask = parts[-1], sum(HYPR_MODMASK[m.upper()] for m in parts[:-1])
     return any(b.get('key') == key and b.get('modmask') == mask and b.get('locked') is True
                and b.get('repeat') is False and b.get('description') == SWITCH_TITLE
-               and (b.get('dispatcher') == '__lua' if lua else b.get('arg') == SWITCH_SPAWN)
+               and (b.get('dispatcher') in ('__lua', 'HL.Dispatcher(exec_cmd)') if lua else b.get('arg') == SWITCH_SPAWN)
                for b in (binds or []))
 
 
@@ -908,7 +920,7 @@ def case10_wm(ctx):
     _, before_text = wm_config_check(ctx)
     rec['observed']['config_check_before'] = before_text
     combo_a, combo_b = WM_COMBOS[COMP]
-    write_im_section(ctx, [dict(SWITCH_JA, keys=[combo_a])])
+    write_im_section(ctx, [dict(SWITCH_JA, keys=[combo_a])], launch_fcitx5=True)
     restart_shell(ctx, '10')
     expected = wm_bind(route, combo_a, SWITCH_TITLE, 'toggle')
     ok, took = wait_for(lambda: expected in [line.strip() for line in wm_lines(inp)], 30, 0.2)
@@ -918,13 +930,13 @@ def case10_wm(ctx):
     lines = wm_lines(inp)
     rec['observed']['input_file_10'] = lines
     rec['checks']['input_bind_exact'] = expected in [line.strip() for line in lines]
-    rec['checks']['input_fcitx5'] = any('fcitx5' in line for line in lines)
+    rec['checks']['input_has_no_fcitx5_start'] = not any('fcitx5' in line for line in lines)
     rec['checks']['input_header'] = bool(lines) and 'Generated by Atmosphera' in lines[0]
     rec['checks']['i18n_not_recreated'] = not (cfg / 'atmosphera-i18n.kdl').exists()
     _, after_start_text = wm_config_check(ctx)
     rec['observed']['config_check_after_first_start'] = after_start_text
     write_us = time.time_ns() // 1000
-    write_im_section(ctx, [dict(SWITCH_JA, keys=[combo_b])])
+    write_im_section(ctx, [dict(SWITCH_JA, keys=[combo_b])], launch_fcitx5=True)
     new_expected = wm_bind(route, combo_b, SWITCH_TITLE, 'toggle')
     ok, took = wait_for(lambda: new_expected in [line.strip() for line in wm_lines(inp)], 5.0, 0.02)
     file_us = time.time_ns() // 1000
@@ -971,7 +983,7 @@ def case10_niri(ctx):
     if i18n.exists():
         shutil.move(str(i18n), str(aside / NIRI_I18N))
     rec['checks']['i18n_set_aside'] = not i18n.exists()
-    write_im_section(ctx, [dict(SWITCH_JA)])
+    write_im_section(ctx, [dict(SWITCH_JA)], launch_fcitx5=True)
     restart_shell(ctx, '10')
     ok, took = wait_for(lambda: bind_lines(niri_input_lines(), 'Alt+Space'), 30, 0.2)
     rec['checks']['input_file_written'] = ok
@@ -988,7 +1000,7 @@ def case10_niri(ctx):
     rec['checks']['session_includes_input'] = 'include "atmosphera-input.kdl"' in session
     rec['checks']['session_no_i18n'] = 'atmosphera-i18n.kdl' not in session
     rec['checks']['input_header'] = bool(lines) and lines[0].startswith('// Generated by Atmosphera')
-    rec['checks']['input_fcitx5_spawn'] = 'spawn-at-startup "fcitx5"' in stripped(lines)
+    rec['checks']['input_has_no_fcitx5_start'] = not any('fcitx5' in line for line in lines)
     rec['checks']['input_bind_exact'] = BIND_JA in stripped(lines)
     rc, out = niri_validate(NIRI_DIR / NIRI_SESSION)
     rec['checks']['niri_validate_before_change'] = rc == 0
@@ -997,7 +1009,7 @@ def case10_niri(ctx):
     try:
         write_us = time.time_ns() // 1000
         t_write = time.monotonic()
-        write_im_section(ctx, [dict(SWITCH_JA, keys=['Ctrl+Alt+Space'])])
+        write_im_section(ctx, [dict(SWITCH_JA, keys=['Ctrl+Alt+Space'])], launch_fcitx5=True)
         ok, took = wait_for(lambda: bind_lines(niri_input_lines(), 'Ctrl+Alt+Space'), 5.0, 0.02)
         t_seen = time.monotonic()
         file_us = time.time_ns() // 1000
@@ -1661,6 +1673,7 @@ def key_k7a(ctx):
     press(ctx, rec, 'press', 'Alt+Space')
     time.sleep(1.5)
     rec['checks']['fcitx5_still_not_running'] = not fcitx5_running()
+    rec['checks']['no_dbus_activation'] = fcitx5_unowned()
     rec['checks']['state_unavailable'] = (shell_state(ctx) or {}).get('available') is False
     rec['observed']['state_after'] = shell_state(ctx)
     logged, took = wait_for(lambda: any('mozc' in line and 'unavailable' in line for line in journal(ctx).splitlines()),
@@ -1706,6 +1719,7 @@ def key_k7b(ctx):
     time.sleep(1.5)
     rec['checks']['state_unchanged'] = shell_state(ctx) == state_before
     rec['checks']['fcitx5_unchanged'] = fcitx5_running() == fcitx_before
+    rec['checks']['no_dbus_activation'] = fcitx5_unowned()
     rec['checks']['shell_alive'] = is_active(ctx)
     rec['checks']['no_crash'] = not any('TypeError' in line or 'ReferenceError' in line
                                         for line in journal(ctx).splitlines())
@@ -1873,7 +1887,7 @@ def run(args):
                 raise SetupError(f'atmosphera ipc does not reach this shell: {route}')
             result['keys_session'] = keys_session_ready(ctx)
         if args.profile == 'D':
-            detach_fcitx5(ctx)
+            require_fcitx5_absent(ctx)
         for case in cases:
             cid = case_id(case)
             try:

@@ -4,7 +4,6 @@
 // preserved: Alt+Space toggles Japanese (mozc), Ctrl+Space toggles Russian.
 // Both work at the lock screen so you can switch back to English on lock.
 
-spawn-at-startup "fcitx5"
 
 binds {
     Alt+Space   allow-when-locked=true hotkey-overlay-title="Input method: Japanese (mozc)" {

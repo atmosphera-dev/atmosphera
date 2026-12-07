@@ -1375,6 +1375,15 @@
     "subTabLabel": "panels.general.tab-shortcuts"
   },
   {
+    "labelKey": "panels.general.input-method-management-title",
+    "descriptionKey": "panels.general.input-method-management-description",
+    "widget": "NToggle",
+    "tab": 0,
+    "tabLabel": "common.general",
+    "subTab": 2,
+    "subTabLabel": "panels.general.tab-shortcuts"
+  },
+  {
     "labelKey": "panels.general.input-method-target-label",
     "descriptionKey": null,
     "widget": "NComboBox",
