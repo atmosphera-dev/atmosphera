@@ -6,7 +6,13 @@ Atmosphera 0.13.0 could not be installed alongside current Arch Hyprland
 because both packages shipped `hyprland-session.target`. Atmosphera no
 longer ships it. Most catalog plugins now require Atmosphera 0.14.0, so
 upgrade Atmosphera before installing them from Settings > Plugins.
-Manual installs also need `qt6-imvqml` 0.1.9 or newer (`cd25010d0`).
+Manual installs also need `qt6-imvqml` 0.1.10 or newer.
+
+### 2026-12-07
+
+**Fixes**
+
+- Fix plugin installs failing when idle catalog icons exhaust the open-file limit (ImvQml `be7d013`).
 
 ### 2026-12-06
 
