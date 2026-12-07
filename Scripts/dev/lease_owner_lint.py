@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Reject direct desktop lease operations outside their owners (not a sandbox)."""
 import argparse
+import ast
+from dataclasses import dataclass
 import io
 import os
 from pathlib import Path
@@ -23,9 +25,25 @@ DISCOVERING = r'(?<![\w$])discovering(?![\w$])'
 METHODS = r'StartDiscovery|StopDiscovery|Inhibit|UnInhibit'
 SCREENSAVER = 'org.freedesktop.ScreenSaver'
 EXECUTABLES = r'systemd-inhibit|wlsunset'
-SHELL_COMMAND = re.compile(
-    rf'(?:^|[;&|(`=])\s*[@:+!-]*(?:(?:exec|env|command|sudo|[\w]+=[^\s]+)\s+)*'
-    rf'[\'\"]?(?:[\w./-]+/)?(?P<name>{EXECUTABLES})(?=\s|$|[\'\";&|)`])', re.M)
+SHELL_TOKEN = re.compile(r'''(?P<boundary>[;&|()\n`])|(?P<comment>\#[^\n]*)|'''
+                         r'''(?P<word>(?:'[^']*'|"(?:\\.|[^"\\])*"|\\[\s\S]|[^\s;&|()'"`\\])+)|'''
+                         r'''(?P<invalid>['"\\])''')
+EXEC_KEY = re.compile(r'^([ \t]*Exec(?:Start(?:Pre|Post)?|Stop(?:Post)?|Reload|Condition)?[ \t]*=[ \t]*)([@:+!|\-]*)', re.M)
+ENV_ASSIGNMENT = re.compile(r'[A-Za-z_]\w*=')
+SHELLS = {'sh', 'bash', 'dash', 'zsh', 'ksh', 'fish'}
+# Short switches, long switches, and options taking a value (not argv).
+LAUNCH_OPTIONS = {
+    'setsid': ('cfw', {'--ctty', '--fork', '--wait'}, set()),
+    'nohup': ('', set(), set()),
+    'env': ('i0v', {'--ignore-environment', '--null', '--debug'},
+            {'-u', '--unset', '-C', '--chdir', '-S', '--split-string', '-a', '--argv0'}),
+    'exec': ('cl', set(), {'-a'}),
+    'command': ('p', set(), set()),
+    'sudo': ('bEHnPS', {'--background', '--preserve-env', '--set-home', '--non-interactive', '--stdin'},
+             {'-u', '--user', '-g', '--group', '-D', '--chdir', '-R', '--chroot'}),
+}
+SHELL_OPTIONS = ('abefhiklmnprsuvxBCEHPT', {'--login', '--noprofile', '--norc', '--posix', '--restricted'},
+                 {'-o', '+o', '-O', '+O', '--rcfile', '--init-file'})
 LITERAL = r'(?P<quote>[\'\"`])(?P<value>(?:\\.|(?!(?P=quote))[^\\\n])*)(?P=quote)'
 ARRAY_ARGUMENT = re.compile(r',\s*' + LITERAL)
 COMMAND_CALL = re.compile(r'\b(?:shell|os\.(?:system|popen)|subprocess\.'
@@ -75,41 +93,185 @@ def idle_inhibit(args):
     return 'idle' in resource.split(':')
 
 
-def shell_commands(text):
-    for match in SHELL_COMMAND.finditer(text):
-        end = match.end('name')
-        if text[end:end + 1] in {'"', "'"}:
-            end += 1
-        tail = re.split(r'[\n;&|`)]', text[end:], maxsplit=1)[0]
+@dataclass(frozen=True)
+class LaunchWord:
+    value: str
+    offset: int
+
+
+def shell_vectors(text, offset):
+    """Split literal shell words, keeping quoted separators inside their word."""
+    words = []
+    valid = True
+    for match in SHELL_TOKEN.finditer(text):
+        if match.lastgroup == 'boundary':
+            if words and valid:
+                yield words
+            words, valid = [], True
+        elif match.lastgroup == 'word' and valid:
+            raw = match.group()
+            try:
+                values = shlex.split(raw.replace('\\\n', ''))
+            except ValueError:
+                valid = False
+                continue
+            words.extend(LaunchWord(value, offset + match.start()) for value in values)
+        elif match.lastgroup == 'invalid':
+            valid = False
+    if words and valid:
+        yield words
+
+
+def launcher_options(words, name):
+    """Return the first operand and parsed options, or None for unknown syntax."""
+    short, long, with_value = SHELL_OPTIONS if name in SHELLS else LAUNCH_OPTIONS[name]
+    options = {}
+    i = 0
+    while i < len(words):
+        raw = words[i].value
+        if raw == '--':
+            return i + 1, options
+        if raw == '-' and name == 'env':
+            i += 1
+            continue
+        if len(raw) < 2 or not (raw.startswith('-') or (name in SHELLS and raw.startswith('+'))):
+            break
+        i += 1
+        if raw.startswith('--'):
+            key, equal, value = raw.partition('=')
+            parts = [(key, LaunchWord(value, words[i - 1].offset) if equal else None)]
+        else:
+            parts = []
+            for j, letter in enumerate(raw[1:], 2):
+                key = raw[0] + letter
+                tail = raw[j:]
+                parts.append((key, LaunchWord(tail, words[i - 1].offset) if key in with_value and tail else None))
+                if key in with_value:
+                    break
+        for key, value in parts:
+            if key in with_value:
+                if value is None:
+                    if i == len(words):
+                        return None
+                    value = words[i]
+                    i += 1
+                options[key] = value
+            elif value is None and (key in long or (len(key) == 2 and key[1] in short)):
+                continue
+            elif name in SHELLS and key == '-c':
+                options[key] = None
+            else:
+                # Probe/help flags and unsupported options don't give us argv.
+                return None
+        if name in SHELLS and '-c' in options:
+            break
+        if '-S' in options or '--split-string' in options:
+            break
+    return i, options
+
+
+def normalize_launcher(words):
+    """Yield executable argv from literal words in either source format.
+
+    Follow only known launcher syntax; ordinary program arguments are never
+    reinterpreted as commands. Inline shell scripts use the same normalizer.
+    """
+    while words:
+        command, *args = words
+        name = command.value.rsplit('/', 1)[-1]
+        if command.value == '!' or ENV_ASSIGNMENT.match(command.value):
+            words = args
+            continue
+        if name not in LAUNCH_OPTIONS and name not in SHELLS:
+            yield command.offset, name, [arg.value for arg in args]
+            return
+        parsed = launcher_options(args, name)
+        if parsed is None:
+            return
+        index, options = parsed
+        words = args[index:]
+        if name in SHELLS:
+            if '-c' in options and words:
+                yield from shell_commands(words[0].value, offset=words[0].offset)
+            return
+        split = options.get('-S') or options.get('--split-string')
+        if split is not None:
+            # env splits its argument; it does not interpret shell operators.
+            try:
+                words = [LaunchWord(value, split.offset) for value in shlex.split(split.value)] + words
+            except ValueError:
+                return
+
+
+def shell_expansions(text):
+    """Find outer command/arithmetic expansion spans without unquoting words."""
+    # Per frame: start, closing delimiter, whether arithmetic, grouping depth, quote.
+    frames = [[-1, '', False, 0, '']]
+    i = 0
+    while i < len(text):
+        start, close, arithmetic, depth, quote = frames[-1]
+        char = text[i]
+        if quote == "'":
+            if char == "'":
+                frames[-1][4] = ''
+        elif char == '\\':
+            i += 2
+            continue
+        elif not quote and close == char and depth == 0:
+            frames.pop()
+            if len(frames) == 1:
+                begin = start + (1 if char == '`' else 2)
+                yield start, i + 1, begin, i, arithmetic
+        elif not quote and char in "'\"":
+            frames[-1][4] = char
+        elif quote == char:
+            frames[-1][4] = ''
+        elif char == '`' or text.startswith('$(', i):
+            frames.append([i, '`' if char == '`' else ')', text.startswith('$((', i), 0, ''])
+            i += char == '$'
+        elif not quote and char == '#' and (i == 0 or text[i - 1] in ' \t\n;|&()'):
+            end = text.find('\n', i)
+            i = len(text) if end == -1 else end
+            continue
+        elif not quote and close == ')':
+            frames[-1][3] += (char == '(') - (char == ')')
+        i += 1
+
+
+def shell_commands(text, *, offset=0, exec_key=False, expansions_only=False):
+    if exec_key:
+        text = mask(text, (match.span() for match in EXEC_KEY.finditer(text)))
+    expansions = list(shell_expansions(text))
+    if expansions:
+        for _, _, begin, end, arithmetic in expansions:
+            # Arithmetic contents are not commands, but can contain substitutions.
+            yield from shell_commands(text[begin:end], offset=offset + begin, expansions_only=arithmetic)
+        # Use an inert word, not whitespace: expansion output is an operand,
+        # and removing it could promote a later argument into command position.
+        chars = list(text)
+        for start, end, _, _, _ in expansions:
+            chars[start:end] = '_' * (end - start)
+        text = ''.join(chars)
+    if not expansions_only:
+        for argv in shell_vectors(text, offset):
+            yield from normalize_launcher(argv)
+
+
+def literal_word(match):
+    if match.group('quote') == '`':
+        value = match.group('value')
+    else:
         try:
-            args = shlex.split(tail, comments=True)
-        except ValueError:
-            # A dynamic argument is outside this static check's coverage.
-            continue
-        yield match.start('name'), match.group('name'), args
+            value = ast.literal_eval(match.group('quote') + match.group('value') + match.group('quote'))
+        except (SyntaxError, ValueError):
+            value = match.group('value')
+    return LaunchWord(value, match.start('value'))
 
 
-def argv_commands(argv):
-    """Inspect the command position, not program names passed as arguments."""
-    args = iter(argv)
-    for arg in args:
-        name = arg.group('value').rsplit('/', 1)[-1]
-        if name in {'env', 'exec', 'sudo', 'command'} or re.match(r'\w+=', arg.group('value')):
-            continue
-        if re.fullmatch(EXECUTABLES, name):
-            yield arg.start('value'), name, [item.group('value') for item in args]
-        elif name in {'sh', 'bash', 'dash', 'zsh', 'ksh', 'fish'}:
-            flag, script = next(args, None), next(args, None)
-            if flag and script and re.fullmatch(r'-[A-Za-z]*c[A-Za-z]*', flag.group('value')):
-                for offset, program, arguments in shell_commands(script.group('value')):
-                    yield script.start('value') + offset, program, arguments
-        break
-
-
-def commands_in_source(text, shell_source):
+def commands_in_source(text, suffix):
     """Recognize literal command vectors and commands in shell source/snippets."""
-    if shell_source:
-        yield from shell_commands(text)
+    if suffix not in QML | {'.py'}:
+        yield from shell_commands(text, exec_key=suffix in {'.desktop', '.service'})
         return
     end = 0
     for match in re.finditer(LITERAL, text):
@@ -121,10 +283,10 @@ def commands_in_source(text, shell_source):
             while argument := ARRAY_ARGUMENT.match(text, end):
                 argv.append(argument)
                 end = argument.end()
-            yield from argv_commands(argv)
+            yield from normalize_launcher([literal_word(arg) for arg in argv])
         elif COMMAND_CALL.search(before):
-            for offset, name, args in shell_commands(match.group('value')):
-                yield match.start('value') + offset, name, args
+            word = literal_word(match)
+            yield from shell_commands(word.value, offset=word.offset)
 
 
 def conditional_colons(code):
@@ -179,8 +341,8 @@ def hits(path, source):
         elif SCREENSAVER in text and (quoted or direct or shell_source or text[:start].endswith(SCREENSAVER + '.')):
             yield start, 'screensaver', name
 
-    for offset, name, args in commands_in_source(text, shell_source):
-        if name == 'wlsunset' or idle_inhibit(args):
+    for offset, name, args in commands_in_source(text, path.suffix):
+        if name == 'wlsunset' or (name == 'systemd-inhibit' and idle_inhibit(args)):
             yield offset, name, name
 
 
