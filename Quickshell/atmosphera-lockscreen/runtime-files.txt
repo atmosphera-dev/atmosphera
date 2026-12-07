@@ -20,7 +20,9 @@ Commons/SettingsStore.qml
 Commons/ShellState.qml
 Commons/Style.qml
 Commons/Time.qml
+Helpers/AsyncLease.js
 Helpers/BluetoothUtils.js
+Helpers/BusLease.qml
 Helpers/ColorsConvert.js
 Helpers/ImageBytes.js
 Helpers/ImageTextSources.js
