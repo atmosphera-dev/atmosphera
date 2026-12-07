@@ -1,0 +1,149 @@
+import QtQuick
+import Quickshell
+import "Services/Location"
+import "Mocks"
+
+Scope {
+  function autoCommand(latitude, longitude) {
+    return ["wlsunset", "-t", "3000", "-T", "6500", "-l", latitude, "-L", longitude, "-d", 900];
+  }
+
+  function reset() {
+    const params = NightLightService.params;
+    params.enabled = false;
+    params.autoSchedule = true;
+    params.manualSunset = "18:00";
+    LocationService.coordinatesReady = false;
+    LocationService.stableLatitude = 47;
+    LocationService.stableLongitude = -122;
+    Trace.processCalls = [];
+  }
+
+  function disableWhileGeocoding() {
+    const params = NightLightService.params;
+    Trace.processCalls = [];
+
+    params.enabled = true;
+    Trace.expect(Trace.processCalls, []);
+    LocationService.coordinatesReady = true;
+    const first = autoCommand("47", "-122");
+    Trace.expect(Trace.processCalls, [[first, false]]);
+
+    LocationService.coordinatesReady = false;
+    NightLightService.runnerFailed("test failure");
+    Trace.retryTimer.expire();
+    Trace.expect(Trace.processCalls, [[first, false]]);
+    params.enabled = false;
+    Trace.expect(NightLightService.lastCommand, []);
+    Trace.expect(NightLightService._crashCount, 0);
+    Trace.expect(Trace.processCalls, [[first, false], [null, false]]);
+
+    LocationService.stableLatitude = 48;
+    LocationService.stableLongitude = -123;
+    LocationService.coordinatesReady = true;
+    NightLightService.retryCurrentCommand();
+    NightLightService.runnerFailed("late exit");
+    // The readiness handler can ask the lease to stay disabled, but may not
+    // ask for a child or retry after disable.
+    Trace.expect(Trace.processCalls, [[first, false], [null, false], [null, false]]);
+    Trace.expect(NightLightService._crashCount, 0);
+
+    params.enabled = true;
+    NightLightService.runnerFailed("test failure");
+    Trace.retryTimer.expire();
+    const current = autoCommand("48", "-123");
+    Trace.expect(Trace.processCalls, [[first, false], [null, false], [null, false], [current, false], [current, false], "retry"]);
+    Trace.expect(NightLightService._crashCount, 1);
+    NightLightService.runnerStarted(current);
+    Trace.expect(NightLightService._crashCount, 0);
+  }
+
+  function preservesManualBackoffOnSameCommand() {
+    const params = NightLightService.params;
+    const command = ["wlsunset", "-t", "3000", "-T", "6500", "-S", "23:59", "-s", "00:00", "-d", 1];
+    params.autoSchedule = false;
+    Trace.expect(Trace.processCalls, [[null, false]]);
+    Trace.processCalls = [];
+    params.enabled = true;
+    NightLightService.runnerStarted(command);
+    params.manualSunrise = "07:00";
+    // Reapplying without a failure must neither replace nor retry the child.
+    Trace.expect(Trace.processCalls, [[command, false], [command, false]]);
+
+    NightLightService.runnerFailed("child exited");
+    params.manualSunset = "19:00";
+    Trace.expect(Trace.processCalls, [[command, false], [command, false], [command, false]]);
+    Trace.retryTimer.expire();
+    Trace.expect(Trace.processCalls, [[command, false], [command, false], [command, false], [command, false], "retry"]);
+    Trace.expect(NightLightService._crashCount, 1);
+  }
+
+  function retriesWhenUnchangedCoordinatesReturn() {
+    const command = autoCommand("47", "-122");
+    NightLightService.params.enabled = true;
+    LocationService.coordinatesReady = true;
+    NightLightService.runnerStarted(command);
+    LocationService.coordinatesReady = false;
+    NightLightService.runnerFailed("child exited");
+
+    // Readiness before expiry must not retry early; loss at expiry must
+    // preserve an already-earned retry until coordinates return again.
+    LocationService.coordinatesReady = true;
+    Trace.expect(Trace.processCalls, [[command, false], [command, false]]);
+    LocationService.coordinatesReady = false;
+    Trace.retryTimer.expire();
+    Trace.expect(Trace.processCalls, [[command, false], [command, false]]);
+    LocationService.coordinatesReady = true;
+    Trace.expect(Trace.processCalls, [[command, false], [command, false], [command, false], "retry"]);
+    NightLightService.apply();
+    Trace.expect(Trace.processCalls, [[command, false], [command, false], [command, false], "retry", [command, false]]);
+  }
+
+  function enforcesRetryBudget() {
+    const command = autoCommand("47", "-122");
+    NightLightService.params.enabled = true;
+    LocationService.coordinatesReady = true;
+    const expected = [[command, false]];
+    for (let attempt = 0; attempt < NightLightService._maxCrashes; attempt++) {
+      NightLightService.runnerFailed("could not start child");
+      Trace.retryTimer.expire();
+      expected.push([command, false], "retry");
+      Trace.expect(Trace.processCalls, expected);
+    }
+    NightLightService.runnerFailed("could not start child");
+    Trace.retryTimer.expire();
+    LocationService.coordinatesReady = false;
+    LocationService.coordinatesReady = true;
+    expected.push([command, false]);
+    Trace.expect(Trace.processCalls, expected);
+  }
+
+  function dropsRetryForSupersededCommand() {
+    const first = autoCommand("47", "-122");
+    NightLightService.params.enabled = true;
+    LocationService.coordinatesReady = true;
+    LocationService.coordinatesReady = false;
+    NightLightService.runnerFailed("child exited");
+    Trace.retryTimer.expire();
+    LocationService.stableLatitude = 48;
+    LocationService.coordinatesReady = true;
+    Trace.expect(Trace.processCalls, [[first, false], [autoCommand("48", "-122"), false]]);
+  }
+
+  Component.onCompleted: {
+    const cases = [disableWhileGeocoding, preservesManualBackoffOnSameCommand, retriesWhenUnchangedCoordinatesReturn, enforcesRetryBudget, dropsRetryForSupersededCommand];
+    let failed = false;
+    for (const run of cases) {
+      try {
+        reset();
+        run();
+      } catch (error) {
+        failed = true;
+        console.error(run.name, error.stack, String(error));
+      }
+    }
+    if (!failed)
+      console.info("PASS lease-night-light");
+    Qt.callLater(Qt.quit);
+  }
+}

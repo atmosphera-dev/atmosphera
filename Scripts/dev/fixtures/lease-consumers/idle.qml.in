@@ -1,0 +1,42 @@
+import QtQuick
+import Quickshell
+import "Services/Power"
+import "Mocks"
+
+Scope {
+  function inhibitAndSwitchBackends() {
+    const service = IdleInhibitorService;
+    const command = ["systemd-inhibit", "--what=idle", "--why=audio A", "--mode=block", "sleep", "infinity"];
+    const path = "/org/freedesktop/ScreenSaver";
+    const hold = ["screensaver", "org.freedesktop.ScreenSaver", path, { key: "audio A", reason: "audio A" }];
+    const release = ["screensaver", "org.freedesktop.ScreenSaver", path, null];
+
+    Trace.expect(service.addInhibitor("audio-a", "audio A"), true);
+    Trace.expect(service.addInhibitor("audio-b", "audio B"), true);
+    Trace.expect(service.removeInhibitor("audio-a"), true);
+    Trace.expect(Trace.processCalls, [[command, false]]);
+    Trace.expect(Trace.busCalls, [hold]);
+
+    service.nativeInhibitorAvailable = true;
+    Trace.expect(service.isInhibited, true);
+    Trace.expect(Trace.processCalls, [[command, false], [null, false]]);
+    Trace.expect(Trace.busCalls, [hold]);
+    service.nativeInhibitorAvailable = false;
+    Trace.expect(Trace.processCalls, [[command, false], [null, false], [command, false]]);
+
+    Trace.expect(service.removeInhibitor("audio-b"), true);
+    Trace.expect(service.isInhibited, false);
+    Trace.expect(Trace.busCalls, [hold, release]);
+    Trace.expect(Trace.processCalls, [[command, false], [null, false], [command, false], [null, false]]);
+  }
+
+  Component.onCompleted: {
+    try {
+      inhibitAndSwitchBackends();
+      console.info("PASS lease-idle");
+    } catch (error) {
+      console.error(error.stack, String(error));
+    }
+    Qt.callLater(Qt.quit);
+  }
+}

@@ -24,7 +24,6 @@ Item {
   // Configuration for shared use (e.g. by BluetoothPanel)
   property bool showOnlyLists: false
 
-  readonly property bool isScanningActive: BluetoothService.scanningActive
   readonly property bool isDiscoverable: BluetoothService.discoverable
 
   // Device lists with local filtering logic
@@ -86,6 +85,14 @@ Item {
 
   // Combined visibility check: tab must be visible AND the window must be visible
   readonly property bool effectivelyVisible: root.visible && Window.window && Window.window.visible
+  readonly property bool wantsDiscovery: effectivelyVisible && !showOnlyLists
+
+  function reportDiscoveryDemand() {
+    BluetoothService.setScanDemand(root, wantsDiscovery);
+  }
+
+  onWantsDiscoveryChanged: reportDiscoveryDemand()
+  Component.onCompleted: reportDiscoveryDemand()
 
   Connections {
     target: BluetoothService
@@ -109,17 +116,11 @@ Item {
   function _updateScanningState() {
     if (effectivelyVisible && BluetoothService.enabled && !showOnlyLists) {
       Logger.d("BluetoothPrefs", "Panel/tab active");
-      if (!isScanningActive) {
-        BluetoothService.setScanActive(true);
-      }
       if (!Settings.data.network.disableDiscoverability && !isDiscoverable) {
         BluetoothService.setDiscoverable(true);
       }
     } else {
       Logger.d("BluetoothPrefs", "Panel/tab inactive");
-      if (isScanningActive && !showOnlyLists) {
-        BluetoothService.setScanActive(false);
-      }
       if (isDiscoverable && !showOnlyLists) {
         BluetoothService.setDiscoverable(false);
       }
@@ -128,9 +129,7 @@ Item {
 
   Component.onDestruction: {
     // Ensure scanning is stopped when component is closed
-    if (isScanningActive && !showOnlyLists) {
-      BluetoothService.setScanActive(false);
-    }
+    BluetoothService.setScanDemand(root, false);
     // Ensure discoverable is disabled when component is closed
     if (isDiscoverable && !showOnlyLists) {
       BluetoothService.setDiscoverable(false);

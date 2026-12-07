@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers" as Helpers
 import qs.Commons
 import qs.Services.UI
 
@@ -16,9 +17,7 @@ Singleton {
   // Crash tracking for auto-restart
   property int _crashCount: 0
   property int _maxCrashes: 5
-
-  // Manual schedule tracking
-  property bool _manualNightPhase: false
+  property bool _retryDue: false
 
   // Kill any stale wlsunset processes on startup to prevent issues after shell restart
   Component.onCompleted: {
@@ -42,16 +41,7 @@ Singleton {
     id: restartTimer
     interval: 2000
     repeat: false
-    onTriggered: {
-      if (root.params.enabled && !runner.running) {
-        Logger.w("NightLight", "Restarting after crash...");
-        if (root.isManualMode()) {
-          root.applyManualSchedule();
-        } else {
-          runner.running = true;
-        }
-      }
-    }
+    onTriggered: root.retryCurrentCommand()
   }
 
   Timer {
@@ -103,13 +93,11 @@ Singleton {
 
   function applyManualSchedule() {
     if (!params.enabled) {
-      manualScheduleTimer.stop();
-      runner.running = false;
+      disableRunner();
       return;
     }
 
     var night = isCurrentlyNight();
-    _manualNightPhase = night;
 
     if (night) {
       var cmd = ["wlsunset"];
@@ -118,16 +106,10 @@ Singleton {
       cmd.push("-s", "00:00");
       cmd.push("-d", 1);
 
-      if (JSON.stringify(cmd) !== JSON.stringify(lastCommand) || !runner.running) {
-        lastCommand = cmd;
-        runner.command = cmd;
-        runner.running = false;
-        runner.running = true;
-      }
+      setRunnerCommand(cmd);
       Logger.i("NightLight", "Manual schedule: night phase - wlsunset forced on");
     } else {
-      lastCommand = [];
-      runner.running = false;
+      setRunnerCommand(null);
       Logger.i("NightLight", "Manual schedule: day phase - wlsunset stopped");
     }
 
@@ -138,15 +120,18 @@ Singleton {
   }
 
   function apply(force = false) {
+    if (!params.enabled) {
+      disableRunner();
+      return;
+    }
+
     // If using LocationService, wait for it to be ready
-    if (!params.forced && params.autoSchedule && !LocationService.coordinatesReady) {
+    if (!readyToStart()) {
       return;
     }
 
     // Manual mode: handle scheduling ourselves
-    if (isManualMode() && params.enabled) {
-      _crashCount = 0;
-      restartTimer.stop();
+    if (isManualMode()) {
       applyManualSchedule();
       return;
     }
@@ -154,17 +139,43 @@ Singleton {
     // Not in manual mode - clean up manual timer
     manualScheduleTimer.stop();
 
-    var command = buildCommand();
+    setRunnerCommand(buildCommand(), force);
+  }
 
-    // Compare with previous command to avoid unnecessary restart
-    if (force || JSON.stringify(command) !== JSON.stringify(lastCommand)) {
-      lastCommand = command;
-      runner.command = command;
+  function readyToStart() {
+    return params.forced || !params.autoSchedule || LocationService.coordinatesReady;
+  }
 
-      // Set running to false so it may restart below if still enabled
-      runner.running = false;
+  function setRunnerCommand(command, replace = false) {
+    // Retry belongs to the failed command. Reapplying the same command
+    // preserves backoff, but replacing or withdrawing it cancels recovery.
+    if (replace || JSON.stringify(command || []) !== JSON.stringify(lastCommand)) {
+      restartTimer.stop();
+      _retryDue = false;
     }
-    runner.running = params.enabled;
+    lastCommand = command || [];
+    runner.setCommand(command, replace);
+    if (_retryDue) {
+      _retryDue = false;
+      Logger.w("NightLight", "Restarting after crash...");
+      runner.retry();
+    }
+  }
+
+  function disableRunner() {
+    manualScheduleTimer.stop();
+    resumeRetryTimer.stop();
+    _crashCount = 0;
+    setRunnerCommand(null);
+  }
+
+  function retryCurrentCommand() {
+    if (!params.enabled || lastCommand.length === 0)
+      return;
+    // Keep the retry due if apply() is waiting for coordinates; the next
+    // ready apply will consume it only if this is still the wanted command.
+    _retryDue = true;
+    apply();
   }
 
   function buildCommand() {
@@ -246,45 +257,26 @@ Singleton {
     }
   }
 
-  // Foreground process runner
-  Process {
+  Helpers.ProcessLease {
     id: runner
-    running: false
-    onStarted: {
-      Logger.i("NightLight", "Wlsunset started:", runner.command);
-      // Reset crash count on successful start
-      if (root._crashCount > 0) {
-        root._crashCount = 0;
-      }
-    }
-    onExited: function (code, status) {
-      if (root.params.enabled && root.isManualMode()) {
-        // Manual mode: only treat as crash if we're in the night phase
-        if (root._manualNightPhase) {
-          root._crashCount++;
-          if (root._crashCount <= root._maxCrashes) {
-            Logger.w("NightLight", "Wlsunset exited unexpectedly during manual night phase (code: " + code + "), restarting in 2s... (attempt " + root._crashCount + "/" + root._maxCrashes + ")");
-            restartTimer.start();
-          } else {
-            Logger.e("NightLight", "Wlsunset crashed too many times (" + root._maxCrashes + "), giving up");
-          }
-        } else {
-          Logger.i("NightLight", "Wlsunset exited (manual day phase):", code, status);
-          root._crashCount = 0;
-        }
-      } else if (root.params.enabled) {
-        // Non-manual mode: any exit while enabled is a crash
-        root._crashCount++;
-        if (root._crashCount <= root._maxCrashes) {
-          Logger.w("NightLight", "Wlsunset exited unexpectedly (code: " + code + "), restarting in 2s... (attempt " + root._crashCount + "/" + root._maxCrashes + ")");
-          restartTimer.start();
-        } else {
-          Logger.e("NightLight", "Wlsunset crashed too many times (" + root._maxCrashes + "), giving up");
-        }
-      } else {
-        Logger.i("NightLight", "Wlsunset exited (disabled):", code, status);
-        root._crashCount = 0;
-      }
+    onStarted: command => root.runnerStarted(command)
+    onFailed: error => root.runnerFailed(error)
+  }
+
+  function runnerStarted(command) {
+    Logger.i("NightLight", "Wlsunset started:", command);
+    _crashCount = 0;
+  }
+
+  function runnerFailed(error) {
+    if (!params.enabled || lastCommand.length === 0)
+      return;
+    _crashCount++;
+    if (_crashCount <= _maxCrashes) {
+      Logger.w("NightLight", error + ", restarting in 2s... (attempt " + _crashCount + "/" + _maxCrashes + ")");
+      restartTimer.start();
+    } else {
+      Logger.e("NightLight", "Wlsunset crashed too many times (" + _maxCrashes + "), giving up");
     }
   }
 }

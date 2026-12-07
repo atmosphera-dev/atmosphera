@@ -4,6 +4,48 @@
 // Recompiling inline QML per invocation retains native compilation state even
 // after the child is destroyed. Only the component is shared, not its children.
 var childComponent = null;
+var streamComponent = null;
+
+// Run a cooperative foreground worker. Its stdin stays open for the entire
+// ownership window. The caller owns the exact returned child and closes stdin
+// to revoke; the worker determines when cleanup is complete and exits.
+function open(parent, command, receive, complete) {
+    if (streamComponent === null)
+        streamComponent = Qt.createComponent(Qt.resolvedUrl("OwnedProcessStream.qml"));
+    const process = streamComponent.createObject(parent, {command: command});
+    if (!process)
+        throw new Error(streamComponent.errorString());
+    let terminal = false;
+    let started = false;
+
+    function finish(error) {
+        if (terminal)
+            return;
+        terminal = true;
+        process.destroy();
+        complete(error);
+    }
+
+    function observeStarted() {
+        started = true;
+    }
+
+    function observeRunning() {
+        if (!started && !process.running)
+            finish("Worker failed to start");
+    }
+
+    function observeExit(code, status) {
+        finish(code === 0 && status === 0 ? "" : "Worker failed (exit " + code + ", status " + status + ")");
+    }
+
+    process.received.connect(receive);
+    process.started.connect(observeStarted);
+    process.runningChanged.connect(observeRunning);
+    process.exited.connect(observeExit);
+    process.running = true;
+    return process;
+}
 
 // A fresh child/collectors per invocation. No queue, retries, caller state or
 // settings payload in command construction. The parent owns stage settlement.

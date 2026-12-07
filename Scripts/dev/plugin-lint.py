@@ -15,6 +15,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import action_catalog
+import lease_owner_lint
 
 VERSION = re.compile(r"^\d+\.\d+\.\d+$")
 MINIMUM_FIELDS = ("minAtmospheraVersion", "minNoctaliaVersion")
@@ -316,6 +317,8 @@ def lint(root, shell=SHELL_ROOT, changes=None, qml_dir="/usr/lib/qt6/qml", paths
         # dependency graph. Changed mode selects entire plugins above.
         plugin_id = manifest.get("id") if manifest.get("id") == path.parent.name else "<invalid manifest id>"
         errors.extend(source_policy_errors(path.parent, plugin_id, policy_files, retired_warnings))
+        errors.extend(f"{path.parent / file}:{line}: {message}"
+                      for file, line, message in lease_owner_lint.scan(path.parent.resolve()))
         for file in files:
             if file.is_symlink() or not file.is_file():
                 continue
