@@ -2213,13 +2213,16 @@ Singleton {
               };
               _retiringPlugins[pluginId] = retirement;
               root.pluginPresentationInvalidated(pluginId);
-              if (!plugin) {
-                Logger.w("PluginService", "Plugin not loaded:", pluginId);
-                retirement.notified = true;
-                root._settlePluginUnload(pluginId);
-                return;
-              }
+              // A pending load or settings owner can need retirement without a runtime.
+              if (plugin)
+                root._unloadRegisteredRuntime(pluginId, plugin, preserveSettings);
+              retirement.notified = true;
+              root._settlePluginUnload(pluginId);
+              if (plugin)
+                Logger.i("PluginService", "Unloaded plugin:", pluginId);
+            }
 
+            function _unloadRegisteredRuntime(pluginId, plugin, preserveSettings) {
               Logger.i("PluginService", "Unloading plugin:", pluginId);
 
               // The API can outlive the subscription while preferences settle.
@@ -2276,9 +2279,6 @@ Singleton {
               delete remaining[pluginId];
               root.loadedPlugins = remaining;
               root.pluginUnloaded(pluginId);
-              retirement.notified = true;
-              root._settlePluginUnload(pluginId);
-              Logger.i("PluginService", "Unloaded plugin:", pluginId);
             }
 
             // Create plugin API object with pre-loaded settings and translations
