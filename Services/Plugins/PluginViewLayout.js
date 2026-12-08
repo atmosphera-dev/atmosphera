@@ -111,6 +111,17 @@ function prepareCapture(api, item, callback, detached = null) {
   return typeof callback === "function" && shellRequestsFor(api, item, detached)?.prepareCapture?.(item, callback) === true;
 }
 
+function requestCalendarMonth(api, item, options, callback) {
+  const host = shellRequestsFor(api, item, null);
+  if (!host || typeof callback !== "function")
+    return false;
+  const view = host.view, screen = host.screen, key = host.placementKey;
+  function currentOrigin() {
+    return !!host && host.view === view && host.screen === screen && host.placementKey === key && shellRequestsFor(api, item, null) === host;
+  }
+  return host.requestCalendarMonth?.(item, options, callback, currentOrigin) === true;
+}
+
 function tooltipDirection(edge) {
   switch (edge) {
   case "left": return "right";

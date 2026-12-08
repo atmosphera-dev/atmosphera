@@ -1,4 +1,5 @@
 import QtQuick
+import "../Location/Calendar/CalendarMonth.js" as CalendarMonth
 import "PluginShellRequests.js" as ShellRequests
 import "PluginSurface.js" as Surface
 
@@ -23,6 +24,7 @@ QtObject {
   readonly property string dataDir: ""
   readonly property var mainInstance: null
   readonly property var panelOpenScreen: null
+  readonly property var _calendarRequests: new Map()
 
   function contains(item): bool {
     if (!boundary || !(item instanceof Item))
@@ -114,6 +116,52 @@ QtObject {
 
   function prepareCapture(item, callback = undefined): bool {
     return typeof callback === "function" && invoke("prepareCapture", item, [callbackFor(item, callback)]);
+  }
+
+  function requestCalendarMonth(item: Item, options, callback): bool {
+    const month = CalendarMonth.range(options);
+    if (!month || typeof callback !== "function" || !current(item))
+      return false;
+    const request = {
+      month,
+      callback
+    };
+    _calendarRequests.set(item, request);
+    const api = root;
+    Qt.callLater(function deliverMonth() {
+      api?._deliverCalendarMonth(item, request);
+    });
+    return true;
+  }
+
+  function _deliverCalendarMonth(item, request): void {
+    if (_calendarRequests.get(item) !== request)
+      return;
+    if (!current(item)) {
+      _calendarRequests.delete(item);
+      return;
+    }
+    const month = request.month;
+    let events = [], status = "ready";
+    try {
+      const feed = hooks?.calendarMonthAppointments;
+      if (typeof feed === "function") {
+        events = feed.call(hooks, item, Object.freeze({
+                                                        year: month.year,
+                                                        month: month.month
+                                                      }));
+        if (!Array.isArray(events))
+          status = "error";
+      }
+    } catch (error) {
+      status = "error";
+    }
+    // A host feed can synchronously close the island or replace this request.
+    if (_calendarRequests.get(item) !== request)
+      return;
+    _calendarRequests.delete(item);
+    if (current(item))
+      request.callback(CalendarMonth.receipt(month, status, events));
   }
 
   function getConfig(key, fallback = undefined): var {

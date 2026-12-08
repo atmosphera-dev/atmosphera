@@ -2389,6 +2389,9 @@ Singleton {
                       itemOrCallback(false);
                   });
                 }
+                function requestCalendarMonth(item: Item, options, callback): bool {
+                  return ViewLayout.requestCalendarMonth(api, item, options, callback);
+                }
                 function requestProfileThemeReload(callback): bool {
                   const owner = api;
                   // Replacement staging suspends new requests, not receipts for the serving revision.

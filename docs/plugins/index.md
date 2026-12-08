@@ -469,6 +469,36 @@ it. Existing explicit-screen launcher and own-panel methods remain available.
 
 ### What each entry point receives
 
+**Desktop placement (since 0.14.1)**
+
+Use `PluginDesktopWidget` from `qs.Widgets` as the `desktopWidget` root for
+native placement, dragging, resizing, and the desktop context menu. Declare
+`pluginApi` on the root. The host fills the inherited `screen`, `widgetData`,
+and `widgetIndex` properties after creation. Bind your content to the root's
+`widgetScale`; the shell owns the saved placement. Don't override the root's
+position or write its placement back to settings.
+
+```qml
+import QtQuick
+import qs.Widgets
+
+PluginDesktopWidget {
+  id: root
+  required property var pluginApi
+  width: 180 * widgetScale
+  height: 100 * widgetScale
+  Text {
+    anchors.centerIn: parent
+    text: "My widget"
+    color: root.pluginApi.theme.mOnSurface
+  }
+}
+```
+
+In a preview island the host positions this widget at the island origin;
+native drag, resize, and menu operations are disabled. Existing bare `Item`
+entries are still supported and keep their existing placement behavior.
+
 Every entry point receives `pluginApi`. The table lists the other values the
 shell hands over. The names are the `entryPoints` keys of the manifest; the
 same table is the source of truth in `Services/Plugins/PluginContract.js`.
@@ -504,6 +534,31 @@ available at construction. A host changing the API replaces the entry rather
 than reassigning the property on an existing entry.
 
 ### Members of the runtime `pluginApi`
+
+**Calendar appointments (since 0.14.1)**
+
+Call `pluginApi.requestCalendarMonth(item, {year, month}, callback)` when a
+mounted calendar view opens or changes month. Pass integer `year` (1-9999)
+and `month` (1-12), and a visible Item in that API's current view. `true`
+means admitted, not that appointments are available. A newer admitted request
+from the same Item supersedes the older one. Keep using the same Item as you
+navigate. Detached items aren't supported, and a stale view or plugin revision
+doesn't receive a callback.
+
+The shell owns the provider query and calls back asynchronously with an
+immutable `{year, month, status, appointments}`. `ready` means the query
+succeeded (the list may be empty); `unavailable` means calendar events aren't
+currently available; `error` means the provider failed. Error and unavailable
+results have empty lists. Appointments overlap the requested local month and
+contain the copied `start` and `end` timestamps (Unix seconds), `uid`,
+`calendar`, `summary`, `location`, and `description`. This is a one-shot
+request, not a subscription.
+
+Preview islands don't query the native calendar. By default they return a
+`ready` receipt with no appointments. A preview host can supply sample rows
+through `requestHooks.calendarMonthAppointments(item, {year, month})`, which
+returns an array of the same appointment fields. The island applies the same
+month filter and never gives a retired preview's callback native data.
 
 **Host layout (since 0.14)**
 

@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "Calendar/CalendarMonth.js" as Month
 import qs.Commons
 import qs.Services.Location.Calendar
 import qs.Services.System
@@ -19,6 +20,7 @@ Singleton {
 
   property var dataProvider: null
   property var _ranges: new Map()
+  readonly property var _monthRequests: new Map()
   property int _revision: 0
   property var _activeQuery: null
   property int _pendingAhead: -1
@@ -28,13 +30,14 @@ Singleton {
   onAvailableChanged: {
     if (!available)
       ++_revision;
-    else
-      Qt.callLater(root._startEventQuery);
+    Qt.callLater(root._startEventQuery);
   }
   onDataProviderChanged: {
     ++_revision;
     if (available && dataProvider)
       loadEvents();
+    else
+      Qt.callLater(root._startEventQuery);
   }
 
   // Persistent cache
@@ -172,8 +175,58 @@ Singleton {
     Qt.callLater(root._startEventQuery);
   }
 
+  function requestMonth(origin, options, callback, current): bool {
+    const month = Month.range(options);
+    if (!origin || !month || typeof callback !== "function" || typeof current !== "function" || !current())
+      return false;
+    _monthRequests.set(origin, {
+                         month,
+                         callback,
+                         current
+                       });
+    Qt.callLater(root._startEventQuery);
+    return true;
+  }
+
+  function _dropStaleMonthRequests(): void {
+    for (const [origin, ticket] of _monthRequests) {
+      if (!origin || !ticket.current())
+        _monthRequests.delete(origin);
+    }
+  }
+
+  function _settleMonthRequests(query, status, events): void {
+    // Receipts can submit replacements or invalidate the active provider.
+    // Iterate a snapshot but check each live ticket and revision at delivery.
+    const revision = _revision;
+    for (const [origin, ticket] of Array.from(_monthRequests.entries())) {
+      if (revision !== _revision)
+        return;
+      if (_monthRequests.get(origin) !== ticket)
+        continue;
+      const month = ticket.month;
+      if (query && (month.start < query.start || month.end > query.end))
+        continue;
+      _monthRequests.delete(origin);
+      if (!origin || !ticket.current())
+        continue;
+      try {
+        ticket.callback(Month.receipt(month, status, events));
+      } catch (error) {
+        Logger.w("Calendar", "Calendar month callback failed: " + error);
+      }
+    }
+  }
+
   function _startEventQuery() {
-    if (!available || !dataProvider || _activeQuery || _pendingAhead < 0)
+    if (!available || !dataProvider) {
+      _settleMonthRequests(null, "unavailable", []);
+      return;
+    }
+    if (_activeQuery)
+      return;
+    _dropStaleMonthRequests();
+    if (_pendingAhead < 0 && !_monthRequests.size)
       return;
     const now = Date.now(), day = 86400000;
     let ahead = Math.max(31, _pendingAhead), behind = Math.max(14, _pendingBehind);
@@ -181,14 +234,24 @@ Singleton {
       ahead = Math.max(ahead, Math.ceil((range.end - now) / day));
       behind = Math.max(behind, Math.ceil((now - range.start) / day));
     }
+    for (const ticket of _monthRequests.values()) {
+      // Khal rounds the start down to a local date and uses a day count;
+      // leave a day at the far edge for that rounding and DST changes.
+      ahead = Math.max(ahead, Math.ceil((ticket.month.end - now) / day) + 1);
+      behind = Math.max(behind, Math.ceil((now - ticket.month.start) / day));
+    }
     _pendingAhead = _pendingBehind = -1;
     const query = {
-      revision: _revision
+      revision: _revision,
+      start: now - behind * day,
+      end: now + (ahead - 1) * day
     };
     _activeQuery = query;
     loading = true;
     lastError = "";
-    dataProvider.loadEvents(ahead, behind, (result, error) => root._finishEventQuery(query, result, error));
+    dataProvider.loadEvents(ahead, behind, function complete(result, error) {
+      root._finishEventQuery(query, result, error);
+    }, now);
   }
 
   function _finishEventQuery(query, result, error) {
@@ -203,6 +266,8 @@ Singleton {
       } else {
         setEvents(result);
       }
+      if (available && dataProvider && query.revision === _revision)
+        _settleMonthRequests(query, error ? "error" : "ready", result);
     }
     Qt.callLater(root._startEventQuery);
   }
