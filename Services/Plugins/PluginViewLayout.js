@@ -1,6 +1,11 @@
 .pragma library
 .import "PluginShellRequests.js" as Requests
 
+function panelPreferredDimension(item, property) {
+  const value = item?.[property];
+  return value > 0 ? value : undefined;
+}
+
 function layoutFor(item) {
   // The marker lives on the visual host, not in the placement cache. It is
   // available during Loader incubation and goes away with the host.
