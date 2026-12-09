@@ -574,6 +574,12 @@ Singleton {
     root.save();
   }
 
+  function _awaitsWallpaperSeedState(key) {
+    if (!root._v7Pending)
+      return false;
+    return key === root.generateCompositeKey("builtin-wallpapers", root.builtinSourceUrl) || key === root.generateCompositeKey("local-disk", root.builtinSourceUrl);
+  }
+
   // v5 (planned by Helpers/PluginProfileMigration.js, planV5): built-in plugin
   // keys move to the current source hash, retired built-ins are removed, and
   // the placements and lock-screen reference that use them are rewritten.
@@ -1294,11 +1300,14 @@ Singleton {
             continue;
           }
           previous[key] = rows[key].previous;
-          if (!root.pluginStates[key])
+          // A pending migration can stage these payloads before it owns a
+          // durable state. Scanning must not turn that absence into a choice.
+          if (!root.pluginStates[key] && !root._awaitsWallpaperSeedState(key))
             root.pluginStates[key] = {
               enabled: false
             };
-          delete root.pluginStates[key].uninstalled;
+          if (root.pluginStates[key])
+            delete root.pluginStates[key].uninstalled;
         }
         root._pendingDataCleanup = pending;
         root.previousVersions = previous;
