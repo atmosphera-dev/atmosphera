@@ -307,6 +307,23 @@ class BuiltinWallpaperCutover(unittest.TestCase):
         self.assertEqual(self.old_image.read_bytes(), b"preserved image bytes")
         self.assertEqual(self.new_image.read_bytes(), self.old_image.read_bytes())
 
+    def test_chooser_history_merges_the_two_spellings_of_the_old_folder(self):
+        history = self.cache.with_name("filechooser.json")
+        old, version, new = map(str, (self.old, self.old_image.parent, self.new_image.parent))
+        history.write_text(json.dumps({
+            "sharedFolder": version, "appFolders": {"other": "/elsewhere"},
+            "recent": [old, "/elsewhere", version, "/third"],
+            "recentTimes": {old: 400, version: 900, "/elsewhere": 200},
+            "unrelated": {"keep": [True, 3]},
+        }))
+        self.assertEqual(self.migrate()["retired"], [self.old.name])
+        self.assertEqual(json.loads(history.read_bytes()), {
+            "sharedFolder": new, "appFolders": {"other": "/elsewhere"},
+            "recent": [new, "/elsewhere", "/third"],
+            "recentTimes": {new: 900, "/elsewhere": 200},
+            "unrelated": {"keep": [True, 3]},
+        })
+
     def test_modified_copy_is_neither_rewritten_nor_retired(self):
         original_cache = self.cache.read_bytes()
         original_image = self.old_image.read_bytes()

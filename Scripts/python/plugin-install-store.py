@@ -14,6 +14,7 @@ import sys
 import tempfile
 from urllib.parse import urlsplit
 
+from src.filechooser.profile_migration import retarget_profile as retarget_chooser_profile
 from src.wallpaper_migration import rewrite_builtin_wallpaper_paths
 
 
@@ -563,12 +564,12 @@ def migrate_wallpapers(root, folder, builtin, cache_path, old_keys, settings=(),
             changed_settings = [[path, rewritten] for path, value in settings
                                 if (rewritten := rewrite_references(value)) != value]
             pending = []
-            for path in (cache_path, cache_path.with_name("filechooser.json")):
+            for path, chooser in ((cache_path, False), (cache_path.with_name("filechooser.json"), True)):
                 try:
                     document = read_json(path)
                 except FileNotFoundError:
                     continue
-                rewritten = rewrite_references(document)
+                rewritten = retarget_chooser_profile(document, rewrite_references) if chooser else rewrite_references(document)
                 if rewritten != document:
                     pending.append((path, rewritten))
             for path, rewritten in pending:
