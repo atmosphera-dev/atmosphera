@@ -118,10 +118,11 @@ Singleton {
     };
   }
 
-  function retainImage(source, directory, callback, notification = false) {
+  function retainImage(source, directory, callback, notification = false, fileName = "") {
     const request = retention.createObject(root, {
                                              source: String(source),
                                              destinationDirectory: String(directory),
+                                             fileName: fileName,
                                              completed: callback,
                                              key: String(++_sequence),
                                              notification: notification,

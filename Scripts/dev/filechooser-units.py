@@ -54,6 +54,8 @@ def main():
     aux.mkdir()
     for name in ["documents", "bookmark", "removed", "vanish", "denied", "unreadable", "no-search", "creation", "write-denied"] + [f"memory{i}" for i in range(12)]:
         (aux / name).mkdir()
+    for name in ('item.png', 'other.png'):
+        (aux / 'documents' / name).touch()
     (aux / "creation/Taken").mkdir()
     (aux / "creation/Existing.txt").write_text("existing fixture\n")
     operations = aux / "operations"
@@ -192,6 +194,8 @@ def main():
     required.add("create.error-completes-at-ready")
     required.add("breadcrumbs.settings-ready")
     required.add("browser.presentation-starts")
+    required.update("folder-browser." + case for case in ("start", "directory-activation", "location", "file-activation",
+                    "view-mode", "reject-file-location", "navigation-clears-error", "presentation-starts", "instance-api"))
     required.add("tooltip.owner-lifetime")
     required.update("places.recent-folders-" + name for name in ("merge-order", "dedup", "missing", "limit", "directories"))
     required.update("selection." + name for name in ("ctrl-toggle-removes", "ctrl-toggle-adds", "anchor-stable-range", "range-shrinks-from-anchor", "folder-range-kinds", "single-range-keeps-one"))

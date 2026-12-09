@@ -201,8 +201,6 @@ except OSError as e:
                                                              ]);
       _historyIndex = _history.length - 1;
     }
-    if (result.path !== currentPath)
-      filterText = "";
     _currentPath = result.path;
     // The labs model also removes watches through its once-decoded URL. Retire
     // the complete per-folder model, so encoded names cannot retain old watches.

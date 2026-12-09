@@ -24,6 +24,7 @@ Scope {
   readonly property var choices: options.choices || []
   readonly property FileBrowser browser: requestBrowser
   readonly property FileSelection selection: requestSelection
+  property string filterText: ""
   property string saveName: ""
   property string _nameBeforeEdit: ""
   property string openName: ""
@@ -72,6 +73,7 @@ Scope {
 
   FileBrowser {
     id: requestBrowser
+    filterText: root.filterText
     nameFilter: root.currentFilter
     saveFilterText: root.method === "save" && root.saveFilterEnabled && root._saveNameEdited ? root.saveFilterStem : ""
     onNavigationRequested: {
@@ -80,8 +82,7 @@ Scope {
       droppedPath.invalidate();
     }
     onCurrentPathChanged: {
-      root._saveNameEdited = false;
-      root._invalidateName();
+      root.folderChanged();
     }
     onStatusChanged: {
       if (status === "loading")
@@ -100,6 +101,11 @@ Scope {
         root._initialFile = "";
       }
     }
+  }
+
+  function folderChanged() {
+    clearFilters();
+    _invalidateName();
   }
 
   FilePathResolver {
@@ -140,11 +146,11 @@ Scope {
   signal pathNavigation
   // Drop is a locate intent, never an accept intent (including Save requests).
   function canLocateDrop(urls) {
-    return !_settled && !_pendingReplace && !browser.operations.busy && !browser.operations.pendingDelete.length
-      && urls.length === 1 && PortalPaths.qmlUrlToPath(String(urls[0])).ok;
+    return !_settled && !_pendingReplace && !browser.operations.busy && !browser.operations.pendingDelete.length && urls.length === 1 && PortalPaths.qmlUrlToPath(String(urls[0])).ok;
   }
   function locateDrop(urls) {
-    if (!canLocateDrop(urls)) return false;
+    if (!canLocateDrop(urls))
+      return false;
     var path = PortalPaths.qmlUrlToPath(String(urls[0])).path;
     clearFilters();
     _openNameEdited = false;
@@ -158,12 +164,14 @@ Scope {
     mode: "open"
     onFailed: reason => root._errorText = I18n.tr("widgets.file-picker." + reason)
     onResolved: result => {
-      if (root.settled) return;
+      if (root.settled)
+        return;
       var path = result.paths[0];
       requestBrowser.navigate(result.action === "navigate" ? path : Paths.parent(path));
       if (result.action !== "navigate") {
         root._initialFile = path;
-        if (Paths.leaf(path).startsWith(".")) requestBrowser.showHidden = true;
+        if (Paths.leaf(path).startsWith("."))
+          requestBrowser.showHidden = true;
       }
       root.pathNavigation();
     }
@@ -195,7 +203,8 @@ Scope {
   Connections {
     target: requestBrowser.operations
     function onRenameApplied(previous, path) {
-      root._saveNameEdited = false;
+      // Keep the renamed file visible even when it no longer matches the query.
+      root.clearFilters();
       if (root.method === "save" && root.saveName === Paths.leaf(previous))
         root.saveName = Paths.leaf(path);
       if (root.method === "open")
@@ -300,7 +309,7 @@ Scope {
       _nameBeforeEdit = saveName;
   }
   function clearFilters() {
-    browser.filterText = "";
+    filterText = "";
     _saveNameEdited = false;
   }
   function beginCreateFolder() {
@@ -337,7 +346,8 @@ Scope {
       root._pendingSavePath = null;
       // Path changes already invalidate through selectedPathsChanged. A second
       // same-path click after double-click activation must not cancel its reply.
-      if (replacesTypedIntent) root._invalidate();
+      if (replacesTypedIntent)
+        root._invalidate();
       if (root.method === "open")
         root._openNameEdited = false;
     }

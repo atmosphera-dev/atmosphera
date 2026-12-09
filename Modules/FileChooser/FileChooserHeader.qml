@@ -6,6 +6,9 @@ RowLayout {
   id: root
   property var tooltipApi: null
   required property var request
+  property var editFilter: null
+  property var createFolder: null
+  property string homePath: ""
   readonly property bool editingText: pathField.inputItem.activeFocus || filterField.inputItem.activeFocus
   readonly property bool compactPath: crumbs.compact
   readonly property bool editing: pathField.visible
@@ -48,8 +51,10 @@ RowLayout {
     };
   }
   function focusFilter(initial) {
+    if (!editFilter)
+      return;
     if (initial !== undefined)
-      request.browser.filterText += initial;
+      editFilter(request.browser.filterText + initial);
     filterField.inputItem.forceActiveFocus();
   }
   function editPath(initial) {
@@ -87,6 +92,13 @@ RowLayout {
     onClicked: root.request.browser.forward()
   }
   ChooserButton {
+    icon: Icon.filepickerHome
+    tooltipApi: root.tooltipApi
+    tooltipText: I18n.tr("widgets.file-picker.home-folder")
+    visible: root.homePath !== ""
+    onClicked: root.request.browser.navigate(root.homePath)
+  }
+  ChooserButton {
     icon: Icon.filepickerArrowUp
     tooltipApi: root.tooltipApi
     tooltipText: I18n.tr("widgets.file-picker.parent-folder")
@@ -122,6 +134,7 @@ RowLayout {
   }
   ChooserTextField {
     id: filterField
+    visible: !!root.editFilter
     Layout.fillWidth: true
     Layout.minimumWidth: 110 * Style.uiScaleRatio
     Layout.preferredWidth: 180 * Style.uiScaleRatio
@@ -130,7 +143,7 @@ RowLayout {
     accessibleName: I18n.tr("widgets.file-picker.filter-names")
     placeholderText: accessibleName
     text: root.request.browser.filterText
-    onTextEdited: root.request.browser.filterText = text
+    onTextEdited: root.editFilter?.(text)
     onAccepted: root.listingFocusRequested()
   }
   ChooserButton {
@@ -140,7 +153,8 @@ RowLayout {
            })
     tooltipApi: root.tooltipApi
     tooltipText: I18n.tr("widgets.file-picker.new-folder")
-    onClicked: root.request.beginCreateFolder()
+    visible: !!root.createFolder
+    onClicked: root.createFolder?.()
   }
   ChooserButton {
     icon: Icon.filepickerRefresh

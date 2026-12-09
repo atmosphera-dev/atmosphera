@@ -752,9 +752,27 @@ or invoking its CLI from a plugin. The shell still owns admission and display.
   A committed request has an empty `reason`; replacement by newer intent can
   settle with `"superseded"`. A host without a writer reports `"refused"` and
   leaves the wallpaper unchanged.
+- `download(url, fileName, onDone)` saves a validated HTTP(S) image in the
+  user's wallpaper folder without applying it. Only the basename of `fileName`
+  is used. A file with the same name and bytes can be reused; other existing
+  files are not replaced. The callback receives `{ok, path, error}` once.
+  On success `path` is an absolute local path and `error` is empty. On failure
+  `path` is empty and `error` describes the failure. Use `request` to apply the
+  saved image; plugins do not write into the wallpaper folder themselves.
 - `changed(screenName, path)` reports the output's effective wallpaper after
   a wallpaper update. Connect to the facade, e.g.
   `Connections { target: root.pluginApi?.wallpaper ?? null }`.
+
+**Folder browser**
+
+Use `pluginApi.folderBrowser` as a `Loader.sourceComponent`. It shows the
+shell's path bar and file listing, without portal prompts or file mutation.
+`rootPath` is the starting and Home folder, not a navigation boundary;
+`currentPath` reports the current folder. Bind `filterText` to your search
+field for case-insensitive name matching across navigation. Optionally set
+`mimeType` (for example `"image/*"`); folders are still browsable. `viewMode`
+is `"grid"`, `"compact"` or `"list"`. Handle `fileActivated(path)` to use a
+file selected by double-click or Enter; folder activation navigates instead.
 
 **Translations**
 - **`tr(key, interpolations)`**, **`trp(key, count, interpolations)`**, **`hasTranslation(key)`**

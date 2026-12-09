@@ -14,6 +14,7 @@ FocusScope {
     target: root
   }
   required property var request
+  property var fileActions: null
   readonly property var settings: request.viewSettings
   readonly property bool compact: request.viewMode === "compact"
   readonly property real iconSize: settings.iconSize * Style.uiScaleRatio
@@ -25,6 +26,12 @@ FocusScope {
   Layout.minimumHeight: frame.Layout.minimumHeight + Style.margin2XS
   readonly property bool navigationFocused: viewportScope.activeFocus && !request.browser.operations.renaming
   readonly property bool contextOpen: contextMenu.visible
+  // Retire delegate graphs while their bound listing context is still alive.
+  function retireViews() {
+    grid.model = null;
+    list.model = null;
+  }
+  Component.onDestruction: retireViews()
   function contextState(target) {
     return contextMenu.state(target);
   }
@@ -32,7 +39,9 @@ FocusScope {
     contextMenu.backOrClose();
   }
   function openContext(index, position) {
-    request.browser.operations.context(index);
+    if (!fileActions)
+      return;
+    fileActions.context(index);
     contextMenu.backgroundMenu = index < 0;
     contextMenu.anchorPosition = position;
     contextMenu.open();
@@ -317,14 +326,14 @@ FocusScope {
     var focusOnly = ctrl && !shift;
     if (event.key === Qt.Key_Backspace)
     request.browser.back();
-    else if (event.key === Qt.Key_F2)
-    request.browser.operations.beginRename();
-    else if (event.key === Qt.Key_Delete) {
+    else if (fileActions && event.key === Qt.Key_F2)
+    fileActions.beginRename();
+    else if (fileActions && event.key === Qt.Key_Delete) {
     if (shift)
-    request.browser.operations.requestDelete();
+    fileActions.requestDelete();
     else
-    request.browser.operations.trash();
-  } else if (event.key === Qt.Key_Menu || (shift && event.key === Qt.Key_F10)) {
+    fileActions.trash();
+  } else if (fileActions && (event.key === Qt.Key_Menu || (shift && event.key === Qt.Key_F10))) {
     var tile = tileRect();
     openContext(request.selection.cursor, Qt.point(tile.x, tile.y + tile.height));
   } else if (ctrl && event.key === Qt.Key_A)
@@ -350,7 +359,7 @@ FocusScope {
     if (request.selection.cursor >= 0)
     request.activate(request.selection.cursor);
     else
-    request.accept();
+    request.accept?.();
   }
   } else if (ctrl && event.key === Qt.Key_Space)
     request.selection.toggleCurrent();
@@ -379,7 +388,7 @@ FocusScope {
     anchors.margins: Style.marginXS
     spacing: Style.marginXS
     GridLayout {
-    visible: root.request.browser.creatingFolder
+    visible: !!root.fileActions && root.request.browser.creatingFolder
     Layout.fillWidth: true
     columns: 3
     columnSpacing: Style.marginM
@@ -536,7 +545,7 @@ FocusScope {
     listingFocused: root.navigationFocused
     compactMode: root.compact
     iconSize: root.iconSize
-    operations: root.request.browser.operations
+    operations: root.fileActions
     thumbnailActive: !root.request.settled && root.settings.thumbnails && !inPool && visible && grid.visible && x + width > grid.contentX && x < grid.contentX + grid.width && y + height > grid.contentY && y < grid.contentY + grid.height
     onPressed: modifiers => {
     root.focusNavigation();
@@ -588,7 +597,7 @@ FocusScope {
     iconSize: root.iconSize
     columnWidths: listHeaders.widths
     thumbnailActive: !root.request.settled && root.settings.thumbnails && !inPool && visible && list.visible && y + height > list.contentY && y < list.contentY + list.height
-    operations: root.request.browser.operations
+    operations: root.fileActions
     selected: root.request.selection.selectedPaths.includes(filePath)
     selectable: directory === (root.request.selection.selectable === "folders")
     cursor: root.request.selection.cursor === index
@@ -613,6 +622,8 @@ FocusScope {
     onFocusRequested: root.focusNavigation()
     onActivated: index => root.request.activate(index)
     onContextRequested: (index, position) => {
+    if (!root.fileActions)
+    return;
     root.focusNavigation();
     var p = listingInput.mapToItem(root, position.x, position.y);
     root.openContext(index, p);

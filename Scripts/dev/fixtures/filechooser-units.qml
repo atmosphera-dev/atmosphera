@@ -12,6 +12,7 @@ import "filechooser-views.js" as ViewCases
 import qs.Commons
 import qs.Modules.FileChooser
 import qs.Services.Files
+import qs.Services.Plugins
 import qs.Services.UI
 
 ShellRoot {
@@ -74,6 +75,43 @@ ShellRoot {
 
   FileBrowser {
     id: fileBrowser
+    filterText: root.browserQuery
+  }
+  property string browserQuery: ""
+  property string embeddedQuery: ""
+  property var embeddedActivations: []
+  property int embeddedLocationAcceptances: 0
+  property var folderApi: null
+  PluginInstanceApi {
+    id: embeddedApi
+    base: root.folderApi
+  }
+  Loader {
+    id: embeddedPresentation
+    active: false
+    sourceComponent: FloatingWindow {
+      readonly property string currentPath: browserLoader.item?.currentPath ?? ""
+      visible: true
+      implicitWidth: 900
+      implicitHeight: 540
+      Loader {
+        id: browserLoader
+        anchors.fill: parent
+        sourceComponent: embeddedApi.folderBrowser
+        onLoaded: {
+          item.rootPath = root.base;
+          item.filterText = "item";
+          item.viewMode = "list";
+        }
+      }
+    }
+  }
+  FolderBrowserController {
+    id: embedded
+    startPath: root.base
+    filterText: root.embeddedQuery
+    onFileActivated: path => root.embeddedActivations.push(path)
+    onLocationAccepted: root.embeddedLocationAcceptances++
   }
   FileCompletion {
     id: pathCompletion
@@ -196,6 +234,47 @@ print(count)
   }
   function requestReady() {
     return request && request.browser.status === "ready";
+  }
+
+  function embeddedReady() {
+    return embedded.browser.status === "ready";
+  }
+
+  function buildEmbeddedTests() {
+    step(() => true, function () {
+      folderApi = Service.createPluginAPI("unit-folder-browser", {}, null, {}, {}, {}, "en", Quickshell.shellDir);
+      same("folder-browser.instance-api", [embeddedApi.folderBrowser !== null, embeddedApi.folderBrowser === folderApi.folderBrowser], [true, true]);
+      embeddedPresentation.active = true;
+    });
+    step(() => embeddedPresentation.item?.currentPath === root.base, function () {
+      same("folder-browser.presentation-starts", embeddedPresentation.item.currentPath, root.base);
+      embeddedPresentation.active = false;
+    });
+    step(embeddedReady, function () {
+      same("folder-browser.start", embedded.browser.currentPath, base);
+      embedded.activate(-1);
+      embedded.activate(embedded.browser.indexOfPath(base + "/folder"));
+    });
+    step(embeddedReady, function () {
+      same("folder-browser.directory-activation", [embedded.browser.currentPath, root.embeddedActivations], [base + "/folder", []]);
+      root.embeddedQuery = "item";
+      embedded.submitPath(aux + "/documents", "location");
+    });
+    step(() => root.embeddedLocationAcceptances === 1 && embeddedReady(), function () {
+      same("folder-browser.location", [embedded.browser.currentPath, embedded.filterText, embedded.browser.count], [aux + "/documents", "item", 1]);
+      embedded.activate(embedded.browser.indexOfPath(aux + "/documents/item.png"));
+      same("folder-browser.file-activation", root.embeddedActivations, [aux + "/documents/item.png"]);
+      embedded.viewMode = "list";
+      same("folder-browser.view-mode", [embedded.viewMode, embedded.viewSettings.mode], ["list", "list"]);
+      embedded.submitPath(aux + "/documents/item.png", "location");
+    });
+    step(() => embedded.errorText !== "", function () {
+      same("folder-browser.reject-file-location", [embedded.browser.currentPath, root.embeddedLocationAcceptances, root.embeddedActivations], [aux + "/documents", 1, [aux + "/documents/item.png"]]);
+      embedded.browser.back();
+    });
+    step(embeddedReady, function () {
+      same("folder-browser.navigation-clears-error", [embedded.errorText, embedded.browser.currentPath], ["", base + "/folder"]);
+    });
   }
   function answered() {
     return responses.length > 0;
@@ -1008,7 +1087,7 @@ print(count)
     step(ready, function () {
       fileBrowser.nameFilter = null;
       fileBrowser.showHidden = false;
-      fileBrowser.filterText = "ALP";
+      root.browserQuery = "ALP";
     });
     step(() => fileBrowser.count === 1, function () {
       same("filter.substring-case", names(), ["Alpha.txt"]);
@@ -1017,11 +1096,11 @@ print(count)
     step(() => fileBrowser.count === 0, function () {
       same("filter.type-intersection", names(), []);
       fileBrowser.nameFilter = null;
-      fileBrowser.filterText = "FOLD";
+      root.browserQuery = "FOLD";
     });
     step(() => fileBrowser.count === 1, function () {
       same("filter.folders", names(), ["folder"]);
-      fileBrowser.filterText = "hidden";
+      root.browserQuery = "hidden";
     });
     step(() => fileBrowser.count === 0, function () {
       same("filter.hidden-respected", names(), []);
@@ -1029,7 +1108,7 @@ print(count)
     });
     step(() => fileBrowser.count === 1, function () {
       same("filter.hidden-opt-in", names(), [".hidden.txt"]);
-      fileBrowser.filterText = "item";
+      root.browserQuery = "item";
       fileBrowser.saveFilterText = "10";
     });
     step(() => fileBrowser.count === 1, function () {
@@ -1038,6 +1117,17 @@ print(count)
       fileBrowser.navigate(aux + "/documents");
     });
     step(ready, function () {
+      same("filter.browser-navigation-keeps-input", fileBrowser.filterText, "item");
+      same("filter.browser-navigation-applies-input", names(), ["item.png"]);
+      root.browserQuery = "";
+      createRequest("open");
+    });
+    step(requestReady, function () {
+      request.filterText = "item";
+      request.browser.navigate(aux + "/documents");
+    });
+    step(requestReady, function () {
+      const fileBrowser = root.request.browser;
       same("filter.navigation-clears", fileBrowser.filterText, "");
       createRequest("save", {
                       current_folder: PortalPaths.encodeBytePath(base).bytes,
@@ -1226,6 +1316,7 @@ ET.ElementTree(root).write(target, encoding='unicode')
     } else {
       buildPresentationTests();
       buildTests();
+      buildEmbeddedTests();
     }
   }
 

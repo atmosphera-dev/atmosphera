@@ -2510,6 +2510,7 @@
       "local-path-only": "Enter a local path or file URL.",
       "absolute-folder": "Choose an absolute folder path.",
       "back": "Back",
+      "home-folder": "Home folder",
       "cannot-replace": "Can't replace this file. Choose another name.",
       "choose-file-first": "Choose a file first.",
       "empty-folder": "This folder is empty",

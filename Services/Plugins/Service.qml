@@ -12,6 +12,7 @@ import "PluginSettingsRead.js" as SettingsRead
 import "PluginShellRequests.js" as ShellRequests
 import "PluginViewLayout.js" as ViewLayout
 import qs.Commons
+import qs.Modules.FileChooser
 import qs.Modules.Panels.Settings
 import qs.Services
 import qs.Services.Plugins
@@ -2299,10 +2300,14 @@ Singleton {
                 readonly property string dataDir: Registry.getPluginDataDir(selectedPluginId)
                 readonly property string globalBarEdge: BarService.globalBarEdge
                 readonly property PluginThemeSource.Values theme: root.nativeTheme
+                readonly property Component folderBrowser: Component {
+                  FolderBrowser {}
+                }
                 readonly property PluginWallpaperApi wallpaper: PluginWallpaperApi {
                   currentRoute: screenName => WallpaperService.getWallpaper(screenName, true)
                   snapshotRoute: () => WallpaperService.wallpaperSnapshot()
                   requestRoute: (path, target, settle) => WallpaperOutput.forwardRequest(WallpaperService.changeWallpaper, path, target, settle)
+                  downloadRoute: WallpaperService.downloadWallpaper
                 }
                 property Connections wallpaperEvents: Connections {
                   id: wallpaperEventConnection
