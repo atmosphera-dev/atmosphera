@@ -13,6 +13,7 @@ Scope {
   required property bool notification
   required property string key
   required property var completed
+  property string fileName: ""
   property bool videoFrame: false
   property string _stageDirectory: ""
   property string _stage: key + ".png"
@@ -137,6 +138,8 @@ Scope {
       format: format,
       frame: videoFrame
     };
+    if (fileName)
+      packet.fileName = fileName;
     if (_stageDirectory)
       packet.stage = _stage;
     else

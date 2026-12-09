@@ -1,17 +1,17 @@
-import QtQuick
-import QtQml.Models
 import Qt.labs.folderlistmodel
+import QtQml.Models
+import QtQuick
 import Quickshell
 import Quickshell.Io
-import qs.Commons
 import "../../Helpers/PortalPaths.js" as PortalPaths
 import "FilePaths.js" as Paths
+import qs.Commons
 
 Scope {
   id: root
 
   readonly property string currentPath: _currentPath
-  readonly property var model: listing
+  readonly property var model: _listingInitialized ? listing : null
   readonly property string status: _status
   readonly property string errorText: _errorText
   property string sortKey: "name"
@@ -23,7 +23,7 @@ Scope {
   readonly property bool filtering: filterText !== "" || saveFilterText !== ""
   readonly property int count: {
     void _listingRevision;
-    return listing.rowCount();
+    return entryCount();
   }
   readonly property bool canBack: _historyIndex > 0
   readonly property bool canForward: _historyIndex >= 0 && _historyIndex < _history.length - 1
@@ -37,13 +37,19 @@ Scope {
   property alias newFolderName: fileOperations.newFolderName
   signal folderCreated(string path)
   signal navigationRequested(string path)
-  signal historyLeaving()
+  signal historyLeaving
   signal historyRestored(var state)
   property var _restoreHistory: null
   function rememberHistory(key, value) {
-    if (_historyIndex < 0) return;
+    if (_historyIndex < 0)
+      return;
     var history = _history.slice(), entry = history[_historyIndex];
-    history[_historyIndex] = {path: entry.path, state: Object.assign({}, entry.state, {[key]: value})};
+    history[_historyIndex] = {
+      path: entry.path,
+      state: Object.assign({}, entry.state, {
+                             [key]: value
+                           })
+    };
     _history = history;
   }
 
@@ -59,6 +65,7 @@ Scope {
   property int _historyIndex: -1
   property int _serial: 0
   property bool _hasHidden: false
+  property bool _listingInitialized: false
   property int _listingRevision: 0
   property int _pathIndexRevision: -1
   property var _pathIndices: ({})
@@ -74,9 +81,15 @@ Scope {
     onFolderCreated: path => root.folderCreated(path)
   }
   // Compatibility surface for existing callers; state/mutations have one owner.
-  function beginCreateFolder() { fileOperations.beginCreateFolder(); }
-  function cancelCreateFolder() { fileOperations.cancelCreateFolder(); }
-  function createFolder(name) { fileOperations.createFolder(name); }
+  function beginCreateFolder() {
+    fileOperations.beginCreateFolder();
+  }
+  function cancelCreateFolder() {
+    fileOperations.cancelCreateFolder();
+  }
+  function createFolder(name) {
+    fileOperations.createFolder(name);
+  }
 
   // All filesystem reads are bounded, argument-vector calls. A failed target
   // never reaches FolderListModel, so it cannot disconnect folder from listing.
@@ -107,14 +120,19 @@ except OSError as e:
       property int historyIndex: -1
       property bool monitor: false
       command: ["timeout", "5", "python3", "-c", root._checkCode, target]
-      stdout: StdioCollector { id: checkOutput }
-      onExited: function(code) {
+      stdout: StdioCollector {
+        id: checkOutput
+      }
+      onExited: function (code) {
         if (serial === root._serial) {
           var result;
           try {
             result = JSON.parse(checkOutput.text);
           } catch (e) {
-            result = {ok: false, reason: "unavailable"};
+            result = {
+              ok: false,
+              reason: "unavailable"
+            };
           }
           root._checked(result, target, historyIndex, monitor);
         }
@@ -128,7 +146,12 @@ except OSError as e:
       _validating = true;
       _status = "loading";
     }
-    var check = checkFactory.createObject(root, {serial: ++_serial, target: path, historyIndex: historyIndex, monitor: monitor});
+    var check = checkFactory.createObject(root, {
+                                            serial: ++_serial,
+                                            target: path,
+                                            historyIndex: historyIndex,
+                                            monitor: monitor
+                                          });
     check.running = true;
   }
 
@@ -151,7 +174,10 @@ except OSError as e:
       _validating = false;
       var path = (result.path || target).replace(/\/+$/, "") || "/";
       var folder = path.slice(path.lastIndexOf("/") + 1) || "/";
-      _errorText = I18n.tr("widgets.file-picker.open-folder-error", {path: folder, reason: I18n.tr("widgets.file-picker.folder-reason-" + result.reason)});
+      _errorText = I18n.tr("widgets.file-picker.open-folder-error", {
+                             path: folder,
+                             reason: I18n.tr("widgets.file-picker.folder-reason-" + result.reason)
+                           });
       _status = "error";
       if (monitor && result.missing && result.parent !== target)
         _check(result.parent, -1, false);
@@ -160,29 +186,36 @@ except OSError as e:
     _hasHidden = result.hidden;
     if (monitor)
       return;
-    if (_folderSource && _folderSource.targetPath === currentPath) historyLeaving();
+    if (_folderSource && _folderSource.targetPath === currentPath)
+      historyLeaving();
     if (historyIndex >= 0) {
       _historyIndex = historyIndex;
       _restoreHistory = _history[historyIndex].state;
-    }
-    else if (result.path !== currentPath) {
+    } else if (result.path !== currentPath) {
       _restoreHistory = null;
-      _history = _history.slice(0, _historyIndex + 1).concat([{path: result.path, state: {}}]);
+      _history = _history.slice(0, _historyIndex + 1).concat([
+                                                               {
+                                                                 path: result.path,
+                                                                 state: {}
+                                                               }
+                                                             ]);
       _historyIndex = _history.length - 1;
     }
-    if (result.path !== currentPath)
-      filterText = "";
     _currentPath = result.path;
     // The labs model also removes watches through its once-decoded URL. Retire
     // the complete per-folder model, so encoded names cannot retain old watches.
-    if (_loadingSource) _loadingSource.destroy();
-    _loadingSource = sourceFactory.createObject(root, {targetPath: currentPath});
+    if (_loadingSource)
+      _loadingSource.destroy();
+    _loadingSource = sourceFactory.createObject(root, {
+                                                  targetPath: currentPath
+                                                });
     _validating = false;
   }
 
   function _publishReady() {
     var source = _folderSource;
-    if (!source) return;
+    if (!source)
+      return;
     var loaded = PortalPaths.folderModelPath(source.folder.toString());
     if (!_validating && _status !== "error" && currentPath && source.status === FolderListModel.Ready && loaded.ok && loaded.path === currentPath) {
       _status = "ready";
@@ -215,17 +248,31 @@ except OSError as e:
     return path.slice(0, path.lastIndexOf("/")) || "/";
   }
 
-  function up() { navigate(parentPath(currentPath)); }
-  function refresh() { navigate(currentPath); }
+  function up() {
+    navigate(parentPath(currentPath));
+  }
+  function refresh() {
+    navigate(currentPath);
+  }
 
   // Consumers use this projection for cursor/selection lookup, never a copied
   // listing. The model itself is passed straight to grid/list delegates.
+  function entryCount() {
+    return _listingInitialized ? listing.rowCount() : 0;
+  }
+
   function entry(index) {
-    if (index < 0 || index >= listing.rowCount())
+    if (index < 0 || index >= entryCount())
       return null;
     var row = listing.mapToSource(listing.index(index, 0)).row;
     var source = _folderSource;
-    return {name: source.get(row, "fileName"), path: source.get(row, "filePath"), directory: source.isFolder(row), size: source.get(row, "fileSize"), modified: source.get(row, "fileModified")};
+    return {
+      name: source.get(row, "fileName"),
+      path: source.get(row, "filePath"),
+      directory: source.isFolder(row),
+      size: source.get(row, "fileSize"),
+      modified: source.get(row, "fileModified")
+    };
   }
 
   function indexOfPath(path) {
@@ -233,7 +280,7 @@ except OSError as e:
     // One derived index per model revision avoids quadratic model traversals.
     if (_pathIndexRevision !== _listingRevision) {
       var indices = Object.create(null);
-      for (var i = 0; i < listing.rowCount(); i++)
+      for (var i = 0; i < entryCount(); i++)
         indices[entry(i).path] = i;
       _pathIndices = indices;
       _pathIndexRevision = _listingRevision;
@@ -251,7 +298,9 @@ except OSError as e:
 
   Connections {
     target: FileTypes
-    function onFiltersChanged() { listing.invalidate(); }
+    function onFiltersChanged() {
+      listing.invalidate();
+    }
   }
 
   Component {
@@ -268,7 +317,8 @@ except OSError as e:
       showDotAndDotDot: false
       sortField: FolderListModel.Unsorted
       onStatusChanged: {
-        if (status !== FolderListModel.Ready) return;
+        if (status !== FolderListModel.Ready)
+          return;
         if (!primed) {
           primed = true;
           folder = "";
@@ -277,43 +327,86 @@ except OSError as e:
           var old = root._folderSource;
           root._folderSource = folderModel;
           root._loadingSource = null;
-          if (old) old.destroy();
+          if (old)
+            old.destroy();
           Qt.callLater(root._publishReady);
-        } else if (root._folderSource === folderModel) Qt.callLater(root._publishReady);
+        } else if (root._folderSource === folderModel)
+          Qt.callLater(root._publishReady);
       }
     }
   }
 
-  // Qt's technology-preview proxy requires a non-null source even before the
-  // first folder is ready; item views may query rowCount during construction.
-  ListModel { id: emptySource }
+  // The proxy needs a source before the first folder is ready. Do not expose
+  // the proxy or query it before Qt has initialized that source binding.
+  ListModel {
+    id: emptySource
+  }
   SortFilterProxyModel {
     id: listing
     model: root._folderSource || emptySource
+    Component.onCompleted: {
+      root._listingInitialized = true;
+      root.listingChanged();
+    }
     filters: FunctionFilter {
       function filter(fileName: string, fileIsDir: bool): bool {
         var name = fileName.toLowerCase();
-        return (root.showHidden || !fileName.startsWith("."))
-          && (fileIsDir || FileTypes.matchesFilter(fileName, root.nameFilter))
-          && name.includes(root.filterText.toLowerCase()) && name.includes(root.saveFilterText.toLowerCase());
+        return (root.showHidden || !fileName.startsWith(".")) && (fileIsDir || FileTypes.matchesFilter(fileName, root.nameFilter)) && name.includes(root.filterText.toLowerCase()) && name.includes(root.saveFilterText.toLowerCase());
       }
     }
     sorters: [
-      RoleSorter { roleName: "fileIsDir"; sortOrder: Qt.DescendingOrder; priority: 0 },
-      RoleSorter { roleName: "fileSize"; enabled: root.sortKey === "size"; sortOrder: root.sortDescending ? Qt.DescendingOrder : Qt.AscendingOrder; priority: 1 },
-      StringSorter { roleName: "fileSuffix"; enabled: root.sortKey === "type"; caseSensitivity: Qt.CaseInsensitive; sortOrder: root.sortDescending ? Qt.DescendingOrder : Qt.AscendingOrder; priority: 1 },
-      RoleSorter { roleName: "fileModified"; enabled: root.sortKey === "modified"; sortOrder: root.sortDescending ? Qt.DescendingOrder : Qt.AscendingOrder; priority: 1 },
-      StringSorter { roleName: "fileName"; numericMode: true; locale: Qt.locale().name === "C" ? Qt.locale("en_US") : Qt.locale(); caseSensitivity: Qt.CaseInsensitive; sortOrder: root.sortDescending ? Qt.DescendingOrder : Qt.AscendingOrder; priority: 2 }
+      RoleSorter {
+        roleName: "fileIsDir"
+        sortOrder: Qt.DescendingOrder
+        priority: 0
+      },
+      RoleSorter {
+        roleName: "fileSize"
+        enabled: root.sortKey === "size"
+        sortOrder: root.sortDescending ? Qt.DescendingOrder : Qt.AscendingOrder
+        priority: 1
+      },
+      StringSorter {
+        roleName: "fileSuffix"
+        enabled: root.sortKey === "type"
+        caseSensitivity: Qt.CaseInsensitive
+        sortOrder: root.sortDescending ? Qt.DescendingOrder : Qt.AscendingOrder
+        priority: 1
+      },
+      RoleSorter {
+        roleName: "fileModified"
+        enabled: root.sortKey === "modified"
+        sortOrder: root.sortDescending ? Qt.DescendingOrder : Qt.AscendingOrder
+        priority: 1
+      },
+      StringSorter {
+        roleName: "fileName"
+        numericMode: true
+        locale: Qt.locale().name === "C" ? Qt.locale("en_US") : Qt.locale()
+        caseSensitivity: Qt.CaseInsensitive
+        sortOrder: root.sortDescending ? Qt.DescendingOrder : Qt.AscendingOrder
+        priority: 2
+      }
     ]
   }
 
   Connections {
     target: listing
-    function onModelReset() { root.listingChanged(); }
-    function onRowsInserted() { root.listingChanged(); }
-    function onRowsRemoved() { root.listingChanged(); }
-    function onLayoutChanged() { root.listingChanged(); }
-    function onDataChanged() { root.listingChanged(); }
+    function onModelReset() {
+      root.listingChanged();
+    }
+    function onRowsInserted() {
+      root.listingChanged();
+    }
+    function onRowsRemoved() {
+      root.listingChanged();
+    }
+    function onLayoutChanged() {
+      root.listingChanged();
+    }
+    function onDataChanged() {
+      root.listingChanged();
+    }
   }
 
   Timer {

@@ -1,4 +1,5 @@
 import QtQuick
+import QtTest
 import Quickshell
 import Quickshell.Io
 import "../../../Helpers/PortalPaths.js" as PortalPaths
@@ -7,11 +8,12 @@ import "filechooser-icon-cases.js" as IconCases
 import "filechooser-navigation.js" as NavigationCases
 import "filechooser-operations.js" as OperationCases
 import "filechooser-paths.js" as PathCases
-import "filechooser-views.js" as ViewCases
 import "filechooser-places.js" as PlaceCases
+import "filechooser-views.js" as ViewCases
 import qs.Commons
 import qs.Modules.FileChooser
 import qs.Services.Files
+import qs.Services.Plugins
 import qs.Services.UI
 
 ShellRoot {
@@ -43,20 +45,111 @@ ShellRoot {
     id: playback
   }
 
+  Loader {
+    id: chooserPresentation
+    active: false
+    sourceComponent: Item {
+      readonly property var browser: presentationRequest.browser
+      FileRequest {
+        id: presentationRequest
+        options: ({
+                    current_folder: PortalPaths.encodeBytePath(root.base).bytes
+                  })
+      }
+      FileChooserWindow {
+        request: presentationRequest
+        screen: Quickshell.screens[0]
+      }
+    }
+  }
+
+  function buildPresentationTests() {
+    step(() => Settings.isLoaded && I18n.isLoaded, function () {
+      chooserPresentation.active = true;
+    });
+    step(() => chooserPresentation.item?.browser.status === "ready", function () {
+      var browser = chooserPresentation.item.browser;
+      same("browser.presentation-starts", [browser.currentPath, browser.count, browser.entryCount(), browser.entry(-1), browser.indexOfPath(root.base + "/missing")], [root.base, 5, 5, null, -1]);
+      chooserPresentation.active = false;
+    });
+  }
+
   FileBrowser {
     id: fileBrowser
+    filterText: root.browserQuery
+  }
+  property string browserQuery: ""
+  property string embeddedQuery: ""
+  property var embeddedActivations: []
+  property int embeddedLocationAcceptances: 0
+  property var folderApi: null
+  PluginInstanceApi {
+    id: embeddedApi
+    base: root.folderApi
+  }
+  Loader {
+    id: embeddedPresentation
+    active: false
+    sourceComponent: FloatingWindow {
+      id: embeddedWindow
+      readonly property string currentPath: browserLoader.item?.currentPath ?? ""
+      readonly property bool active: browserLoader.Window.active
+      readonly property var browserControls: Array.from(browserLoader.item?.children[0]?.children ?? [])
+      readonly property var header: browserControls.find(item => typeof item.pathState === "function") ?? null
+      readonly property var listing: browserControls.find(item => typeof item.focusNavigation === "function") ?? null
+      property alias input: input
+      property int escapeCount: 0
+      function unloadBrowser() {
+        focusSink.forceActiveFocus();
+        browserLoader.active = false;
+      }
+      visible: true
+      implicitWidth: 900
+      implicitHeight: 540
+      Shortcut {
+        sequence: "Escape"
+        onActivated: embeddedWindow.escapeCount++
+      }
+      Loader {
+        id: browserLoader
+        anchors.fill: parent
+        sourceComponent: embeddedApi.folderBrowser
+        onLoaded: {
+          item.rootPath = root.base;
+          item.filterText = "item";
+          item.viewMode = "list";
+        }
+      }
+      Item {
+        id: focusSink
+        TestEvent {
+          id: input
+        }
+      }
+    }
+  }
+  FolderBrowserController {
+    id: embedded
+    startPath: root.base
+    filterText: root.embeddedQuery
+    onFileActivated: path => root.embeddedActivations.push(path)
+    onLocationAccepted: root.embeddedLocationAcceptances++
   }
   FileCompletion {
     id: pathCompletion
     basePath: root.base
   }
-  FileChooserHeader {
-    id: breadcrumbs
-    width: 1200
-    request: ({
-                browser: fileBrowser,
-                viewMode: "grid"
-              })
+  Loader {
+    id: breadcrumbHeader
+    // The shell only constructs its UI after the native settings owner loads.
+    active: Settings.isLoaded && I18n.isLoaded
+    sourceComponent: FileChooserHeader {
+      width: 1200
+      request: ({
+                  browser: fileBrowser,
+                  viewMode: "grid"
+                })
+    }
   }
   FileSelection {
     id: selection
@@ -90,7 +183,8 @@ ShellRoot {
   Process {
     id: mutate
     property bool succeeded: false
-    onRunningChanged: if (running) succeeded = false
+    onRunningChanged: if (running)
+                        succeeded = false
     onExited: (code, status) => succeeded = code === 0 && status === 0
     stdout: StdioCollector {
       id: mutateOutput
@@ -162,6 +256,69 @@ print(count)
   }
   function requestReady() {
     return request && request.browser.status === "ready";
+  }
+
+  function embeddedReady() {
+    return embedded.browser.status === "ready";
+  }
+
+  function buildEmbeddedTests() {
+    step(() => true, function () {
+      folderApi = Service.createPluginAPI("unit-folder-browser", {}, null, {}, {}, {}, "en", Quickshell.shellDir);
+      same("folder-browser.instance-api", [embeddedApi.folderBrowser !== null, embeddedApi.folderBrowser === folderApi.folderBrowser], [true, true]);
+      embeddedPresentation.active = true;
+    });
+    step(() => embeddedPresentation.item?.currentPath === root.base, function () {
+      same("folder-browser.presentation-starts", embeddedPresentation.item.currentPath, root.base);
+    });
+    step(() => embeddedPresentation.item.active, function () {
+      const view = embeddedPresentation.item;
+      view.header.editPath(root.base + "/");
+      same("folder-browser.location-key-delivered", view.input.keyClick(Qt.Key_F, Qt.NoModifier, 0), true);
+    });
+    step(() => embeddedPresentation.item.header.pathState().completionOpen, function () {
+      const view = embeddedPresentation.item;
+      view.input.keyClick(Qt.Key_Escape, Qt.NoModifier, 0);
+      same("folder-browser.escape-dismisses-completion", [view.header.pathState().completionOpen, view.header.editing, view.escapeCount, view.currentPath], [false, true, 0, root.base]);
+      view.input.keyClick(Qt.Key_Escape, Qt.NoModifier, 0);
+      same("folder-browser.escape-restores-listing", [view.header.editing, view.listing.navigationFocused, view.escapeCount, view.currentPath], [false, true, 0, root.base]);
+      view.input.keyClick(Qt.Key_Escape, Qt.NoModifier, 0);
+      same("folder-browser.escape-reaches-host", view.escapeCount, 1);
+      view.header.editPath(root.base + "/folder");
+      view.input.keyClick(Qt.Key_Return, Qt.NoModifier, 0);
+    });
+    step(() => embeddedPresentation.item.currentPath === root.base + "/folder" && !embeddedPresentation.item.header.editing, function () {
+      same("folder-browser.return-submits-location", embeddedPresentation.item.currentPath, root.base + "/folder");
+      embeddedPresentation.item.unloadBrowser();
+    });
+    step(() => embeddedPresentation.item.currentPath === "", function () {
+      embeddedPresentation.active = false;
+    });
+    step(embeddedReady, function () {
+      same("folder-browser.start", embedded.browser.currentPath, base);
+      embedded.activate(-1);
+      embedded.activate(embedded.browser.indexOfPath(base + "/folder"));
+    });
+    step(embeddedReady, function () {
+      same("folder-browser.directory-activation", [embedded.browser.currentPath, root.embeddedActivations], [base + "/folder", []]);
+      root.embeddedQuery = "item";
+      embedded.submitPath(aux + "/documents", "location");
+    });
+    step(() => root.embeddedLocationAcceptances === 1 && embeddedReady(), function () {
+      same("folder-browser.location", [embedded.browser.currentPath, embedded.filterText, embedded.browser.count], [aux + "/documents", "item", 1]);
+      embedded.activate(embedded.browser.indexOfPath(aux + "/documents/item.png"));
+      same("folder-browser.file-activation", root.embeddedActivations, [aux + "/documents/item.png"]);
+      embedded.viewMode = "list";
+      same("folder-browser.view-mode", [embedded.viewMode, embedded.viewSettings.mode], ["list", "list"]);
+      embedded.submitPath(aux + "/documents/item.png", "location");
+    });
+    step(() => embedded.errorText !== "", function () {
+      same("folder-browser.reject-file-location", [embedded.browser.currentPath, root.embeddedLocationAcceptances, root.embeddedActivations], [aux + "/documents", 1, [aux + "/documents/item.png"]]);
+      embedded.browser.back();
+    });
+    step(embeddedReady, function () {
+      same("folder-browser.navigation-clears-error", [embedded.errorText, embedded.browser.currentPath], ["", base + "/folder"]);
+    });
   }
   function answered() {
     return responses.length > 0;
@@ -948,7 +1105,7 @@ print(count)
       step(() => ready() || Date.now() - staleStarted > 1500, function () {
         same(prefix + "ready", [fileBrowser.currentPath, fileBrowser.status], [folder, "ready"]);
         same(prefix + "listing", names(), ["fixture.txt"]);
-        var segments = breadcrumbs.breadcrumbItems.filter(item => item.kind === "segment").map(item => item.text);
+        var segments = breadcrumbHeader.item.breadcrumbItems.filter(item => item.kind === "segment").map(item => item.text);
         same(prefix + "breadcrumbs", segments.slice(-name.split("/").length), name.split("/"));
         createRequest("open", {
                         current_file: PortalPaths.encodeBytePath(folder + "/fixture.txt").bytes
@@ -974,7 +1131,7 @@ print(count)
     step(ready, function () {
       fileBrowser.nameFilter = null;
       fileBrowser.showHidden = false;
-      fileBrowser.filterText = "ALP";
+      root.browserQuery = "ALP";
     });
     step(() => fileBrowser.count === 1, function () {
       same("filter.substring-case", names(), ["Alpha.txt"]);
@@ -983,11 +1140,11 @@ print(count)
     step(() => fileBrowser.count === 0, function () {
       same("filter.type-intersection", names(), []);
       fileBrowser.nameFilter = null;
-      fileBrowser.filterText = "FOLD";
+      root.browserQuery = "FOLD";
     });
     step(() => fileBrowser.count === 1, function () {
       same("filter.folders", names(), ["folder"]);
-      fileBrowser.filterText = "hidden";
+      root.browserQuery = "hidden";
     });
     step(() => fileBrowser.count === 0, function () {
       same("filter.hidden-respected", names(), []);
@@ -995,7 +1152,7 @@ print(count)
     });
     step(() => fileBrowser.count === 1, function () {
       same("filter.hidden-opt-in", names(), [".hidden.txt"]);
-      fileBrowser.filterText = "item";
+      root.browserQuery = "item";
       fileBrowser.saveFilterText = "10";
     });
     step(() => fileBrowser.count === 1, function () {
@@ -1004,6 +1161,17 @@ print(count)
       fileBrowser.navigate(aux + "/documents");
     });
     step(ready, function () {
+      same("filter.browser-navigation-keeps-input", fileBrowser.filterText, "item");
+      same("filter.browser-navigation-applies-input", names(), ["item.png"]);
+      root.browserQuery = "";
+      createRequest("open");
+    });
+    step(requestReady, function () {
+      request.filterText = "item";
+      request.browser.navigate(aux + "/documents");
+    });
+    step(requestReady, function () {
+      const fileBrowser = root.request.browser;
       same("filter.navigation-clears", fileBrowser.filterText, "");
       createRequest("save", {
                       current_folder: PortalPaths.encodeBytePath(base).bytes,
@@ -1041,7 +1209,10 @@ print(count)
     });
     step(() => !fileBrowser.createFolderBusy && fileBrowser.createFolderError !== "", function () {
       same("create.exists-directory", fileBrowser.createFolderError, I18n.tr("widgets.file-picker.create-folder-exists"));
-      report("create.error-completes-at-ready", fileBrowser.status === "ready" && !fileBrowser.operations.busy, {status: fileBrowser.status, busy: fileBrowser.operations.busy});
+      report("create.error-completes-at-ready", fileBrowser.status === "ready" && !fileBrowser.operations.busy, {
+               status: fileBrowser.status,
+               busy: fileBrowser.operations.busy
+             });
       fileBrowser.createFolder("Existing.txt");
     });
     step(() => !fileBrowser.createFolderBusy && fileBrowser.createFolderError !== "", function () {
@@ -1160,6 +1331,9 @@ ET.ElementTree(root).write(target, encoding='unicode')
   }
 
   Component.onCompleted: {
+    step(() => breadcrumbHeader.status === Loader.Ready, function () {
+      same("breadcrumbs.settings-ready", [Settings.isLoaded, I18n.isLoaded, typeof Settings.data.ui.fontDefault], [true, true, "string"]);
+    });
     if (Quickshell.env("FILECHOOSER_UNIT_RELOAD") === "1") {
       step(() => FileChooserMemory.ready, function () {
         same("memory.reload-app", FileChooserMemory.folderFor("app.a"), aux + "/memory0");
@@ -1183,8 +1357,11 @@ ET.ElementTree(root).write(target, encoding='unicode')
         same("views.reload-process-columns", v ? v.columnShares : null, FileChooserMemory.preferences.views ? FileChooserMemory.preferences.views.columns : []);
         request.cancel();
       });
-    } else
+    } else {
+      buildPresentationTests();
       buildTests();
+      buildEmbeddedTests();
+    }
   }
 
   Timer {

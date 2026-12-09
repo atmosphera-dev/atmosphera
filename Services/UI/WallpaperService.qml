@@ -15,6 +15,11 @@ import qs.Services.UI
 Singleton {
   id: root
 
+  function downloadWallpaper(url, fileName, complete) {
+    const directory = Settings.preprocessPath(Settings.data.wallpaper.directory) || Settings.defaultWallpapersDirectory;
+    return ImageCacheService.retainImage(url, directory, complete, false, fileName);
+  }
+
   readonly property ListModel fillModeModel: ListModel {}
   // Keep the settings choices and the drawer's easing lookup in sync. The
   // keys are also the values saved by the retired Parallax Wallpaper plugin.

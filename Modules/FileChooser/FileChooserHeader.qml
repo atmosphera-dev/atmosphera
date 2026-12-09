@@ -6,6 +6,9 @@ RowLayout {
   id: root
   property var tooltipApi: null
   required property var request
+  property var editFilter: null
+  property var createFolder: null
+  property string homePath: ""
   readonly property bool editingText: pathField.inputItem.activeFocus || filterField.inputItem.activeFocus
   readonly property bool compactPath: crumbs.compact
   readonly property bool editing: pathField.visible
@@ -48,8 +51,10 @@ RowLayout {
     };
   }
   function focusFilter(initial) {
+    if (!editFilter)
+      return;
     if (initial !== undefined)
-      request.browser.filterText += initial;
+      editFilter(request.browser.filterText + initial);
     filterField.inputItem.forceActiveFocus();
   }
   function editPath(initial) {
@@ -68,6 +73,21 @@ RowLayout {
     pathField.visible = false;
     listingFocusRequested();
   }
+  function handleLocationEscape(event, dismiss) {
+    const input = pathField.inputItem;
+    if (event.key !== Qt.Key_Escape || event.modifiers !== Qt.NoModifier || !root.editing || !input.activeFocus || input.inputMethodComposing || input.preeditText.length > 0)
+      return;
+    event.accepted = true;
+    if (!dismiss)
+      return;
+    if (pathField.completionOpen)
+      pathField.dismissCompletion();
+    else
+      root.leavePathEditing();
+  }
+  // Reserve only the active location editor's Escape before host shortcuts.
+  Keys.onShortcutOverride: event => root.handleLocationEscape(event, false)
+  Keys.onPressed: event => root.handleLocationEscape(event, true)
   function breadcrumbGeometry() {
     return crumbs.geometry();
   }
@@ -85,6 +105,13 @@ RowLayout {
     tooltipText: I18n.tr("widgets.file-picker.forward")
     visible: root.request.browser.canForward
     onClicked: root.request.browser.forward()
+  }
+  ChooserButton {
+    icon: Icon.filepickerHome
+    tooltipApi: root.tooltipApi
+    tooltipText: I18n.tr("widgets.file-picker.home-folder")
+    visible: root.homePath !== ""
+    onClicked: root.request.browser.navigate(root.homePath)
   }
   ChooserButton {
     icon: Icon.filepickerArrowUp
@@ -122,6 +149,7 @@ RowLayout {
   }
   ChooserTextField {
     id: filterField
+    visible: !!root.editFilter
     Layout.fillWidth: true
     Layout.minimumWidth: 110 * Style.uiScaleRatio
     Layout.preferredWidth: 180 * Style.uiScaleRatio
@@ -130,7 +158,7 @@ RowLayout {
     accessibleName: I18n.tr("widgets.file-picker.filter-names")
     placeholderText: accessibleName
     text: root.request.browser.filterText
-    onTextEdited: root.request.browser.filterText = text
+    onTextEdited: root.editFilter?.(text)
     onAccepted: root.listingFocusRequested()
   }
   ChooserButton {
@@ -140,7 +168,8 @@ RowLayout {
            })
     tooltipApi: root.tooltipApi
     tooltipText: I18n.tr("widgets.file-picker.new-folder")
-    onClicked: root.request.beginCreateFolder()
+    visible: !!root.createFolder
+    onClicked: root.createFolder?.()
   }
   ChooserButton {
     icon: Icon.filepickerRefresh

@@ -389,6 +389,8 @@ PanelWindow {
       tooltipApi: feedback
       Layout.fillWidth: true
       request: root.request
+      editFilter: query => root.request.filterText = query
+      createFolder: root.request.beginCreateFolder
       onListingFocusRequested: listing.focusNavigation()
     }
       ChooserButton {
@@ -477,6 +479,7 @@ PanelWindow {
       Layout.fillWidth: true
       Layout.fillHeight: true
       request: root.request
+      fileActions: root.request.browser.operations
       onEditPathRequested: initial => header.editPath(initial)
       onFilterRequested: initial => header.focusFilter(initial)
       onQuickLookRequested: tile => {

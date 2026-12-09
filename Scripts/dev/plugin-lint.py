@@ -12,10 +12,10 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from urllib.parse import urlsplit
 
 import action_catalog
 import lease_owner_lint
+from plugin_entry_points import relative_path
 
 VERSION = re.compile(r"^\d+\.\d+\.\d+$")
 MINIMUM_FIELDS = ("minAtmospheraVersion", "minNoctaliaVersion")
@@ -280,25 +280,33 @@ def lint(root, shell=SHELL_ROOT, changes=None, qml_dir="/usr/lib/qt6/qml", paths
         except (ValueError, OSError) as exc:
             errors.append(f"{path}: cannot read manifest: {exc}")
             continue
+        if not isinstance(manifest, dict):
+            errors.append(f"{path}: manifest must be an object")
+            continue
         manifests[path.parent.name] = manifest
         if manifest.get("id") != path.parent.name:
             errors.append(f"{path}: id must equal directory name {path.parent.name!r}")
         if version(manifest.get("version")) is None:
             errors.append(f"{path}: version must be plain x.y.z")
-        for name, entry in manifest.get("entryPoints", {}).items():
-            url = urlsplit(entry) if isinstance(entry, str) else None
-            if url is None or url.scheme or url.netloc or Path(url.path).is_absolute() or ".." in Path(url.path).parts:
+        entries = manifest.get("entryPoints", {})
+        if not isinstance(entries, dict):
+            errors.append(f"{path}: entryPoints must be an object")
+            continue
+        for name, entry in entries.items():
+            relative = relative_path(entry)
+            if relative is None:
                 errors.append(f"{path}: unsafe {name} entry point {entry!r}")
-            elif not ((path.parent / url.path).is_dir() if name == "wallpapers" else
-                      (path.parent / url.path).is_file()):
+            elif not ((path.parent / relative).is_dir() if name == "wallpapers" else
+                      (path.parent / relative).is_file()):
                 errors.append(f"{path}: {name} entry point missing: {entry}")
         # Declarative action metadata is a full-catalog contract, including in a
         # changed-plugin run. Unchanged manifests cannot hide broken actions.
         errors.extend(f"{path}: {error}" for error in action_catalog.check_plugin(manifest, path.parent, shell))
-        files = sorted(path.parent.rglob("*.qml")) + sorted(path.parent.rglob("*.js"))
+        candidates = sorted(path.parent.rglob("*.qml")) + sorted(path.parent.rglob("*.js"))
+        files = [file for file in candidates if not file.is_symlink() and file.is_file()]
         uses_actions = any(re.search(r"^\s*import\s+qs\.Services\.Actions(?:[;\s]|$)",
                                      code_only(file.read_text(), lexer), re.M)
-                           for file in files if not file.is_symlink())
+                           for file in files)
         minimum = version(manifest.get("minAtmospheraVersion"))
         if uses_actions and (minimum is None or minimum < (0, 10, 0)):
             errors.append(f"{path}: qs.Services.Actions requires minAtmospheraVersion >= 0.10.0")
@@ -306,7 +314,7 @@ def lint(root, shell=SHELL_ROOT, changes=None, qml_dir="/usr/lib/qt6/qml", paths
             continue
         uses_palette = False
         policy_files = []
-        for file in sorted(files + list(path.parent.rglob("*.mjs")) + list(path.parent.rglob("qmldir"))):
+        for file in sorted(candidates + list(path.parent.rglob("*.mjs")) + list(path.parent.rglob("qmldir"))):
             if file.is_symlink():
                 errors.append(f"{file}: symlink source is not supported by the lint snapshot")
                 continue
@@ -320,8 +328,6 @@ def lint(root, shell=SHELL_ROOT, changes=None, qml_dir="/usr/lib/qt6/qml", paths
         errors.extend(f"{path.parent / file}:{line}: {message}"
                       for file, line, message in lease_owner_lint.scan(path.parent.resolve()))
         for file in files:
-            if file.is_symlink() or not file.is_file():
-                continue
             if paths is None or file.relative_to(root).as_posix() in paths:
                 errors.extend(lint_source(file, shell, lexer, api, foreign, unchecked))
             uses_palette |= any(t.text == "AtmoColor" and (t.prev_char != "." or t.spread)
