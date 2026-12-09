@@ -190,6 +190,7 @@ def main():
     required.update("create." + name for name in ("success-model", "exists-directory", "exists-file", "permission", "readonly", "folder-selection", "save-stays-in-folder"))
     required.update("create.invalid-" + str(i) for i in range(5))
     required.add("create.error-completes-at-ready")
+    required.add("breadcrumbs.settings-ready")
     required.add("tooltip.owner-lifetime")
     required.update("places.recent-folders-" + name for name in ("merge-order", "dedup", "missing", "limit", "directories"))
     required.update("selection." + name for name in ("ctrl-toggle-removes", "ctrl-toggle-adds", "anchor-stable-range", "range-shrinks-from-anchor", "folder-range-kinds", "single-range-keeps-one"))
@@ -223,7 +224,8 @@ def main():
     required_media = {"playback." + name for name in ("initial", "inactive-intents", "volume-low", "volume-high", "volume-step", "invalid-volume", "times", "autoplay", "seek-low", "seek-high", "close-stops", "close-destroys-engine")}
     required_labels = {"labels." + name for name in ("extension-attached", "dots", "long-word", "cjk", "extension-only", "two-lines-only")}
     missing += sorted((required_media | required_labels) - {case["case"] for case in cases})
-    required_icons = {"icons.network-mount", "icons.xdg-settings", "icons.hidden", "icons.directory-precedence"}
+    required_icons = {"icons.network-mount", "icons.xdg-settings", "icons.hidden", "icons.directory-precedence",
+                      "icons.preview-independent", "icons.heic-preview"}
     required_icons.update("icons.type." + t for t in ("image", "video", "audio", "text", "markdown", "pdf", "document", "spreadsheet", "presentation", "ebook", "web", "code", "data", "zip", "tar", "gzip", "xz", "bzip", "zstd", "sevenzip", "rar", "archive", "executable", "disk", "font", "unknown"))
     required_icons.update("icons." + kind + "." + scheme["name"] + "." + group for kind in ("tones", "ink") for scheme in schemes for group in ("media", "text", "rest", "archives"))
     missing += sorted(required_icons - {case["case"] for case in cases})

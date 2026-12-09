@@ -7,8 +7,8 @@ import "filechooser-icon-cases.js" as IconCases
 import "filechooser-navigation.js" as NavigationCases
 import "filechooser-operations.js" as OperationCases
 import "filechooser-paths.js" as PathCases
-import "filechooser-views.js" as ViewCases
 import "filechooser-places.js" as PlaceCases
+import "filechooser-views.js" as ViewCases
 import qs.Commons
 import qs.Modules.FileChooser
 import qs.Services.Files
@@ -50,13 +50,17 @@ ShellRoot {
     id: pathCompletion
     basePath: root.base
   }
-  FileChooserHeader {
-    id: breadcrumbs
-    width: 1200
-    request: ({
-                browser: fileBrowser,
-                viewMode: "grid"
-              })
+  Loader {
+    id: breadcrumbHeader
+    // The shell only constructs its UI after the native settings owner loads.
+    active: Settings.isLoaded && I18n.isLoaded
+    sourceComponent: FileChooserHeader {
+      width: 1200
+      request: ({
+                  browser: fileBrowser,
+                  viewMode: "grid"
+                })
+    }
   }
   FileSelection {
     id: selection
@@ -90,7 +94,8 @@ ShellRoot {
   Process {
     id: mutate
     property bool succeeded: false
-    onRunningChanged: if (running) succeeded = false
+    onRunningChanged: if (running)
+                        succeeded = false
     onExited: (code, status) => succeeded = code === 0 && status === 0
     stdout: StdioCollector {
       id: mutateOutput
@@ -948,7 +953,7 @@ print(count)
       step(() => ready() || Date.now() - staleStarted > 1500, function () {
         same(prefix + "ready", [fileBrowser.currentPath, fileBrowser.status], [folder, "ready"]);
         same(prefix + "listing", names(), ["fixture.txt"]);
-        var segments = breadcrumbs.breadcrumbItems.filter(item => item.kind === "segment").map(item => item.text);
+        var segments = breadcrumbHeader.item.breadcrumbItems.filter(item => item.kind === "segment").map(item => item.text);
         same(prefix + "breadcrumbs", segments.slice(-name.split("/").length), name.split("/"));
         createRequest("open", {
                         current_file: PortalPaths.encodeBytePath(folder + "/fixture.txt").bytes
@@ -1041,7 +1046,10 @@ print(count)
     });
     step(() => !fileBrowser.createFolderBusy && fileBrowser.createFolderError !== "", function () {
       same("create.exists-directory", fileBrowser.createFolderError, I18n.tr("widgets.file-picker.create-folder-exists"));
-      report("create.error-completes-at-ready", fileBrowser.status === "ready" && !fileBrowser.operations.busy, {status: fileBrowser.status, busy: fileBrowser.operations.busy});
+      report("create.error-completes-at-ready", fileBrowser.status === "ready" && !fileBrowser.operations.busy, {
+               status: fileBrowser.status,
+               busy: fileBrowser.operations.busy
+             });
       fileBrowser.createFolder("Existing.txt");
     });
     step(() => !fileBrowser.createFolderBusy && fileBrowser.createFolderError !== "", function () {
@@ -1160,6 +1168,9 @@ ET.ElementTree(root).write(target, encoding='unicode')
   }
 
   Component.onCompleted: {
+    step(() => breadcrumbHeader.status === Loader.Ready, function () {
+      same("breadcrumbs.settings-ready", [Settings.isLoaded, I18n.isLoaded, typeof Settings.data.ui.fontDefault], [true, true, "string"]);
+    });
     if (Quickshell.env("FILECHOOSER_UNIT_RELOAD") === "1") {
       step(() => FileChooserMemory.ready, function () {
         same("memory.reload-app", FileChooserMemory.folderFor("app.a"), aux + "/memory0");
