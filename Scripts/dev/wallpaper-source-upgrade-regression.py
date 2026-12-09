@@ -230,7 +230,7 @@ def verify_case(root, args, guest, runtime, case, legacy):
     (pictures / '.Hidden.png').hardlink_to(first)
     settings.write_text(json.dumps(dict(settingsVersion=65, wallpaper=dict(legacy, directory=str(pictures)),
         general=dict(showChangelogOnStartup=False, animationDisabled=True, **(dict(keybinds={
-            'keyDown': ['J'], 'keyRight': ['L'], 'keyEnter': ['K']}) if args.configured_keys else {})), plugins=dict(notifyUpdates=False),
+            'keyDown': ['J'], 'keyRight': ['L'], 'keyEnter': ['K', 'Backspace', 'Ctrl+A']}) if args.configured_keys else {})), plugins=dict(notifyUpdates=False),
         inputMethod=dict(launchFcitx5=False), colorSchemes=dict(useWallpaperColors=False))))
     if case in ('wallhaven', 'pool'):
         shard.parent.mkdir()
@@ -380,11 +380,13 @@ def drive_configured_local_keys(ipc, second):
     guest_key('l')
     wait_for('configured Right moves the Local Disk cursor', browser, lambda row: row['cursor'] == 1)
     guest_key('home')
-    guest_key('k')
-    wait_for('configured activation navigates Local Disk', lambda: browser()['path'] == str(second.parent))
+    guest_key('ctrl', 'a')
+    wait_for('configured Ctrl+A activates the folder instead of selecting all', browser,
+             lambda row: row['path'] == str(second.parent))
     guest_key('home')
-    guest_key('k')
-    wait_for('configured activation applies from Local Disk', lambda: ipc('wallpaper', 'get', 'all') == str(second))
+    guest_key('backspace')
+    wait_for('configured Backspace applies instead of going back', lambda: ipc('wallpaper', 'get', 'all') == str(second))
+    assert browser()['path'] == str(second.parent)
 
 
 def drive_configured_builtin_keys(ipc):

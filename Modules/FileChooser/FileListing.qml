@@ -401,6 +401,9 @@ FocusScope {
     var ctrl = !!(event.modifiers & Qt.ControlModifier);
     event.accepted = true;
     var focusOnly = ctrl && !shift;
+    // The focused source owns any command it resolves. Browser shortcuts are fallbacks.
+    if (dispatchNavigation(resolveNavigationCommand(event), shift, focusOnly, event))
+    return;
     if (event.key === Qt.Key_Backspace)
     request.browser.back();
     else if (fileActions && event.key === Qt.Key_F2)
@@ -417,8 +420,6 @@ FocusScope {
     request.selection.selectAll();
     else if (ctrl && event.key === Qt.Key_Space && !root.navigationApi)
     request.selection.toggleCurrent();
-    else if (dispatchNavigation(resolveNavigationCommand(event), shift, focusOnly, event))
-    return;
     else if (event.text === "/" || event.text === "~")
     editPathRequested(event.text);
     else if (!ctrl && !alt && event.text.length && event.text >= " ")
