@@ -145,9 +145,13 @@ class Profile:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(value if isinstance(value, str) else json.dumps(value))
 
-    def plugin(self, key, enabled, primary=None, legacy=None):
-        self.write(f'plugins/{key}/manifest.json', MANIFEST)
-        self.write(f'plugins/{key}/Main.qml', 'import QtQuick\nItem {\n  property var pluginApi: null\n}\n')
+    def plugin(self, key, enabled, primary=None, legacy=None, *, versioned=False):
+        plugin = f'plugins/{key}'
+        payload = f'{plugin}/{MANIFEST["version"]}' if versioned else plugin
+        self.write(f'{payload}/manifest.json', MANIFEST)
+        self.write(f'{payload}/Main.qml', 'import QtQuick\nItem {\n  property var pluginApi: null\n}\n')
+        if versioned:
+            self.write(f'{plugin}/.versions.json', {'active': MANIFEST['version'], 'previous': None})
         if legacy is not None:
             self.write(f'plugins/{key}/settings.json', legacy)
         if primary is not None:
@@ -266,9 +270,14 @@ def cold_starts(shell, root, env, executions=None):
     migrated('M7', p, run, EMPTY, [KEY], ['plugins.json', f'settings/plugins/{KEY}.json'])
     check('M7', 'warning logged', bool(re.search(r'v6 migration:.*not valid JSON', run['text'])), True)
 
-    # M8: backup directory not writable: nothing changes, the plugin loads; then it migrates once.
+    # M8: a v5 registry can already have a versioned install. Isolate backup
+    # refusal from the independent cold conversion of flat installs.
     p = Profile(root, 'm8')
-    p.plugins_json({KEY: p.plugin(KEY, True, primary=settings_text(topLeft='m8 tl'))})
+    p.plugins_json({KEY: p.plugin(KEY, True, primary=settings_text(topLeft='m8 tl'), versioned=True)})
+    install = f'plugins/{KEY}'
+    payload = f'{install}/{MANIFEST["version"]}'
+    files = [f'{payload}/manifest.json', f'{payload}/Main.qml', f'{install}/.versions.json', f'settings/plugins/{KEY}.json']
+    preimages = {path: hashlib.sha256((p.config / path).read_bytes()).hexdigest() for path in files}
     backups = p.config / 'backups'
     backups.mkdir()
     backups.chmod(stat.S_IRUSR | stat.S_IXUSR)
@@ -278,7 +287,9 @@ def cold_starts(shell, root, env, executions=None):
     state = run['state'] or {}
     check('M8 locked', 'core unchanged', {c: (state.get('corners') or {}).get(c) for c in CORNERS}, EMPTY)
     check('M8 locked', 'plugins.json version 5 with the install', (p.plugins().get('version'), KEY in p.plugins().get('states', {})), (5, True))
-    check('M8 locked', 'files kept', [p.exists(f'plugins/{KEY}/manifest.json'), p.exists(f'settings/plugins/{KEY}.json')], [True, True])
+    check('M8 locked', 'files kept', [p.exists(path) for path in files], [True] * len(files))
+    check('M8 locked', 'files kept byte for byte',
+          {path: hashlib.sha256((p.config / path).read_bytes()).hexdigest() for path in files if p.exists(path)}, preimages)
     check('M8 locked', 'plugin loads as before', KEY in state.get('loaded', []), True)
     check('M8 locked', 'pending kept', state.get('pending'), True)
     check('M8 locked', 'backup failure logged', 'v6 migration: backup failed' in run['text'], True)
@@ -286,7 +297,7 @@ def cold_starts(shell, root, env, executions=None):
     check('M8 locked', 'plugins.json content unchanged', json.loads((p.config / 'plugins.json').read_bytes()), json.loads(before))
     backups.chmod(stat.S_IRWXU)
     run = p.start(shell, env)
-    migrated('M8 restored', p, run, dict(EMPTY, topLeft='m8 tl'), [KEY], ['plugins.json', f'settings/plugins/{KEY}.json'])
+    migrated('M8 restored', p, run, dict(EMPTY, topLeft='m8 tl'), [KEY], ['plugins.json', *files])
     after = (p.config / 'plugins.json').read_bytes()
     shard = p.shard()
     run = p.start(shell, env)
