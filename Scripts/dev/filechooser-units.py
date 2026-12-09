@@ -191,6 +191,7 @@ def main():
     required.update("create.invalid-" + str(i) for i in range(5))
     required.add("create.error-completes-at-ready")
     required.add("breadcrumbs.settings-ready")
+    required.add("browser.presentation-starts")
     required.add("tooltip.owner-lifetime")
     required.update("places.recent-folders-" + name for name in ("merge-order", "dedup", "missing", "limit", "directories"))
     required.update("selection." + name for name in ("ctrl-toggle-removes", "ctrl-toggle-adds", "anchor-stable-range", "range-shrinks-from-anchor", "folder-range-kinds", "single-range-keeps-one"))

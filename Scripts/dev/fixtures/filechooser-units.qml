@@ -43,6 +43,35 @@ ShellRoot {
     id: playback
   }
 
+  Loader {
+    id: chooserPresentation
+    active: false
+    sourceComponent: Item {
+      readonly property var browser: presentationRequest.browser
+      FileRequest {
+        id: presentationRequest
+        options: ({
+                    current_folder: PortalPaths.encodeBytePath(root.base).bytes
+                  })
+      }
+      FileChooserWindow {
+        request: presentationRequest
+        screen: Quickshell.screens[0]
+      }
+    }
+  }
+
+  function buildPresentationTests() {
+    step(() => Settings.isLoaded && I18n.isLoaded, function () {
+      chooserPresentation.active = true;
+    });
+    step(() => chooserPresentation.item?.browser.status === "ready", function () {
+      var browser = chooserPresentation.item.browser;
+      same("browser.presentation-starts", [browser.currentPath, browser.count, browser.entryCount(), browser.entry(-1), browser.indexOfPath(root.base + "/missing")], [root.base, 5, 5, null, -1]);
+      chooserPresentation.active = false;
+    });
+  }
+
   FileBrowser {
     id: fileBrowser
   }
@@ -1194,8 +1223,10 @@ ET.ElementTree(root).write(target, encoding='unicode')
         same("views.reload-process-columns", v ? v.columnShares : null, FileChooserMemory.preferences.views ? FileChooserMemory.preferences.views.columns : []);
         request.cancel();
       });
-    } else
+    } else {
+      buildPresentationTests();
       buildTests();
+    }
   }
 
   Timer {
