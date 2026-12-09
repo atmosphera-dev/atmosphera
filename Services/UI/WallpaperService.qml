@@ -1346,21 +1346,40 @@ Singleton {
   }
 
   // -------------------------------------------------------------------
+  readonly property var _pendingFavoriteIntents: new Map()
+
+  function _takeFavoriteIntent(key, intent) {
+    if (root._pendingFavoriteIntents.get(key) !== intent)
+      return false;
+    root._pendingFavoriteIntents.delete(key);
+    return true;
+  }
+
   function setFavorite(path, on, slot, screenName) {
+    const key = Settings.preprocessPath(path);
     const index = _findAnyFavoriteIndexForPath(path);
     if (!on) {
+      root._pendingFavoriteIntents.delete(key);
       if (index !== _favoriteNotFound)
         _removeFavorite(path, index);
       return true;
     }
     if (index !== _favoriteNotFound && !WallpaperFavorites.favoriteIntent(_favoriteAppearanceSlot(Settings.data.wallpaper.favorites[index]), slot, Settings.data.wallpaper.linkLightAndDarkWallpapers))
       return true;
-    return changeWallpaper(path, screenName, slot, function (success, names) {
-      if (!success)
+    const previous = root._pendingFavoriteIntents.get(key);
+    const intent = {};
+    root._pendingFavoriteIntents.set(key, intent);
+    const ticket = changeWallpaper(path, screenName, slot, function publishFavorite(success, names) {
+      if (!root._takeFavoriteIntent(key, intent) || !success)
         return;
       root._commitFavorite(path, slot);
       names.forEach(name => root.applyFavoriteTheme(path, name, slot));
-    }) !== null;
+    }, null, function settleFavorite() {
+      root._takeFavoriteIntent(key, intent);
+    });
+    if (ticket === null && root._takeFavoriteIntent(key, intent) && previous)
+      root._pendingFavoriteIntents.set(key, previous);
+    return ticket !== null;
   }
 
   function _removeFavorite(path, index) {

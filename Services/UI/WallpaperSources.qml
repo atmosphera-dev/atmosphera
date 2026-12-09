@@ -52,6 +52,8 @@ QtObject {
   }
 
   function setFavorite(path, on, screenName, allOutputs, slot) {
+    if (!on)
+      return WallpaperService.setFavorite(path, false);
     const target = Sources.selectionTarget(screenName, allOutputs, slot);
     return !!target && WallpaperService.setFavorite(path, on, target.slot, target.screen);
   }
