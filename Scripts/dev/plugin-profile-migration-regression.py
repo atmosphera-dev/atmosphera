@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Guest-side gate: plugins.json v5 profile migration and built-in refresh (M14).
 
-Run inside the Qt612 niri VM only. For every synthetic fixture the script builds
-a profile under ROOT/runtime/<output name>/profiles/<fixture>, cold-starts a copy
-of --source twice (15 s each, same launcher and environment as shell-gate.py),
-and checks the profile after each start. Fixtures contain synthetic data only.
+Run inside the verified niri guest only. For every fixture the script builds
+a private profile, cold-starts a copy of --source twice (15 s each), and checks
+the profile after each start. Legacy wallpaper packs come from --release.
 
 --output receives small files only: logs, per-start profile inventories, copies
 of the small settings and plugins.json files, and result.json (written last).
@@ -22,17 +21,30 @@ import sys
 import time
 import traceback
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
-ROOT = Path('/home/tester/Projects/qt612-atmocolor/081-integrity')
+from guest_profile import activate_profile, profile_argument
+from qml_probe import inject_probe, probe_owner_path
+
 REGISTRY_URL = 'https://github.com/atmosphera-dev/atmosphera-plugins'
 REGISTRY_HASH = '57e8d5'
 START_SECONDS = 15
 MARKER = 'OLD-COPY'
-SHIPPED_IDS = ['atmosphera-icons', 'atmosphera-wallpapers', 'demo-custom-lockscreen']
+SHIPPED_IDS = ['atmosphera-icons', 'builtin-wallpapers', 'demo-custom-lockscreen', 'local-disk']
+LEGACY_WALLPAPER = 'atmosphera-wallpapers'
 ERRORS = re.compile(r'ReferenceError|TypeError|Cannot assign to non-existent property|Component is not ready|'
                     r'Failed to load configuration|module .* is not installed|is not a type|QQuickColor')
 OLD_NICON_VIEW = ('import QtQuick\n\n// Pre-0.8 lock screen view.\n'
                   'Item {\n    NIcon { icon: "lock" }\n}\n')
+CATALOG_PROBE = '''
+  Connections {
+    target: Service
+    function onAvailablePluginsUpdated() {
+      const ids = Service.availablePlugins.filter(row => row.source?.url === Registry.builtinSourceUrl).map(row => row.id);
+      console.info("PROFILE_BUILTIN_CATALOG: " + JSON.stringify(ids.sort()));
+    }
+  }
+'''
 
 
 class SetupError(Exception):
@@ -117,12 +129,14 @@ def qs_pids():
     return pids
 
 
-def shell_env(profile):
+def shell_env(profile, guest, runtime):
     cfg, cache = profile / 'config', profile / 'cache'
-    return dict(os.environ, TMPDIR=str(ROOT / 'tmp'), XDG_RUNTIME_DIR='/run/user/1000',
-                WAYLAND_DISPLAY='wayland-1', NIRI_SOCKET=glob.glob('/run/user/1000/niri.*.sock')[0],
+    session = guest.session_environment()
+    env = dict(os.environ, **session)
+    return dict(env, XDG_RUNTIME_DIR=str(runtime), WAYLAND_DISPLAY=str(guest.session_runtime / guest.wayland_display),
                 QT_FORCE_STDERR_LOGGING='1', ATMOSPHERA_CONFIG_DIR=str(cfg) + '/',
                 ATMOSPHERA_CACHE_DIR=str(cache) + '/', ATMOSPHERA_SETTINGS_FILE=str(cfg / 'settings.json'),
+                ATMOSPHERA_STATE_DIR=str(profile / 'state') + '/',
                 ATMOSPHERA_DEBUG='0', ATMOSPHERA_UPGRADELOG_URL='http://127.0.0.1:9')
 
 
@@ -137,10 +151,12 @@ def diff_dicts(got, want):
 
 
 class Ctx:
-    def __init__(self, shell, runtime, out):
+    def __init__(self, shell, runtime, out, guest, release):
         self.shell = shell
         self.runtime = runtime
         self.out = out
+        self.guest = guest
+        self.release = release
         self.shell_dir = str(shell)
         self.B = 'file://' + self.shell_dir + '/builtin/plugins'
         self.O = 'file://' + self.shell_dir + '/Plugins'
@@ -166,8 +182,9 @@ def cold_start(ctx, profile, name):
         raise SetupError('quickshell already running before %s: %s' % (name, before))
     cmd = ['timeout', '--kill-after=5s', str(START_SECONDS), 'dbus-run-session', '--',
            'qs', '-p', str(ctx.shell / 'shell.qml')]
-    r = subprocess.run(cmd, cwd=str(ctx.shell), env=shell_env(profile), capture_output=True,
-                       timeout=START_SECONDS + 60)
+    with TemporaryDirectory(prefix='p5-', dir=ctx.guest.runtime_base) as runtime:
+        r = subprocess.run(cmd, cwd=str(ctx.shell), env=shell_env(profile, ctx.guest, runtime), capture_output=True,
+                           timeout=START_SECONDS + 60)
     text = (r.stdout + r.stderr).decode('utf-8', 'replace')
     (ctx.out_dir / (name + '.log')).write_text(text)
     deadline = time.monotonic() + 20
@@ -208,26 +225,33 @@ def check_first_start(ctx, exp, start, snap, res, tag):
     check(res, tag + ' plugins.json version is current (%d)' % ctx.version,
           pj.get('version') == ctx.version, pj.get('version'))
     got_sources = [(s.get('name'), s.get('url'), s.get('enabled')) for s in pj.get('sources', [])]
-    check(res, tag + ' sources: Built-in, Atmosphera Plugins, Wallpapers (disabled)',
+    check(res, tag + ' sources: Built-in and Atmosphera Plugins',
           got_sources == expected_sources(ctx), got_sources)
     check(res, tag + ' states match the expected layout', pj.get('states') == exp['states'],
           diff_dicts(pj.get('states'), exp['states']))
+    catalogs = re.findall(r'PROFILE_BUILTIN_CATALOG: (\[[^\n]*\])', log)
+    ids = json.loads(catalogs[-1]) if catalogs else None
+    check(res, tag + ' Available model advertises exactly the shipped Built-in ids', ids == SHIPPED_IDS, ids)
     for key, tree in exp['registry'].items():
-        got = tree_of(ctx.runtime_profile / 'config/plugins' / key)
+        got = tree_of(installed_payload(ctx.runtime_profile / 'config/plugins' / key))
         check(res, tag + ' registry folder %s unchanged' % key, got == tree,
               'files differ: %s' % sorted(set(got) ^ set(tree)))
     for bid in exp['built_in_ids']:
         key = ctx.H + ':' + bid
-        got = tree_of(ctx.runtime_profile / 'config/plugins' / key)
+        got = tree_of(installed_payload(ctx.runtime_profile / 'config/plugins' / key))
         check(res, tag + ' folder %s matches shipped copy' % key, got == ctx.shipped_tree[bid],
               'files differ: %s' % sorted(k for k in set(got) | set(ctx.shipped_tree[bid])
                                           if got.get(k) != ctx.shipped_tree[bid].get(k))[:8])
     plugins_dir = ctx.runtime_profile / 'config/plugins'
     names = sorted(p.name for p in plugins_dir.glob('*')) if plugins_dir.is_dir() else []
-    leftovers = [n for n in names if n.startswith('builtin:') or any(n.endswith(':' + r) for r in exp['retired'])]
+    preserved = exp.get('preserved', {})
+    leftovers = [n for n in names if n not in preserved and (n.startswith('builtin:') or any(n.endswith(':' + r) for r in exp['retired']))]
     check(res, tag + ' no builtin: or retired folders remain', not leftovers, leftovers)
-    stale = [k for k in pj.get('states', {}) if k.startswith('builtin:') or any(k.endswith(':' + r) for r in exp['retired'])]
+    stale = [k for k in pj.get('states', {}) if k not in preserved and (k.startswith('builtin:') or any(k.endswith(':' + r) for r in exp['retired']))]
     check(res, tag + ' no builtin: or retired states remain', not stale, stale)
+    for key, expected in preserved.items():
+        check(res, tag + ' preserved legacy wallpaper pack is byte-identical: ' + key,
+              tree_of(plugins_dir / key) == expected, 'legacy payload changed')
     if exp['lock'] is not None:
         lock = None
         path = ctx.runtime_profile / 'config/settings/general.json'
@@ -305,9 +329,20 @@ def manifest_for(mid):
 
 
 def put_builtin_copy(ctx, dst, shipped_id, marker=False):
-    shutil.copytree(ctx.shell / 'builtin/plugins' / shipped_id, dst, symlinks=True)
+    tree = ctx.release if shipped_id == LEGACY_WALLPAPER else ctx.shell
+    shutil.copytree(tree / 'builtin/plugins' / shipped_id, dst, symlinks=True)
     if marker:
         (dst / MARKER).write_text('pre-migration copy\n')
+
+
+def installed_payload(folder):
+    selection = folder / '.versions.json'
+    if not selection.is_file():
+        return folder
+    selected = json.loads(selection.read_bytes())['active']
+    if not isinstance(selected, str) or not re.fullmatch(r'\d+\.\d+\.\d+', selected):
+        raise SetupError('invalid serving revision for ' + str(folder))
+    return folder / selected
 
 
 def put_manifest_dir(dst, mid, marker=False):
@@ -337,14 +372,14 @@ def reg_trees_cache(ctx):
 
 def layout_states(ctx, enabled):
     """Expected final states: the built-ins in `enabled` (id -> enabled) under the current key, plus registry."""
-    out = {ctx.H + ':' + i: {'enabled': e, 'sourceUrl': ctx.B} for i, e in enabled.items()}
+    with_sources = {'builtin-wallpapers': True, 'local-disk': True, **enabled}
+    out = {ctx.H + ':' + i: {'enabled': e, 'sourceUrl': ctx.B} for i, e in with_sources.items()}
     out.update(reg_states())
     return out
 
 
 def common_log(ctx, extra=()):
-    return ["Parsed 3 plugins manifest from 'Built-in'",
-            'Plugin loaded: %s:demo-custom-lockscreen' % ctx.H] + list(extra)
+    return ['Plugin loaded: %s:demo-custom-lockscreen' % ctx.H] + list(extra)
 
 
 def build_user_shaped(ctx, prof):
@@ -369,8 +404,8 @@ def build_user_shaped(ctx, prof):
     write_section(cfg, 'general', {'lockScreenPlugin': 'builtin:demo-custom-lockscreen',
                                    'showChangelogOnStartup': False})
     write_section(cfg, 'bar', {'widgets': {'left': [{'id': 'plugin:57e8d5:pomodoro'}], 'center': [], 'right': []}})
-    want = layout_states(ctx, {'atmosphera-icons': True, 'atmosphera-wallpapers': False,
-                               'demo-custom-lockscreen': True})
+    want = layout_states(ctx, {'atmosphera-icons': True, 'demo-custom-lockscreen': True})
+    want['builtin:atmosphera-wallpapers'] = states['builtin:atmosphera-wallpapers']
 
     def bar_extra(ctx, res, tag):
         bar = json.loads((ctx.runtime_profile / 'config/settings/bar.json').read_text())
@@ -378,14 +413,21 @@ def build_user_shaped(ctx, prof):
         want_widgets = {'left': [{'id': 'plugin:57e8d5:pomodoro'}], 'center': [], 'right': []}
         check(res, tag + ' bar.widgets (left, center, right) equal the fixture input',
               widgets == want_widgets, widgets)
-        for label, path in (('rule 4 unsourced digest-watcher folder unchanged', 'digest-watcher'),):
-            check(res, tag + ' ' + label, tree_of(plugins / path) == ctx.reg_trees[path],
-                  'changed')
-    return expect(ctx, want, ctx.H + ':demo-custom-lockscreen', list(SHIPPED_IDS),
+        folder = plugins / 'digest-watcher'
+        selection = folder / '.versions.json'
+        selected = json.loads(selection.read_bytes()) if selection.is_file() else None
+        entries = {path.name for path in folder.iterdir()}
+        data = folder / 'data'
+        check(res, tag + ' unsourced digest-watcher has only its preserved payload and version-store files',
+              entries == {'1.0.0', '.versions.json', 'data'} and data.is_dir() and not any(data.iterdir())
+              and selected == {'active': '1.0.0', 'previous': None, 'activationId': 1}, (entries, selected))
+    result = expect(ctx, want, ctx.H + ':demo-custom-lockscreen', list(SHIPPED_IDS),
                   common_log(ctx, ['rekeyed builtin:demo-custom-lockscreen',
                                    'removed retired built-in plugin builtin:noctalia-icons-legacy',
                                    'digest-watcher is a local plugin without a source']),
                   input_plugins=raw, retired=['noctalia-icons-legacy'], extra=bar_extra)
+    result['preserved'] = {'builtin:atmosphera-wallpapers': tree_of(plugins / 'builtin:atmosphera-wallpapers')}
+    return result
 
 
 def build_pre06_hashes(ctx, prof):
@@ -406,10 +448,13 @@ def build_pre06_hashes(ctx, prof):
     raw = write_plugins(cfg, 4, [REG_SOURCE], states)
     write_section(cfg, 'general', {'lockScreenPlugin': HO + ':demo-custom-lockscreen',
                                    'showChangelogOnStartup': False})
-    want = layout_states(ctx, {'atmosphera-icons': True, 'atmosphera-wallpapers': False,
-                               'demo-custom-lockscreen': True})
-    return expect(ctx, want, ctx.H + ':demo-custom-lockscreen', list(SHIPPED_IDS),
+    want = layout_states(ctx, {'atmosphera-icons': True, 'demo-custom-lockscreen': True})
+    key = HO + ':atmosphera-wallpapers'
+    want[key] = states[key]
+    result = expect(ctx, want, ctx.H + ':demo-custom-lockscreen', list(SHIPPED_IDS),
                   common_log(ctx, ['rekeyed ' + HO + ':demo-custom-lockscreen']), input_plugins=raw)
+    result['preserved'] = {key: tree_of(plugins / key)}
+    return result
 
 
 def build_duplicate(ctx, prof):
@@ -429,7 +474,7 @@ def build_duplicate(ctx, prof):
     write_section(cfg, 'general', {'lockScreenPlugin': 'builtin:demo-custom-lockscreen',
                                    'showChangelogOnStartup': False})
     want = layout_states(ctx, {'demo-custom-lockscreen': True})
-    return expect(ctx, want, H + ':demo-custom-lockscreen', ['demo-custom-lockscreen'],
+    return expect(ctx, want, H + ':demo-custom-lockscreen', ['demo-custom-lockscreen', 'builtin-wallpapers', 'local-disk'],
                   common_log(ctx, ['dropped builtin:demo-custom-lockscreen']), input_plugins=raw)
 
 
@@ -506,28 +551,38 @@ def build_settings_refs(ctx, prof):
         legacy = ctx.runtime_profile / 'config/plugins' / (H + ':demo-custom-lockscreen') / 'settings.json'
         check(res, tag + ' legacy in-dir settings.json byte-identical under the new key',
               legacy.is_file() and legacy.read_bytes() == LEGACY_IN_DIR_BYTES, 'missing or changed')
-    return expect(ctx, want, H + ':demo-custom-lockscreen', ['atmosphera-icons', 'demo-custom-lockscreen'],
+    return expect(ctx, want, H + ':demo-custom-lockscreen', list(SHIPPED_IDS),
                   common_log(ctx, ['rekeyed ' + DEMO_OLD, 'rekeyed builtin:atmosphera-icons']),
                   input_plugins=raw, extra=settings_extra)
 
 
 def build_fresh(ctx, prof):
-    """Fixtures 5 and 6: no profile; the seed must match 0.8.0's (Built-in, 3 built-ins, current version)."""
+    """Fixtures 5 and 6: no profile; seed all four shipped built-ins at the current version."""
     ctx.reg_trees = {}
     want = {ctx.H + ':' + i: {'enabled': ctx.shipped_enabled[i], 'sourceUrl': ctx.B} for i in SHIPPED_IDS}
     return expect(ctx, want, None, list(SHIPPED_IDS), common_log(ctx), backup=False)
 
 
 def run_fresh_content_refresh(ctx, prof):
-    """Fixture 6: fresh start, then one byte appended to an installed built-in; start 2 must restore it."""
+    """Fixture 6: activate the shipped update over an older bundled revision on restart."""
     res = []
     exp = build_fresh(ctx, prof)
     start1 = cold_start(ctx, prof, 'start1')
     snap1 = snapshot(ctx, prof, 'start1')
     check_first_start(ctx, exp, start1, snap1, res, 'start 1')
-    icons = prof / 'config/plugins' / (ctx.H + ':atmosphera-icons') / 'manifest.json'
-    wall = prof / 'config/plugins' / (ctx.H + ':atmosphera-wallpapers') / 'manifest.json'
-    icons.write_bytes(icons.read_bytes() + b' ')
+    icons = prof / 'config/plugins' / (ctx.H + ':atmosphera-icons')
+    current_icons = installed_payload(icons)
+    # Bundled refresh is version-driven; changing bytes in the active revision
+    # at the same version is not a shipped update and must not trigger replacement.
+    old_icons = icons / '1.0.0'
+    current_icons.rename(old_icons)
+    old_manifest = json.loads((old_icons / 'manifest.json').read_bytes())
+    old_manifest['version'] = old_icons.name
+    write_json(old_icons / 'manifest.json', old_manifest)
+    (old_icons / MARKER).write_text('previous bundled revision\n')
+    old_tree = tree_of(old_icons)
+    write_json(icons / '.versions.json', dict(active=old_icons.name, previous=None, activationId=1, bundled=old_icons.name))
+    wall = installed_payload(prof / 'config/plugins' / (ctx.H + ':builtin-wallpapers')) / 'manifest.json'
     wall_mtime = wall.stat().st_mtime_ns
     start2 = cold_start(ctx, prof, 'start2')
     snapshot(ctx, prof, 'start2')
@@ -535,8 +590,10 @@ def run_fresh_content_refresh(ctx, prof):
     check(res, 'start 2 leaves no quickshell running', not start2['leftover'], start2['leftover'])
     m = ERRORS.search(start2['log'])
     check(res, 'start 2 log has no error signature', m is None, m.group(0) if m else '')
-    check(res, 'start 2 restores the edited icons manifest to the shipped bytes',
-          icons.is_file() and icons.read_bytes() == ctx.shipped_manifest['atmosphera-icons'], 'not restored')
+    serving = installed_payload(icons)
+    check(res, 'start 2 serves exactly the shipped icons payload',
+          serving == current_icons and tree_of(serving) == ctx.shipped_tree['atmosphera-icons'], serving)
+    check(res, 'start 2 retains the previous icons revision byte-identically', tree_of(old_icons) == old_tree, old_icons)
     check(res, 'start 2 leaves the wallpapers manifest mtime unchanged',
           wall.is_file() and wall.stat().st_mtime_ns == wall_mtime, 'mtime changed')
     return res
@@ -557,16 +614,21 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--source', type=Path, required=True)
     ap.add_argument('--output', type=Path, required=True)
+    ap.add_argument('--release', type=Path, required=True)
+    profile_argument(ap)
     a = ap.parse_args()
-    if os.getuid() != 1000 or Path.home() != Path('/home/tester'):
-        raise SetupError('must run as tester in the guest')
-    if '52:54:00:4c:05:2c' not in [f.read_text().strip() for f in Path('/sys/class/net').glob('*/address')]:
-        raise SetupError('not the guest VM (MAC check)')
+    guest = activate_profile(a.guest_profile)
+    guest.prepare_roots()
     source = a.source.resolve()
-    if not source.is_relative_to(ROOT / 'sources') or not (source / 'shell.qml').is_file():
-        raise SetupError('source must be a shell tree under %s/sources' % ROOT)
     output = a.output.resolve()
-    runtime = ROOT / 'runtime' / output.name
+    release = a.release.resolve()
+    if not all(path.is_relative_to(guest.workspace) for path in (source, output, release)):
+        raise SetupError('source, output and release must stay inside the assigned VM workspace')
+    if not (source / 'shell.qml').is_file() or output.is_relative_to(source):
+        raise SetupError('source must be a shell tree and output must be separate')
+    if (release / 'VERSION').read_text().strip() != '0.14.0':
+        raise SetupError('expected the v0.14.0 release fixture')
+    runtime = guest.work_base / ('plugin-profile-' + output.name)
     if output.exists() or runtime.exists():
         raise SetupError('output or runtime for %s already exists' % output.name)
     if short_hash('https://github.com/alexindigo/atmosphera-plugins') != REGISTRY_HASH:
@@ -575,8 +637,10 @@ def main():
     runtime.mkdir(parents=True)
     before = tree_of(source)
     shell = runtime / 'shell'
-    shutil.copytree(source, shell, symlinks=True)
-    ctx = Ctx(shell.resolve(), runtime, output)
+    shutil.copytree(source, shell, symlinks=True, ignore=shutil.ignore_patterns('.git', '.a-tmp', '.envrc'))
+    owner = probe_owner_path(shell)
+    owner.write_text(inject_probe(owner.read_text(), CATALOG_PROBE))
+    ctx = Ctx(shell.resolve(), runtime, output, guest, release)
     results = {}
     for name, build in build_fixtures():
         res = []
