@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
 """Cold upgrade from a v0.14.0 tree, using private profiles in the assigned VM."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from xml.sax.saxutils import escape
 
 from guest_profile import activate_profile, profile_argument
+from presentation_harness import DEFAULT_BUDGET, run_harness
 from qml_probe import inject_probe, probe_owner_path
 
 
@@ -142,6 +145,67 @@ def stage(tree, destination, candidate):
     owner.write_text(inject_probe(text, PROBE + (CANDIDATE_PROBE if candidate else RELEASE_PROBE) + '}'))
 
 
+def wait_for_saved_wallpaper(cache, expected):
+    def saved_paths():
+        rows = json.loads((cache / 'wallpapers.json').read_text())['wallpapers']
+        return {path for entry in rows.values() for path in (entry.values() if isinstance(entry, dict) else [entry])}
+
+    wait_for('final wallpaper written before restart', saved_paths, lambda paths: expected in paths)
+
+
+def owned_shell_worker(abort, argv):
+    """Exit on abort; the harness PID namespace owns every descendant."""
+    if os.readlink('/proc/self/ns/pid') == os.environ['PRESENTATION_HARNESS_PARENT_NAMESPACE']:
+        raise RuntimeError('upgrade shell must run in its private PID namespace')
+    process = subprocess.Popen(argv, stdin=subprocess.DEVNULL)
+    while not abort.exists():
+        try:
+            return process.wait(timeout=0.1)
+        except subprocess.TimeoutExpired:
+            pass
+    return 1
+
+
+def stop_owned_shell(future, abort, stop, timeout):
+    try:
+        stop()
+        try:
+            execution = future.result(timeout=timeout)
+        except TimeoutError as error:
+            raise RuntimeError('shell did not exit after graceful stop') from error
+        if execution['exit_code'] != 0 or execution['timed_out'] or not execution['cleanup_complete']:
+            raise RuntimeError(f'upgrade shell teardown failed: {execution}')
+    except BaseException as error:
+        try:
+            abort.touch()
+            execution = future.result()  # The project harness still enforces its own deadline.
+            if not execution['cleanup_complete']:
+                error.add_note(f'Namespace cleanup incomplete: {execution}')
+        except Exception as cleanup_error:
+            error.add_note(f'Namespace cleanup failed: {cleanup_error!r}')
+        raise
+
+
+def boot_shell(work, argv, env, check, stop, stop_timeout=50):
+    work.mkdir(mode=0o700)
+    abort = work / 'abort'
+    work.with_suffix('.log').symlink_to(Path(work.name) / 'shell.log')
+    command = [sys.executable, '-B', Path(__file__).resolve(), '--shell-worker', abort, *argv]
+    # The outer driver keeps its stdin/stdout for the KEY/CLICK handshake.
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(run_harness, command, work, env, DEFAULT_BUDGET)
+        try:
+            result = check()
+        except BaseException as error:
+            try:
+                stop_owned_shell(future, abort, stop, stop_timeout)
+            except BaseException as stop_error:
+                error.add_note(f'Teardown: {stop_error!r}; see {work / "execution.json"}')
+            raise
+        stop_owned_shell(future, abort, stop, stop_timeout)
+        return result
+
+
 def verify_case(root, args, guest, runtime, case, legacy):
     root.mkdir()
     config, cache, state, pictures = [root / name for name in ('config', 'cache', 'state', 'pictures')]
@@ -188,21 +252,19 @@ def verify_case(root, args, guest, runtime, case, legacy):
                ATMOSPHERA_UPGRADELOG_URL='http://127.0.0.1:9', LANG='en_US.UTF-8')
     command = ['qs', '-p', str(shell / 'shell.qml')]
 
-    def ipc(*tokens):
+    def ipc(*tokens, required=False):
         result = subprocess.run([*command, 'ipc', 'call', *map(str, tokens)], env=env,
-                                capture_output=True, text=True, timeout=5)
+                                capture_output=True, text=True, timeout=5, check=required)
         return result.stdout.strip() if result.returncode == 0 else ''
 
     def boot(label, check):
-        with (root / (label + '.log')).open('w') as log:
-            process = subprocess.Popen(['dbus-run-session', '--config-file=' + str(bus_config), '--',
-                                        *command, '-n', '--no-color'], env=env, stdout=log, stderr=subprocess.STDOUT)
-            try:
-                wait_for(label + ' ready', lambda: ipc('sourceProof', 'ready') == 'true')
-                return check()
-            finally:
-                ipc('sourceProof', 'stop')
-                assert process.wait(50) == 0, label
+        def ready_check():
+            wait_for(label + ' ready', lambda: ipc('sourceProof', 'ready') == 'true')
+            return check()
+
+        return boot_shell(root / label, ['dbus-run-session', '--config-file=' + str(bus_config), '--',
+                                        *command, '-n', '--no-color'], env, ready_check,
+                          lambda: ipc('sourceProof', 'stop', required=True))
 
     def released():
         registry = json.loads((config / 'plugins.json').read_text())
@@ -271,6 +333,7 @@ def verify_case(root, args, guest, runtime, case, legacy):
             chosen = next(Path(row['path']) for row in controls if Path(row['path']).name == 'big-sur-6.jpg')
             exercise_favorite(ipc, env, root, 'builtin', chosen)
         wait_for('selected plugin is persisted', lambda: json.loads(shard.read_text()).get('source') == builtin)
+        wait_for_saved_wallpaper(cache, ipc('wallpaper', 'get', 'all'))
 
     def restarted():
         assert opened('Built-in')['key'] == builtin
@@ -435,4 +498,6 @@ def main():
 
 
 if __name__ == '__main__':
+    if len(sys.argv) > 3 and sys.argv[1] == '--shell-worker':
+        raise SystemExit(owned_shell_worker(Path(sys.argv[2]), sys.argv[3:]))
     main()
