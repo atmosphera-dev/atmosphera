@@ -46,7 +46,7 @@ def check(source, work, output, env):
         require(result.returncode == 0, f"{action} failed: {result.stderr}")
         return json.loads(result.stdout)["value"]
 
-    store("stage", catalog.as_uri())
+    store("stage", json.dumps({"kind": "local", "path": str(catalog)}))
     updated = store("activate", "1.1.0", "")
     require(updated["manifest"]["version"] == "1.1.0" and saved.read_text() == "target contents", "update lost data")
     print("PASS: update preserves data")
@@ -95,7 +95,7 @@ def check_cleanup_retry(source, work, output, env):
                 f"cleanup intent did not survive a new process: {scanned.stderr}")
         catalog = work / "catalog"
         manifest(catalog / PLUGIN, PLUGIN, "1.0.0")
-        staged = store("stage", catalog.as_uri())
+        staged = store("stage", json.dumps({"kind": "local", "path": str(catalog)}))
         require(staged.returncode == 0, f"staging changed removal status: {staged.stderr}")
         activated = store("activate", "1.0.0", "")
         require(activated.returncode != 0 and json.loads(activated.stdout)["code"] == "cleanup-pending"

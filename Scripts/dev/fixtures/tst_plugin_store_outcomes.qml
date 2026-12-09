@@ -128,6 +128,87 @@ TestCase {
                              }));
   }
 
+  function test_snapshotReceipts() {
+    const git = {
+      kind: "git",
+      url: "https://example.invalid/repo",
+      commit: "a".repeat(40)
+    };
+    const local = {
+      kind: "local",
+      path: "/literal/path"
+    };
+    for (const action of ["resolve"]) {
+      const receipt = {
+        v: 1,
+        ok: true,
+        code: "ok",
+        phase: action,
+        detail: "",
+        value: git
+      };
+      compare(Store.classifyProcessResult(action, processResult(JSON.stringify(receipt))), receipt);
+      receipt.value = local;
+      compare(Store.classifyProcessResult(action, processResult(JSON.stringify(receipt))), receipt);
+      for (const invalid of [null,
+                             {
+                               kind: "local",
+                               path: "relative"
+                             },
+                             Object.assign({}, git, {
+                                             commit: "1234"
+                                           }), Object.assign({}, git, {
+                                                               extra: true
+                                                             })]) {
+        receipt.value = invalid;
+        compare(Store.classifyProcessResult(action, processResult(JSON.stringify(receipt))).code, "protocol-malformed");
+      }
+      const failure = {
+        v: 1,
+        ok: false,
+        code: "source-cache",
+        phase: "acquire",
+        detail: "cache diagnostic"
+      };
+      compare(Store.classifyProcessResult(action, processResult(JSON.stringify(failure), 1)), failure);
+    }
+    const stage = {
+      v: 1,
+      ok: true,
+      code: "ok",
+      phase: "stage",
+      detail: "",
+      value: {
+        id: "test",
+        version: "1.0.0"
+      }
+    };
+    const batch = {
+      v: 1,
+      ok: true,
+      code: "ok",
+      phase: "stage-source",
+      detail: "",
+      value: {
+        snapshot: local,
+        rows: [
+          {
+            key: "test",
+            outcome: stage
+          }
+        ]
+      }
+    };
+    const args = [JSON.stringify(local), "test"];
+    compare(Store.classifyProcessResult("stage-source", processResult(JSON.stringify(batch)), args), batch);
+    compare(Store.classifyProcessResult("stage-source", processResult(JSON.stringify(batch)), [JSON.stringify(git), "test"]).code, "protocol-malformed");
+    batch.value.rows[0].key = "wrong";
+    compare(Store.classifyProcessResult("stage-source", processResult(JSON.stringify(batch)), args).code, "protocol-malformed");
+    batch.value.rows[0].key = "test";
+    stage.value = {};
+    compare(Store.classifyProcessResult("stage-source", processResult(JSON.stringify(batch)), args).code, "protocol-malformed");
+  }
+
   function test_replacementOutcome() {
     compare(Reporter.replacementOutcome({
                                           status: "completed"

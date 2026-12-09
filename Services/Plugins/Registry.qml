@@ -73,6 +73,10 @@ Singleton {
     return hash.substring(0, 6);
   }
 
+  function sourceReportId(url) {
+    return "source:" + root.generateSourceHash(url);
+  }
+
   // Generate composite key: plain ID for null/empty URLs (local-only
   // plugins), "<source-hash>:<id>" for everything else.
   function generateCompositeKey(pluginId, sourceUrl) {
@@ -330,7 +334,7 @@ Singleton {
       for (var j = 0; j < root.pluginSources.length; j++) {
         var bsrc = root.pluginSources[j];
         if (bsrc.url === legacyBuiltinUrl) {
-          Logger.w("PluginRegistry", "Self-healing stale Built-in source path:", bsrc.url, "→", root.builtinSourceUrl);
+          Logger.w("PluginRegistry", "Self-healing stale Built-in source path:", root.sourceReportId(bsrc.url));
           bsrc.url = root.builtinSourceUrl;
           needsSave = true;
         }
@@ -1142,11 +1146,29 @@ Singleton {
     return OperationReporter.begin(kind, pluginId, root._logStoreOperation);
   }
 
+  function beginSourceStoreOperation(kind, url) {
+    return root.beginStoreOperation(kind, root.sourceReportId(url));
+  }
+
+  function fetchSourceCatalog(url, callback) {
+    const report = root.beginSourceStoreOperation("catalog", url);
+    root._runInstallStore(["catalog-source", url], function (value, error, outcome) {
+      OperationReporter.report(report, outcome);
+      callback(value?.catalog ?? null, error, value?.snapshot ?? null);
+    }, report);
+  }
+
+  function stagePluginSource(url, snapshot, pluginKeys, callback, report) {
+    root._runInstallStore(["stage-source", JSON.stringify(snapshot || url || "")].concat(pluginKeys), function (value, error, outcome) {
+      callback(value?.rows ?? null, error, outcome);
+    }, report);
+  }
+
   function _runInstallStore(args, callback, operation = null) {
     const report = operation || root.beginStoreOperation(args[0], args[1] || "");
     var command = ["python3", Quickshell.shellPath("Scripts/python/plugin-install-store.py"), args[0], root.pluginsDir].concat(args.slice(1));
     OwnedProcess.run(root, command, null, function (result) {
-      const outcome = StoreOutcome.classifyProcessResult(args[0], result);
+      const outcome = StoreOutcome.classifyProcessResult(args[0], result, args.slice(1));
       if (operation)
         report.outcomes.push(outcome);
       else
@@ -1375,7 +1397,7 @@ Singleton {
     url = root._canonicalSourceUrl(url);
     for (var i = 0; i < root.pluginSources.length; i++) {
       if (root.pluginSources[i].url === url) {
-        Logger.w("PluginRegistry", "Source already exists:", url);
+        Logger.w("PluginRegistry", "Source already exists:", root.sourceReportId(url));
         return false;
       }
     }
@@ -1404,13 +1426,13 @@ Singleton {
     }
 
     if (newSources.length === root.pluginSources.length) {
-      Logger.w("PluginRegistry", "Source not found:", url);
+      Logger.w("PluginRegistry", "Source not found:", root.sourceReportId(url));
       return false;
     }
 
     root.pluginSources = newSources;
     save();
-    Logger.i("PluginRegistry", "Removed plugin source:", url);
+    Logger.i("PluginRegistry", "Removed plugin source:", root.sourceReportId(url));
     return true;
   }
 
@@ -1419,7 +1441,7 @@ Singleton {
     oldUrl = root._canonicalSourceUrl(oldUrl);
     url = root._canonicalSourceUrl(url);
     if (oldUrl !== url && root.pluginSources.some(source => source.url === url)) {
-      Logger.w("PluginRegistry", "Source already exists:", url);
+      Logger.w("PluginRegistry", "Source already exists:", root.sourceReportId(url));
       return false;
     }
     var newSources = [];
@@ -1441,7 +1463,7 @@ Singleton {
     }
     root.pluginSources = newSources;
     save();
-    Logger.i("PluginRegistry", "Edited plugin source:", name, url);
+    Logger.i("PluginRegistry", "Edited plugin source:", name, root.sourceReportId(url));
     return true;
   }
 
@@ -1462,13 +1484,13 @@ Singleton {
     }
 
     if (!found) {
-      Logger.w("PluginRegistry", "Source not found:", url);
+      Logger.w("PluginRegistry", "Source not found:", root.sourceReportId(url));
       return false;
     }
 
     root.pluginSources = newSources;
     save();
-    Logger.i("PluginRegistry", "Source", url, enabled ? "enabled" : "disabled");
+    Logger.i("PluginRegistry", "Source", root.sourceReportId(url), enabled ? "enabled" : "disabled");
     return true;
   }
 

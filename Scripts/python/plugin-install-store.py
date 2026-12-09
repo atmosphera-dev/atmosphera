@@ -4,16 +4,19 @@ from contextlib import contextmanager, redirect_stderr
 import fcntl
 import io
 import json
+import math
 import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import stat
-import subprocess
 import sys
 import tempfile
 import traceback
-from urllib.parse import urlsplit
+
+sys.dont_write_bytecode = True
+from plugin_source_snapshot import CATALOG_PATH, StoreFailure, cancel_source, check_cancelled, materialized, prepared_source, read_pinned_catalog, resolve, validate_snapshot
 
 
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
@@ -25,31 +28,33 @@ FILE_ENTRIES = {
     "main", "barWidget", "desktopWidget", "controlCenterWidget", "launcherProvider",
     "lockScreen", "panel", "settings", "desktopWidgetSettings", "icons",
 }
-ACTIONS = {"activate", "bootstrap", "capture-ack", "capture-hold", "capture-release",
-           "catalog", "ensure-data", "read", "remove", "rollback", "scan", "seed", "stage"}
+ACTIONS = {"activate", "bootstrap", "capture-ack", "capture-hold", "capture-release", "catalog", "catalog-source",
+           "ensure-data", "read", "remove", "resolve", "rollback", "scan", "seed", "stage", "stage-source"}
 
 
-class StoreFailure(ValueError):
-    def __init__(self, code, detail, phase=None):
-        super().__init__(detail)
-        self.code = code
-        self.phase = phase
+def finite_json_number(literal):
+    value = float(literal)
+    # Python accepts NaN/Infinity extensions and can overflow a JSON exponent.
+    # Neither may enter data that will be returned to the shell as JSON.
+    if not math.isfinite(value):
+        raise ValueError("JSON contains a non-finite number")
+    return value
 
 
-def run_source_git(command, env, timeout):
-    try:
-        subprocess.run(command, env=env, check=True, timeout=timeout, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.PIPE, text=True, errors="replace")
-    except subprocess.TimeoutExpired as error:
-        raise StoreFailure("source-stalled", str(error), "acquire") from error
-    except subprocess.CalledProcessError as error:
-        raise StoreFailure("source-unreachable", error.stderr.strip() or str(error), "acquire") from error
-    except FileNotFoundError as error:
-        raise StoreFailure("internal", str(error), "acquire") from error
+def decode_store_json(raw):
+    return json.loads(raw, parse_constant=finite_json_number, parse_float=finite_json_number)
 
 
 def read_json(file):
-    return json.loads(file.read_text(encoding="utf-8"))
+    return decode_store_json(file.read_text(encoding="utf-8"))
+
+
+def decode_source_request(raw, *, allow_url=False):
+    try:
+        value = decode_store_json(raw)
+    except (TypeError, ValueError) as error:
+        raise StoreFailure("source-rejected", "Invalid source descriptor JSON", "acquire") from error
+    return value if allow_url and isinstance(value, str) else validate_snapshot(value)
 
 
 def payload_manifest(path, key, version=None):
@@ -87,57 +92,19 @@ def admitted_manifest(path, key, version=None):
     return manifest
 
 
-@contextmanager
-def acquired_source(source, entry, scratch_root=None):
-    if not source or not source.strip():
-        raise StoreFailure("source-rejected", "Missing URL for plugin source", "acquire")
-    if source.startswith("file://"):
-        # This is the shell's literal local-path spelling, not URI decoding.
-        path = Path(source[7:])
-        if not path.is_absolute() or not path.is_dir():
-            raise StoreFailure("source-rejected", "Missing URL or invalid local plugin source directory", "acquire")
-        yield path / entry
-        return
-    source = source.strip()
-    if any(ord(char) < 32 or ord(char) == 127 for char in source):
-        raise StoreFailure("source-rejected", "Invalid plugin source URL", "acquire")
-    if "://" in source:
-        try:
-            url = urlsplit(source)
-            valid = url.scheme in ("https", "http", "ssh", "git", "git+ssh", "ssh+git") and bool(url.hostname and url.path)
-        except ValueError as error:
-            raise StoreFailure("source-rejected", str(error), "acquire") from error
-    else:
-        # Git supports scp-like SSH syntax and on-disk repositories as well.
-        valid = not source.startswith("-") and (
-            Path(source).is_dir() or re.fullmatch(r"(?:[^\s/@:]+@)?(?:[^\s/:]+|\[[0-9a-fA-F:]+\]):[^:].*", source))
-    if not valid:
-        raise StoreFailure("source-rejected", "Unsupported plugin source URL", "acquire")
-    with tempfile.TemporaryDirectory(dir=scratch_root, prefix=".plugin-source-") as scratch:
-        repo = Path(scratch) / "repo"
-        env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
-        run_source_git(["git", "-c", "protocol.allow=never", "-c", "protocol.file.allow=always", "-c", "protocol.http.allow=always",
-                        "-c", "protocol.https.allow=always", "-c", "protocol.ssh.allow=always", "-c", "protocol.git.allow=always",
-                        "clone", "--filter=blob:none", "--sparse", "--depth=1", "--quiet", "--", source, repo],
-                       env, 45)
-        if entry != "registry.json":
-            run_source_git(["git", "-C", repo, "sparse-checkout", "set", "--", entry], env, 30)
-        yield repo / entry
-
-
-def read_catalog(catalog):
+def read_catalog(snapshot, repo=None):
     try:
-        data = read_json(catalog)
+        data = decode_store_json(read_pinned_catalog(snapshot, repo).decode("utf-8"))
     except (FileNotFoundError, NotADirectoryError, IsADirectoryError, ValueError) as error:
-        raise StoreFailure("catalog-invalid", str(error), "catalog") from error
+        raise StoreFailure("catalog-invalid", str(error)) from error
     if not isinstance(data, dict) or not isinstance(data.get("plugins"), list):
-        raise StoreFailure("catalog-invalid", "Catalog must have a plugins array", "catalog")
+        raise StoreFailure("catalog-invalid", "Catalog must have a plugins array")
     ids = set()
     for plugin in data["plugins"]:
         if (not isinstance(plugin, dict) or not isinstance(plugin.get("id"), str)
                 or not re.fullmatch(r"[a-zA-Z0-9_-]+", plugin["id"])
                 or not isinstance(plugin.get("version"), str) or plugin["id"] in ids):
-            raise StoreFailure("catalog-invalid", "Invalid or duplicate plugin in catalog", "catalog")
+            raise StoreFailure("catalog-invalid", "Invalid or duplicate plugin in catalog")
         ids.add(plugin["id"])
     return data
 
@@ -502,11 +469,46 @@ def scan(root, builtin, keys, cold):
     return output
 
 
+def stage_key(root, key, snapshot, repo=None, *, seed=False):
+    folder = root / key
+    with materialized(snapshot, key.split(":")[-1], root, repo=repo) as payload, install_transaction(folder):
+        folder.mkdir(exist_ok=True)
+        if seed and ((folder / SELECTION).exists() or (folder / "manifest.json").exists()):
+            return None
+        selected = selection(folder)
+        manifest = stage_payload(folder, payload, selected)
+        return select_staged(folder, selected, manifest["version"], bundled=True) if seed else manifest
+
+
+def catalog_source(url):
+    with prepared_source(url, (CATALOG_PATH,)) as (snapshot, repo):
+        return {"snapshot": snapshot, "catalog": read_catalog(snapshot, repo)}
+
+
+def stage_source(root, request, keys):
+    if not keys or len(set(keys)) != len(keys) or any(not KEY.fullmatch(key) for key in keys):
+        raise StoreFailure("payload-invalid", "Invalid plugin selection for source staging")
+    source = decode_source_request(request, allow_url=True)
+    root.mkdir(parents=True, exist_ok=True)
+    with prepared_source(source, tuple(key.split(":")[-1] for key in keys)) as (snapshot, repo):
+        rows = []
+        for key in keys:
+            check_cancelled()
+            rows.append({"key": key, "outcome": store_outcome("stage", stage_key, root, key, snapshot, repo)})
+        check_cancelled()
+        return {"snapshot": snapshot, "rows": rows}
+
+
 def main(action, directory, *args):
     root = Path(directory)
+    if action == "resolve":
+        return resolve(args[0])
+    if action == "catalog-source":
+        return catalog_source(args[0])
+    if action == "stage-source":
+        return stage_source(root, args[0], args[1:])
     if action == "catalog":
-        with acquired_source(args[0], "registry.json") as catalog:
-            return read_catalog(catalog)
+        return read_catalog(decode_source_request(args[0]))
     if action in ("scan", "bootstrap"):
         return scan(root, args[0], args[1:], action == "bootstrap")
     key, *args = args
@@ -515,17 +517,10 @@ def main(action, directory, *args):
     folder = root / key
     if action in ("seed", "stage"):
         root.mkdir(parents=True, exist_ok=True)
-        # Source acquisition does not touch installed state and must not hold
-        # up activation or capture acknowledgements while a clone is in flight.
-        with acquired_source(args[0], key.split(":")[-1], root) as payload, install_transaction(folder):
-            folder.mkdir(exist_ok=True)
-            if action == "seed" and ((folder / SELECTION).exists() or (folder / "manifest.json").exists()):
-                return None
-            selected = selection(folder)
-            manifest = stage_payload(folder, payload, selected)
-            if action == "stage":
-                return manifest
-            return select_staged(folder, selected, manifest["version"], bundled=True)
+        if action == "seed":
+            with prepared_source(args[0], (key.split(":")[-1],)) as (snapshot, repo):
+                return stage_key(root, key, snapshot, repo, seed=True)
+        return stage_key(root, key, decode_source_request(args[0]))
     if action == "ensure-data":
         return ensure_data(folder)
     if action == "remove":
@@ -550,15 +545,14 @@ def main(action, directory, *args):
         raise AssertionError(f"Unhandled store action: {action}")
 
 
-def worker_outcome(argv):
+def store_outcome(phase, run, *args):
     diagnostics = io.StringIO()
-    phase = argv[0] if argv and argv[0] in ACTIONS else "dispatch"
     result = {"v": 1, "ok": False, "code": "internal", "phase": phase}
     try:
         if phase == "dispatch":
             raise StoreFailure("internal", "Unknown or missing store action")
         with redirect_stderr(diagnostics):
-            value = main(*argv)
+            value = run(*args)
     except StoreFailure as error:
         result.update(code=error.code, phase=error.phase or phase)
         print(str(error), file=diagnostics)
@@ -573,9 +567,17 @@ def worker_outcome(argv):
     return result
 
 
+def worker_outcome(argv):
+    phase = argv[0] if argv and argv[0] in ACTIONS else "dispatch"
+    return store_outcome(phase, main, *argv)
+
+
 def cli(argv):
+    if argv and argv[0] in ("resolve", "catalog", "catalog-source", "stage", "stage-source", "seed"):
+        signal.signal(signal.SIGTERM, cancel_source)
+        signal.signal(signal.SIGINT, cancel_source)
     outcome = worker_outcome(argv)
-    print(json.dumps(outcome))
+    print(json.dumps(outcome, allow_nan=False))
     return 0 if outcome["ok"] else 1
 
 

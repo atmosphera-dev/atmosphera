@@ -12,6 +12,8 @@ from unittest.mock import patch
 
 
 WORKER = Path(__file__).resolve().parents[1] / "python/plugin-install-store.py"
+sys.path.insert(0, str(WORKER.parent))
+import plugin_source_snapshot as Source
 
 
 def import_worker():
@@ -31,6 +33,7 @@ class StoreOutcomeTest(unittest.TestCase):
         self.payload = self.catalog / "example"
         self.payload.mkdir(parents=True)
         self.url = self.catalog.as_uri()
+        self.snapshot = json.dumps({"kind": "local", "path": str(self.catalog)})
 
     def worker(self, action, *args, env=None):
         child = subprocess.run([sys.executable, "-B", str(WORKER), action, str(self.root), *args],
@@ -50,20 +53,51 @@ class StoreOutcomeTest(unittest.TestCase):
         self.assertNotIn("value", receipt)
         return receipt["detail"]
 
+    def test_store_decoder_preserves_finite_numbers(self):
+        parse = import_worker().decode_store_json
+        for literal, expected in (("0.0", 0.0), ("-1.25", -1.25), ("2.5e4", 25000.0)):
+            self.assertEqual(parse(literal), expected)
+        for literal in ("NaN", "Infinity", "-Infinity", "1e999", "-1e999"):
+            with self.subTest(literal=literal), self.assertRaisesRegex(ValueError, "non-finite"):
+                parse(literal)
+
+    def test_decode_source_request_distinguishes_snapshots_and_source_urls(self):
+        decode = import_worker().decode_source_request
+        self.assertEqual(decode(self.snapshot), json.loads(self.snapshot))
+        self.assertEqual(decode(json.dumps(self.url), allow_url=True), self.url)
+        for raw in (json.dumps(self.url), "{", '{"kind":"local","path":NaN}'):
+            with self.subTest(raw=raw), self.assertRaises(Source.StoreFailure) as caught:
+                decode(raw)
+            self.assertEqual((caught.exception.code, caught.exception.phase), ("source-rejected", "acquire"))
+
     def test_catalog_invalid_is_distinct_from_invalid_source(self):
-        self.failure("catalog", "source-rejected", "acquire", "ext::not-a-transport")
-        self.failure("catalog", "catalog-invalid", "catalog", self.url)
+        self.failure("resolve", "source-rejected", "acquire", "ext::not-a-transport")
+        self.failure("catalog", "source-rejected", "acquire", "{")
+        self.failure("catalog", "catalog-invalid", "catalog", self.snapshot)
         registry = self.catalog / "registry.json"
         for raw in ["{", '{"plugins": {}}', '{"plugins": [null]}',
                     '{"plugins": [{"id": "bad/id", "version": "1.0.0"}]}',
                     '{"plugins": [{"id": "example", "version": "1"}, {"id": "example", "version": "1"}]}']:
             with self.subTest(raw=raw):
                 registry.write_text(raw)
-                self.failure("catalog", "catalog-invalid", "catalog", self.url)
+                self.failure("catalog", "catalog-invalid", "catalog", self.snapshot)
         registry.write_text('{"plugins": []}')
-        receipt = self.worker("catalog", self.url)
+        receipt = self.worker("catalog", self.snapshot)
         self.assertIs(receipt["ok"], True)
         self.assertEqual(receipt["value"], {"plugins": []})
+
+    def test_catalog_rejects_non_finite_numbers_before_serializing(self):
+        registry = self.catalog / "registry.json"
+        template = '{"plugins":[{"id":"example","version":"1.0.0","metadata":{"number":NUMBER}}]}'
+        for action, source in (("catalog", self.snapshot), ("catalog-source", self.url)):
+            for literal in ("NaN", "Infinity", "-Infinity", "1e999", "-1e999"):
+                with self.subTest(action=action, literal=literal):
+                    registry.write_text(template.replace("NUMBER", literal))
+                    self.failure(action, "catalog-invalid", action, source)
+            registry.write_text(template.replace("NUMBER", "2.5e4"))
+            value = self.worker(action, source)["value"]
+            catalog = value if action == "catalog" else value["catalog"]
+            self.assertEqual(catalog["plugins"][0]["metadata"]["number"], 25000.0)
 
     def test_failed_git_diagnostic_stays_in_detail(self):
         tools = self.work / "bin"
@@ -71,18 +105,18 @@ class StoreOutcomeTest(unittest.TestCase):
         git = tools / "git"
         git.write_text("#!/bin/sh\nprintf '%s\\n' 'git-diagnostic-sentinel' >&2\nexit 128\n")
         git.chmod(0o700)
-        detail = self.failure("catalog", "source-unreachable", "acquire", "https://example.invalid/plugins",
+        detail = self.failure("resolve", "source-unreachable", "acquire", "https://example.invalid/plugins",
                               env=dict(os.environ, PATH=str(tools)))
         self.assertIn("git-diagnostic-sentinel", detail)
 
     def test_bad_payload_and_filesystem_do_not_share_a_code(self):
-        self.failure("stage", "payload-invalid", "stage", "example", self.url)
+        self.failure("stage", "payload-invalid", "stage", "example", self.snapshot)
         (self.payload / "manifest.json").write_text("{")
-        self.failure("stage", "payload-invalid", "stage", "example", self.url)
+        self.failure("stage", "payload-invalid", "stage", "example", self.snapshot)
         broken = self.work / "not-a-directory"
         broken.write_text("leave this file alone")
         self.root = broken
-        self.failure("stage", "filesystem", "stage", "example", self.url)
+        self.failure("stage", "filesystem", "stage", "example", self.snapshot)
         self.assertEqual(broken.read_text(), "leave this file alone")
 
     def test_selection_conflict_and_unknown_action(self):
@@ -116,15 +150,35 @@ class StoreOutcomeTest(unittest.TestCase):
         self.assertNotIn("cleanupPending", store.selection(folder))
 
     def test_acquisition_exception_classification(self):
+        failures = [("Operation too slow. Less than 1 bytes/sec transferred the last 30 seconds", "source-stalled"),
+                    ("The requested URL returned error: 403", "source-rejected"),
+                    ("git sentinel", "source-unreachable")]
+        for detail, code in failures:
+            with self.subTest(code=code):
+                failure = Source.git_diagnostic(128, detail)
+                self.assertEqual((failure.code, failure.phase, str(failure)), (code, "acquire", detail))
         store = import_worker()
-        failures = [(subprocess.TimeoutExpired(["git", "clone"], 45), "source-stalled"),
-                    (subprocess.CalledProcessError(128, ["git"], stderr="git sentinel"), "source-unreachable"),
-                    (FileNotFoundError("git missing"), "internal")]
-        for error, code in failures:
-            with self.subTest(code=code), patch.object(store.subprocess, "run", side_effect=error):
-                outcome = store.worker_outcome(["catalog", str(self.root), "https://example.invalid/repo"])
-            self.assertEqual((outcome["ok"], outcome["code"], outcome["phase"]), (False, code, "acquire"))
-            self.assertIsInstance(outcome["detail"], str)
+        with patch.object(Source.subprocess, "Popen", side_effect=FileNotFoundError("git missing")):
+            outcome = store.worker_outcome(["resolve", str(self.root), "https://example.invalid/repo"])
+        self.assertEqual((outcome["ok"], outcome["code"], outcome["phase"], outcome["detail"]),
+                         (False, "internal", "acquire", "git missing"))
+
+    def test_reaper_setup_failure_is_typed_and_not_required_for_local_sources(self):
+        import contextlib
+        import io
+
+        store = import_worker()
+        (self.catalog / "registry.json").write_text('{"plugins": []}')
+        with (patch.object(Source, "enable_reaping", side_effect=PermissionError("reaper unavailable")) as reaper,
+              patch.object(store.signal, "signal"), patch.object(Source.subprocess, "Popen") as git):
+            for action, arg, expected in (("catalog-source", self.url, (0, True, "ok", "catalog-source")),
+                                           ("resolve", "https://example.invalid/repo", (1, False, "internal", "acquire"))):
+                with contextlib.redirect_stdout(io.StringIO()) as output:
+                    rc = store.cli([action, str(self.root), arg])
+                receipt = json.loads(output.getvalue())
+                self.assertEqual((rc, receipt["ok"], receipt["code"], receipt["phase"]), expected)
+            reaper.assert_called_once_with()
+            git.assert_not_called()
 
 
 if __name__ == "__main__":

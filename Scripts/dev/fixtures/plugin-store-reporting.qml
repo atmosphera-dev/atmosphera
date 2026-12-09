@@ -18,6 +18,7 @@ ShellRoot {
   property var localToasts: []
   property var callbackModel: null
   property var publishedSignals: []
+  property bool updateFailedDuringLoad: false
 
   SettingsBootstrap {}
   Window {
@@ -54,6 +55,21 @@ ShellRoot {
         root.errors.push(description);
     }
   }
+  Connections {
+    target: IconRegistry
+    function onIconSetsChanged() {
+      if (root.updateFailedDuringLoad || !IconRegistry.iconSets[root.goodKey])
+        return;
+      // This signal runs inside the icons callback, before it settles the load.
+      if (!root.check(Service.loadedPlugins[root.goodKey]?.serving === false, "icons registered outside an active load"))
+        return;
+      root.updateFailedDuringLoad = true;
+      Service.recordPluginOperationError(root.goodKey, "update", {
+                                           messageKey: "panels.plugins.store-source-stalled",
+                                           params: {}
+                                         });
+    }
+  }
 
   function check(condition, message) {
     if (!condition) {
@@ -86,6 +102,30 @@ ShellRoot {
     Qt.callLater(startBatch);
   }
 
+  function checkLoadOverlap() {
+    const error = Service.getPluginError(root.goodKey);
+    return check(root.updateFailedDuringLoad, "did not overlap the load with an update failure") && check(Service.loadedPlugins[root.goodKey]?.serving === true, "an update failure prevented a healthy load from serving") && check(error?.entryPoint === "update" && error.error === "The plugin source stopped responding. Try again later.",
+                                                                                                                                                                                                                                     "healthy load erased the translated update failure");
+  }
+
+  function checkUpdateMismatch() {
+    const runtime = Service.getPluginAPI(root.goodKey).mainInstance;
+    const rejected = (model, result) => model?.messageKey === "panels.plugins.store-version-mismatch" && result.status === "failed" && Service.getPluginAPI(root.goodKey)?.mainInstance === runtime && Registry.getPluginManifest(root.goodKey)?.version === "1.0.0";
+    Service.updatePlugin(root.goodKey, (success, model, result) => {
+      if (!check(!success && rejected(model, result), "single update admitted a different version"))
+        return;
+      Service.updateAllPlugins(summary => {
+        const model = Service.getPluginError(root.goodKey)?.presentation;
+        if (!check(summary.updated === 0 && summary.failed === 2 && summary.unchanged === 0 && rejected(model, {
+                                                                                                          status: "failed"
+                                                                                                        }), "batch counted a mismatched payload as updated or retired the runtime"))
+          return;
+        console.log("PLUGIN_REPORTING_PASS");
+        Qt.quit();
+      });
+    });
+  }
+
   function startBatch() {
     const row = find(installed, item => item.objectName === "plugin-load-error-" + root.failedKey);
     const expected = Service.pluginOperationMessage(root.callbackModel);
@@ -111,6 +151,8 @@ ShellRoot {
     if (!check(!Service.updatingAllPlugins && root.localToasts.length === 1 && root.localToasts[0].kind === "error" && root.localToasts[0].description === expected, "batch did not present truthful summary once"))
       return;
     if (!check(root.errors.length === 2 && Registry.getPluginManifest(root.failedKey)?.version === "1.0.0" && Registry.getPluginManifest(root.goodKey)?.version === "1.1.0" && !!Service.getPluginAPI(root.goodKey)?.mainInstance, "mixed batch did not preserve failed row and load successful row"))
+      return;
+    if (!check(!Service.getPluginError(root.goodKey), "successful update did not clear the prior update failure"))
       return;
     if (!check(!JSON.stringify([root.callbackModel, root.errors, root.localToasts, Service.getPluginError(root.failedKey)]).includes("diagnostic-sentinel"), "diagnostic reached a public model"))
       return;
@@ -160,6 +202,13 @@ ShellRoot {
     repeat: true
     onTriggered: {
       if (root.step === "startup" && I18n.isLoaded && I18n.langCode === Quickshell.env("REPORTING_LANGUAGE") && Service.pluginsFullyLoaded && Service.getPluginAPI(root.failedKey)?.mainInstance && Service.getPluginAPI(root.goodKey)?.mainInstance && Object.keys(Service.pluginUpdates).length === 2) {
+        if (!root.checkLoadOverlap())
+          return;
+        if (Quickshell.env("REPORTING_MISMATCH")) {
+          root.step = "mismatch";
+          root.checkUpdateMismatch();
+          return;
+        }
         root.step = "single";
         root.oldRuntime = Service.getPluginAPI(root.failedKey).mainInstance;
         Service.updatePlugin(root.failedKey, root.singleFinished);

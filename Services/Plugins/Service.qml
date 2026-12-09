@@ -860,6 +860,7 @@ Singleton {
 
             // Plugin load errors: { pluginId: { error: string, entryPoint: string, timestamp: date } }
             property var pluginErrors: ({})
+            property var _pluginOperationErrors: ({})
             signal pluginLoadError(string pluginId, string entryPoint, string error)
 
             // Track currently installing plugins: { pluginId: true }
@@ -1158,7 +1159,7 @@ Singleton {
               const url = source?.url;
               function settle(error) {
                 if (error) {
-                  const name = source?.name || url || "Unknown source";
+                  const name = source?.name || (url && Registry.sourceReportId(url)) || "Unknown source";
                   batch.errors.push(name);
                 }
                 const active = Object.assign({}, root.activeFetches);
@@ -1167,12 +1168,13 @@ Singleton {
                 if (--batch.pending === 0)
                   root._finishCatalogBatch(batch);
               }
-              Registry._runInstallStore(["catalog", typeof url === "string" ? url : ""], function (catalog, error) {
+              Registry.fetchSourceCatalog(typeof url === "string" ? url : "", function (catalog, error, snapshot) {
                 if (!error) {
                   catalog.plugins.forEach(function (plugin) {
                     const key = Registry.generateCompositeKey(plugin.id, url);
                     batch.plugins.push(Object.assign({}, plugin, {
                                                        source: source,
+                                                       snapshot: snapshot,
                                                        key: key
                                                      }));
                   });
@@ -1274,7 +1276,7 @@ Singleton {
               if (collision?.collision) {
                 return root._refusePluginOperation(key, "install", "already-installed", refused);
               }
-              return root._requestPluginReplacement(key, "install", source.url, finished);
+              return root._requestPluginReplacement(key, "install", source.url, finished, null, pluginMetadata.snapshot);
             }
 
             function uninstallPlugin(pluginId, callback) {
@@ -1618,12 +1620,12 @@ Singleton {
                   callback(root._cancelledPluginLoadResult());
                   return;
                 }
-                callback(result || (root.hasPluginError(pluginId) ? {
-                                                                      status: "failed",
-                                                                      error: {
-                                                                        code: "plugin-components"
-                                                                      }
-                                                                    } : {
+                callback(result || (root.pluginErrors[pluginId] ? {
+                                                                    status: "failed",
+                                                                    error: {
+                                                                      code: "plugin-components"
+                                                                    }
+                                                                  } : {
                                       status: "loaded"
                                     }));
               } catch (error) {
@@ -1654,10 +1656,11 @@ Singleton {
               operation.parts--;
               if (operation.parts !== 0)
                 return;
-              var failed = root.hasPluginError(pluginId) && root.getPluginError(pluginId).entryPoint !== "sourcePolicy";
+              const runtimeError = root.pluginErrors[pluginId];
+              const failed = runtimeError && runtimeError.entryPoint !== "sourcePolicy";
               var loaded = root.loadedPlugins[pluginId];
               if (!failed) {
-                root.clearPluginError(pluginId);
+                root._clearPluginRuntimeError(pluginId);
                 if (loaded)
                   loaded.serving = true;
                 if (loaded && loaded.barWidget)
@@ -1868,6 +1871,7 @@ Singleton {
                                          });
                   return;
                 }
+                root._clearPluginOperationError(pluginId, "dataDir");
                 root._loadPluginRuntime(pluginId, operation);
               }
               const report = operation.replacement?.reporter || Registry.beginStoreOperation("ensure-data", pluginId);
@@ -1942,8 +1946,8 @@ Singleton {
                                                    });
 
                 // Keep a previous refusal visible until this revision actually loads.
-                if (root.getPluginError(pluginId)?.entryPoint !== "sourcePolicy")
-                  root.clearPluginError(pluginId);
+                if (root.pluginErrors[pluginId]?.entryPoint !== "sourcePolicy")
+                  root._clearPluginRuntimeError(pluginId);
 
                 // Settings and panels are presented later. Compile their entry points now
                 // so their syntax/import errors are visible in Installed immediately too.
@@ -3084,7 +3088,8 @@ Singleton {
 
                                                                                         property bool updatingAllPlugins: false
 
-                                                                                        // Both the Settings button and startup use the same queue and terminal counts.
+                                                                                        // Both Settings and startup run independent source lanes. All network work
+                                                                                        // for a lane settles before it can start replacing any of its plugins.
                                                                                         function updateAllPlugins(callback) {
                                                                                         if (root.updatingAllPlugins)
                                                                                         return false;
@@ -3092,8 +3097,8 @@ Singleton {
                                                                                         const pluginIds = Object.keys(root.pluginUpdates);
                                                                                         const statuses = [];
                                                                                         const report = Registry.beginStoreOperation("update-all", "");
-                                                                                        function updateNext() {
-                                                                                        if (!pluginIds.length) {
+                                                                                        const bySource = new Map();
+                                                                                        function finish() {
                                                                                         const summary = OperationReporter.batchSummary(statuses);
                                                                                         root.updatingAllPlugins = false;
                                                                                         OperationReporter.report(report, {
@@ -3102,22 +3107,76 @@ Singleton {
                                                                                         phase: "complete",
                                                                                         detail: JSON.stringify(summary)
                                                                                       });
-                                                                                        if (callback) {
+                                                                                        if (callback)
                                                                                         callback(summary);
-                                                                                      } else if (summary.failed) {
+                                                                                        else if (summary.failed)
                                                                                         ToastService.showError(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.update-all-summary", summary));
-                                                                                      } else {
+                                                                                        else
                                                                                         ToastService.showNotice(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.update-all-summary", summary));
                                                                                       }
+                                                                                        function settle(status) {
+                                                                                        statuses.push(status);
+                                                                                        if (statuses.length === pluginIds.length)
+                                                                                        finish();
+                                                                                      }
+                                                                                        for (const key of pluginIds) {
+                                                                                        const row = root.findAvailablePlugin(key);
+                                                                                        if (!row) {
+                                                                                        root._refusePluginOperation(key, "update", "not-found", function (_success, _presentation, result) {
+                                                                                        settle(result.status);
+                                                                                      });
+                                                                                        continue;
+                                                                                      }
+                                                                                        const url = row.source.url;
+                                                                                        const laneKey = JSON.stringify([url, row.snapshot]);
+                                                                                        if (!bySource.has(laneKey))
+                                                                                        bySource.set(laneKey, {
+                                                                                        source: row.source,
+                                                                                        snapshot: row.snapshot,
+                                                                                        rows: []
+                                                                                      });
+                                                                                        bySource.get(laneKey).rows.push(row);
+                                                                                      }
+                                                                                        if (!pluginIds.length)
+                                                                                        finish();
+                                                                                        else
+                                                                                        bySource.forEach(lane => root._updateSourceLane(lane, settle));
+                                                                                        return true;
+                                                                                      }
+
+                                                                                        function _updateSourceLane(lane, settle) {
+                                                                                        const source = lane.source;
+                                                                                        const pending = new Map();
+                                                                                        for (const {
+                                                                                        key,
+                                                                                        version
+                                                                                      } of lane.rows) {
+                                                                                        const resume = callback => pending.set(key, callback);
+                                                                                        root._requestPluginReplacement(key, "update", source.url, function (result) {
+                                                                                        settle(result.status);
+                                                                                        if (pending.delete(key))
+                                                                                        Qt.callLater(updateNext);
+                                                                                      }, null, lane.snapshot, resume, version);
+                                                                                      }
+                                                                                        if (!pending.size)
+                                                                                        return;
+                                                                                        let rows = [];
+                                                                                        function updateNext() {
+                                                                                        const row = rows.shift();
+                                                                                        if (row)
+                                                                                        pending.get(row.key)(row.outcome, null);
+                                                                                      }
+                                                                                        const report = Registry.beginSourceStoreOperation("update-source", source.url);
+                                                                                        Registry.stagePluginSource(source.url, lane.snapshot, Array.from(pending.keys()), function (staged, error, outcome) {
+                                                                                        const presentation = OperationReporter.report(report, outcome);
+                                                                                        if (error) {
+                                                                                        root._reportPluginOperationFailure(source.name, presentation);
+                                                                                        pending.forEach(resume => resume(null, presentation));
                                                                                         return;
                                                                                       }
-                                                                                        root.updatePlugin(pluginIds.shift(), function (success, presentation, result) {
-                                                                                        statuses.push(result.status);
-                                                                                        Qt.callLater(updateNext);
-                                                                                      });
-                                                                                      }
+                                                                                        rows = staged;
                                                                                         updateNext();
-                                                                                        return true;
+                                                                                      }, report);
                                                                                       }
 
                                                                                         // Simple version comparison (semantic versioning x.y.z)
@@ -3154,7 +3213,7 @@ Singleton {
                                                                                         return root._requestPluginReplacement(pluginId, "update", availablePlugin.source.url, function (result) {
                                                                                         if (typeof callback === "function")
                                                                                         callback(result.status === "completed", result.status === "completed" ? null : result.presentation, result);
-                                                                                      });
+                                                                                      }, null, availablePlugin.snapshot, null, availablePlugin.version);
                                                                                       }
 
                                                                                         function rollbackPlugin(pluginId) {
@@ -3193,7 +3252,9 @@ Singleton {
                                                                                         if (root._pluginReplacements[pluginId] !== operation)
                                                                                         return;
                                                                                         const outcome = OperationReporter.replacementOutcome(result, operation.phase);
-                                                                                        result.presentation = OperationReporter.report(operation.reporter, outcome);
+                                                                                        result.presentation = result.sourcePresentation || OperationReporter.report(operation.reporter, outcome);
+                                                                                        if (outcome.ok)
+                                                                                        root._clearPluginOperationError(pluginId, operation.kind);
                                                                                         delete root._pluginReplacements[pluginId];
                                                                                         Qt.callLater(root._drivePluginCaptures);
                                                                                         if (operation.workingCopy)
@@ -3204,8 +3265,9 @@ Singleton {
                                                                                         root.installingPlugins = pending;
                                                                                       }
                                                                                         if (result.status === "failed") {
-                                                                                        if (!operation.workingCopy && !operation.teardownFailed && (!root.hasPluginError(pluginId) || !operation.published))
+                                                                                        if (!operation.workingCopy && !operation.teardownFailed && (!root.pluginErrors[pluginId] || !operation.published))
                                                                                         root.recordPluginOperationError(pluginId, operation.kind, result.presentation);
+                                                                                        if (!result.sourcePresentation)
                                                                                         root._reportPluginOperationFailure(operation.name, result.presentation);
                                                                                       } else if (operation.kind === "reload" && result.status === "unchanged") {
                                                                                         ToastService.showNotice(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.reload-unchanged", {
@@ -3260,7 +3322,7 @@ Singleton {
                                                                                         return false;
                                                                                       }
 
-                                                                                        function _requestPluginReplacement(pluginId, kind, sourceUrl, callback, workingCopy = null) {
+                                                                                        function _requestPluginReplacement(pluginId, kind, sourceUrl, callback, workingCopy = null, sourceSnapshot = null, stageTogether = null, advertisedVersion = null) {
                                                                                         if (root._pluginReplacements[pluginId]) {
                                                                                         if (workingCopy)
                                                                                         return root._completeWorkingCopy(callback, "plugin-replacement-in-progress", workingCopy.request, "refused");
@@ -3270,8 +3332,13 @@ Singleton {
                                                                                       });
                                                                                       }
                                                                                         const manifest = Registry.getPluginManifest(pluginId);
+                                                                                        if (kind === "update" && (!sourceSnapshot || !manifest?.version || typeof advertisedVersion !== "string" || root.compareVersions(advertisedVersion, manifest.version) <= 0))
+                                                                                        return root._refusePluginOperation(pluginId, kind, "version-mismatch", function (_success, _presentation, result) {
+                                                                                        if (callback)
+                                                                                        callback(result);
+                                                                                      });
                                                                                         const operation = {
-                                                                                        reporter: Registry.beginStoreOperation(kind, pluginId),
+                                                                                        reporter: stageTogether ? null : Registry.beginStoreOperation(kind, pluginId),
                                                                                         kind: kind,
                                                                                         sourceUrl: sourceUrl,
                                                                                         callback: callback,
@@ -3303,9 +3370,31 @@ Singleton {
                                                                                       }
                                                                                         const developmentReload = kind === "reload" && sourceUrl?.startsWith("file://") && sourceUrl !== Registry.builtinSourceUrl;
                                                                                         if (kind === "install" || kind === "update" || developmentReload) {
-                                                                                        Registry._runInstallStore(["stage", pluginId, sourceUrl], function (candidate, error) {
-                                                                                        if (error) {
-                                                                                        root._replacementFailed(pluginId, operation, error);
+                                                                                        function staged(outcome, sourcePresentation) {
+                                                                                        if (root._pluginReplacements[pluginId] !== operation)
+                                                                                        return;
+                                                                                        if (sourcePresentation) {
+                                                                                        root._finishPluginReplacement(pluginId, operation, {
+                                                                                        status: "failed",
+                                                                                        sourcePresentation
+                                                                                      });
+                                                                                        return;
+                                                                                      }
+                                                                                        if (!operation.reporter)
+                                                                                        operation.reporter = Registry.beginStoreOperation(kind, pluginId);
+                                                                                        if (!outcome.ok) {
+                                                                                        root._replacementFailed(pluginId, operation, outcome);
+                                                                                        return;
+                                                                                      }
+                                                                                        operation.reporter.outcomes.push(outcome);
+                                                                                        const candidate = outcome.value;
+                                                                                        if (kind === "update" && candidate.version !== advertisedVersion) {
+                                                                                        root._replacementFailed(pluginId, operation, {
+                                                                                        ok: false,
+                                                                                        code: "version-mismatch",
+                                                                                        phase: "stage",
+                                                                                        detail: "Expected catalog version " + advertisedVersion + ", got " + candidate.version
+                                                                                      });
                                                                                         return;
                                                                                       }
                                                                                         const compatible = root.checkPluginCompatibility(candidate);
@@ -3337,6 +3426,12 @@ Singleton {
                                                                                         operation.version = candidate.version;
                                                                                         root._preparePluginVersionChange(pluginId, operation, candidate.version);
                                                                                       }
+                                                                                      }
+                                                                                        if (stageTogether)
+                                                                                        stageTogether(staged);
+                                                                                        else
+                                                                                        Registry.stagePluginSource(sourceUrl, sourceSnapshot, [pluginId], function (rows, error) {
+                                                                                        staged(error || rows[0].outcome, null);
                                                                                       }, operation.reporter);
                                                                                       } else {
                                                                                         root._preparePluginVersionChange(pluginId, operation, kind === "rollback" ? Registry.previousVersions[pluginId] : null);
@@ -3430,9 +3525,11 @@ Singleton {
                                                                                         function _completePluginPublication(pluginId, operation, receipt, capture) {
                                                                                         operation.published = true;
                                                                                         root._publishPluginSelection(pluginId, operation, receipt);
-                                                                                        if (root.getPluginError(pluginId)?.entryPoint !== "sourcePolicy")
+                                                                                        if (root.pluginErrors[pluginId]?.entryPoint !== "sourcePolicy")
                                                                                         root.clearPluginError(pluginId);
-                                                                                        if (operation.kind === "update") {
+                                                                                        else
+                                                                                        root._clearPluginOperationError(pluginId);
+                                                                                        if (operation.kind === "update" && root.pluginUpdates[pluginId] && root.compareVersions(root.pluginUpdates[pluginId].availableVersion, receipt.manifest.version) <= 0) {
                                                                                         var updates = Object.assign({}, root.pluginUpdates);
                                                                                         delete updates[pluginId];
                                                                                         root.pluginUpdates = updates;
@@ -3583,14 +3680,14 @@ Singleton {
                                                                                         // ----- Error tracking functions -----
 
                                                                                         function recordPluginOperationError(pluginId, entryPoint, presentation) {
-                                                                                        const errors = Object.assign({}, root.pluginErrors);
+                                                                                        const errors = Object.assign({}, root._pluginOperationErrors);
                                                                                         errors[pluginId] = {
                                                                                         presentation,
                                                                                         error: root.pluginOperationMessage(presentation),
                                                                                         entryPoint,
                                                                                         timestamp: new Date()
                                                                                       };
-                                                                                        root.pluginErrors = errors;
+                                                                                        root._pluginOperationErrors = errors;
                                                                                       }
 
                                                                                         function recordPluginError(pluginId, entryPoint, errorMessage) {
@@ -3605,7 +3702,7 @@ Singleton {
                                                                                         Logger.e("PluginService", "Plugin load error [" + pluginId + "/" + entryPoint + "]:", errorMessage);
                                                                                       }
 
-                                                                                        function clearPluginError(pluginId) {
+                                                                                        function _clearPluginRuntimeError(pluginId) {
                                                                                         if (pluginId in root.pluginErrors) {
                                                                                         var errors = Object.assign({}, root.pluginErrors);
                                                                                         delete errors[pluginId];
@@ -3613,12 +3710,26 @@ Singleton {
                                                                                       }
                                                                                       }
 
+                                                                                        function clearPluginError(pluginId) {
+                                                                                        root._clearPluginRuntimeError(pluginId);
+                                                                                        root._clearPluginOperationError(pluginId);
+                                                                                      }
+
+                                                                                        function _clearPluginOperationError(pluginId, entryPoint = null) {
+                                                                                        const error = root._pluginOperationErrors[pluginId];
+                                                                                        if (error && (entryPoint === null || error.entryPoint === entryPoint)) {
+                                                                                        const errors = Object.assign({}, root._pluginOperationErrors);
+                                                                                        delete errors[pluginId];
+                                                                                        root._pluginOperationErrors = errors;
+                                                                                      }
+                                                                                      }
+
                                                                                         function getPluginError(pluginId) {
-                                                                                        return root.pluginErrors[pluginId] || null;
+                                                                                        return root.pluginErrors[pluginId] || root._pluginOperationErrors[pluginId] || null;
                                                                                       }
 
                                                                                         function hasPluginError(pluginId) {
-                                                                                        return pluginId in root.pluginErrors;
+                                                                                        return !!root.getPluginError(pluginId);
                                                                                       }
 
                                                                                         // ----- Hot reload functions -----

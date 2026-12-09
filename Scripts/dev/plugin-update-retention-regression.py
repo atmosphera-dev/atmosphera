@@ -19,8 +19,8 @@ CASES = {
                        "acknowledging replay leaves newer records intact"),
 }
 
-# Only the copied store entry point is wrapped. Delay the initial receipt or
-# reacquisition before its store transaction; neither changes the real store.
+# Only the fixture shell's entry point is wrapped. Delegate to the unchanged
+# source worker with its imports in place; delay either side of its transaction.
 STORE_BARRIER = '''
 import os
 from pathlib import Path
@@ -42,7 +42,7 @@ def barrier(ready, release):
 
 if case == "ordered-replay" and action == "capture-hold" and target:
     barrier("hold-started", "release-hold")
-result = subprocess.run([sys.executable, work / "store.py", *sys.argv[1:]], capture_output=True)
+result = subprocess.run([sys.executable, os.environ["RETENTION_STORE"], *sys.argv[1:]], capture_output=True)
 if case == "owner-reload" and action == "activate" and target and result.returncode == 0 and not (work / "activation-written").exists():
     barrier("activation-written", "release-receipt")
 sys.stdout.buffer.write(result.stdout)
@@ -62,6 +62,7 @@ file = payload / "manifest.json"
 info = json.loads(file.read_text())
 info["version"] = version
 file.write_text(json.dumps(info))
+(payload.parent / "registry.json").write_text(json.dumps({"plugins": [info]}))
 (payload / "marker").write_text(version)
 '''
 
@@ -87,16 +88,15 @@ def check(source, work, output, env, case):
     github = work / "github.json"
     put_json(github, {"version": "0.0.0", "qsVersion": "0.0.0", "timestamp": int(time.time())})
     (work / "next-version.py").write_text(NEXT_VERSION)
+    entry = "Scripts/python/plugin-install-store.py"
     replacements = None
     if case in ("owner-reload", "ordered-replay"):
-        entry = "Scripts/python/plugin-install-store.py"
-        (work / "store.py").write_bytes((source / entry).read_bytes())
         wrapper = work / "barrier.py"
         wrapper.write_text(STORE_BARRIER)
         replacements = {entry: wrapper}
     rc, log = run_probe(source, work, output, "plugin-update-retention-probe.qml", dict(
         env, ATMOSPHERA_GITHUB_FILE=str(github), RETENTION_WORK=str(work),
-        RETENTION_TARGET=target, RETENTION_CASE=case), replacements)
+        RETENTION_STORE=str(source / entry), RETENTION_TARGET=target, RETENTION_CASE=case), replacements)
     passed = tuple(re.findall(r"UPDATE_RETENTION_PASS: (.+)$", log, re.MULTILINE))
     for line in log.splitlines():
         if "UPDATE_RETENTION_" in line:

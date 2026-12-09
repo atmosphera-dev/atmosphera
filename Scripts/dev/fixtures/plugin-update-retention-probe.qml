@@ -19,6 +19,7 @@ ShellRoot {
   property var originalOwner: null
   property int replayCompleteCount: 0
   property int deliveriesAtReplayComplete: 0
+  property var afterCatalog: null
 
   FixtureCommons.SettingsBootstrap {}
 
@@ -54,14 +55,34 @@ ShellRoot {
     OwnedProcess.run(root, command, null, callback);
   }
 
-  function update(version, after) {
+  Connections {
+    target: Service
+    function onUpdateCheckResultChanged() {
+      if (!Service.updateCheckResult || !root.afterCatalog)
+        return;
+      const ready = root.afterCatalog;
+      root.afterCatalog = null;
+      ready();
+    }
+  }
+
+  function update(version, after, reinstall = false) {
     root.run(["python3", root.work + "/next-version.py", root.work + "/catalog/retention-target", version], function (result) {
       if (!root.check(result.success, "could not change catalog payload: " + result.stderr))
         return;
-      root.check(Service.updatePlugin(root.target, function (ok, error) {
-        if (root.check(ok && !error && Registry.getPluginManifest(root.target)?.version === version, "update did not select " + version + ": " + error))
-          after();
-      }), "update not admitted: " + version);
+      root.afterCatalog = function () {
+        const row = Service.findAvailablePlugin(root.target);
+        if (!root.check(row?.version === version, "catalog did not advertise " + version))
+          return;
+        function finished(ok, error) {
+          if (root.check(ok && !error && Registry.getPluginManifest(root.target)?.version === version, "update did not select " + version + ": " + error))
+            after();
+        }
+        // Exercise reuse of a released version via explicit reinstall, not Update.
+        const admitted = reinstall ? Service.installPlugin(row, true, finished) : Service.updatePlugin(root.target, finished);
+        root.check(admitted, "update not admitted: " + version);
+      };
+      Service.checkForUpdates();
     });
   }
 
@@ -205,7 +226,7 @@ ShellRoot {
           });
         });
       });
-    });
+    }, true);
   }
 
   Timer {

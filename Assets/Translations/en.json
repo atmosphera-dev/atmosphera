@@ -1857,6 +1857,7 @@
       "update-all-summary": "{updated} updated, {failed} failed, {unchanged} unchanged",
       "store-source-unreachable": "Could not reach the plugin source. Check your connection and try again.",
       "store-source-stalled": "The plugin source stopped responding. Try again later.",
+      "store-source-cache": "The cached plugin source could not be read. Refresh the catalog and try again.",
       "store-source-rejected": "The plugin source is not supported or is unavailable.",
       "store-catalog-invalid": "The plugin source returned an invalid catalog.",
       "store-payload-invalid": "The plugin files are invalid or incomplete.",
