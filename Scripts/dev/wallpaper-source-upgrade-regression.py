@@ -37,6 +37,20 @@ CANDIDATE_PROBE = '''
         panel()?.contentItem?.selectSource(row.key);
     }
     function disable(key: string): bool { return Service.disablePlugin(key) }
+    function favoriteControls(): string {
+      const rows = [];
+      function collect(item) {
+        if (item?.visible && item.objectName === "wallpaperFavoriteButton") {
+          const control = item.parent;
+          const position = item.mapToGlobal(item.width / 2, item.height / 2);
+          rows.push({path: control.path, favorite: control.favorite, x: position.x, y: position.y});
+        }
+        for (const child of item?.children ?? [])
+          collect(child);
+      }
+      collect(panel()?.contentItem);
+      return JSON.stringify(rows);
+    }
     function pid(): int { return Quickshell.processId }
     function prepareCapture(): bool {
       const key = Registry.generateCompositeKey("atmosphera-icons", Registry.builtinSourceUrl);
@@ -195,17 +209,33 @@ def verify_case(root, args, guest, runtime, case, legacy):
         assert browser['path'] == str(pictures) and not browser['hidden']
         if args.hardware:
             drive_browser(ipc, env, root, first, second, bulk)
+        if args.favorites:
+            ipc('wallpaper', 'set', second, 'all')
+            wait_for('another wallpaper before starring', lambda: ipc('wallpaper', 'get', 'all') == str(second))
+            exercise_favorite(ipc, env, root, 'local', first, browser_before=[str(sub), str(first)])
         ipc('sourceProof', 'select', 'Built-in')
         wait_for('Built-in selected', lambda: selection()['active'] == 'Built-in')
+        if args.favorites:
+            controls = wait_for('both Built-in controls', lambda: json.loads(ipc('sourceProof', 'favoriteControls')),
+                                lambda rows: len(rows) == 2)
+            chosen = next(Path(row['path']) for row in controls if Path(row['path']).name == 'big-sur-6.jpg')
+            exercise_favorite(ipc, env, root, 'builtin', chosen)
         shard = config / 'settings' / 'wallpaper.json'
         wait_for('selected plugin is persisted', lambda: json.loads(shard.read_text()).get('source') == builtin)
 
     def restarted():
         assert opened('Built-in')['key'] == builtin
+        if args.favorites:
+            assert wait_for('both controls after restart', lambda: json.loads(ipc('sourceProof', 'favoriteControls')),
+                            lambda rows: len(rows) == 2)[0]['favorite'] is None
+            assert Path(ipc('wallpaper', 'get', 'all')).name == 'big-sur-6.jpg'
         assert ipc('sourceProof', 'disable', builtin) == 'true'
         fallback = wait_for('disabled plugin falls back to Local Disk', selection, lambda row: row['active'] == 'Local Disk')
         assert fallback['key'] == builtin and fallback['menu'] == ['Local Disk']
-        assert ipc('wallpaper', 'get', 'all') == str(second if args.hardware else first)
+        if args.favorites:
+            assert Path(ipc('wallpaper', 'get', 'all')).name == 'big-sur-6.jpg'
+        else:
+            assert ipc('wallpaper', 'get', 'all') == str(second if args.hardware else first)
 
     boot('upgraded', upgraded)
     if case == 'default':
@@ -251,13 +281,57 @@ def drive_browser(ipc, env, root, first, second, bulk):
     print(f'PASS: 1,000 pictures, {descriptors}/{soft_limit} open descriptors', flush=True)
 
 
+def exercise_favorite(ipc, env, root, label, path, browser_before=None):
+    def current():
+        return next((row for row in json.loads(ipc('sourceProof', 'favoriteControls')) if row['path'] == str(path)), None)
+
+    def listing():
+        return json.loads(ipc('sourceProof', 'browserInfo'))['rows']
+
+    def click(row):
+        print(f'CLICK {round(row["x"])} {round(row["y"])}', flush=True)
+        assert input() == 'INJECTED'
+
+    favorites_path = root / 'config/settings/wallpaper.json'
+
+    def stored():
+        return json.loads(favorites_path.read_text()).get('favorites', [])
+
+    if browser_before is not None:
+        assert listing() == browser_before
+    off = wait_for(label + ' star', current)
+    assert off['favorite'] is None, off
+    wait_for('toolbar icons registered', lambda: ipc('sourceProof', 'prepareCapture') == 'true')
+    subprocess.run(['grim', str(root / (label + '-before.png'))], env=env, check=True, timeout=10)
+    click(off)
+    on = wait_for(label + ' star and palette', current, lambda row: row and row['favorite'] and len(row['favorite']['paletteColors']) == 4)
+    assert ipc('wallpaper', 'get', 'all') == str(path)
+    saved = wait_for(label + ' persisted favorite', stored)
+    assert len(saved) == 1 and saved[0]['path'] == str(path) and saved[0]['appearance'] == on['favorite']['appearance'], saved
+    if browser_before is not None:
+        assert listing() == [str(path), *browser_before[:-1]], listing()
+    else:
+        controls = json.loads(ipc('sourceProof', 'favoriteControls'))
+        assert on['x'] == min(row['x'] for row in controls), controls
+    subprocess.run(['grim', str(root / (label + '-favorite.png'))], env=env, check=True, timeout=10)
+    click(on)
+    wait_for(label + ' unstarred', current, lambda row: row and row['favorite'] is None)
+    wait_for(label + ' removal persisted', stored, lambda rows: rows == [])
+    assert ipc('wallpaper', 'get', 'all') == str(path)
+    if browser_before is not None:
+        assert listing() == browser_before, listing()
+    print(f'PASS: {label} star, apply, palette, favorites-first ordering and persisted removal', flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     profile_argument(parser)
     for name in ('source', 'release', 'output'):
         parser.add_argument('--' + name, type=Path, required=True)
     parser.add_argument('--hardware', action='store_true', help='exchange KEY/INJECTED with the VM input driver')
+    parser.add_argument('--favorites', action='store_true', help='exchange CLICK/INJECTED with the VM input driver')
     args = parser.parse_args()
+    assert not (args.hardware and args.favorites), 'run the two input lanes in separate profiles'
     guest = activate_profile(args.guest_profile)
     assert all(path.resolve().is_relative_to(guest.workspace) for path in (args.source, args.release, args.output))
     assert (args.release / 'VERSION').read_text().strip() == '0.14.0'

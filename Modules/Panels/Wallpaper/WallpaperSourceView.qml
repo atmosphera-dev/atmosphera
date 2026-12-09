@@ -55,6 +55,11 @@ FocusScope {
           snapshotRoute: api.base?.wallpaper?.snapshotRoute ?? null
           downloadRoute: api.base?.wallpaper?.downloadRoute ?? null
           requestRoute: mount.requestWallpaper
+          favoriteRoute: api.base?.wallpaper?.favoriteRoute ?? null
+          favoritePaths: api.base?.wallpaper?.favoritePaths ?? []
+          favoriteAppearance: root.appearance
+          favoriteLinkedAppearances: Settings.data.wallpaper.linkLightAndDarkWallpapers
+          setFavoriteRoute: mount.setFavorite
         }
       }
 
@@ -63,13 +68,22 @@ FocusScope {
         function onChanged(screenName, path) {
           api.wallpaper.changed(screenName, path);
         }
+        function onFavoritesChanged(path) {
+          api.wallpaper.favoritesChanged(path);
+        }
+      }
+
+      function ownsSelection() {
+        // A callback from a departing view cannot act on its replacement.
+        return root.active && api.base && root.runtime?.api === api.base && root.pluginKey === api.pluginId && Service.canPresentPlugin(api.pluginId);
       }
 
       function requestWallpaper(path, _target, settle) {
-        // A callback from a departing view cannot act on its replacement.
-        if (!root.active || !api.base || root.runtime?.api !== api.base || root.pluginKey !== api.pluginId || !Service.canPresentPlugin(api.pluginId))
-          return false;
-        return WallpaperSources.requestSelection(path, root.screenName, root.allOutputs, root.appearance, settle);
+        return ownsSelection() && WallpaperSources.requestSelection(path, root.screenName, root.allOutputs, root.appearance, settle);
+      }
+
+      function setFavorite(path, on): bool {
+        return ownsSelection() && WallpaperSources.setFavorite(path, on, root.screenName, root.allOutputs, root.appearance);
       }
 
       PluginWidgetLoader {

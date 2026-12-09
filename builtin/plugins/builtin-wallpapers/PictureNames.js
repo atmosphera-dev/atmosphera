@@ -1,14 +1,18 @@
 .pragma library
 
-function filteredPictures(pictures, count, filterText) {
+function filteredPictures(pictures, count, filterText, favoritePaths = []) {
     const needle = filterText.trim().toLowerCase();
+    const favoriteSet = new Set(favoritePaths);
+    const favorites = [];
     const entries = [];
     for (let i = 0; i < count; i++) {
         const name = pictures.get(i, "fileName");
-        if (name.toLowerCase().includes(needle))
-            entries.push({name, path: pictures.get(i, "filePath")});
+        if (name.toLowerCase().includes(needle)) {
+            const path = pictures.get(i, "filePath");
+            (favoriteSet.has(path) ? favorites : entries).push({ name, path });
+        }
     }
-    return entries;
+    return favorites.concat(entries);
 }
 
 function navigationIndex(key, index, count, pageSize) {

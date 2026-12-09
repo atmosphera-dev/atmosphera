@@ -10,6 +10,9 @@ FocusScope {
   readonly property string currentPath: controller.browser.currentPath
   property string filterText: ""
   property string mimeType: ""
+  property alias priorityPaths: controller.priorityPaths
+  property Component fileAccessory: null
+  property real fileAccessoryWidth: 0
   property alias viewMode: controller.viewMode
   signal fileActivated(string path)
   implicitWidth: body.implicitWidth
@@ -52,6 +55,8 @@ FocusScope {
       focus: true
       focusViewportByDefault: true
       request: controller
+      fileAccessory: root.fileAccessory
+      fileAccessoryWidth: root.fileAccessoryWidth
       onEditPathRequested: initial => header.editPath(initial)
     }
   }

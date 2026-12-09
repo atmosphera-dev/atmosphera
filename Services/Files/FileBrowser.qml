@@ -16,6 +16,8 @@ Scope {
   readonly property string errorText: _errorText
   property string sortKey: "name"
   property bool sortDescending: false
+  property var priorityPaths: []
+  readonly property var _priorityPaths: new Set(priorityPaths)
   property bool showHidden: false
   property var nameFilter: null
   property string filterText: ""
@@ -291,6 +293,7 @@ except OSError as e:
 
   onSortKeyChanged: listing.invalidateSorter()
   onSortDescendingChanged: listing.invalidateSorter()
+  on_PriorityPathsChanged: listing.invalidateSorter()
   onShowHiddenChanged: listing.invalidate()
   onNameFilterChanged: listing.invalidate()
   onFilterTextChanged: listing.invalidate()
@@ -355,29 +358,36 @@ except OSError as e:
       }
     }
     sorters: [
+      FunctionSorter {
+        enabled: root._priorityPaths.size > 0
+        priority: 0
+        function compare(lhs: PathRole, rhs: PathRole): int {
+          return Paths.comparePriorityPaths(root._priorityPaths, lhs.filePath, rhs.filePath);
+        }
+      },
       RoleSorter {
         roleName: "fileIsDir"
         sortOrder: Qt.DescendingOrder
-        priority: 0
+        priority: 1
       },
       RoleSorter {
         roleName: "fileSize"
         enabled: root.sortKey === "size"
         sortOrder: root.sortDescending ? Qt.DescendingOrder : Qt.AscendingOrder
-        priority: 1
+        priority: 2
       },
       StringSorter {
         roleName: "fileSuffix"
         enabled: root.sortKey === "type"
         caseSensitivity: Qt.CaseInsensitive
         sortOrder: root.sortDescending ? Qt.DescendingOrder : Qt.AscendingOrder
-        priority: 1
+        priority: 2
       },
       RoleSorter {
         roleName: "fileModified"
         enabled: root.sortKey === "modified"
         sortOrder: root.sortDescending ? Qt.DescendingOrder : Qt.AscendingOrder
-        priority: 1
+        priority: 2
       },
       StringSorter {
         roleName: "fileName"
@@ -385,9 +395,12 @@ except OSError as e:
         locale: Qt.locale().name === "C" ? Qt.locale("en_US") : Qt.locale()
         caseSensitivity: Qt.CaseInsensitive
         sortOrder: root.sortDescending ? Qt.DescendingOrder : Qt.AscendingOrder
-        priority: 2
+        priority: 3
       }
     ]
+  }
+  component PathRole: QtObject {
+    property string filePath
   }
 
   Connections {

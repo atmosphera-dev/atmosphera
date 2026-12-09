@@ -8,6 +8,7 @@ Scope {
   property string startPath
   property string filterText
   property string mimeType
+  property alias priorityPaths: files.priorityPaths
   property alias viewMode: view.mode
   readonly property FileViewSettings viewSettings: view
   readonly property FileBrowser browser: files

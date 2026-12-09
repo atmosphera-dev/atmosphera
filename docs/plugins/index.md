@@ -520,7 +520,8 @@ same table is the source of truth in `Services/Plugins/PluginContract.js`.
 directory. The view fills the Wallpaper panel's content area. The panel owns
 the header and updates `screenName`, `filterText`, and `active` on the current
 view. An optional `filterPlaceholder` string supplies the header's search
-placeholder. Use `pluginApi.wallpaper.request` to apply a selected image.
+placeholder. Use `pluginApi.wallpaper.request` to apply a selected image and
+`pluginApi.wallpaper.setFavorite` to edit the shell-owned favorites.
 
 The content view receives keyboard focus when selected. Make the view a
 focus scope and give its primary control focus within that scope. The view
@@ -777,6 +778,19 @@ or invoking its CLI from a plugin. The shell still owns admission and display.
   `Connections { target: root.pluginApi?.wallpaper ?? null }`.
 - `directory` is the configured wallpaper folder for the selected output in
   a mounted wallpaper source view. Other plugin views receive an empty string.
+- `isFavorite(path)` tests for a favorite, and `favorite(path)` returns a
+  detached `{appearance, paletteColors}` or `null`. `favoritePaths` lists
+  the favorite paths for ordering. Listen to `favoritesChanged(path)` for
+  shell edits, including changes to a favorite's palette.
+- `setFavorite(path, on)` accepts an absolute local path and a boolean. `true`
+  requests that the image be applied and starred using the current panel
+  target; the shell records its palette only after successful application.
+  When light and dark are linked, starring can move an existing favorite
+  to the other appearance. `false` removes the favorite without applying it.
+  The return value means the intent was accepted, not that wallpaper
+  admission has completed. Outside the panel, the target is all outputs in
+  the current appearance. `favoriteAppearance` and `favoriteLinkedAppearances`
+  report the applicable appearance and link mode for controls.
 
 **Folder browser**
 
@@ -788,6 +802,10 @@ field for case-insensitive name matching across navigation. Optionally set
 `mimeType` (for example `"image/*"`); folders are still browsable. `viewMode`
 is `"grid"`, `"compact"` or `"list"`. Handle `fileActivated(path)` to use a
 file selected by double-click or Enter; folder activation navigates instead.
+`priorityPaths` moves matching entries ahead of the normal sort. A
+`fileAccessory` component may expose a `path` string to receive each file's
+path and `handleTap(position)` to receive a tap in its local coordinates.
+`fileAccessoryWidth` reserves its lane in compact and list modes.
 
 **Translations**
 - **`tr(key, interpolations)`**, **`trp(key, count, interpolations)`**, **`hasTranslation(key)`**

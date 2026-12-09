@@ -55,4 +55,9 @@ QtObject {
       return false;
     return WallpaperOutput.forwardRequest(WallpaperService.changeWallpaper, path, target, settle);
   }
+
+  function setFavorite(path, on, screenName, allOutputs, slot) {
+    const target = Sources.selectionTarget(screenName, allOutputs, slot);
+    return !!target && WallpaperService.setFavorite(path, on, target.slot, target.screen);
+  }
 }

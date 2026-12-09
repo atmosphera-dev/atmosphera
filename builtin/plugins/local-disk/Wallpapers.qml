@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import qs.Widgets
 
 FocusScope {
   id: root
@@ -13,6 +14,27 @@ FocusScope {
     focus: true
     sourceComponent: root.pluginApi?.folderBrowser ?? null
     onLoaded: item.focus = true
+
+    Binding {
+      target: browser.item
+      property: "fileAccessory"
+      value: favoriteControl
+      when: !!browser.item
+    }
+
+    Binding {
+      target: browser.item
+      property: "fileAccessoryWidth"
+      value: root.pluginApi.theme.baseWidgetSize * 3
+      when: !!browser.item
+    }
+
+    Binding {
+      target: browser.item
+      property: "priorityPaths"
+      value: root.pluginApi.wallpaper.favoritePaths
+      when: !!browser.item
+    }
 
     Binding {
       target: browser.item
@@ -41,6 +63,13 @@ FocusScope {
       function onFileActivated(path) {
         root.pluginApi.wallpaper.request(path);
       }
+    }
+  }
+
+  Component {
+    id: favoriteControl
+    NWallpaperFavorite {
+      wallpaper: root.pluginApi.wallpaper
     }
   }
 }

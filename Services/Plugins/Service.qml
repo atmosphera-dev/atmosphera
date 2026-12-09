@@ -2250,6 +2250,11 @@ Singleton {
                   snapshotRoute: () => WallpaperService.wallpaperSnapshot()
                   requestRoute: (path, target, settle) => WallpaperOutput.forwardRequest(WallpaperService.changeWallpaper, path, target, settle)
                   downloadRoute: WallpaperService.downloadWallpaper
+                  favoriteRoute: WallpaperService.favoriteEntryForPath
+                  favoritePaths: WallpaperService.favoritePaths()
+                  favoriteAppearance: Settings.data.colorSchemes.darkMode ? "dark" : "light"
+                  favoriteLinkedAppearances: Settings.data.wallpaper.linkLightAndDarkWallpapers
+                  setFavoriteRoute: api.setWallpaperFavorite
                 }
                 property Connections wallpaperEvents: Connections {
                   id: wallpaperEventConnection
@@ -2257,6 +2262,12 @@ Singleton {
                   function onWallpaperChanged(screenName, path) {
                     api.wallpaper.changed(screenName, path);
                   }
+                  function onFavoritesChanged(path) {
+                    api.wallpaper.favoritesChanged(path);
+                  }
+                }
+                function setWallpaperFavorite(path, on): bool {
+                  return api._feedbackCurrent() && WallpaperService.setFavorite(path, on, api.wallpaper.favoriteAppearance, undefined);
                 }
                 function _stopWallpaperEvents() {
                   wallpaperEventConnection.target = null;

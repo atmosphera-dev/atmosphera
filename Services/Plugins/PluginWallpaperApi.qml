@@ -10,8 +10,32 @@ QtObject {
   property var requestRoute: null
   property var downloadRoute: null
   property string directory: ""
+  property var favoriteRoute: null
+  property var setFavoriteRoute: null
+  property var favoritePaths: []
+  property string favoriteAppearance: ""
+  property bool favoriteLinkedAppearances: false
 
   signal changed(string screenName, string path)
+  signal favoritesChanged(string path)
+
+  function favorite(path: string): var {
+    const entry = root.favoriteRoute?.(path);
+    if (!entry)
+      return null;
+    return {
+      appearance: entry.appearance === "dark" || (entry.appearance !== "light" && entry.darkMode === true) ? "dark" : "light",
+      paletteColors: Array.from(entry.paletteColors ?? [])
+    };
+  }
+
+  function isFavorite(path: string): bool {
+    return !!root.favoriteRoute?.(path);
+  }
+
+  function setFavorite(path: string, on): bool {
+    return path.startsWith("/") && typeof on === "boolean" && root.setFavoriteRoute?.(path, on) === true;
+  }
 
   function current(screenName: string): string {
     return root.currentRoute?.(screenName) ?? "";

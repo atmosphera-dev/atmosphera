@@ -29,6 +29,8 @@ Rectangle {
   property bool listingFocused: false
   property bool thumbnailActive: false
   property var operations: null
+  property Component fileAccessory: null
+  property real fileAccessoryWidth: 0
   readonly property bool renaming: !!operations && operations.renamePath === path
   readonly property var iconDescriptor: FileTypes.artwork(name, directory, path)
   readonly property var columnGeometry: listMode && visual.item ? visual.item.geometry : []
@@ -54,6 +56,14 @@ Rectangle {
     var r = visual.item.artworkGeometry();
     return visual.item.mapToItem(root, r.x, r.y, r.width, r.height);
   }
+  function accessoryTap(from, point, activate) {
+    const item = accessory.item;
+    if (!accessory.active || !item?.visible || !item.contains(item.mapFromItem(from, point)))
+      return false;
+    if (activate)
+      item.handleTap?.(item.mapFromItem(from, point));
+    return true;
+  }
   color: selected ? Qt.alpha(AtmoColor.mPrimary, 0.18) : (pointer.containsMouse ? Qt.alpha(AtmoColor.mOnSurface, 0.05) : "transparent")
   radius: Style.iRadiusS
   border.width: cursor && listingFocused ? Style.borderM : 0
@@ -71,9 +81,35 @@ Rectangle {
   // image loaders, labels or column bindings for the other view.
   Loader {
     id: visual
-    anchors.fill: parent
+    anchors.top: parent.top
+    anchors.bottom: parent.bottom
+    anchors.left: parent.left
+    anchors.right: root.listMode || root.compactMode ? accessoryLane.left : parent.right
     asynchronous: true
     sourceComponent: root.listMode ? listVisual : root.compactMode ? compactVisual : gridVisual
+  }
+  Item {
+    id: accessoryLane
+    anchors.top: parent.top
+    anchors.bottom: parent.bottom
+    anchors.right: parent.right
+    width: root.fileAccessoryWidth
+    Loader {
+      id: accessory
+      anchors.right: parent.right
+      anchors.rightMargin: Style.marginXS
+      anchors.top: root.listMode || root.compactMode ? undefined : parent.top
+      anchors.topMargin: Style.marginXS
+      anchors.verticalCenter: root.listMode || root.compactMode ? parent.verticalCenter : undefined
+      active: !root.directory && !root.inPool && !!root.fileAccessory
+      sourceComponent: root.fileAccessory
+      Binding {
+        target: accessory.item
+        property: "path"
+        value: root.path
+        when: !!accessory.item
+      }
+    }
   }
   Component {
     id: gridVisual

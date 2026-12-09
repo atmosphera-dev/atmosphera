@@ -1,6 +1,10 @@
 .pragma library
 .import "../../Helpers/PortalPaths.js" as PortalPaths
 
+function comparePriorityPaths(paths, lhs, rhs) {
+    return Number(paths.has(rhs)) - Number(paths.has(lhs));
+}
+
 function names(text, multiple) {
     if (typeof text !== "string" || !text || text.includes("\u0000"))
         return {ok: false, error: "invalid-name"};

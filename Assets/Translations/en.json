@@ -2432,6 +2432,8 @@
       "sorting-views": "Views",
       "source-label": "Source",
       "source-load-failed": "Could not load {name}",
+      "add-favorite": "Add to wallpaper favorites",
+      "remove-favorite": "Remove from wallpaper favorites",
       "source-wallhaven": "Wallhaven",
       "title": "Wallpaper Selector",
       "wallhaven-settings-title": "Wallhaven Settings"

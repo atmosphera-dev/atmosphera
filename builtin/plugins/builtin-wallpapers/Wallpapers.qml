@@ -16,7 +16,7 @@ FocusScope {
   required property bool active
 
   readonly property var theme: pluginApi.theme
-  readonly property var entries: PictureNames.filteredPictures(pictures, pictures.count, root.filterText)
+  readonly property var entries: PictureNames.filteredPictures(pictures, pictures.count, root.filterText, pluginApi.wallpaper.favoritePaths)
 
   FolderListModel {
     id: pictures
@@ -68,17 +68,32 @@ FocusScope {
         anchors.margins: root.theme.marginS
         spacing: root.theme.marginXS
 
-        NImageRounded {
+        Item {
           Layout.fillWidth: true
           Layout.fillHeight: true
-          imagePath: tile.modelData.path
-          active: root.active
-          animationIntent: "still"
-          fallbackIcon: "image"
-          radius: root.theme.radiusM
-          imageFillMode: Image.PreserveAspectCrop
-          borderWidth: root.theme.borderS
-          borderColor: grid.activeFocus && grid.currentIndex === tile.index ? root.theme.mPrimary : root.theme.mOutline
+
+          NImageRounded {
+            anchors.fill: parent
+            imagePath: tile.modelData.path
+            active: root.active
+            animationIntent: "still"
+            fallbackIcon: "image"
+            radius: root.theme.radiusM
+            imageFillMode: Image.PreserveAspectCrop
+            borderWidth: root.theme.borderS
+            borderColor: grid.activeFocus && grid.currentIndex === tile.index ? root.theme.mPrimary : root.theme.mOutline
+            TapHandler {
+              onTapped: root.pluginApi.wallpaper.request(tile.modelData.path)
+            }
+          }
+
+          NWallpaperFavorite {
+            anchors.top: parent.top
+            anchors.right: parent.right
+            anchors.margins: root.theme.marginXS
+            wallpaper: root.pluginApi.wallpaper
+            path: tile.modelData.path
+          }
         }
 
         NText {
@@ -86,11 +101,10 @@ FocusScope {
           text: tile.modelData.name
           pointSize: root.theme.fontSizeS
           elide: Text.ElideRight
+          TapHandler {
+            onTapped: root.pluginApi.wallpaper.request(tile.modelData.path)
+          }
         }
-      }
-
-      TapHandler {
-        onTapped: root.pluginApi.wallpaper.request(tile.modelData.path)
       }
     }
   }

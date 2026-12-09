@@ -15,6 +15,8 @@ FocusScope {
   }
   required property var request
   property var fileActions: null
+  property Component fileAccessory: null
+  property real fileAccessoryWidth: 0
   property bool focusViewportByDefault: false
   readonly property var settings: request.viewSettings
   readonly property bool compact: request.viewMode === "compact"
@@ -442,7 +444,7 @@ FocusScope {
     id: listHeaders
     visible: root.request.viewMode === "list"
     Layout.fillWidth: true
-    Layout.rightMargin: Style.marginL
+    Layout.rightMargin: Style.marginL + root.fileAccessoryWidth
     Layout.preferredHeight: 54 * Style.uiScaleRatio
     leadingWidth: root.iconSize + Style.marginXS
     widths: root.settings.widths(availableColumns / Style.uiScaleRatio).map(w => w * Style.uiScaleRatio)
@@ -546,6 +548,8 @@ FocusScope {
     cursor: root.request.selection.cursor === index
     listingFocused: root.navigationFocused
     compactMode: root.compact
+    fileAccessory: root.fileAccessory
+    fileAccessoryWidth: root.fileAccessoryWidth
     iconSize: root.iconSize
     operations: root.fileActions
     thumbnailActive: !root.request.settled && root.settings.thumbnails && !inPool && visible && grid.visible && x + width > grid.contentX && x < grid.contentX + grid.width && y + height > grid.contentY && y < grid.contentY + grid.height
@@ -596,6 +600,8 @@ FocusScope {
     bytes: fileSize
     modified: fileModified
     listMode: true
+    fileAccessory: root.fileAccessory
+    fileAccessoryWidth: root.fileAccessoryWidth
     iconSize: root.iconSize
     columnWidths: listHeaders.widths
     thumbnailActive: !root.request.settled && root.settings.thumbnails && !inPool && visible && list.visible && y + height > list.contentY && y < list.contentY + list.height
@@ -619,6 +625,7 @@ FocusScope {
     selection: root.request.selection
     enabled: !root.request.browser.operations.renaming
     indexAt: point => root.activeView.indexAt(point.x + root.activeView.contentX, point.y + root.activeView.contentY)
+    accessoryTap: (index, point, activate) => root.activeView.itemAtIndex(index)?.accessoryTap(listingInput, point, activate) ?? false
     intersectingIndices: rect => root.intersectingIndices(rect)
     horizontal: root.compact
     onFocusRequested: root.focusNavigation()
