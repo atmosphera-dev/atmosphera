@@ -73,6 +73,21 @@ RowLayout {
     pathField.visible = false;
     listingFocusRequested();
   }
+  function handleLocationEscape(event, dismiss) {
+    const input = pathField.inputItem;
+    if (event.key !== Qt.Key_Escape || event.modifiers !== Qt.NoModifier || !root.editing || !input.activeFocus || input.inputMethodComposing || input.preeditText.length > 0)
+      return;
+    event.accepted = true;
+    if (!dismiss)
+      return;
+    if (pathField.completionOpen)
+      pathField.dismissCompletion();
+    else
+      root.leavePathEditing();
+  }
+  // Reserve only the active location editor's Escape before host shortcuts.
+  Keys.onShortcutOverride: event => root.handleLocationEscape(event, false)
+  Keys.onPressed: event => root.handleLocationEscape(event, true)
   function breadcrumbGeometry() {
     return crumbs.geometry();
   }

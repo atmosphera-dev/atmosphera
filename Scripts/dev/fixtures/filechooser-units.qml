@@ -1,4 +1,5 @@
 import QtQuick
+import QtTest
 import Quickshell
 import Quickshell.Io
 import "../../../Helpers/PortalPaths.js" as PortalPaths
@@ -90,10 +91,25 @@ ShellRoot {
     id: embeddedPresentation
     active: false
     sourceComponent: FloatingWindow {
+      id: embeddedWindow
       readonly property string currentPath: browserLoader.item?.currentPath ?? ""
+      readonly property bool active: browserLoader.Window.active
+      readonly property var browserControls: Array.from(browserLoader.item?.children[0]?.children ?? [])
+      readonly property var header: browserControls.find(item => typeof item.pathState === "function") ?? null
+      readonly property var listing: browserControls.find(item => typeof item.focusNavigation === "function") ?? null
+      property alias input: input
+      property int escapeCount: 0
+      function unloadBrowser() {
+        focusSink.forceActiveFocus();
+        browserLoader.active = false;
+      }
       visible: true
       implicitWidth: 900
       implicitHeight: 540
+      Shortcut {
+        sequence: "Escape"
+        onActivated: embeddedWindow.escapeCount++
+      }
       Loader {
         id: browserLoader
         anchors.fill: parent
@@ -102,6 +118,12 @@ ShellRoot {
           item.rootPath = root.base;
           item.filterText = "item";
           item.viewMode = "list";
+        }
+      }
+      Item {
+        id: focusSink
+        TestEvent {
+          id: input
         }
       }
     }
@@ -248,6 +270,28 @@ print(count)
     });
     step(() => embeddedPresentation.item?.currentPath === root.base, function () {
       same("folder-browser.presentation-starts", embeddedPresentation.item.currentPath, root.base);
+    });
+    step(() => embeddedPresentation.item.active, function () {
+      const view = embeddedPresentation.item;
+      view.header.editPath(root.base + "/");
+      same("folder-browser.location-key-delivered", view.input.keyClick(Qt.Key_F, Qt.NoModifier, 0), true);
+    });
+    step(() => embeddedPresentation.item.header.pathState().completionOpen, function () {
+      const view = embeddedPresentation.item;
+      view.input.keyClick(Qt.Key_Escape, Qt.NoModifier, 0);
+      same("folder-browser.escape-dismisses-completion", [view.header.pathState().completionOpen, view.header.editing, view.escapeCount, view.currentPath], [false, true, 0, root.base]);
+      view.input.keyClick(Qt.Key_Escape, Qt.NoModifier, 0);
+      same("folder-browser.escape-restores-listing", [view.header.editing, view.listing.navigationFocused, view.escapeCount, view.currentPath], [false, true, 0, root.base]);
+      view.input.keyClick(Qt.Key_Escape, Qt.NoModifier, 0);
+      same("folder-browser.escape-reaches-host", view.escapeCount, 1);
+      view.header.editPath(root.base + "/folder");
+      view.input.keyClick(Qt.Key_Return, Qt.NoModifier, 0);
+    });
+    step(() => embeddedPresentation.item.currentPath === root.base + "/folder" && !embeddedPresentation.item.header.editing, function () {
+      same("folder-browser.return-submits-location", embeddedPresentation.item.currentPath, root.base + "/folder");
+      embeddedPresentation.item.unloadBrowser();
+    });
+    step(() => embeddedPresentation.item.currentPath === "", function () {
       embeddedPresentation.active = false;
     });
     step(embeddedReady, function () {
