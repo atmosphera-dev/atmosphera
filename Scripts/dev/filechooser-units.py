@@ -196,6 +196,8 @@ def main():
     required.add("browser.presentation-starts")
     required.update("folder-browser." + case for case in ("start", "directory-activation", "location", "file-activation",
                     "view-mode", "reject-file-location", "navigation-clears-error", "presentation-starts", "instance-api"))
+    required.update("folder-browser." + case for case in ("location-key-delivered", "escape-dismisses-completion",
+                    "escape-restores-listing", "escape-reaches-host", "return-submits-location"))
     required.add("tooltip.owner-lifetime")
     required.update("places.recent-folders-" + name for name in ("merge-order", "dedup", "missing", "limit", "directories"))
     required.update("selection." + name for name in ("ctrl-toggle-removes", "ctrl-toggle-adds", "anchor-stable-range", "range-shrinks-from-anchor", "folder-range-kinds", "single-range-keeps-one"))
