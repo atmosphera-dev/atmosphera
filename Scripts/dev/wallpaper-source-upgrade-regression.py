@@ -49,6 +49,7 @@ CANDIDATE_PROBE = '''
         panel()?.contentItem?.selectSource(row.key);
     }
     function disable(key: string): bool { return Service.disablePlugin(key) }
+    function focusBrowser() { panel()?.contentItem?.focusSource() }
     function favoriteControls(): string {
       const rows = [];
       function collect(item) {
@@ -101,6 +102,9 @@ CANDIDATE_PROBE = '''
       for (let index = 0; index < Math.min(count, 8); ++index)
         rows.push(browser.entry(index).path);
       return JSON.stringify({path: browser?.currentPath ?? "", focus: view?.navigationFocused ?? false,
+                             cursor: view?.request.selection.cursor ?? -1,
+                             keybinds: Settings.data.general.keybinds,
+                             hasNavigationRoute: typeof view?.navigationApi?.navigationCommand === 'function',
                              rows, count, hidden: browser?.showHidden ?? false, mode: view?.request.viewMode ?? "",
                              query: browser?.filterText ?? "", headerText: input?.text ?? "",
                              headerFocus: input?.inputItem?.activeFocus ?? false});
@@ -161,7 +165,8 @@ def verify_case(root, args, guest, runtime, case, legacy):
     (pictures / 'Not a picture.txt').write_text('not an image')
     (pictures / '.Hidden.png').hardlink_to(first)
     settings.write_text(json.dumps(dict(settingsVersion=65, wallpaper=dict(legacy, directory=str(pictures)),
-        general=dict(showChangelogOnStartup=False, animationDisabled=True), plugins=dict(notifyUpdates=False),
+        general=dict(showChangelogOnStartup=False, animationDisabled=True, **(dict(keybinds={
+            'keyDown': ['J'], 'keyRight': ['L'], 'keyEnter': ['K']}) if args.configured_keys else {})), plugins=dict(notifyUpdates=False),
         inputMethod=dict(launchFcitx5=False), colorSchemes=dict(useWallpaperColors=False))))
     if case in ('wallhaven', 'pool'):
         shard.parent.mkdir()
@@ -250,12 +255,16 @@ def verify_case(root, args, guest, runtime, case, legacy):
         assert browser['path'] == str(pictures) and not browser['hidden']
         if args.hardware:
             drive_browser(ipc, env, root, first, second, bulk)
+        if args.configured_keys:
+            drive_configured_local_keys(ipc, second)
         if args.favorites:
             ipc('wallpaper', 'set', second, 'all')
             wait_for('another wallpaper before starring', lambda: ipc('wallpaper', 'get', 'all') == str(second))
             exercise_favorite(ipc, env, root, 'local', first, browser_before=[str(sub), str(first)])
         ipc('sourceProof', 'select', 'Built-in')
         wait_for('Built-in selected', lambda: selection()['active'] == 'Built-in')
+        if args.configured_keys:
+            drive_configured_builtin_keys(ipc)
         if args.favorites:
             controls = wait_for('both Built-in controls', lambda: json.loads(ipc('sourceProof', 'favoriteControls')),
                                 lambda rows: len(rows) == 2)
@@ -272,7 +281,7 @@ def verify_case(root, args, guest, runtime, case, legacy):
         assert ipc('sourceProof', 'disable', builtin) == 'true'
         fallback = wait_for('disabled plugin falls back to Local Disk', selection, lambda row: row['active'] == 'Local Disk')
         assert fallback['key'] == builtin and fallback['menu'] == ['Local Disk']
-        if args.favorites:
+        if args.favorites or args.configured_keys:
             assert Path(ipc('wallpaper', 'get', 'all')).name == 'big-sur-6.jpg'
         else:
             assert ipc('wallpaper', 'get', 'all') == str(second if args.hardware else first)
@@ -281,6 +290,47 @@ def verify_case(root, args, guest, runtime, case, legacy):
     if case == 'default':
         boot('restarted', restarted)
     print(f'PASS: v0.14.0 {case} -> {local}, applied image and legacy settings preserved', flush=True)
+
+
+def guest_key(*codes):
+    print('KEY ' + ','.join(codes), flush=True)
+    assert input() == 'INJECTED'
+
+
+def drive_configured_local_keys(ipc, second):
+    def browser():
+        return json.loads(ipc('sourceProof', 'browserInfo'))
+
+    wait_for('listing focus for configured keys', lambda: browser()['focus'])
+    ipc('sourceProof', 'prepareCapture')
+    guest_key('ctrl', 'f')
+    wait_for('header focus', lambda: browser()['headerFocus'])
+    guest_key('j')
+    wait_for('configured navigation letter remains ordinary text in filter', browser,
+             lambda row: row['headerFocus'] and row['headerText'] == 'j')
+    guest_key('backspace')
+    wait_for('filter cleared', lambda: browser()['headerText'] == '')
+    ipc('sourceProof', 'focusBrowser')
+    wait_for('listing focus restored', lambda: browser()['focus'])
+    guest_key('home')
+    wait_for('first folder selected', lambda: browser()['cursor'] == 0)
+    guest_key('l')
+    wait_for('configured Right moves the Local Disk cursor', browser, lambda row: row['cursor'] == 1)
+    guest_key('home')
+    guest_key('k')
+    wait_for('configured activation navigates Local Disk', lambda: browser()['path'] == str(second.parent))
+    guest_key('home')
+    guest_key('k')
+    wait_for('configured activation applies from Local Disk', lambda: ipc('wallpaper', 'get', 'all') == str(second))
+
+
+def drive_configured_builtin_keys(ipc):
+    wait_for('Built-in shows both files', lambda: json.loads(ipc('sourceProof', 'favoriteControls')), lambda rows: len(rows) == 2)
+    guest_key('home')
+    guest_key('l')
+    guest_key('k')
+    wait_for('configured Right and activation apply second Built-in picture',
+             lambda: Path(ipc('wallpaper', 'get', 'all')).name == 'big-sur-6.jpg')
 
 
 def drive_browser(ipc, env, root, first, second, bulk):
@@ -370,8 +420,9 @@ def main():
         parser.add_argument('--' + name, type=Path, required=True)
     parser.add_argument('--hardware', action='store_true', help='exchange KEY/INJECTED with the VM input driver')
     parser.add_argument('--favorites', action='store_true', help='exchange CLICK/INJECTED with the VM input driver')
+    parser.add_argument('--configured-keys', action='store_true', help='drive remapped navigation and activation in both built-ins')
     args = parser.parse_args()
-    assert not (args.hardware and args.favorites), 'run the two input lanes in separate profiles'
+    assert sum((args.hardware, args.favorites, args.configured_keys)) <= 1, 'run input lanes in separate profiles'
     guest = activate_profile(args.guest_profile)
     assert all(path.resolve().is_relative_to(guest.workspace) for path in (args.source, args.release, args.output))
     assert (args.release / 'VERSION').read_text().strip() == '0.14.0'

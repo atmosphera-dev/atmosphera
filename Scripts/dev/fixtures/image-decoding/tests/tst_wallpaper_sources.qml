@@ -307,12 +307,12 @@ TestCase {
   }
 
   function test_navigationIndex() {
-    compare(Pictures.navigationIndex(Qt.Key_Home, 6, 9, 4), 0);
-    compare(Pictures.navigationIndex(Qt.Key_End, 3, 9, 4), 8);
-    compare(Pictures.navigationIndex(Qt.Key_PageUp, 6, 9, 4), 2);
-    compare(Pictures.navigationIndex(Qt.Key_PageDown, 6, 9, 4), 8);
-    compare(Pictures.navigationIndex(Qt.Key_PageUp, 1, 9, 4), 0);
-    compare(Pictures.navigationIndex(Qt.Key_PageDown, 0, 0, 4), -1);
-    compare(Pictures.navigationIndex(Qt.Key_Left, 4, 9, 4), -1);
+    compare(Pictures.navigationIndex("home", 6, 9, 4), 0);
+    compare(Pictures.navigationIndex("end", 3, 9, 4), 8);
+    compare(Pictures.navigationIndex("page-up", 6, 9, 4), 2);
+    compare(Pictures.navigationIndex("page-down", 6, 9, 4), 8);
+    compare(Pictures.navigationIndex("page-up", 1, 9, 4), 0);
+    compare(Pictures.navigationIndex("page-down", 0, 0, 4), -1);
+    compare(Pictures.navigationIndex("left", 4, 9, 4), -1);
   }
 }

@@ -17,7 +17,7 @@
     {
       "id": "builtin-wallpapers",
       "name": "Built-in",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "official": true,
       "author": "Atmosphera",
       "description": "Built-in wallpaper collection",
@@ -46,7 +46,7 @@
     {
       "id": "local-disk",
       "name": "Local Disk",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "official": true,
       "author": "Atmosphera",
       "description": "Browse pictures on your computer",

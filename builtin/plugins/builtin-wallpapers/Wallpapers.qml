@@ -32,19 +32,34 @@ FocusScope {
     anchors.fill: parent
     clip: true
     focus: true
-    keyNavigationEnabled: true
+    keyNavigationEnabled: false
     cellWidth: width / Math.max(1, Math.floor(width / (root.theme.baseWidgetSize * 4)))
     cellHeight: cellWidth * 0.67 + root.theme.marginL + root.theme.fontSizeS
     model: root.entries
 
     function handleKey(event) {
-      if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+      const command = root.pluginApi.wallpaper.navigationCommand(event);
+      switch (command) {
+      case "up":
+        moveCurrentIndexUp();
+        return true;
+      case "down":
+        moveCurrentIndexDown();
+        return true;
+      case "left":
+        moveCurrentIndexLeft();
+        return true;
+      case "right":
+        moveCurrentIndexRight();
+        return true;
+      case "activate":
+      case "space":
         if (currentItem && !event.isAutoRepeat)
           root.pluginApi.wallpaper.request(currentItem.modelData.path);
         return true;
       }
       const pageSize = Math.max(1, Math.floor(width / cellWidth)) * Math.max(1, Math.floor(height / cellHeight));
-      const next = PictureNames.navigationIndex(event.key, currentIndex, count, pageSize);
+      const next = PictureNames.navigationIndex(command, currentIndex, count, pageSize);
       if (next < 0)
         return false;
       currentIndex = next;

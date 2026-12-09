@@ -9,6 +9,7 @@ QtObject {
   property var snapshotRoute: null
   property var requestRoute: null
   property var downloadRoute: null
+  property var navigationRoute: null
   property string directory: ""
   property var favoriteRoute: null
   property var setFavoriteRoute: null
@@ -43,6 +44,10 @@ QtObject {
 
   function snapshot(): var {
     return root.snapshotRoute?.() ?? ({});
+  }
+
+  function navigationCommand(event): string {
+    return root.navigationRoute?.(event) ?? "";
   }
 
   function request(path: string, target, onSettled): void {

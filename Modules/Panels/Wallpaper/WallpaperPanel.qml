@@ -261,7 +261,7 @@ SmartPanel {
                 focusTarget: searchInput.inputItem
               }
               Keys.onPressed: event => {
-                if (Keybinds.checkKey(event, 'down', Settings)) {
+                if (!Keybinds.lockEditingEvent(event) && Keybinds.pickerNavigationCommand(event, Settings.data.general.keybinds) === 'down') {
                   panelContent.focusSource();
                   event.accepted = true;
                 }

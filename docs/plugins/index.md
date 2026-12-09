@@ -526,8 +526,13 @@ placeholder. Use `pluginApi.wallpaper.request` to apply a selected image and
 The content view receives keyboard focus when selected. Make the view a
 focus scope and give its primary control focus within that scope. The view
 handles navigation (arrows, Page Up/Down, Home/End), activation (Enter/Space),
-and other keys it uses. Shell shortcuts still work: Escape closes the panel
-and Ctrl+F focuses the header filter. Down from the filter returns to the view.
+and other keys it uses. To use the shell's configured bindings, pass the event
+to `pluginApi.wallpaper.navigationCommand(event)` when the source control
+has focus. This returns `up`, `down`, `left`, `right`, `activate`, `home`,
+`end`, `page-up`, `page-down`, `space`, or an empty string for no command.
+Shell shortcuts still work: Escape closes the panel and Ctrl+F focuses the
+header filter. The Down binding returns focus to the source when it is not
+ordinary text input.
 
 **Delivery rule.** A context name reaches the component in one of three ways:
 

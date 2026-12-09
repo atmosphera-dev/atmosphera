@@ -161,6 +161,21 @@ QtObject {
     return false;
   }
 
+  function pickerNavigationCommand(event, keybinds) {
+    const key = getKeybindString(event);
+    const configured = [['keyUp', 'up'], ['keyDown', 'down'], ['keyLeft', 'left'], ['keyRight', 'right'], ['keyEnter', 'activate']];
+    for (const [setting, command] of configured)
+      if (keybinds[setting]?.includes(key))
+        return command;
+    return ({
+              Home: 'home',
+              End: 'end',
+              PgUp: 'page-up',
+              PgDn: 'page-down',
+              Space: 'space'
+            })[key] || '';
+  }
+
   /**
   * Check if a keybind string conflicts with any other existing keybinds.
   * @param {string} keyStr - The keybind string to check (e.g., "Ctrl+A").

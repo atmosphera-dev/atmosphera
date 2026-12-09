@@ -17,6 +17,13 @@ FocusScope {
 
     Binding {
       target: browser.item
+      property: "navigationApi"
+      value: root.pluginApi.wallpaper
+      when: !!browser.item
+    }
+
+    Binding {
+      target: browser.item
       property: "fileAccessory"
       value: favoriteControl
       when: !!browser.item

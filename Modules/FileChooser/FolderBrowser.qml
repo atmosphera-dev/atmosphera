@@ -13,6 +13,7 @@ FocusScope {
   property alias priorityPaths: controller.priorityPaths
   property Component fileAccessory: null
   property real fileAccessoryWidth: 0
+  property var navigationApi: null
   property alias viewMode: controller.viewMode
   signal fileActivated(string path)
   implicitWidth: body.implicitWidth
@@ -57,6 +58,7 @@ FocusScope {
       request: controller
       fileAccessory: root.fileAccessory
       fileAccessoryWidth: root.fileAccessoryWidth
+      navigationApi: root.navigationApi
       onEditPathRequested: initial => header.editPath(initial)
     }
   }

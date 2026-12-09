@@ -15,16 +15,16 @@ function filteredPictures(pictures, count, filterText, favoritePaths = []) {
     return favorites.concat(entries);
 }
 
-function navigationIndex(key, index, count, pageSize) {
+function navigationIndex(command, index, count, pageSize) {
     if (count <= 0)
         return -1;
-    if (key === Qt.Key_Home)
+    if (command === "home")
         return 0;
-    if (key === Qt.Key_End)
+    if (command === "end")
         return count - 1;
-    if (key === Qt.Key_PageUp)
+    if (command === "page-up")
         return Math.max(0, index - pageSize);
-    if (key === Qt.Key_PageDown)
+    if (command === "page-down")
         return Math.min(count - 1, index + pageSize);
     return -1;
 }

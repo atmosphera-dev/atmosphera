@@ -54,6 +54,7 @@ FocusScope {
           currentRoute: api.base?.wallpaper?.currentRoute ?? null
           snapshotRoute: api.base?.wallpaper?.snapshotRoute ?? null
           downloadRoute: api.base?.wallpaper?.downloadRoute ?? null
+          navigationRoute: mount.navigationCommand
           requestRoute: mount.requestWallpaper
           favoriteRoute: api.base?.wallpaper?.favoriteRoute ?? null
           favoritePaths: api.base?.wallpaper?.favoritePaths ?? []
@@ -80,6 +81,12 @@ FocusScope {
 
       function requestWallpaper(path, target, settle) {
         return ownsSelection() && WallpaperSources.requestSelection(path, target, root.screenName, root.allOutputs, root.appearance, settle);
+      }
+
+      function navigationCommand(event) {
+        if (!ownsSelection() || PanelService.isKeybindRecording)
+          return "";
+        return Keybinds.pickerNavigationCommand(event, Settings.data.general.keybinds);
       }
 
       function setFavorite(path, on): bool {
