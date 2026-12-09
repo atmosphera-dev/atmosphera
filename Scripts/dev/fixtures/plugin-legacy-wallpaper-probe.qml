@@ -11,12 +11,21 @@ ShellRoot {
   readonly property string supported: keys[0]
   readonly property var unsupported: keys.slice(1)
   property string phase: "startup"
+  property bool releaseInstalled: Quickshell.env("LEGACY_WALLPAPER_HOLD_TAB") !== "1"
+  property bool pluginsReady: false
+  readonly property bool installedReady: pluginsReady && !!installedTab.item
+  onInstalledReadyChanged: if (installedReady && phase === "startup")
+                             Qt.callLater(root.checkStartup)
+
+  function releaseTab() {
+    root.releaseInstalled = true;
+  }
 
   SettingsBootstrap {}
 
   Loader {
     id: installedTab
-    active: Settings.isLoaded && I18n.isLoaded
+    active: Settings.isLoaded && I18n.isLoaded && root.releaseInstalled
     sourceComponent: InstalledSubTab {}
   }
 
@@ -31,7 +40,8 @@ ShellRoot {
   Connections {
     target: Service
     function onAllPluginsLoaded() {
-      Qt.callLater(root.checkStartup);
+      root.pluginsReady = true;
+      Qt.callLater(root.releaseTab);
     }
     function onUpdateCheckResultChanged() {
       if (Service.updateCheckResult !== null && root.phase === "update")
@@ -71,6 +81,8 @@ ShellRoot {
   }
 
   function checkStartup() {
+    if (!root.installedReady || root.phase !== "startup")
+      return;
     if (!root.checkInstalled())
       return;
     root.phase = "reload";
