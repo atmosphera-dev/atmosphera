@@ -76,7 +76,7 @@ def check_store(workspace, source):
         return subprocess.run([*command, action, str(root), *args], capture_output=True, text=True, timeout=10)
 
     def check(name, predicate, result):
-        ok = result.returncode == 0 and predicate(json.loads(result.stdout))
+        ok = result.returncode == 0 and predicate(json.loads(result.stdout)["value"])
         print("PASS" if ok else "FAIL", name, result.stderr.strip(), flush=True)
         if not ok:
             errors.append(name)
@@ -147,8 +147,10 @@ def check_store(workspace, source):
         manifest["entryPoints"][entry] = value
         (catalog / key / "manifest.json").write_text(json.dumps(manifest))
         result = run("stage", key, catalog.as_uri())
-        ok = result.returncode != 0 and entry in result.stderr and (folder / ".versions.json").read_bytes() == receipt
-        print("PASS" if ok else "FAIL", "reject invalid declared", entry, result.stderr.strip(), flush=True)
+        outcome = json.loads(result.stdout)
+        ok = (result.returncode != 0 and not outcome["ok"] and outcome["code"] == "payload-invalid"
+              and entry in outcome["detail"] and (folder / ".versions.json").read_bytes() == receipt)
+        print("PASS" if ok else "FAIL", "reject invalid declared", entry, outcome["detail"], flush=True)
         if not ok:
             errors.append("reject invalid declared " + entry)
 
@@ -166,7 +168,9 @@ def check_store(workspace, source):
     for args in (("catalog", ""), ("stage", key, ""),
                  ("catalog", "file://"), ("stage", key, "file://")):
         result = run(*args)
-        ok = result.returncode != 0 and "Missing URL" in result.stderr
+        outcome = json.loads(result.stdout)
+        ok = (result.returncode != 0 and not outcome["ok"] and outcome["code"] == "source-rejected"
+              and "Missing URL" in outcome["detail"])
         print("PASS" if ok else "FAIL", args[0], "rejects empty acquisition input", flush=True)
         if not ok:
             errors.append(args[0] + " empty acquisition input")
@@ -358,8 +362,13 @@ class Probe:
             self.action("reload")
             self.wait("missing entry rejected before replacing the running version",
                       lambda s: s["last"][0] == "reload" and s["last"][1]["status"] == "failed"
-                      and "panel" in s["last"][1]["error"]["code"] and s["version"] == "1.0.0"
+                      and s["last"][1]["presentation"]["messageKey"] == "panels.plugins.store-payload-invalid"
+                      and s["version"] == "1.0.0"
                       and s["widget"] and s["widget"]["id"] == original_widget, seconds=5)
+            matching = [line for line in (self.work / "lifecycle.log").read_text().splitlines()
+                        if "operation=reload" in line and "code=payload-invalid" in line
+                        and "panel is not a file inside its version: Panel.qml" in line]
+            self.check("missing panel detail appears in the reporter log once", len(matching) == 1, matching)
             self.action("instance")
             self.wait("instance editor open", lambda s: bool(s["page"] and s["page"]["label"]), required=True)
             self.action("save")

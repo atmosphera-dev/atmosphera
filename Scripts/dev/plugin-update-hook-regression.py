@@ -4,6 +4,7 @@
 import hashlib
 import json
 import re
+import shutil
 import tempfile
 import time
 from pathlib import Path
@@ -38,7 +39,12 @@ def check(source, work, output, env):
     manifest(work / "working", names[0], "1.0.0")
     put_json(catalog / "registry.json", {"plugins": rows})
     put_json(config / "plugins.json", {"version": 6, "states": states,
-                                       "sources": [{"name": "Hook fixture", "url": url, "enabled": True}]})
+                                        "sources": [{"name": "Hook fixture", "url": url, "enabled": True}]})
+    wallpapers = work / "wallpapers"
+    wallpapers.mkdir()
+    (config / "settings").mkdir()
+    put_json(config / "settings" / "wallpaper.json", {"directory": str(wallpapers)})
+    shutil.copyfile(source / "Assets/ColorScheme/MacOS/MacOS.json", config / "colors.json")
 
     # A fresh private cache keeps unrelated release polling off the network.
     github = work / "github.json"
@@ -48,10 +54,13 @@ def check(source, work, output, env):
     require(rc == 0 and "PLUGIN_UPDATE_HOOK_PASS: clear retry serves the installed runtime" in log,
             "hook contract failed (see run.log)")
     diagnostics = [line for line in log.splitlines() if re.search(r"\b(?:WARN|ERROR|CRITICAL)\s+qml[:.]", line)]
-    require(len(diagnostics) == 3 and "Update not claimed: " + keys[0] in diagnostics[0]
-            and "Update claim failed: " + keys[0] + " Error: fixture declines by throwing" in diagnostics[1]
-            and "1.1.0/New.qml" in diagnostics[2],
-            "expected declined/throwing claim and broken installed entry point diagnostics (see run.log)")
+    require(len(diagnostics) == 4 and "Update not claimed: " + keys[0] in diagnostics[0]
+             and "Update claim failed: " + keys[0] + " Error: fixture declines by throwing" in diagnostics[1]
+             and "1.1.0/New.qml" in diagnostics[2]
+             and "PluginStore" in diagnostics[3]
+             and f"operation=reload plugin={keys[0]} phase=load code=runtime detail=load/runtime: plugin-components"
+             in diagnostics[3],
+             "expected claim, broken entry point and one reload outcome diagnostic (see run.log)")
     for message in re.findall(r"PLUGIN_UPDATE_HOOK_PASS: (.+)", log):
         print(f"PASS: {message}")
     for key, active, previous in [(keys[0], "1.0.0", "1.1.0"), (keys[1], "1.1.0", "1.0.0")]:

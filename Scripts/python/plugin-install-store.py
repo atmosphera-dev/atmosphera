@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Disk operations for installed plugin versions and per-plugin data."""
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr
 import fcntl
+import io
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import traceback
 from urllib.parse import urlsplit
 
 
@@ -23,6 +25,27 @@ FILE_ENTRIES = {
     "main", "barWidget", "desktopWidget", "controlCenterWidget", "launcherProvider",
     "lockScreen", "panel", "settings", "desktopWidgetSettings", "icons",
 }
+ACTIONS = {"activate", "bootstrap", "capture-ack", "capture-hold", "capture-release",
+           "catalog", "ensure-data", "read", "remove", "rollback", "scan", "seed", "stage"}
+
+
+class StoreFailure(ValueError):
+    def __init__(self, code, detail, phase=None):
+        super().__init__(detail)
+        self.code = code
+        self.phase = phase
+
+
+def run_source_git(command, env, timeout):
+    try:
+        subprocess.run(command, env=env, check=True, timeout=timeout, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.PIPE, text=True, errors="replace")
+    except subprocess.TimeoutExpired as error:
+        raise StoreFailure("source-stalled", str(error), "acquire") from error
+    except subprocess.CalledProcessError as error:
+        raise StoreFailure("source-unreachable", error.stderr.strip() or str(error), "acquire") from error
+    except FileNotFoundError as error:
+        raise StoreFailure("internal", str(error), "acquire") from error
 
 
 def read_json(file):
@@ -30,14 +53,19 @@ def read_json(file):
 
 
 def payload_manifest(path, key, version=None):
-    manifest = read_json(path / "manifest.json")
+    try:
+        manifest = read_json(path / "manifest.json")
+    except (FileNotFoundError, NotADirectoryError, IsADirectoryError, ValueError) as error:
+        raise StoreFailure("payload-invalid", str(error)) from error
     if not isinstance(manifest, dict) or manifest.get("id") != key.split(":")[-1]:
-        raise ValueError(f"Manifest ID does not match {key}")
+        raise StoreFailure("payload-invalid", f"Manifest ID does not match {key}")
     actual = manifest.get("version")
-    if not isinstance(actual, str) or not VERSION.fullmatch(actual) or version not in (None, actual):
-        raise ValueError(f"Invalid manifest version for {key}: {actual}")
+    if not isinstance(actual, str) or not VERSION.fullmatch(actual):
+        raise StoreFailure("payload-invalid", f"Invalid manifest version for {key}: {actual}")
+    if version not in (None, actual):
+        raise StoreFailure("version-mismatch", f"Expected {version} for {key}, found {actual}")
     if any(not manifest.get(field) for field in ("name", "author", "description")) or not isinstance(manifest.get("entryPoints"), dict):
-        raise ValueError(f"Incomplete manifest for {key}")
+        raise StoreFailure("payload-invalid", f"Incomplete manifest for {key}")
     return manifest
 
 
@@ -49,57 +77,77 @@ def admitted_manifest(path, key, version=None):
             continue  # Unknown entry points belong to newer/different shells.
         expected = "directory" if entry == "wallpapers" else "file"
         if not isinstance(relative, str) or not relative.strip() or "\x00" in relative:
-            raise ValueError(f"{key}: {entry} must name a relative {expected}")
+            raise StoreFailure("payload-invalid", f"{key}: {entry} must name a relative {expected}")
         target = Path(relative)
         if target.is_absolute() or ".." in target.parts:
-            raise ValueError(f"{key}: {entry} must name a relative {expected} inside its version")
+            raise StoreFailure("payload-invalid", f"{key}: {entry} must name a relative {expected} inside its version")
         target = root / target
         if not target.resolve().is_relative_to(root) or not (target.is_dir() if entry == "wallpapers" else target.is_file()):
-            raise ValueError(f"{key}: {entry} is not a {expected} inside its version: {relative}")
+            raise StoreFailure("payload-invalid", f"{key}: {entry} is not a {expected} inside its version: {relative}")
     return manifest
 
 
 @contextmanager
 def acquired_source(source, entry, scratch_root=None):
     if not source or not source.strip():
-        raise ValueError("Missing URL for plugin source")
+        raise StoreFailure("source-rejected", "Missing URL for plugin source", "acquire")
     if source.startswith("file://"):
         # This is the shell's literal local-path spelling, not URI decoding.
         path = Path(source[7:])
         if not path.is_absolute() or not path.is_dir():
-            raise ValueError("Missing URL or invalid local plugin source directory")
+            raise StoreFailure("source-rejected", "Missing URL or invalid local plugin source directory", "acquire")
         yield path / entry
         return
     source = source.strip()
     if any(ord(char) < 32 or ord(char) == 127 for char in source):
-        raise ValueError("Invalid plugin source URL")
+        raise StoreFailure("source-rejected", "Invalid plugin source URL", "acquire")
     if "://" in source:
-        url = urlsplit(source)
-        valid = url.scheme in ("https", "http", "ssh", "git", "git+ssh", "ssh+git") and bool(url.hostname and url.path)
+        try:
+            url = urlsplit(source)
+            valid = url.scheme in ("https", "http", "ssh", "git", "git+ssh", "ssh+git") and bool(url.hostname and url.path)
+        except ValueError as error:
+            raise StoreFailure("source-rejected", str(error), "acquire") from error
     else:
         # Git supports scp-like SSH syntax and on-disk repositories as well.
         valid = not source.startswith("-") and (
             Path(source).is_dir() or re.fullmatch(r"(?:[^\s/@:]+@)?(?:[^\s/:]+|\[[0-9a-fA-F:]+\]):[^:].*", source))
     if not valid:
-        raise ValueError("Unsupported plugin source URL")
+        raise StoreFailure("source-rejected", "Unsupported plugin source URL", "acquire")
     with tempfile.TemporaryDirectory(dir=scratch_root, prefix=".plugin-source-") as scratch:
         repo = Path(scratch) / "repo"
         env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
-        subprocess.run(["git", "-c", "protocol.allow=never", "-c", "protocol.file.allow=always", "-c", "protocol.http.allow=always",
+        run_source_git(["git", "-c", "protocol.allow=never", "-c", "protocol.file.allow=always", "-c", "protocol.http.allow=always",
                         "-c", "protocol.https.allow=always", "-c", "protocol.ssh.allow=always", "-c", "protocol.git.allow=always",
                         "clone", "--filter=blob:none", "--sparse", "--depth=1", "--quiet", "--", source, repo],
-                       env=env, check=True, timeout=45)
+                       env, 45)
         if entry != "registry.json":
-            subprocess.run(["git", "-C", repo, "sparse-checkout", "set", "--", entry], env=env, check=True, timeout=30)
+            run_source_git(["git", "-C", repo, "sparse-checkout", "set", "--", entry], env, 30)
         yield repo / entry
+
+
+def read_catalog(catalog):
+    try:
+        data = read_json(catalog)
+    except (FileNotFoundError, NotADirectoryError, IsADirectoryError, ValueError) as error:
+        raise StoreFailure("catalog-invalid", str(error), "catalog") from error
+    if not isinstance(data, dict) or not isinstance(data.get("plugins"), list):
+        raise StoreFailure("catalog-invalid", "Catalog must have a plugins array", "catalog")
+    ids = set()
+    for plugin in data["plugins"]:
+        if (not isinstance(plugin, dict) or not isinstance(plugin.get("id"), str)
+                or not re.fullmatch(r"[a-zA-Z0-9_-]+", plugin["id"])
+                or not isinstance(plugin.get("version"), str) or plugin["id"] in ids):
+            raise StoreFailure("catalog-invalid", "Invalid or duplicate plugin in catalog", "catalog")
+        ids.add(plugin["id"])
+    return data
 
 
 def version_path(folder, version):
     if not isinstance(version, str) or not VERSION.fullmatch(version):
-        raise ValueError(f"Invalid version in selection for {folder.name}")
+        raise StoreFailure("selection-conflict", f"Invalid version in selection for {folder.name}")
     path = folder / version
     if path.is_symlink():
-        raise ValueError(f"Version directory is not an owned copy: {path}")
+        raise StoreFailure("selection-conflict", f"Version directory is not an owned copy: {path}")
     return path
 
 
@@ -108,13 +156,15 @@ def selection(folder):
         data = read_json(folder / SELECTION)
     except FileNotFoundError:
         return {"active": None, "previous": None}
+    except ValueError as error:
+        raise StoreFailure("selection-conflict", str(error)) from error
     if not isinstance(data, dict) or not {"active", "previous"} <= data.keys():
-        raise ValueError(f"Invalid selection for {folder.name}")
+        raise StoreFailure("selection-conflict", f"Invalid selection for {folder.name}")
     for field in ("active", "previous", "bundled"):
         if data.get(field) is not None:
             version_path(folder, data[field])
     if "cleanupPending" in data and (data["cleanupPending"] is not True or data["active"] is not None or data["previous"] is not None):
-        raise ValueError(f"Invalid pending uninstall for {folder.name}")
+        raise StoreFailure("selection-conflict", f"Invalid pending uninstall for {folder.name}")
     return data
 
 
@@ -227,10 +277,10 @@ def install_transaction(folder):
     fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise ValueError(f"Install lock is not a regular file: {lock}")
+            raise StoreFailure("filesystem", f"Install lock is not a regular file: {lock}")
         fcntl.flock(fd, fcntl.LOCK_EX)
         if folder.is_symlink():
-            raise ValueError(f"Install key is not an owned directory: {folder.name}")
+            raise StoreFailure("filesystem", f"Install key is not an owned directory: {folder.name}")
         yield
     finally:
         os.close(fd)
@@ -240,9 +290,9 @@ def ensure_data(folder):
     with install_transaction(folder):
         data = folder / "data"
         if selection(folder)["active"] is None:
-            raise ValueError(f"No installed version for {folder.name}")
+            raise StoreFailure("selection-conflict", f"No installed version for {folder.name}")
         if data.is_symlink():
-            raise ValueError(f"Plugin data directory is not an owned directory: {data}")
+            raise StoreFailure("filesystem", f"Plugin data directory is not an owned directory: {data}")
         data.mkdir(mode=0o700, exist_ok=True)
 
 
@@ -260,10 +310,10 @@ def finish_removal(folder, selected):
                 shutil.rmtree(data)
             else:
                 data.unlink()
+        del selected["cleanupPending"]
+        publish(folder, selected)
     except OSError as err:
-        raise RuntimeError(f"Could not remove plugin data directory {data}: {err}") from err
-    del selected["cleanupPending"]
-    publish(folder, selected)
+        raise StoreFailure("cleanup-pending", f"Could not complete removal of {data}: {err}") from err
 
 
 def remove(folder):
@@ -302,7 +352,7 @@ def stage_payload(folder, payload, selected):
         # An absolute or escaping link defeats the version-root identity.
         for file in target.rglob("*"):
             if file.is_symlink() and (os.path.isabs(file.readlink()) or not file.resolve().is_relative_to(target.resolve())):
-                raise ValueError(f"Plugin resource symlink escapes its version: {file.relative_to(target)}")
+                raise StoreFailure("payload-invalid", f"Plugin resource symlink escapes its version: {file.relative_to(target)}")
         manifest = admitted_manifest(target, folder.name, version)
         target.rename(staged)
         return manifest
@@ -313,11 +363,11 @@ def select_version(folder, selected, version, capture=()):
     if capture:
         token, raw_pid, old, new = capture
         if (selected["active"], version) != (old, new) or old == new:
-            raise ValueError("Installed selection changed after update claim")
+            raise StoreFailure("selection-conflict", "Installed selection changed after update claim")
         pid = int(raw_pid)
         start = process_start(pid)
         if start is None:
-            raise ValueError("Update claim belongs to an exited shell")
+            raise StoreFailure("selection-conflict", "Update claim belongs to an exited shell")
     if selected["active"] != version:
         # All paths that select a new lifetime (including migrations) must
         # finish a prior uninstall before exposing any runtime data path.
@@ -341,7 +391,7 @@ def select_staged(folder, selected, version, *, bundled=False, capture=()):
     target = version_path(folder, version)
     if staged.exists():
         if target.exists():
-            raise ValueError(f"Version selection changed after staging: {folder.name} {version}")
+            raise StoreFailure("selection-conflict", f"Version selection changed after staging: {folder.name} {version}")
         admitted_manifest(staged, folder.name, version)
         staged.rename(target)
     elif snapshot.exists():
@@ -456,12 +506,12 @@ def main(action, directory, *args):
     root = Path(directory)
     if action == "catalog":
         with acquired_source(args[0], "registry.json") as catalog:
-            return read_json(catalog)
+            return read_catalog(catalog)
     if action in ("scan", "bootstrap"):
         return scan(root, args[0], args[1:], action == "bootstrap")
     key, *args = args
     if not KEY.fullmatch(key):
-        raise ValueError(f"Invalid install key: {key}")
+        raise StoreFailure("payload-invalid", f"Invalid install key: {key}")
     folder = root / key
     if action in ("seed", "stage"):
         root.mkdir(parents=True, exist_ok=True)
@@ -497,11 +547,37 @@ def main(action, directory, *args):
             return commit_selection(folder, selected, token)
         if action in ("capture-hold", "capture-release", "capture-ack"):
             return change_capture(folder, selected, action, args[0])
-        raise ValueError(f"Unknown install operation: {action}")
+        raise AssertionError(f"Unhandled store action: {action}")
+
+
+def worker_outcome(argv):
+    diagnostics = io.StringIO()
+    phase = argv[0] if argv and argv[0] in ACTIONS else "dispatch"
+    result = {"v": 1, "ok": False, "code": "internal", "phase": phase}
+    try:
+        if phase == "dispatch":
+            raise StoreFailure("internal", "Unknown or missing store action")
+        with redirect_stderr(diagnostics):
+            value = main(*argv)
+    except StoreFailure as error:
+        result.update(code=error.code, phase=error.phase or phase)
+        print(str(error), file=diagnostics)
+    except OSError as error:
+        result["code"] = "filesystem"
+        print(str(error), file=diagnostics)
+    except Exception:
+        traceback.print_exc(file=diagnostics)
+    else:
+        result.update(ok=True, code="ok", value=value)
+    result["detail"] = diagnostics.getvalue().rstrip()
+    return result
+
+
+def cli(argv):
+    outcome = worker_outcome(argv)
+    print(json.dumps(outcome))
+    return 0 if outcome["ok"] else 1
 
 
 if __name__ == "__main__":
-    try:
-        print(json.dumps(main(*sys.argv[1:])))
-    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
-        sys.exit(str(exc))
+    sys.exit(cli(sys.argv[1:]))

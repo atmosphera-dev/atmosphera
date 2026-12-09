@@ -932,8 +932,6 @@ Singleton {
       Service.installPlugin(meta, false, function (success, error, registeredKey) {
         if (success) {
           Service.enablePlugin(registeredKey || key, false);
-        } else {
-          Logger.w("IPC", "plugin install failed:", id, error);
         }
       });
       return "installing + enabling (async): " + id;
@@ -964,11 +962,7 @@ Singleton {
       if (!meta) {
         return "plugin not found: " + id;
       }
-      Service.installPlugin(meta, false, function (success, error, registeredKey) {
-        if (!success) {
-          Logger.w("IPC", "plugin install failed:", id, error);
-        }
-      });
+      Service.installPlugin(meta, false, null);
       return "installing (async): " + id;
     }
 
@@ -977,11 +971,7 @@ Singleton {
       const key = target.key;
       if (!key)
         return root._pluginTargetError(id, target, "not installed");
-      Service.uninstallPlugin(key, function (success, error) {
-        if (!success) {
-          Logger.w("IPC", "plugin uninstall failed:", id, error);
-        }
-      });
+      Service.uninstallPlugin(key, null);
       return "uninstalling (async): " + id;
     }
 

@@ -7,7 +7,9 @@ import Quickshell.Io
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import "../../Helpers/PluginProfileMigration.js" as PluginProfileMigration
 import "../../Helpers/sha256.js" as Crypto
+import "PluginOperationReporter.js" as OperationReporter
 import "PluginRetirement.js" as PluginRetirement
+import "PluginStoreOutcome.js" as StoreOutcome
 import qs.Commons
 
 Singleton {
@@ -1053,9 +1055,7 @@ Singleton {
     manifests.forEach(function (entry) {
       var key = root.generateCompositeKey(entry.manifestId, sourceUrl);
       root._runInstallStore(["seed", key, sourceUrl], function (result, error) {
-        if (error) {
-          Logger.e("PluginRegistry", "Could not seed", key, error);
-        } else {
+        if (!error) {
           states.push({
                         id: entry.manifestId,
                         enabled: entry.defaultEnabled
@@ -1129,23 +1129,29 @@ Singleton {
 
   // The storage process owns on-disk selection. Runtime callers publish its
   // receipt instead of discovering a load path independently.
-  function _runInstallStore(args, callback) {
+  function _logStoreOperation(level, message) {
+    if (level === "error")
+      Logger.e("PluginStore", message);
+    else if (level === "warning")
+      Logger.w("PluginStore", message);
+    else
+      Logger.i("PluginStore", message);
+  }
+
+  function beginStoreOperation(kind, pluginId) {
+    return OperationReporter.begin(kind, pluginId, root._logStoreOperation);
+  }
+
+  function _runInstallStore(args, callback, operation = null) {
+    const report = operation || root.beginStoreOperation(args[0], args[1] || "");
     var command = ["python3", Quickshell.shellPath("Scripts/python/plugin-install-store.py"), args[0], root.pluginsDir].concat(args.slice(1));
     OwnedProcess.run(root, command, null, function (result) {
-      if (!result.success) {
-        callback(null, result.stderr.trim() || result.error);
-        return;
-      }
-      if (result.stderr.trim())
-        Logger.w("PluginRegistry", result.stderr.trim());
-      var receipt;
-      try {
-        receipt = JSON.parse(result.stdout);
-      } catch (error) {
-        callback(null, String(error));
-        return;
-      }
-      callback(receipt, null);
+      const outcome = StoreOutcome.classifyProcessResult(args[0], result);
+      if (operation)
+        report.outcomes.push(outcome);
+      else
+        OperationReporter.report(report, outcome);
+      callback(outcome.ok ? outcome.value : null, outcome.ok ? null : outcome, outcome);
     });
   }
 
@@ -1159,8 +1165,6 @@ Singleton {
     const generation = ++root._scanGeneration;
     var builtinKeys = Object.keys(root.pluginStates).filter(key => root.getPluginSourceUrl(key) === root.builtinSourceUrl);
     root._runInstallStore([root._initialPluginScan ? "bootstrap" : "scan", Quickshell.shellPath("builtin/plugins")].concat(builtinKeys), function (rows, error) {
-      if (error)
-        Logger.e("PluginRegistry", "Could not scan plugin installs:", error);
       const current = !error && generation === root._scanGeneration;
       if (current) {
         root._initialPluginScan = false;

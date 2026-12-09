@@ -108,9 +108,10 @@ ShellRoot {
     const previousCloses = root.closeCount;
     const previousClaims = root.claims.length;
     const previousNotices = root.notices.length;
-    root.check(Service.updatePlugin(root.target, function (success, error) {
+    root.check(Service.updatePlugin(root.target, function (success, error, result) {
       const claimed = root.step !== "unload";
-      if (!root.check(success && !error && root.closeCount === previousCloses + 1 && root.claims.length === previousClaims + Number(claimed) && root.notices.length === previousNotices && root.installed("1.0.0") && root.preservesRuntime(), "Keep Editing did not cancel (" + root.step + ", vote " + vote + ")"))
+      if (!root.check(!success && error?.messageKey === "panels.plugins.store-cancelled" && result.status === "cancelled" && root.closeCount === previousCloses + 1 && root.claims.length === previousClaims + Number(claimed) && root.notices.length === previousNotices && root.installed("1.0.0") && root.preservesRuntime(), "Keep Editing did not cancel ("
+                      + root.step + ", vote " + vote + ")"))
         return;
       console.log("PLUGIN_UPDATE_HOOK_PASS: " + (claimed ? vote + " preserves cancellation" : "owner unload"));
       then();

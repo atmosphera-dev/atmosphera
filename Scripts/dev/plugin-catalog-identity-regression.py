@@ -196,7 +196,7 @@ class Probe:
         store = ["python3", "-B", str(self.shell / "Scripts/python/plugin-install-store.py")]
         staged = subprocess.run([*store, "stage", str(installs), PLUGIN, urls[0]], check=True,
                                 capture_output=True, text=True, timeout=10)
-        version = json.loads(staged.stdout)["version"]
+        version = json.loads(staged.stdout)["value"]["version"]
         subprocess.run([*store, "activate", str(installs), PLUGIN, version, ""], check=True,
                        capture_output=True, timeout=10)
 
