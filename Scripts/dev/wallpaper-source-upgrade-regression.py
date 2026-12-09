@@ -25,6 +25,27 @@ PROBE = '''
     function stop() { Qt.callLater(Qt.quit) }
 '''
 
+DESCRIPTOR_PROBE = '''
+import json
+import os
+from pathlib import Path
+import resource
+import sys
+
+def sample_parent(expected_pid):
+    pid = os.getppid()
+    if pid != expected_pid:
+        raise RuntimeError(f"Sampler parent {pid} is not the requesting shell {expected_pid}")
+    proc = Path('/proc') / str(pid)
+    namespace = (proc / 'ns/pid').readlink()
+    if namespace != Path('/proc/self/ns/pid').readlink():
+        raise RuntimeError("Sampler and its requesting shell must share the PID namespace")
+    return dict(pid=pid, namespace=str(namespace), limit=resource.prlimit(pid, resource.RLIMIT_NOFILE)[0],
+                count=sum(1 for _ in (proc / 'fd').iterdir()))
+
+print(json.dumps(sample_parent(int(sys.argv[1]))))
+'''
+
 CANDIDATE_PROBE = '''
     function panel() { return PanelService.getPanel("wallpaperPanel", Quickshell.screens[0]) }
     function sourceMenu(item) {
@@ -67,7 +88,22 @@ CANDIDATE_PROBE = '''
       collect(panel()?.contentItem);
       return JSON.stringify(rows);
     }
-    function pid(): int { return Quickshell.processId }
+    property Process descriptorSampler: Process {
+      property string report: ""
+      command: ["python3", "-B", "-c", DESCRIPTOR_PROBE_SCRIPT, String(Quickshell.processId)]
+      stdout: StdioCollector { id: descriptorOutput }
+      stderr: StdioCollector { id: descriptorErrors }
+      onExited: (code, status) => report = code === 0 && status === 0 ? descriptorOutput.text.trim()
+                         : JSON.stringify({error: descriptorErrors.text.trim(), code, status})
+    }
+    function sampleDescriptors(): bool {
+      if (descriptorSampler.running)
+        return false;
+      descriptorSampler.report = "";
+      descriptorSampler.running = true;
+      return true;
+    }
+    function descriptorReport(): string { return descriptorSampler.report }
     function prepareCapture(): bool {
       const key = Registry.generateCompositeKey("atmosphera-icons", Registry.builtinSourceUrl);
       if (!IconRegistry.iconSets[key])
@@ -112,7 +148,7 @@ CANDIDATE_PROBE = '''
                              query: browser?.filterText ?? "", headerText: input?.text ?? "",
                              headerFocus: input?.inputItem?.activeFocus ?? false});
     }
-'''
+'''.replace('DESCRIPTOR_PROBE_SCRIPT', json.dumps(DESCRIPTOR_PROBE))
 
 RELEASE_PROBE = '''
     function enableWallhaven(): bool {
@@ -424,16 +460,18 @@ def drive_browser(ipc, env, root, first, second, bulk):
     key('end')
     key('ret')
     wait_for('Enter applies current file', lambda: ipc('wallpaper', 'get', 'all') == str(second))
-    proc = Path('/proc') / ipc('sourceProof', 'pid')
     key('home')
     key('ret')
     wait_for('opens the 1,000-picture folder', browser,
              lambda row: row['path'] == str(bulk) and row['count'] == 1000)
-    soft_limit = int(next(line for line in (proc / 'limits').read_text().splitlines()
-                          if line.startswith('Max open files')).split()[3])
-    descriptors = len(list((proc / 'fd').iterdir()))
-    assert soft_limit == 1024 and descriptors < soft_limit // 2, (soft_limit, descriptors)
-    print(f'PASS: 1,000 pictures, {descriptors}/{soft_limit} open descriptors', flush=True)
+    # Ask the shell to measure itself from an owned child in the same PID namespace.
+    assert ipc('sourceProof', 'sampleDescriptors', required=True) == 'true'
+    report = wait_for('owned shell descriptor report', lambda: json.loads(ipc('sourceProof', 'descriptorReport')))
+    assert 'error' not in report, report
+    soft_limit, descriptors = report['limit'], report['count']
+    assert soft_limit == 1024 and 0 < descriptors < soft_limit // 2, report
+    print(f'PASS: 1,000 pictures, {descriptors}/{soft_limit} open descriptors (owned shell PID {report["pid"]}, '
+          f'{report["namespace"]})', flush=True)
 
 
 def exercise_favorite(ipc, env, root, label, path, browser_before=None):

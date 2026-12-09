@@ -60,7 +60,19 @@ def main(root):
     assert execution['exit_code'] == 0 and execution['cleanup_complete'] and not execution['timed_out'], execution
 
 
+def check_descriptor_sampler():
+    command = [sys.executable, '-B', '-c', upgrade.DESCRIPTOR_PROBE]
+    sample = subprocess.run([*command, str(os.getpid())], capture_output=True, text=True, check=True, timeout=5)
+    report = json.loads(sample.stdout)
+    assert report['pid'] == os.getpid() and report['namespace'] == os.readlink('/proc/self/ns/pid'), report
+    assert report['count'] > 0, report
+    unrelated = subprocess.run([*command, '1'], capture_output=True, text=True, timeout=5)
+    assert unrelated.returncode != 0 and 'is not the requesting shell' in unrelated.stderr, unrelated
+    print('PASS: descriptor sampler only accepts its actual parent in the private namespace', flush=True)
+
+
 def worker(root):
+    check_descriptor_sampler()
     cases = root / 'cases'
     cases.mkdir()
     results = [exercise(cases, mode) for mode in ('ipc', 'wait')]
