@@ -21,18 +21,6 @@ ShellRoot {
                      count: WallpaperService.scanningCount
                    });
   }
-  function setPools(ids) {
-    Settings.data.wallpaper.monitorPools = [
-          {
-            name: monitor,
-            pools: ids.map(id => ({
-              id: id,
-              active: true,
-              rotate: true
-            }))
-  }
-        ];
-  }
   function finish() {
     proof.grabToImage(result => {
       console.log("IMAGE_GRAB|" + JSON.stringify({
@@ -78,13 +66,6 @@ ShellRoot {
     ImageCacheService.init();
     Settings.data.wallpaper.viewMode = "single";
     Settings.data.wallpaper.directory = inputs + "/scan-main";
-    WallpaperProviderRegistry.registerPool("scan-simple", {
-                                             id: "scan-simple",
-                                             label: "Simple",
-                                             source: "plugin",
-                                             dir: inputs + "/pool-simple"
-                                           });
-    root.setPools(["scan-simple"]);
   }
   Timer {
     interval: 100
@@ -96,12 +77,7 @@ ShellRoot {
         root.stage = 1;
         WallpaperService.refreshWallpapersList();
       } else if (root.tick === 30) {
-        root.snapshot("union");
-        if (Quickshell.env("IMAGE_SCAN_BASELINE") === "1") {
-          root.finish();
-          stop();
-          return;
-        }
+        root.snapshot("configured");
         root.stage = 2;
         WallpaperService.refreshWallpapersList();
       } else if (root.tick === 31) {
@@ -109,18 +85,12 @@ ShellRoot {
       } else if (root.tick === 50) {
         root.snapshot("browse");
         root.stage = 3;
-        root.setPools(["scan-simple", "scan-literal"]);
-        WallpaperProviderRegistry.registerPool("scan-literal", {
-                                                 id: "scan-literal",
-                                                 label: "Literal",
-                                                 source: "plugin",
-                                                 dir: root.inputs + "/" + Quickshell.env("IMAGE_SCAN_POOL")
-                                               });
+        Settings.data.wallpaper.directory = root.inputs + "/" + Quickshell.env("IMAGE_SCAN_DIRECTORY");
+        WallpaperService.refreshWallpapersList();
       } else if (root.tick === 70) {
         root.snapshot("literal");
         root.stage = 4;
         WallpaperService.refreshWallpapersList();
-        root.setPools([]);
         Settings.data.wallpaper.directory = root.inputs + "/scan-next";
         WallpaperService.refreshWallpapersList();
       } else if (root.tick === 90) {

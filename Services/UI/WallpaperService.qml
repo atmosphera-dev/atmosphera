@@ -114,15 +114,6 @@ Singleton {
     }
   }
 
-  // Rescan when wallpaper pools register/unregister (plugin load happens
-  // after the boot-time scan, so pools would otherwise never reach the lists)
-  Connections {
-    target: WallpaperProviderRegistry
-    function onPoolsChanged() {
-      root.refreshWallpapersList();
-    }
-  }
-
   Timer {
     id: favoriteSchemeDebounceTimer
     interval: 450
@@ -309,13 +300,6 @@ Singleton {
     _colorPaths = update.next;
     for (const name of update.changed)
       colorWallpaperChanged(name);
-  }
-
-  Connections {
-    target: WallhavenService
-    function onWallpaperDownloaded() {
-      root.refreshWallpapersList();
-    }
   }
 
   // -------------------------------------------------
@@ -1362,19 +1346,6 @@ Singleton {
   }
 
   // -------------------------------------------------------------------
-  function toggleFavorite(path, appearanceSlot, screenName) {
-    var slot;
-    if (appearanceSlot !== undefined && appearanceSlot !== null && appearanceSlot !== "") {
-      slot = _normalizeAppearanceSlot(appearanceSlot);
-    } else {
-      slot = _normalizeAppearanceSlot(root.wallpaperSelectionAppearance);
-    }
-    const entry = favoriteEntryForPath(path);
-    const selectsWallpaper = WallpaperFavorites.favoriteIntent(entry ? _favoriteAppearanceSlot(entry) : null, slot, Settings.data.wallpaper.linkLightAndDarkWallpapers);
-    var scr = Settings.data.wallpaper.setWallpaperOnAllMonitors ? undefined : (screenName || (Quickshell.screens.length ? Quickshell.screens[0].name : undefined));
-    return setFavorite(path, selectsWallpaper, slot, scr);
-  }
-
   function setFavorite(path, on, slot, screenName) {
     const index = _findAnyFavoriteIndexForPath(path);
     if (!on) {

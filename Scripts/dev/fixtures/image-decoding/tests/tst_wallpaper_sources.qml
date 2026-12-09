@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import "../../../../../Commons/Migrations/SettingsMigrationSource.js" as Migration
+import "../../../../../Helpers/PluginProfileMigration.js" as Profile
 import "../../../../../Helpers/WallpaperSources.js" as Sources
 import "../../../../../builtin/plugins/builtin-wallpapers/PictureNames.js" as Pictures
 
@@ -142,15 +143,25 @@ TestCase {
                            values: {
                              wallpaper: Object.assign({}, legacy)
                            },
-                           compatibilityRaw: raw
+                           compatibilityRaw: {
+                             settingsVersion: 65,
+                             wallpaper: Object.assign({}, legacy)
+                           }
                          });
+      const retained = Object.assign({}, legacy);
+      delete retained.useWallhaven;
+      delete retained.monitorPools;
       compare(result.values, {
-                settingsVersion: 66,
+                settingsVersion: 67,
                 wallpaper: Object.assign({
                                            source: localKey
-                                         }, legacy)
+                                         }, retained)
               });
-      compare(result.compatibilityRaw, raw);
+      compare(result.compatibilityRaw, {
+                settingsVersion: 65,
+                wallpaper: retained
+              });
+      compare(raw.wallpaper, legacy);
       verify(!Object.prototype.hasOwnProperty.call(raw.wallpaper, "source"));
       compare(result.effects, []);
     }
@@ -169,9 +180,69 @@ TestCase {
                     localDiskSource: localKey
                   },
                   raw: current,
-                  values: current,
+                  values: {
+                    wallpaper: current.wallpaper
+                  },
                   compatibilityRaw: current
-                }).values, current);
+                }).values, {
+              settingsVersion: 67,
+              wallpaper: current.wallpaper
+            });
+  }
+
+  function test_splitWallpaperProjectionRetainsUnrelatedPreferences() {
+    const run = eval("(" + Migration.transform + ")");
+    const raw = {
+      useWallhaven: true,
+      monitorPools: [
+        {
+          name: "A"
+        }
+      ],
+      wallhavenApiKey: "fixture",
+      source: "user-choice",
+      extra: 17
+    };
+    const before = JSON.stringify(raw);
+    const result = run({
+                         source: {
+                           presence: "present",
+                           sourceId: "wallpaper"
+                         },
+                         raw: raw,
+                         values: Object.assign({}, raw),
+                         compatibilityRaw: Object.assign({}, raw)
+                       });
+    const expected = {
+      wallhavenApiKey: "fixture",
+      source: "user-choice",
+      extra: 17
+    };
+    compare(result.values, expected);
+    compare(result.compatibilityRaw, expected);
+    compare(JSON.stringify(raw), before);
+  }
+
+  function test_retireOnlyWrongPluginSourceUrl() {
+    const old = {
+      url: "https://github.com/atmosphera/atmosphera-wallpapers",
+      name: "Renamed",
+      enabled: true
+    };
+    const local = {
+      url: "file:///home/tester/atmosphera-wallpapers",
+      name: "Atmosphera Wallpapers",
+      enabled: false
+    };
+    const correct = {
+      url: "https://github.com/atmosphera-dev/atmosphera-wallpapers",
+      name: "Atmosphera Wallpapers",
+      enabled: false
+    };
+    const input = [local, old, correct, old];
+    compare(Profile.retainedSources(input), [local, correct]);
+    compare(Profile.retainedSources([local, correct]), [local, correct]);
+    compare(input.length, 4);
   }
 
   function test_pictureNamesPreserveLiteralPaths() {

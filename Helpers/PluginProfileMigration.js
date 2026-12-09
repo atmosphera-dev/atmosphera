@@ -23,7 +23,10 @@ function normalizeStateSources(states, protectedKeys = []) {
 
 var BUILTIN_TAIL = "/builtin/plugins";
 var OLD_BUILTIN_TAIL = "/Plugins";
-var WALLPAPERS_URL = "https://github.com/atmosphera/atmosphera-wallpapers";
+
+function retainedSources(sources) {
+    return sources.filter(source => source?.url !== "https://github.com/atmosphera/atmosphera-wallpapers");
+}
 
 function has(obj, key) {
     return Object.prototype.hasOwnProperty.call(obj, key);
@@ -157,12 +160,10 @@ function planV5(input) {
         }
     }
 
-    // Rule 5: sources. Existing sources are never changed; no url is duplicated.
-    var sources = clone(input.sources || []);
+    // Rule 5: retain source preferences, except for the retired default URL.
+    var sources = clone(retainedSources(input.sources || []));
     if (!hasUrl(sources, builtinUrl))
         sources.unshift({ name: "Built-in", url: builtinUrl, enabled: true });
-    if (!hasUrl(sources, WALLPAPERS_URL))
-        sources.push({ name: "Atmosphera Wallpapers", url: WALLPAPERS_URL, enabled: false });
 
     return {
         states: out,

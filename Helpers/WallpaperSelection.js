@@ -122,20 +122,14 @@ function listPaths(lists, screenName) {
     return screenName != undefined ? lists[screenName]?.files ?? [] : [];
 }
 
-function libraryEntries(lists, screenName, poolId, withDirectories, mode, pools, configuredFavorites) {
-    const pool = poolId ? pools.find(function matchesPool(row) { return row.id === poolId; }) : null;
+function libraryEntries(lists, screenName, configuredFavorites) {
     const favoritePaths = new Set();
     for (let i = 0; i < configuredFavorites.length; ++i)
         favoritePaths.add(configuredFavorites[i].path);
     const favorites = [];
     const rest = [];
-    if (withDirectories && mode === "browse") {
-        for (const path of lists[screenName]?.directories ?? [])
-            rest.push(entry(path, true));
-    }
     for (const path of listPaths(lists, screenName)) {
-        if (!pool || isInside(path, pool.dir))
-            (favoritePaths.has(path) ? favorites : rest).push(entry(path, false));
+        (favoritePaths.has(path) ? favorites : rest).push(entry(path, false));
     }
     return favorites.concat(rest);
 }
@@ -152,30 +146,11 @@ function canBrowse(screenName, path, rootPath) {
     return !!screenName && !!isInside(path, rootPath);
 }
 
-function parentBrowsePath(path, rootPath) {
-    if (!rootPath || path === rootPath)
-        return null;
-    const parentPath = path.replace(/\/[^/]+\/?$/, "");
-    return parentPath && isInside(parentPath, rootPath) ? parentPath : rootPath;
-}
-
 function applyManual(library, entry, screenName, allScreens, options) {
     // A disappearing picker output must not turn a one-output pick into a broadcast.
     if (!allScreens && !screenName)
         return null;
     return library.apply(entry, Object.assign({}, options, { screenName: allScreens ? undefined : screenName }));
-}
-
-function pickGalleryItem(library, path, isDirectory, screenName, appearance) {
-    if (isDirectory)
-        library.setBrowsePath(screenName, path);
-    else
-        library.applyManual(entry(path), screenName, { appearance });
-}
-
-function notifyDownload(success, id, detail, downloaded) {
-    if (success)
-        downloaded(id, detail.originalPath);
 }
 
 function previewState(path, visible) {

@@ -129,7 +129,7 @@ ShellRoot {
           adapter.wallpaper.transitionType = allowed.length > 0 ? allowed : ["fade"];
         }
       }
-      adapter.settingsVersion = 66;
+      adapter.settingsVersion = 67;
       var input = {
         raw: copy(original),
         source: {
@@ -280,7 +280,7 @@ ShellRoot {
       });
       check(canonical(value) === canonical(spec.expected[path]), "worker consumer " + path + ": " + canonical(value));
     });
-    check(cfg.settingsVersion === 66, "compatibility version is not durable schema version");
+    check(cfg.settingsVersion === 67, "compatibility version is not durable schema version");
   }
   function ready() {
     if (!store || !store.ready || started)

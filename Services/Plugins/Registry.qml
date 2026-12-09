@@ -316,7 +316,9 @@ Singleton {
       }
       Logger.i("PluginRegistry", "Loaded plugin states from:", path);
       const states = data.states || {};
-      const migration = root._migrateOfficialSource(data.sources || [], states);
+      const originalSources = data.sources || [];
+      const retained = PluginProfileMigration.retainedSources(originalSources);
+      const migration = root._migrateOfficialSource(retained, states);
       root.pluginStates = states;
       root.pluginSources = migration.sources;
       root._loadedVersion = data.version === undefined ? root.currentVersion : data.version;
@@ -325,7 +327,7 @@ Singleton {
       root._v7Pending = root._loadedVersion < 7;
       root._preservedWallpaperPacks = data.preservedWallpaperPacks ?? [];
 
-      var needsSave = migration.changed;
+      var needsSave = migration.changed || retained.length !== originalSources.length;
       for (var i = 0; i < root.pluginSources.length; i++) {
         var src = root.pluginSources[i];
         if (!src.url && src.path) {
@@ -1194,11 +1196,6 @@ Singleton {
           "enabled": true,
           "name": "Atmosphera Plugins",
           "url": root.officialSourceUrl
-        },
-        {
-          "enabled": false,
-          "name": "Atmosphera Wallpapers",
-          "url": "https://github.com/atmosphera/atmosphera-wallpapers"
         }
       ],
       "states": ({})

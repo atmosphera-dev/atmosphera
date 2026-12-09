@@ -36,14 +36,12 @@ ERRORS = re.compile(r"ReferenceError|TypeError|Cannot assign to non-existent pro
 BUILTIN = "file:///etc/xdg/quickshell/atmosphera/builtin/plugins"
 OLD_BUILTIN = "file:///etc/xdg/quickshell/atmosphera/Plugins"
 REGISTRY = "https://github.com/atmosphera-dev/atmosphera-plugins"
-WALLPAPERS = "https://github.com/atmosphera/atmosphera-wallpapers"
 SHIPPED = ["noctalia-icons", "clock", "launcher"]
 REGISTRY_IDS = [("pomodoro", True), ("weather", False), ("todo", True), ("calendar", True),
                 ("notes", False), ("timer", True), ("music", True), ("wifi-menu", False),
                 ("emoji", True), ("unit-converter", False), ("rss", True)]
 BUILTIN_SOURCE = {"name": "Built-in", "url": BUILTIN, "enabled": True}
 REGISTRY_SOURCE = {"name": "Atmosphera Plugins", "url": REGISTRY, "enabled": True}
-WALLPAPERS_SOURCE = {"name": "Atmosphera Wallpapers", "url": WALLPAPERS, "enabled": False}
 
 
 def source_hash(url):
@@ -65,7 +63,7 @@ def expected_cases(hashes):
             **registry_states(reg),
             "digest-watcher": {"enabled": True, "sourceUrl": None},
         },
-        "sources": [BUILTIN_SOURCE, REGISTRY_SOURCE, WALLPAPERS_SOURCE],
+        "sources": [BUILTIN_SOURCE, REGISTRY_SOURCE],
         "rekeys": [
             {"from": "builtin:noctalia-icons", "to": f"{cur}:noctalia-icons", "id": "noctalia-icons"},
             {"from": "builtin:clock", "to": f"{cur}:clock", "id": "clock"},
@@ -87,7 +85,7 @@ def expected_cases(hashes):
                 f"{cur}:clock": {"enabled": True, "sourceUrl": BUILTIN},
                 f"{reg}:weather": {"enabled": False, "sourceUrl": REGISTRY},
             },
-            "sources": [BUILTIN_SOURCE, REGISTRY_SOURCE, WALLPAPERS_SOURCE],
+            "sources": [BUILTIN_SOURCE, REGISTRY_SOURCE],
             "rekeys": [{"from": f"{old}:clock", "to": f"{cur}:clock", "id": "clock"}],
             "removals": [f"{old}:retired-thing"],
             "dropped": [],
@@ -96,7 +94,7 @@ def expected_cases(hashes):
         },
         "old-and-current": {
             "states": {f"{cur}:clock": {"enabled": False, "sourceUrl": BUILTIN}},
-            "sources": [BUILTIN_SOURCE, REGISTRY_SOURCE, WALLPAPERS_SOURCE],
+            "sources": [BUILTIN_SOURCE, REGISTRY_SOURCE],
             "rekeys": [],
             "removals": [],
             "dropped": [f"{old}:clock"],
@@ -105,7 +103,7 @@ def expected_cases(hashes):
         },
         "old-key-settings": {
             "states": {f"{cur}:clock": {"enabled": True, "sourceUrl": BUILTIN}},
-            "sources": [BUILTIN_SOURCE, REGISTRY_SOURCE, WALLPAPERS_SOURCE],
+            "sources": [BUILTIN_SOURCE, REGISTRY_SOURCE],
             "rekeys": [{"from": "builtin:clock", "to": f"{cur}:clock", "id": "clock"}],
             "removals": [],
             "dropped": [],
@@ -120,7 +118,7 @@ def expected_cases(hashes):
                 f"{cur}:launcher": {"enabled": True, "sourceUrl": BUILTIN},
                 f"{reg}:pomodoro": {"enabled": False, "sourceUrl": REGISTRY},
             },
-            "sources": [BUILTIN_SOURCE, REGISTRY_SOURCE, WALLPAPERS_SOURCE],
+            "sources": [BUILTIN_SOURCE, REGISTRY_SOURCE],
             **empty,
         },
         # Second run on the user-shaped output: states and sources are unchanged;
@@ -143,7 +141,7 @@ def expected_cases(hashes):
                 f"{cur}:launcher": {"enabled": True, "sourceUrl": BUILTIN},
                 f"{reg}:weather": {"enabled": False, "sourceUrl": REGISTRY},
             },
-            "sources": [BUILTIN_SOURCE, REGISTRY_SOURCE, WALLPAPERS_SOURCE],
+            "sources": [BUILTIN_SOURCE, REGISTRY_SOURCE],
             "rekeys": [
                 {"from": "builtin:clock", "to": f"{cur}:clock", "id": "clock"},
                 {"from": "builtin:launcher", "to": f"{cur}:launcher", "id": "launcher"},

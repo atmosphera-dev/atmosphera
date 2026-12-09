@@ -13,20 +13,6 @@ QtObject {
     void root._revision;
     return Sources.wallpaperSources(Plugins.Registry.installedPlugins, Plugins.Registry.pluginStates, Plugins.Registry.unsupportedPlugins);
   }
-  // The two native views remain until their planned cutover/removal.
-  readonly property var menu: [
-    {
-      key: "local",
-      name: I18n.tr("common.local"),
-      icon: "folder"
-    },
-    ...entries,
-    {
-      key: "wallhaven",
-      name: I18n.tr("wallpaper.panel.source-wallhaven"),
-      icon: "cloud"
-    }
-  ]
   readonly property Connections _registryChanges: Connections {
     target: Plugins.Registry
     function onPluginsChanged() {

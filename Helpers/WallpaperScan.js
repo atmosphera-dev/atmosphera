@@ -52,13 +52,7 @@ function scanPaths(output, showHidden, order, random = Math.random) {
 function finishScan(scan, active) {
     if (active !== scan || --scan.pending)
         return null;
-    // Main directory first, then each pool's existing sort order.
-    const paths = new Set();
-    for (const files of scan.results) {
-        for (const path of files)
-            paths.add(path);
-    }
-    return Array.from(paths);
+    return scan.results[0];
 }
 
 function directoryPaths(output, showHidden) {
@@ -67,13 +61,9 @@ function directoryPaths(output, showHidden) {
     });
 }
 
-function plan(mode, rootPath, currentBrowsePath, pools) {
+function plan(mode, rootPath, currentBrowsePath) {
     const browseDirectory = mode === "browse" ? currentBrowsePath : "";
     const directories = [{ path: mode === "browse" ? browseDirectory : rootPath, recursive: mode === "recursive" }];
-    for (const pool of pools) {
-        if (pool.source === "plugin")
-            directories.push({ path: pool.dir, recursive: false });
-    }
     return { directories, browseDirectory };
 }
 

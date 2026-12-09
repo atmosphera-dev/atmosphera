@@ -25,7 +25,6 @@ from pathlib import Path
 
 ROOT = Path('/home/tester/Projects/qt612-atmocolor/081-integrity')
 REGISTRY_URL = 'https://github.com/atmosphera-dev/atmosphera-plugins'
-WALLPAPERS_URL = 'https://github.com/atmosphera/atmosphera-wallpapers'
 REGISTRY_HASH = '57e8d5'
 START_SECONDS = 15
 MARKER = 'OLD-COPY'
@@ -190,8 +189,7 @@ def snapshot(ctx, profile, name):
 
 
 def expected_sources(ctx):
-    return [('Built-in', ctx.B, True), ('Atmosphera Plugins', REGISTRY_URL, True),
-            ('Atmosphera Wallpapers', WALLPAPERS_URL, False)]
+    return [('Built-in', ctx.B, True), ('Atmosphera Plugins', REGISTRY_URL, True)]
 
 
 def check_first_start(ctx, exp, start, snap, res, tag):

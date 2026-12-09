@@ -89,7 +89,6 @@ expected = {
     ("bar", "screenOverrides"): {"name", "enabled", "position", "density", "displayMode", "widgets"},
     ("sessionMenu", "powerOptions"): {"action", "enabled", "keybind", "countdownEnabled", "command"},
     ("wallpaper", "monitorDirectories"): {"name", "directory", "wallpaper"},
-    ("wallpaper", "monitorPools"): {"name", "pools"},
     ("wallpaper", "favorites"): {"path", "appearance", "colorScheme", "darkMode", "useWallpaperColors", "generationMethod", "paletteColors"},
     ("inputMethod", "switches"): {"keys", "target", "mode", "label"},
     ("brightness", "backlightDeviceMappings"): {"output", "device"},
@@ -103,7 +102,7 @@ for path, fields in expected.items():
     missing = fields - set(entries[path]["element"]["fields"])
     errors.extend("record undeclared: " + ".".join(path) + "." + key for key in missing)
 if not errors:
-    assert set(entries[("wallpaper", "monitorPools")]["element"]["fields"]["pools"]["element"]["fields"]) == {"id", "active", "rotate"}
+    assert ("wallpaper", "monitorPools") not in entries
     assert widget["fields"]["pinned"]["type"] == "List" and widget["fields"]["pinned"]["element"]["type"] == "String"
     assert widget["fields"]["params"]["element"]["type"] == "String"
     assert set(widget["fields"]["environmentVars"]["element"]["fields"]) == {"key", "value"}

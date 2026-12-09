@@ -24,15 +24,27 @@ PROBE = '''
 
 CANDIDATE_PROBE = '''
     function panel() { return PanelService.getPanel("wallpaperPanel", Quickshell.screens[0]) }
+    function sourceMenu(item) {
+      if (item?.showIcons && Array.isArray(item.model) && item.model.some(row => row.key === WallpaperSources.activeSource?.key))
+        return item;
+      for (const child of item?.children ?? []) {
+        const found = sourceMenu(child);
+        if (found)
+          return found;
+      }
+      return null;
+    }
     function selection(): string {
+      const contents = panel()?.contentItem;
       return JSON.stringify({
-        key: Settings.data.wallpaper.source, active: panel()?.contentItem?.pluginSource?.name ?? "",
-        menu: WallpaperSources.entries.map(source => source.name).sort(),
-        useWallhaven: Settings.data.wallpaper.useWallhaven, monitorPools: Settings.data.wallpaper.monitorPools
+        key: Settings.data.wallpaper.source, active: contents?.pluginSource?.name ?? "",
+        menu: (sourceMenu(contents)?.model ?? []).map(source => source.name).sort(),
+        useWallhaven: Settings.data.wallpaper.useWallhaven, monitorPools: Settings.data.wallpaper.monitorPools,
+        wallhavenQuery: Settings.data.wallpaper.wallhavenQuery
       });
     }
     function select(name: string) {
-      const row = WallpaperSources.menu.find(source => source.name === name);
+      const row = sourceMenu(panel()?.contentItem)?.model.find(source => source.name === name);
       if (row)
         panel()?.contentItem?.selectSource(row.key);
     }
@@ -95,6 +107,15 @@ CANDIDATE_PROBE = '''
     }
 '''
 
+RELEASE_PROBE = '''
+    function enableWallhaven(): bool {
+      Settings.data.wallpaper.useWallhaven = true;
+      return true;
+    }
+'''
+WRONG_SOURCE = 'https://github.com/atmosphera/atmosphera-wallpapers'
+OTHER_SOURCE = {'name': 'User wallpapers', 'enabled': False, 'url': 'https://github.com/atmosphera-dev/atmosphera-wallpapers'}
+
 
 def wait_for(label, read, matches=bool):
     deadline = time.monotonic() + 40
@@ -114,7 +135,7 @@ def stage(tree, destination, candidate):
     shutil.copytree(tree, destination, ignore=shutil.ignore_patterns('.git', '.a-tmp', '.envrc'))
     owner = probe_owner_path(destination)
     text = owner.read_text().replace('import Quickshell\n', 'import Quickshell\nimport Quickshell.Io\n', 1)
-    owner.write_text(inject_probe(text, PROBE + (CANDIDATE_PROBE if candidate else '') + '}'))
+    owner.write_text(inject_probe(text, PROBE + (CANDIDATE_PROBE if candidate else RELEASE_PROBE) + '}'))
 
 
 def verify_case(root, args, guest, runtime, case, legacy):
@@ -124,6 +145,7 @@ def verify_case(root, args, guest, runtime, case, legacy):
         directory.mkdir()
     shell = root / 'shell'
     settings = config / 'settings.json'
+    shard = config / 'settings' / 'wallpaper.json'
     sources = args.release / 'builtin/plugins/atmosphera-wallpapers'
     first = pictures / 'A #%.png'
     shutil.copyfile(sources / 'abstract-dark.png', first)
@@ -141,6 +163,12 @@ def verify_case(root, args, guest, runtime, case, legacy):
     settings.write_text(json.dumps(dict(settingsVersion=65, wallpaper=dict(legacy, directory=str(pictures)),
         general=dict(showChangelogOnStartup=False, animationDisabled=True), plugins=dict(notifyUpdates=False),
         inputMethod=dict(launchFcitx5=False), colorSchemes=dict(useWallpaperColors=False))))
+    if case in ('wallhaven', 'pool'):
+        shard.parent.mkdir()
+        shard_values = dict(legacy, wallhavenQuery='sea', privateKey={'label': 'preserve me'})
+        if case == 'wallhaven':
+            shard_values['useWallhaven'] = False
+        shard.write_text(json.dumps(shard_values))
     (config / 'colors.json').write_text(json.dumps(json.loads((args.release / 'Assets/ColorScheme/MacOS/MacOS.json').read_text())['dark']))
     bus_config = root / 'bus.conf'
     bus_config.write_text(f'<busconfig><type>session</type><auth>EXTERNAL</auth>'
@@ -174,7 +202,10 @@ def verify_case(root, args, guest, runtime, case, legacy):
     def released():
         registry = json.loads((config / 'plugins.json').read_text())
         assert registry['version'] == 6
-        assert any(row['url'] == 'https://github.com/atmosphera/atmosphera-wallpapers' for row in registry['sources'])
+        assert any(row['url'] == WRONG_SOURCE for row in registry['sources'])
+        if case == 'wallhaven':
+            assert ipc('sourceProof', 'enableWallhaven') == 'true'
+            wait_for('v0.14.0 Wallhaven preference save', lambda: json.loads(shard.read_text()).get('useWallhaven') is True)
         ipc('wallpaper', 'set', first, 'all')
         wait_for('published runtime wallpaper', lambda: ipc('wallpaper', 'get', 'all') == str(first))
         wait_for('published persisted wallpaper', lambda: str(first) in (cache / 'wallpapers.json').read_text())
@@ -182,7 +213,13 @@ def verify_case(root, args, guest, runtime, case, legacy):
     stage(args.release, shell, False)
     boot('published', released)
     saved_settings = settings.read_bytes()
+    saved_shard = shard.read_bytes() if shard.exists() else None
     saved_wallpaper = first.read_bytes()
+    registry_path = config / 'plugins.json'
+    registry = json.loads(registry_path.read_text())
+    registry['sources'].append(OTHER_SOURCE)
+    expected_sources = [row for row in registry['sources'] if row['url'] != WRONG_SOURCE]
+    registry_path.write_text(json.dumps(registry))
     shell.rename(root / 'published-tree')
     stage(args.source, shell, True)
     source_hash = hashlib.sha256(f'file://{shell}/builtin/plugins'.encode()).hexdigest()[:6]
@@ -198,8 +235,12 @@ def verify_case(root, args, guest, runtime, case, legacy):
     def upgraded():
         row = opened('Local Disk')
         assert row == dict(key=local, active='Local Disk', menu=['Built-in', 'Local Disk'],
-                           useWallhaven=legacy.get('useWallhaven', False), monitorPools=legacy.get('monitorPools', [])), row
+                           wallhavenQuery='sea' if saved_shard is not None else ''), row
         assert settings.read_bytes() == saved_settings
+        if saved_shard is not None:
+            assert shard.read_bytes() == saved_shard
+        wait_for('retired source removed from plugins.json',
+                 lambda: json.loads(registry_path.read_text())['sources'], lambda rows: rows == expected_sources)
         assert ipc('wallpaper', 'get', 'all') == str(first) and first.read_bytes() == saved_wallpaper
         assert str(first) in (cache / 'wallpapers.json').read_text()
         if case != 'default':
@@ -220,7 +261,6 @@ def verify_case(root, args, guest, runtime, case, legacy):
                                 lambda rows: len(rows) == 2)
             chosen = next(Path(row['path']) for row in controls if Path(row['path']).name == 'big-sur-6.jpg')
             exercise_favorite(ipc, env, root, 'builtin', chosen)
-        shard = config / 'settings' / 'wallpaper.json'
         wait_for('selected plugin is persisted', lambda: json.loads(shard.read_text()).get('source') == builtin)
 
     def restarted():

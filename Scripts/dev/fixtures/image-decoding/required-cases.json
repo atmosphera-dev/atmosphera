@@ -175,29 +175,15 @@
   ],
   "wallpaper-scan": [
     "genuine-qt-webp-package-condition",
-    "wallpaper-scan-publishes-complete-main-pool-union",
+    "wallpaper-scan-publishes-complete-configured-directory",
     "wallpaper-scan-browse-never-cancels-publication",
     "wallpaper-scan-literal-argv-preserves-all-path-bytes",
-    "wallpaper-scan-new-refresh-retires-old-union",
+    "wallpaper-scan-new-refresh-retires-old-scan",
     "wallpaper-scan-empty-refresh-settles",
     "wallpaper-scan-counts-settle-without-negative-values",
-    "wallpaper-scan-union-publishes-once",
+    "wallpaper-scan-publishes-once",
     "wallpaper-scan-real-find-literal-arguments",
     "wallpaper-scan-owned-processes-retired",
-    "qualified-inputs-unchanged"
-  ],
-  "wallpaper-gallery": [
-    "genuine-qt-webp-package-condition",
-    "wallpaper-gallery-local-static-frame-zero",
-    "wallpaper-gallery-local-heic-pixels",
-    "wallpaper-gallery-local-honest-failure",
-    "wallpaper-gallery-local-unobscured-warning",
-    "wallpaper-gallery-remote-static-frame-zero",
-    "wallpaper-gallery-remote-heic-pixels",
-    "wallpaper-gallery-remote-honest-failure",
-    "wallpaper-gallery-remote-unobscured-warning",
-    "wallpaper-gallery-real-http-misleading-types",
-    "wallpaper-gallery-close-retires-all-interests",
     "qualified-inputs-unchanged"
   ],
   "wallpaper-remote": [
