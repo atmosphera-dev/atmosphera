@@ -203,6 +203,33 @@ class BuiltinWallpaperCutover(unittest.TestCase):
                           str(self.shipped.parent), str(self.cache), self.old.name,
                           migration_input=migration_input)
 
+    def test_seed_local_disk_before_cutover_and_retry(self):
+        shipped = self.shipped.parent / "local-disk"
+        shipped.mkdir()
+        manifest = json.loads((self.shipped / "manifest.json").read_text())
+        manifest.update(id="local-disk", name="Local Disk")
+        (shipped / "manifest.json").write_text(json.dumps(manifest))
+        (shipped / "WallpaperView.qml").write_text("import QtQuick\nItem {}\n")
+        copied = self.root / "ddeeff:local-disk"
+        with patch.object(STORE, "publish_wallpaper_cache", side_effect=OSError("interrupted cache write")):
+            with self.assertRaisesRegex(OSError, "interrupted cache write"):
+                self.migrate({"seedLocalDisk": True})
+        selected = copied / STORE.SELECTION
+        before = selected.stat().st_ino, selected.read_bytes()
+        self.assertEqual(json.loads(before[1])["bundled"], "1.0.0")
+        self.assertTrue(self.migrate({"seedLocalDisk": True})["localDiskSeeded"])
+        self.assertEqual((selected.stat().st_ino, selected.read_bytes()), before)
+
+    def test_seed_local_disk_does_not_adopt_an_unowned_flat_install(self):
+        orphan = self.root / "ddeeff:local-disk"
+        orphan.mkdir()
+        manifest = orphan / "manifest.json"
+        manifest.write_bytes(b"user-managed file with unrecognized format")
+        before = manifest.stat().st_ino, manifest.read_bytes()
+        self.assertFalse(self.migrate({"seedLocalDisk": True})["localDiskSeeded"])
+        self.assertEqual(list(orphan.iterdir()), [manifest])
+        self.assertEqual((manifest.stat().st_ino, manifest.read_bytes()), before)
+
     def test_existing_old_form_destination_is_not_written(self):
         self.new.mkdir()
         file = self.new / "manifest.json"

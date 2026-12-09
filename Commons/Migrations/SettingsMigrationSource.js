@@ -106,6 +106,13 @@ var transform = `function(input) {
     if (object(compatible))
       delete compatible.edgeScrolling;
   }
+  function migrateWallpaperSource(oldSettings) {
+    // Migrate the read-only legacy projection, not its bytes. An authored
+    // source in the higher-priority wallpaper shard still wins on restart.
+    var key = input.metadata && input.metadata.localDiskSource;
+    if (key)
+      put(oldSettings, ["wallpaper", "source"], key);
+  }
 
   if (input.source.presence !== "present")
     return {values: values, compatibilityRaw: compatibilityRaw, effects: [], diagnostics: []};
@@ -262,8 +269,10 @@ var transform = `function(input) {
     wallpaperTransitions(["wallpaper", "transitionType"]);
   retireWallpaperEdge(["wallpaper"]);
   splitEdgeScrolling(["bar"], version < 64);
+  if (version < 66)
+    migrateWallpaperSource(values);
   // Desktop placement is migrated lazily by DesktopWidgetRegistry when its
   // owning viewport becomes known. Projection must not guess a screen size.
-  values.settingsVersion = 65;
+  values.settingsVersion = 66;
   return {values: values, compatibilityRaw: compatibilityRaw, effects: effects, diagnostics: []};
 }`;

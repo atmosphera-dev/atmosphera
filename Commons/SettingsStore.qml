@@ -1,5 +1,7 @@
 import ConfigQml 1.0
 import QtQuick
+import Quickshell
+import "../Helpers/PluginSourceIdentity.js" as SourceIdentity
 import "Migrations/SettingsDiagnosticsSource.js" as DiagnosticsSource
 import "Migrations/SettingsMigrationSource.js" as MigrationSource
 
@@ -8,6 +10,7 @@ import "Migrations/SettingsMigrationSource.js" as MigrationSource
 ConfigStore {
   id: root
   readonly property var inputPaths: mainSchema.valuePaths
+  readonly property string localDiskSource: SourceIdentity.sourceHash(SourceIdentity.builtinUrl(Quickshell.shellDir)) + ":local-disk"
   required property string legacyFile
   required property string overridesDirectory
   required property string evidencePath
@@ -41,6 +44,9 @@ ConfigStore {
     ConfigProjection {
       projectionId: "settings-migrations"
       sourceIds: ["legacy", "wallpaper", "bar"]
+      metadata: ({
+                   localDiskSource: root.localDiskSource
+                 })
       transform: MigrationSource.transform
     },
     ConfigProjection {

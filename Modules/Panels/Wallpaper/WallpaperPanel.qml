@@ -136,9 +136,11 @@ SmartPanel {
     readonly property int currentScreenIndex: Quickshell.screens.findIndex(output => output.name === selectedScreenName)
     property var currentScreen: Quickshell.screens[currentScreenIndex]
     property string filterText: ""
-    property string selectedPluginKey: ""
-    readonly property var pluginSource: WallpaperSources.resolveActiveSource(selectedPluginKey)
-    readonly property bool legacyWallhaven: !pluginSource && Settings.data.wallpaper.useWallhaven
+    // The native views are still selectable in this transition, but only
+    // plugin selections are persisted as wallpaper.source.
+    property bool legacySourceSelected: false
+    readonly property var pluginSource: legacySourceSelected ? null : WallpaperSources.activeSource
+    readonly property bool legacyWallhaven: legacySourceSelected && Settings.data.wallpaper.useWallhaven
     property int appearanceTabIndex: 0
     readonly property bool headerScreensStripAvailable: !Settings.data.wallpaper.setWallpaperOnAllMonitors || Settings.data.wallpaper.enableMultiMonitorDirectories
     readonly property bool headerDevicesButtonVisible: Quickshell.screens.length > 1 || Settings.data.wallpaper.enableMultiMonitorDirectories
@@ -166,9 +168,14 @@ SmartPanel {
 
     function selectSource(key) {
       const wasWallhaven = legacyWallhaven;
-      selectedPluginKey = WallpaperSources.resolveActiveSource(key) ? key : "";
-      if (!selectedPluginKey)
+      if (WallpaperSources.selectSource(key)) {
+        legacySourceSelected = false;
+      } else if (key === "local" || key === "wallhaven") {
         Settings.data.wallpaper.useWallhaven = key === "wallhaven";
+        legacySourceSelected = true;
+      } else {
+        return;
+      }
       if (legacyWallhaven && !wasWallhaven && typeof WallhavenService !== "undefined") {
         WallhavenService.categories = Settings.data.wallpaper.wallhavenCategories;
         WallhavenService.purity = Settings.data.wallpaper.wallhavenPurity;

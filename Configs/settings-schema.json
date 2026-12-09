@@ -1,7 +1,7 @@
 {
   "format": 1,
   "inputs": {
-    "Configs/defaults.json": "e386059834aa3113fe2c0b6104a501f7c8b0914697c328c506e7fe28ab3ab2e8",
+    "Configs/defaults.json": "e83792f05dac0c3708fcf6236286bad212cb556da38c7c10e06e77893f5e91c9",
     "Configs/settings-schema-overlay.json": "62e1f0aca2c29e1f34c0f7a32f274409ad334bc4612bea817770fdfe861eae82"
   },
   "paths": [
@@ -9603,6 +9603,13 @@
       "path": [
         "wallpaper",
         "sortOrder"
+      ],
+      "type": "String"
+    },
+    {
+      "path": [
+        "wallpaper",
+        "source"
       ],
       "type": "String"
     },

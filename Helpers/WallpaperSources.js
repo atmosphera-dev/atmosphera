@@ -11,8 +11,8 @@ function wallpaperSources(installed, states, unsupported) {
     return sources;
 }
 
-function resolveActiveSource(sources, saved) {
-    return sources.find(source => source.key === saved) ?? null;
+function resolveActiveSource(sources, saved, localDiskKey) {
+    return sources.find(source => source.key === saved) ?? sources.find(source => source.key === localDiskKey) ?? null;
 }
 
 function selectionTarget(screenName, allOutputs, slot) {

@@ -775,6 +775,8 @@ or invoking its CLI from a plugin. The shell still owns admission and display.
 - `changed(screenName, path)` reports the output's effective wallpaper after
   a wallpaper update. Connect to the facade, e.g.
   `Connections { target: root.pluginApi?.wallpaper ?? null }`.
+- `directory` is the configured wallpaper folder for the selected output in
+  a mounted wallpaper source view. Other plugin views receive an empty string.
 
 **Folder browser**
 

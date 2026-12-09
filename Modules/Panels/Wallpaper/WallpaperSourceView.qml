@@ -50,6 +50,7 @@ FocusScope {
         id: api
         base: mount.modelData.api
         wallpaperOverride: PluginWallpaperApi {
+          directory: WallpaperService.getMonitorDirectory(root.screenName) || Settings.defaultWallpapersDirectory
           currentRoute: api.base?.wallpaper?.currentRoute ?? null
           snapshotRoute: api.base?.wallpaper?.snapshotRoute ?? null
           downloadRoute: api.base?.wallpaper?.downloadRoute ?? null

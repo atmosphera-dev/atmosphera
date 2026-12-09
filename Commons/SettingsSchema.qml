@@ -6,7 +6,7 @@ ConfigSchema {
   property string homeDirectory: ""
   property string defaultFont: ""
   property string fixedFont: ""
-  property int compatibilityVersion: 65
+  property int compatibilityVersion: 66
   readonly property var groupFields: ({
                                         "[\"appLauncher\"]": ["autoPasteClipboard", "clipboardWatchImageCommand", "clipboardWatchTextCommand", "clipboardWrapText", "customLaunchPrefix", "customLaunchPrefixEnabled", "density", "enableClipPreview", "enableClipboardChips", "enableClipboardHistory", "enableClipboardSmartIcons", "enableSessionSearch",
                                           "enableSettingsSearch", "enableWindowsSearch", "iconMode", "ignoreMouseInput", "overviewLayer", "pinnedApps", "position", "screenshotAnnotationTool", "showCategories", "showIconBackground", "sortByMostUsed", "terminalCommand", "viewMode"],
@@ -66,7 +66,7 @@ ConfigSchema {
                                         "[\"wallpaper\",\"carousel\"]": ["borderWidth", "carouselMode", "cornerRadius", "enableHoldExpand", "expandMultiplier", "expandSelected", "holdDelay", "holdExpandRatio", "itemHeight", "itemWidth", "overlayOpacity", "selectedScale"],
                                         "[\"wallpaper\",\"parallax\"]": ["amount", "autoZoom", "duration", "easing", "enabled", "invert", "zoom"],
                                         "[\"wallpaper\"]": ["automationEnabled", "carousel", "directory", "enableMultiMonitorDirectories", "enabled", "favorites", "fillColor", "fillMode", "hideWallpaperFilenames", "linkLightAndDarkWallpapers", "monitorDirectories", "monitorPools", "overviewBlur", "overviewEnabled", "overviewTint", "panelPosition", "parallax",
-                                          "randomIntervalSec", "retiredPlugins", "setWallpaperOnAllMonitors", "showHiddenFiles", "skipStartupTransition", "solidColor", "sortOrder", "transitionDuration", "transitionType", "useOriginalImages", "useSolidColor", "useWallhaven", "viewMode", "wallhavenApiKey", "wallhavenCategories", "wallhavenOrder",
+                                          "randomIntervalSec", "retiredPlugins", "setWallpaperOnAllMonitors", "showHiddenFiles", "skipStartupTransition", "solidColor", "sortOrder", "source", "transitionDuration", "transitionType", "useOriginalImages", "useSolidColor", "useWallhaven", "viewMode", "wallhavenApiKey", "wallhavenCategories", "wallhavenOrder",
                                           "wallhavenPurity", "wallhavenQuery", "wallhavenRatios", "wallhavenResolutionHeight", "wallhavenResolutionMode", "wallhavenResolutionWidth", "wallhavenSorting", "wallpaperChangeMode", "workspaceMode"],
                                         "[]": ["appLauncher", "atmospheraPerformance", "audio", "bar", "bindings", "brightness", "calendar", "colorSchemes", "controlCenter", "desktopContextMenu", "desktopWidgets", "dock", "general", "hardwareHealth", "hooks", "icons", "idle", "inputMethod", "location", "network", "nightLight", "notifications", "osd", "plugins", "sessionMenu",
                                           "settingsVersion", "systemMonitor", "templates", "ui", "wallpaper"]
@@ -147,8 +147,8 @@ ConfigSchema {
                                                                                                                                                                                                                                                                                                                                                       "amount"],
     ["wallpaper", "parallax", "autoZoom"], ["wallpaper", "parallax", "duration"], ["wallpaper", "parallax", "easing"], ["wallpaper", "parallax", "enabled"], ["wallpaper", "parallax", "invert"], ["wallpaper", "parallax", "zoom"], ["wallpaper", "randomIntervalSec"], ["wallpaper", "retiredPlugins"], ["wallpaper", "setWallpaperOnAllMonitors"], ["wallpaper",
                                                                                                                                                                                                                                                                                                                                                        "showHiddenFiles"],
-    ["wallpaper", "skipStartupTransition"], ["wallpaper", "solidColor"], ["wallpaper", "sortOrder"], ["wallpaper", "transitionDuration"], ["wallpaper", "transitionType"], ["wallpaper", "useOriginalImages"], ["wallpaper", "useSolidColor"], ["wallpaper", "useWallhaven"], ["wallpaper", "viewMode"], ["wallpaper", "wallhavenApiKey"], ["wallpaper",
-                                                                                                                                                                                                                                                                                                                                            "wallhavenCategories"],
+    ["wallpaper", "skipStartupTransition"], ["wallpaper", "solidColor"], ["wallpaper", "sortOrder"], ["wallpaper", "source"], ["wallpaper", "transitionDuration"], ["wallpaper", "transitionType"], ["wallpaper", "useOriginalImages"], ["wallpaper", "useSolidColor"], ["wallpaper", "useWallhaven"], ["wallpaper", "viewMode"], ["wallpaper", "wallhavenApiKey"], ["wallpaper",
+                                                                                                                                                                                                                                                                                                                                                                     "wallhavenCategories"],
     ["wallpaper", "wallhavenOrder"], ["wallpaper", "wallhavenPurity"], ["wallpaper", "wallhavenQuery"], ["wallpaper", "wallhavenRatios"], ["wallpaper", "wallhavenResolutionHeight"], ["wallpaper", "wallhavenResolutionMode"], ["wallpaper", "wallhavenResolutionWidth"], ["wallpaper", "wallhavenSorting"], ["wallpaper", "wallpaperChangeMode"], ["wallpaper",
                                                                                                                                                                                                                                                                                                                                                      "workspaceMode"]]
 
@@ -10232,6 +10232,11 @@ ConfigSchema {
       key: "sortOrder"
       valueType: ConfigValue.String
       defaultValue: "name"
+    }
+    ConfigValue {
+      key: "source"
+      valueType: ConfigValue.String
+      defaultValue: ""
     }
     ConfigValue {
       key: "transitionDuration"

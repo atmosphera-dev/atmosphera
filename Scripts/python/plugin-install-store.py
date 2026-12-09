@@ -503,7 +503,31 @@ def unmodified_wallpaper_copy(folder):
         return False
 
 
-def migrate_wallpapers(root, folder, builtin, cache_path, old_keys, settings=(), home=None):
+def seed_local_disk(root, source_hash, builtin):
+    folder = root / f"{source_hash}:local-disk"
+    backup = folder.with_name(".flat-" + folder.name)
+    if folder.is_symlink() or backup.exists() or backup.is_symlink():
+        return False
+    with install_transaction(folder):
+        if (folder / "manifest.json").exists():
+            return False
+        selected = selection(folder)
+        if selected["active"] is not None:
+            # The prior attempt may have published the payload but not its
+            # registry entry. Do not adopt an unrelated orphaned install.
+            if selected.get("bundled") != selected["active"]:
+                return False
+            admitted_manifest(version_path(folder, selected["active"]), folder.name, selected["active"])
+            return True
+        if (folder / SELECTION).exists():
+            return False
+        folder.mkdir(exist_ok=True)
+        manifest = stage_payload(folder, builtin / "local-disk", selected)
+        select_staged(folder, selected, manifest["version"], bundled=True)
+        return True
+
+
+def migrate_wallpapers(root, folder, builtin, cache_path, old_keys, settings=(), home=None, seed_disk=False):
     new_hash, _, new_id = folder.name.partition(":")
     if not re.fullmatch(r"[a-f0-9]{6}", new_hash) or new_id != "builtin-wallpapers" or any(
         key != f"{new_hash}:atmosphera-wallpapers" for key in old_keys
@@ -513,6 +537,7 @@ def migrate_wallpapers(root, folder, builtin, cache_path, old_keys, settings=(),
         raise ValueError(LEGACY_WALLPAPER_PACK)
     old = {root / key for key in old_keys}
     root.mkdir(parents=True, exist_ok=True)
+    local_disk_seeded = seed_disk and seed_local_disk(root, new_hash, builtin)
     with install_transaction(folder):
         preserved = set()
         for path in sorted(old):
@@ -551,6 +576,7 @@ def migrate_wallpapers(root, folder, builtin, cache_path, old_keys, settings=(),
         # Only the registry entry retires. An unindexed historical template
         # output can still refer to these exact paths indefinitely.
         return {"retired": sorted(path.name for path in retired), "preserved": sorted(path.name for path in preserved),
+                **({"localDiskSeeded": local_disk_seeded} if seed_disk else {}),
                 "settings": changed_settings}
 
 
@@ -631,7 +657,7 @@ def main(action, directory, *args, migration_input=None):
     if action == "migrate-wallpapers":
         data = {} if migration_input is None else migration_input
         return migrate_wallpapers(root, folder, Path(args[0]), Path(args[1]), args[2:],
-                                  data.get("settings", []), data.get("home"))
+                                  data.get("settings", []), data.get("home"), data.get("seedLocalDisk") is True)
     if unsupported_wallpaper_row(folder) is not None:
         raise ValueError(LEGACY_WALLPAPER_PACK)
     if action in ("seed", "stage"):

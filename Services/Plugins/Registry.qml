@@ -6,7 +6,7 @@ import Quickshell
 import Quickshell.Io
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import "../../Helpers/PluginProfileMigration.js" as PluginProfileMigration
-import "../../Helpers/sha256.js" as Crypto
+import "../../Helpers/PluginSourceIdentity.js" as SourceIdentity
 import "PluginRetirement.js" as PluginRetirement
 import qs.Commons
 
@@ -42,7 +42,7 @@ Singleton {
   // The shell-shipped source's location (read-only distribution payload at
   // builtin/plugins/). Its identity is hashed from this path exactly like
   // any other source — no special-cased constant.
-  readonly property string builtinSourceUrl: "file://" + Quickshell.shellDir + "/builtin/plugins"
+  readonly property string builtinSourceUrl: SourceIdentity.builtinUrl(Quickshell.shellDir)
 
   // Registry version as read from plugins.json at load (before any save
   // bumps it) — drives one-time content migrations
@@ -73,8 +73,7 @@ Singleton {
   // Other sources, including the shell-shipped one, still hash their own URL.
   function generateSourceHash(sourceUrl) {
     const url = root._canonicalSourceUrl(sourceUrl);
-    var hash = Crypto.sha256(url === root.officialSourceUrl ? root._legacyOfficialSourceUrl : url);
-    return hash.substring(0, 6);
+    return SourceIdentity.sourceHash(url === root.officialSourceUrl ? root._legacyOfficialSourceUrl : url);
   }
 
   // Generate composite key: plain ID for null/empty URLs (local-only
@@ -519,11 +518,13 @@ Singleton {
 
   function _retargetWallpaperProfile(plan, done) {
     const key = root.generateCompositeKey("builtin-wallpapers", root.builtinSourceUrl);
+    const localKey = root.generateCompositeKey("local-disk", root.builtinSourceUrl);
     const values = plan.replace.length ? Settings.store.inputPaths.map(path => [path, Settings.store.copyValue(Settings.getPathValue(Settings.data, path))]) : [];
     const before = new Map(values.map(([path, value]) => [JSON.stringify(path), JSON.stringify(value)]));
     const input = JSON.stringify({
                                    home: Quickshell.env("HOME"),
-                                   settings: values
+                                   settings: values,
+                                   seedLocalDisk: !Object.prototype.hasOwnProperty.call(root.pluginStates, localKey)
                                  });
     root._runInstallStore(["migrate-wallpapers", key, Quickshell.shellPath("builtin/plugins"), Settings.cacheDir + "wallpapers.json"].concat(plan.replace), function retargeted(receipt, error) {
       if (error) {
@@ -538,7 +539,7 @@ Singleton {
       }
       Settings.saveWallpaperRetarget(receipt.settings, function settleWallpaperMigration(saved) {
         if (saved)
-          root._finishWallpaperRetarget(key, plan, receipt);
+          root._finishWallpaperRetarget(key, localKey, plan, receipt);
         else
           Logger.e("PluginRegistry", "v7 migration: could not persist wallpaper settings; will retry next start");
         done();
@@ -546,7 +547,7 @@ Singleton {
     }, input);
   }
 
-  function _finishWallpaperRetarget(key, plan, receipt) {
+  function _finishWallpaperRetarget(key, localKey, plan, receipt) {
     const states = Object.assign({}, root.pluginStates);
     for (const oldKey of receipt.retired)
       states[oldKey] = Object.assign({}, states[oldKey], {
@@ -555,6 +556,11 @@ Singleton {
                                      });
     if (!states[key])
       states[key] = {
+        enabled: true,
+        sourceUrl: root.builtinSourceUrl
+      };
+    if (receipt.localDiskSeeded && !Object.prototype.hasOwnProperty.call(states, localKey))
+      states[localKey] = {
         enabled: true,
         sourceUrl: root.builtinSourceUrl
       };

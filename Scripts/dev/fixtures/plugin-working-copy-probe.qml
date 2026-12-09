@@ -32,7 +32,7 @@ ShellRoot {
     WallpaperSourceView {
       id: wallpapers
       anchors.fill: parent
-      source: WallpaperSources.resolveActiveSource(root.pluginId)
+      source: WallpaperSources.sourceForKey(root.pluginId)
       screenName: root.outputName
       filterText: root.query
       active: !!source
@@ -105,7 +105,7 @@ ShellRoot {
       if (root.other !== null)
         root.check(root.snapshotOther() === root.other, "unrelated directory and URLs unchanged throughout");
       if (root.phase === "disable") {
-        root.check(!wallpapers.item && !WallpaperSources.resolveActiveSource(root.pluginId), "disable removes the mounted view and source row");
+        root.check(!wallpapers.item && !WallpaperSources.sourceForKey(root.pluginId), "disable removes the mounted view and source row");
         root.pass("disable");
         root.pass("untouched");
         root.phase = "done";

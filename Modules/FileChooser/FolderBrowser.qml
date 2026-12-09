@@ -49,6 +49,8 @@ FocusScope {
       id: listing
       Layout.fillWidth: true
       Layout.fillHeight: true
+      focus: true
+      focusViewportByDefault: true
       request: controller
       onEditPathRequested: initial => header.editPath(initial)
     }

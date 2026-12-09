@@ -36,8 +36,17 @@ QtObject {
   }
   property int _revision: 0
 
-  function resolveActiveSource(saved) {
-    return Sources.resolveActiveSource(root.entries, saved);
+  readonly property var activeSource: Sources.resolveActiveSource(entries, Settings.data.wallpaper.source, Settings.store.localDiskSource)
+
+  function sourceForKey(key) {
+    return Sources.resolveActiveSource(root.entries, key);
+  }
+
+  function selectSource(key) {
+    if (!root.sourceForKey(key))
+      return false;
+    Settings.data.wallpaper.source = key;
+    return true;
   }
 
   function requestSelection(path, screenName, allOutputs, slot, settle) {

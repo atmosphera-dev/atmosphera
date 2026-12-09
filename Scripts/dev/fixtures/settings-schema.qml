@@ -26,7 +26,7 @@ ShellRoot {
     onReadyChanged: {
       if (!ready)
         return;
-      if (values.settingsVersion !== 65 || values.general.avatarImage !== "/inert/home/.face" || values.wallpaper.directory !== "/inert/home/Pictures/Wallpapers" || values.ui.fontDefault !== "Test Sans" || values.ui.fontFixed !== "Test Mono")
+      if (values.settingsVersion !== 66 || values.general.avatarImage !== "/inert/home/.face" || values.wallpaper.directory !== "/inert/home/Pictures/Wallpapers" || values.ui.fontDefault !== "Test Sans" || values.ui.fontFixed !== "Test Mono")
         throw new Error("resolved construction defaults mismatch");
       if (Reference.defaultValue(["settingsVersion"]) !== 0 || Reference.defaultValue(["general", "avatarImage"]) !== "" || !Object.isFrozen(Reference.defaults.bar.widgets.left))
         throw new Error("reference defaults are not immutable/unpatched");

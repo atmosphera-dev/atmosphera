@@ -225,7 +225,10 @@ ShellRoot {
     WallpaperPanel {
       id: panel
       screen: root.modelData
-      onOpened: root.wake()
+      onOpened: {
+        panel.contentItem.selectSource("local");
+        root.wake();
+      }
       onClosed: root.observeClosed()
       onContentItemChanged: root.wake()
     }

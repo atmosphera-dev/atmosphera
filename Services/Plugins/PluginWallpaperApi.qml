@@ -9,6 +9,7 @@ QtObject {
   property var snapshotRoute: null
   property var requestRoute: null
   property var downloadRoute: null
+  property string directory: ""
 
   signal changed(string screenName, string path)
 

@@ -15,6 +15,7 @@ FocusScope {
   }
   required property var request
   property var fileActions: null
+  property bool focusViewportByDefault: false
   readonly property var settings: request.viewSettings
   readonly property bool compact: request.viewMode === "compact"
   readonly property real iconSize: settings.iconSize * Style.uiScaleRatio
@@ -484,6 +485,7 @@ FocusScope {
   }
     FocusScope {
     id: viewportScope
+    focus: root.focusViewportByDefault
     activeFocusOnTab: true
     Accessible.role: Accessible.List
     Accessible.name: I18n.tr("widgets.file-picker.files")

@@ -225,6 +225,7 @@ ShellRoot {
     WallpaperPanel {
       id: panel
       screen: root.outputScreen
+      onOpened: panel.contentItem.selectSource("local")
     }
   }
 

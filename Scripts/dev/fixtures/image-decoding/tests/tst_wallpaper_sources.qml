@@ -1,5 +1,6 @@
 import QtQuick
 import QtTest
+import "../../../../../Commons/Migrations/SettingsMigrationSource.js" as Migration
 import "../../../../../Helpers/WallpaperSources.js" as Sources
 import "../../../../../builtin/plugins/builtin-wallpapers/PictureNames.js" as Pictures
 
@@ -82,6 +83,95 @@ TestCase {
               screen: undefined,
               slot: "light"
             });
+  }
+
+  function test_activeSourceOnlyFallsBackToShippedLocalDisk() {
+    const builtin = {
+      key: "abc123:builtin-wallpapers"
+    };
+    const local = {
+      key: "abc123:local-disk"
+    };
+    const lookalike = {
+      key: "other:local-disk"
+    };
+    const entries = [builtin, lookalike, local];
+    compare(Sources.resolveActiveSource(entries, builtin.key, local.key), builtin);
+    compare(Sources.resolveActiveSource(entries, lookalike.key, local.key), lookalike);
+    compare(Sources.resolveActiveSource(entries, "", local.key), local);
+    compare(Sources.resolveActiveSource(entries, "gone", local.key), local);
+    compare(Sources.resolveActiveSource([builtin, lookalike], "gone", local.key), null);
+  }
+
+  function test_migrateWallpaperSourcePreservesLegacyPreferences() {
+    const run = eval("(" + Migration.transform + ")");
+    const localKey = "abc123:local-disk";
+    for (const legacy of [
+           {},
+           {
+             useWallhaven: true,
+             wallhavenQuery: "sea"
+           },
+           {
+             monitorPools: [
+               {
+                 name: "A",
+                 pools: [
+                   {
+                     id: "pack",
+                     active: true
+                   }
+                 ]
+               }
+             ]
+           }
+         ]) {
+      const raw = {
+        settingsVersion: 65,
+        wallpaper: legacy
+      };
+      const result = run({
+                           source: {
+                             presence: "present",
+                             sourceId: "legacy"
+                           },
+                           metadata: {
+                             localDiskSource: localKey
+                           },
+                           raw: raw,
+                           values: {
+                             wallpaper: Object.assign({}, legacy)
+                           },
+                           compatibilityRaw: raw
+                         });
+      compare(result.values, {
+                settingsVersion: 66,
+                wallpaper: Object.assign({
+                                           source: localKey
+                                         }, legacy)
+              });
+      compare(result.compatibilityRaw, raw);
+      verify(!Object.prototype.hasOwnProperty.call(raw.wallpaper, "source"));
+      compare(result.effects, []);
+    }
+    const current = {
+      settingsVersion: 66,
+      wallpaper: {
+        source: "abc123:builtin-wallpapers"
+      }
+    };
+    compare(run({
+                  source: {
+                    presence: "present",
+                    sourceId: "legacy"
+                  },
+                  metadata: {
+                    localDiskSource: localKey
+                  },
+                  raw: current,
+                  values: current,
+                  compatibilityRaw: current
+                }).values, current);
   }
 
   function test_pictureNamesPreserveLiteralPaths() {
