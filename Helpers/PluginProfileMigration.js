@@ -1,10 +1,11 @@
 .pragma library
 
-function normalizeStateSources(states) {
-    if (!Object.values(states).some(row => row.sourceUrl === undefined))
+function normalizeStateSources(states, protectedKeys = []) {
+    const keys = Object.keys(states).filter(key => !protectedKeys.includes(key) && states[key].sourceUrl === undefined);
+    if (!keys.length)
         return states;
     const normalized = Object.assign({}, states);
-    for (const id of Object.keys(states)) {
+    for (const id of keys) {
         // This migration owns sourceUrl, not the shape of the plugin's state.
         normalized[id] = Object.assign({}, states[id], { sourceUrl: states[id].sourceUrl || null });
     }
@@ -49,6 +50,20 @@ function isBuiltinSourced(key, state) {
             && (endsWith(url, BUILTIN_TAIL) || endsWith(url, OLD_BUILTIN_TAIL));
 }
 
+function planWallpaperCutover(states, builtinUrl, shippedKey) {
+    const replace = [];
+    const preserve = [];
+    for (const [key, state] of Object.entries(states)) {
+        if (bareId(key) !== "atmosphera-wallpapers")
+            continue;
+        if (key === shippedKey && state?.sourceUrl === builtinUrl)
+            replace.push(key);
+        else
+            preserve.push(key);
+    }
+    return { replace, preserve };
+}
+
 function hasUrl(sources, url) {
     for (var i = 0; i < sources.length; i++) {
         if (sources[i] && sources[i].url === url)
@@ -57,13 +72,14 @@ function hasUrl(sources, url) {
     return false;
 }
 
-// input: { states, sources, shippedIds, builtinSourceUrl, currentHash, pluginSettingsFiles }
+// input: { states, sources, shippedIds, builtinSourceUrl, currentHash, pluginSettingsFiles, protectedKeys }
 // Returns: { states, sources, rekeys, removals, dropped, unsourced, settingsFileMoves }
 function planV5(input) {
     var shipped = input.shippedIds || [];
     var files = input.pluginSettingsFiles || [];
     var builtinUrl = input.builtinSourceUrl;
     var currentHash = input.currentHash;
+    var protectedKeys = input.protectedKeys || [];
     var inStates = input.states || {};
     var keys = Object.keys(inStates);
 
@@ -98,9 +114,9 @@ function planV5(input) {
 
         var id = bareId(key);
 
-        // Hot Corners owns its import and retirement in v6. In particular, v5
-        // must not discard its only (legacy in-directory) settings first.
-        if (isHotCornersKey(key)) {
+        // Later migrations need Hot Corners' legacy settings and the old
+        // built-in wallpaper bytes. Leave those folders and keys untouched.
+        if (protectedKeys.includes(key) || isHotCornersKey(key) || id === "atmosphera-wallpapers") {
             out[key] = clone(state);
             continue;
         }
@@ -113,7 +129,7 @@ function planV5(input) {
 
         var newKey = currentHash + ":" + id;
         // Already in the current form.
-        if (newKey === key) {
+        if (newKey === key || protectedKeys.includes(newKey)) {
             out[key] = clone(state);
             continue;
         }
@@ -304,14 +320,16 @@ function isHotCornersKey(key) {
     return typeof key === "string" && key.indexOf("/") < 0 && bareId(key) === HOT_CORNERS_ID;
 }
 
+function hotCornersMigrationKeys(states, protectedKeys = []) {
+    // Code-unit order, so the first install to provide a corner is deterministic.
+    return Object.keys(states).filter(key => isHotCornersKey(key) && !protectedKeys.includes(key)).sort();
+}
+
 function planV6(input) {
     var states = input.states || {};
     var settings = input.settings || {};
     var core = input.core || {};
-    // Code-unit order, so the first install to provide a corner is deterministic.
-    var keys = Object.keys(states).filter(function (key) {
-        return isHotCornersKey(key);
-    }).sort();
+    var keys = hotCornersMigrationKeys(states, input.protectedKeys);
 
     var corners = {};
     var files = [];

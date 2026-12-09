@@ -1846,6 +1846,7 @@
       "sources-placeholder": "My cool repository",
       "sources-remove-tooltip": "Remove plugin source",
       "title": "Plugins",
+      "store-legacy-wallpaper-pack": "Unsupported: This wallpaper pack uses an old format. Its files are unchanged.",
       "translations-reloaded": "Reloaded translations: {name}",
       "uninstall-dialog-description": "Are you sure you want to uninstall {plugin}? This will remove all plugin data.",
       "uninstall-dialog-title": "Uninstall plugin",
@@ -2430,6 +2431,7 @@
       "sorting-toplist": "Toplist",
       "sorting-views": "Views",
       "source-label": "Source",
+      "source-load-failed": "Could not load {name}",
       "source-wallhaven": "Wallhaven",
       "title": "Wallpaper Selector",
       "wallhaven-settings-title": "Wallhaven Settings"

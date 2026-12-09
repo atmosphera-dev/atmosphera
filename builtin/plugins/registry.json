@@ -15,8 +15,8 @@
       ]
     },
     {
-      "id": "atmosphera-wallpapers",
-      "name": "Atmosphera Wallpapers",
+      "id": "builtin-wallpapers",
+      "name": "Built-in",
       "version": "1.0.0",
       "official": true,
       "author": "Atmosphera",

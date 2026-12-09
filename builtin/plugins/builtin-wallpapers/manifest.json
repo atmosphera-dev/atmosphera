@@ -1,16 +1,23 @@
 {
-  "id": "atmosphera-wallpapers",
-  "name": "Atmosphera Wallpapers",
+  "id": "builtin-wallpapers",
+  "name": "Built-in",
   "version": "1.0.0",
   "author": "Atmosphera",
   "license": "GPL-3.0",
   "description": "Built-in wallpaper collection",
+  "icon": "wallpaper-selector",
   "defaultEnabled": true,
   "tags": [
     "Wallpapers",
     "Built-in"
   ],
   "entryPoints": {
-    "wallpapers": "."
+    "wallpapers": "Wallpapers.qml"
+  },
+  "metadata": {
+    "settingsSchema": {
+      "version": 1,
+      "fields": {}
+    }
   }
 }

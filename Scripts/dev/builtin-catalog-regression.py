@@ -8,7 +8,7 @@ The Built-in catalog must not advertise the already-retired, payload-less
   * builtin/plugins/registry.json parses; format/version preserved.
   * Every advertised built-in id has a payload directory AND manifest.
   * Exactly the three shipped plugins remain: atmosphera-icons,
-    atmosphera-wallpapers, demo-custom-lockscreen (baseline FAILS: it
+    builtin-wallpapers, demo-custom-lockscreen (baseline FAILS: it
     advertises the retired set with no payload).
 
 --case vm (actual consumer, fresh fixture profile):
@@ -33,7 +33,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 PROBE_SRC = SCRIPT_DIR / "fixtures" / "catalog-regression.qml"
 PROBE_NAME = "catalog-regression-probe.qml"
 
-EXPECTED_IDS = ["atmosphera-icons", "atmosphera-wallpapers", "demo-custom-lockscreen"]
+EXPECTED_IDS = ["atmosphera-icons", "builtin-wallpapers", "demo-custom-lockscreen"]
 RETIRED_ID = "noctalia-icons-legacy"
 
 

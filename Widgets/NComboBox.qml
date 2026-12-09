@@ -19,6 +19,7 @@ RowLayout {
   property string description: ""
   property string tooltip: ""
   property var model
+  property bool showIcons: false
   property string currentKey: ""
   property string placeholder: ""
   property var defaultValue: undefined
@@ -230,27 +231,39 @@ RowLayout {
       }
     }
 
-    contentItem: NText {
-      leftPadding: Style.marginL
-      rightPadding: combo.indicator.width + Style.marginL
-      pointSize: Style.fontSizeM
-      verticalAlignment: Text.AlignVCenter
-      elide: Text.ElideRight
-      color: combo.currentIndex >= 0 ? AtmoColor.mOnSurface : AtmoColor.mOnSurfaceVariant
-      text: {
-        if (combo.currentIndex >= 0 && combo.currentIndex < root.itemCount()) {
-          var item = root.getItem(combo.currentIndex);
-          return item ? item.name : root.placeholder;
-        }
-        return root.placeholder;
+    leftPadding: Style.marginL
+    rightPadding: combo.height
+
+    contentItem: RowLayout {
+      readonly property var choice: root.getItem(combo.currentIndex)
+      spacing: Style.marginS
+
+      AtmoIcon {
+        visible: root.showIcons && icon !== ""
+        icon: parent.choice?.icon ?? ""
+        pointSize: Style.fontSizeM
+      }
+
+      NText {
+        Layout.fillWidth: true
+        pointSize: Style.fontSizeM
+        elide: Text.ElideRight
+        color: combo.currentIndex >= 0 ? AtmoColor.mOnSurface : AtmoColor.mOnSurfaceVariant
+        text: parent.choice?.name ?? root.placeholder
       }
     }
 
-    indicator: AtmoIcon {
-      x: combo.width - width - Style.marginM
-      y: combo.topPadding + (combo.availableHeight - height) / 2
-      icon: Icon.caretDown
-      pointSize: Style.fontSizeL
+    indicator: Item {
+      anchors.right: parent.right
+      anchors.top: parent.top
+      anchors.bottom: parent.bottom
+      width: height
+
+      AtmoIcon {
+        anchors.centerIn: parent
+        icon: Icon.caretDown
+        pointSize: Style.fontSizeL
+      }
     }
 
     popup: Popup {
@@ -281,18 +294,27 @@ RowLayout {
           radius: Style.iRadiusS
           color: isHighlighted ? AtmoColor.mHover : "transparent"
 
-          NText {
+          RowLayout {
             id: delegateText
             anchors.fill: parent
-            anchors.leftMargin: Style.marginM
-            anchors.rightMargin: Style.marginM
-            verticalAlignment: Text.AlignVCenter
-            elide: Text.ElideRight
-            pointSize: Style.fontSizeM
-            color: delegateRect.isHighlighted ? AtmoColor.mOnHover : AtmoColor.mOnSurface
-            text: {
-              var item = root.getItem(delegateRect.index);
-              return item && item.name ? item.name : "";
+            anchors.margins: Style.marginS
+            spacing: Style.marginS
+            readonly property var choice: root.getItem(delegateRect.index)
+            readonly property color foreground: delegateRect.isHighlighted ? AtmoColor.mOnHover : AtmoColor.mOnSurface
+
+            AtmoIcon {
+              visible: root.showIcons && icon !== ""
+              icon: delegateText.choice?.icon ?? ""
+              pointSize: Style.fontSizeM
+              color: delegateText.foreground
+            }
+
+            NText {
+              Layout.fillWidth: true
+              elide: Text.ElideRight
+              pointSize: Style.fontSizeM
+              color: delegateText.foreground
+              text: delegateText.choice?.name ?? ""
             }
           }
 

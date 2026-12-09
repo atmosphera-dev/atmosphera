@@ -10,7 +10,6 @@ docs/plugins/index.md with the contextNames printed for every entry point, so
 drift between the docs and PluginContract.js fails the run.
 """
 import argparse
-import glob
 import hashlib
 import json
 import os
@@ -20,8 +19,8 @@ import shutil
 import subprocess
 import time
 
-DOMAIN = "arch-niri-atmosphera-qt612-color"
-ROOT = Path("/home/tester/Projects/qt612-atmocolor/081-integrity")
+from guest_profile import activate_profile, profile_argument
+
 FILES = [
     "Services/Plugins/PluginContract.js",
     "Helpers/QmlRootDeclarations.js",
@@ -39,17 +38,18 @@ DONE = "PLUGIN_CONTRACT_DONE"
 ERRORS = re.compile(r"ReferenceError|TypeError|Cannot assign to non-existent property|Component is not ready|is not a function|Failed to load|module .* is not installed|PLUGIN_CONTRACT_ERROR")
 
 ENTRY_POINTS = ["main", "barWidget", "controlCenterWidget", "desktopWidget", "panel", "settings",
-                "desktopWidgetSettings", "launcherProvider", "lockScreen"]
+                "desktopWidgetSettings", "launcherProvider", "lockScreen", "wallpapers"]
 CONTRACT = {
     "main": [],
     "barWidget": ["screen", "widgetId", "section", "sectionWidgetIndex", "sectionWidgetsCount"],
     "controlCenterWidget": ["screen", "widgetId", "section", "sectionWidgetIndex", "sectionWidgetsCount", "widgetSettings"],
     "desktopWidget": ["screen", "widgetData", "widgetIndex"],
-    "panel": ["screen"],
+    "panel": ["screen", "panelWorkArea"],
     "settings": [],
     "desktopWidgetSettings": ["widgetSettings"],
     "launcherProvider": [],
     "lockScreen": ["lockContext", "screen", "lockScreenApi"],
+    "wallpapers": ["screenName", "filterText", "active"],
 }
 
 # Root-object names, written independently of the scanner's implementation.
@@ -120,6 +120,8 @@ def expected_cases():
         cases[f"contract:{entry}"] = CONTRACT[entry]
     cases["contract:unknown"] = []
     cases["contract:constructor"] = []
+    cases["initial:wallpapers"] = {"pluginApi": {"theme": {}}, "screenName": "DP-1", "filterText": "forest", "active": True}
+    cases["initial:wallpapers-omitted"] = {"pluginApi": {"theme": {}}, "filterText": "forest"}
     for name, names in ROOT_EXPECTED.items():
         cases[name] = sorted(names)
     return cases
@@ -130,16 +132,11 @@ def command(argv, env=None, seconds=20):
                           env=env, capture_output=True, text=True, timeout=seconds + 10)
 
 
-def guest_env(output):
-    assert os.getuid() == 1000 and Path.home() == Path("/home/tester")
-    macs = [p.read_text().strip().lower() for p in Path("/sys/class/net").glob("*/address")]
-    assert "52:54:00:4c:05:2c" in macs, (DOMAIN, macs)
-    socks = glob.glob("/run/user/1000/niri.*.sock")
-    assert len(socks) == 1 and Path("/run/user/1000/wayland-1").exists()
-    return dict(os.environ, XDG_RUNTIME_DIR="/run/user/1000", WAYLAND_DISPLAY="wayland-1", NIRI_SOCKET=socks[0],
+def guest_env(profile, output):
+    return dict(os.environ, **profile.session_environment(),
                 ATMOSPHERA_CONFIG_DIR=str(output / "config") + "/", ATMOSPHERA_CACHE_DIR=str(output / "cache") + "/",
                 ATMOSPHERA_SETTINGS_FILE=str(output / "config/settings.json"), ATMOSPHERA_DEBUG="0",
-                TMPDIR="/home/tester/Projects/qt612-atmocolor/tmp", QT_FORCE_STDERR_LOGGING="1",
+                QT_FORCE_STDERR_LOGGING="1",
                 ATMOSPHERA_UPGRADELOG_URL="http://127.0.0.1:9")
 
 
@@ -157,13 +154,16 @@ def parse(log):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    profile_argument(parser)
     parser.add_argument("--source", required=True)
     parser.add_argument("--output", required=True)
     args = parser.parse_args()
     source, output = Path(args.source).resolve(), Path(args.output).resolve()
-    assert source.is_relative_to(ROOT) and output.is_relative_to(ROOT)
+    profile = activate_profile(args.guest_profile)
+    assert source.is_relative_to(profile.workspace) and output.is_relative_to(profile.journal_base)
     assert not output.exists(), "Preserve earlier evidence; use a fresh output directory"
-    env = guest_env(output)
+    profile.prepare_roots()
+    env = guest_env(profile, output)
     output.mkdir(parents=True)
     for part in ("config", "cache"):
         (output / part).mkdir()

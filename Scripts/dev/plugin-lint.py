@@ -296,8 +296,9 @@ def lint(root, shell=SHELL_ROOT, changes=None, qml_dir="/usr/lib/qt6/qml", paths
             relative = relative_path(entry)
             if relative is None:
                 errors.append(f"{path}: unsafe {name} entry point {entry!r}")
-            elif not ((path.parent / relative).is_dir() if name == "wallpapers" else
-                      (path.parent / relative).is_file()):
+            elif name == "wallpapers" and relative.suffix != ".qml":
+                errors.append(f"{path}: wallpapers entry point must name a QML view: {entry}")
+            elif not (path.parent / relative).is_file():
                 errors.append(f"{path}: {name} entry point missing: {entry}")
         # Declarative action metadata is a full-catalog contract, including in a
         # changed-plugin run. Unchanged manifests cannot hide broken actions.

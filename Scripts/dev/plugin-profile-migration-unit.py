@@ -21,6 +21,8 @@ import shutil
 import subprocess
 import time
 
+from guest_profile import activate_profile
+
 ROOT = Path("/home/tester/Projects/qt612-atmocolor/081-integrity")
 FILES = [
     "Helpers/PluginProfileMigration.js",
@@ -203,6 +205,11 @@ def expected_cases(hashes):
     # Case 8 feeds the same references held in QML list<var> properties and
     # must produce case 7's output exactly.
     cases["settings-references-qml-lists"] = cases["settings-references"]
+    cases["wallpaper-cutover-ownership"] = {
+        "replace": [f"{cur}:atmosphera-wallpapers"],
+        "preserve": ["123abc:atmosphera-wallpapers", "builtin:atmosphera-wallpapers", f"{reg}:atmosphera-wallpapers"],
+        "local": {"enabled": True, "sourceUrl": "file:///home/tester/collection/builtin/plugins"},
+    }
     return cases
 
 
@@ -211,7 +218,16 @@ def command(argv, env=None, seconds=40):
                           env=env, capture_output=True, text=True, timeout=seconds + 10)
 
 
-def guest_env(config):
+def guest_env(config, profile=None):
+    if profile is not None:
+        sockets = list(profile.session_runtime.glob('niri.*.sock'))
+        assert len(sockets) == 1
+        tmp = Path(os.environ['TMPDIR']).resolve()
+        assert tmp.is_relative_to(profile.workspace / 'tmp') and tmp.is_dir()
+        return dict(os.environ, XDG_RUNTIME_DIR=str(profile.session_runtime), WAYLAND_DISPLAY=profile.wayland_display,
+                    NIRI_SOCKET=str(sockets[0]), TMPDIR=str(tmp), ATMOSPHERA_CONFIG_DIR=str(config / 'config') + '/',
+                    ATMOSPHERA_CACHE_DIR=str(config / 'cache') + '/', ATMOSPHERA_SETTINGS_FILE=str(config / 'config/settings.json'),
+                    ATMOSPHERA_DEBUG='0', QT_FORCE_STDERR_LOGGING='1', ATMOSPHERA_UPGRADELOG_URL='http://127.0.0.1:9')
     assert os.getuid() == 1000 and Path.home() == Path("/home/tester")
     macs = [p.read_text().strip().lower() for p in Path("/sys/class/net").glob("*/address")]
     assert "52:54:00:4c:05:2c" in macs, macs
@@ -240,15 +256,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", required=True)
     parser.add_argument("--output")
+    parser.add_argument('--guest-profile', type=Path)
     args = parser.parse_args()
     source = Path(args.source).resolve()
-    assert source.is_relative_to(ROOT), "--source must be under the guest root"
+    profile = activate_profile(args.guest_profile) if args.guest_profile else None
+    workspace = profile.workspace if profile else ROOT
+    assert source.is_relative_to(workspace), "--source must be under the guest root"
     output = Path(args.output).resolve() if args.output else None
     if output is not None:
+        if profile:
+            assert output.is_relative_to(profile.journal_base)
         assert not output.exists(), "Preserve earlier evidence; use a fresh output path"
 
     stamp = time.strftime("%Y%m%dT%H%M%S")
-    run = ROOT / "runtime" / f"plugin-profile-migration-{stamp}-{os.getpid()}"
+    run_root = profile.work_base if profile else ROOT / "runtime"
+    run = run_root / f"plugin-profile-migration-{stamp}-{os.getpid()}"
     assert not run.exists(), run
     tree = run / "tree"
     config = run / "profile"
@@ -266,7 +288,7 @@ def main():
     # keeps its repository path and is loaded through a root entry.
     (tree / "shell.qml").write_text('import QtQuick\nItem { Loader { source: "%s" } }\n' % FIXTURE)
 
-    env = guest_env(config)
+    env = guest_env(config, profile)
     env["PLUGIN_PROFILE_MIGRATION_HASHES"] = json.dumps(hashes)
     result = command(["dbus-run-session", "--", "qs", "-p", tree / "shell.qml"], env, 40)
     log = result.stdout + result.stderr

@@ -16,7 +16,8 @@ Singleton {
   readonly property string pluginsDir: Settings.configDir + "plugins"
   readonly property string pluginsFile: Settings.configDir + "plugins.json"
 
-  readonly property int currentVersion: 6
+  readonly property int currentVersion: 7
+  readonly property bool initialProfileReady: root._initialProfileReady
   readonly property var _retiredPlugins: JSON.parse(retiredPluginFile.text())
   property bool _retiringPlugins: false
   signal pluginsRetired(var notices)
@@ -53,6 +54,11 @@ Singleton {
   property bool _v5Pending: false
   // Same for the v6 Hot Corners import (see migrateV6).
   property bool _v6Pending: false
+  // v7 installs the new Built-in wallpaper source before rewriting the paths
+  // that the shell and standalone locker read at startup.
+  property bool _v7Pending: false
+  property var _preservedWallpaperPacks: []
+  property bool _initialProfileReady: false
 
   Component.onCompleted: {
     ensurePluginsDirectory();
@@ -211,11 +217,14 @@ Singleton {
       _registryWritePending = false;
       // Capture the latest registry at dispatch, not while another read or
       // write owns the FileView. Identical writes emit no completion signal.
-      const snapshot = JSON.stringify({
-                                        version: (root._v5Pending || root._v6Pending) ? root._loadedVersion : root.currentVersion,
-                                        states: root.pluginStates,
-                                        sources: root.pluginSources
-                                      }, null, 2) + "\n";
+      const profile = {
+        version: (root._v5Pending || root._v6Pending || root._v7Pending) ? root._loadedVersion : root.currentVersion,
+        states: root.pluginStates,
+        sources: root.pluginSources
+      };
+      if (root._preservedWallpaperPacks.length)
+        profile.preservedWallpaperPacks = root._preservedWallpaperPacks;
+      const snapshot = JSON.stringify(profile, null, 2) + "\n";
       if (snapshot !== pluginsFileView.text()) {
         _registryWriting = true;
         pluginsFileView.setText(snapshot);
@@ -235,6 +244,8 @@ Singleton {
         return;
       root._registryRead = null;
       const callback = operation.callback;
+      if (!callback)
+        root._initialProfileReady = true;
       if (callback)
         root._reloadCallback = null;
       Qt.callLater(root._pumpRegistry);
@@ -252,6 +263,8 @@ Singleton {
       return value !== null && typeof value === "object" && !Array.isArray(value);
     }
     if (!object(data) || (data.version !== undefined && (!Number.isInteger(data.version) || data.version < 0)))
+      return false;
+    if (data.preservedWallpaperPacks !== undefined && (!Array.isArray(data.preservedWallpaperPacks) || !data.preservedWallpaperPacks.every(key => typeof key === "string")))
       return false;
     if (data.states !== undefined) {
       if (!object(data.states))
@@ -278,6 +291,7 @@ Singleton {
 
   // In-memory plugin cache (populated by scanning disk)
   property var installedPlugins: ({}) // { pluginId: manifest }
+  property var unsupportedPlugins: Object.create(null) // { pluginId: presentation }
   property var pluginStates: ({}) // { pluginId: { enabled: bool } }
   property var pluginSources: [] // Array of { name, url }
   property bool _initialPluginScan: true
@@ -309,6 +323,8 @@ Singleton {
       root._loadedVersion = data.version === undefined ? root.currentVersion : data.version;
       root._v5Pending = root._loadedVersion < 5;
       root._v6Pending = root._loadedVersion < 6;
+      root._v7Pending = root._loadedVersion < 7;
+      root._preservedWallpaperPacks = data.preservedWallpaperPacks ?? [];
 
       var needsSave = migration.changed;
       for (var i = 0; i < root.pluginSources.length; i++) {
@@ -339,8 +355,10 @@ Singleton {
       }
 
       root.migratePluginData(function () {
-        scanPluginFolder(function (success) {
-          root._completeReload(success, operation);
+        root.migrateV7(!operation.callback, function () {
+          scanPluginFolder(function (success) {
+            root._completeReload(success, operation);
+          });
         });
       });
     }
@@ -380,7 +398,7 @@ Singleton {
   // package upgrade leaves them stale — remove the legacy copy and refresh
   // the atmosphera-icons copy from the Built-in source. Runs once per user
   // (gated on the registry version read at load).
-  function migrateIconSetsV3(done) {
+  function migrateIconSetsV3(protectedKeys, done) {
     if (root._loadedVersion >= 3) {
       done();
       return;
@@ -395,7 +413,7 @@ Singleton {
 
     for (var key in root.pluginStates) {
       var state = root.pluginStates[key];
-      if (state.sourceUrl !== builtinUrl) {
+      if (protectedKeys.includes(key) || state.sourceUrl !== builtinUrl) {
         continue; // only touch Built-in source copies
       }
       var dir = root.pluginsDir + "/" + key;
@@ -450,7 +468,22 @@ Singleton {
   // preserved; a legacy in-dir settings.json is carried over).
 
   function migratePluginData(done) {
-    const normalized = PluginProfileMigration.normalizeStateSources(root.pluginStates);
+    if (root._loadedVersion >= 6) {
+      root._applyPluginMigrations([], done);
+      return;
+    }
+    root._runInstallStore(["protected-migration-keys"], function prepareLegacyMigrations(keys, error) {
+      if (error || !Array.isArray(keys)) {
+        Logger.e("PluginRegistry", "Could not check installs before legacy migrations:", error);
+        done();
+        return;
+      }
+      root._applyPluginMigrations(keys, done);
+    });
+  }
+
+  function _applyPluginMigrations(protectedKeys, done) {
+    const normalized = root._loadedVersion < 6 ? PluginProfileMigration.normalizeStateSources(root.pluginStates, protectedKeys) : root.pluginStates;
     if (normalized !== root.pluginStates) {
       Logger.i("PluginRegistry", "Migrating plugin data to v2 (adding sourceUrl)");
       root.pluginStates = normalized;
@@ -458,13 +491,79 @@ Singleton {
       Logger.i("PluginRegistry", "Migration complete");
     }
 
-    root.migrateIconSetsV3(function () {
-      root.migrateV5(function () {
-        root.migrateV6(function () {
+    root.migrateIconSetsV3(protectedKeys, function () {
+      root.migrateV5(protectedKeys, function () {
+        root.migrateV6(protectedKeys, function () {
           done();
         });
       });
     });
+  }
+
+  function migrateV7(cold, done) {
+    // Live registry reads must not compete with the wallpaper cache writer.
+    if (!cold || !root._v7Pending || root._v5Pending || root._v6Pending) {
+      done();
+      return;
+    }
+    const shippedKey = root.generateCompositeKey("atmosphera-wallpapers", root.builtinSourceUrl);
+    const plan = PluginProfileMigration.planWallpaperCutover(root.pluginStates, root.builtinSourceUrl, shippedKey);
+    root._whenSettingsLoaded(function retargetWallpaperProfile(ready) {
+      if (!ready) {
+        done();
+        return;
+      }
+      root._retargetWallpaperProfile(plan, done);
+    });
+  }
+
+  function _retargetWallpaperProfile(plan, done) {
+    const key = root.generateCompositeKey("builtin-wallpapers", root.builtinSourceUrl);
+    const values = plan.replace.length ? Settings.store.inputPaths.map(path => [path, Settings.store.copyValue(Settings.getPathValue(Settings.data, path))]) : [];
+    const before = new Map(values.map(([path, value]) => [JSON.stringify(path), JSON.stringify(value)]));
+    const input = JSON.stringify({
+                                   home: Quickshell.env("HOME"),
+                                   settings: values
+                                 });
+    root._runInstallStore(["migrate-wallpapers", key, Quickshell.shellPath("builtin/plugins"), Settings.cacheDir + "wallpapers.json"].concat(plan.replace), function retargeted(receipt, error) {
+      if (error) {
+        Logger.e("PluginRegistry", "v7 migration: could not replace the built-in wallpapers:", error);
+        done();
+        return;
+      }
+      if (!receipt.settings.every(([path]) => before.get(JSON.stringify(path)) === JSON.stringify(Settings.store.copyValue(Settings.getPathValue(Settings.data, path))))) {
+        Logger.e("PluginRegistry", "v7 migration: wallpaper settings changed during retarget; will retry next start");
+        done();
+        return;
+      }
+      Settings.saveWallpaperRetarget(receipt.settings, function settleWallpaperMigration(saved) {
+        if (saved)
+          root._finishWallpaperRetarget(key, plan, receipt);
+        else
+          Logger.e("PluginRegistry", "v7 migration: could not persist wallpaper settings; will retry next start");
+        done();
+      });
+    }, input);
+  }
+
+  function _finishWallpaperRetarget(key, plan, receipt) {
+    const states = Object.assign({}, root.pluginStates);
+    for (const oldKey of receipt.retired)
+      states[oldKey] = Object.assign({}, states[oldKey], {
+                                       enabled: false,
+                                       retiredWallpaperPack: true
+                                     });
+    if (!states[key])
+      states[key] = {
+        enabled: true,
+        sourceUrl: root.builtinSourceUrl
+      };
+    root._preservedWallpaperPacks = [...new Set(root._preservedWallpaperPacks.concat(plan.preserve, receipt.preserved))];
+    if (root._preservedWallpaperPacks.length)
+      Logger.w("PluginRegistry", "v7 migration: leaving unverified wallpaper packs untouched:", root._preservedWallpaperPacks.join(", "));
+    root.pluginStates = states;
+    root._v7Pending = false;
+    root.save();
   }
 
   // v5 (planned by Helpers/PluginProfileMigration.js, planV5): built-in plugin
@@ -473,7 +572,7 @@ Singleton {
   // Order: list inputs, plan, backup, folder and settings-file moves, then
   // plugins.json, then settings references. A failed step stops the migration
   // with _v5Pending still set, so the next start runs it again.
-  function migrateV5(done) {
+  function migrateV5(protectedKeys, done) {
     if (root._loadedVersion >= 5) {
       done();
       return;
@@ -493,12 +592,12 @@ Singleton {
           if (names[j].endsWith(".json"))
             files.push(names[j].slice(0, -5));
         }
-        root._planV5Migration(shippedIds, files, done);
+        root._planV5Migration(shippedIds, files, protectedKeys, done);
       });
     });
   }
 
-  function _planV5Migration(shippedIds, settingsFiles, done) {
+  function _planV5Migration(shippedIds, settingsFiles, protectedKeys, done) {
     var currentHash = root.generateSourceHash(root.builtinSourceUrl);
     var plan = PluginProfileMigration.planV5({
                                                states: root.pluginStates,
@@ -506,7 +605,8 @@ Singleton {
                                                shippedIds: shippedIds,
                                                builtinSourceUrl: root.builtinSourceUrl,
                                                currentHash: currentHash,
-                                               pluginSettingsFiles: settingsFiles
+                                               pluginSettingsFiles: settingsFiles,
+                                               protectedKeys: protectedKeys
                                              });
     var sourcesChanged = JSON.stringify(plan.sources) !== JSON.stringify(root.pluginSources);
     if (plan.rekeys.length === 0 && plan.removals.length === 0 && plan.dropped.length === 0 && plan.settingsFileMoves.length === 0 && !sourcesChanged) {
@@ -690,15 +790,13 @@ Singleton {
   // Order: read settings, plan, backup, core corners, plugin folders and files,
   // then plugins.json. A failed backup changes nothing and keeps _v6Pending, so
   // the next start runs it again; every later step is safe to repeat.
-  function migrateV6(done) {
+  function migrateV6(protectedKeys, done) {
     if (root._loadedVersion >= 6) {
       root._v6Pending = false;
       done();
       return;
     }
-    var keys = Object.keys(root.pluginStates).filter(function (key) {
-      return PluginProfileMigration.isHotCornersKey(key);
-    }).sort();
+    var keys = PluginProfileMigration.hotCornersMigrationKeys(root.pluginStates, protectedKeys);
     if (keys.length === 0) {
       root._v6Pending = false;
       if (!root._v5Pending)
@@ -731,6 +829,7 @@ Singleton {
         }
         root._applyV6(PluginProfileMigration.planV6({
                                                       states: root.pluginStates,
+                                                      protectedKeys: protectedKeys,
                                                       settings: settings,
                                                       core: {
                                                         topLeft: Settings.data.general.hotCorners.topLeft,
@@ -1129,9 +1228,9 @@ Singleton {
 
   // The storage process owns on-disk selection. Runtime callers publish its
   // receipt instead of discovering a load path independently.
-  function _runInstallStore(args, callback) {
+  function _runInstallStore(args, callback, input = null) {
     var command = ["python3", Quickshell.shellPath("Scripts/python/plugin-install-store.py"), args[0], root.pluginsDir].concat(args.slice(1));
-    OwnedProcess.run(root, command, null, function (result) {
+    OwnedProcess.run(root, command, input, function (result) {
       if (!result.success) {
         callback(null, result.stderr.trim() || result.error);
         return;
@@ -1158,13 +1257,21 @@ Singleton {
   function scanPluginFolder(callback) {
     const generation = ++root._scanGeneration;
     var builtinKeys = Object.keys(root.pluginStates).filter(key => root.getPluginSourceUrl(key) === root.builtinSourceUrl);
-    root._runInstallStore([root._initialPluginScan ? "bootstrap" : "scan", Quickshell.shellPath("builtin/plugins")].concat(builtinKeys), function (rows, error) {
+    // If v7 could not publish, cold scan must not move flat copies or collect
+    // prior versions that can still hold the selected wallpaper bytes.
+    const shipped = root.generateCompositeKey("atmosphera-wallpapers", root.builtinSourceUrl);
+    const plan = root._v7Pending ? PluginProfileMigration.planWallpaperCutover(root.pluginStates, root.builtinSourceUrl, shipped) : null;
+    const preserved = new Set(root._preservedWallpaperPacks.concat(plan ? plan.replace.concat(plan.preserve) : []));
+    const preservedKeys = [...preserved].map(key => "--preserve=" + key);
+    const retiredKeys = Object.keys(root.pluginStates).filter(key => root.pluginStates[key].retiredWallpaperPack === true).map(key => "--retired=" + key);
+    root._runInstallStore([root._initialPluginScan ? "bootstrap" : "scan", Quickshell.shellPath("builtin/plugins")].concat(builtinKeys, preservedKeys, retiredKeys), function (rows, error) {
       if (error)
         Logger.e("PluginRegistry", "Could not scan plugin installs:", error);
       const current = !error && generation === root._scanGeneration;
       if (current) {
         root._initialPluginScan = false;
         var installed = {};
+        var unsupported = Object.create(null);
         var previous = {};
         var pending = {};
         for (var key in rows) {
@@ -1176,6 +1283,13 @@ Singleton {
             continue;
           }
           installed[key] = root._manifestForKey(rows[key].manifest, key);
+          if (rows[key].unsupported === "legacy-wallpaper-pack") {
+            unsupported[key] = {
+              messageKey: "panels.plugins.store-legacy-wallpaper-pack",
+              params: {}
+            };
+            continue;
+          }
           previous[key] = rows[key].previous;
           if (!root.pluginStates[key])
             root.pluginStates[key] = {
@@ -1185,6 +1299,7 @@ Singleton {
         }
         root._pendingDataCleanup = pending;
         root.previousVersions = previous;
+        root.unsupportedPlugins = unsupported;
         root.installedPlugins = installed;
         root._retirePlugins(installed);
         for (const key of Object.keys(root._pluginWorkingCopies)) {
@@ -1204,7 +1319,12 @@ Singleton {
   }
 
   function _retirePlugins(installed) {
-    const plan = PluginRetirement.collectCandidates(installed, root.pluginStates, root._retiredPlugins, root._retirementPluginId);
+    const eligible = {};
+    for (const key of Object.keys(installed)) {
+      if (!root.unsupportedPlugins[key])
+        eligible[key] = installed[key];
+    }
+    const plan = PluginRetirement.collectCandidates(eligible, root.pluginStates, root._retiredPlugins, root._retirementPluginId);
     if (plan.disabled)
       root.save();
     if (root._retiringPlugins || !plan.candidates.size)
@@ -1293,7 +1413,7 @@ Singleton {
 
   // Check if plugin is enabled
   function isPluginEnabled(pluginId) {
-    return !root.isRetired(pluginId) && (root.pluginStates[pluginId]?.enabled || false);
+    return !root.unsupportedPlugins[pluginId] && !root.isRetired(pluginId) && (root.pluginStates[pluginId]?.enabled || false);
   }
 
   // Check if plugin is downloaded/installed

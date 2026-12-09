@@ -46,7 +46,8 @@ QtObject {
   property var saveState: base ? base.saveState : null
 
   property var getConfig: base ? base.getConfig : null
-  readonly property PluginWallpaperApi wallpaper: base?.wallpaper ?? null
+  property PluginWallpaperApi wallpaperOverride: null
+  readonly property PluginWallpaperApi wallpaper: wallpaperOverride ?? base?.wallpaper ?? null
   readonly property Component folderBrowser: base?.folderBrowser ?? null
   property var openLauncher: base ? base.openLauncher : null
   property var closeLauncher: base ? base.closeLauncher : null

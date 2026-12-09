@@ -514,6 +514,19 @@ same table is the source of truth in `Services/Plugins/PluginContract.js`.
 | `desktopWidgetSettings` | `widgetSettings` |
 | `launcherProvider` | none |
 | `lockScreen` | `lockContext`, `screen`, `lockScreenApi` |
+| `wallpapers` | `screenName`, `filterText`, `active` |
+
+`wallpapers` names a relative QML file such as `Wallpapers.qml`, not a
+directory. The view fills the Wallpaper panel's content area. The panel owns
+the header and updates `screenName`, `filterText`, and `active` on the current
+view. An optional `filterPlaceholder` string supplies the header's search
+placeholder. Use `pluginApi.wallpaper.request` to apply a selected image.
+
+The content view receives keyboard focus when selected. Make the view a
+focus scope and give its primary control focus within that scope. The view
+handles navigation (arrows, Page Up/Down, Home/End), activation (Enter/Space),
+and other keys it uses. Shell shortcuts still work: Escape closes the panel
+and Ctrl+F focuses the header filter. Down from the filter returns to the view.
 
 **Delivery rule.** A context name reaches the component in one of three ways:
 

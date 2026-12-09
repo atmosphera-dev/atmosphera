@@ -192,6 +192,24 @@ Singleton {
   function saveResult(callback) {
     return saveImmediate(callback);
   }
+  function saveWallpaperRetarget(changes, callback) {
+    const identity = "wallpaper-builtin-retarget-v7";
+    if (!changes.length) {
+      callback(true);
+      return;
+    }
+    const paths = changes.map(change => change[0]);
+    const edits = changes.map(([path, value]) => ({
+      path,
+      value,
+      present: true
+    }));
+    root._retain(identity, paths, edits, function settleWallpaperRetarget(result) {
+      if (result.status === "saved")
+        root.releaseManagedRequest(identity);
+      callback(result.status === "saved");
+    });
+  }
   function beginManagedBindings() {
     _managedBindings = true;
   }

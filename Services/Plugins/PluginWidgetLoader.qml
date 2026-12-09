@@ -21,6 +21,7 @@ Loader {
   property var _attempt: null
   readonly property bool _apiAdmitted: PluginContract.acceptsApi(entryPoint, pluginApi) && pluginApi.pluginId === pluginKey
   property bool _attemptFailed: false
+  readonly property bool failed: _attemptFailed
 
   PluginSurfaceObservation {
     registry: Plugins.Service._surfaceRegistry

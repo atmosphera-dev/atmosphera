@@ -1301,7 +1301,7 @@ Singleton {
 
             // Enable a plugin (compositeKey is the full key like "abc123:my-plugin" or plain "my-plugin")
             function enablePlugin(compositeKey, skipAddToBar) {
-              if (Registry.isRetired(compositeKey))
+              if (Registry.isRetired(compositeKey) || Registry.unsupportedPlugins[compositeKey])
                 return false;
               if (Registry.isPluginEnabled(compositeKey)) {
                 Logger.w("PluginService", "Plugin already enabled:", compositeKey);
@@ -1707,7 +1707,7 @@ Singleton {
             // Full-load completion is independent of the existing bar-only callback.
             // Only a request admitted by init owns startup accounting.
             function loadPlugin(pluginId, onBarRegistered, callback, startup, replacement, runtime = null, workingCopyRequest = null) {
-              if (Registry.isRetired(pluginId)) {
+              if (Registry.isRetired(pluginId) || Registry.unsupportedPlugins[pluginId]) {
                 if (callback)
                   Qt.callLater(callback, root._cancelledPluginLoadResult());
                 if (startup)
@@ -1941,6 +1941,7 @@ Singleton {
                   desktopWidget: null,
                   launcherProvider: null,
                   mainInstance: null,
+                  wallpaperSelection: manifest.entryPoints?.wallpapers ? root._compileLoadEntry(pluginId, operation, "wallpapers") : null,
                   serving: false,
                   api: pluginApi,
                   manifest: manifest
@@ -1952,6 +1953,9 @@ Singleton {
                 // Keep a previous refusal visible until this revision actually loads.
                 if (root.getPluginError(pluginId)?.entryPoint !== "sourcePolicy")
                   root.clearPluginError(pluginId);
+
+                if (registration.wallpaperSelection?.component.status === Component.Error)
+                  root.recordPluginError(pluginId, "wallpapers", registration.wallpaperSelection.component.errorString());
 
                 // Settings and panels are presented later. Compile their entry points now
                 // so their syntax/import errors are visible in Installed immediately too.
@@ -2129,66 +2133,8 @@ Singleton {
                   });
                 }
 
-                // Register wallpaper pools if provided (data-only)
-                if (manifest.entryPoints && manifest.entryPoints.wallpapers) {
-                  if (!root._pluginLoadCurrent(pluginId, operation))
-                    return;
-                  operation.parts++;
-                  // Wallpaper pack discovery scans the serving directory.
-                  var packDir = Registry.pluginFilePath(pluginId, manifest.entryPoints.wallpapers, pluginDir);
-                  root._registerWallpaperPacks(pluginId, packDir, manifest, operation);
-                }
-
                 root._completePluginLoadPart(pluginId, operation);
               }, operation);
-            }
-
-            // Register wallpaper pools from a pack plugin
-            // Scans the pack directory: subdirectories = multiple packs; flat = single pack
-            function _registerWallpaperPacks(pluginId, packDir, manifest, operation) {
-              function complete(result, directories) {
-                if (!root._pluginLoadCurrent(pluginId, operation))
-                  return;
-                try {
-                  if (!result.success) {
-                    root._recordLoadEntry(operation, "wallpapers", "register", "failed", result.error || result.stderr.trim());
-                    Logger.w("PluginService", "Wallpaper pack scan failed:", packDir, result.error, result.stderr.trim());
-                    return;
-                  }
-                  if (!directories.length) {
-                    root._recordLoadEntry(operation, "wallpapers", "register", "unchanged");
-                    Logger.w("PluginService", "No wallpaper images found in pack:", packDir);
-                    return;
-                  }
-                  for (const directory of directories) {
-                    const label = directory === packDir ? manifest.metadata?.name ?? manifest.name : directory.split("/").pop();
-                    const key = pluginId + ":" + label;
-                    WallpaperProviderRegistry.registerPool(key, {
-                                                             id: key,
-                                                             label: label,
-                                                             dir: directory,
-                                                             source: "plugin",
-                                                             pluginId: pluginId
-                                                           });
-                  }
-                  root._recordLoadEntry(operation, "wallpapers", "register", "registered");
-                } finally {
-                  root._completePluginLoadPart(pluginId, operation);
-                }
-              }
-
-              OwnedProcess.run(root, ["find", packDir, "-maxdepth", "1", "-mindepth", "1", "-type", "d", "-print0"], null, function (scan) {
-                if (!root._pluginLoadCurrent(pluginId, operation))
-                  return;
-                const directories = scan.stdout.split("\0").filter(path => path.length > 0);
-                if (!scan.success || directories.length) {
-                  complete(scan, directories);
-                  return;
-                }
-                OwnedProcess.run(root, ["find", packDir, "-maxdepth", "1", "-type", "f", "(", "-iname", "*.jpg", "-o", "-iname", "*.png", "-o", "-iname", "*.jpeg", ")", "-print", "-quit"], null, function (images) {
-                  complete(images, images.stdout ? [packDir] : []);
-                });
-              });
             }
 
             // Unload a plugin
@@ -2266,11 +2212,6 @@ Singleton {
                 IconRegistry.unregister(pluginId);
               }
 
-              // Unregister wallpaper pools
-              if (plugin.manifest.entryPoints && plugin.manifest.entryPoints.wallpapers) {
-                WallpaperProviderRegistry.unregisterPluginPools(pluginId);
-              }
-
               // Destroy Main instance if any
               if (plugin.mainInstance) {
                 plugin.mainInstance.destroy();
@@ -2279,6 +2220,7 @@ Singleton {
               const remaining = Object.assign({}, root.loadedPlugins);
               delete remaining[pluginId];
               root.loadedPlugins = remaining;
+              plugin.wallpaperSelection?.component.destroy();
               root.pluginUnloaded(pluginId);
             }
 
@@ -3011,6 +2953,8 @@ Singleton {
 
                                                                                         for (var i = 0; i < installedIds.length; i++) {
                                                                                         var pluginId = installedIds[i];
+                                                                                        if (Registry.unsupportedPlugins[pluginId])
+                                                                                        continue;
                                                                                         var installedManifest = Registry.getPluginManifest(pluginId);
                                                                                         var availablePlugin = findAvailablePlugin(pluginId);
 

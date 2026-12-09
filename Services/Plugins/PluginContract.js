@@ -11,7 +11,8 @@ var ENTRY_POINTS = [
     "settings",
     "desktopWidgetSettings",
     "launcherProvider",
-    "lockScreen"
+    "lockScreen",
+    "wallpapers"
 ];
 
 var CONTEXT_NAMES = {
@@ -23,7 +24,8 @@ var CONTEXT_NAMES = {
     "settings": [],
     "desktopWidgetSettings": ["widgetSettings"],
     "launcherProvider": [],
-    "lockScreen": ["lockContext", "screen", "lockScreenApi"]
+    "lockScreen": ["lockContext", "screen", "lockScreenApi"],
+    "wallpapers": ["screenName", "filterText", "active"]
 };
 
 function entryPoints() {

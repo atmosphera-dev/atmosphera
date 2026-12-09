@@ -42,6 +42,7 @@ SmartPanel {
 
   // Store direct reference to content for instant access
   property var contentItem: null
+  contentOwnsNavigation: !!contentItem?.pluginSource
 
   // Override keyboard handlers to enable grid navigation
   function onDownPressed() {
@@ -131,19 +132,13 @@ SmartPanel {
     id: panelContent
 
     property alias wallhavenView: wallhavenView
-    property int currentScreenIndex: {
-      if (screen !== null) {
-        for (var i = 0; i < Quickshell.screens.length; i++) {
-          if (Quickshell.screens[i].name == screen.name) {
-            return i;
-          }
-        }
-      }
-      return 0;
-    }
+    property string selectedScreenName: root.screen?.name ?? ""
+    readonly property int currentScreenIndex: Quickshell.screens.findIndex(output => output.name === selectedScreenName)
     property var currentScreen: Quickshell.screens[currentScreenIndex]
     property string filterText: ""
-    property string selectedPoolId: ""
+    property string selectedPluginKey: ""
+    readonly property var pluginSource: WallpaperSources.resolveActiveSource(selectedPluginKey)
+    readonly property bool legacyWallhaven: !pluginSource && Settings.data.wallpaper.useWallhaven
     property int appearanceTabIndex: 0
     readonly property bool headerScreensStripAvailable: !Settings.data.wallpaper.setWallpaperOnAllMonitors || Settings.data.wallpaper.enableMultiMonitorDirectories
     readonly property bool headerDevicesButtonVisible: Quickshell.screens.length > 1 || Settings.data.wallpaper.enableMultiMonitorDirectories
@@ -151,6 +146,41 @@ SmartPanel {
 
     Component.onCompleted: {
       root.contentItem = panelContent;
+    }
+
+    function focusSource() {
+      sourceView.forceActiveFocus();
+    }
+
+    function focusFilter() {
+      if (searchInput.inputItem?.visible)
+        searchInput.inputItem.forceActiveFocus();
+    }
+
+    NScopedShortcut {
+      scope: panelContent
+      sequence: "Ctrl+F"
+      enabled: root.keyboardActive && !root.isClosing && !PanelService.isKeybindRecording
+      onActivated: panelContent.focusFilter()
+    }
+
+    function selectSource(key) {
+      const wasWallhaven = legacyWallhaven;
+      selectedPluginKey = WallpaperSources.resolveActiveSource(key) ? key : "";
+      if (!selectedPluginKey)
+        Settings.data.wallpaper.useWallhaven = key === "wallhaven";
+      if (legacyWallhaven && !wasWallhaven && typeof WallhavenService !== "undefined") {
+        WallhavenService.categories = Settings.data.wallpaper.wallhavenCategories;
+        WallhavenService.purity = Settings.data.wallpaper.wallhavenPurity;
+        WallhavenService.sorting = Settings.data.wallpaper.wallhavenSorting;
+        WallhavenService.order = Settings.data.wallpaper.wallhavenOrder;
+        updateWallhavenResolution();
+        if (wallhavenView && wallhavenView.initialized && !WallhavenService.fetching) {
+          wallhavenView.loading = true;
+          WallhavenService.search(Settings.data.wallpaper.wallhavenQuery || "", WallhavenService.currentPage);
+        }
+      }
+      WallpaperLibrary.refresh();
     }
 
     // Function to update Wallhaven resolution filter
@@ -178,7 +208,7 @@ SmartPanel {
       }
 
       // Trigger new search with updated resolution
-      if (Settings.data.wallpaper.useWallhaven) {
+      if (legacyWallhaven) {
         if (wallhavenView) {
           wallhavenView.loading = true;
         }
@@ -227,11 +257,7 @@ SmartPanel {
         panelContent.appearanceTabIndex = Settings.data.colorSchemes.darkMode ? 1 : 0;
         WallpaperService.wallpaperSelectionAppearance = panelContent.appearanceTabIndex === 1 ? "dark" : "light";
         // Give initial focus to search input
-        Qt.callLater(() => {
-          if (searchInput.inputItem) {
-            searchInput.inputItem.forceActiveFocus();
-          }
-        });
+        Qt.callLater(panelContent.pluginSource ? panelContent.focusSource : panelContent.focusFilter);
       }
     }
 
@@ -261,6 +287,8 @@ SmartPanel {
         id: wallhavenSearchDebounceTimer
         interval: 500
         onTriggered: {
+          if (!panelContent.legacyWallhaven)
+            return;
           Settings.data.wallpaper.wallhavenQuery = searchInput.text;
           if (typeof WallhavenService !== "undefined") {
             wallhavenView.loading = true;
@@ -388,8 +416,7 @@ SmartPanel {
             id: screenTabBar
             visible: panelContent.headerScreensStripAvailable
             Layout.fillWidth: true
-            currentIndex: currentScreenIndex
-            onCurrentIndexChanged: currentScreenIndex = currentIndex
+            currentIndex: panelContent.currentScreenIndex
             spacing: Style.marginM
             distributeEvenly: true
 
@@ -400,7 +427,8 @@ SmartPanel {
                 required property int index
                 text: modelData.name || `Screen ${index + 1}`
                 tabIndex: index
-                checked: screenTabBar.currentIndex === index
+                checked: panelContent.currentScreenIndex === index
+                onClicked: panelContent.selectedScreenName = modelData.name
               }
             }
           }
@@ -413,22 +441,21 @@ SmartPanel {
             NTextInput {
               id: searchInput
               tooltipApi: root.panelFeedback
-              placeholderText: Settings.data.wallpaper.useWallhaven ? I18n.tr("placeholders.search-wallhaven") : I18n.tr("placeholders.search-wallpapers")
+              placeholderText: panelContent.legacyWallhaven ? I18n.tr("placeholders.search-wallhaven") : (sourceView.filterPlaceholder || I18n.tr("placeholders.search-wallpapers"))
               fontSize: Style.fontSizeM
               Layout.fillWidth: true
 
               property bool initializing: true
               Component.onCompleted: {
                 // Initialize text based on current mode
-                if (Settings.data.wallpaper.useWallhaven) {
+                if (panelContent.legacyWallhaven) {
                   searchInput.text = Settings.data.wallpaper.wallhavenQuery || "";
                 } else {
                   searchInput.text = panelContent.filterText || "";
                 }
                 // Give focus to search input
-                if (searchInput.inputItem && searchInput.inputItem.visible) {
-                  searchInput.inputItem.forceActiveFocus();
-                }
+                if (!panelContent.pluginSource)
+                  panelContent.focusFilter();
                 // Mark initialization as complete after a short delay
                 Qt.callLater(function () {
                   searchInput.initializing = false;
@@ -436,10 +463,12 @@ SmartPanel {
               }
 
               Connections {
-                target: Settings.data.wallpaper
-                function onUseWallhavenChanged() {
+                target: panelContent
+                function onLegacyWallhavenChanged() {
                   // Update text when mode changes
-                  if (Settings.data.wallpaper.useWallhaven) {
+                  searchDebounceTimer.stop();
+                  wallhavenSearchDebounceTimer.stop();
+                  if (panelContent.legacyWallhaven) {
                     searchInput.text = Settings.data.wallpaper.wallhavenQuery || "";
                   } else {
                     searchInput.text = panelContent.filterText || "";
@@ -452,7 +481,7 @@ SmartPanel {
                 if (initializing) {
                   return;
                 }
-                if (Settings.data.wallpaper.useWallhaven) {
+                if (panelContent.legacyWallhaven) {
                   wallhavenSearchDebounceTimer.restart();
                 } else {
                   searchDebounceTimer.restart();
@@ -460,7 +489,7 @@ SmartPanel {
               }
 
               onEditingFinished: {
-                if (Settings.data.wallpaper.useWallhaven) {
+                if (panelContent.legacyWallhaven) {
                   wallhavenSearchDebounceTimer.stop();
                   // Only search if the query actually changed
                   if (typeof WallhavenService !== "undefined" && text !== WallhavenService.currentQuery) {
@@ -477,7 +506,9 @@ SmartPanel {
               }
               Keys.onPressed: event => {
                 if (Keybinds.checkKey(event, 'down', Settings)) {
-                  if (Settings.data.wallpaper.useWallhaven) {
+                  if (panelContent.pluginSource) {
+                    panelContent.focusSource();
+                  } else if (panelContent.legacyWallhaven) {
                     if (wallhavenView && wallhavenView.gridView) {
                       wallhavenView.gridView.forceActiveFocus();
                     }
@@ -570,73 +601,10 @@ SmartPanel {
               id: sourceComboBox
               tooltipApi: root.panelFeedback
               Layout.fillWidth: false
-
-              // Build model: local + pools + wallhaven
-              model: {
-                var items = [];
-                items.push({
-                             "key": "local",
-                             "name": I18n.tr("common.local")
-                           });
-                // Add wallpaper provider pools
-                if (typeof WallpaperProviderRegistry !== "undefined") {
-                  var pools = WallpaperProviderRegistry.availablePools();
-                  for (var pi = 0; pi < pools.length; pi++) {
-                    items.push({
-                                 "key": "pool:" + pools[pi].id,
-                                 "name": pools[pi].label || pools[pi].id
-                               });
-                  }
-                }
-                items.push({
-                             "key": "wallhaven",
-                             "name": I18n.tr("wallpaper.panel.source-wallhaven")
-                           });
-                return items;
-              }
-              currentKey: Settings.data.wallpaper.useWallhaven ? "wallhaven" : (panelContent.selectedPoolId ? "pool:" + panelContent.selectedPoolId : "local")
-              property bool skipNextSelected: false
-              Component.onCompleted: {
-                skipNextSelected = true;
-                Qt.callLater(function () {
-                  skipNextSelected = false;
-                });
-              }
-              onSelected: key => {
-                if (skipNextSelected) {
-                  return;
-                }
-                var useWallhaven = (key === "wallhaven");
-                var isPool = key.startsWith("pool:");
-                Settings.data.wallpaper.useWallhaven = useWallhaven;
-
-                if (isPool) {
-                  panelContent.selectedPoolId = key.substring(5);
-                } else {
-                  panelContent.selectedPoolId = "";
-                }
-
-                // Update search input text based on mode
-                if (useWallhaven) {
-                  searchInput.text = Settings.data.wallpaper.wallhavenQuery || "";
-                } else {
-                  searchInput.text = panelContent.filterText || "";
-                }
-                if (useWallhaven && typeof WallhavenService !== "undefined") {
-                  WallhavenService.categories = Settings.data.wallpaper.wallhavenCategories;
-                  WallhavenService.purity = Settings.data.wallpaper.wallhavenPurity;
-                  WallhavenService.sorting = Settings.data.wallpaper.wallhavenSorting;
-                  WallhavenService.order = Settings.data.wallpaper.wallhavenOrder;
-                  panelContent.updateWallhavenResolution();
-                  if (wallhavenView && wallhavenView.initialized && !WallhavenService.fetching) {
-                    wallhavenView.loading = true;
-                    WallhavenService.search(Settings.data.wallpaper.wallhavenQuery || "", WallhavenService.currentPage);
-                  }
-                }
-
-                // Refresh wallpaper lists to reflect pool selection
-                WallpaperLibrary.refresh();
-              }
+              model: WallpaperSources.menu
+              showIcons: true
+              currentKey: panelContent.pluginSource?.key ?? (panelContent.legacyWallhaven ? "wallhaven" : "local")
+              onSelected: key => panelContent.selectSource(key)
             }
 
             // Settings button (only visible for Wallhaven)
@@ -646,7 +614,7 @@ SmartPanel {
               icon: Icon.settings
               tooltipText: I18n.tr("wallpaper.panel.wallhaven-settings-title")
               baseSize: Style.baseWidgetSize * 0.8
-              visible: Settings.data.wallpaper.useWallhaven
+              visible: panelContent.legacyWallhaven
               onClicked: {
                 if (searchInput.inputItem) {
                   searchInput.inputItem.focus = false;
@@ -671,7 +639,7 @@ SmartPanel {
           anchors.fill: parent
           anchors.margins: Style.marginL
 
-          currentIndex: Settings.data.wallpaper.useWallhaven ? 1 : 0
+          currentIndex: panelContent.pluginSource ? 2 : (panelContent.legacyWallhaven ? 1 : 0)
 
           // Local wallpapers
           StackLayout {
@@ -691,7 +659,19 @@ SmartPanel {
           // Wallhaven wallpapers
           WallhavenView {
             id: wallhavenView
+            sourceActive: panelContent.legacyWallhaven
             targetScreenName: Settings.data.wallpaper.setWallpaperOnAllMonitors ? undefined : (panelContent.currentScreen ? panelContent.currentScreen.name : undefined)
+          }
+
+          WallpaperSourceView {
+            id: sourceView
+            source: panelContent.pluginSource
+            screenName: panelContent.currentScreen?.name ?? ""
+            filterText: searchInput.text
+            active: !!source && root.isPanelOpen && !root.isClosing
+            allOutputs: Settings.data.wallpaper.setWallpaperOnAllMonitors
+            appearance: panelContent.appearanceTabIndex === 1 ? "dark" : "light"
+            hostId: "wallpaper:" + (root.screen?.name ?? "")
           }
         }
       }
@@ -731,7 +711,7 @@ SmartPanel {
 
     // When skipSync is true the caller will animate the model itself.
     function updateFiltered(skipSync) {
-      const combinedItems = WallpaperLibrary.entries(targetScreen?.name ?? "", panelContent.selectedPoolId, true);
+      const combinedItems = WallpaperLibrary.entries(targetScreen?.name ?? "", "", true);
 
       // Apply filter if text is present
       if (!panelContent.filterText || panelContent.filterText.trim().length === 0) {
@@ -1132,7 +1112,7 @@ SmartPanel {
                 height: imageContainer.imageHeight
                 visible: !wallpaperItem.isDirectory
                 imagePath: wallpaperItem.isDirectory ? "" : wallpaperItem.wallpaperPath
-                active: root.isPanelOpen && !root.isClosing && !Settings.data.wallpaper.useWallhaven && !wallpaperItem.isDirectory
+                active: root.isPanelOpen && !root.isClosing && !panelContent.legacyWallhaven && !panelContent.pluginSource && !wallpaperItem.isDirectory
                 normalize: true
                 animationIntent: "still"
                 fallbackIcon: "image"
@@ -1425,6 +1405,7 @@ SmartPanel {
   component WallhavenView: Item {
     id: wallhavenViewRoot
     property var targetScreenName
+    required property bool sourceActive
     property alias gridView: wallhavenGridView
     property alias pageInput: pageInput
 
@@ -1451,7 +1432,7 @@ SmartPanel {
 
     Component.onCompleted: {
       // Initialize service properties and perform initial search if Wallhaven is active
-      if (typeof WallhavenService !== "undefined" && Settings.data.wallpaper.useWallhaven && !initialized) {
+      if (typeof WallhavenService !== "undefined" && sourceActive && !initialized) {
         // Set flags immediately to prevent race conditions
         if (WallhavenService.initialSearchScheduled) {
           // Another instance already scheduled the search, just initialize properties
@@ -1583,7 +1564,7 @@ SmartPanel {
                   anchors.top: parent.top
                   height: imageContainer.imageHeight
                   imagePath: wallhavenItem.thumbnailUrl
-                  active: root.isPanelOpen && !root.isClosing && Settings.data.wallpaper.useWallhaven
+                  active: root.isPanelOpen && !root.isClosing && wallhavenViewRoot.sourceActive
                   normalize: true
                   animationIntent: "still"
                   fallbackIcon: "image"

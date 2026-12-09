@@ -83,7 +83,8 @@ ShellRoot {
       }
 
       Loader {
-        active: i18nLoaded && settingsLoaded && shellStateLoaded
+        // Cold plugin profile migration can retarget persisted wallpapers.
+        active: i18nLoaded && settingsLoaded && shellStateLoaded && Registry.initialProfileReady
 
         sourceComponent: Item {
           Component.onCompleted: {
