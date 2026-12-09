@@ -104,6 +104,35 @@ TestCase {
     compare(Sources.resolveActiveSource([builtin, lookalike], "gone", local.key), null);
   }
 
+  function test_panelTargetOnlyAcceptsMatchingFields() {
+    const single = Sources.selectionTarget("HDMI-2", false, "dark");
+    const all = Sources.selectionTarget("HDMI-2", true, "dark");
+    verify(Sources.acceptsPanelTarget(single, undefined));
+    verify(Sources.acceptsPanelTarget(single, {
+                                        screen: "HDMI-2",
+                                        slot: "dark",
+                                        scope: "output"
+                                      }));
+    verify(Sources.acceptsPanelTarget(all, {
+                                        slot: "dark"
+                                      }));
+    verify(!Sources.acceptsPanelTarget(single, {
+                                         screen: "HDMI-1"
+                                       }));
+    verify(!Sources.acceptsPanelTarget(single, {
+                                         slot: "light"
+                                       }));
+    verify(!Sources.acceptsPanelTarget(single, {
+                                         scope: "workspace"
+                                       }));
+    verify(!Sources.acceptsPanelTarget(all, {
+                                         screen: "HDMI-2"
+                                       }));
+    verify(!Sources.acceptsPanelTarget(all, {
+                                         scope: "output"
+                                       }));
+  }
+
   function test_migrateWallpaperSourcePreservesLegacyPreferences() {
     const run = eval("(" + Migration.transform + ")");
     const localKey = "abc123:local-disk";

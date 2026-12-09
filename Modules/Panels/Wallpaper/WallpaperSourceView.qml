@@ -78,8 +78,8 @@ FocusScope {
         return root.active && api.base && root.runtime?.api === api.base && root.pluginKey === api.pluginId && Service.canPresentPlugin(api.pluginId);
       }
 
-      function requestWallpaper(path, _target, settle) {
-        return ownsSelection() && WallpaperSources.requestSelection(path, root.screenName, root.allOutputs, root.appearance, settle);
+      function requestWallpaper(path, target, settle) {
+        return ownsSelection() && WallpaperSources.requestSelection(path, target, root.screenName, root.allOutputs, root.appearance, settle);
       }
 
       function setFavorite(path, on): bool {

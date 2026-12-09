@@ -26,7 +26,7 @@ ROOT = Path("/home/tester/Projects/plugin-overlay")
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 PLUGIN = "working-copy-fixture"
 CONTROL = "working-copy-control"
-CASES = ("serve", "revision", "reject", "clear", "disable", "untouched")
+CASES = ("targets", "serve", "revision", "reject", "clear", "disable", "untouched")
 REJECTIONS = ("relative", "missing", "no-manifest", "wrong-id")
 
 

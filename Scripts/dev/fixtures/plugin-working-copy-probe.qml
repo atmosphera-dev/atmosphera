@@ -20,6 +20,7 @@ ShellRoot {
   property var firstRuntime: null
   property string outputName: "Virtual-1"
   property string query: "initial"
+  property var targetResults: null
 
   SettingsBootstrap {}
   Window {
@@ -120,6 +121,26 @@ ShellRoot {
       if (root.phase === "base") {
         if (!Service.canPresentPlugin(root.otherId))
           return;
+        if (!root.targetResults) {
+          root.targetResults = {};
+          const api = wallpapers.item.pluginApi.wallpaper;
+          api.request("", {
+                        screen: "other-output",
+                        slot: "light",
+                        scope: "output"
+                      }, result => root.targetResults.conflict = result);
+          api.request("", {
+                        screen: root.outputName,
+                        slot: "dark"
+                      }, result => root.targetResults.match = result);
+          api.request("", undefined, result => root.targetResults.defaultTarget = result);
+          return;
+        }
+        if (!root.targetResults.conflict || !root.targetResults.match || !root.targetResults.defaultTarget)
+          return;
+        root.check(root.targetResults.conflict.ok === false && root.targetResults.conflict.reason === "target-conflict", "conflicting mounted destination refused: " + JSON.stringify(root.targetResults));
+        root.check(root.targetResults.match.reason === "empty-source" && root.targetResults.defaultTarget.reason === "empty-source", "default and same-target reach writer");
+        root.pass("targets");
         root.other = root.snapshotOther();
         root.checkRuntime(view, root.installed, "base");
         root.check(JSON.stringify(wallpapers.item.initialContext) === '["Virtual-1","initial",true]', "context delivered before completion");

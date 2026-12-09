@@ -19,3 +19,14 @@ function selectionTarget(screenName, allOutputs, slot) {
     // Loss of the selected output is not authority to broadcast.
     return allOutputs || screenName ? {screen: allOutputs ? undefined : screenName, slot} : null;
 }
+
+function acceptsPanelTarget(selected, explicit) {
+    if (explicit === undefined || explicit === null)
+        return true;
+    if (typeof explicit !== "object" || Array.isArray(explicit))
+        return false;
+    return (explicit.screen === undefined || explicit.screen === selected.screen)
+        && (explicit.slot === undefined || explicit.slot === selected.slot)
+        && (explicit.scope === undefined || (explicit.scope === "output" && !!selected.screen
+            && explicit.screen === selected.screen && explicit.slot === selected.slot));
+}

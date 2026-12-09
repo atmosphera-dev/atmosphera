@@ -35,10 +35,19 @@ QtObject {
     return true;
   }
 
-  function requestSelection(path, screenName, allOutputs, slot, settle) {
+  function requestSelection(path, explicitTarget, screenName, allOutputs, slot, settle) {
     const target = Sources.selectionTarget(screenName, allOutputs, slot);
     if (!target)
       return false;
+    if (!Sources.acceptsPanelTarget(target, explicitTarget)) {
+      Qt.callLater(settle, {
+                     ok: false,
+                     reason: "target-conflict"
+                   });
+      return true;
+    }
+    if (explicitTarget?.scope === "output")
+      target.scope = "output";
     return WallpaperOutput.forwardRequest(WallpaperService.changeWallpaper, path, target, settle);
   }
 

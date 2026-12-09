@@ -766,6 +766,11 @@ or invoking its CLI from a plugin. The shell still owns admission and display.
   A committed request has an empty `reason`; replacement by newer intent can
   settle with `"superseded"`. A host without a writer reports `"refused"` and
   leaves the wallpaper unchanged.
+  In a mounted wallpaper source, the panel chooses the output and appearance.
+  Omit the target to use that selection, or supply fields matching it. An
+  output-scope request is allowed only when the panel targets that one output.
+  A conflicting target settles with `{ok: false, reason: "target-conflict"}`
+  without applying the image anywhere.
 - `download(url, fileName, onDone)` saves a validated HTTP(S) image in the
   user's wallpaper folder without applying it. Only the basename of `fileName`
   is used. A file with the same name and bytes can be reused; other existing
