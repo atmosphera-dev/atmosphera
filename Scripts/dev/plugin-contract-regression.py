@@ -122,6 +122,8 @@ def expected_cases():
     cases["contract:constructor"] = []
     cases["initial:wallpapers"] = {"pluginApi": {"theme": {}}, "screenName": "DP-1", "filterText": "forest", "active": True}
     cases["initial:wallpapers-omitted"] = {"pluginApi": {"theme": {}}, "filterText": "forest"}
+    cases.update({"placement:no-api": False, "placement:unplaced": True, "placement:pending": False,
+                  "placement:ready": True, "placement:retired": False})
     for name, names in ROOT_EXPECTED.items():
         cases[name] = sorted(names)
     return cases

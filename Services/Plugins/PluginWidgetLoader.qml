@@ -19,7 +19,7 @@ Loader {
 
   property bool _complete: false
   property var _attempt: null
-  readonly property bool _apiAdmitted: PluginContract.acceptsApi(entryPoint, pluginApi) && pluginApi.pluginId === pluginKey
+  readonly property bool _apiAdmitted: PluginContract.acceptsApi(entryPoint, pluginApi) && pluginApi.pluginId === pluginKey && PluginContract.placementReady(pluginApi)
   property bool _attemptFailed: false
   readonly property bool failed: _attemptFailed
 

@@ -114,6 +114,7 @@ Item {
     emit("contract:unknown", PluginContract.contextNames("nope"));
     emit("contract:constructor", PluginContract.contextNames("constructor"));
     testWallpaperInitialProperties();
+    testPlacementReadiness();
 
     const cases = rootCases();
     const names = Object.keys(cases);
@@ -122,6 +123,20 @@ Item {
     emit("root:real-file", RootDeclarations.rootPropertyNames(sampleText));
     console.log("PLUGIN_CONTRACT_DONE");
     finish.start();
+  }
+
+  function testPlacementReadiness() {
+    const api = {
+      placement: {},
+      settingsReady: false
+    };
+    emit("placement:no-api", PluginContract.placementReady(null));
+    emit("placement:unplaced", PluginContract.placementReady({}));
+    emit("placement:pending", PluginContract.placementReady(api));
+    api.settingsReady = true;
+    emit("placement:ready", PluginContract.placementReady(api));
+    api.settingsReady = false;
+    emit("placement:retired", PluginContract.placementReady(api));
   }
 
   function testWallpaperInitialProperties() {

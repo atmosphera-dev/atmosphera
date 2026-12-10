@@ -39,6 +39,20 @@ Item {
                          })
   }
 
+  QtObject {
+    id: provisionalApi
+
+    readonly property string pluginId: fakeApi.pluginId
+    readonly property var theme: fakeApi.theme
+    readonly property var placement: ({
+                                        kind: "bar",
+                                        list: "global",
+                                        section: "right",
+                                        index: 0
+                                      })
+    readonly property bool settingsReady: false
+  }
+
   PluginWidgetLoader {
     id: placed
     entryPoint: "barWidget"
@@ -105,6 +119,7 @@ Item {
       Qt.callLater(function cancelled() {
         ok = ok && !placed.item && !placed._attempt && !placedLoads;
         placed.pluginKey = fakeApi.pluginId;
+        placed.pluginApi = provisionalApi;
         function advance() {
           if (!placed.item)
             return;
@@ -133,10 +148,14 @@ Item {
             placed.pluginApi = replacementApi;
           });
         }
-        if (placed.item)
-          advance();
-        else
-          placed.loaded.connect(advance);
+        Qt.callLater(function displaceProvisional() {
+          ok = ok && !placed.item && !placed._attempt && !placedLoads;
+          placed.pluginApi = fakeApi;
+          if (placed.item?.pluginApi === fakeApi)
+            advance();
+          else
+            placed.loaded.connect(advance);
+        });
       });
     });
   }

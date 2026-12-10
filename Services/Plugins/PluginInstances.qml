@@ -3,6 +3,7 @@ import ConfigQml 1.0
 import QtQuick
 import Quickshell
 import "../../Helpers/SettingsListCommands.js" as Lists
+import "PluginContract.js" as PluginContract
 import qs.Commons
 import qs.Services.Plugins
 
@@ -122,7 +123,7 @@ Singleton {
     invocationRevision++;
   }
   function ownsInvocationApi(base, api) {
-    return !!(_recordFor(api) && api.base === base && !api.settingsError && (!api.placement || entryFor(api.placement)?.id === "plugin:" + api.pluginId));
+    return !!(_recordFor(api) && api.base === base && !api.settingsError && PluginContract.placementReady(api) && (!api.placement || entryFor(api.placement)?.id === "plugin:" + api.pluginId));
   }
   // A control center entry survives dismissing its container. A placement
   // remains live while its native mapping is current, not while it is drawn.
