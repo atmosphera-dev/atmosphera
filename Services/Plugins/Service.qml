@@ -31,6 +31,7 @@ Singleton {
   }
 
   signal pluginLoaded(string pluginId)
+  signal placementPolicyInputsChanged
   signal pluginUnloaded(string pluginId)
   signal pluginPresentationInvalidated(string pluginId)
   signal pluginEnabled(string pluginId)
@@ -1662,8 +1663,17 @@ Singleton {
               var loaded = root.loadedPlugins[pluginId];
               if (!failed) {
                 root._clearPluginRuntimeError(pluginId);
-                if (loaded)
-                  loaded.serving = true;
+                if (loaded) {
+                  // Submit the matching native metadata before making this
+                  // incarnation available to new placement acquisitions.
+                  root.placementPolicyInputsChanged();
+                  loaded = Object.assign({}, loaded, {
+                                           serving: true
+                                         });
+                  root.loadedPlugins = Object.assign({}, root.loadedPlugins, {
+                                                       [pluginId]: loaded
+                                                     });
+                }
                 if (loaded && loaded.barWidget)
                   operation.barCallbacks.forEach(function (barCallback) {
                     root._notifyBarRegistered(pluginId, loaded.barWidget, loaded.manifest, barCallback);
@@ -3570,6 +3580,11 @@ Singleton {
                                                                                         // Get plugin API for a loaded plugin
                                                                                         function getPluginAPI(pluginId) {
                                                                                         return root.loadedPlugins[pluginId]?.api || null;
+                                                                                      }
+
+                                                                                        function getServingPlacementBase(pluginId) {
+                                                                                        const runtime = root.loadedPlugins[pluginId];
+                                                                                        return runtime?.serving ? runtime.api : null;
                                                                                       }
 
                                                                                         // Check if plugin is loaded

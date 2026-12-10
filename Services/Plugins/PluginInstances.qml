@@ -11,6 +11,7 @@ import qs.Services.Plugins
 // values, sparse differences, row mapping, revisions and persistence.
 Singleton {
   id: root
+  property SettingsWidgetPolicies widgetPolicies: null
   property var _cache: Object.create(null)
   property var _retiring: []
   property real _spawnSequence: 0
@@ -57,7 +58,8 @@ Singleton {
   }
   function apiFor(pluginKey, placement) {
     void root.revision;
-    var base = Service.getPluginAPI(pluginKey);
+    const policyCurrent = !widgetPolicies || widgetPolicies.isCurrent(placement?.kind);
+    var base = widgetPolicies ? Service.getServingPlacementBase(pluginKey) : Service.getPluginAPI(pluginKey);
     var selected = address(placement);
     if (!base || !selected || entryFor(placement)?.id !== "plugin:" + base.pluginId)
       return null;
@@ -68,6 +70,8 @@ Singleton {
     // our own retirement notification) cannot authorize another open.
     if (cached && cached.base === base && !cached.api._placementReplaced && (!cached.api._openError || cached.openGeneration === generation))
       return cached.api;
+    if (!policyCurrent)
+      return null;
     if (cached)
       _retire(cached);
     var api = apiFactory.createObject(root, {

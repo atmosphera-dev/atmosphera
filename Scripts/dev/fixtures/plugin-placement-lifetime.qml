@@ -42,6 +42,7 @@ ShellRoot {
   property var savedOwner: null
   property var unrenderedFailed: null
   property int probeChanges: 0
+  property bool exercisePolicy: false
   readonly property var retryPlacement: ({
                                            kind: "controlCenter",
                                            section: "right",
@@ -51,6 +52,26 @@ ShellRoot {
   onProbeApiChanged: {
     if (probeApi && ++probeChanges > 2)
       fail("PLACEMENT_LIFETIME_ASSERT: failed open churns without a native publication");
+  }
+
+  SettingsWidgetPolicies {
+    id: policies
+    store: Settings.store
+    settingsLoaded: root.exercisePolicy
+    pluginRegistry: Registry
+    pluginService: QtObject {
+      readonly property bool initialized: true
+      readonly property bool pluginsFullyLoaded: true
+      signal placementPolicyInputsChanged
+      signal pluginUnloaded(string key)
+    }
+  }
+
+  Binding {
+    target: PluginInstances
+    property: "widgetPolicies"
+    value: policies
+    when: "widgetPolicies" in PluginInstances
   }
 
   Component {
@@ -125,16 +146,28 @@ ShellRoot {
           Service.loadedPlugins = {
             "values-fixture": {
               api: root.base,
-              manifest: manifest
+              manifest: manifest,
+              serving: true
             }
           };
+          const component = Qt.createComponent(Qt.resolvedUrl("Scripts/dev/fixtures/plugin-placement-widget.qml"));
+          root.check(component.status === Component.Ready && ControlCenterWidgetRegistry.registerPluginWidget(root.pluginKey, component, {}), "register real control-center loader fixture");
+          // The native owner queues this first, while the facade still has the
+          // previous generation. The effective bar rows remain identical.
+          root.exercisePolicy = true;
           root.first = PluginInstances.apiFor(root.pluginKey, root.placement);
           root.sibling = PluginInstances.apiFor(root.pluginKey, root.siblingPlacement);
-          root.phase = "ready";
+          root.phase = "policy";
         } catch (error) {
           root.fail(error);
         }
       });
+    } else if (phase === "policy") {
+      check(!first?.settingsError && !sibling?.settingsError, "policy generation must settle before acquiring overlays");
+      first = first || PluginInstances.apiFor(pluginKey, placement);
+      sibling = sibling || PluginInstances.apiFor(pluginKey, siblingPlacement);
+      if (first?.settingsReady && sibling?.settingsReady)
+        phase = "ready";
     } else if (phase === "ready" && first?.settingsReady && sibling?.settingsReady) {
       check(first !== sibling && first.settingsView.label === "global" && sibling.settingsView.label === "sibling-global", "duplicate plugin IDs have distinct placement handles");
       oldContext = first.settingsContext;
@@ -174,8 +207,6 @@ ShellRoot {
       phase = "opening-moved";
     } else if (phase === "opening-moved" && moved?.settingsReady) {
       check(moved.settingsView.label === "readded" && moved.settingsContext !== siblingContext, "moved row has a newly acquired API at its destination");
-      const component = Qt.createComponent(Qt.resolvedUrl("Scripts/dev/fixtures/plugin-placement-widget.qml"));
-      check(component.status === Component.Ready && ControlCenterWidgetRegistry.registerPluginWidget(pluginKey, component, {}), "register real control-center loader fixture");
       controlView = controlFactory.createObject(root);
       phase = "control-view";
     } else if (phase === "control-view") {

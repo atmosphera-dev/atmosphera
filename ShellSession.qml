@@ -56,10 +56,17 @@ ShellRoot {
       readonly property bool shellStateLoaded: ShellState.isLoaded
 
       SettingsWidgetPolicies {
+        id: widgetPolicies
         store: Settings.store
         settingsLoaded: Settings.isLoaded
         pluginService: Service
         pluginRegistry: Registry
+      }
+
+      Binding {
+        target: PluginInstances
+        property: "widgetPolicies"
+        value: widgetPolicies
       }
 
       Component.onCompleted: {
