@@ -118,6 +118,7 @@ Item {
     const check = search(installed, x => x.text === "Check for updates" || x.text === "Checking for updates…" || x.isChecking !== undefined);
     const rollback = search(installed, x => x.objectName === "plugin-rollback-" + key);
     const loadError = search(installed, x => x.objectName === "plugin-load-error-" + key);
+    const lifecycle = Service.lifecycleFor(key);
     const checkResult = search(installed, x => x.objectName === "plugin-update-check-result");
     return JSON.stringify({
     last,
@@ -129,6 +130,9 @@ Item {
     loadError: loadError?.visible ? loadError.text : null,
     checkResult: checkResult?.visible ? checkResult.text : null,
     loaded: Service.isPluginLoaded(key),
+    phase: lifecycle.phase,
+    generation: lifecycle.generation,
+    runtimeLabel: lifecycle.api?.settingsView.label ?? null,
     catalog: a?.version || null,
     update: Service.pluginUpdates[key] || null,
     switching: !!Service._pluginReplacements[key],

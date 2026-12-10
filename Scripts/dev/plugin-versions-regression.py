@@ -18,7 +18,7 @@ from qml_probe import inject_probe, probe_owner_path
 from workspace_guard import check_execution_paths
 
 
-def publish(catalog, version, stamp, *, broken=False, all_placements=False):
+def publish(catalog, version, stamp, *, broken=False, all_placements=False, save_on_retire=False):
     payload = catalog / "generation-probe"
     payload.mkdir(parents=True, exist_ok=True)
     manifest = dict(id=payload.name, name="Generation Probe", version=version,
@@ -31,6 +31,18 @@ def publish(catalog, version, stamp, *, broken=False, all_placements=False):
     if all_placements:
         manifest["entryPoints"].update(desktopWidget="DesktopWidget.qml", controlCenterWidget="ControlCenterWidget.qml")
         entries += ["DesktopWidget", "ControlCenterWidget"]
+    if save_on_retire:
+        manifest["entryPoints"]["main"] = "Main.qml"
+        (payload / "Main.qml").write_text('''import QtQuick
+Item {
+  required property var pluginApi
+  function saveFinalSettings() {
+    pluginApi.pluginSettings.label = "saved-by-A-on-retirement";
+    pluginApi.saveSettings();
+  }
+  Component.onDestruction: saveFinalSettings()
+}
+''')
     (payload / "manifest.json").write_text(json.dumps(manifest))
     (catalog / "registry.json").write_text(json.dumps({"plugins": [manifest]}))
     (payload / "Child.qml").write_text(f'import QtQuick\nText {{ property string stamp: "child-{stamp}" }}\n')
@@ -245,7 +257,7 @@ class Probe:
         return ok
 
     @contextmanager
-    def running(self, name):
+    def running(self, name, shell_env=None):
         with ExitStack() as cleanup:
             runtime = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="pv-", dir=os.environ["TMPDIR"])))
             bus_conf = runtime / "session.conf"
@@ -255,9 +267,9 @@ class Probe:
   <policy context="default"><allow own="*"/><allow send_destination="*"/><allow receive_sender="*"/></policy>
 </busconfig>""")
 
-            def launch(argv, log_name, stdout=None):
+            def launch(argv, log_name, stdout=None, extra_env=None):
                 log = cleanup.enter_context((self.work / log_name).open("w"))
-                proc = subprocess.Popen(argv, env=self.env, stdout=log if stdout is None else stdout, stderr=log, text=True)
+                proc = subprocess.Popen(argv, env=dict(self.env, **(extra_env or {})), stdout=log if stdout is None else stdout, stderr=log, text=True)
 
                 def stop():
                     if proc.poll() is None:
@@ -288,7 +300,7 @@ class Probe:
             config = self.config / "xdg-desktop-portal"
             config.mkdir(parents=True, exist_ok=True)
             (config / "niri-portals.conf").write_text("[preferred]\ndefault=atmosphera\n")
-            self.proc = launch(["qs", "-n", "-p", str(self.shell / "shell.qml"), "--no-color"], name + ".log")
+            self.proc = launch(["qs", "-n", "-p", str(self.shell / "shell.qml"), "--no-color"], name + ".log", extra_env=shell_env)
             self.wait("private shell ready", lambda s: s["ready"] and not s["fetching"], seconds=35, required=True)
             if name == "lifecycle":
                 launch(["/usr/lib/xdg-desktop-portal", "--replace", "--verbose"], name + "-portal.log")
@@ -588,16 +600,67 @@ class Probe:
             self.versions("1.0.0")
             self.check("flat entry removed", not (self.install / "Child.qml").exists())
 
+    def update_held_save(self, native_io):
+        config = self.config / "atmosphera"
+        preferences = config / "settings/plugins" / (self.key + ".json")
+        marker, gate, schedule = (self.work / name for name in ("held.json", "release", "schedule.json"))
+        armed = self.work / "hold-final-save"
+        os.mkfifo(gate, 0o600)
+        schedule.write_text(json.dumps({"rules": [{"phase": "rename", "file": str(preferences),
+                                                  "marker": str(marker), "gate": str(gate), "enabled": str(armed)}]}))
+        publish(self.catalog, "1.0.0", "A", save_on_retire=True)
+        with self.running("update-held", {"LD_PRELOAD": str(native_io), "ATCQ_NATIVE_SCHEDULE": str(schedule)}):
+            self.action("source")
+            self.action("local-only")
+            self.action("refresh")
+            self.wait("fixture catalog", lambda s: s["catalog"] == "1.0.0" and not s["fetching"], required=True)
+            self.action("install")
+            self.wait("installed A", lambda s: s["version"] == "1.0.0", required=True)
+            self.action("enable")
+            a = self.wait("A ready", lambda s: s["phase"] == "ready", required=True)
+            publish(self.catalog, "2.0.0", "B")
+            self.action("refresh")
+            self.wait("B offered", lambda s: s["update"] and s["update"]["availableVersion"] == "2.0.0" and not s["fetching"], required=True)
+            armed.touch()
+            try:
+                self.action("update")
+                self.wait("A final settings publication held during retirement", lambda s: marker.is_file()
+                          and s["phase"] == "retiring" and s["generation"] == a["generation"]
+                          and s["switching"] and not s["loaded"] and s["version"] == "1.0.0", required=True)
+                evidence = json.loads(marker.read_text())
+                assert evidence["pid"] == self.proc.pid and evidence["phase"] == "rename"
+                assert evidence["file"] == str(preferences)
+                assert not preferences.exists() or json.loads(preferences.read_text()).get("label") != "saved-by-A-on-retirement"
+            finally:
+                if marker.is_file():
+                    fd = os.open(gate, os.O_WRONLY | os.O_NONBLOCK)
+                    try:
+                        os.write(fd, b"0\n")
+                    finally:
+                        os.close(fd)
+            self.wait("B ready without user action", lambda s: s["phase"] == "ready"
+                      and s["generation"] > a["generation"] and s["loaded"] and not s["switching"]
+                      and s["version"] == "2.0.0" and (s["last"] or [])[:2] == ["update", True]
+                      and s["runtimeLabel"] == "saved-by-A-on-retirement", required=True)
+            assert json.loads(preferences.read_text())["label"] == "saved-by-A-on-retirement"
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", type=Path, required=True)
-    parser.add_argument("--case", choices=("store", "bar-cold-reinstall", "disable-placements", "full"), default="full")
+    parser.add_argument("--case", choices=("store", "bar-cold-reinstall", "disable-placements", "update-held-save", "full"), default="full")
+    parser.add_argument("--native-io", type=Path, help="matching ConfigQml native IO control library for update-held-save")
     args = parser.parse_args()
     workspace = args.workspace.resolve()
     source = Path(__file__).resolve().parents[2]
     check_execution_paths(parser, workspace, source=source)
+    if args.case == "update-held-save" and (not args.native_io or not args.native_io.is_file()):
+        parser.error("update-held-save requires --native-io")
     workspace.mkdir(parents=True)
+    if args.case == "update-held-save":
+        proof = Probe(workspace / "held-save", source)
+        proof.update_held_save(args.native_io.resolve())
+        return bool(proof.errors)
     if args.case == "bar-cold-reinstall":
         bar = Probe(workspace / "bar-cold-reinstall", source)
         bar.cold_reinstall_bar()
