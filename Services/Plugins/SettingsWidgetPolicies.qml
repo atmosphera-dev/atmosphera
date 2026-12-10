@@ -68,37 +68,43 @@ Scope {
   function update() {
     if (!settingsLoaded || !pluginService.initialized || !pluginService.pluginsFullyLoaded || !BarWidgetRegistry.widgets || Object.keys(BarWidgetRegistry.widgets).length === 0)
       return;
-    function entries(registry, normalize, retainInstalled) {
+    function entries(registry, entryPoint) {
+      const isBar = entryPoint === "barWidget";
       var ids = Object.keys(registry.widgets);
-      // Installed but unloadable bar plugins remain visible placeholders.
-      if (retainInstalled) {
-        for (var plugin of Object.keys(root.pluginRegistry.installedPlugins)) {
-          var id = "plugin:" + plugin;
-          if (ids.indexOf(id) === -1 && root.pluginRegistry.isPluginDownloaded(plugin))
-            ids.push(id);
-        }
+      // Disabled plugins still own their saved placement rows, independent
+      // of component registration. Enabled bar failures keep placeholders.
+      var retained = Object.create(null);
+      for (const [plugin, manifest] of Object.entries(root.pluginRegistry.installedPlugins)) {
+        const disabled = !root.pluginRegistry.isPluginEnabled(plugin);
+        if (!isBar && !(disabled && manifest.entryPoints?.[entryPoint]))
+          continue;
+        const id = "plugin:" + plugin;
+        retained[id] = disabled ? manifest.metadata || {} : null;
+        if (!ids.includes(id))
+          ids.push(id);
       }
-      return ids.map(function (key) {
+      return ids.map(function entry(key) {
+        const metadata = isBar ? registry.widgetMetadata[key] ?? retained[key] : null;
         return {
           key: key,
           available: registry.hasWidget(key),
-          retain: retainInstalled && key.startsWith("plugin:") && root.pluginRegistry.isPluginDownloaded(key.substring(7)),
-          normalize: normalize && registry.widgetMetadata[key] !== undefined,
-          defaults: normalize ? registry.widgetMetadata[key] || {} : {}
+          retain: key in retained,
+          normalize: metadata != null,
+          defaults: metadata || {}
         };
       });
     }
     var bar = {
       ready: true,
-      entries: entries(BarWidgetRegistry, true, true)
+      entries: entries(BarWidgetRegistry, "barWidget")
     };
     var shortcuts = {
       ready: true,
-      entries: entries(ControlCenterWidgetRegistry, false, false)
+      entries: entries(ControlCenterWidgetRegistry, "controlCenterWidget")
     };
     var desktop = {
       ready: true,
-      entries: entries(DesktopWidgetRegistry, false, false)
+      entries: entries(DesktopWidgetRegistry, "desktopWidget")
     };
     _submitPolicies("bar", ["bar-left", "bar-center", "bar-right"], bar);
     _submitPolicies("controlCenter", ["shortcuts-left", "shortcuts-right"], shortcuts);

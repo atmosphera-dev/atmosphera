@@ -1434,13 +1434,11 @@ Singleton {
       return;
     }
 
-    if (!root.pluginStates[pluginId]) {
-      root.pluginStates[pluginId] = {
-        enabled: enabled
-      };
-    } else {
-      root.pluginStates[pluginId].enabled = enabled;
-    }
+    var states = Object.assign({}, root.pluginStates);
+    states[pluginId] = Object.assign({}, states[pluginId], {
+                                       enabled: enabled
+                                     });
+    root.pluginStates = states;
 
     save();
     root.pluginsChanged();

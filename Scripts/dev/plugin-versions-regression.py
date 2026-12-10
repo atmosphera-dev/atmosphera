@@ -18,7 +18,7 @@ from qml_probe import inject_probe, probe_owner_path
 from workspace_guard import check_execution_paths
 
 
-def publish(catalog, version, stamp, *, broken=False):
+def publish(catalog, version, stamp, *, broken=False, all_placements=False):
     payload = catalog / "generation-probe"
     payload.mkdir(parents=True, exist_ok=True)
     manifest = dict(id=payload.name, name="Generation Probe", version=version,
@@ -27,11 +27,15 @@ def publish(catalog, version, stamp, *, broken=False):
                     tags=["Fixture"], entryPoints=dict(barWidget="BarWidget.qml", panel="Panel.qml", settings="Settings.qml"),
                     metadata=dict(settingsSchema=dict(version=1, fields={"label": dict(type="String", editorUsage="configuration")}),
                                   defaultSettings=dict(label="default")), dependencies=dict(plugins=[]))
+    entries = ["Settings", "BarWidget", "Panel"]
+    if all_placements:
+        manifest["entryPoints"].update(desktopWidget="DesktopWidget.qml", controlCenterWidget="ControlCenterWidget.qml")
+        entries += ["DesktopWidget", "ControlCenterWidget"]
     (payload / "manifest.json").write_text(json.dumps(manifest))
     (catalog / "registry.json").write_text(json.dumps({"plugins": [manifest]}))
     (payload / "Child.qml").write_text(f'import QtQuick\nText {{ property string stamp: "child-{stamp}" }}\n')
     (payload / "logic.js").write_text(f'.pragma library\nfunction tag() {{ return "js-{stamp}" }}\n')
-    for entry in ["Settings", "BarWidget", "Panel"]:
+    for entry in entries:
         qml = f'''import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
@@ -473,6 +477,57 @@ class Probe:
             self.check("manual check starts after source removal", self.action("check") == "ok")
             self.wait("manual fetch error shown", lambda s: s["checkResult"] and re.search("fail|error|unable|could not", s["checkResult"], re.I), seconds=4)
 
+    def seed_disable_placements(self):
+        config = self.config / "atmosphera"
+        settings = config / "settings"
+        settings.mkdir(parents=True)
+        (config / "settings.json").write_text(json.dumps(dict(settingsVersion=62)))
+        output = json.loads(subprocess.check_output(["niri", "msg", "--json", "outputs"], env=self.env, timeout=5))
+        screen = sorted(output)[0]
+
+        def row(label):
+            return dict(id="plugin:" + self.key, instanceSettings=dict(label=label))
+
+        documents = {
+            "bar": dict(widgets=dict(left=[dict(id="Spacer"), row("bar")], center=[], right=[])),
+            "desktopWidgets": dict(enabled=True, monitorWidgets=[dict(name=screen, widgets=[row("desktop")])]),
+            "controlCenter": dict(shortcuts=dict(left=[row("control-center")], right=[])),
+        }
+        for name, data in documents.items():
+            (settings / (name + ".json")).write_text(json.dumps(data))
+
+    def disable_placements(self):
+        self.seed_disable_placements()
+        self.env.update(GEN_DISABLE_PLACEMENTS="1", GEN_HOST_WIDGET="0")
+        publish(self.catalog, "1.0.0", "A", all_placements=True)
+        expected = {"bar": "bar", "desktop": "desktop", "controlCenter": "control-center"}
+
+        def mounted(state, labels):
+            return {view["address"]["kind"]: view["label"] for view in state["placementViews"]} == labels
+
+        with self.running("disable-placements"):
+            self.action("source")
+            self.action("local-only")
+            self.action("refresh")
+            self.wait("fixture catalog", lambda s: s["catalog"] == "1.0.0" and not s["fetching"], required=True)
+            self.action("install")
+            self.wait("installed A", lambda s: s["version"] == "1.0.0", required=True)
+            self.action("enable-retained")
+            before = self.wait("enabled with all three rendered placements", lambda s: mounted(s, expected), required=True)
+            self.check("all original placement addresses observed", len(before["placementViews"]) == 3)
+            self.action("disable")
+            disabled = self.wait("disabled runtime retires and the three views disappear",
+                                 lambda s: not (s["enabled"] or s["loaded"] or s["retiring"] or s["placementViews"]),
+                                 required=True)
+            self.check("disabled bar has no rendered placeholder", disabled["barInstances"] == 0, disabled)
+            self.check("disable keeps settings and layout rows", disabled["placementRows"] == before["placementRows"], disabled)
+            self.action("enable-retained")
+            after = self.wait("re-enabled with all three rendered placements", lambda s: mounted(s, expected))
+            self.check("re-enable leaves original rows unchanged", after.get("placementRows") == before["placementRows"], after)
+            self.check("re-enable restores the original addresses and settings",
+                       sorted(json.dumps(v, sort_keys=True) for v in after.get("placementViews", []))
+                       == sorted(json.dumps(v, sort_keys=True) for v in before["placementViews"]), after)
+
     def cold_reinstall_bar(self):
         self.env["GEN_HOST_WIDGET"] = "0"  # Exercise the natural bar, not the fixture loader.
         manifest = publish(self.catalog, "1.0.0", "A")
@@ -537,7 +592,7 @@ class Probe:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", type=Path, required=True)
-    parser.add_argument("--case", choices=("store", "bar-cold-reinstall", "full"), default="full")
+    parser.add_argument("--case", choices=("store", "bar-cold-reinstall", "disable-placements", "full"), default="full")
     args = parser.parse_args()
     workspace = args.workspace.resolve()
     source = Path(__file__).resolve().parents[2]
@@ -547,6 +602,10 @@ def main():
         bar = Probe(workspace / "bar-cold-reinstall", source)
         bar.cold_reinstall_bar()
         return bool(bar.errors)
+    if args.case == "disable-placements":
+        disable = Probe(workspace / "disable", source)
+        disable.disable_placements()
+        return bool(disable.errors)
     errors = check_store(workspace / "store", source)
     if args.case == "store":
         return bool(errors)

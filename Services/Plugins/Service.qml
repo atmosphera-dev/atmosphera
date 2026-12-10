@@ -1458,12 +1458,8 @@ Singleton {
             }
 
             function _disablePlugin(compositeKey) {
-              // Remove plugin widget from bar before unloading
-              var widgetId = "plugin:" + compositeKey;
-              removeWidgetFromBar(widgetId);
-
               Registry.setPluginEnabled(compositeKey, false);
-              unloadPlugin(compositeKey);
+              unloadPlugin(compositeKey, true);
 
               root.pluginDisabled(compositeKey);
               return true;

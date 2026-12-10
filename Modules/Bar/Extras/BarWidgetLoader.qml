@@ -117,7 +117,9 @@ Item {
   // unloadable keeps its slot: the placeholder renders until the real
   // widget returns (mark-and-remember, no deletion from the layout).
   readonly property var _registeredComponent: BarWidgetRegistry.getWidget(root.widgetId)
-  readonly property bool _pluginUnavailable: root._isPlugin && !_registeredComponent && Registry.isPluginDownloaded(root.widgetId.substring(7))
+  readonly property string _pluginKey: root._isPlugin ? root.widgetId.substring(7) : ""
+  readonly property bool _pluginDisabled: root._isPlugin && Registry.isPluginDownloaded(root._pluginKey) && !Registry.isPluginEnabled(root._pluginKey)
+  readonly property bool _pluginUnavailable: root._isPlugin && !root._pluginDisabled && !_registeredComponent && Registry.isPluginDownloaded(root._pluginKey)
 
   // Listen for plugin widget registry changes to force reload — in BOTH
   // directions (real widget when the plugin returns, placeholder when its
@@ -287,7 +289,7 @@ Item {
 
   // Error handling
   Component.onCompleted: {
-    if (!BarWidgetRegistry.hasWidget(widgetId) && !root._pluginUnavailable) {
+    if (!BarWidgetRegistry.hasWidget(widgetId) && !root._pluginUnavailable && !root._pluginDisabled) {
       Logger.w("BarWidgetLoader", "Widget not found in registry:", widgetId);
     }
   }
