@@ -190,6 +190,7 @@ def check_store(workspace, source):
 class Probe:
     def __init__(self, workspace, source):
         self.work = workspace
+        self.source = source
         self.catalog = workspace / "catalog"
         self.shell = workspace / "shell"
         self.config = workspace / "config"
@@ -472,6 +473,55 @@ class Probe:
             self.check("manual check starts after source removal", self.action("check") == "ok")
             self.wait("manual fetch error shown", lambda s: s["checkResult"] and re.search("fail|error|unable|could not", s["checkResult"], re.I), seconds=4)
 
+    def cold_reinstall_bar(self):
+        self.env["GEN_HOST_WIDGET"] = "0"  # Exercise the natural bar, not the fixture loader.
+        manifest = publish(self.catalog, "1.0.0", "A")
+        bar_source = self.catalog / manifest["id"] / "BarWidget.qml"
+        text = bar_source.read_text()
+        bar_source.write_text(text.replace(
+            ' + Logic.tag()',
+            ' + Logic.tag() + "|" + (root.pluginApi?.settingsView.label ?? "") + "|" + root.sectionWidgetIndex',
+        ))
+        config = self.config / "atmosphera"
+        settings = config / "settings"
+        settings.mkdir(parents=True)
+        widget_id = "plugin:" + self.key
+        retained = dict(id=widget_id, instanceSettings=dict(label="kept-cold-reinstall"))
+        bar_path = settings / "bar.json"
+        bar_path.write_text(json.dumps(dict(widgets=dict(left=[], center=[], right=[dict(id="Spacer"), retained]))))
+        (config / "settings.json").write_text(json.dumps(dict(settingsVersion=67)))
+        (config / "plugins.json").write_text(json.dumps(dict(version=6,
+            sources=[dict(name="Fixture", url=self.catalog.as_uri(), enabled=True)],
+            states={self.key: dict(enabled=True, sourceUrl=self.catalog.as_uri())})))
+        store = ["python3", "-B", str(self.source / "Scripts/python/plugin-install-store.py")]
+        root = config / "plugins"
+        snapshot = json.dumps(dict(kind="local", path=str(self.catalog)))
+        subprocess.run([*store, "stage", str(root), self.key, snapshot], check=True, timeout=10)
+        subprocess.run([*store, "activate", str(root), self.key, "1.0.0", ""], check=True, timeout=10)
+        initial_environment = self.env.copy()
+
+        def visible_bar(state):
+            widget = state["widget"]
+            return (widget and widget["visible"]
+                    and widget["label"] == "BarWidget-A|child-A|js-A|kept-cold-reinstall|1")
+
+        with self.running("before-uninstall"):
+            self.wait("installed plugin renders its saved bar widget", visible_bar, required=True)
+            self.action("uninstall")
+            self.wait("runtime and install removed", lambda s: not (s["loaded"] or s["version"]), required=True)
+        self.env = initial_environment
+        with self.running("after-restart"):
+            self.wait("absent widget not projected on restart", lambda s: not s["placements"], required=True)
+            saved = json.loads(bar_path.read_text())["widgets"]["right"][1]
+            self.check("absent widget remains on disk at the old address", saved == retained, saved)
+            self.action("refresh")
+            self.wait("fixture catalog", lambda s: s["catalog"] == "1.0.0" and not s["fetching"], required=True)
+            self.action("install")
+            self.wait("reinstall restores runtime and effective Settings row",
+                      lambda s: s["loaded"] and len(s["placements"]) == 1
+                      and s["placements"][0]["instanceSettings"] == retained["instanceSettings"], required=True)
+            self.wait("natural bar remounts widget at the saved index with its instance setting", visible_bar, required=True)
+
     def migrate(self):
         manifest = publish(self.catalog, "1.0.0", "A")
         config = self.config / "atmosphera"
@@ -487,12 +537,16 @@ class Probe:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", type=Path, required=True)
-    parser.add_argument("--case", choices=("store", "full"), default="full")
+    parser.add_argument("--case", choices=("store", "bar-cold-reinstall", "full"), default="full")
     args = parser.parse_args()
     workspace = args.workspace.resolve()
     source = Path(__file__).resolve().parents[2]
     check_execution_paths(parser, workspace, source=source)
     workspace.mkdir(parents=True)
+    if args.case == "bar-cold-reinstall":
+        bar = Probe(workspace / "bar-cold-reinstall", source)
+        bar.cold_reinstall_bar()
+        return bool(bar.errors)
     errors = check_store(workspace / "store", source)
     if args.case == "store":
         return bool(errors)

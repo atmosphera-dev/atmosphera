@@ -109,8 +109,7 @@ Item {
     readonly property int capsuleBorderWidth: Style.capsuleBorderWidth
   }
 
-  // Bar widgets (per-screen) - initial configuration
-  // Note: Updates are handled via Connections to BarService.widgetsRevisionChanged
+  // Effective bar widgets (per-screen)
   readonly property var barWidgets: Settings.getBarWidgetsForScreen(screen?.name)
 
   // Stable ListModels for each section - prevents Repeater recreation on settings changes
@@ -169,6 +168,16 @@ Item {
     function onWidgetsRevisionChanged() {
       Logger.d("Bar", "onWidgetsRevisionChanged, revision:", BarService.widgetsRevision, "screen:", root.screen?.name);
       Qt.callLater(root._syncFromRevision);
+    }
+  }
+
+  // Registry notifications can precede the settings worker's policy projection.
+  // Reconcile when Settings publishes the actual rows, too.
+  Connections {
+    target: Settings
+    function onEffectiveSettingsChanged(section) {
+      if (section === "bar")
+        Qt.callLater(root._syncFromRevision);
     }
   }
 
