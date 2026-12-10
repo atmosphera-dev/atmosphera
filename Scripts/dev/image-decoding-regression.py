@@ -26,13 +26,13 @@ from image_decoding_bus import address_for, private_bus
 from qml_probe import bootstrap_fixture
 
 
-CASES = ('red', 'icons-red', 'icons', 'artwork-red', 'artwork', 'launcher-red', 'launcher', 'text-red', 'text', 'cache-clear-red', 'cache-clear', 'remote-red', 'wizard-red', 'cache-red', 'cache', 'cache-read-red', 'cache-read', 'producer-capture', 'producer-retirement-red', 'notification-adapter', 'notification-service-red', 'notification-service', 'notification-body', 'wallpaper-wizard', 'wallpaper-remote', 'owner', 'source-admission', 'download-burst', 'legacy', 'backdrops', 'rounded', 'wallpaper-admission', 'wallpaper-setup', 'wallpaper-scan', 'wallpaper-gallery', 'desktop-wallpaper', 'parallax-wallpaper', 'chooser', 'chooser-wallpaper', 'shell', 'plugins', 'packaging', 'all', 'review-results')
+CASES = ('red', 'icons-red', 'icons', 'artwork-red', 'artwork', 'launcher-red', 'launcher', 'text-red', 'text', 'cache-clear-red', 'cache-clear', 'wizard-red', 'cache-red', 'cache', 'cache-read-red', 'cache-read', 'producer-capture', 'producer-retirement-red', 'notification-adapter', 'notification-service-red', 'notification-service', 'notification-body', 'wallpaper-wizard', 'wallpaper-remote', 'owner', 'source-admission', 'download-burst', 'legacy', 'backdrops', 'rounded', 'wallpaper-admission', 'wallpaper-setup', 'wallpaper-scan', 'desktop-wallpaper', 'parallax-wallpaper', 'chooser', 'chooser-wallpaper', 'shell', 'plugins', 'packaging', 'all', 'review-results')
 ERRORS = re.compile(r'ReferenceError|TypeError|SyntaxError|Cannot assign|Unable to assign|Binding loop|'
                     r'Failed to load configuration|is not installed|Component is not ready|'
                     r'completion callback threw|Wallpaper settlement callback failed|Completion callback failed for request')
 GROUPS = {
     'chooser-wallpaper': ('chooser', 'legacy', 'backdrops', 'wallpaper-admission', 'wallpaper-setup',
-                          'wallpaper-wizard', 'wallpaper-scan', 'wallpaper-gallery', 'wallpaper-remote',
+                          'wallpaper-wizard', 'wallpaper-scan', 'wallpaper-remote',
                           'desktop-wallpaper', 'parallax-wallpaper'),
     'shell': ('rounded', 'icons', 'artwork', 'launcher', 'text', 'producer-capture', 'notification-adapter',
               'notification-service', 'notification-body', 'cache', 'cache-read', 'cache-clear'),
@@ -227,7 +227,7 @@ class Run:
             defaults['colorSchemes'].update(darkMode=True, useWallpaperColors=False)
         if self.args.case == 'wallpaper-browse-root':
             defaults['wallpaper'].update(directory=str(inputs / 'main'), enabled=True, viewMode='browse',
-                                         automationEnabled=False, enableMultiMonitorDirectories=False, useWallhaven=False)
+                                         automationEnabled=False, enableMultiMonitorDirectories=False)
         if self.args.case == 'wallpaper-admission':
             defaults['wallpaper'].update(enabled=True, useSolidColor=False, linkLightAndDarkWallpapers=False,
                                          setWallpaperOnAllMonitors=False, automationEnabled=False)
@@ -399,10 +399,8 @@ class Run:
                 'Services/UI/WallpaperService.qml', 'Services/UI/SetupService.qml') if (shell / p).is_file()]
         if self.args.case == 'wallpaper-scan':
             lint_paths += [str(shell / 'Services/UI/WallpaperService.qml')]
-        if self.args.case == 'wallpaper-gallery':
-            lint_paths += [str(shell / 'Modules/Panels/Wallpaper/WallpaperPanel.qml')]
         if self.args.case == 'wallpaper-remote':
-            lint_paths += [str(shell / p) for p in ('Services/UI/WallhavenService.qml', 'Services/UI/WallpaperService.qml',
+            lint_paths += [str(shell / p) for p in ('Services/UI/WallpaperService.qml',
                 'Services/UI/ImageCacheService.qml', *owner_paths, 'Modules/Panels/Wallpaper/WallpaperPanel.qml')]
         if self.args.case in ('desktop-wallpaper', 'parallax-wallpaper'):
             lint_paths += [str(shell / p) for p in ('Modules/Background/Background.qml', 'Modules/Background/Overview.qml')]
@@ -978,96 +976,6 @@ class Run:
                            and snapshot['current'].endswith('/Motion.webp') and width > 0 and height > 0 and expected,
                            dict(width=width, height=height, nontransparent=nontransparent, snapshot=snapshot))
 
-    def wallpaper_gallery(self):
-        installed = self.command(['pacman', '-Q', 'qt6-imageformats']).returncode == 0
-        self.check('genuine-qt-webp-package-condition', installed == (self.args.qt_webp == 'present'), dict(installed=installed))
-        inputs = self.work/'fixtures'
-        manifest = create_fixtures(inputs, self.commands)
-        (self.out/'fixture-manifest.json').write_text(json.dumps(manifest, indent=2)+'\n')
-        gallery = inputs/'gallery'
-        gallery.mkdir()
-        for index, name in enumerate(('Motion.webp', 'Corrupt.webp', 'Still.heic')):
-            shutil.copyfile(inputs/name, gallery/f'{index}-{name}')
-        fixture = self.args.source/'Scripts/dev/fixtures/image-decoding/wallpaper-gallery.qml'
-        module = self.out/'wallpaper-gallery-readiness.js'
-        shutil.copyfile(fixture.with_name(module.name), module)
-        # The synthesized entry lives at the root of the product copy, but
-        # its helper belongs to the fixture, not to the chosen baseline.
-        fixture_text = fixture.read_text().replace(f'import "{module.name}"', f'import "{module.as_uri()}"')
-        requests = []
-        stopping = threading.Event()
-        bad_released = threading.Event()
-
-        def wait_for_motion_capture():
-            # Keep the corrupt request in flight until the fixture has actually
-            # recorded a motion preview. This forces independent readiness order.
-            captures = self.out/'wallpaper-gallery'
-            while not stopping.is_set():
-                if next(captures.glob('remote-image-0-*.png'), None) is not None:
-                    bad_released.set()
-                    return True
-                stopping.wait(0.02)
-            return False
-
-        class Handler(BaseHTTPRequestHandler):
-            def do_GET(self):
-                requests.append(self.path)
-                mapping = {'/motion.jpg':'Motion.webp', '/bad.jpg':'Corrupt.webp', '/heic.jpg':'Still.heic'}
-                name = mapping.get(self.path)
-                if not name:
-                    self.send_error(404)
-                    return
-                if self.path == '/bad.jpg' and not wait_for_motion_capture():
-                    return
-                data = (inputs/name).read_bytes()
-                self.send_response(200)
-                self.send_header('Content-Type', 'image/jpeg')
-                self.send_header('Content-Length', str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
-            def log_message(self, *args):
-                pass
-        server = ThreadingHTTPServer(('127.0.0.1',0),Handler)
-        thread = threading.Thread(target=server.serve_forever)
-        thread.start()
-        try:
-            result, output = self.qt(self.args.baseline_source or self.args.source,
-                fixture, inputs, 'wallpaper-gallery',
-                dict(IMAGE_GALLERY_URL='http://127.0.0.1:'+str(server.server_port)),
-                fixture_text=fixture_text)
-        finally:
-            stopping.set()
-            server.shutdown()
-            server.server_close()
-            thread.join()
-        (self.out/'http-requests.json').write_text(json.dumps(requests,indent=2)+'\n')
-        self.check('wallpaper-gallery-corrupt-response-follows-motion-capture', bad_released.is_set(), requests)
-        for cohort in ('local','remote'):
-            motion = [row for row in result['snapshots'] if row['cohort'] == cohort and row['index'] == 0]
-            centers = [pixel(path) for path in output.glob(cohort+'-image-0-*.png')]
-            self.check('wallpaper-gallery-'+cohort+'-static-frame-zero',len(motion) == 11
-                       and all(row['status'] == 1 and row['animationIntent'] == 'still' for row in motion)
-                       and centers == [list(COLORS[0])]*11, dict(rows=motion,centers=centers))
-            heic = [row for row in result['snapshots'] if row['cohort'] == cohort and row['index'] == 2]
-            heic_pixels = [pixel(path) for path in output.glob(cohort+'-image-2-*.png')]
-            self.check('wallpaper-gallery-'+cohort+'-heic-pixels',len(heic) == 1 and heic[0]['status'] == 1
-                       and len(heic_pixels) == 1 and max(abs(a-b) for a,b in zip(heic_pixels[0],COLORS[0])) <= 8,heic)
-            failed = [row for row in result['snapshots'] if row['cohort'] == cohort and row['index'] == 1]
-            self.check('wallpaper-gallery-'+cohort+'-honest-failure',len(failed) == 1 and failed[0]['status'] == 3
-                       and failed[0]['reason'],failed)
-            width,height,pixels = read_png(output/(cohort+'-failure-tile.png'))
-            # The warning badge is anchored to the lower right of the preview.
-            # Exclude the filename and decorative chrome to its left, then count
-            # equivalent opaque warning pixels in the composited tile.
-            badge = (pixels[(y*width+x)*4:(y*width+x+1)*4]
-                     for y in range(height//2,height) for x in range(3*width//4,width))
-            warning = red_warning_coverage(badge, result['warningColor'])
-            self.check('wallpaper-gallery-'+cohort+'-unobscured-warning',warning > 10,
-                       dict(warningCoverage=warning,color=result['warningColor'],width=width,height=height))
-        self.check('wallpaper-gallery-real-http-misleading-types',set(requests) == {'/motion.jpg','/bad.jpg','/heic.jpg'},requests)
-        self.check('wallpaper-gallery-close-retires-presentations', result['retired'], result)
-        return result
-
     def wallpaper_scan(self):
         installed = self.command(['pacman', '-Q', 'qt6-imageformats']).returncode == 0
         self.check('genuine-qt-webp-package-condition', installed == (self.args.qt_webp == 'present'), dict(installed=installed))
@@ -1075,18 +983,18 @@ class Run:
         manifest = create_fixtures(inputs, self.commands)
         (self.out/'fixture-manifest.json').write_text(json.dumps(manifest, indent=2)+'\n')
         names = ['Still.webp', 'Still.avif', 'Still.heic', 'Still.tiff', 'frame-0.png']
-        pool_name = 'pool "quoted" [literal] ü:dir'
+        literal_directory = 'directory "quoted" [literal] ü:dir'
         special_names = [' space .png', 'pipe|name.png', 'line\nbreak.png', '-leading.png']
-        for directory in ('scan-main', 'pool-simple', pool_name, 'scan-next', 'browse-only', 'empty'):
+        for directory in ('scan-main', literal_directory, 'scan-next', 'browse-only', 'empty'):
             (inputs/directory).mkdir()
         for name in names:
-            shutil.copyfile(inputs/name, inputs/'pool-simple'/name)
+            shutil.copyfile(inputs/name, inputs/'scan-main'/name)
         for name in special_names:
-            shutil.copyfile(inputs/'frame-0.png', inputs/pool_name/name)
+            shutil.copyfile(inputs/'frame-0.png', inputs/literal_directory/name)
         shutil.copyfile(inputs/'frame-0.png', inputs/'scan-main/main.png')
         shutil.copyfile(inputs/'frame-1.png', inputs/'scan-next/next.png')
         shutil.copyfile(inputs/'frame-2.png', inputs/'browse-only/browse.png')
-        (inputs/'pool-simple/trap.png').mkdir()
+        (inputs/'scan-main/trap.png').mkdir()
         shim = self.work/'scan-scheduling'
         shim.mkdir()
         executable = shim/'find'
@@ -1101,34 +1009,27 @@ os.execv('/usr/bin/find', ['find', *args])
 ''')
         executable.chmod(0o755)
         argv_log = self.out/'scan-argv.jsonl'
-        source = self.args.baseline_source or self.args.source
-        result, output = self.qt(source, self.args.source/'Scripts/dev/fixtures/image-decoding/wallpaper-scan.qml',
+        result, output = self.qt(self.args.source, self.args.source/'Scripts/dev/fixtures/image-decoding/wallpaper-scan.qml',
                                  inputs, 'wallpaper-scan', dict(PATH=str(shim)+':'+os.environ['PATH'],
-                                 IMAGE_SCAN_ARGV=str(argv_log), IMAGE_SCAN_POOL=pool_name,
-                                 IMAGE_SCAN_BASELINE='1' if self.args.baseline_source else '0'))
+                                 IMAGE_SCAN_ARGV=str(argv_log), IMAGE_SCAN_DIRECTORY=literal_directory))
         stages = {row['name']:row for row in result['snapshots']}
-        expected = {str(inputs/'scan-main/main.png'), *(str(inputs/'pool-simple'/name) for name in names)}
-        if self.args.baseline_source is not None:
-            actual = set(stages['union']['paths'])
-            self.check('old-wallpaper-scan-loses-part-of-the-union', list(stages) == ['union']
-                       and bool(actual) and actual < expected, stages['union'], red=True)
-            return result
-        self.check('wallpaper-scan-publishes-complete-main-pool-union', set(stages['union']['paths']) == expected,
-                   stages['union'])
+        expected = {str(inputs/'scan-main/main.png'), *(str(inputs/'scan-main'/name) for name in names)}
+        self.check('wallpaper-scan-publishes-complete-configured-directory', set(stages['configured']['paths']) == expected,
+                   stages['configured'])
         self.check('wallpaper-scan-browse-never-cancels-publication', set(stages['browse']['paths']) == expected
                    and result['browse'] == [str(inputs/'browse-only/browse.png')], result)
-        special = {str(inputs/pool_name/name) for name in special_names}
-        self.check('wallpaper-scan-literal-argv-preserves-all-path-bytes', set(stages['literal']['paths']) == expected | special,
+        special = {str(inputs/literal_directory/name) for name in special_names}
+        self.check('wallpaper-scan-literal-argv-preserves-all-path-bytes', set(stages['literal']['paths']) == special,
                    stages['literal'])
-        self.check('wallpaper-scan-new-refresh-retires-old-union', stages['latest']['paths'] == [str(inputs/'scan-next/next.png')],
+        self.check('wallpaper-scan-new-refresh-retires-old-scan', stages['latest']['paths'] == [str(inputs/'scan-next/next.png')],
                    stages['latest'])
         self.check('wallpaper-scan-empty-refresh-settles', not stages['empty']['paths'], stages['empty'])
         self.check('wallpaper-scan-counts-settle-without-negative-values', all(row['count'] >= 0 for row in result['counts'])
                    and all(row['count'] == 0 for row in result['snapshots']), result['counts'])
-        self.check('wallpaper-scan-union-publishes-once', all(sum(event['stage'] == stage for event in result['events']) == 1
+        self.check('wallpaper-scan-publishes-once', all(sum(event['stage'] == stage for event in result['events']) == 1
                    for stage in (1,2,3,4,5)), result['events'])
         rows = [json.loads(line) for line in argv_log.read_text().splitlines()]
-        self.check('wallpaper-scan-real-find-literal-arguments', any(str(inputs/pool_name) in row['argv'] for row in rows)
+        self.check('wallpaper-scan-real-find-literal-arguments', any(str(inputs/literal_directory) in row['argv'] for row in rows)
                    and all('sh' not in row['argv'] and '-c' not in row['argv'] for row in rows), rows)
         self.check('wallpaper-scan-owned-processes-retired', all(not Path('/proc/'+str(row['pid'])).exists() for row in rows), rows)
         return result
@@ -1187,42 +1088,30 @@ os.execv('/usr/bin/find', ['find', *args])
     def wallpaper_pickers(self):
         inputs = self.work / 'fixtures'
         create_fixtures(inputs, self.commands)
-        pool, nested, main, hidden = ('pool/same #%.png', 'main/nested/nested.png', 'main/same #%.png', 'main/.hidden.png')
-        for name in (pool, nested, main, hidden):
+        favorite, nested, main, hidden = ('main/favorite/same #%.png', 'main/nested/nested.png', 'main/same #%.png', 'main/.hidden.png')
+        for name in (favorite, nested, main, hidden):
             path = inputs / name
             path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(inputs / 'frame-1.png', path)
         fixture = self.args.source / 'Scripts/dev/fixtures/image-decoding/wallpaper-pickers.qml'
-        source = self.args.baseline_source or self.args.source
         with private_bus(self.profile, self.out) as address:
-            result, _ = self.qt(source, fixture, inputs, 'wallpaper-pickers', dict(DBUS_SESSION_BUS_ADDRESS=address))
+            result, _ = self.qt(self.args.source, fixture, inputs, 'wallpaper-pickers', dict(DBUS_SESSION_BUS_ADDRESS=address))
         self.check('picker-probe-reached-end', result['error'] == '', result)
         snapshots = result['snapshots']
         replies = result['replies']
-        recursive = [str(inputs / name) for name in (pool, nested, main)]
-        if self.args.baseline_source:
-            row = snapshots['recursive']
-            self.check('old-pickers-disagree-with-no-carousel-ipc', set(row['panel']) == set(recursive)
-                       and row['wizard'] != row['panel'] and not row['carousel'] and not result['action']
-                       and replies['open']['text'] == 'Target not found.' and not replies['open']['diagnostic'],
-                       result, red=True)
-            return
+        recursive = [str(inputs / name) for name in (favorite, nested, main)]
         before = result['wizardBeforeFavorite']
         self.check('picker-wizard-reorders-while-open', set(before) == set(recursive) and before[0] != recursive[0]
                    and snapshots['recursive']['wizard'] == recursive, dict(before=before, after=snapshots['recursive']['wizard']))
-        search = result['search']
-        self.check('gallery-search-keeps-favorites-first', search.get('matches') == [recursive[0], recursive[2]], search)
-        self.check('gallery-favorite-partition-keeps-other-order', search.get('partition') == [
-            recursive[0] + ':false', recursive[2] + ':false', recursive[0] + ':true'], search)
         for key in ('recursive', 'hidden', 'infinite'):
             row = snapshots[key]
-            self.check('picker-list-' + key, row['panel'] == row['wizard'] == row['carousel']
-                       and row['panel'][0] == recursive[0]
-                       and set(row['panel']) == set(recursive + ([] if key == 'recursive' else [str(inputs / hidden)]))
+            self.check('picker-list-' + key, row['wizard'] == row['carousel']
+                       and row['carousel'][0] == recursive[0]
+                       and set(row['carousel']) == set(recursive + ([] if key == 'recursive' else [str(inputs / hidden)]))
                        and row['carouselScreen'] == result['monitor'] and row['carouselUrl'].endswith('/same%20%23%25.png'), row)
         self.check('carousel-mode-keeps-highlight', snapshots['infinite']['highlight'] == result['highlighted']
                    and result['highlighted'] != recursive[0], result)
-        self.check('pickers-apply-to-selected-slot', result['applied'] == dict(carousel=recursive[0], panel=recursive[2],
+        self.check('pickers-apply-to-selected-slot', result['applied'] == dict(carousel=recursive[0],
                    wizard=recursive[1], light=str(inputs / 'frame-1.png')), result['applied'])
         if result['secondMonitor']:
             seed = str(inputs / 'frame-2.png')
@@ -1233,10 +1122,10 @@ os.execv('/usr/bin/find', ['find', *args])
                    and all(replies[name]['code'] == 0 and replies[name]['text'] == text and not replies[name]['diagnostic']
                            for name, text in expected.items()), replies)
         cleared = result['wizardDirectoryClear']
-        self.check('wizard-empty-directory-hides-active-pool',
+        self.check('wizard-empty-directory-hides-library-entries',
                    cleared['before'] == snapshots['hidden']['wizard'] and recursive[0] in cleared['before']
                    and cleared['immediate'] == cleared['refreshed'] == []
-                   and cleared['directory'] == '' and cleared['shared'] == [recursive[0]], cleared)
+                   and cleared['directory'] == '' and cleared['shared'] == [], cleared)
         slot = result['invalidAppearance']
         before, after = slot['before'], slot['after']
         self.check('invalid-picker-slot-applies-picture-and-favorite-in-active-slot',
@@ -1818,34 +1707,6 @@ os.execv('/usr/bin/find', ['find', *args])
         self.check('remote-final-lifetime-quiescence', self.wallpaper_quiet(result)
                    and not self.retired_acquisitions('remote'), result)
         (self.out/'http-requests.json').write_text(json.dumps(requests, indent=2)+'\n')
-
-    def remote_red(self):
-        inputs = self.work / 'fixtures'
-        manifest = create_fixtures(inputs, self.commands)
-        (self.out / 'fixture-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
-        class Handler(BaseHTTPRequestHandler):
-            def do_GET(self):
-                data = (inputs / 'Corrupt.webp').read_bytes()
-                self.send_response(200)
-                self.send_header('Content-Type', 'image/jpeg')
-                self.end_headers()
-                self.wfile.write(data)
-            def log_message(self, *_):
-                pass
-        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
-        thread = threading.Thread(target=server.serve_forever)
-        thread.start()
-        try:
-            result, output = self.qt(self.args.baseline_source or self.args.source,
-                self.args.source / 'Scripts/dev/fixtures/image-decoding/remote-red.qml', inputs, 'remote-red',
-                dict(IMAGE_REMOTE_URL=f'http://127.0.0.1:{server.server_port}'))
-        finally:
-            server.shutdown()
-            thread.join()
-            server.server_close()
-        self.check('wallhaven-invalid-bytes-published-as-download-success', result['done'] and result['result']['success']
-                   and Path(result['result']['path']).read_bytes() == (inputs / 'Corrupt.webp').read_bytes()
-                   and result['imageStatus'] == 3, result, red=True)
 
     def cache_contract(self):
         from image_decoding_cache_fixtures import target, thumbnail
@@ -2759,8 +2620,6 @@ def execute(args, profile):
             run.aggregate()
         elif args.case == 'red':
             run.red()
-        elif args.case == 'remote-red':
-            run.remote_red()
         elif args.case == 'wallpaper-remote':
             run.wallpaper_remote()
         elif args.case in ('wallpaper-wizard', 'wizard-red'):
@@ -2811,8 +2670,6 @@ def execute(args, profile):
             run.wallpaper_pickers()
         elif args.case == 'wallpaper-browse-root':
             run.wallpaper_browse_root()
-        elif args.case == 'wallpaper-gallery':
-            run.wallpaper_gallery()
         elif args.case == 'notification-body':
             run.notification_body()
         elif args.case == 'desktop-wallpaper':

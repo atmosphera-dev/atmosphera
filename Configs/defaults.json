@@ -263,7 +263,7 @@
     "useOriginalImages": false,
     "overviewBlur": 0.4,
     "overviewTint": 0.6,
-    "useWallhaven": false,
+    "source": "",
     "wallhavenQuery": "",
     "wallhavenSorting": "relevance",
     "wallhavenOrder": "desc",
@@ -275,7 +275,6 @@
     "wallhavenResolutionWidth": "",
     "wallhavenResolutionHeight": "",
     "sortOrder": "name",
-    "monitorPools": [],
     "favorites": []
   },
   "appLauncher": {

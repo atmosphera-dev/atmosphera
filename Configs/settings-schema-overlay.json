@@ -235,7 +235,6 @@
     {"path": ["wallpaper", "monitorDirectories"], "type": "List", "machineLocal": true, "element": {"type": "Record", "fields": {"name": {"type": "String"}, "directory": {"type": "String"}, "wallpaper": {"type": "String", "optional": true}}}},
     {"path": ["wallpaper", "transitionType"], "ref": "strings"},
     {"path": ["wallpaper", "retiredPlugins"], "ref": "strings", "machineLocal": true},
-    {"path": ["wallpaper", "monitorPools"], "type": "List", "machineLocal": true, "element": {"type": "Record", "fields": {"name": {"type": "String"}, "pools": {"type": "List", "element": {"type": "Record", "fields": {"id": {"type": "String"}, "active": {"type": "Boolean", "optional": true}, "rotate": {"type": "Boolean", "optional": true}}}}}}},
     {"path": ["wallpaper", "favorites"], "type": "List", "element": {"type": "Record", "fields": {"path": {"type": "String"}, "appearance": {"type": "String", "optional": true}, "colorScheme": {"type": "String", "optional": true}, "darkMode": {"type": "Boolean", "optional": true}, "useWallpaperColors": {"type": "Boolean", "optional": true}, "generationMethod": {"type": "String", "optional": true}, "paletteColors": {"ref": "strings", "optional": true}}}},
     {"path": ["appLauncher", "pinnedApps"], "ref": "strings"},
     {"path": ["controlCenter", "shortcuts", "left"], "ref": "widgets"},

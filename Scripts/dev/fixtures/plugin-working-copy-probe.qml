@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import qs.Commons
+import qs.Modules.Panels.Wallpaper
 import qs.Services.Plugins
 import qs.Services.UI
 
@@ -11,12 +12,15 @@ ShellRoot {
   readonly property string otherId: "working-copy-control"
   readonly property string installed: Settings.configDir + "plugins/" + pluginId + "/1.0.0"
   readonly property string revisions: Quickshell.env("WORKING_COPY_TEST_REVISIONS")
-  readonly property string copyA: revisions + '/revision "A"#1'
+  readonly property string copyA: revisions + '/revision "A"#1%'
   readonly property string copyB: revisions + '/revision "B"'
   property string phase: "base"
   property var other: null
   property int reloads: 0
   property var firstRuntime: null
+  property string outputName: "Virtual-1"
+  property string query: "initial"
+  property var targetResults: null
 
   SettingsBootstrap {}
   Window {
@@ -25,6 +29,18 @@ ShellRoot {
     height: 120
     visible: true
     title: "Plugin working-copy regression"
+
+    WallpaperSourceView {
+      id: wallpapers
+      anchors.fill: parent
+      source: WallpaperSources.sourceForKey(root.pluginId)
+      screenName: root.outputName
+      filterText: root.query
+      active: !!source
+      allOutputs: false
+      appearance: "dark"
+      hostId: "working-copy-wallpaper"
+    }
   }
 
   function check(ok, message) {
@@ -62,8 +78,10 @@ ShellRoot {
     const set = IconRegistry.iconSets[root.pluginId];
     const glyph = IconRegistry.resolve("working-copy-test");
     root.check(set?.fontName && glyph?.char === icon && glyph.fontFamily === set.fontName, "icon and plugin font resolved from " + dir);
-    const pools = WallpaperProviderRegistry.availablePools().filter(pool => pool.pluginId === root.pluginId);
-    root.check(pools.length === 1 && pools[0].label === label && pools[0].dir === dir, "one wallpaper pool serves " + dir);
+    checkRuntime(wallpapers.item, dir, label);
+    const views = Service.pluginSurfaces(root.pluginId).filter(row => row.entryPoint === "wallpapers");
+    root.check(views.length === 1 && views[0].revisionId === dir && views[0].status === "instantiated", "one mounted wallpaper revision serves " + dir);
+    root.check(wallpapers.item.screenName === root.outputName && wallpapers.item.filterText === root.query && wallpapers.item.active, "current context delivered: " + label);
   }
 
   Component.onCompleted: Service.pluginContainer = surface.contentItem
@@ -76,6 +94,7 @@ ShellRoot {
     }
     function onPluginUnloaded(id) {
       root.check(id !== root.otherId, "unrelated runtime was not retired");
+      root.check(!Service.pluginSurfaces(id).some(row => row.entryPoint === "wallpapers"), "unload removed the mounted observation before publication");
     }
   }
 
@@ -86,23 +105,56 @@ ShellRoot {
     onTriggered: {
       if (root.other !== null)
         root.check(root.snapshotOther() === root.other, "unrelated directory and URLs unchanged throughout");
+      if (root.phase === "disable") {
+        root.check(!wallpapers.item && !WallpaperSources.sourceForKey(root.pluginId), "disable removes the mounted view and source row");
+        root.pass("disable");
+        root.pass("untouched");
+        root.phase = "done";
+        Qt.exit(0);
+        return;
+      }
       if (!Service.canPresentPlugin(root.pluginId))
         return;
       const view = Service.getPluginAPI(root.pluginId)?.mainInstance;
-      if (!view?.imageReady)
+      if (!view?.imageReady || !wallpapers.item?.imageReady)
         return;
       if (root.phase === "base") {
         if (!Service.canPresentPlugin(root.otherId))
           return;
+        if (!root.targetResults) {
+          root.targetResults = {};
+          const api = wallpapers.item.pluginApi.wallpaper;
+          api.request("", {
+                        screen: "other-output",
+                        slot: "light",
+                        scope: "output"
+                      }, result => root.targetResults.conflict = result);
+          api.request("", {
+                        screen: root.outputName,
+                        slot: "dark"
+                      }, result => root.targetResults.match = result);
+          api.request("", undefined, result => root.targetResults.defaultTarget = result);
+          return;
+        }
+        if (!root.targetResults.conflict || !root.targetResults.match || !root.targetResults.defaultTarget)
+          return;
+        root.check(root.targetResults.conflict.ok === false && root.targetResults.conflict.reason === "target-conflict", "conflicting mounted destination refused: " + JSON.stringify(root.targetResults));
+        root.check(root.targetResults.match.reason === "empty-source" && root.targetResults.defaultTarget.reason === "empty-source", "default and same-target reach writer");
+        root.pass("targets");
         root.other = root.snapshotOther();
         root.checkRuntime(view, root.installed, "base");
+        root.check(JSON.stringify(wallpapers.item.initialContext) === '["Virtual-1","initial",true]', "context delivered before completion");
+        const mounted = wallpapers.item;
+        root.query = "new query";
+        root.outputName = "Virtual-2";
+        root.check(wallpapers.item === mounted && mounted.filterText === root.query && mounted.screenName === root.outputName, "live context does not remount the view");
         root.check(typeof Service.setPluginWorkingCopy === "function", "working-copy API is present");
         root.firstRuntime = view;
         root.phase = "serve";
         root.check(Service.setPluginWorkingCopy(root.pluginId, root.copyA), "select revision A");
       } else if (root.phase === "serve" && root.reloads === 1) {
         root.checkRuntime(view, root.copyA, "kid");
-        root.checkAssets(String.fromCodePoint(0xea01), "Nested", root.copyA + "/wallpapers/Nested");
+        root.checkAssets(String.fromCodePoint(0xea01), "kid", root.copyA);
         root.check(Registry.pluginWorkingCopy(root.pluginId) === root.copyA, "registry selected A");
         root.check(Registry.getInstalledPluginDir(root.pluginId) === root.installed, "installed directory unchanged for A");
         root.pass("serve");
@@ -113,7 +165,7 @@ ShellRoot {
       } else if (root.phase === "revision" && root.reloads === 2) {
         root.check(view !== root.firstRuntime, "runtime was replaced in the same process");
         root.checkRuntime(view, root.copyB, "kid2");
-        root.checkAssets(String.fromCodePoint(0xea02), "Working copy regression fixture", root.copyB + "/wallpapers");
+        root.checkAssets(String.fromCodePoint(0xea02), "kid2", root.copyB);
         root.check(Registry.getInstalledPluginDir(root.pluginId) === root.installed, "installed directory unchanged for B");
         root.pass("revision");
         root.reject("relative", "revision A#1");
@@ -125,12 +177,11 @@ ShellRoot {
         root.check(Service.clearPluginWorkingCopy(root.pluginId), "clear working copy");
       } else if (root.phase === "clear" && root.reloads === 3) {
         root.checkRuntime(view, root.installed, "base");
-        root.checkAssets(String.fromCodePoint(0xea03), "Working copy regression fixture", root.installed + "/wallpapers");
+        root.checkAssets(String.fromCodePoint(0xea03), "base", root.installed);
         root.check(Registry.pluginWorkingCopy(root.pluginId) === "", "registry cleared the copy");
         root.pass("clear");
-        root.pass("untouched");
-        root.phase = "done";
-        Qt.exit(0);
+        root.phase = "disable";
+        root.check(Service.disablePlugin(root.pluginId), "disable the mounted plugin");
       }
     }
   }

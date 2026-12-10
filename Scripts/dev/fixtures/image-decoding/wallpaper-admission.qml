@@ -104,7 +104,7 @@ ShellRoot {
         });
       } else if (root.tick === 40) {
         root.snapshot("invalid", function () {
-          WallpaperService.toggleFavorite(root.inputs + "/Missing.webp", "light", root.monitor);
+          WallpaperSources.setFavorite(root.inputs + "/Missing.webp", true, root.monitor, Settings.data.wallpaper.setWallpaperOnAllMonitors, "light");
         });
       } else if (root.tick === 60) {
         root.snapshot("invalid-favorite", function () {
@@ -125,7 +125,7 @@ ShellRoot {
         });
       } else if (root.tick === 120) {
         root.snapshot("independent", function () {
-          WallpaperService.toggleFavorite(root.inputs + "/Still.webp", "light", root.monitor);
+          WallpaperSources.setFavorite(root.inputs + "/Still.webp", true, root.monitor, Settings.data.wallpaper.setWallpaperOnAllMonitors, "light");
         });
       } else if (root.tick === 140) {
         root.snapshot("valid-favorite");

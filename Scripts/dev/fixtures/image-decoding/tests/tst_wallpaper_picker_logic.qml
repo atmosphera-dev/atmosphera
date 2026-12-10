@@ -101,12 +101,6 @@ TestCase {
         directories: ["/local/folder"]
       }
     };
-    const pools = [
-            {
-              id: "plugin",
-              dir: "/pool/"
-            }
-          ];
     const favorites = [
             {
               path: "/pool/archive/a.png"
@@ -119,33 +113,13 @@ TestCase {
     verify(!Selection.isInside("/pool-old/unrelated.png", "/pool"));
     compare(Selection.listPaths(lists, "B"), []);
     compare(Selection.listPaths(lists, undefined), []);
-    compare(Selection.libraryEntries(lists, "A", "plugin", true, "browse", pools, favorites), [
-              {
-                path: "/pool/archive/a.png",
-                name: "a.png",
-                isDirectory: false
-              },
-              {
-                path: "/local/folder",
-                name: "folder",
-                isDirectory: true
-              },
-              {
-                path: "/pool/b.png",
-                name: "b.png",
-                isDirectory: false
-              }
-            ]);
-    compare(Selection.libraryEntries(lists, "A", "not-found", true, "recursive", pools, favorites).map(item => item.path), ["/pool/archive/a.png", "/pool/b.png", "/pool-old/unrelated.png"]);
-    compare(Selection.libraryEntries(lists, "B", "plugin", true, "browse", pools, favorites), []);
+    compare(Selection.libraryEntries(lists, "A", favorites).map(item => item.path), ["/pool/archive/a.png", "/pool/b.png", "/pool-old/unrelated.png"]);
+    compare(Selection.libraryEntries(lists, "B", favorites), []);
   }
 
   function test_libraryNavigationAndCurrentPath() {
     compare(Selection.browsePath("/wall/nested", "/wall"), "/wall/nested");
     compare(Selection.browsePath("/wall-old/nested", "/wall"), "/wall");
-    compare(Selection.parentBrowsePath("/wall/a/b/", "/wall"), "/wall/a");
-    compare(Selection.parentBrowsePath("/wall", "/wall"), null);
-    compare(Selection.parentBrowsePath("/child", "/"), "/");
     verify(!Selection.canBrowse("", "/wall/a", "/wall"));
     verify(!Selection.canBrowse("A", "/wall-old", "/wall"));
     verify(Selection.canBrowse("A", "/wall/a", "/wall"));
@@ -159,39 +133,21 @@ TestCase {
   }
 
   function test_scanFanoutAndPublication() {
-    const pools = [
-            {
-              source: "plugin",
-              dir: "/pool"
-            },
-            {
-              source: "main",
-              dir: "/other"
-            }
-          ];
-    compare(Scan.plan("browse", "/root", "/root/child", pools), {
+    compare(Scan.plan("browse", "/root", "/root/child"), {
               browseDirectory: "/root/child",
               directories: [
                 {
                   path: "/root/child",
                   recursive: false
-                },
-                {
-                  path: "/pool",
-                  recursive: false
                 }
               ]
             });
-    compare(Scan.plan("recursive", "/root", "", pools), {
+    compare(Scan.plan("recursive", "/root", ""), {
               browseDirectory: "",
               directories: [
                 {
                   path: "/root",
                   recursive: true
-                },
-                {
-                  path: "/pool",
-                  recursive: false
                 }
               ]
             });
@@ -228,49 +184,6 @@ TestCase {
                 files: ["untouched"]
               }
             });
-  }
-
-  function test_pickerSelectionAndResults() {
-    const calls = [];
-    let allScreens = true;
-    const library = {
-      setBrowsePath: function (screen, path) {
-        calls.push(["browse", screen, path]);
-      },
-      applyManual: function (entry, screen, options) {
-        return Selection.applyManual(library, entry, screen, allScreens, options);
-      },
-      apply: function (entry, target) {
-        calls.push(["apply", entry, target]);
-      }
-    };
-    Selection.pickGalleryItem(library, "/dir", true, "A", "dark");
-    allScreens = false;
-    Selection.pickGalleryItem(library, "/one.png", false, "A", "light");
-    allScreens = true;
-    Selection.pickGalleryItem(library, "/two.png", false, "A", "dark");
-    compare(calls[0], ["browse", "A", "/dir"]);
-    compare(calls[1][1], {
-              path: "/one.png",
-              name: "one.png",
-              isDirectory: false
-            });
-    compare(calls[1][2], {
-              screenName: "A",
-              appearance: "light"
-            });
-    compare(calls[2][2].screenName, undefined);
-    compare(calls[2][2].appearance, "dark");
-
-    function downloaded(id, path) {
-      calls.push(["downloaded", id, path]);
-    }
-    Selection.notifyDownload(false, "id", undefined, downloaded);
-    compare(calls.length, 3);
-    Selection.notifyDownload(true, "id", {
-                               originalPath: "/retained.jpg"
-                             }, downloaded);
-    compare(calls[3], ["downloaded", "id", "/retained.jpg"]);
   }
 
   function test_manualScopeCannotBeOverriddenByPickerOptions() {

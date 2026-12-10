@@ -460,6 +460,45 @@ Item {
                                                           "settings": listSettings
                                                         }));
 
+    const oldId = "atmosphera-wallpapers";
+    const shipped = hashes.current + ":" + oldId;
+    const local = "123abc:" + oldId;
+    const states = {
+      [shipped]: {
+        enabled: false,
+        sourceUrl: builtinUrl
+      },
+      [local]: {
+        enabled: true,
+        sourceUrl: "file:///home/tester/collection/builtin/plugins"
+      },
+      ["builtin:" + oldId]: {
+        enabled: true,
+        sourceUrl: oldBuiltinUrl
+      },
+      [hashes.registry + ":" + oldId]: {
+        enabled: true,
+        sourceUrl: registryUrl
+      },
+      [hashes.current + ":atmosphera-wallpapers-extra"]: {
+        enabled: false,
+        sourceUrl: builtinUrl
+      }
+    };
+    const earlier = PluginProfileMigration.planV5({
+                                                    states: states,
+                                                    sources: [],
+                                                    shippedIds: shippedIds,
+                                                    builtinSourceUrl: builtinUrl,
+                                                    currentHash: hashes.current
+                                                  });
+    const cutover = PluginProfileMigration.planWallpaperCutover(earlier.states, builtinUrl, shipped);
+    emit("wallpaper-cutover-ownership", {
+           replace: cutover.replace,
+           preserve: cutover.preserve,
+           local: earlier.states[local]
+         });
+
     console.log("PLUGIN_PROFILE_MIGRATION_DONE");
     finish.start();
   }

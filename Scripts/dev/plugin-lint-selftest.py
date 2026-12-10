@@ -235,10 +235,22 @@ NPluginSettingsField {
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("manifest must be an object", errors[0])
 
-    def test_wallpaper_directory_entrypoint_is_supported(self):
-        self.manifest["entryPoints"]["wallpapers"] = "."
+    def test_wallpaper_entrypoint_is_a_qml_file(self):
+        (self.plugin / "Wallpapers.qml").write_text("import QtQuick\nItem {}\n")
+        self.manifest["entryPoints"]["wallpapers"] = "Wallpapers.qml"
         self.write("import QtQuick\nItem {}\n")
         self.assertEqual(self.errors(), [])
+        (self.plugin / "Wallpapers.json").write_text("{}")
+        (self.plugin / "Directory.qml").mkdir()
+        for entry, reason in [(".", "must name a QML view"), ("Wallpapers.json", "must name a QML view"),
+                              ("Directory.qml", "missing"), ("Missing.qml", "missing"),
+                              ("../Wallpapers.qml", "unsafe")]:
+            with self.subTest(entry=entry):
+                self.manifest["entryPoints"]["wallpapers"] = entry
+                self.write("import QtQuick\nItem {}\n")
+                errors = self.errors()
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn(reason, errors[0])
 
     def test_unchanged_legacy_plugin_does_not_block_unrelated_commit(self):
         self.write("import QtQuick\nimport qs.Widgets\nNIconButton {}\n")

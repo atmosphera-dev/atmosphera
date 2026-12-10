@@ -28,10 +28,10 @@ ShellRoot {
     onLoaded: IconRegistry.register("fixture:atmosphera-icons", JSON.parse(text()), Quickshell.env("IMAGE_ICON_DIR"))
   }
   function select(name, target) {
-    return panel.contentItem.wallhavenView.wallhavenDownloadAndApply({
-                                                                       id: name,
-                                                                       path: url + "/" + name + ".jpg"
-                                                                     }, target);
+    return WallpaperService.changeWallpaper(url + "/" + name + ".jpg", target === undefined ? monitor : target, WallpaperService.wallpaperSelectionAppearance, function (success, names, detail) {
+      if (success)
+        root.recordDownload(name, detail.originalPath);
+    });
   }
   function snapshot(name, afterCapture) {
     snapshots.push({
@@ -78,14 +78,23 @@ ShellRoot {
       source: root.inputs + "/Still.webp"
     }
   }
-  Connections {
-    target: WallhavenService
-    function onWallpaperDownloaded(wallpaperId, localPath) {
-      root.downloads.push({
-                            id: wallpaperId,
-                            path: localPath
+  function recordDownload(id, path) {
+    downloads.push({
+                     id: id,
+                     path: path
+                   });
+  }
+  function retain(name, route) {
+    return WallpaperService.downloadWallpaper(url + "/" + route + ".jpg", "", function (path, success, detail) {
+      if (success)
+        root.recordDownload(name, path);
+      root.callbacks.push({
+                            id: name,
+                            success: success,
+                            path: path,
+                            detail: detail
                           });
-    }
+    });
   }
   Connections {
     target: ToastService
@@ -138,38 +147,9 @@ ShellRoot {
         WallpaperService.changeWallpaper(root.inputs + "/frame-1.png", root.monitor, "light");
       } else if (root.tick === 90) {
         root.snapshot("superseded");
-        WallhavenService.downloadWallpaper({
-                                             id: "standalone",
-                                             path: root.url + "/motion.jpg"
-                                           }, function (success, path, detail) {
-                                             root.callbacks.push({
-                                                                   id: "standalone",
-                                                                   success: success,
-                                                                   path: path,
-                                                                   detail: detail
-                                                                 });
-                                           });
-        WallhavenService.downloadWallpaper({
-                                             id: "invalid",
-                                             path: root.url + "/bad.jpg"
-                                           }, function (success, path, detail) {
-                                             root.callbacks.push({
-                                                                   id: "invalid",
-                                                                   success: success,
-                                                                   path: path,
-                                                                   detail: detail
-                                                                 });
-                                           });
-        var cancelled = WallhavenService.downloadWallpaper({
-                                                             id: "cancelled",
-                                                             path: root.url + "/slow.jpg"
-                                                           }, function (success, path) {
-                                                             root.callbacks.push({
-                                                                                   id: "cancelled",
-                                                                                   success: success,
-                                                                                   path: path
-                                                                                 });
-                                                           });
+        root.retain("standalone", "motion");
+        root.retain("invalid", "bad");
+        var cancelled = root.retain("cancelled", "slow");
         cancelled.cancel();
       } else if (root.tick === 115) {
         WallpaperService.wallpaperSelectionAppearance = "dark";

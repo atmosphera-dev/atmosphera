@@ -15,6 +15,9 @@ FocusScope {
   }
   required property var request
   property var fileActions: null
+  property Component fileAccessory: null
+  property real fileAccessoryWidth: 0
+  property bool focusViewportByDefault: false
   readonly property var settings: request.viewSettings
   readonly property bool compact: request.viewMode === "compact"
   readonly property real iconSize: settings.iconSize * Style.uiScaleRatio
@@ -25,6 +28,7 @@ FocusScope {
   Layout.minimumWidth: frame.Layout.minimumWidth + Style.margin2XS
   Layout.minimumHeight: frame.Layout.minimumHeight + Style.margin2XS
   readonly property bool navigationFocused: viewportScope.activeFocus && !request.browser.operations.renaming
+  property var navigationApi: null
   readonly property bool contextOpen: contextMenu.visible
   // Retire delegate graphs while their bound listing context is still alive.
   function retireViews() {
@@ -314,6 +318,79 @@ FocusScope {
     Qt.callLater(root.focusCurrent);
   }
   }
+    function resolveNavigationCommand(event) {
+    if (root.navigationApi)
+    return root.navigationApi.navigationCommand(event);
+    switch (event.key) {
+    case Qt.Key_Left:
+    return "left";
+    case Qt.Key_Right:
+    return "right";
+    case Qt.Key_Up:
+    return "up";
+    case Qt.Key_Down:
+    return "down";
+    case Qt.Key_PageUp:
+    return "page-up";
+    case Qt.Key_PageDown:
+    return "page-down";
+    case Qt.Key_Home:
+    return "home";
+    case Qt.Key_End:
+    return "end";
+    case Qt.Key_Return:
+    case Qt.Key_Enter:
+    return event.modifiers === Qt.NoModifier ? "activate" : "";
+    case Qt.Key_Space:
+    return event.modifiers === Qt.NoModifier ? "space" : "";
+    default:
+    return "";
+  }
+  }
+    function dispatchNavigation(command, shift, focusOnly, event) {
+    switch (command) {
+    case "left":
+    moveCursor(compact ? -compactRows : -1, shift, focusOnly, false);
+    break;
+    case "right":
+    moveCursor(compact ? compactRows : 1, shift, focusOnly, false);
+    break;
+    case "up":
+    moveCursor(request.viewMode === "grid" ? -columns : -1, shift, focusOnly, true);
+    break;
+    case "down":
+    moveCursor(request.viewMode === "grid" ? columns : 1, shift, focusOnly, true);
+    break;
+    case "page-up":
+    moveCursor(-pageStep, shift, focusOnly, true);
+    break;
+    case "page-down":
+    moveCursor(pageStep, shift, focusOnly, true);
+    break;
+    case "home":
+    request.selection.moveTo(0, shift, focusOnly);
+    break;
+    case "end":
+    request.selection.moveTo(request.browser.count - 1, shift, focusOnly);
+    break;
+    case "activate":
+    if (!root.navigationApi || !event.isAutoRepeat) {
+    if (request.selection.cursor >= 0)
+    request.activate(request.selection.cursor);
+    else
+    request.accept?.();
+  }
+    return true;
+    case "space":
+    if (cursorItem)
+    quickLookRequested(tileRect());
+    return true;
+    default:
+    return false;
+  }
+    revealCursor();
+    return true;
+  }
     Keys.onPressed: event => {
     if (!navigationFocused) {
     event.accepted = false;
@@ -324,6 +401,9 @@ FocusScope {
     var ctrl = !!(event.modifiers & Qt.ControlModifier);
     event.accepted = true;
     var focusOnly = ctrl && !shift;
+    // The focused source owns any command it resolves. Browser shortcuts are fallbacks.
+    if (dispatchNavigation(resolveNavigationCommand(event), shift, focusOnly, event))
+    return;
     if (event.key === Qt.Key_Backspace)
     request.browser.back();
     else if (fileActions && event.key === Qt.Key_F2)
@@ -338,41 +418,14 @@ FocusScope {
     openContext(request.selection.cursor, Qt.point(tile.x, tile.y + tile.height));
   } else if (ctrl && event.key === Qt.Key_A)
     request.selection.selectAll();
-    else if (event.key === Qt.Key_Left)
-    moveCursor(compact ? -compactRows : -1, shift, focusOnly, false);
-    else if (event.key === Qt.Key_Right)
-    moveCursor(compact ? compactRows : 1, shift, focusOnly, false);
-    else if (event.key === Qt.Key_Up)
-    moveCursor(request.viewMode === "grid" ? -columns : -1, shift, focusOnly, true);
-    else if (event.key === Qt.Key_Down)
-    moveCursor(request.viewMode === "grid" ? columns : 1, shift, focusOnly, true);
-    else if (event.key === Qt.Key_PageUp)
-    moveCursor(-pageStep, shift, focusOnly, true);
-    else if (event.key === Qt.Key_PageDown)
-    moveCursor(pageStep, shift, focusOnly, true);
-    else if (event.key === Qt.Key_Home)
-    request.selection.moveTo(0, shift, focusOnly);
-    else if (event.key === Qt.Key_End)
-    request.selection.moveTo(request.browser.count - 1, shift, focusOnly);
-    else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-    if (event.modifiers === Qt.NoModifier) {
-    if (request.selection.cursor >= 0)
-    request.activate(request.selection.cursor);
-    else
-    request.accept?.();
-  }
-  } else if (ctrl && event.key === Qt.Key_Space)
+    else if (ctrl && event.key === Qt.Key_Space && !root.navigationApi)
     request.selection.toggleCurrent();
-    else if (event.key === Qt.Key_Space && cursorItem)
-    quickLookRequested(tileRect());
     else if (event.text === "/" || event.text === "~")
     editPathRequested(event.text);
     else if (!ctrl && !alt && event.text.length && event.text >= " ")
     filterRequested(event.text);
     else
     event.accepted = false;
-    if ([Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down, Qt.Key_Home, Qt.Key_End, Qt.Key_PageUp, Qt.Key_PageDown].includes(event.key))
-    revealCursor();
   }
 
     Rectangle {
@@ -441,7 +494,7 @@ FocusScope {
     id: listHeaders
     visible: root.request.viewMode === "list"
     Layout.fillWidth: true
-    Layout.rightMargin: Style.marginL
+    Layout.rightMargin: Style.marginL + root.fileAccessoryWidth
     Layout.preferredHeight: 54 * Style.uiScaleRatio
     leadingWidth: root.iconSize + Style.marginXS
     widths: root.settings.widths(availableColumns / Style.uiScaleRatio).map(w => w * Style.uiScaleRatio)
@@ -484,6 +537,7 @@ FocusScope {
   }
     FocusScope {
     id: viewportScope
+    focus: root.focusViewportByDefault
     activeFocusOnTab: true
     Accessible.role: Accessible.List
     Accessible.name: I18n.tr("widgets.file-picker.files")
@@ -544,6 +598,8 @@ FocusScope {
     cursor: root.request.selection.cursor === index
     listingFocused: root.navigationFocused
     compactMode: root.compact
+    fileAccessory: root.fileAccessory
+    fileAccessoryWidth: root.fileAccessoryWidth
     iconSize: root.iconSize
     operations: root.fileActions
     thumbnailActive: !root.request.settled && root.settings.thumbnails && !inPool && visible && grid.visible && x + width > grid.contentX && x < grid.contentX + grid.width && y + height > grid.contentY && y < grid.contentY + grid.height
@@ -594,6 +650,8 @@ FocusScope {
     bytes: fileSize
     modified: fileModified
     listMode: true
+    fileAccessory: root.fileAccessory
+    fileAccessoryWidth: root.fileAccessoryWidth
     iconSize: root.iconSize
     columnWidths: listHeaders.widths
     thumbnailActive: !root.request.settled && root.settings.thumbnails && !inPool && visible && list.visible && y + height > list.contentY && y < list.contentY + list.height
@@ -617,6 +675,7 @@ FocusScope {
     selection: root.request.selection
     enabled: !root.request.browser.operations.renaming
     indexAt: point => root.activeView.indexAt(point.x + root.activeView.contentX, point.y + root.activeView.contentY)
+    accessoryTap: (index, point, activate) => root.activeView.itemAtIndex(index)?.accessoryTap(listingInput, point, activate) ?? false
     intersectingIndices: rect => root.intersectingIndices(rect)
     horizontal: root.compact
     onFocusRequested: root.focusNavigation()

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Disk operations for installed plugin versions and per-plugin data."""
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import fcntl
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -13,16 +14,27 @@ import sys
 import tempfile
 from urllib.parse import urlsplit
 
+from src.filechooser.profile_migration import retarget_profile as retarget_chooser_profile
+from src.wallpaper_migration import rewrite_builtin_wallpaper_paths
+
 
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 KEY = re.compile(r"(?:(?:[a-f0-9]{6}|builtin):)?[a-zA-Z0-9_-]+")
 SELECTION = ".versions.json"
 STAGE = ".stage"
 RETAINED_STAGE = ".stage-retained"
+# The exact files shipped in atmosphera-wallpapers 1.0.0 (Atmosphera v0.14.0).
+# A matching registry identity does not establish that the payload is unedited.
+LEGACY_WALLPAPER_HASHES = {
+    "abstract-dark.png": "294ad54c6f52b4c75885fe913fb58a4f3583f284b597db76deb9af91c475516b",
+    "big-sur-6.jpg": "5a2a1991df790afb968dd8c25624a997d8ada8b10862171087f34e3bc6aa3f9f",
+    "manifest.json": "5e339440a759f389ac38049bc3e8e20e2355c9c9488ab79030bf76683c36bb39",
+}
 FILE_ENTRIES = {
     "main", "barWidget", "desktopWidget", "controlCenterWidget", "launcherProvider",
-    "lockScreen", "panel", "settings", "desktopWidgetSettings", "icons",
+    "lockScreen", "panel", "settings", "desktopWidgetSettings", "icons", "wallpapers",
 }
+LEGACY_WALLPAPER_PACK = "legacy-wallpaper-pack"
 
 
 def read_json(file):
@@ -41,21 +53,37 @@ def payload_manifest(path, key, version=None):
     return manifest
 
 
+def is_legacy_wallpaper_pack(payload, manifest):
+    """Recognize the old directory contract independently of plugin identity."""
+    entry = manifest["entryPoints"].get("wallpapers")
+    if not isinstance(entry, str) or not entry.strip() or "\x00" in entry:
+        return False
+    relative = Path(entry)
+    if relative.is_absolute() or ".." in relative.parts:
+        return False
+    root = payload.resolve()
+    target = root / relative
+    return relative.suffix != ".qml" or (target.resolve().is_relative_to(root) and target.is_dir())
+
+
 def admitted_manifest(path, key, version=None):
     manifest = payload_manifest(path, key, version)
+    if is_legacy_wallpaper_pack(path, manifest):
+        raise ValueError(f"{key}: wallpapers must name a QML view")
     root = path.resolve()
     for entry, relative in manifest["entryPoints"].items():
-        if entry not in FILE_ENTRIES and entry != "wallpapers":
+        if entry not in FILE_ENTRIES:
             continue  # Unknown entry points belong to newer/different shells.
-        expected = "directory" if entry == "wallpapers" else "file"
         if not isinstance(relative, str) or not relative.strip() or "\x00" in relative:
-            raise ValueError(f"{key}: {entry} must name a relative {expected}")
+            raise ValueError(f"{key}: {entry} must name a relative file")
         target = Path(relative)
         if target.is_absolute() or ".." in target.parts:
-            raise ValueError(f"{key}: {entry} must name a relative {expected} inside its version")
+            raise ValueError(f"{key}: {entry} must name a relative file inside its version")
+        if entry == "wallpapers" and target.suffix != ".qml":
+            raise ValueError(f"{key}: wallpapers must name a QML view")
         target = root / target
-        if not target.resolve().is_relative_to(root) or not (target.is_dir() if entry == "wallpapers" else target.is_file()):
-            raise ValueError(f"{key}: {entry} is not a {expected} inside its version: {relative}")
+        if not target.resolve().is_relative_to(root) or not target.is_file():
+            raise ValueError(f"{key}: {entry} is not a file inside its version: {relative}")
     return manifest
 
 
@@ -119,18 +147,31 @@ def selection(folder):
 
 
 def publish(folder, selected):
+    publish_json(folder / SELECTION, selected)
+
+
+def publish_json(path, value):
     tmp = None
     try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=folder, prefix=".selection-", delete=False) as file:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}-", delete=False) as file:
             tmp = Path(file.name)
-            json.dump(selected, file)
+            json.dump(value, file)
             file.flush()
             os.fsync(file.fileno())
-        tmp.replace(folder / SELECTION)
+        tmp.replace(path)
     except OSError:
         if tmp is not None:
             tmp.unlink(missing_ok=True)
         raise
+
+
+def publish_wallpaper_cache(path, cache):
+    publish_json(path, cache)
+    fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def process_start(pid):
@@ -182,6 +223,22 @@ def row(folder, selected):
     if active is None:
         return {"manifest": None, "previous": None, "cleanupPending": selected.get("cleanupPending", False)}
     return {"manifest": payload_manifest(version_path(folder, active), folder.name, active), "previous": previous}
+
+
+def unsupported_wallpaper_row(folder):
+    """Inspect active and pre-version-store payloads without owning a write lock."""
+    selected = selection(folder)
+    active = selected["active"]
+    paths = [folder, folder.with_name(".flat-" + folder.name)]
+    if active is not None:
+        paths.insert(0, version_path(folder, active))
+    for payload in paths:
+        if not (payload / "manifest.json").is_file():
+            continue
+        manifest = payload_manifest(payload, folder.name, active if payload.parent == folder else None)
+        if is_legacy_wallpaper_pack(payload, manifest):
+            return {"manifest": manifest, "previous": None, "unsupported": LEGACY_WALLPAPER_PACK}
+    return None
 
 
 def capture_receipt(folder, selected, token):
@@ -416,23 +473,154 @@ def refresh_bundled(folder, builtin, selected):
         select_staged(folder, selected, manifest["version"], bundled=True)
 
 
-def scan(root, builtin, keys, cold):
+def unmodified_wallpaper_copy(folder):
+    try:
+        if folder.is_symlink() or not folder.is_dir():
+            return False
+        payload = folder
+        if (folder / SELECTION).exists():
+            paths = {path.name: path for path in folder.iterdir()}
+            if (set(paths) - {SELECTION, "1.0.0", "data"} or paths[SELECTION].is_symlink()
+                    or not paths[SELECTION].is_file()):
+                return False
+            selected = selection(folder)
+            if (selected["active"] != "1.0.0" or selected["previous"] is not None
+                    or selected.get("bundled", "1.0.0") != "1.0.0" or selected.get("captures")
+                    or selected.get("activationId", 1) != 1
+                    or set(selected) - {"active", "previous", "bundled", "captures", "activationId"}):
+                return False
+            if "data" in paths and (paths["data"].is_symlink() or not paths["data"].is_dir()
+                                    or any(paths["data"].iterdir())):
+                return False
+            payload = folder / "1.0.0"
+        if payload.is_symlink() or not payload.is_dir():
+            return False
+        files = {path.name: path for path in payload.iterdir()}
+        return files.keys() == LEGACY_WALLPAPER_HASHES.keys() and all(
+            path.is_file() and not path.is_symlink() and sha256(path.read_bytes()).hexdigest() == LEGACY_WALLPAPER_HASHES[name]
+            for name, path in files.items()
+        )
+    except (OSError, ValueError):
+        return False
+
+
+def seed_local_disk(root, source_hash, builtin):
+    folder = root / f"{source_hash}:local-disk"
+    backup = folder.with_name(".flat-" + folder.name)
+    if folder.is_symlink() or backup.exists() or backup.is_symlink():
+        return False
+    with install_transaction(folder):
+        if (folder / "manifest.json").exists():
+            return False
+        selected = selection(folder)
+        if selected["active"] is not None:
+            # The prior attempt may have published the payload but not its
+            # registry entry. Do not adopt an unrelated orphaned install.
+            if selected.get("bundled") != selected["active"]:
+                return False
+            admitted_manifest(version_path(folder, selected["active"]), folder.name, selected["active"])
+            return True
+        if (folder / SELECTION).exists():
+            return False
+        folder.mkdir(exist_ok=True)
+        manifest = stage_payload(folder, builtin / "local-disk", selected)
+        select_staged(folder, selected, manifest["version"], bundled=True)
+        return True
+
+
+def migrate_wallpapers(root, folder, builtin, cache_path, old_keys, settings=(), home=None, seed_disk=False):
+    new_hash, _, new_id = folder.name.partition(":")
+    if not re.fullmatch(r"[a-f0-9]{6}", new_hash) or new_id != "builtin-wallpapers" or any(
+        key != f"{new_hash}:atmosphera-wallpapers" for key in old_keys
+    ):
+        raise ValueError("Invalid built-in wallpaper migration keys")
+    if unsupported_wallpaper_row(folder) is not None:
+        raise ValueError(LEGACY_WALLPAPER_PACK)
+    old = {root / key for key in old_keys}
+    root.mkdir(parents=True, exist_ok=True)
+    local_disk_seeded = seed_disk and seed_local_disk(root, new_hash, builtin)
+    with install_transaction(folder):
+        preserved = set()
+        for path in sorted(old):
+            backup = path.with_name(".flat-" + path.name)
+            if (backup.exists() or backup.is_symlink() or path.is_symlink()
+                    or (path.exists() and not unmodified_wallpaper_copy(path))):
+                preserved.add(path)
+        retired = old - preserved
+        folder.mkdir(exist_ok=True)
+        selected = selection(folder)
+        if selected["active"] is None:
+            manifest = stage_payload(folder, builtin / "builtin-wallpapers", selected)
+            receipt = select_staged(folder, selected, manifest["version"], bundled=True)
+        else:
+            receipt = row(folder, selected)
+        payload = version_path(folder, receipt["manifest"]["version"])
+        admitted_manifest(payload, folder.name, payload.name)
+        changed_settings = []
+        if retired:
+            def rewrite_references(value):
+                return rewrite_builtin_wallpaper_paths(value, retired, payload, home=home)
+
+            changed_settings = [[path, rewritten] for path, value in settings
+                                if (rewritten := rewrite_references(value)) != value]
+            pending = []
+            for path, chooser in ((cache_path, False), (cache_path.with_name("filechooser.json"), True)):
+                try:
+                    document = read_json(path)
+                except FileNotFoundError:
+                    continue
+                rewritten = retarget_chooser_profile(document, rewrite_references) if chooser else rewrite_references(document)
+                if rewritten != document:
+                    pending.append((path, rewritten))
+            for path, rewritten in pending:
+                publish_wallpaper_cache(path, rewritten)
+        # Only the registry entry retires. An unindexed historical template
+        # output can still refer to these exact paths indefinitely.
+        return {"retired": sorted(path.name for path in retired), "preserved": sorted(path.name for path in preserved),
+                **({"localDiskSeeded": local_disk_seeded} if seed_disk else {}),
+                "settings": changed_settings}
+
+
+def install_keys(root):
     if not root.is_dir():
-        return {}
+        return set()
     folders = {path.name for path in root.iterdir() if path.is_dir() and KEY.fullmatch(path.name)}
-    if cold:
-        folders |= {path.name[6:] for path in root.glob(".flat-*") if KEY.fullmatch(path.name[6:])}
-    output = {}
-    for key in sorted(folders):
-        folder = root / key
+    backups = {path.name[6:] for path in root.glob(".flat-*") if KEY.fullmatch(path.name[6:])}
+    return folders | backups
+
+
+def protected_migration_keys(root):
+    """Old shell migrations may not touch unsupported or unreadable installs."""
+    protected = []
+    for key in sorted(install_keys(root)):
         try:
-            with install_transaction(folder):
-                if cold:
+            if unsupported_wallpaper_row(root / key) is not None:
+                protected.append(key)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            print(f"Leaving unreadable plugin {key} out of legacy migrations: {error}", file=sys.stderr)
+            protected.append(key)
+    return protected
+
+
+def scan(root, builtin, keys, cold, preserved=(), retired=()):
+    output = {}
+    for key in sorted(install_keys(root).difference(retired)):
+        folder = root / key
+        prepare = cold and key not in preserved
+        try:
+            unsupported = unsupported_wallpaper_row(folder)
+            if unsupported is not None:
+                output[key] = unsupported
+                continue
+            if not cold and not folder.is_dir():
+                continue
+            with (nullcontext() if key in preserved else install_transaction(folder)):
+                if prepare:
                     try:
                         migrate(root, key)
                     except (OSError, ValueError, RuntimeError) as error:
                         print(f"Could not prepare plugin {key}: {error}", file=sys.stderr)
-                if cold and key in keys:
+                if prepare and key in keys:
                     selected = selection(folder)
                     if selected["active"]:
                         try:
@@ -443,7 +631,7 @@ def scan(root, builtin, keys, cold):
                 item = row(folder, selected)
                 if item["manifest"] or (folder / SELECTION).is_file():
                     output[key] = item
-                if cold:
+                if prepare:
                     if expire_captures(folder, selected):
                         publish(folder, selected)
                     collect(folder, selected)
@@ -452,17 +640,27 @@ def scan(root, builtin, keys, cold):
     return output
 
 
-def main(action, directory, *args):
+def main(action, directory, *args, migration_input=None):
     root = Path(directory)
     if action == "catalog":
         with acquired_source(args[0], "registry.json") as catalog:
             return read_json(catalog)
+    if action == "protected-migration-keys":
+        return protected_migration_keys(root)
     if action in ("scan", "bootstrap"):
-        return scan(root, args[0], args[1:], action == "bootstrap")
+        preserved = {arg.removeprefix("--preserve=") for arg in args[1:] if arg.startswith("--preserve=")}
+        retired = {arg.removeprefix("--retired=") for arg in args[1:] if arg.startswith("--retired=")}
+        return scan(root, args[0], args[1:], action == "bootstrap", preserved, retired)
     key, *args = args
     if not KEY.fullmatch(key):
         raise ValueError(f"Invalid install key: {key}")
     folder = root / key
+    if action == "migrate-wallpapers":
+        data = {} if migration_input is None else migration_input
+        return migrate_wallpapers(root, folder, Path(args[0]), Path(args[1]), args[2:],
+                                  data.get("settings", []), data.get("home"), data.get("seedLocalDisk") is True)
+    if unsupported_wallpaper_row(folder) is not None:
+        raise ValueError(LEGACY_WALLPAPER_PACK)
     if action in ("seed", "stage"):
         root.mkdir(parents=True, exist_ok=True)
         # Source acquisition does not touch installed state and must not hold
@@ -502,6 +700,7 @@ def main(action, directory, *args):
 
 if __name__ == "__main__":
     try:
-        print(json.dumps(main(*sys.argv[1:])))
+        migration_input = json.load(sys.stdin) if sys.argv[1:2] == ["migrate-wallpapers"] else None
+        print(json.dumps(main(*sys.argv[1:], migration_input=migration_input)))
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         sys.exit(str(exc))

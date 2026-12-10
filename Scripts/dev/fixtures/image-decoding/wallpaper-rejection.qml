@@ -96,7 +96,7 @@ ShellRoot {
         });
       } else if (root.phase === 2 && root.callbacks.length === 1) {
         root.phase = 3;
-        WallpaperService.toggleFavorite(root.inputs + "/Missing.webp", "light", root.monitor);
+        WallpaperSources.setFavorite(root.inputs + "/Missing.webp", true, root.monitor, Settings.data.wallpaper.setWallpaperOnAllMonitors, "light");
       } else if (root.phase === 3 && root.notices.length === 2 && !root.pending) {
         root.phase = 4;
         root.grab("after", function () {

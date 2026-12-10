@@ -137,6 +137,7 @@ ColumnLayout {
             pluginData.updateInfo = Service.pluginUpdates[compositeKey];
             pluginData.pendingUpdateInfo = Service.pluginUpdatesPending[compositeKey];
             pluginData.enabled = Registry.isPluginEnabled(compositeKey);
+            pluginData.unsupported = Registry.unsupportedPlugins[compositeKey];
 
             // Add source info
             var parsed = Registry.parseCompositeKey(compositeKey);
@@ -226,7 +227,7 @@ ColumnLayout {
               tooltipText: Service.isPluginHotReloadEnabled(modelData.id) ? I18n.tr("panels.plugins.development-disable") : I18n.tr("panels.plugins.development-enable")
               baseSize: Style.baseWidgetSize * 0.7
               onClicked: Service.togglePluginHotReload(modelData.id)
-              visible: Settings.isDebug
+              visible: Settings.isDebug && !modelData.unsupported
             }
 
             AtmoIconButton {
@@ -234,7 +235,7 @@ ColumnLayout {
               icon: Icon.settings
               tooltipText: I18n.tr("panels.plugins.settings-tooltip")
               baseSize: Style.baseWidgetSize * 0.7
-              visible: (modelData.entryPoints?.settings !== undefined)
+              visible: !modelData.unsupported && (modelData.entryPoints?.settings !== undefined)
               enabled: modelData.enabled
               onClicked: {
                 pluginSettingsDialog.openPluginSettings(modelData);
@@ -257,6 +258,7 @@ ColumnLayout {
               tooltipApi: root.feedback
               icon: Icon.trash
               tooltipText: I18n.tr("common.uninstall")
+              visible: !modelData.unsupported
               baseSize: Style.baseWidgetSize * 0.7
               onClicked: {
                 uninstallDialog.pluginToUninstall = modelData;
@@ -271,7 +273,7 @@ ColumnLayout {
 
               text: isUpdating ? I18n.tr("panels.plugins.updating") : I18n.tr("common.update")
               icon: isUpdating ? "" : "download"
-              visible: modelData.updateInfo !== undefined
+              visible: !modelData.unsupported && modelData.updateInfo !== undefined
               enabled: !isUpdating
               backgroundColor: AtmoColor.mPrimary
               textColor: AtmoColor.mOnPrimary
@@ -316,6 +318,7 @@ ColumnLayout {
 
             NToggle {
               checked: modelData.enabled
+              visible: !modelData.unsupported
               baseSize: Style.baseWidgetSize * 0.7
               onToggled: checked => {
                 if (checked) {
@@ -325,6 +328,16 @@ ColumnLayout {
                 }
               }
             }
+          }
+
+          NText {
+            objectName: "plugin-unsupported-" + modelData.compositeKey
+            visible: !!modelData.unsupported
+            text: modelData.unsupported ? I18n.tr(modelData.unsupported.messageKey, modelData.unsupported.params) : ""
+            color: AtmoColor.mTertiary
+            font.pointSize: Style.fontSizeXS
+            Layout.fillWidth: true
+            elide: Text.ElideRight
           }
 
           // Description

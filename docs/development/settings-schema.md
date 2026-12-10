@@ -3,7 +3,7 @@
 The production Settings adapter remains the active owner until the integration
 cutover. `Configs/defaults.json` is the authored reference-value tree for the
 generated configqml schema. `Configs/settings-schema-overlay.json` supplies the
-information JSON cannot express: real versus integer, atomic records, all 37
+information JSON cannot express: real versus integer, atomic records, all 36
 list element descriptors, optional fields, closed choices, and sensitive /
 machine-local metadata. Paths are segment arrays. No migrated list has an
 `idField`: repeated widget types, dividers and appearance variants are valid.

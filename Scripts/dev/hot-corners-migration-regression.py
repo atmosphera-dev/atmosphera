@@ -210,7 +210,7 @@ def cold_starts(shell, root, env, executions=None):
         check(case, 'general shard', profile.shard(), corners)
         check(case, 'delayMs untouched', (state.get('corners') or {}).get('delayMs'), 200)
         plugins = profile.plugins()
-        check(case, 'plugins.json version 6', plugins.get('version'), 6)
+        check(case, 'plugins.json version 7', plugins.get('version'), 7)
         check(case, 'states removed', sorted(k for k in plugins.get('states', {}) if k.endswith('hot-corners')), [])
         check(case, 'never loaded', [k for k in state.get('loadEvents', []) + state.get('loaded', []) if 'hot-corners' in k], [])
         check(case, 'folders and files removed', [rel for key in keys for rel in (f'plugins/{key}', f'settings/plugins/{key}.json')
@@ -320,7 +320,7 @@ def cold_starts(shell, root, env, executions=None):
     p = Profile(root, 'm10')
     p.plugins_json({}, version=4)
     started('M10', p.start(shell, env))
-    check('M10', 'empty migration completion persisted', p.plugins().get('version'), 6)
+    check('M10', 'empty migration completion persisted', p.plugins().get('version'), 7)
     return rows
 
 
