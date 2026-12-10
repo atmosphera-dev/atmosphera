@@ -5,7 +5,7 @@ let nextId = 0;
 const reportable = Store.failureCodes.concat([
     "worker-launch", "worker-crash", "protocol-malformed", "protocol-unknown",
     "not-found", "busy", "retired", "runtime", "cancelled", "already-installed",
-    "incompatible-atmosphera", "incompatible-noctalia"
+    "incompatible-atmosphera", "incompatible-noctalia", "checksum-mismatch"
 ]);
 
 function outcomeMessage(code) {

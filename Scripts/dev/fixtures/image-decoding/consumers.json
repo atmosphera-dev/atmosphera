@@ -1558,7 +1558,7 @@
         {
           "path": "Services/UI/ImageCacheService.qml",
           "name": "*",
-          "sha256": "06acd42311ab10148ac17de7ec22de4809c731adc8c31d6f90f716ed1e66e1d3"
+          "sha256": "bdf180100592bb159597bb169fee5c7d55f98b4abc162a51349185b371381a79"
         }
       ]
     },
@@ -1576,7 +1576,7 @@
         {
           "path": "Services/UI/ImageRetention.qml",
           "name": "*",
-          "sha256": "27755c2ce0d35827d3be614fdfbe28cba779f840cf51c9b9721bae64d8d040f0"
+          "sha256": "5ede075e526a1485a71a657ad3d254c1f8ca6ca53c64efb14ca927fca9329b47"
         }
       ]
     },

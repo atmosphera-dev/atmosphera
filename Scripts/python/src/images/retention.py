@@ -20,6 +20,20 @@ from .writes import write_exact
 NATIVE_STAGE = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')
 PNG_STAGE = re.compile(r'[1-9][0-9]*\.png')
 INVALID_BASENAME = re.compile(r'[/\\\x00-\x1f\x7f]')
+SHA256 = re.compile(r'[0-9a-fA-F]{64}')
+
+
+class WallpaperChecksumError(ValueError):
+    def __init__(self, code, reason):
+        super().__init__(reason)
+        self.code = code
+
+
+def verify_wallpaper_digest(expected, actual):
+    if not isinstance(expected, str) or not SHA256.fullmatch(expected):
+        raise WallpaperChecksumError('invalid-checksum', 'Expected a 64-digit wallpaper SHA-256')
+    if expected.lower() != actual:
+        raise WallpaperChecksumError('checksum-mismatch', 'The wallpaper did not match its expected SHA-256')
 
 
 def snapshot_stage(directory, leaf):
@@ -90,6 +104,8 @@ def publish(data, capture_dir, notification, frames):
         digest = hashlib.sha256(raw).hexdigest()
         if stage is not None and NATIVE_STAGE.fullmatch(leaf) and digest != data.get('sha256'):
             raise ValueError('Retained snapshot digest mismatch')
+        if 'expectedSha256' in data:
+            verify_wallpaper_digest(data['expectedSha256'], digest)
         name = f'atmosphera-{digest}.{extension}'
         if data.get('notification'):
             if notification is None:
@@ -159,6 +175,8 @@ def serve(cache, *, shell_pid):
                 elif action != 'prepare':
                     raise ValueError('Unknown retention operation')
                 reply['ok'] = True
+            except WallpaperChecksumError as error:
+                reply.update(code=error.code, reason=str(error))
             except (OSError, TypeError, ValueError, KeyError):
                 # Source and history fields can contain private paths or URL tokens.
                 reply.update(code='retention-unavailable', reason='Could not save or read retained image data')
