@@ -18,6 +18,12 @@ Item {
   property var mounted: null
   property string capture: ""
   property bool showStylePicker: false
+  property Item retirementGate: null
+
+  Component {
+    id: retirementGateFactory
+    Item {}
+  }
 
   PanelWindow {
     visible: root.showStylePicker
@@ -105,14 +111,23 @@ Item {
     const lockRecord = Service.lifecycleFor("demo-custom-lockscreen");
     const lockComponent = lockRecord.selections?.lockScreen?.component;
     const selector = styleSelector();
+    const selected = Settings.data.general.lockScreenPlugin;
+    const selectedRecord = Service.lifecycleFor(selected);
     return {
       settingsVisible: settingsPopup.visible && !!settingsItem?.visible,
       previewReady: !!screen && lockComponent?.status === Component.Ready && LockScreenRegistry.selectedEntry()?.selection.component === lockComponent,
       lockVisible: screen?.previewMode && !!lockPlugin && lock?.pluginApi === lockPlugin && !!lock?.lockScreenApi && paintedItem(lock),
       fallbackVisible: screen?.previewMode && !!lockPlugin && !!lock?.passwordInput && !lock.pluginApi && paintedItem(lock),
       previewActive: !!screen?.active,
+      previewFocused: !!lock && lock.Window.active,
       pluginReady: !!lockPlugin,
       generation: lockRecord.generation,
+      selected,
+      selectedPhase: selectedRecord.phase,
+      selectedInstalled: Registry.isPluginDownloaded(selected),
+      selectedApi: !!selectedRecord.api,
+      selectedPluginVisible: !!selectedRecord.api && lock?.pluginApi === selectedRecord.api && paintedItem(lock),
+      builtinPreviewVisible: !!screen?.previewMode && paintedItem(lock) && !!lock?.passwordInput?.ownsInput && !lock.pluginApi,
       pickerOpen: !!selector?.comboBox.popup.opened,
       pickerHasPlugin: selector?.comboBox.popup.contentItem.model?.some(row => row.key === "demo-custom-lockscreen") ?? false,
       same: !!projection && views.every(view => view?.theme === projection),
@@ -245,6 +260,33 @@ Item {
     function enableLockPlugin(enabled: bool): bool {
       const key = "demo-custom-lockscreen";
       return enabled ? Service.enablePlugin(key) : Service.disablePlugin(key);
+    }
+    function selectPreviewFixture(key: string): void {
+      Settings.data.general.lockScreenPlugin = key;
+    }
+    function startPreviewRetirement(key: string): bool {
+      const api = Service.getPluginAPI(key);
+      if (!api || root.retirementGate)
+        return false;
+      root.retirementGate = retirementGateFactory.createObject(root);
+      Service.retainPluginConsumer(root.retirementGate, api);
+      return Service.disablePlugin(key);
+    }
+    function releasePreviewRetirement(): void {
+      root.retirementGate.destroy();
+      root.retirementGate = null;
+    }
+    function startPreviewLoading(key: string): bool {
+      // Hold entry discovery before a selection exists. Drive the real
+      // lifecycle publisher without replacing the registry or preview.
+      return !!Service._beginRuntime(key);
+    }
+    function failPreviewLoading(key: string): bool {
+      const record = Service.lifecycleFor(key);
+      return !!Service._transitionLifecycle(key, {type: "fail", generation: record.generation, error: "test-entry-failure"});
+    }
+    function uninstallPreviewFixture(key: string): bool {
+      return Service.uninstallPlugin(key);
     }
     function grab(name: string, path: string): bool {
       return root.saveSwatch(name, path);
