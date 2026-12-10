@@ -32,6 +32,7 @@ Singleton {
   }
 
   signal pluginLoaded(string pluginId)
+  signal pluginLifecycleChanged(string pluginId)
   property var _lifecycle: Object.freeze(Object.create(null))
   property int _lastRuntimeGeneration: 0
   property var _translationRequests: Object.create(null)
@@ -41,13 +42,26 @@ Singleton {
     return _lifecycle[pluginId] ?? Lifecycle.absent;
   }
 
+  function readyPluginRecords() {
+    return Object.entries(_lifecycle).filter(([_key, record]) => record.phase === "ready");
+  }
+
+  function isPluginCurrent(pluginId, generation) {
+    return Lifecycle.isCurrent(lifecycleFor(pluginId), generation);
+  }
+
   function _transitionLifecycle(pluginId, event) {
-    const next = Lifecycle.transition(lifecycleFor(pluginId), event);
+    const previous = lifecycleFor(pluginId);
+    const next = Lifecycle.transition(previous, event);
     if (!next)
       return null;
     _lifecycle = Object.freeze(Object.assign(Object.create(null), _lifecycle, {
                                                [pluginId]: next
                                              }));
+    // Providers have a persistent consumer even before the launcher opens.
+    if (previous.selections?.launcherProvider || next.selections?.launcherProvider)
+      LauncherProviderRegistry.syncLifecycle(pluginId);
+    root.pluginLifecycleChanged(pluginId);
     return next;
   }
 
@@ -1704,13 +1718,14 @@ Singleton {
                   // incarnation available to new placement acquisitions.
                   root.placementPolicyInputsChanged();
                   loaded.serving = true;
-                  if (!root._transitionLifecycle(pluginId, {
-                                                   type: "ready",
-                                                   generation: operation.generation,
-                                                   runtime: loaded,
-                                                   directory: operation.runtime.dir,
-                                                   selections: operation.selections
-                                                 })) {
+                  const ready = root._transitionLifecycle(pluginId, {
+                                                            type: "ready",
+                                                            generation: operation.generation,
+                                                            runtime: loaded,
+                                                            directory: operation.runtime.dir,
+                                                            selections: operation.selections
+                                                          });
+                  if (!ready || root.lifecycleFor(pluginId) !== ready || !root._pluginLoadCurrent(pluginId, operation)) {
                     root._finishPluginLoad(pluginId, operation, root._cancelledPluginLoadResult());
                     return;
                   }
@@ -2123,8 +2138,6 @@ Singleton {
                     operation.selections.launcherProvider = selection;
                     pluginApi.launcherProvider = launcherProviderComponent;
 
-                    // Register with LauncherProviderRegistry
-                    LauncherProviderRegistry.registerPluginProvider(pluginId, launcherProviderComponent, manifest.metadata, pluginApi);
                     Logger.i("PluginService", "Loaded launcher provider for plugin:", pluginId);
                   } else if (launcherProviderComponent.status === Component.Error) {
                     root.recordPluginError(pluginId, "launcherProvider", launcherProviderComponent.errorString());
@@ -2260,11 +2273,6 @@ Singleton {
                   removePluginDesktopWidgetsFromSettings(pluginId);
                 }
                 DesktopWidgetRegistry.unregisterPluginWidget(pluginId);
-              }
-
-              // Unregister from LauncherProviderRegistry
-              if (plugin.manifest.entryPoints && plugin.manifest.entryPoints.launcherProvider) {
-                LauncherProviderRegistry.unregisterPluginProvider(pluginId);
               }
 
               // Unregister from ControlCenterWidgetRegistry
@@ -3640,12 +3648,7 @@ Singleton {
 
                                                                                         // Get plugin API for a loaded plugin
                                                                                         function getPluginAPI(pluginId) {
-                                                                                        return root.loadedPlugins[pluginId]?.api || null;
-                                                                                      }
-
-                                                                                        function getServingPlacementBase(pluginId) {
-                                                                                        const runtime = root.loadedPlugins[pluginId];
-                                                                                        return runtime?.serving ? runtime.api : null;
+                                                                                        return root.lifecycleFor(pluginId).api ?? null;
                                                                                       }
 
                                                                                         // Check if plugin is loaded
@@ -3658,13 +3661,13 @@ Singleton {
                                                                                         function invokePluginPanel(pluginId, operation, screen, buttonItem, instanceApi) {
                                                                                         if (operation !== "close" && !root.canPresentPlugin(pluginId))
                                                                                         return false;
-                                                                                        var plugin = root.loadedPlugins[pluginId];
-                                                                                        if (!plugin?.manifest?.entryPoints?.panel || !["open", "toggle", "close"].includes(operation))
+                                                                                        const record = root.lifecycleFor(pluginId);
+                                                                                        if (!record.runtime?.manifest?.entryPoints?.panel || !["open", "toggle", "close"].includes(operation))
                                                                                         return false;
 
-                                                                                        var base = plugin.api;
+                                                                                        const base = record.api;
                                                                                         function dispatch(output) {
-                                                                                        if (!output || root.getPluginAPI(pluginId) !== base)
+                                                                                        if (!output || !root.isPluginCurrent(pluginId, record.generation))
                                                                                         return false;
                                                                                         var target = instanceApi;
                                                                                         if (target) {

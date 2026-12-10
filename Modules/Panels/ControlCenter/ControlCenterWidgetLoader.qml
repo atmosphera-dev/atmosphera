@@ -15,7 +15,7 @@ Item {
 
   readonly property PluginViewPresentation _pluginPresentation: PluginViewPresentation {
     view: loader.item as Item
-    api: root._placedApi
+    api: loader.mountedApi
     screen: root.widgetScreen
     placementKey: root.listSection + ":" + root.sectionIndex + ":" + root.widgetId
     workArea: root.menuWorkArea
@@ -36,10 +36,6 @@ Item {
   }
 
   readonly property bool _isPlugin: ControlCenterWidgetRegistry.isPluginWidget(widgetId)
-
-  // The component registered under this id, re-evaluated whenever the registry
-  // publishes a change (plugin registered, re-registered or unregistered).
-  readonly property var _registeredComponent: ControlCenterWidgetRegistry.getWidget(widgetId)
 
   // Context for a plugin widget: the placement's widgetProps plus the screen.
   // PluginLoader hands over only the names the entry file declares.
@@ -63,8 +59,6 @@ Item {
     };
   }
 
-  readonly property var _placedApi: _isPlugin ? PluginInstances.apiFor(root.widgetId.substring(7), _instancePlacement()) : null
-
   PluginInvocationPlacement {
     api: root._isPlugin ? loader.item?.pluginApi ?? null : null
   }
@@ -81,9 +75,7 @@ Item {
     anchors.fill: parent
     asynchronous: false
     entryPoint: "controlCenterWidget"
-    pluginKey: root._isPlugin ? root.widgetId.substring(7) : ""
-    pluginSelection: root._isPlugin ? ControlCenterWidgetRegistry.getPluginSelection(root.widgetId) : null
-    pluginApi: root._placedApi
+    pluginEntry: root._isPlugin ? PluginInstances.resolveEntry(root.widgetId.substring(7), entryPoint, root._instancePlacement()) : null
     pluginContext: root._currentContext
     surfaceHostId: "control-center:" + (root.widgetScreen?.name ?? "")
     surfaceHostKind: "control-center"

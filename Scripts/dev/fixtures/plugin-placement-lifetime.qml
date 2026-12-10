@@ -144,14 +144,15 @@ ShellRoot {
         try {
           root.check(!!owner, "native owner appears");
           root.base = Service.createPluginAPI(root.pluginKey, manifest, owner, {}, {}, {});
+          const component = Qt.createComponent(Qt.resolvedUrl("Scripts/dev/fixtures/plugin-placement-widget.qml"));
           LifecycleFixtures.PluginLifecycleFixture.replace({
                                                              "values-fixture": {
                                                                api: root.base,
                                                                manifest: manifest,
+                                                               controlCenterWidget: component,
                                                                serving: true
                                                              }
                                                            });
-          const component = Qt.createComponent(Qt.resolvedUrl("Scripts/dev/fixtures/plugin-placement-widget.qml"));
           root.check(component.status === Component.Ready && ControlCenterWidgetRegistry.registerPluginWidget(root.pluginKey, component, {}), "register real control-center loader fixture");
           // The native owner queues this first, while the facade still has the
           // previous generation. The effective bar rows remain identical.

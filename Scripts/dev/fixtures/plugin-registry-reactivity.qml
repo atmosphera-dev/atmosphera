@@ -115,6 +115,11 @@ Item {
 
   function ccRegisterOther() {
     const ok = ControlCenterWidgetRegistry.registerPluginWidget(root.ccOtherId, root.widgetComponent, {});
+    LifecycleFixtures.PluginLifecycleFixture.publish(root.ccOtherId, {
+                                                       api: {
+                                                         pluginId: root.ccOtherId
+                                                       }
+                                                     });
     root.publish({
                    phase: "call",
                    action: "cc-register-other",
@@ -125,6 +130,7 @@ Item {
 
   function ccUnregisterOther() {
     const ok = ControlCenterWidgetRegistry.unregisterPluginWidget(root.ccOtherId);
+    LifecycleFixtures.PluginLifecycleFixture.remove(root.ccOtherId);
     root.publish({
                    phase: "call",
                    action: "cc-unregister-other",
@@ -135,6 +141,7 @@ Item {
 
   function ccUnregisterTest() {
     const ok = ControlCenterWidgetRegistry.unregisterPluginWidget(root.pluginId);
+    LifecycleFixtures.PluginLifecycleFixture.remove(root.pluginId);
     root.publish({
                    phase: "call",
                    action: "cc-unregister-test",
@@ -145,6 +152,7 @@ Item {
 
   function ccReregisterTest() {
     const ok = ControlCenterWidgetRegistry.registerPluginWidget(root.pluginId, root.widgetComponent, {});
+    publishReady();
     root.publish({
                    phase: "call",
                    action: "cc-reregister-test",
@@ -232,13 +240,18 @@ Item {
                      registry: "preferences",
                      ready: root.runtimeApi.settingsReady && !!root.runtimeApi.theme
                    });
-      LifecycleFixtures.PluginLifecycleFixture.replace(Object.assign({}, Service.loadedPlugins, {
-                                                                       [root.pluginId]: {
-                                                                         api: root.runtimeApi,
-                                                                         manifest: manifest
-                                                                       }
-                                                                     }));
     });
+  }
+
+  function publishReady() {
+    LifecycleFixtures.PluginLifecycleFixture.publish(root.pluginId, {
+                                                       api: root.runtimeApi,
+                                                       manifest: root.runtimeApi.manifest,
+                                                       barWidget: root.widgetComponent,
+                                                       controlCenterWidget: root.widgetComponent,
+                                                       desktopWidget: root.widgetComponent,
+                                                       launcherProvider: root.widgetComponent
+                                                     });
   }
 
   function registerAll() {
@@ -253,9 +266,10 @@ Item {
     const calls = {
       "bar": BarWidgetRegistry.registerPluginWidget(root.pluginId, root.widgetComponent, {}),
       "control-center": ControlCenterWidgetRegistry.registerPluginWidget(root.pluginId, root.widgetComponent, {}),
-      "desktop": DesktopWidgetRegistry.registerPluginWidget(root.pluginId, root.widgetComponent, {}),
-      "launcher": LauncherProviderRegistry.registerPluginProvider(root.pluginId, root.widgetComponent, {}, root.runtimeApi)
+      "desktop": DesktopWidgetRegistry.registerPluginWidget(root.pluginId, root.widgetComponent, {})
     };
+    publishReady();
+    calls.launcher = LauncherProviderRegistry.hasProvider(root.widgetKey);
     IconRegistry.register(root.pluginId, {
                             "icons": {
                               "m09-test-icon": {
@@ -274,9 +288,10 @@ Item {
     const calls = {
       "bar": BarWidgetRegistry.unregisterPluginWidget(root.pluginId),
       "control-center": ControlCenterWidgetRegistry.unregisterPluginWidget(root.pluginId),
-      "desktop": DesktopWidgetRegistry.unregisterPluginWidget(root.pluginId),
-      "launcher": LauncherProviderRegistry.unregisterPluginProvider(root.pluginId)
+      "desktop": DesktopWidgetRegistry.unregisterPluginWidget(root.pluginId)
     };
+    LifecycleFixtures.PluginLifecycleFixture.remove(root.pluginId);
+    calls.launcher = !LauncherProviderRegistry.hasProvider(root.widgetKey);
     IconRegistry.unregister(root.pluginId);
     root.publish({
                    phase: "call",

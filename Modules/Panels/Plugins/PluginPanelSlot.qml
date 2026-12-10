@@ -30,13 +30,14 @@ SmartPanel {
 
   Connections {
     target: Service
-    function onPluginUnloaded(pluginId) {
-      if (root.currentPluginId !== pluginId)
+    function onPluginLifecycleChanged(pluginId) {
+      if (root.currentPluginId !== pluginId || Service.isPluginCurrent(pluginId, root._runtimeGeneration))
         return;
       root.unloadPluginPanel();
       root.close();
     }
   }
+  property real _runtimeGeneration: 0
 
   readonly property var _pluginContext: ({
                                            "screen": root.screen,
@@ -155,7 +156,7 @@ SmartPanel {
 
   function _invocationCurrent(request) {
     const id = request.api.pluginId;
-    return request.api === currentPluginApi && Service.canPresentPlugin(id) && PluginInstances.ownsInvocationApi(Service.getPluginAPI(id), request.api);
+    return request.api === currentPluginApi && Service.isPluginCurrent(id, request.generation) && Service.canPresentPlugin(id) && PluginInstances.ownsInvocationApi(request.api.base, request.api);
   }
 
   function _scheduleLoad(loader) {
@@ -208,10 +209,10 @@ SmartPanel {
   }
 
   function _contentReady(request, item) {
-    if (!_isPending(request))
+    if (!_isPending(request) || !_invocationCurrent(request))
       return;
     PluginLoader.applyLateContext(item, "panel", _pluginContext, {});
-    if (_isPending(request))
+    if (_isPending(request) && _invocationCurrent(request))
       pluginInstance = item;
   }
 
@@ -245,15 +246,20 @@ SmartPanel {
   }
 
   function presentInstance(api, buttonItem) {
+    const record = Service.lifecycleFor(api.pluginId);
+    if (!record.api || !PluginInstances.ownsInvocationApi(record.api, api))
+      return false;
     if (currentPluginApi !== api)
       unloadPluginPanel();
+    _runtimeGeneration = record.generation;
     currentPluginApi = api;
     currentPluginId = api.pluginId;
     const request = {
       api: api,
       pluginKey: api.pluginId,
       entryFile: api.manifest?.entryPoints?.panel,
-      revisionId: api.pluginDir,
+      generation: record.generation,
+      revisionId: record.directory,
       url: "",
       probe: null,
       failure: ""

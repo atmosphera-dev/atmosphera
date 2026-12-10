@@ -42,6 +42,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from guest_profile import activate_profile, profile_argument
+
 SCRIPT_DIR = Path(__file__).resolve().parent
 PROBE_SRC = SCRIPT_DIR / "fixtures" / "plugin-registry-reactivity.qml"
 MANIFEST_SRC = SCRIPT_DIR / "fixtures" / "plugin-registry-reactivity-manifest.json"
@@ -195,10 +197,14 @@ def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--source", required=True, type=Path, help="shell tree to copy (guest path)")
     p.add_argument("--output", required=True, type=Path, help="new evidence directory (must not exist)")
+    profile_argument(p, required=False)
     a = p.parse_args()
+    workspace = activate_profile(a.guest_profile).workspace if a.guest_profile else ROOT
     source = a.source.resolve()
     output = a.output.resolve()
-    runtime = ROOT / "runtime" / output.name
+    runtime = workspace / "runtime" / output.name
+    if a.guest_profile and (not source.is_relative_to(workspace) or not output.is_relative_to(workspace)):
+        raise SystemExit("source and output must be under the guest workspace")
     shell_dir = runtime / "shell"
     profile = runtime / "profile"
     if output.exists():
