@@ -2,6 +2,7 @@
 """Worker snapshot contract against guest-local literal paths and Git smart HTTP."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+import errno
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 from threading import Event, Thread
+import time
 import unittest
 from unittest.mock import Mock, patch
 from urllib.parse import urlsplit
@@ -140,6 +142,56 @@ def cache_contents(repo):
             for path in repo.rglob("*") if path.is_file()}
 
 
+def inject_exchange_failure(number, interruption):
+    # Inject the syscall result, not a filesystem name or a replacement of the
+    # publication function. All real directory renames still use the guest FS.
+    ctypes = worker_snapshot.ctypes
+    cdll = ctypes.CDLL
+    rename = Path.rename
+
+    def exchange(*_):
+        ctypes.set_errno(number)
+        return -1
+
+    def library(*args, **kwargs):
+        libc = cdll(*args, **kwargs)
+        libc.renameat2 = exchange
+        return libc
+
+    def rename_path(path, target):
+        installing = path.name == "bare" and worker_snapshot.OID.fullmatch(target.name)
+        if installing and interruption == "before-install":
+            os._exit(73)
+        if installing and interruption == "install-error":
+            raise OSError(errno.EIO, "fixture refused installation", target)
+        result = rename(path, target)
+        if installing and interruption == "after-install":
+            os._exit(73)
+        return result
+
+    ctypes.CDLL = library
+    Path.rename = rename_path
+
+
+@contextmanager
+def held_fifo_reader(fifo):
+    # Keep a writer open without sending bytes. The worker cannot reach EOF
+    # or produce an ordinary valid catalog/manifest until this scope exits.
+    until = time.monotonic() + 5
+    while True:
+        try:
+            fd = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+            break
+        except OSError as error:
+            if error.errno != errno.ENXIO or time.monotonic() >= until:
+                raise
+            time.sleep(0.02)
+    try:
+        yield
+    finally:
+        os.close(fd)
+
+
 @contextmanager
 def smart_http(project_root, send_pack=None, offline=None):
     requests = []
@@ -195,6 +247,83 @@ class SnapshotTest(unittest.TestCase):
         self.work = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="snapshot-")))
         self.env = dict(os.environ, XDG_CACHE_HOME=str(self.work / "cache"), GIT_CONFIG_GLOBAL=os.devnull,
                         GIT_CONFIG_NOSYSTEM="1", NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
+
+    def test_blocked_literal_reads_return_typed_cancellation(self):
+        literal = self.work / "literal"
+        (literal / "one").mkdir(parents=True)
+        snapshot = json.dumps({"kind": "local", "path": str(literal)})
+        catalog = literal / "registry.json"
+        manifest_file = literal / "one" / "manifest.json"
+        os.mkfifo(catalog)
+        os.mkfifo(manifest_file)
+        for action, fifo, args in (
+            ("catalog-source", catalog, (literal.as_uri(),)),
+            ("catalog", catalog, (snapshot,)),
+            ("stage-source", manifest_file, (snapshot, "one")),
+            ("stage", manifest_file, ("one", snapshot)),
+        ):
+            with self.subTest(action=action), self.stall_worker(action, *args) as process, held_fifo_reader(fifo):
+                process.terminate()
+                stdout, stderr = process.communicate(timeout=3)
+                self.assertEqual((process.returncode, stderr), (1, ""))
+                outcome = json.loads(stdout, parse_constant=reject_constant)
+                self.assertEqual((outcome["v"], outcome["ok"], outcome["code"], outcome["phase"]),
+                                 (1, False, "source-stalled", "acquire"), outcome)
+                self.assertNotIn("value", outcome)
+                folder = self.work / "installed" / "one"
+                self.assertFalse((folder / ".versions.json").exists())
+                self.assertFalse((folder / ".stage").exists())
+                self.assertEqual(list(folder.glob(".download-*")), [])
+
+    def exchange_fixture_stage(self, snapshot, number, interruption=""):
+        launch = ("import runpy, sys; test, store, number, interruption = sys.argv[1:5]; "
+                  "sys.path[:0] = [test.rsplit('/',1)[0], store.rsplit('/',1)[0]]; "
+                  "runpy.run_path(test)['inject_exchange_failure'](int(number), interruption); "
+                  "sys.argv = [store] + sys.argv[5:]; runpy.run_path(store,run_name='__main__')")
+        return subprocess.run([sys.executable, "-B", "-c", launch, __file__, STORE, str(number), interruption,
+                               "stage-source", self.work / "installed", json.dumps(snapshot), "one"],
+                              env=self.env, capture_output=True, text=True, timeout=25)
+
+    def test_unsupported_exchange_publishes_or_recovers_complete_snapshot(self):
+        for name, number, interruption in (
+            ("unsupported", errno.EOPNOTSUPP, ""),
+            ("before", errno.EINVAL, "before-install"),
+            ("after", errno.ENOSYS, "after-install"),
+            ("install-error", errno.EOPNOTSUPP, "install-error"),
+            ("unrelated", errno.EACCES, ""),
+        ):
+            with self.subTest(case=name):
+                source = self.work / f"{name}.git"
+                init_source(source, ("one",))
+                offline = Event()
+                with smart_http(self.work, offline=offline) as (base, requests):
+                    url = f"{base}/{name}.git/.git"
+                    snapshot = self.worker("catalog-source", url)["snapshot"]
+                    cache = Path(self.env["XDG_CACHE_HOME"]) / "atmosphera/plugin-sources" / hashlib.sha256(url.encode()).hexdigest()
+                    repo = cache / snapshot["commit"]
+                    before = cache_contents(repo)
+                    self.assertTrue(before)
+                    result = self.exchange_fixture_stage(snapshot, number, interruption)
+                    if interruption.endswith("-install"):
+                        self.assertEqual((result.returncode, result.stdout, result.stderr), (73, "", ""), result)
+                        self.assertEqual(repo.exists(), interruption == "after-install")
+                    else:
+                        outcome = json.loads(result.stdout, parse_constant=reject_constant)
+                        if name in ("install-error", "unrelated"):
+                            self.assertEqual((result.returncode, outcome["code"], result.stderr), (1, "filesystem", ""), result)
+                        else:
+                            self.assertEqual((result.returncode, outcome["ok"], result.stderr), (0, True, ""), outcome)
+                            self.assert_staged(outcome["value"], snapshot, ("one",))
+                    offline.set()
+                    request_count = len(requests)
+                    self.assertEqual(self.worker("catalog", json.dumps(snapshot))["plugins"][0]["id"], "one")
+                    if name in ("unsupported", "after"):
+                        self.assertGreater(cache_contents(repo).keys(), before.keys())
+                        self.assertEqual(self.worker("stage", "one", json.dumps(snapshot))["version"], "1.0.0")
+                    else:
+                        self.assertEqual(cache_contents(repo), before)
+                    self.assertEqual(len(requests), request_count)
+                    self.assertEqual(list(cache.iterdir()), [repo])
 
     def receipt(self, action, *args, budget=None):
         launcher = [STORE] if budget is None else ["-c", (

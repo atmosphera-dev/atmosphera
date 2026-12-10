@@ -1,6 +1,7 @@
 """Resolve immutable Git source descriptors and prepare their local payloads."""
 from contextlib import contextmanager, nullcontext
 import ctypes
+import errno
 import fcntl
 import hashlib
 import os
@@ -24,6 +25,7 @@ CACHE_AGE = 30 * 86400
 CACHE_BYTES = 256 * 1024 * 1024
 CACHE_REVISIONS = 4
 ACQUIRE_PREFIX = ".acquire-"
+PREVIOUS_PREFIX = ".previous-"
 
 
 class StoreFailure(ValueError):
@@ -36,6 +38,11 @@ class StoreFailure(ValueError):
 class SourceCacheError(StoreFailure):
     def __init__(self, detail):
         super().__init__("source-cache", detail, "acquire")
+
+
+class SourceCancelled(StoreFailure):
+    def __init__(self):
+        super().__init__("source-stalled", "Source acquisition cancelled", "acquire")
 
 
 def retire_git(process):
@@ -155,21 +162,41 @@ def run_git(*args, repo=None, source=None, data=None, output=None):
 
 
 _cancelled = False
+_interrupt_local_io = False
 
 
 def cancel_source(_signal, _frame):
     global _cancelled
-    _cancelled = True
+    if not _cancelled:
+        _cancelled = True
+        if _interrupt_local_io:
+            raise SourceCancelled()
 
 
 def check_cancelled():
     if _cancelled:
-        raise StoreFailure("source-stalled", "Source acquisition cancelled", "acquire")
+        raise SourceCancelled()
+
+
+@contextmanager
+def local_source_io():
+    # Raising here prevents Python from restarting an interrupted local read.
+    # Git child handoff and filesystem publication use flag-only cancellation.
+    global _interrupt_local_io
+    previous = _interrupt_local_io
+    try:
+        _interrupt_local_io = True
+        check_cancelled()
+        yield
+    finally:
+        _interrupt_local_io = previous
+    check_cancelled()
 
 
 def local_path(path):
-    if isinstance(path, str) and "\0" not in path and Path(path).is_absolute() and Path(path).is_dir():
-        return Path(path)
+    with local_source_io():
+        if isinstance(path, str) and "\0" not in path and Path(path).is_absolute() and Path(path).is_dir():
+            return Path(path)
     raise StoreFailure("source-rejected", "Invalid literal local plugin source directory", "acquire")
 
 
@@ -216,22 +243,47 @@ def clear_acquisitions(source):
             shutil.rmtree(scratch)
 
 
+def replacement_backups(source):
+    return [path for path in source.glob(PREVIOUS_PREFIX + "*") if OID.fullmatch(path.name[len(PREVIOUS_PREFIX):])]
+
+
+def finish_replacement(backup):
+    repo = backup.with_name(backup.name[len(PREVIOUS_PREFIX):])
+    if repo.exists():
+        shutil.rmtree(backup)
+    else:
+        backup.rename(repo)
+
+
+def lock_cache(lock, mode):
+    while True:
+        check_cancelled()
+        try:
+            fcntl.flock(lock, mode | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            time.sleep(0.05)
+
+
 @contextmanager
 def locked_cache(url, *, read_only=False):
     root = cache_root()
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     name = hashlib.sha256(url.encode()).hexdigest()
     with (root / (name + ".lock")).open("a") as lock:
-        while True:
-            check_cancelled()
-            try:
-                fcntl.flock(lock, (fcntl.LOCK_SH if read_only else fcntl.LOCK_EX) | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                time.sleep(0.05)
+        lock_cache(lock, fcntl.LOCK_SH if read_only else fcntl.LOCK_EX)
         source = root / name
         if not read_only:
             source.mkdir(mode=0o700, exist_ok=True)
+        recover = not read_only or bool(replacement_backups(source))
+        if recover:
+            if read_only:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+                lock_cache(lock, fcntl.LOCK_EX)
+            # Do not sweep the abandoned new copy until a complete repo is
+            # reachable again. Re-read backup names after taking the write lock.
+            for backup in replacement_backups(source):
+                finish_replacement(backup)
             clear_acquisitions(source)
         yield source
 
@@ -369,7 +421,16 @@ def publish_repo(private, repo):
     at_fdcwd, rename_exchange = -100, 2
     if rename(at_fdcwd, os.fsencode(private), at_fdcwd, os.fsencode(repo), rename_exchange):
         number = ctypes.get_errno()
-        raise OSError(number, os.strerror(number), repo)
+        if number not in (errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP):
+            raise OSError(number, os.strerror(number), repo)
+        # Same-source lock excludes all consumers while the canonical name
+        # is vacant. The sibling survives even if the acquire scratch is lost.
+        backup = repo.with_name(PREVIOUS_PREFIX + repo.name)
+        repo.rename(backup)
+        try:
+            private.rename(repo)
+        finally:
+            finish_replacement(backup)
 
 
 @contextmanager
@@ -462,7 +523,8 @@ def resolve(source):
 
 def read_pinned_catalog(snapshot, repo=None):
     if snapshot["kind"] == "local":
-        return (Path(snapshot["path"]) / CATALOG_PATH).read_bytes()
+        with local_source_io():
+            return (Path(snapshot["path"]) / CATALOG_PATH).read_bytes()
 
     def read(acquired):
         try:

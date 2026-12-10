@@ -16,7 +16,8 @@ import tempfile
 import traceback
 
 sys.dont_write_bytecode = True
-from plugin_source_snapshot import CATALOG_PATH, StoreFailure, cancel_source, check_cancelled, materialized, prepared_source, read_pinned_catalog, resolve, validate_snapshot
+from plugin_source_snapshot import (CATALOG_PATH, SourceCancelled, StoreFailure, cancel_source, check_cancelled,
+                                    local_source_io, materialized, prepared_source, read_pinned_catalog, resolve, validate_snapshot)
 
 
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
@@ -59,7 +60,10 @@ def decode_source_request(raw, *, allow_url=False):
 
 def payload_manifest(path, key, version=None):
     try:
-        manifest = read_json(path / "manifest.json")
+        with local_source_io():
+            manifest = read_json(path / "manifest.json")
+    except SourceCancelled:
+        raise
     except (FileNotFoundError, NotADirectoryError, IsADirectoryError, ValueError) as error:
         raise StoreFailure("payload-invalid", str(error)) from error
     if not isinstance(manifest, dict) or manifest.get("id") != key.split(":")[-1]:
@@ -95,6 +99,8 @@ def admitted_manifest(path, key, version=None):
 def read_catalog(snapshot, repo=None):
     try:
         data = decode_store_json(read_pinned_catalog(snapshot, repo).decode("utf-8"))
+    except SourceCancelled:
+        raise
     except (FileNotFoundError, NotADirectoryError, IsADirectoryError, ValueError) as error:
         raise StoreFailure("catalog-invalid", str(error)) from error
     if not isinstance(data, dict) or not isinstance(data.get("plugins"), list):
@@ -106,6 +112,7 @@ def read_catalog(snapshot, repo=None):
                 or not isinstance(plugin.get("version"), str) or plugin["id"] in ids):
             raise StoreFailure("catalog-invalid", "Invalid or duplicate plugin in catalog")
         ids.add(plugin["id"])
+    check_cancelled()
     return data
 
 
@@ -315,12 +322,14 @@ def stage_payload(folder, payload, selected):
         staged, source = folder / RETAINED_STAGE, retained
     with tempfile.TemporaryDirectory(dir=folder, prefix=".download-") as scratch:
         target = Path(scratch) / "payload"
-        shutil.copytree(source, target, symlinks=True, ignore=lambda path, names: {"settings.json"} if source == payload and Path(path) == source else set())
+        with local_source_io():
+            shutil.copytree(source, target, symlinks=True, ignore=lambda path, names: {"settings.json"} if source == payload and Path(path) == source else set())
         # An absolute or escaping link defeats the version-root identity.
         for file in target.rglob("*"):
             if file.is_symlink() and (os.path.isabs(file.readlink()) or not file.resolve().is_relative_to(target.resolve())):
                 raise StoreFailure("payload-invalid", f"Plugin resource symlink escapes its version: {file.relative_to(target)}")
         manifest = admitted_manifest(target, folder.name, version)
+        check_cancelled()
         target.rename(staged)
         return manifest
 
