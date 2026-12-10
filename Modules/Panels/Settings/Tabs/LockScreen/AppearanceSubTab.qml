@@ -33,15 +33,7 @@ ColumnLayout {
                    "key": "",
                    "name": I18n.tr("panels.lock-screen.lock-screen-style-builtin")
                  });
-      for (var id in LockScreenRegistry.plugins) {
-        if (id === "default")
-          continue;
-        items.push({
-                     "key": id,
-                     "name": LockScreenRegistry.pluginNames[id] ?? id
-                   });
-      }
-      return items;
+      return items.concat(LockScreenRegistry.pluginStyles);
     }
     currentKey: Settings.data.general.lockScreenPlugin
     onSelected: key => Settings.data.general.lockScreenPlugin = key

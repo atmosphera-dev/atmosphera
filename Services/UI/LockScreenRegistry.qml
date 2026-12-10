@@ -10,24 +10,21 @@ import qs.Services.UI
 Singleton {
   id: root
 
-  property var plugins: ({})
-  property var pluginNames: ({})
+  readonly property var pluginStyles: _styles(Service.readyPluginRecords())
 
-  function register(pluginId, component, name) {
-    root.plugins[pluginId] = component;
-    root.pluginNames[pluginId] = name;
+  function _styles(records) {
+    return records.filter(([_key, record]) => !!record.selections.lockScreen).map(([key, record]) => {
+      const manifest = record.runtime.manifest;
+      return {
+        key,
+        name: manifest.metadata?.name ?? manifest.name ?? key
+      };
+    });
   }
 
-  function unregister(pluginId) {
-    delete root.plugins[pluginId];
-    delete root.pluginNames[pluginId];
-  }
-
-  function selectedComponent() {
-    var id = Settings.data.general.lockScreenPlugin || "default";
-    if (id === "external")
-      return null;
-    return root.plugins[id] || root.plugins["default"];
+  function selectedEntry() {
+    const key = Settings.data.general.lockScreenPlugin;
+    return !key || key === "default" || key === "external" ? null : PluginInstances.resolveEntry(key, "lockScreen", null);
   }
 
   // Migration heal: a configured selection that no longer resolves

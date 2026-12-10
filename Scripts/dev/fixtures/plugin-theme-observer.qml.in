@@ -5,6 +5,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
+import qs.Modules.Panels.Settings.Tabs.LockScreen as LockSettings
 import qs.Services.Plugins
 import qs.Services.Theming
 import qs.Services.UI
@@ -16,6 +17,21 @@ Item {
   readonly property bool islands: Quickshell.env("M6B_CASE") === "island"
   property var mounted: null
   property string capture: ""
+  property bool showStylePicker: false
+
+  PanelWindow {
+    visible: root.showStylePicker
+    implicitWidth: 720
+    implicitHeight: 540
+    LockSettings.AppearanceSubTab {
+      id: appearance
+      width: parent.width
+    }
+  }
+
+  function styleSelector() {
+    return appearance.children.find(item => item.model?.some?.(row => row.key === "external"));
+  }
 
   PanelWindow {
     visible: settingsPopup._presenting
@@ -86,12 +102,19 @@ Item {
     const projection = api()?.theme;
     const views = [api(), nativeConsumer()?.pluginApi, settingsItem?.pluginApi, lock?.pluginApi];
     const screen = PanelService.lockScreen;
-    const lockComponent = LockScreenRegistry.plugins["demo-custom-lockscreen"];
+    const lockRecord = Service.lifecycleFor("demo-custom-lockscreen");
+    const lockComponent = lockRecord.selections?.lockScreen?.component;
+    const selector = styleSelector();
     return {
       settingsVisible: settingsPopup.visible && !!settingsItem?.visible,
-      previewReady: !!screen && lockComponent?.status === Component.Ready && LockScreenRegistry.selectedComponent() === lockComponent,
+      previewReady: !!screen && lockComponent?.status === Component.Ready && LockScreenRegistry.selectedEntry()?.selection.component === lockComponent,
       lockVisible: screen?.previewMode && !!lockPlugin && lock?.pluginApi === lockPlugin && !!lock?.lockScreenApi && paintedItem(lock),
       fallbackVisible: screen?.previewMode && !!lockPlugin && !!lock?.passwordInput && !lock.pluginApi && paintedItem(lock),
+      previewActive: !!screen?.active,
+      pluginReady: !!lockPlugin,
+      generation: lockRecord.generation,
+      pickerOpen: !!selector?.comboBox.popup.opened,
+      pickerHasPlugin: selector?.comboBox.popup.contentItem.model?.some(row => row.key === "demo-custom-lockscreen") ?? false,
       same: !!projection && views.every(view => view?.theme === projection),
       constructed: !!settingsItem?.constructionMatches?.(page, projection) &&
           !!lock?.constructionMatches?.(lockPlugin, projection),
@@ -202,10 +225,26 @@ Item {
     function previewLock(): void {
       PanelService.lockScreen.showPreview();
     }
+    function closeSettings(): bool {
+      return settingsPopup.requestClose() || (settingsPopup.discardPending && settingsPopup.confirmDiscard());
+    }
     function previewFallback(): void {
       PanelService.lockScreen.active = false;
-      LockScreenRegistry.unregister("demo-custom-lockscreen");
+      // The runtime API stays ready; selecting an absent style exercises the
+      // built-in fallback without pretending a ready selection is unpublished.
+      Settings.data.general.lockScreenPlugin = "missing-style-fixture";
       Qt.callLater(PanelService.lockScreen.showPreview);
+    }
+    function showPicker(show: bool): void {
+      root.showStylePicker = show;
+      if (show)
+        Qt.callLater(root.styleSelector().comboBox.popup.open);
+      else
+        root.styleSelector().comboBox.popup.close();
+    }
+    function enableLockPlugin(enabled: bool): bool {
+      const key = "demo-custom-lockscreen";
+      return enabled ? Service.enablePlugin(key) : Service.disablePlugin(key);
     }
     function grab(name: string, path: string): bool {
       return root.saveSwatch(name, path);

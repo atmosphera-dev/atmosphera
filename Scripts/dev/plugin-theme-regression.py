@@ -251,9 +251,30 @@ def facades(probe, has_theme):
     probe.ipc("previewLock")
     for scheme, color in (("first", FIRST), ("second", SECOND)):
         probe.apply(scheme, color)
-        probe.wait(lambda row: row["facades"]["lockVisible"] and row["facades"]["scoped"] and row["facades"]["same"]
-                   and row["facades"]["constructed"]
-                   and row["facades"]["colors"] == [color] * 4, "facades-" + scheme)
+        before = probe.wait(lambda row: row["facades"]["lockVisible"] and row["facades"]["scoped"] and row["facades"]["same"]
+                            and row["facades"]["constructed"]
+                            and row["facades"]["colors"] == [color] * 4, "facades-" + scheme)
+    probe.ipc("closeSettings")
+    probe.wait(lambda row: not row["facades"]["settingsVisible"], "fixture-settings-closed")
+    require(probe.ipc("enableLockPlugin", "false") == "true", "Disable refused during preview")
+    probe.wait(lambda row: not row["facades"]["pluginReady"] and not row["facades"]["previewActive"],
+               "retired-generation-closes-open-preview")
+    probe.ipc("showPicker", "true")
+    probe.wait(lambda row: row["facades"]["pickerOpen"] and not row["facades"]["pickerHasPlugin"], "picker-before-publication")
+    require(probe.ipc("enableLockPlugin", "true") == "true", "Enable refused with open picker")
+    ready = probe.wait(lambda row: row["facades"]["pickerOpen"] and row["facades"]["pickerHasPlugin"], "open-picker-follows-ready")
+    require(ready["facades"]["generation"] > before["facades"]["generation"], "Enable did not select a fresh generation")
+    probe.ipc("showPicker", "false")
+    probe.ipc("showPicker", "true")
+    probe.wait(lambda row: row["facades"]["pickerOpen"] and row["facades"]["pickerHasPlugin"], "reopened-picker-sees-ready")
+    require(probe.ipc("enableLockPlugin", "false") == "true", "Disable refused with open picker")
+    probe.wait(lambda row: row["facades"]["pickerOpen"] and not row["facades"]["pickerHasPlugin"], "open-picker-follows-retirement")
+    require(probe.ipc("enableLockPlugin", "true") == "true", "Re-enable refused with open picker")
+    ready = probe.wait(lambda row: row["facades"]["pickerOpen"] and row["facades"]["pickerHasPlugin"], "open-picker-follows-next-ready")
+    probe.ipc("showPicker", "false")
+    probe.ipc("previewLock")
+    probe.wait(lambda row: row["facades"]["lockVisible"] and row["facades"]["generation"] == ready["facades"]["generation"],
+               "reopened-preview-sees-current-generation")
     probe.ipc("previewFallback")
     probe.wait(lambda row: row["facades"]["fallbackVisible"], "lock-fallback-without-plugin-facade")
     require("ENTRY_CONSTRUCTION_REPOINT" not in (probe.output / "shell.log").read_text(), "Lock/Settings API was reassigned")
@@ -341,7 +362,8 @@ def main():
         selector.error("core requires --guest-profile for the private MPRIS peer")
     if args.guest_profile is not None:
         activate_profile(args.guest_profile)
-    source, output, session = parse_guest_args(__doc__)
+        sys.argv.extend(("--guest-profile", str(args.guest_profile)))
+    source, output, session = parse_guest_args(__doc__, loader_workspace=args.guest_profile is not None)
     try:
         with tempfile.TemporaryDirectory(prefix="m6b-", dir=os.environ["TMPDIR"]) as scratch:
             return run(source, output, Path(scratch), args.case, session, catalog=args.catalog, plugin=args.plugin)

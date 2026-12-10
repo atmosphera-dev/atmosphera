@@ -2174,7 +2174,6 @@ Singleton {
                   if (lockScreenComponent.status === Component.Ready) {
                     registration.lockScreen = lockScreenComponent;
                     operation.selections.lockScreen = selection;
-                    LockScreenRegistry.register(pluginId, lockScreenComponent, manifest.metadata?.name ?? manifest.name);
                     Logger.i("PluginService", "Loaded lock screen for plugin:", pluginId);
                   } else if (lockScreenComponent.status === Component.Error) {
                     root.recordPluginError(pluginId, "lockScreen", lockScreenComponent.errorString());
@@ -2278,11 +2277,6 @@ Singleton {
               // Unregister from ControlCenterWidgetRegistry
               if (plugin.manifest.entryPoints && plugin.manifest.entryPoints.controlCenterWidget) {
                 ControlCenterWidgetRegistry.unregisterPluginWidget(pluginId);
-              }
-
-              // Unregister lock screen plugin
-              if (plugin.manifest.entryPoints && plugin.manifest.entryPoints.lockScreen) {
-                LockScreenRegistry.unregister(pluginId);
               }
 
               // Unregister icon set
