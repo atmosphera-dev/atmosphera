@@ -325,11 +325,26 @@ class SnapshotTest(unittest.TestCase):
                     self.assertEqual(len(requests), request_count)
                     self.assertEqual(list(cache.iterdir()), [repo])
 
-    def receipt(self, action, *args, budget=None):
+    def receipt(self, action, *args, budget=None, eviction_error=False):
         launcher = [STORE] if budget is None else ["-c", (
             "import runpy,sys; p=sys.argv.pop(1); sys.path.insert(0,p.rsplit('/',1)[0]); "
             "import plugin_source_snapshot as s; s.CACHE_BYTES=int(sys.argv.pop(1)); "
             "runpy.run_path(p,run_name='__main__')"), STORE, str(budget)]
+        if eviction_error:
+            launcher = ["-c", """import errno, runpy, shutil, sys
+from pathlib import Path
+store = sys.argv[1]
+sys.path.insert(0, str(Path(store).parent))
+remove = shutil.rmtree
+def rmtree(path, *args, **kwargs):
+    path = Path(path)
+    if path.name.startswith(('.acquire-', '.evict-')) and (path / 'retired/protected').is_dir():
+        raise PermissionError(errno.EACCES, 'Permission denied', path)
+    return remove(path, *args, **kwargs)
+shutil.rmtree = rmtree
+sys.argv = sys.argv[1:]
+runpy.run_path(store, run_name='__main__')
+""", STORE]
         command = [sys.executable, "-B", *launcher, action, self.work / "installed", *args]
         result = subprocess.run(command, env=self.env, capture_output=True, text=True, timeout=55)
         lines = result.stdout.splitlines()
@@ -545,6 +560,38 @@ class SnapshotTest(unittest.TestCase):
               patch.object(worker_snapshot, "CACHE_REVISIONS", 3)):
             worker_snapshot.prune_cache(source, names["active"])
         self.assertEqual(set(source.iterdir()), {names[name] for name in ("active", "newest", "second")})
+
+    def test_eviction_failure_preserves_staging_and_reports_warning(self):
+        for warm in (False, True):
+            with self.subTest(warm=warm):
+                source = self.work / f"source-{warm}.git"
+                init_source(source, ("one",))
+                offline = Event()
+                with smart_http(self.work, offline=offline) as (base, requests):
+                    url = f"{base}/{source.name}/.git"
+                    snapshot = self.worker("catalog-source", url)["snapshot"]
+                    descriptor = json.dumps(snapshot)
+                    if warm:
+                        self.worker("stage-source", descriptor, "one")
+                        offline.set()
+                    cache = Path(self.env["XDG_CACHE_HOME"]) / "atmosphera/plugin-sources" / hashlib.sha256(url.encode()).hexdigest()
+                    repo = cache / snapshot["commit"]
+                    before = cache_contents(repo)
+                    blocked = cache / ("f" * 40) / "protected"
+                    blocked.mkdir(parents=True)
+                    (blocked / "data").write_text("retired contents")
+                    os.utime(blocked.parent, (0, 0))
+                    request_count = len(requests)
+                    for _ in range(2):
+                        outcome = self.receipt("stage-source", descriptor, "one", eviction_error=True)
+                        self.assert_staged(outcome["value"], snapshot, ("one",))
+                        warning = outcome["warning"]
+                        self.assertEqual((warning["v"], warning["ok"], warning["phase"], warning["code"]),
+                                         (1, False, "evict", "source-cache"))
+                        self.assertIn("Permission denied", warning["detail"])
+                        self.assertEqual(cache_contents(repo), before)
+                        self.assertFalse(list(cache.glob(".acquire-*")))
+                    self.assertEqual(sum(b"0011command=fetch" in body for _, body in requests[request_count:]), 0 if warm else 2)
 
     def test_git_descriptor_pins_catalog_and_all_six_stages(self):
         names = [f"payload-{index}" for index in range(6)]

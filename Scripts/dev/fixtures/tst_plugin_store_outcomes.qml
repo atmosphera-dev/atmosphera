@@ -314,6 +314,50 @@ TestCase {
     verify(Reporter.redactDetail("x".repeat(8192)).length < 8192);
   }
 
+  function test_eviction_warning_is_typed_and_logged_once() {
+    const warning = {
+      v: 1,
+      ok: false,
+      code: "source-cache",
+      phase: "evict",
+      detail: "Permission denied; token=private"
+    };
+    const receipt = {
+      v: 1,
+      ok: true,
+      code: "ok",
+      phase: "resolve",
+      detail: "",
+      value: {
+        kind: "local",
+        path: "/fixture"
+      },
+      warning
+    };
+    const child = {
+      exitStatus: 0,
+      exitCode: 0,
+      stderr: "",
+      stdout: JSON.stringify(receipt)
+    };
+    const outcome = Store.classifyProcessResult("resolve", child);
+    verify(outcome.ok);
+    const lines = [];
+    const report = Reporter.begin("resolve", "fixture", (level, text) => lines.push({
+                                                                                      level,
+                                                                                      text
+                                                                                    }));
+    report.outcomes.push(outcome);
+    compare(Reporter.report(report, outcome).messageKey, "");
+    compare(lines.length, 2);
+    compare(lines[1].level, "warning");
+    compare(lines[1].text.split("evict/source-cache:").length, 2);
+    verify(!lines[1].text.includes("private"));
+    warning.code = "ok";
+    child.stdout = JSON.stringify(receipt);
+    compare(Store.classifyProcessResult("resolve", child).code, "protocol-malformed");
+  }
+
   function test_report() {
     const entries = [];
     function log(level, text) {

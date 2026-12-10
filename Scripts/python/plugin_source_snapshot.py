@@ -26,6 +26,7 @@ CACHE_BYTES = 256 * 1024 * 1024
 CACHE_REVISIONS = 4
 ACQUIRE_PREFIX = ".acquire-"
 PREVIOUS_PREFIX = ".previous-"
+EVICT_PREFIX = ".evict-"
 
 
 class StoreFailure(ValueError):
@@ -292,21 +293,36 @@ def cache_size(repo):
     return sum(path.stat().st_size for path in repo.rglob("*") if path.is_file())
 
 
-def prune_cache(source, active):
+def prune_cache(source, active, active_size=None):
     now = time.time()
     entries = sorted(((path.stat().st_mtime, path) for path in source.iterdir() if OID.fullmatch(path.name)), reverse=True)
-    size = cache_size(active)
+    size = cache_size(active) if active_size is None else active_size
     count = 1
     for updated, path in entries:
         if path == active:
             continue
         size_on_disk = cache_size(path)
         if now - updated > CACHE_AGE or size + size_on_disk > CACHE_BYTES or count >= CACHE_REVISIONS:
-            with tempfile.TemporaryDirectory(dir=source, prefix=ACQUIRE_PREFIX) as work:
-                path.rename(Path(work) / "retired")
+            work = Path(tempfile.mkdtemp(dir=source, prefix=EVICT_PREFIX))
+            path.rename(work / "retired")
+            shutil.rmtree(work)
         else:
             count += 1
             size += size_on_disk
+
+
+def retain_cache(source, active, active_size, eviction_failed):
+    # Retirement is separate from acquisition and replacement recovery. A
+    # previously detached revision may still be undeletable on the next call.
+    try:
+        for work in source.glob(EVICT_PREFIX + "*"):
+            shutil.rmtree(work)
+        prune_cache(source, active, active_size)
+    except OSError as error:
+        if eviction_failed is not None:
+            eviction_failed(error)
+        return False
+    return True
 
 
 def read_commit(repo, commit):
@@ -434,7 +450,7 @@ def publish_repo(private, repo):
 
 
 @contextmanager
-def acquire_repo(repo, snapshot, entries, missing, *, copy_cached):
+def acquire_repo(repo, snapshot, entries, missing, *, copy_cached, eviction_failed, retain=True):
     with tempfile.TemporaryDirectory(dir=repo.parent, prefix=ACQUIRE_PREFIX) as work:
         private = Path(work) / "bare"
         if copy_cached:
@@ -450,9 +466,9 @@ def acquire_repo(repo, snapshot, entries, missing, *, copy_cached):
         elif missing:
             fetch_blobs(private, snapshot["url"], missing)
         check_cancelled()
-        if cache_size(private) <= CACHE_BYTES:
+        size = cache_size(private) if retain else 0
+        if retain and size <= CACHE_BYTES and retain_cache(repo.parent, repo, size, eviction_failed):
             publish_repo(private, repo)
-            prune_cache(repo.parent, repo)
             yield repo
         else:
             # The quota governs retention, not the selected payload. Never
@@ -461,7 +477,7 @@ def acquire_repo(repo, snapshot, entries, missing, *, copy_cached):
 
 
 @contextmanager
-def prepare_git(source, snapshot, entries):
+def prepare_git(source, snapshot, entries, eviction_failed):
     repo = source / snapshot["commit"]
     missing = None
     copy_cached = False
@@ -480,12 +496,12 @@ def prepare_git(source, snapshot, entries):
             copy_cached = True
         except SourceCacheError as error:
             print(f"source-cache: reacquiring damaged snapshot: {error}", file=sys.stderr)
-    if missing == []:
+    if missing == [] and retain_cache(source, repo, None, eviction_failed):
         os.utime(repo)
-        prune_cache(source, repo)
         yield repo
     else:
-        with acquire_repo(repo, snapshot, entries, missing, copy_cached=copy_cached) as acquired:
+        with acquire_repo(repo, snapshot, entries, missing, copy_cached=copy_cached,
+                          eviction_failed=eviction_failed, retain=missing != []) as acquired:
             yield acquired
 
 
@@ -499,7 +515,7 @@ def discover_git(url):
 
 
 @contextmanager
-def prepared_source(request, entries):
+def prepared_source(request, entries, eviction_failed=None):
     """Pin a repo or literal source until the operation has read or staged it."""
     if isinstance(request, str) and request.startswith("file://"):
         local_path(request[7:])
@@ -512,12 +528,12 @@ def prepared_source(request, entries):
     # lock. No QML or worker process must remember to release an on-disk lease.
     with locked_cache(url) as source:
         snapshot = request if isinstance(request, dict) else discover_git(url)
-        with prepare_git(source, snapshot, entries) as repo:
+        with prepare_git(source, snapshot, entries, eviction_failed) as repo:
             yield snapshot, repo
 
 
-def resolve(source):
-    with prepared_source(source, (CATALOG_PATH,)) as (snapshot, _):
+def resolve(source, eviction_failed=None):
+    with prepared_source(source, (CATALOG_PATH,), eviction_failed) as (snapshot, _):
         return snapshot
 
 

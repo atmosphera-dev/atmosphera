@@ -82,15 +82,7 @@ ColumnLayout {
     backgroundColor: AtmoColor.mPrimary
     textColor: AtmoColor.mOnPrimary
     Layout.fillWidth: true
-    onClicked: {
-      Service.updateAllPlugins(function (summary) {
-        root.feedback?.showToast(root, {
-                                   kind: summary.failed ? "error" : "notice",
-                                   title: I18n.tr("panels.plugins.title"),
-                                   description: I18n.tr("panels.plugins.update-all-summary", summary)
-                                 });
-      });
-    }
+    onClicked: Service.updateAllPlugins()
   }
 
   // Installed plugins list

@@ -683,17 +683,17 @@ def stage_key(root, key, snapshot, repo=None, *, seed=False):
         return select_staged(folder, selected, manifest["version"], bundled=True) if seed else manifest
 
 
-def catalog_source(url):
-    with prepared_source(url, (CATALOG_PATH,)) as (snapshot, repo):
+def catalog_source(url, eviction_failed):
+    with prepared_source(url, (CATALOG_PATH,), eviction_failed) as (snapshot, repo):
         return {"snapshot": snapshot, "catalog": read_catalog(snapshot, repo)}
 
 
-def stage_source(root, request, keys):
+def stage_source(root, request, keys, eviction_failed):
     if not keys or len(set(keys)) != len(keys) or any(not KEY.fullmatch(key) for key in keys):
         raise StoreFailure("payload-invalid", "Invalid plugin selection for source staging")
     source = decode_source_request(request, allow_url=True)
     root.mkdir(parents=True, exist_ok=True)
-    with prepared_source(source, tuple(key.split(":")[-1] for key in keys)) as (snapshot, repo):
+    with prepared_source(source, tuple(key.split(":")[-1] for key in keys), eviction_failed) as (snapshot, repo):
         rows = []
         for key in keys:
             check_cancelled()
@@ -702,14 +702,14 @@ def stage_source(root, request, keys):
         return {"snapshot": snapshot, "rows": rows}
 
 
-def main(action, directory, *args, migration_input=None):
+def main(action, directory, *args, migration_input=None, eviction_failed=None):
     root = Path(directory)
     if action == "resolve":
-        return resolve(args[0])
+        return resolve(args[0], eviction_failed)
     if action == "catalog-source":
-        return catalog_source(args[0])
+        return catalog_source(args[0], eviction_failed)
     if action == "stage-source":
-        return stage_source(root, args[0], args[1:])
+        return stage_source(root, args[0], args[1:], eviction_failed)
     if action == "catalog":
         return read_catalog(decode_source_request(args[0]))
     if action == "protected-migration-keys":
@@ -729,7 +729,7 @@ def main(action, directory, *args, migration_input=None):
     if action in ("seed", "stage"):
         root.mkdir(parents=True, exist_ok=True)
         if action == "seed":
-            with prepared_source(args[0], (key.split(":")[-1],)) as (snapshot, repo):
+            with prepared_source(args[0], (key.split(":")[-1],), eviction_failed) as (snapshot, repo):
                 return stage_key(root, key, snapshot, repo, seed=True)
         return stage_key(root, key, decode_source_request(args[0]))
     refuse_legacy_wallpaper_pack(folder)
@@ -779,9 +779,9 @@ def store_outcome(phase, run, *args):
     return result
 
 
-def dispatch_worker(action, *args):
+def dispatch_worker(eviction_failed, action, *args):
     if action != "migrate-wallpapers":
-        return main(action, *args)
+        return main(action, *args, eviction_failed=eviction_failed)
     try:
         data = decode_store_json(sys.stdin.read())
     except (UnicodeError, ValueError) as error:
@@ -793,7 +793,16 @@ def dispatch_worker(action, *args):
 
 def worker_outcome(argv):
     phase = argv[0] if argv and argv[0] in ACTIONS else "dispatch"
-    return store_outcome(phase, dispatch_worker, *argv)
+    warning = None
+
+    def eviction_failed(error):
+        nonlocal warning
+        warning = {"v": 1, "ok": False, "code": "source-cache", "phase": "evict", "detail": str(error)}
+
+    outcome = store_outcome(phase, dispatch_worker, eviction_failed, *argv)
+    if warning is not None:
+        outcome["warning"] = warning
+    return outcome
 
 
 def cli(argv):

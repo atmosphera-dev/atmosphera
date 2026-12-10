@@ -2,7 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
-import qs.Modules.Panels.Settings.Tabs.Plugins
+import qs.Modules.Panels.Settings
 import qs.Services.Plugins
 import qs.Services.UI
 
@@ -14,6 +14,7 @@ ShellRoot {
   property var oldRuntimes: ({})
   property var errors: []
   property var summaries: []
+  property var localToasts: []
   property bool healthyPublished: false
   property string step: "startup"
 
@@ -25,12 +26,14 @@ ShellRoot {
     width: 900
     height: 900
     title: "Plugin source fault regression"
-    InstalledSubTab {
-      id: installed
-      width: 850
+    SettingsContent {
+      id: settingsContent
+      anchors.fill: parent
+      requestedTab: SettingsPanel.Tab.Plugins
+      screen: Quickshell.screens[0]
       feedback: QtObject {
         function showToast(item, options) {
-          root.summaries.push(options);
+          root.localToasts.push(options);
           return true;
         }
       }
@@ -42,7 +45,12 @@ ShellRoot {
   Connections {
     target: ToastService
     function onNotify(title, description, icon, type) {
-      if (type === "error")
+      if (description === root.expectedSummary())
+        root.summaries.push({
+                              kind: type,
+                              description
+                            });
+      else if (type === "error")
         root.errors.push(description);
     }
   }
@@ -67,6 +75,8 @@ ShellRoot {
   }
 
   function find(item, predicate) {
+    if (!item)
+      return null;
     if (predicate(item))
       return item;
     for (const child of item.children || []) {
@@ -92,7 +102,7 @@ ShellRoot {
   function startBatch() {
     for (const key of Object.values(keys))
       oldRuntimes[key] = runtime(key);
-    const button = find(installed, item => item.isUpdating !== undefined && item.updateCount !== undefined);
+    const button = find(settingsContent.activeTabContent, item => item.isUpdating !== undefined && item.updateCount !== undefined);
     if (!check(button?.enabled && button.updateCount === 4, "real Update All button did not offer four updates"))
       return;
     step = "batch";
@@ -104,18 +114,31 @@ ShellRoot {
       return;
     healthyPublished = true;
     console.log("HEALTHY_SOURCE_PUBLISHED");
+    settingsContent.selectTabById(SettingsPanel.Tab.General);
+    step = "away";
   }
 
-  function finishBatch() {
-    const summary = I18n.tr("panels.plugins.update-all-summary", {
-                              updated: 1,
-                              failed: 3,
-                              unchanged: 0
-                            });
-    if (!check(healthyPublished && !Service.updatingAllPlugins && summaries.length === 1 && summaries[0].kind === "error" && summaries[0].description === summary, "wrong mixed batch summary"))
+  function expectedSummary() {
+    return I18n.tr("panels.plugins.update-all-summary", {
+                     updated: 1,
+                     failed: 3,
+                     unchanged: 0
+                   });
+  }
+
+  function observeSummaryAway() {
+    if (!check(!find(settingsContent, item => item.isUpdating !== undefined && item.updateCount !== undefined), "left Plugins but the batch starter is still mounted"))
       return;
+    if (!check(healthyPublished && summaries.length === 1 && summaries[0].kind === "error" && !localToasts.length, "service did not deliver one mixed batch summary after switching tabs"))
+      return;
+    console.log("PLUGIN_SOURCE_SUMMARY_AFTER_TAB_SWITCH");
+    settingsContent.selectTabById(SettingsPanel.Tab.Plugins);
+    step = "return";
+  }
+
+  function verifyRows() {
     for (const key of stalledKeys) {
-      const row = find(installed, item => item.objectName === "plugin-load-error-" + key);
+      const row = find(settingsContent.activeTabContent, item => item.objectName === "plugin-load-error-" + key);
       if (!check(row?.visible && row.text === stalledText && sameOldRuntime(key), "stalled Installed row did not preserve and explain its old runtime"))
         return;
     }
@@ -132,13 +155,18 @@ ShellRoot {
     running: true
     repeat: true
     onTriggered: {
-      if (root.step === "startup" && I18n.isLoaded && Service.pluginsFullyLoaded && Object.values(root.keys).every(root.runtime) && Object.keys(Service.pluginUpdates).length === 4)
+      if (root.step === "startup" && I18n.isLoaded && Settings.isLoaded) {
+        settingsContent.initialize();
+        root.step = "ready";
+      } else if (root.step === "ready" && Service.pluginsFullyLoaded && Object.values(root.keys).every(root.runtime) && Object.keys(Service.pluginUpdates).length === 4 && root.find(settingsContent.activeTabContent, item => item.isUpdating !== undefined && item.updateCount !== undefined))
         root.startBatch();
       else if (root.step === "batch") {
         if (!root.healthyPublished && root.version(root.keys.valid) === "1.0.0" && root.runtime(root.keys.valid))
           root.observeHealthyPublication();
-        if (root.summaries.length)
-          root.finishBatch();
+      } else if (root.step === "away" && !Service.updatingAllPlugins) {
+        root.observeSummaryAway();
+      } else if (root.step === "return" && root.find(settingsContent.activeTabContent, item => item.objectName === "plugin-load-error-" + root.stalledKeys[0])) {
+        root.verifyRows();
       } else if (root.step === "rollback" && root.version(root.keys.valid) === "0.9.0" && Service.canPresentPlugin(root.keys.valid)) {
         console.log("PLUGIN_SOURCE_SETTINGS_PASS");
         Qt.quit();

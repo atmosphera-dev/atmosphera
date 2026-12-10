@@ -15,6 +15,7 @@ ShellRoot {
   property string step: "startup"
   property var oldRuntime: null
   property var errors: []
+  property var summaries: []
   property var localToasts: []
   property var callbackModel: null
   property var publishedSignals: []
@@ -51,7 +52,12 @@ ShellRoot {
   Connections {
     target: ToastService
     function onNotify(title, description, icon, type) {
-      if (type === "error")
+      if (description === root.batchMessage(1, 1) || description === root.batchMessage(0, 2))
+        root.summaries.push({
+                              kind: type,
+                              description
+                            });
+      else if (type === "error")
         root.errors.push(description);
     }
   }
@@ -142,19 +148,22 @@ ShellRoot {
     button.clicked();
   }
 
+  function batchMessage(updated, failed) {
+    return I18n.tr("panels.plugins.update-all-summary", {
+                     updated,
+                     failed,
+                     unchanged: 0
+                   });
+  }
+
   function finishBatch() {
-    const expected = I18n.tr("panels.plugins.update-all-summary", {
-                               updated: 1,
-                               failed: 1,
-                               unchanged: 0
-                             });
-    if (!check(!Service.updatingAllPlugins && root.localToasts.length === 1 && root.localToasts[0].kind === "error" && root.localToasts[0].description === expected, "batch did not present truthful summary once"))
+    if (!check(!Service.updatingAllPlugins && !root.localToasts.length && root.summaries.length === 1 && root.summaries[0].kind === "error" && root.summaries[0].description === root.batchMessage(1, 1), "batch did not present truthful summary once"))
       return;
     if (!check(root.errors.length === 2 && Registry.getPluginManifest(root.failedKey)?.version === "1.0.0" && Registry.getPluginManifest(root.goodKey)?.version === "1.1.0" && !!Service.getPluginAPI(root.goodKey)?.mainInstance, "mixed batch did not preserve failed row and load successful row"))
       return;
     if (!check(!Service.getPluginError(root.goodKey), "successful update did not clear the prior update failure"))
       return;
-    if (!check(!JSON.stringify([root.callbackModel, root.errors, root.localToasts, Service.getPluginError(root.failedKey)]).includes("diagnostic-sentinel"), "diagnostic reached a public model"))
+    if (!check(!JSON.stringify([root.callbackModel, root.errors, root.localToasts, root.summaries, Service.getPluginError(root.failedKey)]).includes("diagnostic-sentinel"), "diagnostic reached a public model"))
       return;
     check(Service.installPlugin(Service.findAvailablePlugin(root.installKey), false, installFinished), "install fixture not admitted");
   }
@@ -212,7 +221,7 @@ ShellRoot {
         root.step = "single";
         root.oldRuntime = Service.getPluginAPI(root.failedKey).mainInstance;
         Service.updatePlugin(root.failedKey, root.singleFinished);
-      } else if (root.step === "batch" && root.localToasts.length) {
+      } else if (root.step === "batch" && root.summaries.length) {
         root.step = "complete";
         root.finishBatch();
       } else if (root.step === "rollback" && root.errors.length >= 5) {

@@ -3067,12 +3067,12 @@ Singleton {
                                                                                         phase: "complete",
                                                                                         detail: JSON.stringify(summary)
                                                                                       });
-                                                                                        if (callback)
-                                                                                        callback(summary);
-                                                                                        else if (summary.failed)
+                                                                                        if (summary.failed)
                                                                                         ToastService.showError(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.update-all-summary", summary));
                                                                                         else
                                                                                         ToastService.showNotice(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.update-all-summary", summary));
+                                                                                        if (callback)
+                                                                                        callback(summary);
                                                                                       }
                                                                                         function settle(status) {
                                                                                         statuses.push(status);

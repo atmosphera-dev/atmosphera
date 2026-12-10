@@ -84,12 +84,19 @@ function validSnapshot(snapshot) {
         && !!snapshot.url.trim() && typeof snapshot.commit === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(snapshot.commit);
 }
 
+function validWarning(warning) {
+    return warning?.v === 1 && warning.ok === false && warning.code === "source-cache"
+        && warning.phase === "evict" && typeof warning.detail === "string" && !Object.prototype.hasOwnProperty.call(warning, "value");
+}
+
 function validateOutcome(action, outcome, success, args = []) {
     if (!outcome || typeof outcome !== "object" || !Number.isInteger(outcome.v))
         return "protocol-malformed";
     if (outcome.v !== 1)
         return "protocol-unknown";
     if (typeof outcome.ok !== "boolean" || typeof outcome.code !== "string" || typeof outcome.detail !== "string")
+        return "protocol-malformed";
+    if (Object.prototype.hasOwnProperty.call(outcome, "warning") && !validWarning(outcome.warning))
         return "protocol-malformed";
     const sourcePhase = !success && outcome.phase === "acquire"
         && ["resolve", "catalog", "catalog-source", "seed", "stage", "stage-source"].includes(action);

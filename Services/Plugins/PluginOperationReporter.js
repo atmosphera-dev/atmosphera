@@ -57,8 +57,10 @@ function report(operation, outcome, related = []) {
         return operation.presentation;
 
     operation.presentation = presentation(outcome);
-    const diagnostics = Array.from(new Set([outcome].concat(operation.outcomes, related))).filter(entry => entry.detail)
-        .map(entry => `${entry.phase}/${entry.code}: ${entry.detail || ""}`).join("; ");
+    const entries = [outcome].concat(operation.outcomes, related);
+    const warnings = entries.map(entry => entry.warning).filter(Boolean);
+    const diagnostics = Array.from(new Set(warnings.concat(entries))).filter(entry => entry.detail)
+        .map(entry => `${entry.phase}/${entry.code}: ${entry.detail}`).join("; ");
     const detail = redactDetail(diagnostics);
     const level = !outcome.ok && outcome.code !== "cancelled" ? "error" : detail ? "warning" : "info";
     operation.log(level, operation.prefix + " phase=" + outcome.phase + " code=" + outcome.code + (detail ? " detail=" + detail : ""));
