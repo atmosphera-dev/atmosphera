@@ -4,6 +4,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 
 ShellRoot {
@@ -77,11 +78,11 @@ ShellRoot {
       try {
         check(owner !== null, "native owner");
         root.api = Service.createPluginAPI("loader-matrix", manifest, owner, {}, {}, {});
-        Service.loadedPlugins = {
-          "loader-matrix": {
-            api: root.api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           "loader-matrix": {
+                                                             api: root.api
+                                                           }
+                                                         });
         Settings.data.bar.widgets.left = [
               {
                 id: "plugin:loader-matrix"

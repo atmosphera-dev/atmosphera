@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 
 ShellRoot {
@@ -111,7 +112,7 @@ ShellRoot {
         loaded[plugin] = {
           api: api
         };
-        Service.loadedPlugins = loaded;
+        LifecycleFixtures.PluginLifecycleFixture.replace(loaded);
         main = create("main", api);
         api.mainInstance = main;
         selected = PluginInstances.apiFor(plugin, {
@@ -194,7 +195,7 @@ ShellRoot {
       }
       probe("changed", "retire");
     } else if (phase === "retire") {
-      Service.loadedPlugins = ({});
+      LifecycleFixtures.PluginLifecycleFixture.replace(({}));
       phase = "retired";
     } else if (phase === "retired" && !capturedContext.current() && Date.now() - phaseStarted > 500) {
       check(main._settingsConsumers.size === 0 && main.settingsConsumerFor(capturedContext) === null, "retired native context cannot reacquire action client");

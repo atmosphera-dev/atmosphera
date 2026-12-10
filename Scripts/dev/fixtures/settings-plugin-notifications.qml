@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 
 // Actual consumers of stable native namespace notifications, not API replacement.
@@ -50,7 +51,7 @@ ShellRoot {
         loaded[name] = {
           api: api
         };
-        Service.loadedPlugins = loaded;
+        LifecycleFixtures.PluginLifecycleFixture.replace(loaded);
         namespaceIdentity = api.pluginSettings;
         var file = index === 0 ? "Panel.qml" : "Main.qml";
         var component = Qt.createComponent(Registry.pluginFileUrl(name, file));

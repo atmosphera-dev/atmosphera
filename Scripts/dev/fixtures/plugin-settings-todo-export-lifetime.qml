@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Services.UI
 
@@ -95,11 +96,11 @@ ShellRoot {
       try {
         check(owner !== null, "actual native content owner");
         api = Service.createPluginAPI("todo", manifest, owner, dictionary, dictionary, {});
-        Service.loadedPlugins = {
-          todo: {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           todo: {
+                                                             api: api
+                                                           }
+                                                         });
         var component = Qt.createComponent("file://" + api.pluginDir + "/Main.qml");
         check(component.status === Component.Ready, component.errorString());
         main = PluginLoader.createObject("todo", "main", component, root, api, {});

@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -209,12 +210,12 @@ ShellRoot {
       try {
         check(!!owner, "native shared owner");
         api = Service.createPluginAPI("battery-threshold", manifest, owner, dictionary, dictionary, {});
-        Service.loadedPlugins = {
-          "battery-threshold": {
-            api: api,
-            manifest: manifest
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           "battery-threshold": {
+                                                             api: api,
+                                                             manifest: manifest
+                                                           }
+                                                         });
         main = create("main", root, api);
         api.mainInstance = main;
         selected = PluginInstances.apiFor("battery-threshold", {
@@ -403,7 +404,7 @@ ShellRoot {
       if (!enteredFile.loaded)
         return;
       check(retiringDevice.busy && retiringDevice.currentThreshold === 65, "held physical write has not happened");
-      Service.loadedPlugins = {};
+      LifecycleFixtures.PluginLifecycleFixture.replace({});
       phase = "retired";
     } else if (phase === "retired" && main._settingsConsumers.size === 0) {
       check(rows.every(row => row.panel.service === null && row.bar.service === null), "retired contexts have no consumers");

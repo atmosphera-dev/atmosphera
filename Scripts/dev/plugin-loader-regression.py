@@ -111,6 +111,7 @@ from xml.sax.saxutils import escape
 from guest_profile import activate_profile, profile_argument
 from plugin_core_probe import LEGACY_LOADER_ROOT
 from plugin_construction_fixture import observe_entry
+from qml_probe import inject_probe, probe_owner_path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 PROBE_SRC = SCRIPT_DIR / "fixtures" / "plugin-loader-core.qml"
@@ -182,23 +183,29 @@ Item {
 FAILURE_FIXTURE = "fx-creation-failure"
 FAILURE_SITES = ["barWidget", "controlCenterWidget", "desktopWidget"]
 REGISTRY_PROBE = """import QtQuick
+import Quickshell
 import Quickshell.Io
+import qs.Scripts.dev.fixtures as LifecycleFixtures
+import qs.Services.Plugins
 import qs.Services.UI
 
 Item {
-  property var pluginApi
-
   IpcHandler {
     target: "loader-fixture"
 
     function announceUnrelatedBarWidget(): bool {
-      const component = Qt.createComponent(Qt.resolvedUrl("replacement.qml"));
+      const component = Qt.createComponent("file://" + Quickshell.shellDir + "/loader-fixture-replacement.qml");
       return component.status === Component.Ready && BarWidgetRegistry.registerPluginWidget("fixture:unplaced", component, {});
     }
 
     function replaceDesktopWidget(key: string): bool {
-      const component = Qt.createComponent(Qt.resolvedUrl("replacement.qml"));
-      return component.status === Component.Ready && DesktopWidgetRegistry.registerPluginWidget(key, component, {});
+      const component = Qt.createComponent("file://" + Quickshell.shellDir + "/loader-fixture-replacement.qml");
+      const record = Service.lifecycleFor(key);
+      if (component.status !== Component.Ready || !record.api)
+        return false;
+      const selected = Object.assign({}, record.runtime, {desktopWidget: component});
+      LifecycleFixtures.PluginLifecycleFixture.publish(key, selected);
+      return Service.lifecycleFor(key).selections.desktopWidget.component === component;
     }
   }
 }
@@ -210,6 +217,23 @@ Item {
   property var screen
   Component.onCompleted: console.log("FX DESKTOP REPLACEMENT " + pluginApi?.pluginId + " " + screen?.name)
 }
+"""
+
+MAIN_PUBLICATION = """
+  property bool witnessedReady: false
+  Connections {
+    target: ProbePlugins.Service
+    function onLoadedPluginsChanged() {
+      const record = ProbePlugins.Service.lifecycleFor(EXPECTED_KEY);
+      if (record.phase !== "ready" || witnessedReady)
+        return;
+      witnessedReady = true;
+      console.log("MAIN_PUBLICATION " + JSON.stringify({key: EXPECTED_KEY,
+        matches: record.api === construction.completeApi && record.runtime.mainInstance === WITNESS_MAIN &&
+          ProbePlugins.Service.getPluginAPI(EXPECTED_KEY) === construction.completeApi &&
+          constructionMatches(pluginApi, pluginApi.theme)}));
+    }
+  }
 """
 
 # --case instances: one fixture plugin, two entries of the global bar list.
@@ -505,8 +529,11 @@ def case_sites(source, output, runtime, failures, profile_path):
     (failure_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     for filename in entries.values():
         (failure_dir / filename).write_text(CREATION_FAILURE)
-    (failure_dir / "Main.qml").write_text(REGISTRY_PROBE)
-    (failure_dir / "replacement.qml").write_text(REPLACEMENT)
+    (failure_dir / "Main.qml").write_text("import QtQuick\nItem { property var pluginApi }\n")
+    (shell_dir / "LoaderRegistryProbe.qml").write_text(REGISTRY_PROBE)
+    (shell_dir / "loader-fixture-replacement.qml").write_text(REPLACEMENT)
+    probe_owner = probe_owner_path(shell_dir)
+    probe_owner.write_text(inject_probe(probe_owner.read_text(), "  LoaderRegistryProbe {}"))
     shell_qml = shell_dir / "shell.qml"
     if not shell_qml.is_file() or not (shell_dir / "Configs" / "defaults.json").is_file():
         raise Blocked(f"not a shell source: {source}")
@@ -528,6 +555,9 @@ def case_sites(source, output, runtime, failures, profile_path):
 
     url = "file://" + str(plugins_src.resolve())
     keys = {pid: plugin_key(url, pid) for pid in SITE_FIXTURES + [FAILURE_FIXTURE]}
+    placements_text = re.sub(r"@KEY:([A-Za-z0-9._-]+)@", lambda m: keys[m.group(1)],
+                             (fixtures / "placements.json").read_text())
+    placements = json.loads(placements_text)
     config = profile_dir / "config"
     states = {}
     for pid in SITE_FIXTURES + [FAILURE_FIXTURE]:
@@ -542,6 +572,7 @@ def case_sites(source, output, runtime, failures, profile_path):
                 text = piece.read_text().replace('Component.onCompleted: fxLog("completed")',
                     'Component.onCompleted: {\n    fxLog("completed");\n  }')
                 expected = 'pluginApi?.apiRole === "settings-editor" && pluginApi?.scopeKind === "plugin"'
+                anchor = re.search(r"^  id: (\w+)", text, re.M)
                 if entry != "settings":
                     text = 'import qs.Services.Plugins as ProbePlugins\n' + text
                     base = 'ProbePlugins.Service.getPluginAPI(pluginApi.pluginId)'
@@ -549,10 +580,20 @@ def case_sites(source, output, runtime, failures, profile_path):
                         expected = 'pluginApi?.panelHost?.currentPluginApi === pluginApi'
                     elif entry in ("barWidget", "controlCenterWidget", "desktopWidget"):
                         expected = f'!!pluginApi?.placement && pluginApi.base === {base}'
+                    elif entry == "main":
+                        expected_key = json.dumps(keys[pid])
+                        bar_index = next(i for i, row in enumerate(placements["bar"]["widgets"]["right"])
+                                         if row["id"] == "plugin:" + keys[pid])
+                        expected = (f'pluginApi?.pluginId === {expected_key} && {base} === null && '
+                                    f'ProbePlugins.Service.lifecycleFor({expected_key}).phase === "loading" && '
+                                    f'ProbePlugins.PluginInstances.apiFor({expected_key}, '
+                                    f'{{kind: "bar", list: "global", section: "right", index: {bar_index}}}) === null')
+                        text = text.replace(anchor[0], anchor[0] + MAIN_PUBLICATION.replace(
+                            "EXPECTED_KEY", expected_key).replace("WITNESS_MAIN", anchor[1]), 1)
                     else:
                         expected = f'!!pluginApi && pluginApi === {base}'
                 piece.write_text(text)
-                observe_entry(piece, re.search(r"^  id: \w+", text, re.M)[0], "  Component.onCompleted: {", expected=expected)
+                observe_entry(piece, anchor[0], "  Component.onCompleted: {", expected=expected)
         (selected / ".versions.json").write_text(json.dumps(dict(active=version, previous=None)) + "\n")
         states[keys[pid]] = {"enabled": True, "sourceUrl": url}
     (config / "plugins.json").write_text(json.dumps({
@@ -566,9 +607,6 @@ def case_sites(source, output, runtime, failures, profile_path):
         raise Blocked("niri reports no outputs")
     screen = outputs[0]
 
-    placements_text = re.sub(r"@KEY:([A-Za-z0-9._-]+)@", lambda m: keys[m.group(1)],
-                             (fixtures / "placements.json").read_text())
-    placements = json.loads(placements_text)
     failure_widget = {"id": "plugin:" + keys[FAILURE_FIXTURE]}
     # Keep the creation-failure probe in separate sections so it does not alter
     # the real fixtures' section counts from placements.json.
@@ -632,7 +670,7 @@ def case_sites(source, output, runtime, failures, profile_path):
             after = len(recorded_errors(log_text(), "barWidget"))
             if before != after:
                 failures.append(f"unrelated bar registration retried the failed entry ({before} -> {after})")
-            # Desktop stays active when the registry publishes a replacement at
+            # Desktop stays active when the lifecycle publishes a replacement at
             # the same key. The changed source must still reach the real widget.
             ipc_calls["replace desktop widget"] = ipc("loader-fixture", "replaceDesktopWidget", keys[FAILURE_FIXTURE])
             if not wait_for(lambda t: f"FX DESKTOP REPLACEMENT {keys[FAILURE_FIXTURE]} {screen}" in t, 5):
@@ -676,6 +714,11 @@ def case_sites(source, output, runtime, failures, profile_path):
     if (len(construction) < sum(map(len, SURFACES.values())) or not all(row["ok"] for row in construction)
             or "ENTRY_CONSTRUCTION_REPOINT" in log):
         failures.append(f"entry did not keep its construction API/theme: {construction}")
+    main_publications = [json.loads(line.split("MAIN_PUBLICATION ", 1)[1]) for line in log.splitlines()
+                         if "MAIN_PUBLICATION " in line]
+    if sorted(main_publications, key=lambda row: row["key"]) != [
+            {"key": key, "matches": True} for key in sorted(keys[pid] for pid in SURFACES["main"])]:
+        failures.append(f"ready did not publish exactly the constructed Main and API: {main_publications}")
     for entry, names in SURFACES.items():
         for name in names:
             mine = [r for r in rows if r.get("id") == name and r.get("entry") == entry]
@@ -762,6 +805,7 @@ def case_sites(source, output, runtime, failures, profile_path):
         "screen": screen, "keys": keys, "placements": placements, "ipc": ipc_calls,
         "fx": rows, "failing_error_lines": failing, "other_error_lines": other_errors,
         "construction": construction,
+        "main_publications": main_publications,
         "island_construction": json.loads((preview / "result.json").read_text()) if (preview / "result.json").is_file() else None,
         "recorded_failures": recorded_failures,
     }, indent=2) + "\n")

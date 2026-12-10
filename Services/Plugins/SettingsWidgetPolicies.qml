@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import qs.Commons
 import qs.Services.UI
 
 // Shell composition, not preference loading, owns plugin-dependent policies.
@@ -10,40 +11,103 @@ Scope {
   required property bool settingsLoaded
   required property var pluginService
   required property var pluginRegistry
+  property var _policyBatches: ({})
 
   Connections {
     target: root.pluginService
-    function onPluginsFullyLoadedChanged() { root.update(); }
-    function onPluginLoaded() { root.update(); }
-    function onPluginUnloaded() { root.update(); }
+    function onPluginsFullyLoadedChanged() {
+      root.update();
+    }
+    function onPlacementPolicyInputsChanged() {
+      root.update();
+    }
+    function onPluginUnloaded() {
+      root.update();
+    }
   }
   onSettingsLoadedChanged: update()
   Component.onCompleted: update()
 
+  function isCurrent(kind) {
+    return _policyBatches[kind]?.ready === true;
+  }
+
+  function _settlePolicy(kind, batch, projected) {
+    if (_policyBatches[kind] !== batch)
+      return;
+    batch.ok = batch.ok && projected;
+    if (--batch.remaining !== 0)
+      return;
+    _policyBatches = Object.assign({}, _policyBatches, {
+                                     [kind]: {
+                                       ready: batch.ok
+                                     }
+                                   });
+    if (!batch.ok)
+      Logger.w("SettingsWidgetPolicies", "Could not publish placement policy:", kind);
+  }
+
+  function _submitPolicies(kind, ids, metadata) {
+    const batch = {
+      remaining: ids.length,
+      ok: true,
+      ready: false
+    };
+    _policyBatches = Object.assign({}, _policyBatches, {
+                                     [kind]: batch
+                                   });
+    for (const id of ids) {
+      const request = store.updateRecordListPolicy(id, metadata, function policyReceipt(result) {
+        root._settlePolicy(kind, batch, result.status === "projected");
+      });
+      if (!request)
+        _settlePolicy(kind, batch, false);
+    }
+  }
+
   function update() {
     if (!settingsLoaded || !pluginService.initialized || !pluginService.pluginsFullyLoaded || !BarWidgetRegistry.widgets || Object.keys(BarWidgetRegistry.widgets).length === 0)
       return;
-    function entries(registry, normalize, retainInstalled) {
+    function entries(registry, entryPoint) {
+      const isBar = entryPoint === "barWidget";
       var ids = Object.keys(registry.widgets);
-      // Installed but unloadable bar plugins remain visible placeholders.
-      if (retainInstalled) {
-        for (var plugin of Object.keys(root.pluginRegistry.installedPlugins)) {
-          var id = "plugin:" + plugin;
-          if (ids.indexOf(id) === -1 && root.pluginRegistry.isPluginDownloaded(plugin))
-            ids.push(id);
-        }
+      // Disabled plugins still own their saved placement rows, independent
+      // of component registration. Enabled bar failures keep placeholders.
+      var retained = Object.create(null);
+      for (const [plugin, manifest] of Object.entries(root.pluginRegistry.installedPlugins)) {
+        const disabled = !root.pluginRegistry.isPluginEnabled(plugin);
+        if (!isBar && !(disabled && manifest.entryPoints?.[entryPoint]))
+          continue;
+        const id = "plugin:" + plugin;
+        retained[id] = disabled ? manifest.metadata || {} : null;
+        if (!ids.includes(id))
+          ids.push(id);
       }
-      return ids.map(function (key) {
-        return {key: key, available: registry.hasWidget(key), retain: retainInstalled && key.startsWith("plugin:") && root.pluginRegistry.isPluginDownloaded(key.substring(7)), normalize: normalize && registry.widgetMetadata[key] !== undefined, defaults: normalize ? registry.widgetMetadata[key] || {} : {}};
+      return ids.map(function entry(key) {
+        const metadata = isBar ? registry.widgetMetadata[key] ?? retained[key] : null;
+        return {
+          key: key,
+          available: registry.hasWidget(key),
+          retain: key in retained,
+          normalize: metadata != null,
+          defaults: metadata || {}
+        };
       });
     }
-    var bar = {ready: true, entries: entries(BarWidgetRegistry, true, true)};
-    var shortcuts = {ready: true, entries: entries(ControlCenterWidgetRegistry, false, false)};
-    var desktop = {ready: true, entries: entries(DesktopWidgetRegistry, false, false)};
-    for (var section of ["left", "center", "right"])
-      store.updateRecordListPolicy("bar-" + section, bar);
-    for (var section of ["left", "right"])
-      store.updateRecordListPolicy("shortcuts-" + section, shortcuts);
-    store.updateRecordListPolicy("desktop-widgets", desktop);
+    var bar = {
+      ready: true,
+      entries: entries(BarWidgetRegistry, "barWidget")
+    };
+    var shortcuts = {
+      ready: true,
+      entries: entries(ControlCenterWidgetRegistry, "controlCenterWidget")
+    };
+    var desktop = {
+      ready: true,
+      entries: entries(DesktopWidgetRegistry, "desktopWidget")
+    };
+    _submitPolicies("bar", ["bar-left", "bar-center", "bar-right"], bar);
+    _submitPolicies("controlCenter", ["shortcuts-left", "shortcuts-right"], shortcuts);
+    _submitPolicies("desktop", ["desktop-widgets"], desktop);
   }
 }

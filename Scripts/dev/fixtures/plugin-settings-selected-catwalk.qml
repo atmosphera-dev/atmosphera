@@ -5,6 +5,7 @@ import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
 import qs.Modules.MainScreen
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -118,11 +119,11 @@ ShellRoot {
       try {
         check(owner !== null, "native plugin owner");
         api = Service.createPluginAPI("catwalk", manifest, owner, {}, {}, {});
-        Service.loadedPlugins = {
-          catwalk: {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           catwalk: {
+                                                             api: api
+                                                           }
+                                                         });
         main = create("main", api);
         api.mainInstance = main;
         main.cpuUsage = 15;
@@ -254,7 +255,7 @@ ShellRoot {
       check(receipt.status === "saved" && receipt.refreshState === "current", "accepted Reset");
       states(true, true);
       check(popup.requestClose(), "close accepted");
-      Service.loadedPlugins = ({});
+      LifecycleFixtures.PluginLifecycleFixture.replace(({}));
       phase = "retired";
     } else if (phase === "retired" && main._settingsConsumers.size === 0) {
       check(!desktopA.isRunning && !desktopB.isRunning, "retired clients no longer drive animation");

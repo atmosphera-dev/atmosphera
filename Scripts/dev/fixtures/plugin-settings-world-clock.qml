@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -111,11 +112,11 @@ ShellRoot {
       try {
         check(owner !== null, "native owner");
         api = Service.createPluginAPI("world-clock", manifest, owner, dictionary, dictionary, {});
-        Service.loadedPlugins = {
-          "world-clock": {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           "world-clock": {
+                                                             api: api
+                                                           }
+                                                         });
         api.mainInstance = create("main", api);
         var instances = [0, 1, 2].map(function (index) {
           return PluginInstances.apiFor("world-clock", {

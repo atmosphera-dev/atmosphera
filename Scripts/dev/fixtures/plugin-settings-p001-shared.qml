@@ -5,6 +5,7 @@ import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
 import qs.Modules.MainScreen
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -57,11 +58,11 @@ ShellRoot {
       try {
         check(owner !== null, "native shared owner");
         api = Service.createPluginAPI("todo", manifest, owner, {}, {}, {});
-        Service.loadedPlugins = {
-          todo: {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           todo: {
+                                                             api: api
+                                                           }
+                                                         });
         var component = Qt.createComponent("file://" + api.pluginDir + "/" + manifest.entryPoints.main);
         check(component.status === Component.Ready, component.errorString());
         main = PluginLoader.createObject("todo", "main", component, root, api, {});

@@ -4,6 +4,7 @@ import "../../../Services/Plugins/PluginViewLayout.js" as ViewLayout
 import "../../../Services/UI/LauncherToastReceipt.js" as ToastReceipt
 import qs.Commons
 import qs.Modules.Panels.Launcher
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Services.UI
 
@@ -177,9 +178,9 @@ ShellRoot {
   }
 
   function launcherCases(): void {
-    Service.loadedPlugins[key] = {
-      api
-    };
+    LifecycleFixtures.PluginLifecycleFixture.publish(key, {
+                                                       api
+                                                     });
     LauncherProviderRegistry.providerInstances = {
       [providerKey]: first
     };
@@ -208,11 +209,11 @@ ShellRoot {
     };
     const revisionCheck = LauncherProviderRegistry.toastReceiptAdmission(providerKey, second, output);
     const revisionReceipt = revisionCheck();
-    Service.loadedPlugins[key] = {
-      api: replacement
-    };
+    LifecycleFixtures.PluginLifecycleFixture.publish(key, {
+                                                       api: replacement
+                                                     });
     same("same provider QObject with replaced plugin revision is stale", [revisionCheck(), revisionReceipt?.show(request)], [null, false]);
-    delete Service.loadedPlugins[key];
+    LifecycleFixtures.PluginLifecycleFixture.remove(key);
   }
 
   function detachedCases(): void {

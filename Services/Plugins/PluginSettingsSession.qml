@@ -32,6 +32,7 @@ QtObject {
   property string settingsUrl: ""
   property string settingsEntryPoint: "settings"
   property int _inputFence: 0
+  property real _runtimeGeneration: 0
   property var _previewFence: null
   property var _cancelOpening: null
   property var _observation: null
@@ -71,7 +72,7 @@ QtObject {
   signal saved
 
   function _hasCurrentRuntime() {
-    return !!currentPluginApi && currentPluginApi.settingsContext.current();
+    return !!currentPluginApi && Service.isPluginCurrent(currentPluginApi.pluginId, _runtimeGeneration) && currentPluginApi.settingsContext.current();
   }
 
   function synchronizeRuntimeRead(reader, observation, complete) {
@@ -99,7 +100,8 @@ QtObject {
     if (presentationOpen || busy || editor !== null)
       return false;
     var key = manifest.compositeKey || manifest.id;
-    var api = Service.getPluginAPI(key);
+    const record = Service.lifecycleFor(key);
+    var api = record.api;
     // Installed and the serving working copy can advance independently. The
     // caller must still refer to one of them; only the serving API owns code.
     var currentSelection = manifest === api?.manifest || Registry.getPluginManifest(key)?.version === manifest.version;
@@ -111,7 +113,7 @@ QtObject {
     }
     settingsEntryPoint = entryPoint || "settings";
     var entry = api.manifest.entryPoints?.[settingsEntryPoint];
-    var directory = api.pluginDir;
+    var directory = record.directory;
     if (typeof entry !== "string" || !entry.trim() || !directory) {
       if (capturedEditor)
         capturedEditor.release();
@@ -122,6 +124,7 @@ QtObject {
     currentPlugin = api.manifest;
     _instanceSession = instanceApi !== null && instanceApi !== undefined;
     currentInstanceApi = instanceApi || null;
+    _runtimeGeneration = record.generation;
     currentPluginApi = instanceApi || api;
     editor = capturedEditor || currentPluginApi.createSettingsEditor(true);
     if (!editor) {

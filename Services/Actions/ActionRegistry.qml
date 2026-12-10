@@ -31,7 +31,7 @@ Singleton {
   }
 
   function rebuild() {
-    var plugins = Service.loadedPlugins;
+    const plugins = Object.fromEntries(Service.readyPluginRecords().map(([key, record]) => [key, record.runtime]));
     var keys = Object.keys(plugins).sort(function (a, b) {
       var aId = plugins[a].manifest.id;
       var bId = plugins[b].manifest.id;
@@ -144,16 +144,7 @@ Singleton {
 
   Connections {
     target: Service
-    function onPluginLoaded() {
-      root.rebuild();
-    }
-    function onPluginUnloaded() {
-      root.rebuild();
-    }
-    function onPluginReloaded() {
-      root.rebuild();
-    }
-    function onAllPluginsLoaded() {
+    function onPluginLifecycleChanged() {
       root.rebuild();
     }
   }

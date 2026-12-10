@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 
 ShellRoot {
@@ -78,11 +79,11 @@ ShellRoot {
       try {
         check(owner, "actual native shared cache owner");
         api = Service.createPluginAPI("mpvpaper", descriptor, owner, {}, {}, {});
-        Service.loadedPlugins = {
-          mpvpaper: {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           mpvpaper: {
+                                                             api: api
+                                                           }
+                                                         });
         // Hold the screen-detector collaborator, never the native preference API.
         api.withCurrentScreen = function (callback) {
           root.heldScreenCallback = callback;

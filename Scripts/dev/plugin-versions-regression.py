@@ -18,7 +18,7 @@ from qml_probe import inject_probe, probe_owner_path
 from workspace_guard import check_execution_paths
 
 
-def publish(catalog, version, stamp, *, broken=False):
+def publish(catalog, version, stamp, *, broken=False, all_placements=False, save_on_retire=False):
     payload = catalog / "generation-probe"
     payload.mkdir(parents=True, exist_ok=True)
     manifest = dict(id=payload.name, name="Generation Probe", version=version,
@@ -27,11 +27,27 @@ def publish(catalog, version, stamp, *, broken=False):
                     tags=["Fixture"], entryPoints=dict(barWidget="BarWidget.qml", panel="Panel.qml", settings="Settings.qml"),
                     metadata=dict(settingsSchema=dict(version=1, fields={"label": dict(type="String", editorUsage="configuration")}),
                                   defaultSettings=dict(label="default")), dependencies=dict(plugins=[]))
+    entries = ["Settings", "BarWidget", "Panel"]
+    if all_placements:
+        manifest["entryPoints"].update(desktopWidget="DesktopWidget.qml", controlCenterWidget="ControlCenterWidget.qml")
+        entries += ["DesktopWidget", "ControlCenterWidget"]
+    if save_on_retire:
+        manifest["entryPoints"]["main"] = "Main.qml"
+        (payload / "Main.qml").write_text('''import QtQuick
+Item {
+  required property var pluginApi
+  function saveFinalSettings() {
+    pluginApi.pluginSettings.label = "saved-by-A-on-retirement";
+    pluginApi.saveSettings();
+  }
+  Component.onDestruction: saveFinalSettings()
+}
+''')
     (payload / "manifest.json").write_text(json.dumps(manifest))
     (catalog / "registry.json").write_text(json.dumps({"plugins": [manifest]}))
     (payload / "Child.qml").write_text(f'import QtQuick\nText {{ property string stamp: "child-{stamp}" }}\n')
     (payload / "logic.js").write_text(f'.pragma library\nfunction tag() {{ return "js-{stamp}" }}\n')
-    for entry in ["Settings", "BarWidget", "Panel"]:
+    for entry in entries:
         qml = f'''import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
@@ -190,6 +206,7 @@ def check_store(workspace, source):
 class Probe:
     def __init__(self, workspace, source):
         self.work = workspace
+        self.source = source
         self.catalog = workspace / "catalog"
         self.shell = workspace / "shell"
         self.config = workspace / "config"
@@ -240,7 +257,7 @@ class Probe:
         return ok
 
     @contextmanager
-    def running(self, name):
+    def running(self, name, shell_env=None):
         with ExitStack() as cleanup:
             runtime = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="pv-", dir=os.environ["TMPDIR"])))
             bus_conf = runtime / "session.conf"
@@ -250,9 +267,9 @@ class Probe:
   <policy context="default"><allow own="*"/><allow send_destination="*"/><allow receive_sender="*"/></policy>
 </busconfig>""")
 
-            def launch(argv, log_name, stdout=None):
+            def launch(argv, log_name, stdout=None, extra_env=None):
                 log = cleanup.enter_context((self.work / log_name).open("w"))
-                proc = subprocess.Popen(argv, env=self.env, stdout=log if stdout is None else stdout, stderr=log, text=True)
+                proc = subprocess.Popen(argv, env=dict(self.env, **(extra_env or {})), stdout=log if stdout is None else stdout, stderr=log, text=True)
 
                 def stop():
                     if proc.poll() is None:
@@ -283,7 +300,7 @@ class Probe:
             config = self.config / "xdg-desktop-portal"
             config.mkdir(parents=True, exist_ok=True)
             (config / "niri-portals.conf").write_text("[preferred]\ndefault=atmosphera\n")
-            self.proc = launch(["qs", "-n", "-p", str(self.shell / "shell.qml"), "--no-color"], name + ".log")
+            self.proc = launch(["qs", "-n", "-p", str(self.shell / "shell.qml"), "--no-color"], name + ".log", extra_env=shell_env)
             self.wait("private shell ready", lambda s: s["ready"] and not s["fetching"], seconds=35, required=True)
             if name == "lifecycle":
                 launch(["/usr/lib/xdg-desktop-portal", "--replace", "--verbose"], name + "-portal.log")
@@ -472,6 +489,106 @@ class Probe:
             self.check("manual check starts after source removal", self.action("check") == "ok")
             self.wait("manual fetch error shown", lambda s: s["checkResult"] and re.search("fail|error|unable|could not", s["checkResult"], re.I), seconds=4)
 
+    def seed_disable_placements(self):
+        config = self.config / "atmosphera"
+        settings = config / "settings"
+        settings.mkdir(parents=True)
+        (config / "settings.json").write_text(json.dumps(dict(settingsVersion=62)))
+        output = json.loads(subprocess.check_output(["niri", "msg", "--json", "outputs"], env=self.env, timeout=5))
+        screen = sorted(output)[0]
+
+        def row(label):
+            return dict(id="plugin:" + self.key, instanceSettings=dict(label=label))
+
+        documents = {
+            "bar": dict(widgets=dict(left=[dict(id="Spacer"), row("bar")], center=[], right=[])),
+            "desktopWidgets": dict(enabled=True, monitorWidgets=[dict(name=screen, widgets=[row("desktop")])]),
+            "controlCenter": dict(shortcuts=dict(left=[row("control-center")], right=[])),
+        }
+        for name, data in documents.items():
+            (settings / (name + ".json")).write_text(json.dumps(data))
+
+    def disable_placements(self):
+        self.seed_disable_placements()
+        self.env.update(GEN_DISABLE_PLACEMENTS="1", GEN_HOST_WIDGET="0")
+        publish(self.catalog, "1.0.0", "A", all_placements=True)
+        expected = {"bar": "bar", "desktop": "desktop", "controlCenter": "control-center"}
+
+        def mounted(state, labels):
+            return {view["address"]["kind"]: view["label"] for view in state["placementViews"]} == labels
+
+        with self.running("disable-placements"):
+            self.action("source")
+            self.action("local-only")
+            self.action("refresh")
+            self.wait("fixture catalog", lambda s: s["catalog"] == "1.0.0" and not s["fetching"], required=True)
+            self.action("install")
+            self.wait("installed A", lambda s: s["version"] == "1.0.0", required=True)
+            self.action("enable-retained")
+            before = self.wait("enabled with all three rendered placements", lambda s: mounted(s, expected), required=True)
+            self.check("all original placement addresses observed", len(before["placementViews"]) == 3)
+            self.action("disable")
+            disabled = self.wait("disabled runtime retires and the three views disappear",
+                                 lambda s: not (s["enabled"] or s["loaded"] or s["retiring"] or s["placementViews"]),
+                                 required=True)
+            self.check("disabled bar has no rendered placeholder", disabled["barInstances"] == 0, disabled)
+            self.check("disable keeps settings and layout rows", disabled["placementRows"] == before["placementRows"], disabled)
+            self.action("enable-retained")
+            after = self.wait("re-enabled with all three rendered placements", lambda s: mounted(s, expected))
+            self.check("re-enable leaves original rows unchanged", after.get("placementRows") == before["placementRows"], after)
+            self.check("re-enable restores the original addresses and settings",
+                       sorted(json.dumps(v, sort_keys=True) for v in after.get("placementViews", []))
+                       == sorted(json.dumps(v, sort_keys=True) for v in before["placementViews"]), after)
+
+    def cold_reinstall_bar(self):
+        self.env["GEN_HOST_WIDGET"] = "0"  # Exercise the natural bar, not the fixture loader.
+        manifest = publish(self.catalog, "1.0.0", "A")
+        bar_source = self.catalog / manifest["id"] / "BarWidget.qml"
+        text = bar_source.read_text()
+        bar_source.write_text(text.replace(
+            ' + Logic.tag()',
+            ' + Logic.tag() + "|" + (root.pluginApi?.settingsView.label ?? "") + "|" + root.sectionWidgetIndex',
+        ))
+        config = self.config / "atmosphera"
+        settings = config / "settings"
+        settings.mkdir(parents=True)
+        widget_id = "plugin:" + self.key
+        retained = dict(id=widget_id, instanceSettings=dict(label="kept-cold-reinstall"))
+        bar_path = settings / "bar.json"
+        bar_path.write_text(json.dumps(dict(widgets=dict(left=[], center=[], right=[dict(id="Spacer"), retained]))))
+        (config / "settings.json").write_text(json.dumps(dict(settingsVersion=67)))
+        (config / "plugins.json").write_text(json.dumps(dict(version=6,
+            sources=[dict(name="Fixture", url=self.catalog.as_uri(), enabled=True)],
+            states={self.key: dict(enabled=True, sourceUrl=self.catalog.as_uri())})))
+        store = ["python3", "-B", str(self.source / "Scripts/python/plugin-install-store.py")]
+        root = config / "plugins"
+        snapshot = json.dumps(dict(kind="local", path=str(self.catalog)))
+        subprocess.run([*store, "stage", str(root), self.key, snapshot], check=True, timeout=10)
+        subprocess.run([*store, "activate", str(root), self.key, "1.0.0", ""], check=True, timeout=10)
+        initial_environment = self.env.copy()
+
+        def visible_bar(state):
+            widget = state["widget"]
+            return (widget and widget["visible"]
+                    and widget["label"] == "BarWidget-A|child-A|js-A|kept-cold-reinstall|1")
+
+        with self.running("before-uninstall"):
+            self.wait("installed plugin renders its saved bar widget", visible_bar, required=True)
+            self.action("uninstall")
+            self.wait("runtime and install removed", lambda s: not (s["loaded"] or s["version"]), required=True)
+        self.env = initial_environment
+        with self.running("after-restart"):
+            self.wait("absent widget not projected on restart", lambda s: not s["placements"], required=True)
+            saved = json.loads(bar_path.read_text())["widgets"]["right"][1]
+            self.check("absent widget remains on disk at the old address", saved == retained, saved)
+            self.action("refresh")
+            self.wait("fixture catalog", lambda s: s["catalog"] == "1.0.0" and not s["fetching"], required=True)
+            self.action("install")
+            self.wait("reinstall restores runtime and effective Settings row",
+                      lambda s: s["loaded"] and len(s["placements"]) == 1
+                      and s["placements"][0]["instanceSettings"] == retained["instanceSettings"], required=True)
+            self.wait("natural bar remounts widget at the saved index with its instance setting", visible_bar, required=True)
+
     def migrate(self):
         manifest = publish(self.catalog, "1.0.0", "A")
         config = self.config / "atmosphera"
@@ -483,16 +600,75 @@ class Probe:
             self.versions("1.0.0")
             self.check("flat entry removed", not (self.install / "Child.qml").exists())
 
+    def update_held_save(self, native_io):
+        config = self.config / "atmosphera"
+        preferences = config / "settings/plugins" / (self.key + ".json")
+        marker, gate, schedule = (self.work / name for name in ("held.json", "release", "schedule.json"))
+        armed = self.work / "hold-final-save"
+        os.mkfifo(gate, 0o600)
+        schedule.write_text(json.dumps({"rules": [{"phase": "rename", "file": str(preferences),
+                                                  "marker": str(marker), "gate": str(gate), "enabled": str(armed)}]}))
+        publish(self.catalog, "1.0.0", "A", save_on_retire=True)
+        with self.running("update-held", {"LD_PRELOAD": str(native_io), "ATCQ_NATIVE_SCHEDULE": str(schedule)}):
+            self.action("source")
+            self.action("local-only")
+            self.action("refresh")
+            self.wait("fixture catalog", lambda s: s["catalog"] == "1.0.0" and not s["fetching"], required=True)
+            self.action("install")
+            self.wait("installed A", lambda s: s["version"] == "1.0.0", required=True)
+            self.action("enable")
+            a = self.wait("A ready", lambda s: s["phase"] == "ready", required=True)
+            publish(self.catalog, "2.0.0", "B")
+            self.action("refresh")
+            self.wait("B offered", lambda s: s["update"] and s["update"]["availableVersion"] == "2.0.0" and not s["fetching"], required=True)
+            armed.touch()
+            try:
+                self.action("update")
+                self.wait("A final settings publication held during retirement", lambda s: marker.is_file()
+                          and s["phase"] == "retiring" and s["generation"] == a["generation"]
+                          and s["switching"] and not s["loaded"] and s["version"] == "1.0.0", required=True)
+                evidence = json.loads(marker.read_text())
+                assert evidence["pid"] == self.proc.pid and evidence["phase"] == "rename"
+                assert evidence["file"] == str(preferences)
+                assert not preferences.exists() or json.loads(preferences.read_text()).get("label") != "saved-by-A-on-retirement"
+            finally:
+                if marker.is_file():
+                    fd = os.open(gate, os.O_WRONLY | os.O_NONBLOCK)
+                    try:
+                        os.write(fd, b"0\n")
+                    finally:
+                        os.close(fd)
+            self.wait("B ready without user action", lambda s: s["phase"] == "ready"
+                      and s["generation"] > a["generation"] and s["loaded"] and not s["switching"]
+                      and s["version"] == "2.0.0" and (s["last"] or [])[:2] == ["update", True]
+                      and s["runtimeLabel"] == "saved-by-A-on-retirement", required=True)
+            assert json.loads(preferences.read_text())["label"] == "saved-by-A-on-retirement"
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", type=Path, required=True)
-    parser.add_argument("--case", choices=("store", "full"), default="full")
+    parser.add_argument("--case", choices=("store", "bar-cold-reinstall", "disable-placements", "update-held-save", "full"), default="full")
+    parser.add_argument("--native-io", type=Path, help="matching ConfigQml native IO control library for update-held-save")
     args = parser.parse_args()
     workspace = args.workspace.resolve()
     source = Path(__file__).resolve().parents[2]
     check_execution_paths(parser, workspace, source=source)
+    if args.case == "update-held-save" and (not args.native_io or not args.native_io.is_file()):
+        parser.error("update-held-save requires --native-io")
     workspace.mkdir(parents=True)
+    if args.case == "update-held-save":
+        proof = Probe(workspace / "held-save", source)
+        proof.update_held_save(args.native_io.resolve())
+        return bool(proof.errors)
+    if args.case == "bar-cold-reinstall":
+        bar = Probe(workspace / "bar-cold-reinstall", source)
+        bar.cold_reinstall_bar()
+        return bool(bar.errors)
+    if args.case == "disable-placements":
+        disable = Probe(workspace / "disable", source)
+        disable.disable_placements()
+        return bool(disable.errors)
     errors = check_store(workspace / "store", source)
     if args.case == "store":
         return bool(errors)

@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -120,7 +121,7 @@ ShellRoot {
         loaded[plugin] = {
           api: api
         };
-        Service.loadedPlugins = loaded;
+        LifecycleFixtures.PluginLifecycleFixture.replace(loaded);
         main = create("main", api);
         api.mainInstance = main;
         contexts = [api].concat([0, 1, 2].map(index => PluginInstances.apiFor(plugin, {
@@ -317,7 +318,7 @@ ShellRoot {
       bars[1].clicked();
       phase = "retire-loaded";
     } else if (phase === "retire-loaded" && loader()?.item) {
-      Service.loadedPlugins = ({});
+      LifecycleFixtures.PluginLifecycleFixture.replace(({}));
       phase = "retired";
     } else if (phase === "retired") {
       if (contexts[1].settingsContext.current())

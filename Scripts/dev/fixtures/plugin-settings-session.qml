@@ -5,6 +5,7 @@ import Quickshell
 import Quickshell.Io
 import qs.Commons
 import qs.Modules.MainScreen
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -255,11 +256,11 @@ ShellRoot {
       try {
         check(owner !== null, "actual native owner");
         api = Service.createPluginAPI("session-fixture", manifest, owner, {}, {}, {});
-        Service.loadedPlugins = {
-          "session-fixture": {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           "session-fixture": {
+                                                             api: api
+                                                           }
+                                                         });
         if (cold) {
           check(api.pluginSettings.label === "final", "separate cold shared consumer");
           PluginInstances.openRuntime(api, placement, function (result) {

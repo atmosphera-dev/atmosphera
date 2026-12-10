@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 
 ShellRoot {
@@ -55,11 +56,11 @@ ShellRoot {
       try {
         check(!!owner, "native owner");
         api = Service.createPluginAPI("catwalk", manifest, owner, {}, {}, {});
-        Service.loadedPlugins = {
-          catwalk: {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           catwalk: {
+                                                             api: api
+                                                           }
+                                                         });
         context = api.settingsContext;
         check(context === api.settingsContext && context.current(), "stable current runtime context");
         phase = cold ? "cold" : "initial";

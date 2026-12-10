@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -114,11 +115,11 @@ ShellRoot {
       try {
         check(owner !== null, "native owner");
         api = Service.createPluginAPI("coin-flip", manifest, owner, dictionary, dictionary, {});
-        Service.loadedPlugins = {
-          "coin-flip": {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           "coin-flip": {
+                                                             api: api
+                                                           }
+                                                         });
         var instances = [0, 1, 2].map(index => PluginInstances.apiFor("coin-flip", {
                                                                         kind: "bar",
                                                                         list: "global",

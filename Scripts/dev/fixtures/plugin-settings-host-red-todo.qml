@@ -6,6 +6,7 @@ import Quickshell.Io
 import qs.Commons
 import qs.Modules.MainScreen
 import qs.Modules.Panels.Settings.DesktopWidgets
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 
 ShellRoot {
@@ -18,7 +19,11 @@ ShellRoot {
   property var desktop: null
   property int confirmedSaves: 0
   readonly property bool cold: Quickshell.env("PHA_RED_COLD") === "1"
-  readonly property var placement: ({kind: "desktop", screenName: Quickshell.screens[0].name, index: 0})
+  readonly property var placement: ({
+                                      kind: "desktop",
+                                      screenName: Quickshell.screens[0].name,
+                                      index: 0
+                                    })
 
   FileView {
     id: manifestFile
@@ -41,8 +46,7 @@ ShellRoot {
     var url = "file://" + api.pluginDir + "/" + api.manifest.entryPoints[entry];
     var component = Qt.createComponent(url);
     check(component.status === Component.Ready, entry + " compiles: " + component.errorString());
-    var item = PluginLoader.createObject("todo", entry, component, parent,
-                                         entry === "desktopWidget" ? instanceApi : api, context);
+    var item = PluginLoader.createObject("todo", entry, component, parent, entry === "desktopWidget" ? instanceApi : api, context);
     check(item !== null, entry + " constructed through real loader");
     return item;
   }
@@ -55,15 +59,19 @@ ShellRoot {
     var manifest = JSON.parse(manifestFile.text());
     // Only fixture registration is supplied; schema, store, API and components
     // are the real production implementations.
-    Registry.installedPlugins = {todo: manifest};
+    Registry.installedPlugins = {
+      todo: manifest
+    };
     Service._openSettingsOwner("todo", function (owner) {
       try {
         check(owner !== null, "native Todo owner opened");
         api = Service.createPluginAPI("todo", manifest, owner, {}, {}, {});
-        Service.loadedPlugins = {todo: {api: api}};
-        check(api.pluginSettings.todos.length === (cold ? 0 : 2)
-              && api.pluginSettings.pages.length === (cold ? 1 : 2),
-              cold ? "separate cold owner sees persisted loss" : "seeded content exists before host opens");
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           todo: {
+                                                             api: api
+                                                           }
+                                                         });
+        check(api.pluginSettings.todos.length === (cold ? 0 : 2) && api.pluginSettings.pages.length === (cold ? 1 : 2), cold ? "separate cold owner sees persisted loss" : "seeded content exists before host opens");
         main = construct("main", root, {});
         api.mainInstance = main;
         if (cold) {
@@ -72,7 +80,16 @@ ShellRoot {
           phase = "cold-runtime";
           return;
         }
-        Settings.data.desktopWidgets.monitorWidgets = [{name: placement.screenName, widgets: [{id: "plugin:todo"}]}];
+        Settings.data.desktopWidgets.monitorWidgets = [
+              {
+                name: placement.screenName,
+                widgets: [
+                  {
+                    id: "plugin:todo"
+                  }
+                ]
+              }
+            ];
         Settings.saveSelected([["desktopWidgets", "monitorWidgets"]], function (receipt) {
           try {
             check(receipt.status !== "failed", "desktop placement persisted");
@@ -91,17 +108,25 @@ ShellRoot {
 
   function drive() {
     if (phase === "cold-runtime" && instanceApi.settingsReady) {
-      desktop = construct("desktopWidget", host.contentItem,
-                          {screen: Quickshell.screens[0], widgetData: {id: "plugin:todo"}, widgetIndex: 0});
-      check(main.rawTodos.length === 0 && desktop.rawTodos.length === 0,
-            "cold Main and desktop independently see persisted loss");
+      desktop = construct("desktopWidget", host.contentItem, {
+                            screen: Quickshell.screens[0],
+                            widgetData: {
+                              id: "plugin:todo"
+                            },
+                            widgetIndex: 0
+                          });
+      check(main.rawTodos.length === 0 && desktop.rawTodos.length === 0, "cold Main and desktop independently see persisted loss");
       console.log("RED_CONTROL P001: COLD_REPRODUCED");
       Qt.exit(0);
     } else if (phase === "runtime" && instanceApi.settingsReady) {
-      desktop = construct("desktopWidget", host.contentItem,
-                          {screen: Quickshell.screens[0], widgetData: {id: "plugin:todo"}, widgetIndex: 0});
-      check(main.rawTodos.length === 2 && desktop.rawTodos.length === 2,
-            "Main and actual desktop see seeded tasks");
+      desktop = construct("desktopWidget", host.contentItem, {
+                            screen: Quickshell.screens[0],
+                            widgetData: {
+                              id: "plugin:todo"
+                            },
+                            widgetIndex: 0
+                          });
+      check(main.rawTodos.length === 2 && desktop.rawTodos.length === 2, "Main and actual desktop see seeded tasks");
       check(host.showDialog(dialog), "actual popup presentation admitted");
       dialog.open();
       phase = "page";
@@ -112,10 +137,8 @@ ShellRoot {
       confirmedSaves = 0;
       dialog.saveAndClose();
       phase = "closed";
-    } else if (phase === "closed" && confirmedSaves > 0 && api.pluginSettings.todos.length === 0
-               && main.rawTodos.length === 0 && desktop.rawTodos.length === 0) {
-      check(api.pluginSettings.pages.length === 1 && api.pluginSettings.current_page_id === 0,
-            "untouched old fallback replaced shared pages and current page");
+    } else if (phase === "closed" && confirmedSaves > 0 && api.pluginSettings.todos.length === 0 && main.rawTodos.length === 0 && desktop.rawTodos.length === 0) {
+      check(api.pluginSettings.pages.length === 1 && api.pluginSettings.current_page_id === 0, "untouched old fallback replaced shared pages and current page");
       console.log("RED_CONTROL P001: REPRODUCED (untouched Close, actual native save, Main and desktop lost seeded tasks)");
       Qt.exit(0);
     }
@@ -123,7 +146,9 @@ ShellRoot {
 
   Connections {
     target: Settings
-    function onSettingsLoaded() { root.begin(); }
+    function onSettingsLoaded() {
+      root.begin();
+    }
   }
   Connections {
     target: Service
@@ -140,7 +165,9 @@ ShellRoot {
       parent: host.dialogParent
       widgetId: "plugin:todo"
       widgetIndex: 0
-      widgetData: ({id: "plugin:todo"})
+      widgetData: ({
+                     id: "plugin:todo"
+                   })
       screen: Quickshell.screens[0]
     }
   }
@@ -149,7 +176,11 @@ ShellRoot {
     running: true
     repeat: true
     onTriggered: {
-      try { root.drive(); } catch (error) { root.fail(error); }
+      try {
+        root.drive();
+      } catch (error) {
+        root.fail(error);
+      }
     }
   }
   Timer {

@@ -106,7 +106,13 @@ PROBE = r'''
     }
 
     function clearTerminalError(key: string) { delete shellRoot.terminalErrors[key]; }
-    function repairTerminalEntry(key: string) { Service.loadedPlugins[key].manifest.entryPoints.panel = "Panel.qml"; }
+    function setTerminalEntry(key: string, file: string) {
+      const runtime = Service.loadedPlugins[key];
+      const manifest = Object.assign({}, runtime.manifest, {entryPoints: Object.assign({}, runtime.manifest.entryPoints, {panel: file})});
+      const previous = runtime.api;
+      const api = Service.createPluginAPI(key, manifest, previous.settingsOwner, {}, {}, {}, undefined, previous.pluginDir);
+      LifecycleFixtures.PluginLifecycleFixture.publish(key, Object.assign({}, runtime, {manifest, api}));
+    }
     function trackTerminalResults() {
       const screen = Quickshell.screens[0];
       for (const number of [1, 2]) {
@@ -276,6 +282,7 @@ def exercise(work, real_map=False, terminal=False):
             probe('trackTerminalResults')
             failures = []
             for key in broken:
+                probe('setTerminalEntry', key, 'Broken.qml')
                 probe('clearTerminalError', key)  # startup's compile check is not the open result
                 generic('open', key)
                 result = state(key)
@@ -288,7 +295,7 @@ def exercise(work, real_map=False, terminal=False):
                     failures.append(key)
                     generic('close', key)
                     visible('terminal-baseline-close-' + key)
-                probe('repairTerminalEntry', key)
+                probe('setTerminalEntry', key, 'Panel.qml')
                 generic('open', key)
                 wait('terminal-retry-' + key, lambda _: state(key)['visible'] and state(key)['ownsHost'])
                 generic('close', key)
@@ -472,7 +479,7 @@ def main():
     shell = work / 'shell'
     shutil.copytree(args.source, shell, ignore=shutil.ignore_patterns('.git', '.envrc', '__pycache__', '*.bak'))
     owner = probe_owner_path(shell)
-    owner.write_text(inject_probe('import Quickshell.Io\nimport qs.Services.Actions\n' + owner.read_text(), PROBE))
+    owner.write_text(inject_probe('import Quickshell.Io\nimport qs.Services.Actions\nimport qs.Scripts.dev.fixtures as LifecycleFixtures\n' + owner.read_text(), PROBE))
     env = dict(os.environ, QT_QPA_PLATFORM='wayland', QT_QUICK_BACKEND='software')
     for key, leaf in (('HOME', 'home'), ('XDG_CONFIG_HOME', 'config'), ('XDG_DATA_HOME', 'data'),
                       ('XDG_CACHE_HOME', 'cache'), ('XDG_STATE_HOME', 'state')):
@@ -501,7 +508,6 @@ def main():
             extra['actions'] = [dict(id=op, panel=op, label=op, description=f'{op} panel.', icon='terminal')
                                 for op in ('open', 'toggle', 'close')]
         if key.startswith('invocation-broken-'):
-            entries['panel'] = 'Broken.qml'
             broken_qml = ('Item { noSuchPropertyForTerminalFixture: 1 }' if key.endswith('-compile')
                           else 'Item { required property string missingTerminalFixtureInput }')
             (plugin / 'Broken.qml').write_text('import QtQuick\n' + broken_qml + '\n')

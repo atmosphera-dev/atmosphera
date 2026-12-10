@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -258,11 +259,11 @@ ShellRoot {
         dictionaryFile.waitForJob();
         var dictionary = JSON.parse(dictionaryFile.text());
         api = Service.createPluginAPI("git-companion", manifest, owner, dictionary, dictionary, {});
-        Service.loadedPlugins = {
-          "git-companion": {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           "git-companion": {
+                                                             api: api
+                                                           }
+                                                         });
         main = create("main", root, api);
         api.mainInstance = main;
         selected = PluginInstances.apiFor("git-companion", {
@@ -432,7 +433,7 @@ ShellRoot {
         if (!popup.requestClose())
           check(popup.confirmDiscard(), "explicit discard of refused stale input");
       }
-      Service.loadedPlugins = ({});
+      LifecycleFixtures.PluginLifecycleFixture.replace(({}));
       phase = "retired";
     } else if (phase === "retired" && main._settingsConsumers.size === 0) {
       check(!row(panel, "synthetic/beta") && !row(otherPanel, "synthetic/other"), "retired clients cannot present stale result rows");

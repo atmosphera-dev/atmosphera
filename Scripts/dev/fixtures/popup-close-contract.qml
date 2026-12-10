@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import qs.Commons
 import qs.Modules.MainScreen
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Services.UI
 import qs.Widgets
@@ -47,11 +48,11 @@ ShellRoot {
       try {
         check(owner !== null, "native close preference owner");
         api = Service.createPluginAPI("close-fixture", manifest, owner, {}, {}, {});
-        Service.loadedPlugins = {
-          "close-fixture": {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           "close-fixture": {
+                                                             api: api
+                                                           }
+                                                         });
         if (cold) {
           check(api.pluginSettings.label === "held-8", "separate cold native consumer");
           console.log("POPUP_CLOSE_CONTRACT: COLD_PASS");

@@ -5,6 +5,7 @@ import qs.Commons
 import qs.Modules.DesktopWidgets as Desktop
 import qs.Modules.DesktopWidgets.Widgets as DesktopWidgets
 import qs.Modules.Panels.Settings.Tabs as Tabs
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Services.UI
 
@@ -275,11 +276,11 @@ PanelWindow {
         const api = Service.createPluginAPI(id, {
                                               id: id
                                             }, settingsOwner, {}, {}, {}, I18n.langCode, directory);
-        Service.loadedPlugins = Object.assign({}, Service.loadedPlugins, {
-                                                [id]: {
-                                                  api: api
-                                                }
-                                              });
+        LifecycleFixtures.PluginLifecycleFixture.replace(Object.assign({}, Service.loadedPlugins, {
+                                                                         [id]: {
+                                                                           api: api
+                                                                         }
+                                                                       }));
         check(DesktopWidgetRegistry.registerPluginWidget(id, component, {}), "late plugin registration failed");
         waitFor("both placed widgets to migrate", () => saveCount > 0 && settled() && mountedWidget(owner, 1)?.desktopViewport && rows(owner).every(row => row.screenPlacement), function () {
           checkPartialShortcut();

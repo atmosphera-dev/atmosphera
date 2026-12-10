@@ -25,14 +25,25 @@ Singleton {
     Logger.i("LauncherProviderRegistry", "Service started");
   }
 
+  function syncLifecycle(pluginId) {
+    const entry = PluginInstances.resolveEntry(pluginId, "launcherProvider", null);
+    if (entry)
+      root.registerPluginProvider(pluginId, entry.selection.component, entry.api.manifest?.metadata, entry.api);
+    else if (root.hasProvider("plugin:" + pluginId))
+      root.unregisterPluginProvider(pluginId);
+  }
+
   // Register a plugin launcher provider and instantiate it immediately
   function registerPluginProvider(pluginId, component, metadata, pluginApi) {
-    if (!pluginId || !component) {
+    const entry = PluginInstances.resolveEntry(pluginId, "launcherProvider", null);
+    if (!entry || entry.selection.component !== component || entry.api !== pluginApi) {
       Logger.e("LauncherProviderRegistry", "Cannot register plugin provider: invalid parameters");
       return false;
     }
 
     var providerId = "plugin:" + pluginId;
+    if (pluginProviders[providerId])
+      return false;
 
     // Publish new map objects so QML bindings on these maps re-evaluate.
     // Metadata is assigned before the component map.
@@ -47,7 +58,7 @@ Singleton {
     // Instantiate immediately so data loading starts in the background
     if (pluginApi) {
       var instance = PluginLoader.createObject(pluginId, "launcherProvider", component, null, pluginApi, {});
-      if (instance) {
+      if (instance && PluginInstances.ownsResolvedEntry("launcherProvider", entry)) {
         var nextProviderInstances = Object.assign({}, providerInstances);
         nextProviderInstances[providerId] = instance;
         providerInstances = nextProviderInstances;
@@ -55,6 +66,7 @@ Singleton {
           instance.init();
         Logger.i("LauncherProviderRegistry", "Registered and instantiated plugin provider:", providerId);
       } else {
+        instance?.destroy();
         Logger.e("LauncherProviderRegistry", "Failed to instantiate plugin provider:", providerId);
       }
     }

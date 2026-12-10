@@ -4,6 +4,7 @@ import Quickshell
 import Quickshell.Io
 import "Helpers/SettingsListCommands.js" as Lists
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 
 ShellRoot {
@@ -207,12 +208,12 @@ function begin() {
     try {
       check(owner !== null, "native plugin owner opened");
       api = Service.createPluginAPI("lifetime-fixture", manifest, owner, {}, {}, {});
-      Service.loadedPlugins = {
-        "lifetime-fixture": {
-          api: api,
-          manifest: manifest
-        }
-      };
+      LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                         "lifetime-fixture": {
+                                                           api: api,
+                                                           manifest: manifest
+                                                         }
+                                                       });
       if (family === "shared")
         selected = api;
       else {

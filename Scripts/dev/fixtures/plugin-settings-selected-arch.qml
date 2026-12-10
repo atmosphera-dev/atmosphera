@@ -5,6 +5,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -152,11 +153,11 @@ ShellRoot {
       try {
         check(owner !== null, "native plugin owner");
         api = Service.createPluginAPI("arch-updater", manifest, owner, {}, {}, {});
-        Service.loadedPlugins = {
-          "arch-updater": {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           "arch-updater": {
+                                                             api: api
+                                                           }
+                                                         });
         main = create("main", root, api);
         api.mainInstance = main;
         if (cold) {
@@ -311,7 +312,7 @@ ShellRoot {
       desktopB.updater.update();
       phase = "hold-retired";
     } else if (phase === "hold-retired" && updateStarted.text().trim()) {
-      Service.loadedPlugins = ({});
+      LifecycleFixtures.PluginLifecycleFixture.replace(({}));
       phase = "await-retirement";
     } else if (phase === "await-retirement" && main._settingsConsumers.size === 0) {
       phase = "context retirement";

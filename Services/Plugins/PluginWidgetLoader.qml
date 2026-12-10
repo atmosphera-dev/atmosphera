@@ -8,9 +8,7 @@ Loader {
   id: root
 
   required property string entryPoint
-  property string pluginKey: ""
-  property var pluginSelection: null
-  property var pluginApi: null
+  property var pluginEntry: null
   property var pluginContext: null
   required property string surfaceHostId
   required property string surfaceHostKind
@@ -19,7 +17,8 @@ Loader {
 
   property bool _complete: false
   property var _attempt: null
-  readonly property bool _apiAdmitted: PluginContract.acceptsApi(entryPoint, pluginApi) && pluginApi.pluginId === pluginKey
+  readonly property bool _apiAdmitted: _admits(pluginEntry)
+  readonly property var mountedApi: _isCurrent(_attempt) && item ? _attempt.api : null
   property bool _attemptFailed: false
   readonly property bool failed: _attemptFailed
 
@@ -37,9 +36,7 @@ Loader {
     visible: status === "instantiated" && !!root._visualItem?.visible && root._visualItem.opacity > 0 && !!root.Window.window?.visible
   }
 
-  onPluginSelectionChanged: _updateSelection()
-  onPluginKeyChanged: _updateSelection()
-  onPluginApiChanged: _updateSelection()
+  onPluginEntryChanged: _updateSelection()
   on_ApiAdmittedChanged: _updateSelection()
   onActiveChanged: _updateSelection()
   onPluginContextChanged: syncPluginContext()
@@ -64,26 +61,32 @@ Loader {
       _attempt = null;
       sourceComponent = null;
     }
-    // Independently bound placement/key/registry changes may arrive in any
-    // order. Only admit the settled tuple, including on cold API publication.
+    // Let the loader finish its own state change before starting a new mount.
     Qt.callLater(root._startAttempt);
   }
 
+  function _admits(entry) {
+    const api = entry?.api;
+    return !!api && api.pluginId === entry.key && PluginContract.acceptsApi(entryPoint, api) && PluginContract.placementReady(api) && Plugins.PluginInstances.ownsResolvedEntry(entryPoint, entry);
+  }
+
   function _isCurrent(attempt) {
-    return !!attempt && active && _apiAdmitted && pluginSelection === attempt.selection && pluginKey === attempt.key && pluginApi === attempt.api;
+    return !!attempt && !!pluginEntry && active && _admits(attempt) && pluginEntry.generation === attempt.generation && pluginEntry.selection === attempt.selection && pluginEntry.key === attempt.key && pluginEntry.api === attempt.api;
   }
 
   function _startAttempt() {
-    const selection = pluginSelection;
+    const entry = pluginEntry;
+    const selection = entry?.selection;
     const component = selection?.component;
-    if (!active || !pluginKey || !component || !_apiAdmitted || _attempt)
+    if (!active || !component || !_admits(entry) || _attempt)
       return;
 
     const attempt = {
-      "key": pluginKey,
+      "key": entry.key,
+      "generation": entry.generation,
       "selection": selection,
       "component": component,
-      "api": pluginApi,
+      "api": entry.api,
       "url": String(component.url),
       "viewId": Plugins.PluginLoader.nextSurfaceId(),
       "revisionId": selection.revisionId,
@@ -97,7 +100,7 @@ Loader {
     }
 
     // Properties must be present during construction when the entry declares
-    // them. Loader.setSource uses the URL from the exact registry selection.
+    // them. Loader.setSource uses the URL from the same ready generation.
     const properties = Plugins.PluginLoader.initialProperties(entryPoint, attempt.url, attempt.api, pluginContext);
     if (_isCurrent(attempt))
       setSource(attempt.url, properties);

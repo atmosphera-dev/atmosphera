@@ -20,7 +20,7 @@ Item {
 
   readonly property PluginViewPresentation _pluginPresentation: PluginViewPresentation {
     view: loader.item as Item
-    api: root._isPlugin ? root._placedApi : coreApi
+    api: root._isPlugin ? loader.mountedApi : coreApi
     screen: root.widgetScreen
     placementKey: root.section + ":" + root.sectionIndex + ":" + PluginInstances.barList(screen?.name ?? "") + ":" + root.widgetId
     barEdge: layout.barPosition
@@ -116,20 +116,13 @@ Item {
   // A plugin widget whose plugin is still installed but momentarily
   // unloadable keeps its slot: the placeholder renders until the real
   // widget returns (mark-and-remember, no deletion from the layout).
-  readonly property var _registeredComponent: BarWidgetRegistry.getWidget(root.widgetId)
-  readonly property bool _pluginUnavailable: root._isPlugin && !_registeredComponent && Registry.isPluginDownloaded(root.widgetId.substring(7))
+  readonly property var _registeredComponent: root._isPlugin ? Service.lifecycleFor(root._pluginKey).selections?.barWidget?.component ?? null : BarWidgetRegistry.getWidget(root.widgetId)
+  readonly property string _pluginKey: root._isPlugin ? root.widgetId.substring(7) : ""
+  readonly property bool _pluginDisabled: root._isPlugin && Registry.isPluginDownloaded(root._pluginKey) && !Registry.isPluginEnabled(root._pluginKey)
+  readonly property bool _pluginUnavailable: root._isPlugin && !root._pluginDisabled && !_registeredComponent && Registry.isPluginDownloaded(root._pluginKey)
 
-  // Listen for plugin widget registry changes to force reload — in BOTH
-  // directions (real widget when the plugin returns, placeholder when its
-  // widget unregisters while the plugin stays installed).
-  Connections {
-    target: BarWidgetRegistry
-    enabled: BarWidgetRegistry.isPluginWidget(root.widgetId)
-
-    function onPluginWidgetRegistryUpdated() {
-      root._loadPlaceholder();
-    }
-  }
+  on_PluginUnavailableChanged: if (_pluginUnavailable)
+                                 Qt.callLater(root._loadPlaceholder)
 
   readonly property bool _isPlugin: BarWidgetRegistry.isPluginWidget(widgetId)
 
@@ -163,8 +156,6 @@ Item {
       "index": root.sectionIndex
     };
   }
-
-  readonly property var _placedApi: _isPlugin ? PluginInstances.apiFor(root.widgetId.substring(7), _instancePlacement()) : null
 
   PluginInvocationPlacement {
     api: root._isPlugin ? loader.item?.pluginApi ?? null : null
@@ -204,9 +195,7 @@ Item {
     asynchronous: true
     active: root._registeredComponent !== null || root._pluginUnavailable
     entryPoint: "barWidget"
-    pluginKey: root._isPlugin ? root.widgetId.substring(7) : ""
-    pluginSelection: root._isPlugin ? BarWidgetRegistry.getPluginSelection(root.widgetId) : null
-    pluginApi: root._placedApi
+    pluginEntry: root._isPlugin ? PluginInstances.resolveEntry(root._pluginKey, entryPoint, root._instancePlacement()) : null
     pluginContext: root._currentContext
     surfaceHostId: "bar:" + (root.widgetScreen?.name ?? "")
     surfaceHostKind: "bar"
@@ -287,7 +276,7 @@ Item {
 
   // Error handling
   Component.onCompleted: {
-    if (!BarWidgetRegistry.hasWidget(widgetId) && !root._pluginUnavailable) {
+    if (!BarWidgetRegistry.hasWidget(widgetId) && !root._pluginUnavailable && !root._pluginDisabled) {
       Logger.w("BarWidgetLoader", "Widget not found in registry:", widgetId);
     }
   }

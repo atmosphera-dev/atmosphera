@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -124,7 +125,7 @@ ShellRoot {
         loaded[plugin] = {
           api: api
         };
-        Service.loadedPlugins = loaded;
+        LifecycleFixtures.PluginLifecycleFixture.replace(loaded);
         main = create("main", api);
         api.mainInstance = main;
         var instances = [0, 1, 2].map(index => PluginInstances.apiFor(plugin, {
@@ -328,7 +329,7 @@ ShellRoot {
       probe("following", "retire");
     } else if (phase === "retire") {
       retiredClients = presentations.map(item => item.bar.settingsConsumer);
-      Service.loadedPlugins = ({});
+      LifecycleFixtures.PluginLifecycleFixture.replace(({}));
       phase = "retired";
     } else if (phase === "retired" && !selected.settingsContext.current()) {
       check(main._settingsConsumers.size === 0 && presentations.every(item => item.bar.settingsConsumer === null && item.second.settingsConsumer === null && (!item.panel || item.panel.settingsConsumer === null)), "retired context leaves no cached schedule or view client");

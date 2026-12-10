@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -149,11 +150,11 @@ ShellRoot {
       try {
         check(owner, "native plugin owner");
         api = Service.createPluginAPI(plugin, descriptor, owner, translations, translations, {});
-        Service.loadedPlugins = {
-          [plugin]: {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           [plugin]: {
+                                                             api: api
+                                                           }
+                                                         });
         if (lwe || mode !== "cold") {
           main = create("main", api);
           api.mainInstance = main;

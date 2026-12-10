@@ -7,6 +7,7 @@ import Quickshell.Wayland
 import qs.Commons
 import qs.Modules.MainScreen
 import qs.Modules.Panels.Settings.Tabs
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Services.UI
 import qs.Widgets
@@ -275,11 +276,11 @@ ShellRoot {
       try {
         check(owner !== null, "native owner");
         api = Service.createPluginAPI("todo", manifest, owner, {}, {}, {});
-        Service.loadedPlugins = {
-          todo: {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           todo: {
+                                                             api: api
+                                                           }
+                                                         });
         main = construct("main", root, {});
         api.mainInstance = main;
         if (cold) {

@@ -417,7 +417,7 @@ Rectangle {
 
     // Remove providers that are no longer registered
     for (var existingId in pluginProviderInstances) {
-      if (registeredIds.indexOf(existingId) === -1) {
+      if (LauncherProviderRegistry.getProviderInstance(existingId) !== pluginProviderInstances[existingId]) {
         var idx = providers.indexOf(pluginProviderInstances[existingId]);
         if (idx >= 0)
           providers = providers.filter((provider, index) => index !== idx);

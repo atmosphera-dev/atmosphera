@@ -45,6 +45,12 @@ function acceptsApi(entryPoint, api) {
     return api.apiRole === "settings-editor" && typeof api.field === "function" && typeof api.contentField === "function";
 }
 
+// A placed API may exist while its native overlay is still acquiring the row.
+// That provisional object must not own a presentation or receive user input.
+function placementReady(api) {
+    return !!api && (api.placement == null || api.settingsReady === true);
+}
+
 // Both shell and standalone locker use this builder. The caller supplies the
 // declared context names (the locker has an explicit, fixed context contract).
 function initialProperties(entryPoint, api, context, declared, url) {

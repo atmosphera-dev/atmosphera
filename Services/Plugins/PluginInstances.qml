@@ -3,6 +3,8 @@ import ConfigQml 1.0
 import QtQuick
 import Quickshell
 import "../../Helpers/SettingsListCommands.js" as Lists
+import "PluginContract.js" as PluginContract
+import "PluginLifecycle.js" as Lifecycle
 import qs.Commons
 import qs.Services.Plugins
 
@@ -10,6 +12,7 @@ import qs.Services.Plugins
 // values, sparse differences, row mapping, revisions and persistence.
 Singleton {
   id: root
+  property SettingsWidgetPolicies widgetPolicies: null
   property var _cache: Object.create(null)
   property var _retiring: []
   property real _spawnSequence: 0
@@ -55,8 +58,42 @@ Singleton {
     return !screenName || Settings.getBarWidgetsForScreen(screenName) === Settings.data.bar.widgets ? "global" : screenName;
   }
   function apiFor(pluginKey, placement) {
+    const record = Service.lifecycleFor(pluginKey);
+    return _placementApi(record, placement);
+  }
+
+  function resolveEntry(pluginKey, entryPoint, placement, instanceApi) {
+    const record = Service.lifecycleFor(pluginKey);
+    const entry = Lifecycle.resolve(record, {
+                                      entryPoint
+                                    });
+    if (!entry)
+      return null;
+    const api = placement ? _placementApi(record, placement) : instanceApi ?? record.api;
+    if (!api || (api.base ?? api) !== record.api)
+      return null;
+    return {
+      key: pluginKey,
+      generation: entry.generation,
+      selection: entry.selection,
+      api
+    };
+  }
+
+  function ownsResolvedEntry(entryPoint, entry) {
+    if (!entry)
+      return false;
+    const current = Lifecycle.resolve(Service.lifecycleFor(entry.key), {
+                                        entryPoint,
+                                        generation: entry.generation
+                                      });
+    return !!current && current.api === (entry.api?.base ?? entry.api) && current.selection === entry.selection;
+  }
+
+  function _placementApi(record, placement) {
     void root.revision;
-    var base = Service.getPluginAPI(pluginKey);
+    const policyCurrent = !widgetPolicies || widgetPolicies.isCurrent(placement?.kind);
+    var base = !widgetPolicies || record.runtime?.serving ? record.api : null;
     var selected = address(placement);
     if (!base || !selected || entryFor(placement)?.id !== "plugin:" + base.pluginId)
       return null;
@@ -67,6 +104,8 @@ Singleton {
     // our own retirement notification) cannot authorize another open.
     if (cached && cached.base === base && !cached.api._placementReplaced && (!cached.api._openError || cached.openGeneration === generation))
       return cached.api;
+    if (!policyCurrent)
+      return null;
     if (cached)
       _retire(cached);
     var api = apiFactory.createObject(root, {
@@ -75,15 +114,15 @@ Singleton {
                                       });
     if (!api)
       return null;
-    var record = _remember(key, base, api, 0);
-    record.openGeneration = generation;
+    var handle = _remember(key, base, api, 0);
+    handle.openGeneration = generation;
     api._placementReplacedChanged.connect(function () {
       if (api._placementReplaced)
-        root._retire(record);
+        root._retire(handle);
     });
     api._openErrorChanged.connect(function () {
       if (api._openError && entryFor(api.placement)?.id !== "plugin:" + api.pluginId)
-        root._retire(record);
+        root._retire(handle);
     });
     return api;
   }
@@ -122,7 +161,7 @@ Singleton {
     invocationRevision++;
   }
   function ownsInvocationApi(base, api) {
-    return !!(_recordFor(api) && api.base === base && !api.settingsError && (!api.placement || entryFor(api.placement)?.id === "plugin:" + api.pluginId));
+    return !!(_recordFor(api) && api.base === base && !api.settingsError && PluginContract.placementReady(api) && (!api.placement || entryFor(api.placement)?.id === "plugin:" + api.pluginId));
   }
   // A control center entry survives dismissing its container. A placement
   // remains live while its native mapping is current, not while it is drawn.
@@ -373,6 +412,7 @@ Singleton {
     var submitted = false;
     var scope = previewBase || (base ? base.settingsHandle : null);
     var main = Settings.store;
+    const generation = base ? Service.lifecycleFor(base.pluginId).generation : null;
     // A placement belongs to the displayed publication at the request boundary.
     // Waiting for settled input must not recapture a different row at this index.
     var selected = address(placement);
@@ -380,17 +420,20 @@ Singleton {
     function disconnect() {
       main.completed.disconnect(attempt);
       main.statusChanged.disconnect(attempt);
-      Service.pluginLoaded.disconnect(attempt);
-      Service.pluginUnloaded.disconnect(attempt);
+      Service.pluginLifecycleChanged.disconnect(lifecycleChanged);
       if (scope) {
         scope.completed.disconnect(attempt);
         scope.statusChanged.disconnect(attempt);
       }
     }
+    function lifecycleChanged(pluginKey) {
+      if (pluginKey === base?.pluginId)
+        attempt();
+    }
     function attempt() {
       if (!active || submitted)
         return;
-      if (!scope || Service.getPluginAPI(base.pluginId) !== base || !base.settingsOwner || base.settingsOwner.closed) {
+      if (!scope || !Service.isPluginCurrent(base.pluginId, generation) || Service.getPluginAPI(base.pluginId) !== base || !base.settingsOwner || base.settingsOwner.closed) {
         active = false;
         disconnect();
         callback({
@@ -493,8 +536,7 @@ Singleton {
     }
     main.completed.connect(attempt);
     main.statusChanged.connect(attempt);
-    Service.pluginLoaded.connect(attempt);
-    Service.pluginUnloaded.connect(attempt);
+    Service.pluginLifecycleChanged.connect(lifecycleChanged);
     if (scope) {
       scope.completed.connect(attempt);
       scope.statusChanged.connect(attempt);

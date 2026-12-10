@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Services.UI
 import qs.Widgets
@@ -158,11 +159,11 @@ ShellRoot {
       try {
         check(owner !== null, "actual native owner");
         api = Service.createPluginAPI("dmenu", manifest, owner, dictionary, dictionary, {});
-        Service.loadedPlugins = {
-          dmenu: {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           dmenu: {
+                                                             api: api
+                                                           }
+                                                         });
         // Inert screen/panel collaborators; actual plugin IPC, Main and Panel stay unchanged.
         api.withCurrentScreen = callback => callback(Quickshell.screens[0]);
         api.openPanel = screen => {

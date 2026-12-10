@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -127,11 +128,11 @@ ShellRoot {
       try {
         check(owner !== null, "actual native owner");
         api = Service.createPluginAPI("hermes-ssh-chat", manifest, owner, dictionary, dictionary, {});
-        Service.loadedPlugins = {
-          "hermes-ssh-chat": {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           "hermes-ssh-chat": {
+                                                             api: api
+                                                           }
+                                                         });
         main = create("main", api);
         api.mainInstance = main;
         var contexts = [0, 1, 2].map(index => PluginInstances.apiFor("hermes-ssh-chat", {
@@ -364,7 +365,7 @@ ShellRoot {
       check(first.panel.settingsConsumer.connect(second.api, "foreign.invalid", 22, "foreign", "", 32, 80) === false, "foreign runtime writer is refused");
       probeChildren("auto-retired", ["replacement-user@replacement.invalid", "second-user@second.invalid", "manual-user@manual.invalid"], "life-retire-native");
     } else if (phase === "life-retire-native") {
-      Service.loadedPlugins = ({});
+      LifecycleFixtures.PluginLifecycleFixture.replace(({}));
       phase = "life-native-retired";
     } else if (phase === "life-native-retired" && !selected.settingsContext.current()) {
       check(main._settingsConsumers.size === 2, "native context retirement releases all four sessions");

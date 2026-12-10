@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 
 ShellRoot {
@@ -38,11 +39,11 @@ ShellRoot {
   }
   function shared() {
     const result = Service.createPluginAPI("catwalk", descriptor, owner, {}, {}, {});
-    Service.loadedPlugins = {
-      catwalk: {
-        api: result
-      }
-    };
+    LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                       catwalk: {
+                                                         api: result
+                                                       }
+                                                     });
     return result;
   }
   function begin() {
@@ -120,7 +121,7 @@ ShellRoot {
       check(Object.isFrozen(context.settingsView), "live read is immutable");
       if (scope === "shared" && !original) {
         // Registration loss retires both callbacks before QObject destruction.
-        Service.loadedPlugins = {};
+        LifecycleFixtures.PluginLifecycleFixture.replace({});
         retired();
       }
       target.destroy();

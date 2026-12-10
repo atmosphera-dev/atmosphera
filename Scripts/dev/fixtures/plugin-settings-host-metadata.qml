@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 
 ShellRoot {
@@ -43,11 +44,11 @@ ShellRoot {
           check(metadata.fields[counter].usage === "operational", "operational counters declared");
         check(metadata.fields.showCompleted.usage === "configuration", "config leaf declared");
         var api = Service.createPluginAPI("todo", manifest, owner, {}, {}, {});
-        Service.loadedPlugins = {
-          todo: {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           todo: {
+                                                             api: api
+                                                           }
+                                                         });
         check(api.pluginSettings.todos.length === 2 && api.pluginSettings.current_page_id === 7, "existing content admission and runtime values unchanged");
         check(api.pluginSettings.settingsEditorMetadata === undefined, "metadata did not become a preference");
         var editor = api.createSettingsEditor();

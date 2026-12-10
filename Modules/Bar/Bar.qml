@@ -109,8 +109,7 @@ Item {
     readonly property int capsuleBorderWidth: Style.capsuleBorderWidth
   }
 
-  // Bar widgets (per-screen) - initial configuration
-  // Note: Updates are handled via Connections to BarService.widgetsRevisionChanged
+  // Effective bar widgets (per-screen)
   readonly property var barWidgets: Settings.getBarWidgetsForScreen(screen?.name)
 
   // Stable ListModels for each section - prevents Repeater recreation on settings changes
@@ -172,6 +171,16 @@ Item {
     }
   }
 
+  // Registry notifications can precede the settings worker's policy projection.
+  // Reconcile when Settings publishes the actual rows, too.
+  Connections {
+    target: Settings
+    function onEffectiveSettingsChanged(section) {
+      if (section === "bar")
+        Qt.callLater(root._syncFromRevision);
+    }
+  }
+
   // Plugin widgets register/unregister asynchronously (plugin scan lands
   // after the bar builds). Re-sync so kept-but-unloadable widgets gain
   // their placeholder when the plugin is found installed, and the real
@@ -183,12 +192,11 @@ Item {
     }
   }
 
-  // The installed-plugin set fills in over the first seconds of startup;
-  // a broken plugin's widget is only kept (placeholder) once the scan
-  // confirms the plugin is still installed. Re-sync when it completes.
+  // A broken plugin's widget is kept only when the installed catalog confirms
+  // it exists. Follow that input, not completion of unrelated runtime loads.
   Connections {
-    target: Service
-    function onAllPluginsLoaded() {
+    target: Registry
+    function onInstalledPluginsChanged() {
       Qt.callLater(root._syncFromRevision);
     }
   }

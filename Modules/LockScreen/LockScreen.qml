@@ -43,6 +43,7 @@ Loader {
 
     if (!root.active) {
       root.previewMode = false;
+      root._preview = null;
     }
 
     if (root.active && root.needsSpectrum) {
@@ -68,12 +69,6 @@ Loader {
 
   Component.onCompleted: {
     PanelService.lockScreen = this;
-    Qt.callLater(function () {
-      var builtInComp = Qt.createComponent("BuiltInLockScreen.qml");
-      if (builtInComp.status === Component.Ready) {
-        LockScreenRegistry.register("default", builtInComp, "Built-in");
-      }
-    });
   }
 
   Component.onDestruction: {
@@ -83,10 +78,30 @@ Loader {
   }
 
   property bool previewMode: false
+  property var _preview: null
+
+  Connections {
+    target: Service
+    enabled: root.active && root.previewMode
+    function onPluginLifecycleChanged(key) {
+      if (root._preview?.entry?.key === key && !root._previewCurrent())
+        root.active = false;
+    }
+  }
+
+  function _previewCurrent() {
+    return !_preview?.entry || PluginInstances.ownsResolvedEntry("lockScreen", _preview.entry);
+  }
+
+  Component {
+    id: builtinPreview
+    BuiltInLockScreen {}
+  }
 
   function showPreview() {
-    if (LockOwnerService.state !== "unlocked")
+    if (active || LockOwnerService.state !== "unlocked")
       return;
+    _preview = _previewSelection();
     previewMode = true;
     active = true;
   }
@@ -95,18 +110,16 @@ Loader {
     const id = Settings.data.general.lockScreenPlugin || "default";
     if (id === "external")
       return null;
-    const builtin = LockScreenRegistry.plugins["default"];
-    const selected = LockScreenRegistry.plugins[id];
-    const record = id !== "default" ? Service.loadedPlugins[id] : null;
-    if (selected && selected !== builtin && selected.status === Component.Ready && record?.lockScreen === selected && Service.canPresentPlugin(id) && PluginContract.acceptsApi("lockScreen", record.api))
+    const entry = LockScreenRegistry.selectedEntry();
+    if (entry?.selection.component.status === Component.Ready && Service.canPresentPlugin(id) && PluginContract.acceptsApi("lockScreen", entry.api))
       return {
-        component: selected,
-        api: record.api
+        component: entry.selection.component,
+        entry
       };
-    return builtin?.status === Component.Ready ? {
-                                                   component: builtin,
-                                                   api: null
-                                                 } : null;
+    return {
+      component: builtinPreview,
+      entry: null
+    };
   }
 
   Timer {
@@ -183,8 +196,8 @@ Loader {
               property bool builtin: false
 
               Component.onCompleted: {
-                const selected = root._previewSelection();
-                if (selected) {
+                const selected = root._preview;
+                if (selected && root._previewCurrent()) {
                   var lockScreenApi = {
                     compactMode: Settings.data.general.compactLockScreen,
                     animationsEnabled: Settings.data.general.lockScreenAnimations,
@@ -204,8 +217,8 @@ Loader {
                     screen: lockSurface.screen,
                     lockScreenApi: lockScreenApi
                   };
-                  builtin = !selected.api;
-                  const props = builtin ? context : PluginContract.initialProperties("lockScreen", selected.api, context, PluginContract.contextNames("lockScreen"));
+                  builtin = !selected.entry;
+                  const props = builtin ? context : PluginContract.initialProperties("lockScreen", selected.entry.api, context, PluginContract.contextNames("lockScreen"));
                   if (builtin)
                     props.passwordInput = previewInput;
                   var inst = selected.component.createObject(pluginWrapper, props) as Item;

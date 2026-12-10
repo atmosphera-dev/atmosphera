@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 
 ShellRoot {
@@ -118,11 +119,11 @@ ShellRoot {
       try {
         check(owner, "native LWE owner");
         api = Service.createPluginAPI(plugin, descriptor, owner, {}, {}, {});
-        Service.loadedPlugins = {
-          [plugin]: {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           [plugin]: {
+                                                             api: api
+                                                           }
+                                                         });
         const component = Qt.createComponent("file://" + api.pluginDir + "/Main.qml");
         check(component.status === Component.Ready, component.errorString());
         main = component.createObject(content, {

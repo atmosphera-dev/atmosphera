@@ -22,7 +22,7 @@ from plugin_construction_fixture import observe_entry
 from qml_probe import inject_probe, probe_owner_path
 
 
-CASES = ("palette", "scale", "island", "facades", "core", "cold-catalog")
+CASES = ("palette", "scale", "island", "facades", "lock-fallback", "core", "cold-catalog")
 FIRST, SECOND = "#235783", "#de9033"
 SENTINEL = "#131415"
 
@@ -101,7 +101,7 @@ def prepare(source, work, case, catalog=None, plugin=None, edge="top", dark=True
     (config / "colorschemes").mkdir()
     install_fixture(config, shell)
     wire_observations(shell)
-    if case == "facades":
+    if case in ("facades", "lock-fallback"):
         # Rehearse the bundled manifest's 0.14 floor without changing the shell pin.
         (shell / "VERSION").write_text("0.14.0\n")
         bundled = shell / "builtin/plugins/demo-custom-lockscreen"
@@ -109,6 +109,24 @@ def prepare(source, work, case, catalog=None, plugin=None, edge="top", dark=True
         installed = config / "plugins/demo-custom-lockscreen" / json.loads((bundled / "manifest.json").read_text())["version"]
         observe_entry(installed / "LockScreenView.qml", "  property var pluginApi: null", "\n  Component.onCompleted: {")
         observe_entry(installed / "Settings.qml", "  property var pluginApi: null")
+    if case == "lock-fallback":
+        external = work / "lock-preview-fixture"
+        info = {"id": external.name, "name": "Third-party Lock Preview Fixture", "version": "1.0.0",
+                "description": "Shell preview fallback proof", "author": "Fixture",
+                "minAtmospheraVersion": "0.0.0", "entryPoints": {"lockScreen": "LockScreenView.qml"},
+                "metadata": {"settingsSchema": {"version": 1, "fields": {}}}}
+        external.mkdir()
+        put_json(external / "manifest.json", info)
+        (external / "LockScreenView.qml").write_text('''import QtQuick
+Text {
+  text: "Third-party lock preview"
+  required property var pluginApi
+  required property var lockContext
+  required property var lockScreenApi
+  required property var screen
+}
+''')
+        install_plugin(config, external, info)
     left = [{"id": "plugin:m6b-fixture"}]
     if case in ("core", "pixels"):
         # Keep the sample at the same output origin even when the trailing
@@ -251,13 +269,77 @@ def facades(probe, has_theme):
     probe.ipc("previewLock")
     for scheme, color in (("first", FIRST), ("second", SECOND)):
         probe.apply(scheme, color)
-        probe.wait(lambda row: row["facades"]["lockVisible"] and row["facades"]["scoped"] and row["facades"]["same"]
-                   and row["facades"]["constructed"]
-                   and row["facades"]["colors"] == [color] * 4, "facades-" + scheme)
+        before = probe.wait(lambda row: row["facades"]["lockVisible"] and row["facades"]["scoped"] and row["facades"]["same"]
+                            and row["facades"]["constructed"]
+                            and row["facades"]["colors"] == [color] * 4, "facades-" + scheme)
+    probe.ipc("closeSettings")
+    probe.wait(lambda row: not row["facades"]["settingsVisible"], "fixture-settings-closed")
+    require(probe.ipc("enableLockPlugin", "false") == "true", "Disable refused during preview")
+    probe.wait(lambda row: not row["facades"]["pluginReady"] and not row["facades"]["previewActive"],
+               "retired-generation-closes-open-preview")
+    probe.ipc("showPicker", "true")
+    probe.wait(lambda row: row["facades"]["pickerOpen"] and not row["facades"]["pickerHasPlugin"], "picker-before-publication")
+    require(probe.ipc("enableLockPlugin", "true") == "true", "Enable refused with open picker")
+    ready = probe.wait(lambda row: row["facades"]["pickerOpen"] and row["facades"]["pickerHasPlugin"], "open-picker-follows-ready")
+    require(ready["facades"]["generation"] > before["facades"]["generation"], "Enable did not select a fresh generation")
+    probe.ipc("showPicker", "false")
+    probe.ipc("showPicker", "true")
+    probe.wait(lambda row: row["facades"]["pickerOpen"] and row["facades"]["pickerHasPlugin"], "reopened-picker-sees-ready")
+    require(probe.ipc("enableLockPlugin", "false") == "true", "Disable refused with open picker")
+    probe.wait(lambda row: row["facades"]["pickerOpen"] and not row["facades"]["pickerHasPlugin"], "open-picker-follows-retirement")
+    require(probe.ipc("enableLockPlugin", "true") == "true", "Re-enable refused with open picker")
+    ready = probe.wait(lambda row: row["facades"]["pickerOpen"] and row["facades"]["pickerHasPlugin"], "open-picker-follows-next-ready")
+    probe.ipc("showPicker", "false")
+    probe.ipc("previewLock")
+    probe.wait(lambda row: row["facades"]["lockVisible"] and row["facades"]["generation"] == ready["facades"]["generation"],
+               "reopened-preview-sees-current-generation")
     probe.ipc("previewFallback")
     probe.wait(lambda row: row["facades"]["fallbackVisible"], "lock-fallback-without-plugin-facade")
     require("ENTRY_CONSTRUCTION_REPOINT" not in (probe.output / "shell.log").read_text(), "Lock/Settings API was reassigned")
     return True
+
+
+def dismiss_preview(probe, label):
+    probe.wait(lambda row: row["facades"]["previewFocused"], label + "-focus")
+    sp.run(["wtype", "-k", "Escape"], env=probe.env, check=True, timeout=6)
+    probe.wait(lambda row: not row["facades"]["previewActive"], label)
+
+
+def lock_fallback(probe, has_theme):
+    require(has_theme, "Native runtime has no theme")
+    for key in ("demo-custom-lockscreen", "lock-preview-fixture"):
+        prove_preview_fallback(probe, key)
+    return True
+
+
+def prove_preview_fallback(probe, key):
+    def phase(row, expected, installed):
+        state = row["facades"]
+        return (state["selected"] == key and state["selectedPhase"] == expected
+                and state["selectedInstalled"] == installed and state["selectedApi"] == (expected == "ready"))
+
+    def fallback(expected, label, installed=True):
+        probe.wait(lambda row: phase(row, expected, installed), f"{key}-{label}-before-preview")
+        probe.ipc("previewLock")
+        probe.wait(lambda row: phase(row, expected, installed) and row["facades"]["builtinPreviewVisible"],
+                   f"{key}-{label}-builtin-visible")
+        dismiss_preview(probe, f"{key}-{label}-escape-dismissed")
+
+    probe.ipc("selectPreviewFixture", key)
+    probe.wait(lambda row: phase(row, "ready", True), f"{key}-ready")
+    probe.ipc("previewLock")
+    probe.wait(lambda row: phase(row, "ready", True) and row["facades"]["selectedPluginVisible"], f"{key}-selected-plugin-visible")
+    dismiss_preview(probe, f"{key}-ready-escape-dismissed")
+    require(probe.ipc("startPreviewRetirement", key) == "true", f"{key}: retire refused")
+    fallback("retiring", "retiring")
+    probe.ipc("releasePreviewRetirement")
+    probe.wait(lambda row: phase(row, "absent", True), f"{key}-released")
+    require(probe.ipc("startPreviewLoading", key) == "true", f"{key}: begin refused")
+    fallback("loading", "loading")
+    require(probe.ipc("failPreviewLoading", key) == "true", f"{key}: fail refused")
+    fallback("failed", "failed")
+    require(probe.ipc("uninstallPreviewFixture", key) == "true", f"{key}: uninstall refused")
+    fallback("absent", "uninstalled", installed=False)
 
 
 def ready_core(probe):
@@ -318,6 +400,7 @@ def run_with_resources(source, output, work, case, session, resources, action, *
             state = probe.wait(lambda row: row["loaded"] and row["native"] and row["native"]["visible"], "ready")
             require(probe.ipc("remember") == "true", "Native consumer not mounted")
             driver = action or {"palette": palette, "scale": scale, "island": island, "facades": facades,
+                                "lock-fallback": lock_fallback,
                                 "core": core, "cold-catalog": cold_catalog}[case]
             passed = driver(probe, state["runtimeTheme"])
         finally:
@@ -341,7 +424,8 @@ def main():
         selector.error("core requires --guest-profile for the private MPRIS peer")
     if args.guest_profile is not None:
         activate_profile(args.guest_profile)
-    source, output, session = parse_guest_args(__doc__)
+        sys.argv.extend(("--guest-profile", str(args.guest_profile)))
+    source, output, session = parse_guest_args(__doc__, loader_workspace=args.guest_profile is not None)
     try:
         with tempfile.TemporaryDirectory(prefix="m6b-", dir=os.environ["TMPDIR"]) as scratch:
             return run(source, output, Path(scratch), args.case, session, catalog=args.catalog, plugin=args.plugin)

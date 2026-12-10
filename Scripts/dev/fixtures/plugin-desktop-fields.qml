@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services
 import qs.Services.Plugins
 import qs.Services.UI
@@ -41,8 +42,12 @@ PanelWindow {
     readonly property var dialogParent: scene
     function hideDynamicMenu() {
     }
-    function close() { return true; }
-    function requestPresentation() { return 0; }
+    function close() {
+      return true;
+    }
+    function requestPresentation() {
+      return 0;
+    }
     function showDialog(value) {
       root.dialog = value;
     }
@@ -52,13 +57,19 @@ PanelWindow {
     path: Quickshell.env("I4_LIVE_INPUTS")
     blockLoading: true
   }
-  FileView { id: sharedFile; blockLoading: true; printErrors: false }
+  FileView {
+    id: sharedFile
+    blockLoading: true
+    printErrors: false
+  }
   function checkShared(name) {
     sharedFile.path = Quickshell.env("ATMOSPHERA_CONFIG_DIR") + "/settings/plugins/" + name + ".json";
-    sharedFile.reload(); sharedFile.waitForJob();
+    sharedFile.reload();
+    sharedFile.waitForJob();
     var text = sharedFile.text();
     check(JSON.parse(text).sharedSentinel === true, "raw shared sentinel retained");
-    if (sharedBytes[name] === undefined) sharedBytes[name] = text;
+    if (sharedBytes[name] === undefined)
+      sharedBytes[name] = text;
     check(text === sharedBytes[name], "selected edit leaves shared preference bytes unchanged");
   }
   FileView {
@@ -162,10 +173,18 @@ PanelWindow {
     }
   }
   function openNextOwner() {
-    if (ownerIndex === cases.length) { ownersReady(); return; }
+    if (ownerIndex === cases.length) {
+      ownersReady();
+      return;
+    }
     var item = cases[ownerIndex];
-    if (verifyOnly) { openOwner(item); return; }
-    seedWriter.command = ["python3", "-B", Quickshell.env("I5_PLUGIN_SEED"), Quickshell.env("ATMOSPHERA_CONFIG_DIR"), item.manifest.id, JSON.stringify({sharedSentinel: true})];
+    if (verifyOnly) {
+      openOwner(item);
+      return;
+    }
+    seedWriter.command = ["python3", "-B", Quickshell.env("I5_PLUGIN_SEED"), Quickshell.env("ATMOSPHERA_CONFIG_DIR"), item.manifest.id, JSON.stringify({
+                                                                                                                                                         sharedSentinel: true
+                                                                                                                                                       })];
     seedWriter.running = true;
   }
   function openOwner(item) {
@@ -174,13 +193,17 @@ PanelWindow {
         root.check(owner !== null, "actual shared owner opened");
         var api = Service.createPluginAPI(item.manifest.id, item.manifest, owner, {}, {}, {});
         var loaded = Object.assign({}, Service.loadedPlugins);
-        loaded[item.manifest.id] = {api: api};
-        Service.loadedPlugins = loaded;
+        loaded[item.manifest.id] = {
+          api: api
+        };
+        LifecycleFixtures.PluginLifecycleFixture.replace(loaded);
         root.check(DesktopWidgetRegistry.registerPluginWidget(item.manifest.id, inertWidget, item.manifest.metadata?.defaultSettings || {}), "register actual placement metadata");
         root.checkShared(item.manifest.id);
         root.ownerIndex++;
         root.openNextOwner();
-      } catch (error) { root.fail(error); }
+      } catch (error) {
+        root.fail(error);
+      }
     });
   }
   function ownersReady() {
@@ -188,26 +211,28 @@ PanelWindow {
     if (verifyOnly) {
       finalChecks();
       console.log("I4_DESKTOP_FIELDS: RESTART_PASS");
-      Qt.callLater(function () { Qt.exit(0); });
+      Qt.callLater(function () {
+        Qt.exit(0);
+      });
       return;
     }
     Settings.data.desktopWidgets.monitorWidgets = [
-            {
-              name: screenObject.name,
-              opaque: "monitor",
-              widgets: cases.map(initial)
-            },
-            {
-              name: screenObject.name,
-              opaque: "duplicate",
-              widgets: [
-                {
-                  id: "Clock",
-                  tag: "duplicate"
-                }
-              ]
-            }
-          ];
+          {
+            name: screenObject.name,
+            opaque: "monitor",
+            widgets: cases.map(initial)
+          },
+          {
+            name: screenObject.name,
+            opaque: "duplicate",
+            widgets: [
+              {
+                id: "Clock",
+                tag: "duplicate"
+              }
+            ]
+          }
+        ];
     next();
   }
   function next() {
@@ -237,10 +262,10 @@ PanelWindow {
   function drive() {
     if (phase === "waiting-placement") {
       var editor = DesktopWidgetRegistry.createWidgetSettingsEditor(screenObject.name, index);
-      if (!editor) return;
+      if (!editor)
+        return;
       phase = "opening";
-      DesktopWidgetRegistry.openWidgetSettings(screenObject, index, "plugin:" + cases[index].manifest.id,
-        rows()[index], undefined, undefined, undefined, undefined, undefined, editor);
+      DesktopWidgetRegistry.openWidgetSettings(screenObject, index, "plugin:" + cases[index].manifest.id, rows()[index], undefined, undefined, undefined, undefined, undefined, editor);
     } else if (phase === "opening" && dialog && dialog.visible) {
       page = find(dialog.contentItem, function (item) {
         return item.widgetSettings !== undefined && typeof item.saveSettings === "function";
@@ -400,13 +425,19 @@ PanelWindow {
           root.check(root.emissions === 1, "one native control signal / one field intent");
         } else {
           root.faultBlocked = false;
-          if (root.exitAfterRepair) { Qt.exit(2); return; }
+          if (root.exitAfterRepair) {
+            Qt.exit(2);
+            return;
+          }
           root.phase = "retry";
-          if (root.cases[root.index].kind === "NTextInput") root.control("NTextInput", "").text = "";
+          if (root.cases[root.index].kind === "NTextInput")
+            root.control("NTextInput", "").text = "";
           root.action();
           root.dialog.saveAndClose();
         }
-      } catch (error) { root.fail(error); }
+      } catch (error) {
+        root.fail(error);
+      }
     }
   }
   Process {
@@ -415,7 +446,9 @@ PanelWindow {
       try {
         root.check(code === 0, "private original shared preference seed");
         root.openOwner(root.cases[root.ownerIndex]);
-      } catch (error) { root.fail(error); }
+      } catch (error) {
+        root.fail(error);
+      }
     }
   }
   Component.onCompleted: begin()

@@ -7,6 +7,7 @@ import Quickshell.Wayland
 import qs.Commons
 import qs.Modules.MainScreen
 import qs.Modules.Panels.Settings.DesktopWidgets
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 
 ShellRoot {
@@ -116,7 +117,7 @@ ShellRoot {
         loaded[pluginKey] = {
           api: api
         };
-        Service.loadedPlugins = loaded;
+        LifecycleFixtures.PluginLifecycleFixture.replace(loaded);
         main = construct("main", root, api, {});
         api.mainInstance = main;
         Settings.data.desktopWidgets.monitorWidgets = [

@@ -3,6 +3,7 @@ import QtQuick.Controls
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -53,7 +54,7 @@ ShellRoot {
     loaded[name] = {
       api: api
     };
-    Service.loadedPlugins = loaded;
+    LifecycleFixtures.PluginLifecycleFixture.replace(loaded);
     var component = Qt.createComponent(Registry.pluginFileUrl(name, "Main.qml"));
     check(component.status === Component.Ready, component.errorString());
     var main = component.createObject(scene, {

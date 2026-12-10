@@ -23,14 +23,6 @@ Variants {
   // Direct binding to registry's widgets property for reactivity
   readonly property var registeredWidgets: DesktopWidgetRegistry.widgets
 
-  // Force reload counter - incremented when plugin widget registry changes
-  property int pluginReloadCounter: 0
-
-  Component.onCompleted: DesktopWidgetRegistry.pluginWidgetRegistryUpdated.connect(function () {
-    root.pluginReloadCounter++;
-    Logger.d("DesktopWidgets", "Plugin widget registry updated, reload counter:", root.pluginReloadCounter);
-  })
-
   delegate: Loader {
     id: screenLoader
     required property ShellScreen modelData
@@ -304,16 +296,13 @@ Variants {
 
           delegate: PluginWidgetLoader {
             id: widgetLoader
-            // Bind to registeredWidgets and pluginReloadCounter to re-evaluate when plugins register/unregister
-            active: (modelData.id in root.registeredWidgets) && (root.pluginReloadCounter >= 0)
+            active: _isPlugin || (modelData.id in root.registeredWidgets)
 
             required property var modelData
             required property int index
             readonly property bool _isPlugin: DesktopWidgetRegistry.isPluginWidget(modelData.id)
             entryPoint: "desktopWidget"
-            pluginKey: _isPlugin ? modelData.id.substring(7) : ""
-            pluginSelection: _isPlugin ? DesktopWidgetRegistry.getPluginSelection(modelData.id) : null
-            pluginApi: _placedApi
+            pluginEntry: _isPlugin ? PluginInstances.resolveEntry(modelData.id.substring(7), entryPoint, _instancePlacement()) : null
             pluginContext: _currentContext
             surfaceHostId: "desktop-widgets:" + (window.screen?.name ?? "")
             surfaceHostKind: "desktop"
@@ -352,8 +341,6 @@ Variants {
                 "index": index
               };
             }
-
-            readonly property var _placedApi: _isPlugin ? PluginInstances.apiFor(modelData.id.substring(7), _instancePlacement()) : null
 
             PluginInvocationPlacement {
               api: _isPlugin ? item?.pluginApi ?? null : null

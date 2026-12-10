@@ -4,6 +4,7 @@ import Quickshell.Io
 import qs.Commons
 import qs.Modules.MainScreen
 import qs.Modules.Panels.Plugins
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -85,14 +86,15 @@ ShellRoot {
                 manifest: manifest,
                 api: api
               };
-              Service.loadedPlugins = registered;
+              LifecycleFixtures.PluginLifecycleFixture.replace(registered);
               if (cold) {
                 if (placement || mode.startsWith("editor-instance")) {
                   PluginInstances.openRuntime(api, address, function (result) {
                     guard(function () {
                       var value = mode === "editor-instance-discard" ? "instance initial" : mode === "editor-instance-reset" ? "original" : expected;
                       check(result.status === "opened" && result.editor.values.scratchpadContent === (placementRetry ? placementWritten : value), "cold placement consumer");
-                      if (placementRetry) check(Settings.data.bar.position === "top", "cold unrelated key remains unsaved");
+                      if (placementRetry)
+                        check(Settings.data.bar.position === "top", "cold unrelated key remains unsaved");
                       result.editor.detach();
                       console.log("PLUGIN_UNLOAD: COLD_PASS");
                       Qt.exit(0);
@@ -155,7 +157,7 @@ ShellRoot {
                 api: api,
                 mainInstance: main
               };
-              Service.loadedPlugins = loaded;
+              LifecycleFixtures.PluginLifecycleFixture.replace(loaded);
               if (mode === "manual-unsaved") {
                 api.pluginSettings.scratchpadContent = "unrequested manual edit";
                 retire();
@@ -393,21 +395,25 @@ ShellRoot {
                 if (placementRetry && result.status === "failed" && !failedSave) {
                   failedSave = true;
                   check(!api.settingsOwner.closed && instanceApi.settingsReady, "failed placement keeps same native owner and runtime");
-                  if (mode === "placement-retry-current") instanceApi.pluginSettings.scratchpadContent = placementWritten;
+                  if (mode === "placement-retry-current")
+                    instanceApi.pluginSettings.scratchpadContent = placementWritten;
                   if (mode === "placement-retry-superseded" || mode === "placement-retry-external") {
                     instanceApi.pluginSettings.scratchpadContent = placementWritten;
                     var savedLater = function (saved) {
                       guard(function () {
                         check(saved.status !== "failed", "later same-key requested save succeeds");
-                        if (mode === "placement-retry-external") receipt = true; // Actual external native completion, not an API signal.
+                        if (mode === "placement-retry-external")
+                          receipt = true; // Actual external native completion, not an API signal.
                         instanceApi.pluginSettings.scratchpadContent = "post-success unrequested edit";
                         Settings.data.bar.position = "bottom";
                         api.pluginSettings.scratchpadContent = "unrelated shared manual edit";
                         supersededCheck.start();
                       });
                     };
-                    if (mode === "placement-retry-external") Settings.store.saveSelected([["bar", "widgets", "left"]], savedLater);
-                    else instanceApi.saveSettings(savedLater);
+                    if (mode === "placement-retry-external")
+                      Settings.store.saveSelected([["bar", "widgets", "left"]], savedLater);
+                    else
+                      instanceApi.saveSettings(savedLater);
                   } else {
                     Settings.data.bar.position = "bottom";
                     api.pluginSettings.scratchpadContent = "unrelated shared manual edit";
@@ -440,12 +446,14 @@ ShellRoot {
             check(mode !== "failed-save" || failedSave, "actual failed publication preceded explicit Retry");
             if (placementRetry) {
               check(failedSave, "actual failed placement request preceded Retry");
-              barPersisted.reload(); barPersisted.waitForJob();
+              barPersisted.reload();
+              barPersisted.waitForJob();
               var bar = JSON.parse(barPersisted.text());
               check(bar.widgets.left[0].instanceSettings.scratchpadContent === placementWritten, "Retry publishes requested-key current intent, never superseded intent");
               check(bar.position === "top", "Retry excludes unrelated pending key in same file");
               check(Settings.data.bar.position === "bottom", "unrelated pending intent is retained, not discarded");
-              if (mode === "placement-retry-superseded" || mode === "placement-retry-external") check(Settings.data.bar.widgets.left[0].instanceSettings.scratchpadContent === "post-success unrequested edit", "later success prevents Retry of newly unrequested same-key input");
+              if (mode === "placement-retry-superseded" || mode === "placement-retry-external")
+                check(Settings.data.bar.widgets.left[0].instanceSettings.scratchpadContent === "post-success unrequested edit", "later success prevents Retry of newly unrequested same-key input");
               console.log("PLUGIN_UNLOAD: RETRY_SCOPE_READBACK " + mode + " unrelated-unsaved=true requested-confirmed=true");
             }
             check(receipt === (mode !== "manual-unsaved"), "requested publication receipt");
@@ -501,7 +509,8 @@ ShellRoot {
           interval: 30
           repeat: true
           onTriggered: root.guard(function () {
-            if (Settings.data.bar.widgets.left[0].instanceSettings.scratchpadContent !== "post-success unrequested edit") return;
+            if (Settings.data.bar.widgets.left[0].instanceSettings.scratchpadContent !== "post-success unrequested edit")
+              return;
             stop();
             Service.unloadPlugin(root.name, true, root.finish);
           })

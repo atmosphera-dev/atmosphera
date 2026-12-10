@@ -6,6 +6,7 @@ import qs.Commons
 import qs.Modules.Panels.Settings.Bar as BarSettings
 import qs.Modules.Panels.Settings.Tabs.Bar as BarTabs
 import qs.Modules.Panels.Settings.Tabs.ControlCenter as ControlTabs
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Services.UI
 import qs.Widgets
@@ -129,11 +130,11 @@ function begin() {
     try {
       check(!!owner, "native owner");
       api = Service.createPluginAPI("values-fixture", manifest, owner, {}, {}, {});
-      Service.loadedPlugins = {
-        "values-fixture": {
-          api: api
-        }
-      };
+      LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                         "values-fixture": {
+                                                           api: api
+                                                         }
+                                                       });
       selected = PluginInstances.apiFor("values-fixture", placement);
       sibling = PluginInstances.apiFor("values-fixture", Object.assign({}, placement, {
                                                                          index: 1

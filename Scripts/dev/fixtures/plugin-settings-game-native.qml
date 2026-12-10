@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -106,11 +107,11 @@ ShellRoot {
       try {
         check(owner, "actual native owner");
         api = Service.createPluginAPI("tamagotchi", descriptor, owner, dict, dict, {});
-        Service.loadedPlugins = {
-          tamagotchi: {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           tamagotchi: {
+                                                             api: api
+                                                           }
+                                                         });
         main = create("main", api);
         api.mainInstance = main;
         selected = PluginInstances.apiFor("tamagotchi", {

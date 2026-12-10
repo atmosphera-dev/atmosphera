@@ -19,11 +19,11 @@ FocusScope {
   required property string hostId
 
   readonly property string pluginKey: source?.key ?? ""
-  readonly property var runtime: Service.loadedPlugins[pluginKey] ?? null
+  readonly property var runtime: Service.lifecycleFor(pluginKey)
   property Item _mounted: null
   readonly property var item: _mounted?.item ?? null
   readonly property string filterPlaceholder: item?.filterPlaceholder ?? ""
-  readonly property bool failed: !!_mounted?.failed || (!runtime?.wallpaperSelection && !!Service.getPluginError(pluginKey))
+  readonly property bool failed: !!_mounted?.failed || (!runtime.selections?.wallpapers && !!Service.getPluginError(pluginKey))
 
   onActiveChanged: if (active)
                      forceActiveFocus()
@@ -31,7 +31,7 @@ FocusScope {
   Repeater {
     id: revisions
     // Each mounted revision owns its API. Never rebind it underneath a view.
-    model: root.active && root.runtime?.wallpaperSelection ? [root.runtime] : []
+    model: root.active && root.runtime.selections?.wallpapers ? [root.runtime] : []
     onItemAdded: (_index, item) => root._mounted = item
     onItemRemoved: (_index, item) => {
       if (root._mounted === item)
@@ -45,6 +45,10 @@ FocusScope {
       focus: true
       readonly property alias item: view.item
       readonly property bool failed: view.failed
+      readonly property var _lifetime: ({
+                                          alive: true
+                                        })
+      Component.onDestruction: _lifetime.alive = false
 
       PluginInstanceApi {
         id: api
@@ -76,11 +80,15 @@ FocusScope {
 
       function ownsSelection() {
         // A callback from a departing view cannot act on its replacement.
-        return root.active && api.base && root.runtime?.api === api.base && root.pluginKey === api.pluginId && Service.canPresentPlugin(api.pluginId);
+        return root.active && api.base && root.runtime === modelData && root.pluginKey === api.pluginId && Service.isPluginCurrent(api.pluginId, modelData.generation) && Service.canPresentPlugin(api.pluginId);
       }
 
       function requestWallpaper(path, target, settle) {
-        return ownsSelection() && WallpaperSources.requestSelection(path, target, root.screenName, root.allOutputs, root.appearance, settle);
+        const lifetime = _lifetime;
+        return ownsSelection() && WallpaperSources.requestSelection(path, target, root.screenName, root.allOutputs, root.appearance, function settleCurrent(result) {
+          if (lifetime.alive && ownsSelection() && typeof settle === "function")
+            settle(result);
+        });
       }
 
       function navigationCommand(event) {
@@ -98,9 +106,7 @@ FocusScope {
         anchors.fill: parent
         focus: true
         entryPoint: "wallpapers"
-        pluginKey: api.pluginId
-        pluginApi: api
-        pluginSelection: mount.modelData.wallpaperSelection
+        pluginEntry: PluginInstances.resolveEntry(api.pluginId, entryPoint, null, api)
         pluginContext: ({
                           screenName: root.screenName,
                           filterText: root.filterText,

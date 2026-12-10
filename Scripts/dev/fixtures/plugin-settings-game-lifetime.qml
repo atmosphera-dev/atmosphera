@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 
 ShellRoot {
@@ -165,11 +166,11 @@ ShellRoot {
       try {
         check(owner, "native game owner");
         api = Service.createPluginAPI("tamagotchi", descriptor, owner, dict, dict, {});
-        Service.loadedPlugins = {
-          tamagotchi: {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           tamagotchi: {
+                                                             api: api
+                                                           }
+                                                         });
         main = create("main", api);
         api.mainInstance = main;
         selected = PluginInstances.apiFor("tamagotchi", {

@@ -4,6 +4,7 @@ import Quickshell.Io
 import qs.Commons
 import qs.Modules.MainScreen as MainScreen
 import qs.Modules.Panels.Settings.Tabs.Plugins as PluginTabs
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Control
 import qs.Services.Plugins
 import qs.Services.UI
@@ -105,12 +106,12 @@ ShellRoot {
       try {
         check(!!owner, "actual shared native owner");
         api = Service.createPluginAPI("values-fixture", manifest, owner, {}, {}, {});
-        Service.loadedPlugins = {
-          "values-fixture": {
-            api: api,
-            manifest: manifest
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           "values-fixture": {
+                                                             api: api,
+                                                             manifest: manifest
+                                                           }
+                                                         });
         inherited = PluginInstances.apiFor("values-fixture", {
                                              kind: "bar",
                                              list: "global",
