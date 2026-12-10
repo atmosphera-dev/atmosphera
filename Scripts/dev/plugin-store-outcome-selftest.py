@@ -35,9 +35,9 @@ class StoreOutcomeTest(unittest.TestCase):
         self.url = self.catalog.as_uri()
         self.snapshot = json.dumps({"kind": "local", "path": str(self.catalog)})
 
-    def worker(self, action, *args, env=None):
+    def worker(self, action, *args, env=None, stdin=None):
         child = subprocess.run([sys.executable, "-B", str(WORKER), action, str(self.root), *args],
-                               env=env, capture_output=True, text=True, timeout=20, check=False)
+                               env=env, input=stdin, capture_output=True, text=True, timeout=20, check=False)
         self.assertEqual(child.stderr, "")
         self.assertEqual(len(child.stdout.splitlines()), 1)
         receipt = json.loads(child.stdout)
@@ -46,12 +46,25 @@ class StoreOutcomeTest(unittest.TestCase):
         self.assertIsInstance(receipt["detail"], str)
         return receipt
 
-    def failure(self, action, code, phase, *args, env=None):
-        receipt = self.worker(action, *args, env=env)
+    def failure(self, action, code, phase, *args, env=None, stdin=None):
+        receipt = self.worker(action, *args, env=env, stdin=stdin)
         self.assertIs(receipt["ok"], False)
         self.assertEqual((receipt["code"], receipt["phase"]), (code, phase))
         self.assertNotIn("value", receipt)
         return receipt["detail"]
+
+    def test_wallpaper_migration_cli_keeps_typed_stdin_and_outcomes(self):
+        builtin = WORKER.parents[2] / "builtin/plugins"
+        args = ("aa123b:builtin-wallpapers", str(builtin), str(self.work / "wallpapers.json"))
+        protected = self.worker("protected-migration-keys")
+        self.assertEqual(protected["value"], [])
+        for raw in ("{", "[]", '{"settings":NaN}'):
+            self.failure("migrate-wallpapers", "payload-invalid", "migrate-wallpapers", *args, stdin=raw)
+        self.assertFalse(self.root.exists())
+        receipt = self.worker("migrate-wallpapers", *args, stdin='{"seedLocalDisk":true}')
+        self.assertEqual(receipt["value"], {"retired": [], "preserved": [], "settings": [], "localDiskSeeded": True})
+        self.assertTrue((self.root / "aa123b:builtin-wallpapers/.versions.json").is_file())
+        self.assertTrue((self.root / "aa123b:local-disk/.versions.json").is_file())
 
     def test_store_decoder_preserves_finite_numbers(self):
         parse = import_worker().decode_store_json

@@ -7,15 +7,15 @@ The Built-in catalog must not advertise the already-retired, payload-less
 --case source (per --source tree):
   * builtin/plugins/registry.json parses; format/version preserved.
   * Every advertised built-in id has a payload directory AND manifest.
-  * Exactly the three shipped plugins remain: atmosphera-icons,
-    atmosphera-wallpapers, demo-custom-lockscreen (baseline FAILS: it
+  * Exactly the four shipped plugins remain: atmosphera-icons,
+    builtin-wallpapers, demo-custom-lockscreen, local-disk (baseline FAILS: it
     advertises the retired set with no payload).
 
 --case vm (actual consumer, fresh fixture profile):
   A disposable copy of --source boots with a clean profile; the plugin
   system seeds the Built-in source, fetches the shipped registry, and
   builds the Available model (the model AvailableSubTab renders). The probe
-  reports the model ids: fixed = the three shipped plugins; baseline
+  reports the model ids: fixed = the four shipped plugins; baseline
   includes the retired entry.
 """
 
@@ -33,7 +33,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 PROBE_SRC = SCRIPT_DIR / "fixtures" / "catalog-regression.qml"
 PROBE_NAME = "catalog-regression-probe.qml"
 
-EXPECTED_IDS = ["atmosphera-icons", "atmosphera-wallpapers", "demo-custom-lockscreen"]
+EXPECTED_IDS = ["atmosphera-icons", "builtin-wallpapers", "demo-custom-lockscreen", "local-disk"]
 RETIRED_ID = "noctalia-icons-legacy"
 
 
@@ -123,7 +123,7 @@ def case_vm(source, output, failures):
     if RETIRED_ID in builtin_ids:
         failures.append(f"Built-in Available entries still list the retired {RETIRED_ID!r}: {builtin_ids}")
     if sorted(builtin_ids) != sorted(EXPECTED_IDS):
-        failures.append(f"Built-in Available entries != the three shipped plugins: {builtin_ids}")
+        failures.append(f"Built-in Available entries != the shipped plugins: {builtin_ids}")
     if all_ids is not None and RETIRED_ID in all_ids:
         failures.append(f"retired {RETIRED_ID!r} present in the full Available model: {all_ids}")
     (case_dir / "available.json").write_text(json.dumps(

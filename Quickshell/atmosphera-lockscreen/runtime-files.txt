@@ -45,7 +45,9 @@ Helpers/SettingsListCommands.js
 Helpers/SettingsPresentation.js
 Helpers/StyleMath.js
 Helpers/sha256.js
+Helpers/PluginSourceIdentity.js
 Helpers/SwayWorkspace.js
+Helpers/WallpaperFavorites.js
 Helpers/WallpaperOutput.js
 Helpers/WallpaperScan.js
 Helpers/WallpaperSelection.js
@@ -118,9 +120,7 @@ Services/UI/PanelService.qml
 Services/UI/SettingsPanelService.qml
 Services/UI/ToastService.qml
 Services/UI/TooltipService.qml
-Services/UI/WallhavenService.qml
 Services/UI/WallpaperLibrary.qml
-Services/UI/WallpaperProviderRegistry.qml
 Services/UI/WallpaperService.qml
 Widgets/AtmoIcon.qml
 Widgets/AtmoIconButton.qml

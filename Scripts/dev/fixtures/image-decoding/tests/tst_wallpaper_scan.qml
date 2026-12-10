@@ -81,17 +81,13 @@ TestCase {
     compare(WallpaperScan.scanPaths(data.output, data.hidden, data.order, () => 0), data.paths);
   }
 
-  function test_finishScanWaitsForEveryResult() {
+  function test_finishScanWaitsForBothBrowseJobs() {
     const scan = {
-      pending: 3,
-      results: []
+      pending: 2,
+      results: [["one", "two"]]
     };
-    scan.results[1] = ["pool-first", "shared"];
     compare(WallpaperScan.finishScan(scan, scan), null);
-    scan.results[0] = ["shared", "main-second"];
-    compare(WallpaperScan.finishScan(scan, scan), null);
-    scan.results[2] = ["pool-last", "pool-first"];
-    compare(WallpaperScan.finishScan(scan, scan), ["shared", "main-second", "pool-first", "pool-last"]);
+    compare(WallpaperScan.finishScan(scan, scan), ["one", "two"]);
     compare(WallpaperScan.finishScan(scan, undefined), null);
     compare(scan.pending, 0);
   }

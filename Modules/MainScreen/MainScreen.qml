@@ -82,6 +82,7 @@ PanelWindow {
   property bool isPanelOpen: (PanelService.openedPanel !== null) && (PanelService.openedPanel.screen === screen)
   property bool isPanelClosing: (PanelService.openedPanel !== null) && PanelService.openedPanel.isClosing
   readonly property bool panelKeysActive: root.isPanelOpen && !root.isPanelClosing && !PanelService.openedPanel.handlesOwnKeys
+  readonly property bool panelNavigationKeysActive: root.panelKeysActive && !PanelService.openedPanel.contentOwnsNavigation
   property bool isAnyPanelOpen: PanelService.openedPanel !== null
 
   color: {
@@ -718,7 +719,7 @@ PanelWindow {
       required property string modelData
       scope: root.contentItem
       sequence: modelData
-      enabled: root.panelKeysActive && (PanelService.openedPanel.onUpPressed !== undefined) && !PanelService.isKeybindRecording
+      enabled: root.panelNavigationKeysActive && (PanelService.openedPanel.onUpPressed !== undefined) && !PanelService.isKeybindRecording
       onActivated: PanelService.openedPanel.onUpPressed()
     }
   }
@@ -729,7 +730,7 @@ PanelWindow {
       required property string modelData
       scope: root.contentItem
       sequence: modelData
-      enabled: root.panelKeysActive && (PanelService.openedPanel.onDownPressed !== undefined) && !PanelService.isKeybindRecording
+      enabled: root.panelNavigationKeysActive && (PanelService.openedPanel.onDownPressed !== undefined) && !PanelService.isKeybindRecording
       onActivated: PanelService.openedPanel.onDownPressed()
     }
   }
@@ -740,7 +741,7 @@ PanelWindow {
       required property string modelData
       scope: root.contentItem
       sequence: modelData
-      enabled: root.panelKeysActive && (PanelService.openedPanel.onEnterPressed !== undefined) && !PanelService.isKeybindRecording
+      enabled: root.panelNavigationKeysActive && (PanelService.openedPanel.onEnterPressed !== undefined) && !PanelService.isKeybindRecording
       onActivated: PanelService.openedPanel.onEnterPressed()
     }
   }
@@ -751,7 +752,7 @@ PanelWindow {
       required property string modelData
       scope: root.contentItem
       sequence: modelData
-      enabled: root.panelKeysActive && (PanelService.openedPanel.onLeftPressed !== undefined) && !PanelService.isKeybindRecording
+      enabled: root.panelNavigationKeysActive && (PanelService.openedPanel.onLeftPressed !== undefined) && !PanelService.isKeybindRecording
       onActivated: PanelService.openedPanel.onLeftPressed()
     }
   }
@@ -762,7 +763,7 @@ PanelWindow {
       required property string modelData
       scope: root.contentItem
       sequence: modelData
-      enabled: root.panelKeysActive && (PanelService.openedPanel.onRightPressed !== undefined) && !PanelService.isKeybindRecording
+      enabled: root.panelNavigationKeysActive && (PanelService.openedPanel.onRightPressed !== undefined) && !PanelService.isKeybindRecording
       onActivated: PanelService.openedPanel.onRightPressed()
     }
   }
@@ -770,28 +771,28 @@ PanelWindow {
   NScopedShortcut {
     scope: root.contentItem
     sequence: "Home"
-    enabled: root.panelKeysActive && (PanelService.openedPanel.onHomePressed !== undefined)
+    enabled: root.panelNavigationKeysActive && (PanelService.openedPanel.onHomePressed !== undefined)
     onActivated: PanelService.openedPanel.onHomePressed()
   }
 
   NScopedShortcut {
     scope: root.contentItem
     sequence: "End"
-    enabled: root.panelKeysActive && (PanelService.openedPanel.onEndPressed !== undefined)
+    enabled: root.panelNavigationKeysActive && (PanelService.openedPanel.onEndPressed !== undefined)
     onActivated: PanelService.openedPanel.onEndPressed()
   }
 
   NScopedShortcut {
     scope: root.contentItem
     sequence: "PgUp"
-    enabled: root.panelKeysActive && (PanelService.openedPanel.onPageUpPressed !== undefined)
+    enabled: root.panelNavigationKeysActive && (PanelService.openedPanel.onPageUpPressed !== undefined)
     onActivated: PanelService.openedPanel.onPageUpPressed()
   }
 
   NScopedShortcut {
     scope: root.contentItem
     sequence: "PgDown"
-    enabled: root.panelKeysActive && (PanelService.openedPanel.onPageDownPressed !== undefined)
+    enabled: root.panelNavigationKeysActive && (PanelService.openedPanel.onPageDownPressed !== undefined)
     onActivated: PanelService.openedPanel.onPageDownPressed()
   }
 }

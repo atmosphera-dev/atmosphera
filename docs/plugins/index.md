@@ -514,6 +514,25 @@ same table is the source of truth in `Services/Plugins/PluginContract.js`.
 | `desktopWidgetSettings` | `widgetSettings` |
 | `launcherProvider` | none |
 | `lockScreen` | `lockContext`, `screen`, `lockScreenApi` |
+| `wallpapers` | `screenName`, `filterText`, `active` |
+
+`wallpapers` names a relative QML file such as `Wallpapers.qml`, not a
+directory. The view fills the Wallpaper panel's content area. The panel owns
+the header and updates `screenName`, `filterText`, and `active` on the current
+view. An optional `filterPlaceholder` string supplies the header's search
+placeholder. Use `pluginApi.wallpaper.request` to apply a selected image and
+`pluginApi.wallpaper.setFavorite` to edit the shell-owned favorites.
+
+The content view receives keyboard focus when selected. Make the view a
+focus scope and give its primary control focus within that scope. The view
+handles navigation (arrows, Page Up/Down, Home/End), activation (Enter/Space),
+and other keys it uses. To use the shell's configured bindings, pass the event
+to `pluginApi.wallpaper.navigationCommand(event)` when the source control
+has focus. This returns `up`, `down`, `left`, `right`, `activate`, `home`,
+`end`, `page-up`, `page-down`, `space`, or an empty string for no command.
+Shell shortcuts still work: Escape closes the panel and Ctrl+F focuses the
+header filter. The Down binding returns focus to the source when it is not
+ordinary text input.
 
 **Delivery rule.** A context name reaches the component in one of three ways:
 
@@ -752,9 +771,51 @@ or invoking its CLI from a plugin. The shell still owns admission and display.
   A committed request has an empty `reason`; replacement by newer intent can
   settle with `"superseded"`. A host without a writer reports `"refused"` and
   leaves the wallpaper unchanged.
+  In a mounted wallpaper source, the panel chooses the output and appearance.
+  Omit the target to use that selection, or supply fields matching it. An
+  output-scope request is allowed only when the panel targets that one output.
+  A conflicting target settles with `{ok: false, reason: "target-conflict"}`
+  without applying the image anywhere.
+- `download(url, fileName, onDone)` saves a validated HTTP(S) image in the
+  user's wallpaper folder without applying it. Only the basename of `fileName`
+  is used. A file with the same name and bytes can be reused; other existing
+  files are not replaced. The callback receives `{ok, path, error}` once.
+  On success `path` is an absolute local path and `error` is empty. On failure
+  `path` is empty and `error` describes the failure. Use `request` to apply the
+  saved image; plugins do not write into the wallpaper folder themselves.
 - `changed(screenName, path)` reports the output's effective wallpaper after
   a wallpaper update. Connect to the facade, e.g.
   `Connections { target: root.pluginApi?.wallpaper ?? null }`.
+- `directory` is the configured wallpaper folder for the selected output in
+  a mounted wallpaper source view. Other plugin views receive an empty string.
+- `isFavorite(path)` tests for a favorite, and `favorite(path)` returns a
+  detached `{appearance, paletteColors}` or `null`. `favoritePaths` lists
+  the favorite paths for ordering. Listen to `favoritesChanged(path)` for
+  shell edits, including changes to a favorite's palette.
+- `setFavorite(path, on)` accepts an absolute local path and a boolean. `true`
+  requests that the image be applied and starred using the current panel
+  target; the shell records its palette only after successful application.
+  When light and dark are linked, starring can move an existing favorite
+  to the other appearance. `false` removes the favorite without applying it.
+  The return value means the intent was accepted, not that wallpaper
+  admission has completed. Outside the panel, the target is all outputs in
+  the current appearance. `favoriteAppearance` and `favoriteLinkedAppearances`
+  report the applicable appearance and link mode for controls.
+
+**Folder browser**
+
+Use `pluginApi.folderBrowser` as a `Loader.sourceComponent`. It shows the
+shell's path bar and file listing, without portal prompts or file mutation.
+`rootPath` is the starting and Home folder, not a navigation boundary;
+`currentPath` reports the current folder. Bind `filterText` to your search
+field for case-insensitive name matching across navigation. Optionally set
+`mimeType` (for example `"image/*"`); folders are still browsable. `viewMode`
+is `"grid"`, `"compact"` or `"list"`. Handle `fileActivated(path)` to use a
+file selected by double-click or Enter; folder activation navigates instead.
+`priorityPaths` moves matching entries ahead of the normal sort. A
+`fileAccessory` component may expose a `path` string to receive each file's
+path and `handleTap(position)` to receive a tap in its local coordinates.
+`fileAccessoryWidth` reserves its lane in compact and list modes.
 
 **Translations**
 - **`tr(key, interpolations)`**, **`trp(key, count, interpolations)`**, **`hasTranslation(key)`**

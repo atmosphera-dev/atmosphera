@@ -4,14 +4,17 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
-import "../../../Services/Plugins/PluginContract.js" as PluginContract
 import "../../../Helpers/QmlRootDeclarations.js" as RootDeclarations
+import "../../../Services/Plugins/PluginContract.js" as PluginContract
 
 Item {
   id: probe
 
   function emit(name, output) {
-    console.log("PLUGIN_CONTRACT|" + JSON.stringify({ "case": name, "output": output }));
+    console.log("PLUGIN_CONTRACT|" + JSON.stringify({
+                                                      "case": name,
+                                                      "output": output
+                                                    }));
   }
 
   function rootCases() {
@@ -110,6 +113,7 @@ Item {
       emit("contract:" + entryPoints[i], PluginContract.contextNames(entryPoints[i]));
     emit("contract:unknown", PluginContract.contextNames("nope"));
     emit("contract:constructor", PluginContract.contextNames("constructor"));
+    testWallpaperInitialProperties();
 
     const cases = rootCases();
     const names = Object.keys(cases);
@@ -118,6 +122,20 @@ Item {
     emit("root:real-file", RootDeclarations.rootPropertyNames(sampleText));
     console.log("PLUGIN_CONTRACT_DONE");
     finish.start();
+  }
+
+  function testWallpaperInitialProperties() {
+    const api = {
+      "theme": {}
+    };
+    const context = {
+      "screenName": "DP-1",
+      "filterText": "forest",
+      "active": true,
+      "unrelated": "ignore"
+    };
+    emit("initial:wallpapers", PluginContract.initialProperties("wallpapers", api, context, Object.keys(context)));
+    emit("initial:wallpapers-omitted", PluginContract.initialProperties("wallpapers", api, context, ["filterText"]));
   }
 
   FileView {

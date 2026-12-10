@@ -1,0 +1,13 @@
+{
+  "id": "local-disk",
+  "name": "Local Disk",
+  "version": "1.0.2",
+  "author": "Atmosphera",
+  "license": "GPL-3.0",
+  "description": "Browse pictures on your computer",
+  "icon": "folder",
+  "defaultEnabled": true,
+  "tags": ["Wallpapers", "Built-in"],
+  "entryPoints": { "wallpapers": "Wallpapers.qml" },
+  "metadata": { "settingsSchema": { "version": 1, "fields": {} } }
+}

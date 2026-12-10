@@ -176,6 +176,8 @@ def atmosphera_names(root, directory, module):
     for entry in sorted(os.listdir(directory)):
         if entry.endswith(".qml") and entry[0].isupper():
             path = os.path.join(directory, entry)
+            if not os.path.isfile(path):
+                continue
             with open(path, encoding="utf-8", errors="replace") as fh:
                 singleton = re.search(r"^\s*pragma\s+Singleton\b", fh.read(), re.M) is not None
             names[entry[:-4]] = ("singleton" if singleton else "type", module)

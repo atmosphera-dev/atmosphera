@@ -368,7 +368,7 @@ def scan(root, paths=(), *, shell=False):
             folder = Path(directory).resolve()
             dirs[:] = [name for name in dirs if not name.startswith('.') and name != '__pycache__'
                        and not (shell and folder == root / 'Scripts' and name == 'dev')]
-            files.update(folder / name for name in names if Path(name).suffix in SUFFIXES)
+            files.update(folder / name for name in names if Path(name).suffix in SUFFIXES and (folder / name).is_file())
     errors = []
     for path in sorted(files):
         relative = path.relative_to(root) if path.is_relative_to(root) else path

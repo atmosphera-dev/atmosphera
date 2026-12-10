@@ -18,6 +18,7 @@ from collections import Counter
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from guest_profile import activate_profile
 from plugin_core_probe import copy_shell_tree
 
 
@@ -25,7 +26,7 @@ ROOT = Path("/home/tester/Projects/plugin-overlay")
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 PLUGIN = "working-copy-fixture"
 CONTROL = "working-copy-control"
-CASES = ("serve", "revision", "reject", "clear", "untouched")
+CASES = ("targets", "serve", "revision", "reject", "clear", "disable", "untouched")
 REJECTIONS = ("relative", "missing", "no-manifest", "wrong-id")
 
 
@@ -33,18 +34,10 @@ def put_json(path, value):
     path.write_text(json.dumps(value) + "\n", encoding="utf-8")
 
 
-def prepare_assets(source, directory, codepoint, nested=False):
+def prepare_assets(source, directory, codepoint):
     put_json(directory / "icons.json", {"font": {"file": "icons.ttf"},
              "icons": {"working-copy-test": {"codepoint": codepoint}}})
     shutil.copyfile(source / "Assets/Fonts/tabler/atmosphera-tabler-icons.ttf", directory / "icons.ttf")
-    pool = directory / "wallpapers"
-    if nested:
-        pool /= "Nested"
-    pool.mkdir(parents=True)
-    # 1x1 transparent PNG
-    (pool / "sample.png").write_bytes(bytes.fromhex(
-        "89504e470d0a1a0a0000000d4948445200000001000000010804000000b51c0c02"
-        "0000000b4944415478da6364f80f00010501012718e3660000000049454e44ae426082"))
 
 
 def prepare(source, work):
@@ -60,6 +53,9 @@ def prepare(source, work):
     states = {key: {"enabled": True, "sourceUrl": local_source},
               CONTROL: {"enabled": True, "sourceUrl": None}}
     config = work / "config"
+    config.mkdir()
+    scheme = json.loads((source / "Assets/ColorScheme/MacOS/MacOS.json").read_text())
+    put_json(config / "colors.json", scheme["dark"])
     selections = []
     for plugin_key, pid in ((key, PLUGIN), (CONTROL, CONTROL)):
         version = config / "plugins" / plugin_key / "1.0.0"
@@ -67,7 +63,7 @@ def prepare(source, work):
         manifest = version / "manifest.json"
         data = dict(json.loads(manifest.read_text()), id=pid)
         if plugin_key == key:
-            data["entryPoints"].update(icons="icons.json", wallpapers="wallpapers")
+            data["entryPoints"].update(icons="icons.json", wallpapers="Wallpaper.qml")
             prepare_assets(source, version, "ea03")
         put_json(manifest, data)
         selection = version.parent / ".versions.json"
@@ -76,13 +72,13 @@ def prepare(source, work):
     put_json(config / "plugins.json", {"version": 6, "states": states, "sources": []})
 
     revisions = work / "revisions"
-    for folder, label in (('revision "A"#1', "kid"), ('revision "B"', "kid2")):
+    for folder, label in (('revision "A"#1%', "kid"), ('revision "B"', "kid2")):
         revision = revisions / folder
         shutil.copytree(fixture, revision)
         for name in ("Label.qml", "util.js"):
             path = revision / name
             path.write_text(path.read_text().replace("base", label))
-        prepare_assets(source, revision, "ea01" if label == "kid" else "ea02", nested=label == "kid")
+        prepare_assets(source, revision, "ea01" if label == "kid" else "ea02")
     (revisions / "no-manifest").mkdir()
     (revisions / "wrong-id").mkdir()
     put_json(revisions / "wrong-id" / "manifest.json", {"id": CONTROL})
@@ -133,6 +129,10 @@ def run_probe(source, output, work, niri_socket):
     passed = re.findall(r"WORKING_COPY_PASS: ([a-z]+)$", log, re.MULTILINE)
     if tuple(passed) != CASES:
         failures.append(f"expected {CASES}, saw {tuple(passed)}")
+    lifecycles = re.findall(r"WORKING_COPY_WALLPAPERS: (.+)$", log, re.MULTILINE)
+    expected_lifecycle = [f"{event} {label}" for label in ("base", "kid", "kid2", "base") for event in ("mount", "destroy")]
+    if lifecycles != expected_lifecycle:
+        failures.append(f"wallpaper view lifecycle out of order: {lifecycles}")
     rejections = Counter()
     unexpected_qml = []
     current_rejection = None
@@ -159,13 +159,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--guest-profile", type=Path)
     args = parser.parse_args()
     source, output = args.source.resolve(), args.output.resolve()
     tmp = Path(os.environ.get("TMPDIR", "/")).resolve()
+    workspace = ROOT if args.guest_profile is None else activate_profile(args.guest_profile).workspace
     if (Path.home() != Path("/home/tester") or os.getuid() != 1000
-            or not source.is_relative_to(ROOT) or not (source / "shell.qml").is_file()
-            or not output.is_relative_to(ROOT) or output.is_relative_to(source)
-            or not tmp.is_relative_to(ROOT / "tmp") or not tmp.is_dir()):
+            or not source.is_relative_to(workspace) or not (source / "shell.qml").is_file()
+            or not output.is_relative_to(workspace) or output.is_relative_to(source)
+            or not tmp.is_relative_to(workspace / "tmp") or not tmp.is_dir()):
         parser.error("BLOCKED: run as tester with source, fresh output and TMPDIR in the guest workspace")
     sockets = glob.glob("/run/user/1000/niri.*.sock")
     if len(sockets) != 1 or not Path("/run/user/1000/wayland-1").is_socket():

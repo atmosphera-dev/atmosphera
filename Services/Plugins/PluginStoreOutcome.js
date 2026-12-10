@@ -10,10 +10,23 @@ function validManifest(value) {
     return value && typeof value.id === "string" && typeof value.version === "string";
 }
 
+function validInstallKeys(value) {
+    return Array.isArray(value) && value.every(key => typeof key === "string" && /^(?:(?:[a-f0-9]{6}|builtin):)?[a-zA-Z0-9_-]+$/.test(key));
+}
+
+function validWallpaperMigration(value) {
+    return validInstallKeys(value.retired) && validInstallKeys(value.preserved)
+        && (value.localDiskSeeded === undefined || typeof value.localDiskSeeded === "boolean")
+        && Array.isArray(value.settings) && value.settings.every(edit => Array.isArray(edit) && edit.length === 2
+            && Array.isArray(edit[0]) && edit[0].length > 0 && edit[0].every(part => typeof part === "string"));
+}
+
 function validValue(action, value, args = []) {
     const objectValue = value && typeof value === "object" && !Array.isArray(value);
     if (action === "ensure-data")
         return value === null;
+    if (action === "protected-migration-keys")
+        return validInstallKeys(value);
     if (value === null)
         return action === "seed" || action.startsWith("capture-");
     if (!objectValue)
@@ -36,6 +49,8 @@ function validValue(action, value, args = []) {
     }
     if (action === "stage")
         return validManifest(value);
+    if (action === "migrate-wallpapers")
+        return validWallpaperMigration(value);
     if (["activate", "rollback", "read", "remove", "seed"].includes(action)) {
         const allowEmpty = action === "read" || action === "remove";
         return (validManifest(value.manifest) || (allowEmpty && value.manifest === null))

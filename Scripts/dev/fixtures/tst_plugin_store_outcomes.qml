@@ -63,6 +63,26 @@ TestCase {
   }
 
   function test_validValue() {
+    verify(Store.validValue("protected-migration-keys", ["aa123b:legacy", "flat"]));
+    verify(!Store.validValue("protected-migration-keys", ["bad/key"]));
+    verify(!Store.validValue("protected-migration-keys", {}));
+    verify(Store.validValue("migrate-wallpapers", {
+                              retired: ["aa123b:legacy"],
+                              preserved: [],
+                              settings: [[["wallpaper", "source"], "local-disk"]],
+                              localDiskSeeded: false
+                            }));
+    verify(!Store.validValue("migrate-wallpapers", {
+                               retired: [],
+                               preserved: [],
+                               settings: [["bad-path", "ignored"]]
+                             }));
+    verify(!Store.validValue("migrate-wallpapers", {
+                               retired: [],
+                               preserved: [],
+                               settings: [],
+                               localDiskSeeded: "yes"
+                             }));
     verify(Store.validValue("ensure-data", null));
     verify(!Store.validValue("ensure-data", {}));
     verify(Store.validValue("seed", null));

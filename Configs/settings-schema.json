@@ -1,8 +1,8 @@
 {
   "format": 1,
   "inputs": {
-    "Configs/defaults.json": "e386059834aa3113fe2c0b6104a501f7c8b0914697c328c506e7fe28ab3ab2e8",
-    "Configs/settings-schema-overlay.json": "62e1f0aca2c29e1f34c0f7a32f274409ad334bc4612bea817770fdfe861eae82"
+    "Configs/defaults.json": "2165eff4b2b71784464d046778994a024d6adf11e5288d1cf7e4b865026c0380",
+    "Configs/settings-schema-overlay.json": "52661c73012359d06d69cbf4ccca2b2425f8afd08e2582dcc4e05978f4dc2264"
   },
   "paths": [
     {
@@ -9421,41 +9421,6 @@
       "type": "List"
     },
     {
-      "element": {
-        "fields": {
-          "name": {
-            "type": "String"
-          },
-          "pools": {
-            "element": {
-              "fields": {
-                "active": {
-                  "optional": true,
-                  "type": "Boolean"
-                },
-                "id": {
-                  "type": "String"
-                },
-                "rotate": {
-                  "optional": true,
-                  "type": "Boolean"
-                }
-              },
-              "type": "Record"
-            },
-            "type": "List"
-          }
-        },
-        "type": "Record"
-      },
-      "machineLocal": true,
-      "path": [
-        "wallpaper",
-        "monitorPools"
-      ],
-      "type": "List"
-    },
-    {
       "path": [
         "wallpaper",
         "overviewBlur"
@@ -9607,6 +9572,13 @@
       "type": "String"
     },
     {
+      "path": [
+        "wallpaper",
+        "source"
+      ],
+      "type": "String"
+    },
+    {
       "maximum": 2147483647,
       "minimum": -2147483648,
       "path": [
@@ -9636,13 +9608,6 @@
       "path": [
         "wallpaper",
         "useSolidColor"
-      ],
-      "type": "Boolean"
-    },
-    {
-      "path": [
-        "wallpaper",
-        "useWallhaven"
       ],
       "type": "Boolean"
     },

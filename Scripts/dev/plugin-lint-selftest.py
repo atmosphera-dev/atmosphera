@@ -3,6 +3,7 @@
 import argparse
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import tarfile
@@ -188,10 +189,68 @@ NPluginSettingsField {
         self.write("import QtQuick\nItem {}\n")
         self.assertEqual(self.errors(), [])
 
-    def test_wallpaper_directory_entrypoint_is_supported(self):
-        self.manifest["entryPoints"]["wallpapers"] = "."
+    def test_directory_entrypoints_are_findings_and_not_qml_types(self):
+        (self.plugin / "Directory.qml").mkdir()
+        (self.plugin / "Directory.js").mkdir()
+        self.manifest["entryPoints"] = {"barWidget": "Directory.qml", "main": "Directory.js"}
+        self.write("import QtQuick\nItem { Directory {} }\n")
+        errors = self.errors()
+        self.assertEqual(len(errors), 3, errors)
+        for finding in ("barWidget entry point missing", "main entry point missing", "unknown type Directory"):
+            self.assertTrue(any(finding in error for error in errors), errors)
+
+    def test_non_regular_entrypoint_is_not_read_as_source(self):
+        os.mkfifo(self.plugin / "Pipe.qml")
+        self.manifest["entryPoints"] = {"barWidget": "Pipe.qml"}
+        self.write("import QtQuick\nItem {}\n")
+        errors = self.errors()
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("barWidget entry point missing", errors[0])
+
+    def test_malformed_entrypoint_values_are_findings(self):
+        for entry in (None, True, [], {}, "", "?v=1", "//[broken", "Bar\x00.qml", "/Bar.qml", "../Bar.qml"):
+            with self.subTest(entry=entry):
+                self.manifest["entryPoints"] = {"main": entry}
+                self.manifest["actions"] = [{"id": "run", "label": "Run", "description": "Run it",
+                                             "icon": "settings", "command": "atmosphera ipc private run"}]
+                self.write("import QtQuick\nItem {}\n")
+                errors = self.errors()
+                self.assertEqual(len(errors), 2, errors)
+                self.assertIn("unsafe main entry point", errors[0])
+                self.assertIn("declared command actions require entryPoints.main", errors[1])
+
+    def test_invalid_entrypoint_map_is_a_finding(self):
+        for entries in (None, [], "Bar.qml", 17):
+            with self.subTest(entries=entries):
+                self.manifest["entryPoints"] = entries
+                self.manifest["actions"] = []
+                self.write("import QtQuick\nItem {}\n")
+                errors = self.errors()
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn("entryPoints must be an object", errors[0])
+
+    def test_non_object_manifest_is_a_finding(self):
+        (self.plugin / "manifest.json").write_text("[]")
+        errors = self.errors()
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("manifest must be an object", errors[0])
+
+    def test_wallpaper_entrypoint_is_a_qml_file(self):
+        (self.plugin / "Wallpapers.qml").write_text("import QtQuick\nItem {}\n")
+        self.manifest["entryPoints"]["wallpapers"] = "Wallpapers.qml"
         self.write("import QtQuick\nItem {}\n")
         self.assertEqual(self.errors(), [])
+        (self.plugin / "Wallpapers.json").write_text("{}")
+        (self.plugin / "Directory.qml").mkdir()
+        for entry, reason in [(".", "must name a QML view"), ("Wallpapers.json", "must name a QML view"),
+                              ("Directory.qml", "missing"), ("Missing.qml", "missing"),
+                              ("../Wallpapers.qml", "unsafe")]:
+            with self.subTest(entry=entry):
+                self.manifest["entryPoints"]["wallpapers"] = entry
+                self.write("import QtQuick\nItem {}\n")
+                errors = self.errors()
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn(reason, errors[0])
 
     def test_unchanged_legacy_plugin_does_not_block_unrelated_commit(self):
         self.write("import QtQuick\nimport qs.Widgets\nNIconButton {}\n")

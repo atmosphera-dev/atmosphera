@@ -16,10 +16,9 @@ ShellRoot {
   readonly property string inputs: Quickshell.env("IMAGE_FIXTURES")
   readonly property string monitor: outputScreen.name
   readonly property string secondMonitor: Quickshell.screens.find(screen => screen.name !== monitor)?.name ?? ""
-  readonly property string poolImage: inputs + "/pool/same #%.png"
+  readonly property string favoriteImage: inputs + "/main/favorite/same #%.png"
   readonly property string lightImage: inputs + "/frame-1.png"
   readonly property string otherImage: inputs + "/frame-2.png"
-  readonly property var gallery: panel.contentItem?.screenRepeater.itemAt(0)
   readonly property var action: ActionRegistry.actions.find(row => row.key === "core/wallpaper-carousel")
   property int phase: 0
   property int ticks: 0
@@ -36,7 +35,6 @@ ShellRoot {
   property var wizardRecursive: []
   property var wizardDirectoryClear: ({})
   property var invalidAppearance: ({})
-  property var search: ({})
 
   function findChild(item, type) {
     if (item instanceof type)
@@ -62,36 +60,12 @@ ShellRoot {
   function snapshot(name) {
     const view = carousel.item?._currentView;
     snapshots[name] = {
-      panel: paths(gallery?.gridView.model, "path"),
       wizard: name === "recursive" ? wizardRecursive : [],
       carousel: paths(view?.model, "filePath"),
       highlight: view?.model?.get(view.currentIndex)?.filePath ?? "",
       carouselScreen: carousel.item?.screenName ?? "",
       carouselUrl: view?.model?.get(0)?.fileUrl ?? ""
     };
-  }
-
-  function checkGallerySearch() {
-    panel.contentItem.filterText = "same";
-    gallery.updateFiltered();
-    search.matches = paths(gallery.gridView.model, "path");
-
-    const plain = {
-      path: inputs + "/main/same #%.png",
-      isDirectory: false
-    };
-    const directory = {
-      path: poolImage,
-      isDirectory: true
-    };
-    const favorite = {
-      path: poolImage,
-      isDirectory: false
-    };
-    search.partition = gallery.sortFavoritesToTop([plain, directory, favorite]).map(item => item.path + ":" + item.isDirectory);
-
-    panel.contentItem.filterText = "";
-    gallery.updateFiltered();
   }
 
   function ipc(name, command) {
@@ -118,7 +92,6 @@ ShellRoot {
                                                        wizardBeforeFavorite,
                                                        wizardDirectoryClear,
                                                        invalidAppearance,
-                                                       search,
                                                        action: action?.command ?? ""
                                                      }));
       Qt.quit();
@@ -126,9 +99,9 @@ ShellRoot {
   }
 
   function checkInvalidAppearance() {
-    const favorite = WallpaperService.favoriteEntryForPath(poolImage);
+    const favorite = WallpaperService.favoriteEntryForPath(favoriteImage);
     if (!favorite) {
-      finish("missing pool favorite");
+      finish("missing fixture favorite");
       return;
     }
     Settings.data.colorSchemes.monitorForColors = monitor;
@@ -144,7 +117,7 @@ ShellRoot {
       };
       finish("");
     }
-    WallpaperLibrary.apply(WallpaperLibrary.entry(poolImage, false), {
+    WallpaperLibrary.apply(WallpaperLibrary.entry(favoriteImage, false), {
                              screenName: monitor,
                              appearance: "bogus",
                              onSettled
@@ -206,7 +179,7 @@ ShellRoot {
     }
   }
 
-  // Pin the wizard and gallery to the seeded output, as the shell does.
+  // Pin the wizard to the seeded output, as the shell does.
   // An xdg-toplevel can be placed on a different (focused) output.
   PanelWindow {
     visible: true
@@ -222,10 +195,6 @@ ShellRoot {
       id: wizard
       screen: root.outputScreen
     }
-    WallpaperPanel {
-      id: panel
-      screen: root.outputScreen
-    }
   }
 
   function initialize() {
@@ -233,30 +202,11 @@ ShellRoot {
     ImageCacheService.init();
     Settings.data.general.animationDisabled = true;
     Settings.data.colorSchemes.darkMode = true;
-    Settings.data.wallpaper.useWallhaven = false;
     Settings.data.wallpaper.viewMode = "recursive";
     Settings.data.wallpaper.enableMultiMonitorDirectories = false;
     Settings.data.wallpaper.setWallpaperOnAllMonitors = false;
     Settings.data.wallpaper.showHiddenFiles = false;
     Settings.data.wallpaper.carousel.carouselMode = "wrap";
-    WallpaperProviderRegistry.registerPool("picker-fixture", {
-                                             id: "picker-fixture",
-                                             label: "Fixture",
-                                             source: "plugin",
-                                             dir: inputs + "/pool"
-                                           });
-    Settings.data.wallpaper.monitorPools = [
-          {
-            name: monitor,
-            pools: [
-              {
-                id: "picker-fixture",
-                active: true,
-                rotate: true
-              }
-            ]
-          }
-        ];
     WallpaperService.init();
     Qt.callLater(() => {
       wizard.open();
@@ -284,7 +234,7 @@ ShellRoot {
     repeat: true
     onTriggered: {
       // SmartPanel only presents one regular panel at a time. Read the
-      // wizard's live grid before opening the gallery, then reopen for apply.
+      // wizard's live grid before opening the carousel, then reopen for apply.
       const wizardPanel = root.findChild(wizard, WizardPanel);
       if (wizardPanel && wizardPanel.currentStep !== 1)
         wizardPanel.currentStep = 1;
@@ -294,7 +244,6 @@ ShellRoot {
         root.finish("timeout: " + JSON.stringify({
                                                    phase: root.phase,
                                                    lightSeeded: root.lightSeeded,
-                                                   panelCount: root.gallery?.gridView.model.count ?? -1,
                                                    wizardOpen: wizard.isPanelOpen,
                                                    wizardContent: !!wizardPanel,
                                                    wizardCount: wizardGrid?.count ?? -1,
@@ -315,21 +264,19 @@ ShellRoot {
       }
       const view = carousel.item?._currentView;
       const current = WallpaperService.getWallpaperPathForSlot(root.monitor, "dark");
-      const gallery = root.gallery;
       if (root.phase === 0 && wizardGrid?.count >= 3) {
         if (!root.favoriteRequested) {
           root.wizardBeforeFavorite = Array.from(wizardGrid.model);
           root.favoriteRequested = true;
-          WallpaperService.toggleFavorite(root.poolImage, "dark", root.monitor);
+          WallpaperSources.setFavorite(root.favoriteImage, true, root.monitor, false, "dark");
           return;
         }
         // Wait for the fixture's asynchronous write, not for the order under test.
-        if (!Settings.data.wallpaper.favorites.some(row => row.path === root.poolImage))
+        if (!Settings.data.wallpaper.favorites.some(row => row.path === root.favoriteImage))
           return;
         root.wizardRecursive = Array.from(wizardGrid.model);
-        panel.open();
         root.phase++;
-      } else if (root.phase === 1 && root.lightSeeded && (!root.secondMonitor || root.secondSeeded) && gallery?.gridView.model.count >= 3 && ActionRegistry.ready && ShellRegistration.ipcReady) {
+      } else if (root.phase === 1 && root.lightSeeded && (!root.secondMonitor || root.secondSeeded) && ActionRegistry.ready && ShellRegistration.ipcReady) {
         root.ipc("open");
         root.phase++;
       } else if (root.phase === 2 && root.replies.open) {
@@ -341,17 +288,11 @@ ShellRoot {
         if (!view.currentItem)
           return;
         root.snapshot("recursive");
-        try {
-          root.checkGallerySearch();
-        } catch (error) {
-          root.finish("gallery search: " + error);
-          return;
-        }
         Settings.data.wallpaper.showHiddenFiles = true;
         root.phase++;
-      } else if (root.phase === 3 && view?.model?.count === 4 && gallery.gridView.model.count === 4) {
+      } else if (root.phase === 3 && view?.model?.count === 4) {
         root.snapshot("hidden");
-        // Start at the pool entry rather than wherever the current wallpaper put us.
+        // Start at the favorite entry rather than wherever the current wallpaper put us.
         view.currentIndex = 0;
         root.ipc("cycleNext");
         root.phase++;
@@ -368,15 +309,15 @@ ShellRoot {
         root.ipc("cyclePrevious");
         root.phase++;
       } else if (root.phase === 6 && root.replies.cyclePrevious && view.currentItem) {
-        if (view.currentItem.filePath !== root.poolImage) {
-          root.finish("cycle did not select the pool entry");
+        if (view.currentItem.filePath !== root.favoriteImage) {
+          root.finish("cycle did not select the favorite entry");
           return;
         }
         if (root.secondMonitor)
           root.monitorScope.before = WallpaperService.getWallpaperPathForSlot(root.secondMonitor, "dark");
         view.currentItem.pickWallpaper();
         root.phase++;
-      } else if (root.phase === 7 && current === root.poolImage && view.model.count === 0) {
+      } else if (root.phase === 7 && current === root.favoriteImage && view.model.count === 0) {
         root.applied.carousel = current;
         if (root.secondMonitor) {
           root.monitorScope.single = WallpaperService.getWallpaperPathForSlot(root.secondMonitor, "dark");
@@ -386,12 +327,8 @@ ShellRoot {
           root.phase = 15;
           return;
         }
-        gallery.selectItem(root.inputs + "/main/same #%.png", false);
-        root.phase++;
-      } else if (root.phase === 8 && current === root.inputs + "/main/same #%.png") {
-        root.applied.panel = current;
         wizard.open();
-        root.phase++;
+        root.phase = 9;
       } else if (root.phase === 9 && wizardGrid?.count === 4) {
         const list = Array.from(wizardGrid.model);
         root.snapshots.hidden.wizard = list;
@@ -428,8 +365,8 @@ ShellRoot {
         root.monitorScope.all = WallpaperService.getWallpaperPathForSlot(root.secondMonitor, "dark");
         Settings.data.wallpaper.enableMultiMonitorDirectories = false;
         Settings.data.wallpaper.setWallpaperOnAllMonitors = false;
-        gallery.selectItem(root.inputs + "/main/same #%.png", false);
-        root.phase = 8;
+        wizard.open();
+        root.phase = 9;
       }
     }
   }

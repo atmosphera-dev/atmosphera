@@ -13,6 +13,7 @@ import "PluginSettingsRead.js" as SettingsRead
 import "PluginShellRequests.js" as ShellRequests
 import "PluginViewLayout.js" as ViewLayout
 import qs.Commons
+import qs.Modules.FileChooser
 import qs.Modules.Panels.Settings
 import qs.Services
 import qs.Services.Plugins
@@ -1288,7 +1289,7 @@ Singleton {
 
             // Enable a plugin (compositeKey is the full key like "abc123:my-plugin" or plain "my-plugin")
             function enablePlugin(compositeKey, skipAddToBar) {
-              if (Registry.isRetired(compositeKey))
+              if (Registry.isRetired(compositeKey) || Registry.unsupportedPlugins[compositeKey])
                 return false;
               if (Registry.isPluginEnabled(compositeKey)) {
                 Logger.w("PluginService", "Plugin already enabled:", compositeKey);
@@ -1694,7 +1695,7 @@ Singleton {
             // Full-load completion is independent of the existing bar-only callback.
             // Only a request admitted by init owns startup accounting.
             function loadPlugin(pluginId, onBarRegistered, callback, startup, replacement, runtime = null, workingCopyRequest = null) {
-              if (Registry.isRetired(pluginId)) {
+              if (Registry.isRetired(pluginId) || Registry.unsupportedPlugins[pluginId]) {
                 if (callback)
                   Qt.callLater(callback, root._cancelledPluginLoadResult());
                 if (startup)
@@ -1937,6 +1938,7 @@ Singleton {
                   desktopWidget: null,
                   launcherProvider: null,
                   mainInstance: null,
+                  wallpaperSelection: manifest.entryPoints?.wallpapers ? root._compileLoadEntry(pluginId, operation, "wallpapers") : null,
                   serving: false,
                   api: pluginApi,
                   manifest: manifest
@@ -1948,6 +1950,9 @@ Singleton {
                 // Keep a previous refusal visible until this revision actually loads.
                 if (root.pluginErrors[pluginId]?.entryPoint !== "sourcePolicy")
                   root._clearPluginRuntimeError(pluginId);
+
+                if (registration.wallpaperSelection?.component.status === Component.Error)
+                  root.recordPluginError(pluginId, "wallpapers", registration.wallpaperSelection.component.errorString());
 
                 // Settings and panels are presented later. Compile their entry points now
                 // so their syntax/import errors are visible in Installed immediately too.
@@ -2125,66 +2130,8 @@ Singleton {
                   });
                 }
 
-                // Register wallpaper pools if provided (data-only)
-                if (manifest.entryPoints && manifest.entryPoints.wallpapers) {
-                  if (!root._pluginLoadCurrent(pluginId, operation))
-                    return;
-                  operation.parts++;
-                  // Wallpaper pack discovery scans the serving directory.
-                  var packDir = Registry.pluginFilePath(pluginId, manifest.entryPoints.wallpapers, pluginDir);
-                  root._registerWallpaperPacks(pluginId, packDir, manifest, operation);
-                }
-
                 root._completePluginLoadPart(pluginId, operation);
               }, operation);
-            }
-
-            // Register wallpaper pools from a pack plugin
-            // Scans the pack directory: subdirectories = multiple packs; flat = single pack
-            function _registerWallpaperPacks(pluginId, packDir, manifest, operation) {
-              function complete(result, directories) {
-                if (!root._pluginLoadCurrent(pluginId, operation))
-                  return;
-                try {
-                  if (!result.success) {
-                    root._recordLoadEntry(operation, "wallpapers", "register", "failed", result.error || result.stderr.trim());
-                    Logger.w("PluginService", "Wallpaper pack scan failed:", packDir, result.error, result.stderr.trim());
-                    return;
-                  }
-                  if (!directories.length) {
-                    root._recordLoadEntry(operation, "wallpapers", "register", "unchanged");
-                    Logger.w("PluginService", "No wallpaper images found in pack:", packDir);
-                    return;
-                  }
-                  for (const directory of directories) {
-                    const label = directory === packDir ? manifest.metadata?.name ?? manifest.name : directory.split("/").pop();
-                    const key = pluginId + ":" + label;
-                    WallpaperProviderRegistry.registerPool(key, {
-                                                             id: key,
-                                                             label: label,
-                                                             dir: directory,
-                                                             source: "plugin",
-                                                             pluginId: pluginId
-                                                           });
-                  }
-                  root._recordLoadEntry(operation, "wallpapers", "register", "registered");
-                } finally {
-                  root._completePluginLoadPart(pluginId, operation);
-                }
-              }
-
-              OwnedProcess.run(root, ["find", packDir, "-maxdepth", "1", "-mindepth", "1", "-type", "d", "-print0"], null, function (scan) {
-                if (!root._pluginLoadCurrent(pluginId, operation))
-                  return;
-                const directories = scan.stdout.split("\0").filter(path => path.length > 0);
-                if (!scan.success || directories.length) {
-                  complete(scan, directories);
-                  return;
-                }
-                OwnedProcess.run(root, ["find", packDir, "-maxdepth", "1", "-type", "f", "(", "-iname", "*.jpg", "-o", "-iname", "*.png", "-o", "-iname", "*.jpeg", ")", "-print", "-quit"], null, function (images) {
-                  complete(images, images.stdout ? [packDir] : []);
-                });
-              });
             }
 
             // Unload a plugin
@@ -2262,11 +2209,6 @@ Singleton {
                 IconRegistry.unregister(pluginId);
               }
 
-              // Unregister wallpaper pools
-              if (plugin.manifest.entryPoints && plugin.manifest.entryPoints.wallpapers) {
-                WallpaperProviderRegistry.unregisterPluginPools(pluginId);
-              }
-
               // Destroy Main instance if any
               if (plugin.mainInstance) {
                 plugin.mainInstance.destroy();
@@ -2275,6 +2217,7 @@ Singleton {
               const remaining = Object.assign({}, root.loadedPlugins);
               delete remaining[pluginId];
               root.loadedPlugins = remaining;
+              plugin.wallpaperSelection?.component.destroy();
               root.pluginUnloaded(pluginId);
             }
 
@@ -2296,10 +2239,19 @@ Singleton {
                 readonly property string dataDir: Registry.getPluginDataDir(selectedPluginId)
                 readonly property string globalBarEdge: BarService.globalBarEdge
                 readonly property PluginThemeSource.Values theme: root.nativeTheme
+                readonly property Component folderBrowser: Component {
+                  FolderBrowser {}
+                }
                 readonly property PluginWallpaperApi wallpaper: PluginWallpaperApi {
                   currentRoute: screenName => WallpaperService.getWallpaper(screenName, true)
                   snapshotRoute: () => WallpaperService.wallpaperSnapshot()
                   requestRoute: (path, target, settle) => WallpaperOutput.forwardRequest(WallpaperService.changeWallpaper, path, target, settle)
+                  downloadRoute: WallpaperService.downloadWallpaper
+                  favoriteRoute: WallpaperService.favoriteEntryForPath
+                  favoritePaths: WallpaperService.favoritePaths()
+                  favoriteAppearance: Settings.data.colorSchemes.darkMode ? "dark" : "light"
+                  favoriteLinkedAppearances: Settings.data.wallpaper.linkLightAndDarkWallpapers
+                  setFavoriteRoute: api.setWallpaperFavorite
                 }
                 property Connections wallpaperEvents: Connections {
                   id: wallpaperEventConnection
@@ -2307,6 +2259,12 @@ Singleton {
                   function onWallpaperChanged(screenName, path) {
                     api.wallpaper.changed(screenName, path);
                   }
+                  function onFavoritesChanged(path) {
+                    api.wallpaper.favoritesChanged(path);
+                  }
+                }
+                function setWallpaperFavorite(path, on): bool {
+                  return api._feedbackCurrent() && WallpaperService.setFavorite(path, on, api.wallpaper.favoriteAppearance, undefined);
                 }
                 function _stopWallpaperEvents() {
                   wallpaperEventConnection.target = null;
@@ -3003,6 +2961,8 @@ Singleton {
 
                                                                                         for (var i = 0; i < installedIds.length; i++) {
                                                                                         var pluginId = installedIds[i];
+                                                                                        if (Registry.unsupportedPlugins[pluginId])
+                                                                                        continue;
                                                                                         var installedManifest = Registry.getPluginManifest(pluginId);
                                                                                         var availablePlugin = findAvailablePlugin(pluginId);
 

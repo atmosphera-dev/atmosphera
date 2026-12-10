@@ -3,6 +3,7 @@
 
 import json
 import re
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -23,6 +24,7 @@ def check(source, work, output, env):
     put_json(config / "plugins.json", {"version": 6, "sources": [], "states": {
         plugin_id: {"enabled": plugin_id != DISABLED, "sourceUrl": None}
         for plugin_id in (PLUGIN, CONTROL, DISABLED)}})
+    shutil.copyfile(source / "Assets/ColorScheme/MacOS/MacOS.json", config / "colors.json")
     rc, log = run_probe(source, work, output, "plugin-data-dir-probe.qml", env)
     require(rc == 0 and "PLUGIN_DATA_DIR_PASS: api" in log, "runtime dataDir unavailable (see run.log)")
     require(not re.search(r"\b(?:WARN|ERROR|CRITICAL)\s+qml[:.]", log), "unexpected QML diagnostics (see run.log)")
@@ -67,6 +69,7 @@ def check_cleanup_retry(source, work, output, env):
     put_json(folder / ".versions.json", {"active": "1.0.0", "previous": None})
     put_json(config / "plugins.json", {"version": 6, "sources": [], "states": {
         PLUGIN: {"enabled": True, "sourceUrl": None}}})
+    shutil.copyfile(source / "Assets/ColorScheme/MacOS/MacOS.json", config / "colors.json")
     data = folder / "data"
     blocked = data / "protected"
     blocked.mkdir(parents=True)

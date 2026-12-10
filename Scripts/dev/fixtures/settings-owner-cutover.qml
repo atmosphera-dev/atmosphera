@@ -23,7 +23,7 @@ ShellRoot {
     started = true;
     try {
       check(Settings.data === Settings.store.values, "one production namespace");
-      check(Settings.data.settingsVersion === 65, "compatibility version");
+      check(Settings.data.settingsVersion === 67, "compatibility version");
       if (Quickshell.env("I5_OWNER_MANAGED") === "1") {
         managed();
         return;

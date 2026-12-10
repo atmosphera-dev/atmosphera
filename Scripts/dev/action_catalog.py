@@ -8,7 +8,8 @@ import json
 import math
 from pathlib import Path
 import re
-from urllib.parse import urlsplit
+
+from plugin_entry_points import relative_path
 
 ID = re.compile(r"[a-z][a-z0-9-]*\Z")
 ARG_NAME = re.compile(r"[a-z][A-Za-z0-9]*\Z")
@@ -257,12 +258,10 @@ def check_core(shell):
 
 
 def entry_point_file(directory, entry):
-    if not isinstance(entry, str):
+    relative = relative_path(entry)
+    if relative is None:
         return None
-    url = urlsplit(entry)
-    if url.scheme or url.netloc or Path(url.path).is_absolute() or ".." in Path(url.path).parts:
-        return None
-    path = directory / url.path
+    path = directory / relative
     return path if path.is_file() else None
 
 
@@ -274,6 +273,8 @@ def check_plugin(manifest, directory, shell):
         return ["actions must be a list"]
     directory, shell = Path(directory), Path(shell)
     entries = manifest.get("entryPoints", {})
+    if not isinstance(entries, dict):
+        return ["entryPoints must be an object"]
     handlers = {}
     if any(isinstance(a, dict) and "panel" not in a for a in actions):
         main = entry_point_file(directory, entries.get("main"))

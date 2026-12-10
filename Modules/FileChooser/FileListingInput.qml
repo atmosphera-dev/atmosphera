@@ -10,6 +10,7 @@ Item {
   required property FileSelection selection
   required property var indexAt
   required property var intersectingIndices
+  property var accessoryTap: null
   property bool horizontal: false
   signal focusRequested
   signal activated(int index)
@@ -33,8 +34,10 @@ Item {
     id: tap
     acceptedButtons: Qt.LeftButton
     onTapped: {
-      root.focusRequested();
       var index = root.indexAt(point.position);
+      if (index >= 0 && root.accessoryTap?.(index, point.position, true))
+        return;
+      root.focusRequested();
       if (index >= 0)
         root.selection.click(index, point.modifiers);
       else
@@ -42,7 +45,7 @@ Item {
     }
     onDoubleTapped: {
       var index = root.indexAt(point.position);
-      if (point.modifiers === Qt.NoModifier && index >= 0)
+      if (point.modifiers === Qt.NoModifier && index >= 0 && !root.accessoryTap?.(index, point.position, false))
         root.activated(index);
     }
   }

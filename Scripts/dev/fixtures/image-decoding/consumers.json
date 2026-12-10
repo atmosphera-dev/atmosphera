@@ -1558,7 +1558,7 @@
         {
           "path": "Services/UI/ImageCacheService.qml",
           "name": "*",
-          "sha256": "da67af32b8bc53437b19e178a52cc9a4b2a41119ef321c6e13a7bf604bf3d2ef"
+          "sha256": "06acd42311ab10148ac17de7ec22de4809c731adc8c31d6f90f716ed1e66e1d3"
         }
       ]
     },
@@ -1576,7 +1576,7 @@
         {
           "path": "Services/UI/ImageRetention.qml",
           "name": "*",
-          "sha256": "ed2c7facb4bd275daa307a52f8042fd8c157d7d4ba984165c7efe4327f47759d"
+          "sha256": "27755c2ce0d35827d3be614fdfbe28cba779f840cf51c9b9721bae64d8d040f0"
         }
       ]
     },
@@ -3847,158 +3847,6 @@
         "disposition": "pending-adoption"
       },
       {
-        "key": "shell:Modules/Panels/Wallpaper/WallhavenSettingsPopup.qml:AtmoIcon:1",
-        "repository": "shell",
-        "path": "Modules/Panels/Wallpaper/WallhavenSettingsPopup.qml",
-        "node": "AtmoIcon",
-        "nodeSha256": "6bc89c28ff6286ef99b8e900b2eb25e1e66da799c7fe2e82e6e8ddbeb01083d4",
-        "disposition": "inherited-owner-pending"
-      },
-      {
-        "key": "shell:Modules/Panels/Wallpaper/WallhavenSettingsPopup.qml:AtmoIcon:2",
-        "repository": "shell",
-        "path": "Modules/Panels/Wallpaper/WallhavenSettingsPopup.qml",
-        "node": "AtmoIcon",
-        "nodeSha256": "cb905955619e1fa2a2ac4492d51b22bda7522a3c584fd069effadaa93b58561d",
-        "disposition": "inherited-owner-pending"
-      },
-      {
-        "key": "shell:Modules/Panels/Wallpaper/WallhavenSettingsPopup.qml:AtmoIcon:3",
-        "repository": "shell",
-        "path": "Modules/Panels/Wallpaper/WallhavenSettingsPopup.qml",
-        "node": "AtmoIcon",
-        "nodeSha256": "1fef9ef30269933e3e04af91479a94ea846ab12679ab1f6251fd3d377e15e3ed",
-        "disposition": "inherited-owner-pending"
-      },
-      {
-        "key": "shell:Modules/Panels/Wallpaper/WallhavenSettingsPopup.qml:AtmoIcon:4",
-        "repository": "shell",
-        "path": "Modules/Panels/Wallpaper/WallhavenSettingsPopup.qml",
-        "node": "AtmoIcon",
-        "nodeSha256": "dc0dec7b836d68dcd21c85d04b5e0b22821d7db36bc9cd1fb1e1d1d302c4aca8",
-        "disposition": "inherited-owner-pending"
-      },
-      {
-        "key": "shell:Modules/Panels/Wallpaper/WallhavenSettingsPopup.qml:AtmoIcon:5",
-        "repository": "shell",
-        "path": "Modules/Panels/Wallpaper/WallhavenSettingsPopup.qml",
-        "node": "AtmoIcon",
-        "nodeSha256": "296c4a6fc6e9048461a806b1294219cdcd894189465be95867d8f9b6070d83e1",
-        "disposition": "inherited-owner-pending"
-      },
-      {
-        "key": "shell:Modules/Panels/Wallpaper/WallhavenSettingsPopup.qml:AtmoIcon:6",
-        "repository": "shell",
-        "path": "Modules/Panels/Wallpaper/WallhavenSettingsPopup.qml",
-        "node": "AtmoIcon",
-        "nodeSha256": "29e11b8db2739913395d8a84ade5cf6c344eab95943e851e367bc460a5fb07af",
-        "disposition": "inherited-owner-pending"
-      },
-      {
-        "key": "shell:Modules/Panels/Wallpaper/WallhavenSettingsPopup.qml:AtmoIcon:7",
-        "repository": "shell",
-        "path": "Modules/Panels/Wallpaper/WallhavenSettingsPopup.qml",
-        "node": "AtmoIcon",
-        "nodeSha256": "4f515398bd8585acfdda9a0850ae4c7f417fbec7ae31fb2d5f3e8c8ae24f8a9f",
-        "disposition": "inherited-owner-pending"
-      },
-      {
-        "key": "shell:Modules/Panels/Wallpaper/WallpaperPanel.qml:AtmoIcon:1",
-        "repository": "shell",
-        "path": "Modules/Panels/Wallpaper/WallpaperPanel.qml",
-        "node": "AtmoIcon",
-        "nodeSha256": "44d7ab2d803e67730c3be402d33ba16a4332f46b8c99ff73d3fc5bcf343b968c",
-        "disposition": "inherited-owner-pending"
-      },
-      {
-        "key": "shell:Modules/Panels/Wallpaper/WallpaperPanel.qml:AtmoIcon:2",
-        "repository": "shell",
-        "path": "Modules/Panels/Wallpaper/WallpaperPanel.qml",
-        "node": "AtmoIcon",
-        "nodeSha256": "afdf90b70128c269ae5af62084ff76e16d152e71e153761730a9981b5d8152f6",
-        "disposition": "inherited-owner-pending"
-      },
-      {
-        "key": "shell:Modules/Panels/Wallpaper/WallpaperPanel.qml:NImageRounded:1",
-        "repository": "shell",
-        "path": "Modules/Panels/Wallpaper/WallpaperPanel.qml",
-        "node": "NImageRounded",
-        "nodeSha256": "6382ab0200253fa5a40369124d259bbd7df64048cd7134eb72b7239974be38c9",
-        "disposition": "inherited-owner-pending"
-      },
-      {
-        "key": "shell:Modules/Panels/Wallpaper/WallpaperPanel.qml:AtmoIcon:3",
-        "repository": "shell",
-        "path": "Modules/Panels/Wallpaper/WallpaperPanel.qml",
-        "node": "AtmoIcon",
-        "nodeSha256": "c99e826664b105f4a05fbb0a42b111981b6a7b728192b7b07c697b5e41293d4f",
-        "disposition": "inherited-owner-pending"
-      },
-      {
-        "key": "shell:Modules/Panels/Wallpaper/WallpaperPanel.qml:AtmoIcon:4",
-        "repository": "shell",
-        "path": "Modules/Panels/Wallpaper/WallpaperPanel.qml",
-        "node": "AtmoIcon",
-        "nodeSha256": "4ff0cf91719e352a4f81fef8b6037c28188a640f3fcc13839f39fb29c3862cfe",
-        "disposition": "inherited-owner-pending"
-      },
-      {
-        "key": "shell:Modules/Panels/Wallpaper/WallpaperPanel.qml:AtmoIcon:5",
-        "repository": "shell",
-        "path": "Modules/Panels/Wallpaper/WallpaperPanel.qml",
-        "node": "AtmoIcon",
-        "nodeSha256": "c559e3194752ae4790a7f934785dee9c52132535d8f000f8a850883eea424b7d",
-        "disposition": "inherited-owner-pending"
-      },
-      {
-        "key": "shell:Modules/Panels/Wallpaper/WallpaperPanel.qml:AtmoIcon:6",
-        "repository": "shell",
-        "path": "Modules/Panels/Wallpaper/WallpaperPanel.qml",
-        "node": "AtmoIcon",
-        "nodeSha256": "a09fb249961591b7a046103a44706b7f6de625b6da9495f196b1a0c1e55ad049",
-        "disposition": "inherited-owner-pending"
-      },
-      {
-        "key": "shell:Modules/Panels/Wallpaper/WallpaperPanel.qml:AtmoIcon:7",
-        "repository": "shell",
-        "path": "Modules/Panels/Wallpaper/WallpaperPanel.qml",
-        "node": "AtmoIcon",
-        "nodeSha256": "ba35e1c7fcf9b7f8103bc06e57799ab6023f9226f527d14b5e841edf078c62dc",
-        "disposition": "inherited-owner-pending"
-      },
-      {
-        "key": "shell:Modules/Panels/Wallpaper/WallpaperPanel.qml:NImageRounded:2",
-        "repository": "shell",
-        "path": "Modules/Panels/Wallpaper/WallpaperPanel.qml",
-        "node": "NImageRounded",
-        "nodeSha256": "65d71346b24ade4639a9a3b7416d98d0d74472ca93a0af8c0fb222471fcd62c4",
-        "disposition": "inherited-owner-pending"
-      },
-      {
-        "key": "shell:Modules/Panels/Wallpaper/WallpaperPanel.qml:AtmoIcon:8",
-        "repository": "shell",
-        "path": "Modules/Panels/Wallpaper/WallpaperPanel.qml",
-        "node": "AtmoIcon",
-        "nodeSha256": "b7a32b49219a70b5c1fb65317db92e5dd4ffaf258e25cd6734bad0a74077f1a5",
-        "disposition": "inherited-owner-pending"
-      },
-      {
-        "key": "shell:Modules/Panels/Wallpaper/WallpaperPanel.qml:AtmoIcon:9",
-        "repository": "shell",
-        "path": "Modules/Panels/Wallpaper/WallpaperPanel.qml",
-        "node": "AtmoIcon",
-        "nodeSha256": "1e0778ea2bca785ef73d6a3ecb5aca1a99f2077d632cb2bf182e5f2ce73e463d",
-        "disposition": "inherited-owner-pending"
-      },
-      {
-        "key": "shell:Modules/Panels/Wallpaper/WallpaperPanel.qml:AtmoIcon:10",
-        "repository": "shell",
-        "path": "Modules/Panels/Wallpaper/WallpaperPanel.qml",
-        "node": "AtmoIcon",
-        "nodeSha256": "4ec3b127fe8f92eacb6c3b6ee5792efa4d379d6d280e6dfe39b3e404e4d10990",
-        "disposition": "inherited-owner-pending"
-      },
-      {
         "key": "shell:Modules/Toast/Toast.qml:AtmoIcon:1",
         "repository": "shell",
         "path": "Modules/Toast/Toast.qml",
@@ -4341,14 +4189,6 @@
         "node": "converter-command",
         "nodeSha256": "5defad517894d436f29a82733c2ee7f2ed506dd8a13a9bd418381d531feaf0bc",
         "disposition": "pending-decoder-ownership-audit"
-      },
-      {
-        "key": "shell:Services/UI/WallhavenService.qml:dynamic-qml:1",
-        "repository": "shell",
-        "path": "Services/UI/WallhavenService.qml",
-        "node": "dynamic-qml",
-        "nodeSha256": "17ce5668b3c55642ce4bd7d85f8f361d7858853cc3b40034e4ffb95cbf731227",
-        "disposition": "pending-construction-audit"
       },
       {
         "key": "shell:Services/UI/WallpaperService.qml:dynamic-qml:1",

@@ -207,6 +207,8 @@ Item {
   property bool exclusiveKeyboard: true
   // Surfaces with their own key owner never delegate commands to host shortcuts.
   property bool handlesOwnKeys: false
+  // Leave panel-level commands active, but let the focused content navigate.
+  property bool contentOwnsNavigation: false
 
   // Closing and coexisting panels must not retain focus-based key handlers.
   readonly property bool keyboardActive: isPanelOpen && !isClosing && (exclusiveOpen ? PanelService.openedPanel === root : PanelService.coexistingPanel === root)

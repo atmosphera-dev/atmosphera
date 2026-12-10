@@ -15,9 +15,9 @@
       ]
     },
     {
-      "id": "atmosphera-wallpapers",
-      "name": "Atmosphera Wallpapers",
-      "version": "1.0.0",
+      "id": "builtin-wallpapers",
+      "name": "Built-in",
+      "version": "1.0.2",
       "official": true,
       "author": "Atmosphera",
       "description": "Built-in wallpaper collection",
@@ -42,6 +42,16 @@
         "Example",
         "Built-in"
       ]
+    },
+    {
+      "id": "local-disk",
+      "name": "Local Disk",
+      "version": "1.0.2",
+      "official": true,
+      "author": "Atmosphera",
+      "description": "Browse pictures on your computer",
+      "license": "GPL-3.0",
+      "tags": ["Wallpapers", "Built-in"]
     }
   ]
 }

@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/WallpaperFavorites.js" as WallpaperFavorites
 import "../../Helpers/WallpaperOutput.js" as WallpaperOutput
 import "../../Helpers/WallpaperSelection.js" as WallpaperSelection
 import "../../Helpers/WallpaperWorkspace.js" as WallpaperWorkspace
@@ -14,6 +15,11 @@ import qs.Services.UI
 
 Singleton {
   id: root
+
+  function downloadWallpaper(url, fileName, complete) {
+    const directory = Settings.preprocessPath(Settings.data.wallpaper.directory) || Settings.defaultWallpapersDirectory;
+    return ImageCacheService.retainImage(url, directory, complete, false, fileName);
+  }
 
   readonly property ListModel fillModeModel: ListModel {}
   // Keep the settings choices and the drawer's easing lookup in sync. The
@@ -105,15 +111,6 @@ Singleton {
     target: WallpaperLibrary
     function onEntriesChanged(screenName, count) {
       root.wallpaperListChanged(screenName, count);
-    }
-  }
-
-  // Rescan when wallpaper pools register/unregister (plugin load happens
-  // after the boot-time scan, so pools would otherwise never reach the lists)
-  Connections {
-    target: WallpaperProviderRegistry
-    function onPoolsChanged() {
-      root.refreshWallpapersList();
     }
   }
 
@@ -303,13 +300,6 @@ Singleton {
     _colorPaths = update.next;
     for (const name of update.changed)
       colorWallpaperChanged(name);
-  }
-
-  Connections {
-    target: WallhavenService
-    function onWallpaperDownloaded() {
-      root.refreshWallpapersList();
-    }
   }
 
   // -------------------------------------------------
@@ -1351,28 +1341,45 @@ Singleton {
     return Settings.data.wallpaper.favorites[idx];
   }
 
+  function favoritePaths() {
+    return Settings.data.wallpaper.favorites.map(entry => Settings.preprocessPath(entry.path));
+  }
+
   // -------------------------------------------------------------------
-  function toggleFavorite(path, appearanceSlot, screenName) {
-    var slot;
-    if (appearanceSlot !== undefined && appearanceSlot !== null && appearanceSlot !== "") {
-      slot = _normalizeAppearanceSlot(appearanceSlot);
-    } else {
-      slot = _normalizeAppearanceSlot(root.wallpaperSelectionAppearance);
+  readonly property var _pendingFavoriteIntents: new Map()
+
+  function _takeFavoriteIntent(key, intent) {
+    if (root._pendingFavoriteIntents.get(key) !== intent)
+      return false;
+    root._pendingFavoriteIntents.delete(key);
+    return true;
+  }
+
+  function setFavorite(path, on, slot, screenName) {
+    const key = Settings.preprocessPath(path);
+    const index = _findAnyFavoriteIndexForPath(path);
+    if (!on) {
+      root._pendingFavoriteIntents.delete(key);
+      if (index !== _favoriteNotFound)
+        _removeFavorite(path, index);
+      return true;
     }
-    var index = _findAnyFavoriteIndexForPath(path);
-    var entry = index === _favoriteNotFound ? null : Settings.data.wallpaper.favorites[index];
-    var selectsWallpaper = !entry || (Settings.data.wallpaper.linkLightAndDarkWallpapers && _favoriteAppearanceSlot(entry) !== slot);
-    if (!selectsWallpaper) {
-      _removeFavorite(path, index);
-      return null;
-    }
-    var scr = Settings.data.wallpaper.setWallpaperOnAllMonitors ? undefined : (screenName || (Quickshell.screens.length ? Quickshell.screens[0].name : undefined));
-    return changeWallpaper(path, scr, slot, function (success, names) {
-      if (!success)
+    if (index !== _favoriteNotFound && !WallpaperFavorites.favoriteIntent(_favoriteAppearanceSlot(Settings.data.wallpaper.favorites[index]), slot, Settings.data.wallpaper.linkLightAndDarkWallpapers))
+      return true;
+    const previous = root._pendingFavoriteIntents.get(key);
+    const intent = {};
+    root._pendingFavoriteIntents.set(key, intent);
+    const ticket = changeWallpaper(path, screenName, slot, function publishFavorite(success, names) {
+      if (!root._takeFavoriteIntent(key, intent) || !success)
         return;
       root._commitFavorite(path, slot);
       names.forEach(name => root.applyFavoriteTheme(path, name, slot));
+    }, null, function settleFavorite() {
+      root._takeFavoriteIntent(key, intent);
     });
+    if (ticket === null && root._takeFavoriteIntent(key, intent) && previous)
+      root._pendingFavoriteIntents.set(key, previous);
+    return ticket !== null;
   }
 
   function _removeFavorite(path, index) {
@@ -1507,7 +1514,7 @@ Singleton {
 
     var favorites = Settings.data.wallpaper.favorites.slice();
     favorites[existingIndex] = _createFavoriteEntry(favorites[existingIndex].path, slot);
-    Settings.data.wallpaper.favorites = favorites;
+    _publishFavorites(favorites, path);
     Logger.d("Wallpaper", "Updated color scheme for favorite:", path, slot);
   }
 

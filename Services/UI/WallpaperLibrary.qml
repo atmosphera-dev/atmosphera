@@ -16,10 +16,10 @@ Singleton {
   readonly property bool scanning: scanningCount > 0
   signal entriesChanged(string screenName, int count)
 
-  // Image entries are shared; only the panel asks for browse navigation rows
-  // and its optional pool filter. Favorites lead in either appearance slot.
-  function entries(screenName, poolId, withDirectories) {
-    return WallpaperSelection.libraryEntries(_lists, screenName, poolId, withDirectories, Settings.data.wallpaper.viewMode, poolId ? WallpaperProviderRegistry.availablePools() : [], Settings.data.wallpaper.favorites);
+  // Favorites lead in either appearance slot. Folder browsing is owned by
+  // Local Disk; this list serves the carousel and directory-based consumers.
+  function entries(screenName) {
+    return WallpaperSelection.libraryEntries(_lists, screenName, Settings.data.wallpaper.favorites);
   }
 
   // A directory-gated consumer can hide its rows without changing the shared list.
@@ -63,14 +63,6 @@ Singleton {
                                    [screenName]: path
                                  });
     refreshScreen(screenName);
-  }
-
-  function navigateUp(screenName) {
-    if (!screenName)
-      return;
-    const parentPath = WallpaperSelection.parentBrowsePath(getCurrentBrowsePath(screenName), WallpaperService.getMonitorDirectory(screenName));
-    if (parentPath !== null)
-      setBrowsePath(screenName, parentPath);
   }
 
   function navigateToRoot(screenName) {
@@ -226,7 +218,7 @@ Singleton {
   function refreshScreen(screenName) {
     const mode = Settings.data.wallpaper.viewMode;
     const browse = mode === "browse";
-    const plan = WallpaperScan.plan(mode, browse ? "" : WallpaperService.getMonitorDirectory(screenName), browse ? getCurrentBrowsePath(screenName) : "", WallpaperProviderRegistry.getActivePools(screenName));
+    const plan = WallpaperScan.plan(mode, browse ? "" : WallpaperService.getMonitorDirectory(screenName), browse ? getCurrentBrowsePath(screenName) : "");
     _startWallpaperListScan(screenName, plan.directories, plan.browseDirectory);
   }
 

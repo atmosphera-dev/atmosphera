@@ -19,6 +19,7 @@ from .writes import write_exact
 
 NATIVE_STAGE = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')
 PNG_STAGE = re.compile(r'[1-9][0-9]*\.png')
+INVALID_BASENAME = re.compile(r'[/\\\x00-\x1f\x7f]')
 
 
 def snapshot_stage(directory, leaf):
@@ -42,6 +43,36 @@ def source_bytes(source):
     if not raw or len(raw) > limit:
         raise ValueError('Invalid retained source size')
     return raw
+
+
+def wallpaper_basename(name):
+    if not isinstance(name, str) or name in ('', '.', '..') or INVALID_BASENAME.search(name):
+        raise ValueError('Expected a wallpaper basename')
+    return name
+
+
+def publish_wallpaper(target, raw, *, named):
+    # User-selected wallpaper directories are not private cache roots.
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(prefix='.atmosphera-', dir=target.parent, delete=False) as file:
+        temporary = Path(file.name)
+        try:
+            write_exact(file, raw)
+            file.flush()
+            os.fsync(file.fileno())
+            if not named:
+                os.replace(temporary, target)
+            else:
+                try:
+                    os.link(temporary, target)
+                except FileExistsError:
+                    # Retry of the same download is harmless. The cache reader
+                    # refuses symlinks, special files and changing bytes.
+                    existing = target.parent.resolve(strict=True) / target.name
+                    if read_bytes(existing, limit=len(raw)) != raw:
+                        raise
+        finally:
+            temporary.unlink(missing_ok=True)
 
 
 def publish(data, capture_dir, notification, frames):
@@ -73,18 +104,11 @@ def publish(data, capture_dir, notification, frames):
             dest = Path(data['directory'])
             if not dest.is_absolute() or '..' in dest.parts:
                 raise ValueError('Invalid original destination')
-            # User-selected wallpaper directories are not private cache roots.
+            named = 'fileName' in data
+            if named:
+                name = wallpaper_basename(data['fileName'])
             target = dest / name
-            dest.mkdir(parents=True, exist_ok=True)
-            with tempfile.NamedTemporaryFile(prefix='.atmosphera-', dir=dest, delete=False) as file:
-                temporary = Path(file.name)
-                try:
-                    write_exact(file, raw)
-                    file.flush()
-                    os.fsync(file.fileno())
-                    os.replace(temporary, target)
-                finally:
-                    temporary.unlink(missing_ok=True)
+            publish_wallpaper(target, raw, named=named)
         return dict(originalPath=str(target), originalFormat=extension, contentSha256=digest)
     finally:
         if stage is not None:

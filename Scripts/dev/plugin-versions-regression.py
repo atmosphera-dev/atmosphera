@@ -140,11 +140,13 @@ def check_store(workspace, source):
 
     receipt = (folder / ".versions.json").read_bytes()
     cases = (("panel", "missing.qml"), ("settings", "as-directory"),
-             ("wallpapers", "Panel.qml"), ("icons", "as-directory"),
+             ("wallpapers", "."), ("wallpapers", "manifest.json"),
+             ("wallpapers", "Directory.qml"), ("wallpapers", "Missing.qml"), ("icons", "as-directory"),
              ("desktopWidgetSettings", False))
     for entry, value in cases:
         manifest = publish(catalog, "6.0.0", "invalid")
         (catalog / key / "as-directory").mkdir(exist_ok=True)
+        (catalog / key / "Directory.qml").mkdir(exist_ok=True)
         manifest["entryPoints"][entry] = value
         (catalog / key / "manifest.json").write_text(json.dumps(manifest))
         result = run("stage", key, snapshot)
@@ -157,14 +159,14 @@ def check_store(workspace, source):
 
     literal_catalog = workspace / "source with 'quote' and %"
     literal_manifest = publish(literal_catalog, "7.0.0", "literal")
-    literal_manifest["entryPoints"]["wallpapers"] = "."
+    literal_manifest["entryPoints"]["wallpapers"] = "Panel.qml"
     literal_manifest["entryPoints"]["futureEntry"] = {"format": "unknown"}
     (literal_catalog / key / "as-directory").mkdir()
     (literal_catalog / key / "manifest.json").write_text(json.dumps(literal_manifest))
     local_url = "file://" + str(literal_catalog)
     local_snapshot = json.dumps({"kind": "local", "path": str(literal_catalog)})
     check("resolve keeps an unescaped literal path", lambda row: row == json.loads(local_snapshot), run("resolve", local_url))
-    check("valid directory entry and unknown entry preserved on a literal path",
+    check("valid wallpaper view and unknown entry preserved on a literal path",
           lambda row: row["entryPoints"] == literal_manifest["entryPoints"], run("stage", key, local_snapshot))
     check("catalog and payload share literal local path handling",
           lambda row: row["plugins"][0]["version"] == "7.0.0", run("catalog", local_snapshot))

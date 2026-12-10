@@ -7,7 +7,8 @@ function run(types, places, colors, schemes, report, same) {
     report("icons.group." + type, types.groups[types.group(type)].includes(type), types.group(type));
   }
   same("icons.basename-precedes-extension", types.fileType("CMakeLists.txt"), "code");
-  same("icons.preview-independent", [types.fileType("Photo.heic"), types.previewKind("Photo.heic")], ["image", "none"]);
+  same("icons.preview-independent", [types.fileType("Book.cbz"), types.previewKind("Book.cbz")], ["ebook", "none"]);
+  same("icons.heic-preview", [types.fileType("Photo.heic"), types.previewKind("Photo.heic")], ["image", "image"]);
   same("icons.directory-precedence", types.artwork("folder.pdf", true, "/example").type, "folder");
   same("icons.hidden", [types.isHidden(".folder"), types.isHidden(".secret.md"), types.isHidden("visible.txt")], [true, true, false]);
   var mounts = types.parseMounts("1 0 0:1 / / rw - ext4 /dev/vda rw\n2 1 0:2 / /network\\040share rw - cifs //server/share rw\n3 2 0:3 / /network\\040share/local rw - ext4 /dev/vdb rw\n");
