@@ -67,11 +67,14 @@ QtObject {
 
   function downloadResult(path, success, detail) {
     const ok = success === true && typeof path === "string" && path !== "";
-    return {
+    const result = {
       ok: ok,
       path: ok ? path : "",
       error: ok ? "" : detail?.reason || "Could not save the wallpaper"
     };
+    if (!ok && detail?.code)
+      result.code = detail.code;
+    return result;
   }
 
   function downloadBasename(fileName) {
@@ -79,7 +82,11 @@ QtObject {
     return basename && basename !== "." && basename !== ".." && !/[\x00-\x1f\x7f]/.test(basename) ? basename : "";
   }
 
-  function download(url: string, fileName: string, onDone): void {
+  function isExpectedSha256(value) {
+    return typeof value === "string" && /^[0-9a-fA-F]{64}$/.test(value);
+  }
+
+  function download(url: string, fileName: string, onDone, sha256): void {
     let pending = typeof onDone === "function";
     function settle(path, ok, detail) {
       if (!pending)
@@ -96,7 +103,12 @@ QtObject {
       Qt.callLater(settle, "", false, {
                      reason: "Invalid wallpaper file name"
                    });
-    else if (!root.downloadRoute || root.downloadRoute(url, basename, settle) === false)
+    else if (sha256 !== undefined && !root.isExpectedSha256(sha256))
+      Qt.callLater(settle, "", false, {
+                     code: "invalid-checksum",
+                     reason: "Expected a 64-digit wallpaper SHA-256"
+                   });
+    else if (!root.downloadRoute || root.downloadRoute(url, basename, settle, sha256) === false)
       Qt.callLater(settle, "", false, {
                      reason: "Wallpaper downloads are not available here"
                    });

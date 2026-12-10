@@ -1867,6 +1867,7 @@
       "store-selection-conflict": "The installed plugin selection could not be read safely.",
       "store-cleanup-pending": "Plugin removal is incomplete. Check file permissions and retry uninstalling.",
       "store-internal": "The plugin operation could not finish. See the shell log for details.",
+      "store-checksum-mismatch": "The wallpaper did not match its expected checksum and was not saved.",
       "store-worker-launch": "The plugin worker could not start.",
       "store-worker-crash": "The plugin worker stopped unexpectedly.",
       "store-protocol-malformed": "The plugin worker returned an invalid result.",

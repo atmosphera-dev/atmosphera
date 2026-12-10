@@ -16,9 +16,9 @@ import qs.Services.UI
 Singleton {
   id: root
 
-  function downloadWallpaper(url, fileName, complete) {
+  function downloadWallpaper(url, fileName, complete, expectedSha256 = "") {
     const directory = Settings.preprocessPath(Settings.data.wallpaper.directory) || Settings.defaultWallpapersDirectory;
-    return ImageCacheService.retainImage(url, directory, complete, false, fileName);
+    return ImageCacheService.retainImage(url, directory, complete, false, fileName, expectedSha256);
   }
 
   readonly property ListModel fillModeModel: ListModel {}

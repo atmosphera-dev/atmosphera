@@ -2246,12 +2246,31 @@ Singleton {
                   currentRoute: screenName => WallpaperService.getWallpaper(screenName, true)
                   snapshotRoute: () => WallpaperService.wallpaperSnapshot()
                   requestRoute: (path, target, settle) => WallpaperOutput.forwardRequest(WallpaperService.changeWallpaper, path, target, settle)
-                  downloadRoute: WallpaperService.downloadWallpaper
+                  downloadRoute: api.downloadWallpaper
                   favoriteRoute: WallpaperService.favoriteEntryForPath
                   favoritePaths: WallpaperService.favoritePaths()
                   favoriteAppearance: Settings.data.colorSchemes.darkMode ? "dark" : "light"
                   favoriteLinkedAppearances: Settings.data.wallpaper.linkLightAndDarkWallpapers
                   setFavoriteRoute: api.setWallpaperFavorite
+                }
+                function downloadWallpaper(url, fileName, complete, sha256) {
+                  if (sha256 === undefined)
+                    return WallpaperService.downloadWallpaper(url, fileName, complete);
+                  const report = Registry.beginStoreOperation("wallpaper-download", api.pluginId);
+                  return WallpaperService.downloadWallpaper(url, fileName, function settled(path, ok, detail) {
+                    const mismatch = detail?.code === "checksum-mismatch";
+                    const outcome = {
+                      ok: ok,
+                      phase: "retain",
+                      code: ok ? "ok" : (mismatch ? detail.code : "runtime"),
+                      detail: ok ? "" : detail?.reason
+                    };
+                    const presentation = OperationReporter.report(report, outcome);
+                    complete(path, ok, mismatch ? {
+                                                    code: detail.code,
+                                                    reason: I18n.tr(presentation.messageKey, presentation.params)
+                                                  } : detail);
+                  }, sha256);
                 }
                 property Connections wallpaperEvents: Connections {
                   id: wallpaperEventConnection

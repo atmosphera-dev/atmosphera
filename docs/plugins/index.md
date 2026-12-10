@@ -776,10 +776,14 @@ or invoking its CLI from a plugin. The shell still owns admission and display.
   output-scope request is allowed only when the panel targets that one output.
   A conflicting target settles with `{ok: false, reason: "target-conflict"}`
   without applying the image anywhere.
-- `download(url, fileName, onDone)` saves a validated HTTP(S) image in the
+- `download(url, fileName, onDone, sha256?)` saves a validated HTTP(S) image in the
   user's wallpaper folder without applying it. Only the basename of `fileName`
   is used. A file with the same name and bytes can be reused; other existing
   files are not replaced. The callback receives `{ok, path, error}` once.
+  Optionally pass a 64-digit hexadecimal SHA-256. The shell checks the exact
+  retained bytes before publishing the file. A mismatch returns
+  `code: "checksum-mismatch"` without writing a file; an invalid digest returns
+  `code: "invalid-checksum"`. Retry can use the same name after a mismatch.
   On success `path` is an absolute local path and `error` is empty. On failure
   `path` is empty and `error` describes the failure. Use `request` to apply the
   saved image; plugins do not write into the wallpaper folder themselves.

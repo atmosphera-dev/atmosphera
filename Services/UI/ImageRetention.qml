@@ -14,6 +14,7 @@ Scope {
   required property string key
   required property var completed
   property string fileName: ""
+  property string expectedSha256: ""
   property bool videoFrame: false
   property string _stageDirectory: ""
   property string _stage: key + ".png"
@@ -140,6 +141,8 @@ Scope {
     };
     if (fileName)
       packet.fileName = fileName;
+    if (expectedSha256)
+      packet.expectedSha256 = expectedSha256;
     if (_stageDirectory)
       packet.stage = _stage;
     else

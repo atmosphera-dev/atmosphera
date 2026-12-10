@@ -118,11 +118,12 @@ Singleton {
     };
   }
 
-  function retainImage(source, directory, callback, notification = false, fileName = "") {
+  function retainImage(source, directory, callback, notification = false, fileName = "", expectedSha256 = "") {
     const request = retention.createObject(root, {
                                              source: String(source),
                                              destinationDirectory: String(directory),
                                              fileName: fileName,
+                                             expectedSha256: expectedSha256,
                                              completed: callback,
                                              key: String(++_sequence),
                                              notification: notification,
