@@ -7,7 +7,9 @@ import Quickshell.Io
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import "../../Helpers/PluginProfileMigration.js" as PluginProfileMigration
 import "../../Helpers/PluginSourceIdentity.js" as SourceIdentity
+import "PluginOperationReporter.js" as OperationReporter
 import "PluginRetirement.js" as PluginRetirement
+import "PluginStoreOutcome.js" as StoreOutcome
 import qs.Commons
 
 Singleton {
@@ -74,6 +76,10 @@ Singleton {
   function generateSourceHash(sourceUrl) {
     const url = root._canonicalSourceUrl(sourceUrl);
     return SourceIdentity.sourceHash(url === root.officialSourceUrl ? root._legacyOfficialSourceUrl : url);
+  }
+
+  function sourceReportId(url) {
+    return "source:" + root.generateSourceHash(url);
   }
 
   // Generate composite key: plain ID for null/empty URLs (local-only
@@ -345,7 +351,7 @@ Singleton {
       for (var j = 0; j < root.pluginSources.length; j++) {
         var bsrc = root.pluginSources[j];
         if (bsrc.url === legacyBuiltinUrl) {
-          Logger.w("PluginRegistry", "Self-healing stale Built-in source path:", bsrc.url, "→", root.builtinSourceUrl);
+          Logger.w("PluginRegistry", "Self-healing stale Built-in source path:", root.sourceReportId(bsrc.url));
           bsrc.url = root.builtinSourceUrl;
           needsSave = true;
         }
@@ -474,8 +480,7 @@ Singleton {
       return;
     }
     root._runInstallStore(["protected-migration-keys"], function prepareLegacyMigrations(keys, error) {
-      if (error || !Array.isArray(keys)) {
-        Logger.e("PluginRegistry", "Could not check installs before legacy migrations:", error);
+      if (error) {
         done();
         return;
       }
@@ -530,7 +535,6 @@ Singleton {
                                  });
     root._runInstallStore(["migrate-wallpapers", key, Quickshell.shellPath("builtin/plugins"), Settings.cacheDir + "wallpapers.json"].concat(plan.replace), function retargeted(receipt, error) {
       if (error) {
-        Logger.e("PluginRegistry", "v7 migration: could not replace the built-in wallpapers:", error);
         done();
         return;
       }
@@ -546,7 +550,7 @@ Singleton {
           Logger.e("PluginRegistry", "v7 migration: could not persist wallpaper settings; will retry next start");
         done();
       });
-    }, input);
+    }, null, input);
   }
 
   function _finishWallpaperRetarget(key, localKey, plan, receipt) {
@@ -1166,9 +1170,7 @@ Singleton {
     manifests.forEach(function (entry) {
       var key = root.generateCompositeKey(entry.manifestId, sourceUrl);
       root._runInstallStore(["seed", key, sourceUrl], function (result, error) {
-        if (error) {
-          Logger.e("PluginRegistry", "Could not seed", key, error);
-        } else {
+        if (!error) {
           states.push({
                         id: entry.manifestId,
                         enabled: entry.defaultEnabled
@@ -1237,23 +1239,47 @@ Singleton {
 
   // The storage process owns on-disk selection. Runtime callers publish its
   // receipt instead of discovering a load path independently.
-  function _runInstallStore(args, callback, input = null) {
+  function _logStoreOperation(level, message) {
+    if (level === "error")
+      Logger.e("PluginStore", message);
+    else if (level === "warning")
+      Logger.w("PluginStore", message);
+    else
+      Logger.i("PluginStore", message);
+  }
+
+  function beginStoreOperation(kind, pluginId) {
+    return OperationReporter.begin(kind, pluginId, root._logStoreOperation);
+  }
+
+  function beginSourceStoreOperation(kind, url) {
+    return root.beginStoreOperation(kind, root.sourceReportId(url));
+  }
+
+  function fetchSourceCatalog(url, callback) {
+    const report = root.beginSourceStoreOperation("catalog", url);
+    root._runInstallStore(["catalog-source", url], function (value, error, outcome) {
+      OperationReporter.report(report, outcome);
+      callback(value?.catalog ?? null, error, value?.snapshot ?? null);
+    }, report);
+  }
+
+  function stagePluginSource(url, snapshot, pluginKeys, callback, report) {
+    root._runInstallStore(["stage-source", JSON.stringify(snapshot || url || "")].concat(pluginKeys), function (value, error, outcome) {
+      callback(value?.rows ?? null, error, outcome);
+    }, report);
+  }
+
+  function _runInstallStore(args, callback, operation = null, input = null) {
+    const report = operation || root.beginStoreOperation(args[0], args[1] || "");
     var command = ["python3", Quickshell.shellPath("Scripts/python/plugin-install-store.py"), args[0], root.pluginsDir].concat(args.slice(1));
     OwnedProcess.run(root, command, input, function (result) {
-      if (!result.success) {
-        callback(null, result.stderr.trim() || result.error);
-        return;
-      }
-      if (result.stderr.trim())
-        Logger.w("PluginRegistry", result.stderr.trim());
-      var receipt;
-      try {
-        receipt = JSON.parse(result.stdout);
-      } catch (error) {
-        callback(null, String(error));
-        return;
-      }
-      callback(receipt, null);
+      const outcome = StoreOutcome.classifyProcessResult(args[0], result, args.slice(1));
+      if (operation)
+        report.outcomes.push(outcome);
+      else
+        OperationReporter.report(report, outcome);
+      callback(outcome.ok ? outcome.value : null, outcome.ok ? null : outcome, outcome);
     });
   }
 
@@ -1274,8 +1300,6 @@ Singleton {
     const preservedKeys = [...preserved].map(key => "--preserve=" + key);
     const retiredKeys = Object.keys(root.pluginStates).filter(key => root.pluginStates[key].retiredWallpaperPack === true).map(key => "--retired=" + key);
     root._runInstallStore([root._initialPluginScan ? "bootstrap" : "scan", Quickshell.shellPath("builtin/plugins")].concat(builtinKeys, preservedKeys, retiredKeys), function (rows, error) {
-      if (error)
-        Logger.e("PluginRegistry", "Could not scan plugin installs:", error);
       const current = !error && generation === root._scanGeneration;
       if (current) {
         root._initialPluginScan = false;
@@ -1503,7 +1527,7 @@ Singleton {
     url = root._canonicalSourceUrl(url);
     for (var i = 0; i < root.pluginSources.length; i++) {
       if (root.pluginSources[i].url === url) {
-        Logger.w("PluginRegistry", "Source already exists:", url);
+        Logger.w("PluginRegistry", "Source already exists:", root.sourceReportId(url));
         return false;
       }
     }
@@ -1532,13 +1556,13 @@ Singleton {
     }
 
     if (newSources.length === root.pluginSources.length) {
-      Logger.w("PluginRegistry", "Source not found:", url);
+      Logger.w("PluginRegistry", "Source not found:", root.sourceReportId(url));
       return false;
     }
 
     root.pluginSources = newSources;
     save();
-    Logger.i("PluginRegistry", "Removed plugin source:", url);
+    Logger.i("PluginRegistry", "Removed plugin source:", root.sourceReportId(url));
     return true;
   }
 
@@ -1547,7 +1571,7 @@ Singleton {
     oldUrl = root._canonicalSourceUrl(oldUrl);
     url = root._canonicalSourceUrl(url);
     if (oldUrl !== url && root.pluginSources.some(source => source.url === url)) {
-      Logger.w("PluginRegistry", "Source already exists:", url);
+      Logger.w("PluginRegistry", "Source already exists:", root.sourceReportId(url));
       return false;
     }
     var newSources = [];
@@ -1569,7 +1593,7 @@ Singleton {
     }
     root.pluginSources = newSources;
     save();
-    Logger.i("PluginRegistry", "Edited plugin source:", name, url);
+    Logger.i("PluginRegistry", "Edited plugin source:", name, root.sourceReportId(url));
     return true;
   }
 
@@ -1590,13 +1614,13 @@ Singleton {
     }
 
     if (!found) {
-      Logger.w("PluginRegistry", "Source not found:", url);
+      Logger.w("PluginRegistry", "Source not found:", root.sourceReportId(url));
       return false;
     }
 
     root.pluginSources = newSources;
     save();
-    Logger.i("PluginRegistry", "Source", url, enabled ? "enabled" : "disabled");
+    Logger.i("PluginRegistry", "Source", root.sourceReportId(url), enabled ? "enabled" : "disabled");
     return true;
   }
 

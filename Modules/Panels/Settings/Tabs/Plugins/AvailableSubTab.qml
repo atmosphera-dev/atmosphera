@@ -377,14 +377,6 @@ ColumnLayout {
                                  });
         // Auto-enable the plugin after installation (use registered key which may be composite)
         Service.enablePlugin(registeredKey);
-      } else {
-        root.feedback?.showToast(root, {
-                                   kind: "error",
-                                   title: I18n.tr("panels.plugins.title"),
-                                   description: I18n.tr("panels.plugins.install-error", {
-                                                          "error": error || "Unknown error"
-                                                        })
-                                 });
       }
     });
   }

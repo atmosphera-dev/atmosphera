@@ -71,7 +71,7 @@ ColumnLayout {
   // Update All button
   NButton {
     property int updateCount: Object.keys(Service.pluginUpdates).length
-    property bool isUpdating: false
+    property bool isUpdating: Service.updatingAllPlugins
 
     text: I18n.tr("panels.plugins.update-all", {
                     "count": updateCount
@@ -82,35 +82,7 @@ ColumnLayout {
     backgroundColor: AtmoColor.mPrimary
     textColor: AtmoColor.mOnPrimary
     Layout.fillWidth: true
-    onClicked: {
-      isUpdating = true;
-      var pluginIds = Object.keys(Service.pluginUpdates);
-      var currentIndex = 0;
-
-      function updateNext() {
-        if (currentIndex >= pluginIds.length) {
-          isUpdating = false;
-          root.feedback?.showToast(root, {
-                                     kind: "notice",
-                                     title: I18n.tr("panels.plugins.title"),
-                                     description: I18n.tr("panels.plugins.update-all-success")
-                                   });
-          return;
-        }
-
-        var pluginId = pluginIds[currentIndex];
-        currentIndex++;
-
-        Service.updatePlugin(pluginId, function (success, error) {
-          if (!success) {
-            Logger.w("InstalledSubTab", "Failed to update", pluginId + ":", error);
-          }
-          Qt.callLater(updateNext);
-        });
-      }
-
-      updateNext();
-    }
+    onClicked: Service.updateAllPlugins()
   }
 
   // Installed plugins list
@@ -302,15 +274,6 @@ ColumnLayout {
                                                                       "version": pversion
                                                                     })
                                              });
-                  } else {
-                    root.feedback?.showToast(root, {
-                                               kind: "error",
-                                               title: I18n.tr("panels.plugins.title"),
-                                               description: I18n.tr("panels.plugins.update-error", {
-                                                                      "plugin": pname,
-                                                                      "error": error || "Unknown error"
-                                                                    })
-                                             });
                   }
                 });
               }
@@ -455,7 +418,7 @@ ColumnLayout {
             NText {
               objectName: "plugin-load-error-" + modelData.compositeKey
               property var errorInfo: Service.getPluginError(modelData.compositeKey)
-              text: errorInfo ? errorInfo.error : ""
+              text: errorInfo?.presentation ? Service.pluginOperationMessage(errorInfo.presentation) : errorInfo?.error || ""
               font.pointSize: Style.fontSizeXXS
               color: AtmoColor.mError
               wrapMode: Text.WordWrap
@@ -565,14 +528,6 @@ ColumnLayout {
                                    title: I18n.tr("panels.plugins.title"),
                                    description: I18n.tr("panels.plugins.uninstall-success", {
                                                           "plugin": pluginName
-                                                        })
-                                 });
-      } else {
-        root.feedback?.showToast(root, {
-                                   kind: "error",
-                                   title: I18n.tr("panels.plugins.title"),
-                                   description: I18n.tr("panels.plugins.uninstall-error", {
-                                                          "error": error || "Unknown error"
                                                         })
                                  });
       }

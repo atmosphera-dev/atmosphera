@@ -57,13 +57,14 @@ def exercise(shell, output, env, mode):
                        ATMOSPHERA_CACHE_DIR=str(cache) + "/", ATMOSPHERA_STATE_DIR=str(state) + "/",
                        ATMOSPHERA_SETTINGS_FILE=str(config / "settings.json"))
     before, failure = boot(shell, case, "failed-cutover", mode, environment)
-    require(before[:3] == [6, False, False] and "Is a directory" in failure, failure)
+    failed_receipts = [line for line in failure.splitlines() if "operation=migrate-wallpapers" in line and "code=filesystem" in line]
+    require(before[:3] == [6, False, False] and len(failed_receipts) == 1 and "Is a directory" in failed_receipts[0], failure)
     fault.rmdir()
     after, retry = boot(shell, case, "retried-cutover", "retry", environment)
     intended = False if mode == "explicit-disable" else True
     require(after == [7, True, intended, True, intended], "retry lost enablement: " + repr(after))
     require(before[3:] == [None, False if mode == "explicit-disable" else None], "implicit disabled states were persisted")
-    require("v7 migration: could not replace" not in retry, retry)
+    require(not any("operation=migrate-wallpapers" in line and "code=filesystem" in line for line in retry.splitlines()), retry)
 
 
 if __name__ == "__main__":

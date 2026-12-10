@@ -194,9 +194,10 @@ class Probe:
         selector = "local:" + PLUGIN
         installs = Path(self.env["XDG_CONFIG_HOME"]) / "atmosphera/plugins"
         store = ["python3", "-B", str(self.shell / "Scripts/python/plugin-install-store.py")]
-        staged = subprocess.run([*store, "stage", str(installs), PLUGIN, urls[0]], check=True,
+        snapshot = subprocess.check_output([*store, "resolve", str(installs), urls[0]], text=True, timeout=10)
+        staged = subprocess.run([*store, "stage", str(installs), PLUGIN, json.dumps(json.loads(snapshot)["value"])], check=True,
                                 capture_output=True, text=True, timeout=10)
-        version = json.loads(staged.stdout)["version"]
+        version = json.loads(staged.stdout)["value"]["version"]
         subprocess.run([*store, "activate", str(installs), PLUGIN, version, ""], check=True,
                        capture_output=True, timeout=10)
 

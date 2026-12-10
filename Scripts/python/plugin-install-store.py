@@ -1,18 +1,24 @@
 #!/usr/bin/env python3
 """Disk operations for installed plugin versions and per-plugin data."""
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, redirect_stderr
 import fcntl
 from hashlib import sha256
+import io
 import json
+import math
 import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import stat
-import subprocess
 import sys
 import tempfile
-from urllib.parse import urlsplit
+import traceback
+
+sys.dont_write_bytecode = True
+from plugin_source_snapshot import (CATALOG_PATH, SourceCancelled, StoreFailure, cancel_source, check_cancelled,
+                                    local_source_io, materialized, prepared_source, read_pinned_catalog, resolve, validate_snapshot)
 
 from src.filechooser.profile_migration import retarget_profile as retarget_chooser_profile
 from src.wallpaper_migration import rewrite_builtin_wallpaper_paths
@@ -34,22 +40,54 @@ FILE_ENTRIES = {
     "main", "barWidget", "desktopWidget", "controlCenterWidget", "launcherProvider",
     "lockScreen", "panel", "settings", "desktopWidgetSettings", "icons", "wallpapers",
 }
+ACTIONS = {"activate", "bootstrap", "capture-ack", "capture-hold", "capture-release", "catalog", "catalog-source",
+           "ensure-data", "migrate-wallpapers", "protected-migration-keys", "read", "remove", "resolve", "rollback",
+           "scan", "seed", "stage", "stage-source"}
 LEGACY_WALLPAPER_PACK = "legacy-wallpaper-pack"
 
 
+def finite_json_number(literal):
+    value = float(literal)
+    # Python accepts NaN/Infinity extensions and can overflow a JSON exponent.
+    # Neither may enter data that will be returned to the shell as JSON.
+    if not math.isfinite(value):
+        raise ValueError("JSON contains a non-finite number")
+    return value
+
+
+def decode_store_json(raw):
+    return json.loads(raw, parse_constant=finite_json_number, parse_float=finite_json_number)
+
+
 def read_json(file):
-    return json.loads(file.read_text(encoding="utf-8"))
+    return decode_store_json(file.read_text(encoding="utf-8"))
+
+
+def decode_source_request(raw, *, allow_url=False):
+    try:
+        value = decode_store_json(raw)
+    except (TypeError, ValueError) as error:
+        raise StoreFailure("source-rejected", "Invalid source descriptor JSON", "acquire") from error
+    return value if allow_url and isinstance(value, str) else validate_snapshot(value)
 
 
 def payload_manifest(path, key, version=None):
-    manifest = read_json(path / "manifest.json")
+    try:
+        with local_source_io():
+            manifest = read_json(path / "manifest.json")
+    except SourceCancelled:
+        raise
+    except (FileNotFoundError, NotADirectoryError, IsADirectoryError, ValueError) as error:
+        raise StoreFailure("payload-invalid", str(error)) from error
     if not isinstance(manifest, dict) or manifest.get("id") != key.split(":")[-1]:
-        raise ValueError(f"Manifest ID does not match {key}")
+        raise StoreFailure("payload-invalid", f"Manifest ID does not match {key}")
     actual = manifest.get("version")
-    if not isinstance(actual, str) or not VERSION.fullmatch(actual) or version not in (None, actual):
-        raise ValueError(f"Invalid manifest version for {key}: {actual}")
+    if not isinstance(actual, str) or not VERSION.fullmatch(actual):
+        raise StoreFailure("payload-invalid", f"Invalid manifest version for {key}: {actual}")
+    if version not in (None, actual):
+        raise StoreFailure("version-mismatch", f"Expected {version} for {key}, found {actual}")
     if any(not manifest.get(field) for field in ("name", "author", "description")) or not isinstance(manifest.get("entryPoints"), dict):
-        raise ValueError(f"Incomplete manifest for {key}")
+        raise StoreFailure("payload-invalid", f"Incomplete manifest for {key}")
     return manifest
 
 
@@ -69,65 +107,50 @@ def is_legacy_wallpaper_pack(payload, manifest):
 def admitted_manifest(path, key, version=None):
     manifest = payload_manifest(path, key, version)
     if is_legacy_wallpaper_pack(path, manifest):
-        raise ValueError(f"{key}: wallpapers must name a QML view")
+        raise StoreFailure("payload-invalid", f"{key}: wallpapers must name a QML view")
     root = path.resolve()
     for entry, relative in manifest["entryPoints"].items():
         if entry not in FILE_ENTRIES:
             continue  # Unknown entry points belong to newer/different shells.
         if not isinstance(relative, str) or not relative.strip() or "\x00" in relative:
-            raise ValueError(f"{key}: {entry} must name a relative file")
+            raise StoreFailure("payload-invalid", f"{key}: {entry} must name a relative file")
         target = Path(relative)
         if target.is_absolute() or ".." in target.parts:
-            raise ValueError(f"{key}: {entry} must name a relative file inside its version")
+            raise StoreFailure("payload-invalid", f"{key}: {entry} must name a relative file inside its version")
         if entry == "wallpapers" and target.suffix != ".qml":
-            raise ValueError(f"{key}: wallpapers must name a QML view")
+            raise StoreFailure("payload-invalid", f"{key}: wallpapers must name a QML view")
         target = root / target
         if not target.resolve().is_relative_to(root) or not target.is_file():
-            raise ValueError(f"{key}: {entry} is not a file inside its version: {relative}")
+            raise StoreFailure("payload-invalid", f"{key}: {entry} is not a file inside its version: {relative}")
     return manifest
 
 
-@contextmanager
-def acquired_source(source, entry, scratch_root=None):
-    if not source or not source.strip():
-        raise ValueError("Missing URL for plugin source")
-    if source.startswith("file://"):
-        # This is the shell's literal local-path spelling, not URI decoding.
-        path = Path(source[7:])
-        if not path.is_absolute() or not path.is_dir():
-            raise ValueError("Missing URL or invalid local plugin source directory")
-        yield path / entry
-        return
-    source = source.strip()
-    if any(ord(char) < 32 or ord(char) == 127 for char in source):
-        raise ValueError("Invalid plugin source URL")
-    if "://" in source:
-        url = urlsplit(source)
-        valid = url.scheme in ("https", "http", "ssh", "git", "git+ssh", "ssh+git") and bool(url.hostname and url.path)
-    else:
-        # Git supports scp-like SSH syntax and on-disk repositories as well.
-        valid = not source.startswith("-") and (
-            Path(source).is_dir() or re.fullmatch(r"(?:[^\s/@:]+@)?(?:[^\s/:]+|\[[0-9a-fA-F:]+\]):[^:].*", source))
-    if not valid:
-        raise ValueError("Unsupported plugin source URL")
-    with tempfile.TemporaryDirectory(dir=scratch_root, prefix=".plugin-source-") as scratch:
-        repo = Path(scratch) / "repo"
-        env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
-        subprocess.run(["git", "-c", "protocol.allow=never", "-c", "protocol.file.allow=always", "-c", "protocol.http.allow=always",
-                        "-c", "protocol.https.allow=always", "-c", "protocol.ssh.allow=always", "-c", "protocol.git.allow=always",
-                        "clone", "--filter=blob:none", "--sparse", "--depth=1", "--quiet", "--", source, repo],
-                       env=env, check=True, timeout=45)
-        if entry != "registry.json":
-            subprocess.run(["git", "-C", repo, "sparse-checkout", "set", "--", entry], env=env, check=True, timeout=30)
-        yield repo / entry
+def read_catalog(snapshot, repo=None):
+    try:
+        data = decode_store_json(read_pinned_catalog(snapshot, repo).decode("utf-8"))
+    except SourceCancelled:
+        raise
+    except (FileNotFoundError, NotADirectoryError, IsADirectoryError, ValueError) as error:
+        raise StoreFailure("catalog-invalid", str(error)) from error
+    if not isinstance(data, dict) or not isinstance(data.get("plugins"), list):
+        raise StoreFailure("catalog-invalid", "Catalog must have a plugins array")
+    ids = set()
+    for plugin in data["plugins"]:
+        if (not isinstance(plugin, dict) or not isinstance(plugin.get("id"), str)
+                or not re.fullmatch(r"[a-zA-Z0-9_-]+", plugin["id"])
+                or not isinstance(plugin.get("version"), str) or plugin["id"] in ids):
+            raise StoreFailure("catalog-invalid", "Invalid or duplicate plugin in catalog")
+        ids.add(plugin["id"])
+    check_cancelled()
+    return data
 
 
 def version_path(folder, version):
     if not isinstance(version, str) or not VERSION.fullmatch(version):
-        raise ValueError(f"Invalid version in selection for {folder.name}")
+        raise StoreFailure("selection-conflict", f"Invalid version in selection for {folder.name}")
     path = folder / version
     if path.is_symlink():
-        raise ValueError(f"Version directory is not an owned copy: {path}")
+        raise StoreFailure("selection-conflict", f"Version directory is not an owned copy: {path}")
     return path
 
 
@@ -136,13 +159,15 @@ def selection(folder):
         data = read_json(folder / SELECTION)
     except FileNotFoundError:
         return {"active": None, "previous": None}
+    except ValueError as error:
+        raise StoreFailure("selection-conflict", str(error)) from error
     if not isinstance(data, dict) or not {"active", "previous"} <= data.keys():
-        raise ValueError(f"Invalid selection for {folder.name}")
+        raise StoreFailure("selection-conflict", f"Invalid selection for {folder.name}")
     for field in ("active", "previous", "bundled"):
         if data.get(field) is not None:
             version_path(folder, data[field])
     if "cleanupPending" in data and (data["cleanupPending"] is not True or data["active"] is not None or data["previous"] is not None):
-        raise ValueError(f"Invalid pending uninstall for {folder.name}")
+        raise StoreFailure("selection-conflict", f"Invalid pending uninstall for {folder.name}")
     return data
 
 
@@ -284,10 +309,10 @@ def install_transaction(folder):
     fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise ValueError(f"Install lock is not a regular file: {lock}")
+            raise StoreFailure("filesystem", f"Install lock is not a regular file: {lock}")
         fcntl.flock(fd, fcntl.LOCK_EX)
         if folder.is_symlink():
-            raise ValueError(f"Install key is not an owned directory: {folder.name}")
+            raise StoreFailure("filesystem", f"Install key is not an owned directory: {folder.name}")
         yield
     finally:
         os.close(fd)
@@ -297,9 +322,9 @@ def ensure_data(folder):
     with install_transaction(folder):
         data = folder / "data"
         if selection(folder)["active"] is None:
-            raise ValueError(f"No installed version for {folder.name}")
+            raise StoreFailure("selection-conflict", f"No installed version for {folder.name}")
         if data.is_symlink():
-            raise ValueError(f"Plugin data directory is not an owned directory: {data}")
+            raise StoreFailure("filesystem", f"Plugin data directory is not an owned directory: {data}")
         data.mkdir(mode=0o700, exist_ok=True)
 
 
@@ -317,10 +342,10 @@ def finish_removal(folder, selected):
                 shutil.rmtree(data)
             else:
                 data.unlink()
+        del selected["cleanupPending"]
+        publish(folder, selected)
     except OSError as err:
-        raise RuntimeError(f"Could not remove plugin data directory {data}: {err}") from err
-    del selected["cleanupPending"]
-    publish(folder, selected)
+        raise StoreFailure("cleanup-pending", f"Could not complete removal of {data}: {err}") from err
 
 
 def remove(folder):
@@ -355,12 +380,14 @@ def stage_payload(folder, payload, selected):
         staged, source = folder / RETAINED_STAGE, retained
     with tempfile.TemporaryDirectory(dir=folder, prefix=".download-") as scratch:
         target = Path(scratch) / "payload"
-        shutil.copytree(source, target, symlinks=True, ignore=lambda path, names: {"settings.json"} if source == payload and Path(path) == source else set())
+        with local_source_io():
+            shutil.copytree(source, target, symlinks=True, ignore=lambda path, names: {"settings.json"} if source == payload and Path(path) == source else set())
         # An absolute or escaping link defeats the version-root identity.
         for file in target.rglob("*"):
             if file.is_symlink() and (os.path.isabs(file.readlink()) or not file.resolve().is_relative_to(target.resolve())):
-                raise ValueError(f"Plugin resource symlink escapes its version: {file.relative_to(target)}")
+                raise StoreFailure("payload-invalid", f"Plugin resource symlink escapes its version: {file.relative_to(target)}")
         manifest = admitted_manifest(target, folder.name, version)
+        check_cancelled()
         target.rename(staged)
         return manifest
 
@@ -370,11 +397,11 @@ def select_version(folder, selected, version, capture=()):
     if capture:
         token, raw_pid, old, new = capture
         if (selected["active"], version) != (old, new) or old == new:
-            raise ValueError("Installed selection changed after update claim")
+            raise StoreFailure("selection-conflict", "Installed selection changed after update claim")
         pid = int(raw_pid)
         start = process_start(pid)
         if start is None:
-            raise ValueError("Update claim belongs to an exited shell")
+            raise StoreFailure("selection-conflict", "Update claim belongs to an exited shell")
     if selected["active"] != version:
         # All paths that select a new lifetime (including migrations) must
         # finish a prior uninstall before exposing any runtime data path.
@@ -398,7 +425,7 @@ def select_staged(folder, selected, version, *, bundled=False, capture=()):
     target = version_path(folder, version)
     if staged.exists():
         if target.exists():
-            raise ValueError(f"Version selection changed after staging: {folder.name} {version}")
+            raise StoreFailure("selection-conflict", f"Version selection changed after staging: {folder.name} {version}")
         admitted_manifest(staged, folder.name, version)
         staged.rename(target)
     elif snapshot.exists():
@@ -533,9 +560,8 @@ def migrate_wallpapers(root, folder, builtin, cache_path, old_keys, settings=(),
     if not re.fullmatch(r"[a-f0-9]{6}", new_hash) or new_id != "builtin-wallpapers" or any(
         key != f"{new_hash}:atmosphera-wallpapers" for key in old_keys
     ):
-        raise ValueError("Invalid built-in wallpaper migration keys")
-    if unsupported_wallpaper_row(folder) is not None:
-        raise ValueError(LEGACY_WALLPAPER_PACK)
+        raise StoreFailure("payload-invalid", "Invalid built-in wallpaper migration keys")
+    refuse_legacy_wallpaper_pack(folder)
     old = {root / key for key in old_keys}
     root.mkdir(parents=True, exist_ok=True)
     local_disk_seeded = seed_disk and seed_local_disk(root, new_hash, builtin)
@@ -640,11 +666,52 @@ def scan(root, builtin, keys, cold, preserved=(), retired=()):
     return output
 
 
-def main(action, directory, *args, migration_input=None):
+def refuse_legacy_wallpaper_pack(folder):
+    if unsupported_wallpaper_row(folder) is not None:
+        raise StoreFailure("payload-invalid", LEGACY_WALLPAPER_PACK)
+
+
+def stage_key(root, key, snapshot, repo=None, *, seed=False):
+    folder = root / key
+    refuse_legacy_wallpaper_pack(folder)
+    with materialized(snapshot, key.split(":")[-1], root, repo=repo) as payload, install_transaction(folder):
+        folder.mkdir(exist_ok=True)
+        if seed and ((folder / SELECTION).exists() or (folder / "manifest.json").exists()):
+            return None
+        selected = selection(folder)
+        manifest = stage_payload(folder, payload, selected)
+        return select_staged(folder, selected, manifest["version"], bundled=True) if seed else manifest
+
+
+def catalog_source(url, eviction_failed):
+    with prepared_source(url, (CATALOG_PATH,), eviction_failed) as (snapshot, repo):
+        return {"snapshot": snapshot, "catalog": read_catalog(snapshot, repo)}
+
+
+def stage_source(root, request, keys, eviction_failed):
+    if not keys or len(set(keys)) != len(keys) or any(not KEY.fullmatch(key) for key in keys):
+        raise StoreFailure("payload-invalid", "Invalid plugin selection for source staging")
+    source = decode_source_request(request, allow_url=True)
+    root.mkdir(parents=True, exist_ok=True)
+    with prepared_source(source, tuple(key.split(":")[-1] for key in keys), eviction_failed) as (snapshot, repo):
+        rows = []
+        for key in keys:
+            check_cancelled()
+            rows.append({"key": key, "outcome": store_outcome("stage", stage_key, root, key, snapshot, repo)})
+        check_cancelled()
+        return {"snapshot": snapshot, "rows": rows}
+
+
+def main(action, directory, *args, migration_input=None, eviction_failed=None):
     root = Path(directory)
+    if action == "resolve":
+        return resolve(args[0], eviction_failed)
+    if action == "catalog-source":
+        return catalog_source(args[0], eviction_failed)
+    if action == "stage-source":
+        return stage_source(root, args[0], args[1:], eviction_failed)
     if action == "catalog":
-        with acquired_source(args[0], "registry.json") as catalog:
-            return read_json(catalog)
+        return read_catalog(decode_source_request(args[0]))
     if action == "protected-migration-keys":
         return protected_migration_keys(root)
     if action in ("scan", "bootstrap"):
@@ -653,27 +720,19 @@ def main(action, directory, *args, migration_input=None):
         return scan(root, args[0], args[1:], action == "bootstrap", preserved, retired)
     key, *args = args
     if not KEY.fullmatch(key):
-        raise ValueError(f"Invalid install key: {key}")
+        raise StoreFailure("payload-invalid", f"Invalid install key: {key}")
     folder = root / key
     if action == "migrate-wallpapers":
         data = {} if migration_input is None else migration_input
         return migrate_wallpapers(root, folder, Path(args[0]), Path(args[1]), args[2:],
                                   data.get("settings", []), data.get("home"), data.get("seedLocalDisk") is True)
-    if unsupported_wallpaper_row(folder) is not None:
-        raise ValueError(LEGACY_WALLPAPER_PACK)
     if action in ("seed", "stage"):
         root.mkdir(parents=True, exist_ok=True)
-        # Source acquisition does not touch installed state and must not hold
-        # up activation or capture acknowledgements while a clone is in flight.
-        with acquired_source(args[0], key.split(":")[-1], root) as payload, install_transaction(folder):
-            folder.mkdir(exist_ok=True)
-            if action == "seed" and ((folder / SELECTION).exists() or (folder / "manifest.json").exists()):
-                return None
-            selected = selection(folder)
-            manifest = stage_payload(folder, payload, selected)
-            if action == "stage":
-                return manifest
-            return select_staged(folder, selected, manifest["version"], bundled=True)
+        if action == "seed":
+            with prepared_source(args[0], (key.split(":")[-1],), eviction_failed) as (snapshot, repo):
+                return stage_key(root, key, snapshot, repo, seed=True)
+        return stage_key(root, key, decode_source_request(args[0]))
+    refuse_legacy_wallpaper_pack(folder)
     if action == "ensure-data":
         return ensure_data(folder)
     if action == "remove":
@@ -695,12 +754,65 @@ def main(action, directory, *args, migration_input=None):
             return commit_selection(folder, selected, token)
         if action in ("capture-hold", "capture-release", "capture-ack"):
             return change_capture(folder, selected, action, args[0])
-        raise ValueError(f"Unknown install operation: {action}")
+        raise AssertionError(f"Unhandled store action: {action}")
+
+
+def store_outcome(phase, run, *args):
+    diagnostics = io.StringIO()
+    result = {"v": 1, "ok": False, "code": "internal", "phase": phase}
+    try:
+        if phase == "dispatch":
+            raise StoreFailure("internal", "Unknown or missing store action")
+        with redirect_stderr(diagnostics):
+            value = run(*args)
+    except StoreFailure as error:
+        result.update(code=error.code, phase=error.phase or phase)
+        print(str(error), file=diagnostics)
+    except OSError as error:
+        result["code"] = "filesystem"
+        print(str(error), file=diagnostics)
+    except Exception:
+        traceback.print_exc(file=diagnostics)
+    else:
+        result.update(ok=True, code="ok", value=value)
+    result["detail"] = diagnostics.getvalue().rstrip()
+    return result
+
+
+def dispatch_worker(eviction_failed, action, *args):
+    if action != "migrate-wallpapers":
+        return main(action, *args, eviction_failed=eviction_failed)
+    try:
+        data = decode_store_json(sys.stdin.read())
+    except (UnicodeError, ValueError) as error:
+        raise StoreFailure("payload-invalid", "Invalid wallpaper migration input") from error
+    if not isinstance(data, dict):
+        raise StoreFailure("payload-invalid", "Wallpaper migration input must be an object")
+    return main(action, *args, migration_input=data)
+
+
+def worker_outcome(argv):
+    phase = argv[0] if argv and argv[0] in ACTIONS else "dispatch"
+    warning = None
+
+    def eviction_failed(error):
+        nonlocal warning
+        warning = {"v": 1, "ok": False, "code": "source-cache", "phase": "evict", "detail": str(error)}
+
+    outcome = store_outcome(phase, dispatch_worker, eviction_failed, *argv)
+    if warning is not None:
+        outcome["warning"] = warning
+    return outcome
+
+
+def cli(argv):
+    if argv and argv[0] in ("resolve", "catalog", "catalog-source", "stage", "stage-source", "seed"):
+        signal.signal(signal.SIGTERM, cancel_source)
+        signal.signal(signal.SIGINT, cancel_source)
+    outcome = worker_outcome(argv)
+    print(json.dumps(outcome, allow_nan=False))
+    return 0 if outcome["ok"] else 1
 
 
 if __name__ == "__main__":
-    try:
-        migration_input = json.load(sys.stdin) if sys.argv[1:2] == ["migrate-wallpapers"] else None
-        print(json.dumps(main(*sys.argv[1:], migration_input=migration_input)))
-    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
-        sys.exit(str(exc))
+    sys.exit(cli(sys.argv[1:]))

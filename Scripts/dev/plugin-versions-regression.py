@@ -71,12 +71,13 @@ def check_store(workspace, source):
     folder = root / key
     command = ["python3", "-B", str(source / "Scripts/python/plugin-install-store.py")]
     errors = []
+    snapshot = json.dumps({"kind": "local", "path": str(catalog)})
 
     def run(action, *args):
         return subprocess.run([*command, action, str(root), *args], capture_output=True, text=True, timeout=10)
 
     def check(name, predicate, result):
-        ok = result.returncode == 0 and predicate(json.loads(result.stdout))
+        ok = result.returncode == 0 and predicate(json.loads(result.stdout)["value"])
         print("PASS" if ok else "FAIL", name, result.stderr.strip(), flush=True)
         if not ok:
             errors.append(name)
@@ -95,7 +96,7 @@ def check_store(workspace, source):
           run("bootstrap", str(catalog), key))
 
     publish(catalog, "2.0.0", "B")
-    run("stage", key, catalog.as_uri()).check_returncode()
+    run("stage", key, snapshot).check_returncode()
     folder.chmod(0o300)  # Rename works; listing for post-commit pruning does not.
     try:
         result = run("activate", key, "2.0.0", "")
@@ -113,23 +114,23 @@ def check_store(workspace, source):
     retained_data["minNoctaliaVersion"] = "99.0.0"
     retained.write_text(json.dumps(retained_data))
     check("stage reports the actual retained version's compatibility floor",
-          lambda row: row.get("minNoctaliaVersion") == "99.0.0", run("stage", key, catalog.as_uri()))
+          lambda row: row.get("minNoctaliaVersion") == "99.0.0", run("stage", key, snapshot))
     check("stage leaves protected previous version in place without a snapshot",
           lambda row: row["version"] == "1.0.0" and not list(folder.glob(".stage*")),
-          run("stage", key, catalog.as_uri()))
+          run("stage", key, snapshot))
 
     # A capture beyond the active/previous pair can be collected while the
     # runtime is retiring. Activation must still use the exact staged bytes.
     publish(catalog, "3.0.0", "captured")
-    run("stage", key, catalog.as_uri()).check_returncode()
+    run("stage", key, snapshot).check_returncode()
     active = json.loads((folder / ".versions.json").read_text())["active"]
     run("activate", key, "3.0.0", "", "retained", str(os.getpid()), active, "3.0.0").check_returncode()
     for version in ("4.0.0", "5.0.0"):
         publish(catalog, version, version)
-        run("stage", key, catalog.as_uri()).check_returncode()
+        run("stage", key, snapshot).check_returncode()
         run("activate", key, version, "").check_returncode()
     publish(catalog, "3.0.0", "different")
-    run("stage", key, catalog.as_uri()).check_returncode()
+    run("stage", key, snapshot).check_returncode()
     run("capture-ack", key, "retained").check_returncode()
     pruned = not (folder / "3.0.0").exists()
     check("activation restores the staged immutable bytes after capture pruning",
@@ -148,9 +149,11 @@ def check_store(workspace, source):
         (catalog / key / "Directory.qml").mkdir(exist_ok=True)
         manifest["entryPoints"][entry] = value
         (catalog / key / "manifest.json").write_text(json.dumps(manifest))
-        result = run("stage", key, catalog.as_uri())
-        ok = result.returncode != 0 and entry in result.stderr and (folder / ".versions.json").read_bytes() == receipt
-        print("PASS" if ok else "FAIL", "reject invalid declared", entry, result.stderr.strip(), flush=True)
+        result = run("stage", key, snapshot)
+        outcome = json.loads(result.stdout)
+        ok = (result.returncode != 0 and not outcome["ok"] and outcome["code"] == "payload-invalid"
+              and entry in outcome["detail"] and (folder / ".versions.json").read_bytes() == receipt)
+        print("PASS" if ok else "FAIL", "reject invalid declared", entry, outcome["detail"], flush=True)
         if not ok:
             errors.append("reject invalid declared " + entry)
 
@@ -161,14 +164,22 @@ def check_store(workspace, source):
     (literal_catalog / key / "as-directory").mkdir()
     (literal_catalog / key / "manifest.json").write_text(json.dumps(literal_manifest))
     local_url = "file://" + str(literal_catalog)
+    local_snapshot = json.dumps({"kind": "local", "path": str(literal_catalog)})
+    check("resolve keeps an unescaped literal path", lambda row: row == json.loads(local_snapshot), run("resolve", local_url))
     check("valid wallpaper view and unknown entry preserved on a literal path",
-          lambda row: row["entryPoints"] == literal_manifest["entryPoints"], run("stage", key, local_url))
+          lambda row: row["entryPoints"] == literal_manifest["entryPoints"], run("stage", key, local_snapshot))
     check("catalog and payload share literal local path handling",
-          lambda row: row["plugins"][0]["version"] == "7.0.0", run("catalog", local_url))
-    for args in (("catalog", ""), ("stage", key, ""),
-                 ("catalog", "file://"), ("stage", key, "file://")):
+          lambda row: row["plugins"][0]["version"] == "7.0.0", run("catalog", local_snapshot))
+    for args in (("resolve", ""), ("resolve", "file://"),
+                 ("catalog", ""), ("stage", key, ""),
+                 ("catalog", '{"kind":"local","path":""}'), ("stage", key, '{"kind":"local","path":""}')):
         result = run(*args)
-        ok = result.returncode != 0 and "Missing URL" in result.stderr
+        outcome = json.loads(result.stdout)
+        diagnostic = "Missing or invalid plugin source URL" if args == ("resolve", "") else (
+            "Invalid literal local plugin source directory" if "file://" in args or args[-1].startswith("{")
+            else "Invalid source descriptor JSON")
+        ok = (result.returncode != 0 and not outcome["ok"] and outcome["code"] == "source-rejected"
+              and outcome["detail"] == diagnostic)
         print("PASS" if ok else "FAIL", args[0], "rejects empty acquisition input", flush=True)
         if not ok:
             errors.append(args[0] + " empty acquisition input")
@@ -360,8 +371,13 @@ class Probe:
             self.action("reload")
             self.wait("missing entry rejected before replacing the running version",
                       lambda s: s["last"][0] == "reload" and s["last"][1]["status"] == "failed"
-                      and "panel" in s["last"][1]["error"]["code"] and s["version"] == "1.0.0"
+                      and s["last"][1]["presentation"]["messageKey"] == "panels.plugins.store-payload-invalid"
+                      and s["version"] == "1.0.0"
                       and s["widget"] and s["widget"]["id"] == original_widget, seconds=5)
+            matching = [line for line in (self.work / "lifecycle.log").read_text().splitlines()
+                        if "operation=reload" in line and "code=payload-invalid" in line
+                        and "panel is not a file inside its version: Panel.qml" in line]
+            self.check("missing panel detail appears in the reporter log once", len(matching) == 1, matching)
             self.action("instance")
             self.wait("instance editor open", lambda s: bool(s["page"] and s["page"]["label"]), required=True)
             self.action("save")

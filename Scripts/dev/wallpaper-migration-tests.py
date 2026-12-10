@@ -61,10 +61,15 @@ class LegacyWallpaperPackAdmission(unittest.TestCase):
                     self.assertEqual(row["manifest"]["id"], key)
                     self.assertEqual(row["unsupported"], "legacy-wallpaper-pack")
                 self.assertEqual(inventory(), before)
+            snapshot = json.dumps({"kind": "local", "path": str(root)})
             for action in ("ensure-data", "read", "remove", "stage"):
                 with self.subTest(action=action), self.assertRaisesRegex(ValueError, "legacy-wallpaper-pack"):
-                    STORE.main(action, root, "versioned-pack")
+                    STORE.main(action, root, "versioned-pack", *((snapshot,) if action == "stage" else ()))
                 self.assertEqual(inventory(), before)
+            outcome = STORE.main("stage-source", root, snapshot, "versioned-pack")["rows"][0]["outcome"]
+            self.assertEqual((outcome["ok"], outcome["code"], outcome["detail"]),
+                             (False, "payload-invalid", "legacy-wallpaper-pack"))
+            self.assertEqual(inventory(), before)
 
     def test_preflight_reads_backup_only_and_unreadable_without_a_lock(self):
         with TemporaryDirectory() as scratch:
