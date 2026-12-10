@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Services.UI
 import qs.Widgets
@@ -149,7 +150,7 @@ ShellRoot {
         loaded[plugin] = {
           api: api
         };
-        Service.loadedPlugins = loaded;
+        LifecycleFixtures.PluginLifecycleFixture.replace(loaded);
         main = create("main", api);
         api.mainInstance = main;
         var contexts = [0, 1, 2].map(index => PluginInstances.apiFor(plugin, {
@@ -400,7 +401,7 @@ ShellRoot {
       check(main.setColor(68, 85, 102, selected), "held retirement action admitted");
       phase = "life-retire-pending";
     } else if (phase === "life-retire-pending" && requests().length > requestCount) {
-      Service.loadedPlugins = ({});
+      LifecycleFixtures.PluginLifecycleFixture.replace(({}));
       phase = "life-retire-release";
     } else if (phase === "life-retire-release" && !selected.settingsContext.current()) {
       gateCommand("release");
@@ -420,7 +421,7 @@ ShellRoot {
       probe("runtime", "life-nv-retire");
     } else if (phase === "life-nv-retire") {
       requestCount = requests().length;
-      Service.loadedPlugins = ({});
+      LifecycleFixtures.PluginLifecycleFixture.replace(({}));
       phase = "life-nv-retired";
     } else if (phase === "life-nv-retired" && !selected.settingsContext.current()) {
       check(main.toggle(selected) === false && main.applyVibrance(99, selected.settingsContext) === false, "retired selected runtime writer/physical action refuses");
@@ -505,7 +506,7 @@ ShellRoot {
       startActions("following", "retire");
     else if (phase === "retire") {
       requestCount = requests().length;
-      Service.loadedPlugins = ({});
+      LifecycleFixtures.PluginLifecycleFixture.replace(({}));
       phase = "retired";
     } else if (phase === "retired" && !selected.settingsContext.current()) {
       if (gif)

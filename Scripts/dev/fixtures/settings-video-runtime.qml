@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Services.UI
 
@@ -91,7 +92,7 @@ ShellRoot {
               loaded["video-wallpaper"] = {
                 api: api
               };
-              Service.loadedPlugins = loaded;
+              LifecycleFixtures.PluginLifecycleFixture.replace(loaded);
               if (mode === "cold") {
                 check(record(name).currentWallpaper === "settings-choice" && record("__proto__").volume === 0.625, "cold consumers see saved choices");
                 pass();

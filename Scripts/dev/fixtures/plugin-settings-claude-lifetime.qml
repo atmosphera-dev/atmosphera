@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 
 ShellRoot {
@@ -125,11 +126,11 @@ ShellRoot {
       try {
         check(owner, "native owner");
         api = Service.createPluginAPI("claude-code-panel", descriptor, owner, dict, dict, {});
-        Service.loadedPlugins = {
-          "claude-code-panel": {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           "claude-code-panel": {
+                                                             api: api
+                                                           }
+                                                         });
         main = create("main", api);
         api.mainInstance = main;
         selected = PluginInstances.apiFor("claude-code-panel", {

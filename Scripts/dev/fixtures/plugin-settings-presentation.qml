@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import qs.Commons
 import qs.Modules.MainScreen
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Services.UI
 import qs.Widgets
@@ -56,12 +57,12 @@ ShellRoot {
     Service._openSettingsOwner(pluginKey, function (owner) {
       check(!!owner, "native owner");
       var api = Service.createPluginAPI(pluginKey, manifest, owner, {}, {}, {});
-      Service.loadedPlugins = {
-        "values-fixture": {
-          api: api,
-          manifest: manifest
-        }
-      };
+      LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                         "values-fixture": {
+                                                           api: api,
+                                                           manifest: manifest
+                                                         }
+                                                       });
       if (kind === "missing")
         delete root.manifest.entryPoints;
       phase = "first-open";

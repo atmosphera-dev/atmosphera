@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -134,7 +135,7 @@ ShellRoot {
         loaded[pluginId] = {
           api: root.api
         };
-        Service.loadedPlugins = loaded;
+        LifecycleFixtures.PluginLifecycleFixture.replace(loaded);
         root.selected = scopeKind === "plugin" ? root.api : PluginInstances.apiFor(pluginId, {
                                                                                      kind: "bar",
                                                                                      list: "global",

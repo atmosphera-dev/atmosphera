@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -155,11 +156,11 @@ ShellRoot {
         dictionaryFile.waitForJob();
         var dictionary = JSON.parse(dictionaryFile.text());
         api = Service.createPluginAPI("music-search", manifest, owner, dictionary, dictionary, {});
-        Service.loadedPlugins = {
-          "music-search": {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           "music-search": {
+                                                             api: api
+                                                           }
+                                                         });
         var component = Qt.createComponent("file://" + api.pluginDir + "/Main.qml");
         check(component.status === Component.Ready, component.errorString());
         main = PluginLoader.createObject("music-search", "main", component, host.contentItem, api, {});

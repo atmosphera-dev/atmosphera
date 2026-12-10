@@ -4,6 +4,7 @@ import Quickshell
 import Quickshell.Io
 import "Services/Plugins/PluginSettingsRead.js" as Read
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Services.UI
 
@@ -205,7 +206,7 @@ ShellRoot {
           loaded[plugin] = {
             api: shared
           };
-          Service.loadedPlugins = loaded;
+          LifecycleFixtures.PluginLifecycleFixture.replace(loaded);
           setup(base);
         } catch (error) {
           fail(error);

@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import "../../../Services/Plugins/PluginSettingsRead.js" as Read
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 
 ShellRoot {
@@ -83,11 +84,11 @@ ShellRoot {
       try {
         check(owner, "actual native owner");
         api = Service.createPluginAPI("assistant-panel", descriptor, owner, {}, {}, {});
-        Service.loadedPlugins = {
-          "assistant-panel": {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           "assistant-panel": {
+                                                             api: api
+                                                           }
+                                                         });
         var component = Qt.createComponent("file://" + api.pluginDir + "/Main.qml");
         check(component.status === Component.Ready, component.errorString());
         main = PluginLoader.createObject("assistant-panel", "main", component, content, api, {});

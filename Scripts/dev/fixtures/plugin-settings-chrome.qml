@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Services.UI
 import qs.Widgets
@@ -67,11 +68,11 @@ ShellRoot {
         return;
       }
       root.api = Service.createPluginAPI("review-fixture", root.manifest, owner, {}, {}, {});
-      Service.loadedPlugins = {
-        "review-fixture": {
-          api: root.api
-        }
-      };
+      LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                         "review-fixture": {
+                                                           api: root.api
+                                                         }
+                                                       });
       root.selected = PluginInstances.apiFor("review-fixture", {
                                                kind: "bar",
                                                list: "global",

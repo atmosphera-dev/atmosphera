@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import qs.Commons
 import qs.Modules.MainScreen
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -116,11 +117,11 @@ function begin() {
     try {
       check(owner !== null, "native owner");
       api = Service.createPluginAPI("values-fixture", manifest, owner, {}, {}, {});
-      Service.loadedPlugins = {
-        "values-fixture": {
-          api: api
-        }
-      };
+      LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                         "values-fixture": {
+                                                           api: api
+                                                         }
+                                                       });
       selected = PluginInstances.apiFor("values-fixture", placement);
       inherited = PluginInstances.apiFor("values-fixture", Object.assign({}, placement, {
                                                                            index: 1

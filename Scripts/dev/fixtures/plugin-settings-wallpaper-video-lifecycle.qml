@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Services.UI
 
@@ -182,11 +183,11 @@ ShellRoot {
       try {
         check(owner, "native Video owner");
         api = Service.createPluginAPI(plugin, descriptor, owner, {}, {}, {});
-        Service.loadedPlugins = {
-          [plugin]: {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           [plugin]: {
+                                                             api: api
+                                                           }
+                                                         });
         target = PluginInstances.apiFor(plugin, {
                                           kind: "bar",
                                           list: "global",

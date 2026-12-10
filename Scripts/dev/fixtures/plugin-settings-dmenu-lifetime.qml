@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Services.UI
 
@@ -116,11 +117,11 @@ ShellRoot {
     Service._openSettingsOwner("dmenu", function (owner) {
       try {
         api = Service.createPluginAPI("dmenu", manifest, owner, dictionary, dictionary, {});
-        Service.loadedPlugins = {
-          dmenu: {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           dmenu: {
+                                                             api: api
+                                                           }
+                                                         });
         api.state.dmenuFileContinuations = [];
         api.withCurrentScreen = callback => {
           root.screens = root.screens.concat([callback]);
@@ -321,7 +322,7 @@ ShellRoot {
       menu("Retire", "retire");
     } else if (phase === "retire" && screens.length === 1) {
       savedOpens = opens;
-      Service.loadedPlugins = ({});
+      LifecycleFixtures.PluginLifecycleFixture.replace(({}));
       phase = "retired";
     } else if (phase === "retired" && !main.ownerCurrent) {
       releaseScreens();

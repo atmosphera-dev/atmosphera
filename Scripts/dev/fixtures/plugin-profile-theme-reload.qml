@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Services.UI
 
@@ -113,9 +114,9 @@ ShellRoot {
         root.check(owner !== null, "real settings owner");
         const manifest = JSON.parse(Quickshell.env("M7_PROFILE_MANIFEST"));
         root.api = Service.createPluginAPI(root.pluginId, manifest, owner, {}, {}, {}, I18n.langCode, root.pluginDir);
-        Service.loadedPlugins[root.pluginId] = {
-          api: root.api
-        };
+        LifecycleFixtures.PluginLifecycleFixture.publish(root.pluginId, {
+                                                           api: root.api
+                                                         });
         const component = Qt.createComponent("file://" + root.api.pluginDir + "/" + manifest.entryPoints.main);
         root.check(component.status === Component.Ready, "real Main: " + component.errorString());
         root.profile = component.createObject(root, {
@@ -156,7 +157,7 @@ ShellRoot {
     if (mode !== "retired")
       return;
     // Invalidate the actual native revision while its palette read is queued.
-    delete Service.loadedPlugins[pluginId];
+    LifecycleFixtures.PluginLifecycleFixture.remove(pluginId);
     AtmoColor.reloadFromDisk(root.sentinel);
   }
 

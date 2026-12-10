@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 
 ShellRoot {
@@ -71,7 +72,7 @@ ShellRoot {
         loaded[row.id] = {
           api: root.api
         };
-        Service.loadedPlugins = loaded;
+        LifecycleFixtures.PluginLifecycleFixture.replace(loaded);
         var editor = root.api.createSettingsEditor();
         check(editor !== null, row.id + " native editor");
         editor.whenReady(function (opened) {

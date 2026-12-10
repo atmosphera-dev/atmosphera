@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -132,11 +133,11 @@ ShellRoot {
       try {
         check(owner !== null, "actual native owner");
         api = Service.createPluginAPI("spotify-player", manifest, owner, dictionary, dictionary, {});
-        Service.loadedPlugins = {
-          "spotify-player": {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           "spotify-player": {
+                                                             api: api
+                                                           }
+                                                         });
         main = create("main", api);
         api.mainInstance = main;
         var contexts = [0, 1, 2].map(index => PluginInstances.apiFor("spotify-player", {
@@ -459,7 +460,7 @@ ShellRoot {
       if (!token)
         return;
       heldRequests = [watchToken(token)];
-      Service.loadedPlugins = ({});
+      LifecycleFixtures.PluginLifecycleFixture.replace(({}));
       probe("marker:hold-replacement:0", "retired");
     } else if (phase === "retired" && heldRequestsSettled()) {
       check(main._settingsConsumers.size === 0 && targetPanel.settingsConsumer === null, "last runtime context retires Main client and IO");

@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Services.UI
 import qs.Widgets
@@ -118,11 +119,11 @@ ShellRoot {
       try {
         check(owner !== null, "native owner");
         api = Service.createPluginAPI("not-just-text", manifest, owner, dictionary, dictionary, {});
-        Service.loadedPlugins = {
-          "not-just-text": {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           "not-just-text": {
+                                                             api: api
+                                                           }
+                                                         });
         api.mainInstance = create("main", api);
         var instances = [0, 1, 2].map(index => PluginInstances.apiFor("not-just-text", {
                                                                         kind: "bar",
@@ -371,7 +372,7 @@ ShellRoot {
         return;
       if (mode === "retire") {
         retiredContext = selected.settingsContext;
-        Service.loadedPlugins = ({});
+        LifecycleFixtures.PluginLifecycleFixture.replace(({}));
         phase = "retiring";
       } else
         open("handoff-page");

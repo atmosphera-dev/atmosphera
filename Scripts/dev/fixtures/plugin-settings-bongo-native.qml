@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Media
 import qs.Services.Plugins
 import qs.Widgets
@@ -140,11 +141,11 @@ ShellRoot {
       try {
         check(owner !== null, "actual native owner");
         api = Service.createPluginAPI("slowbongo", manifest, owner, dictionary, dictionary, {});
-        Service.loadedPlugins = {
-          "slowbongo": {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           "slowbongo": {
+                                                             api: api
+                                                           }
+                                                         });
         main = create("main", api);
         api.mainInstance = main;
         var contexts = [0, 1, 2].map(index => PluginInstances.apiFor("slowbongo", {
@@ -330,7 +331,7 @@ ShellRoot {
       phase = "life-retired";
     } else if (phase === "life-retired" && Date.now() - phaseStarted > 220) {
       check(main._deviceMonitors.size === 0 && main._settingsConsumers.size === 4 && requests().length === oldRequests, "retired held check cannot restart or notify");
-      Service.loadedPlugins = ({});
+      LifecycleFixtures.PluginLifecycleFixture.replace(({}));
       phase = "all-retired";
     }
   }

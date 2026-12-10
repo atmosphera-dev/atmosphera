@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -120,11 +121,11 @@ ShellRoot {
       try {
         check(owner, "native owner");
         api = Service.createPluginAPI(plugin, descriptor, owner, translations, translations, {});
-        Service.loadedPlugins = {
-          [plugin]: {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           [plugin]: {
+                                                             api: api
+                                                           }
+                                                         });
         main = create("main", api);
         api.mainInstance = main;
         contexts = [0, 1, 2].map(index => PluginInstances.apiFor(plugin, {

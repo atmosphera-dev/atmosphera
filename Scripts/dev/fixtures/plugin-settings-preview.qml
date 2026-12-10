@@ -3,6 +3,7 @@ import QtQuick.Controls
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -159,7 +160,7 @@ ShellRoot {
           plugins["i4-preview"] = {
             api: api
           };
-          Service.loadedPlugins = plugins;
+          LifecycleFixtures.PluginLifecycleFixture.replace(plugins);
           var factory = api.createSettingsEditor;
           api.createSettingsEditor = function (fieldIntent) {
             var editor = factory(fieldIntent);
@@ -276,7 +277,7 @@ ShellRoot {
               plugins[id] = {
                 api: value
               };
-              Service.loadedPlugins = plugins;
+              LifecycleFixtures.PluginLifecycleFixture.replace(plugins);
               callback(value);
             } catch (error) {
               console.error(String(error));

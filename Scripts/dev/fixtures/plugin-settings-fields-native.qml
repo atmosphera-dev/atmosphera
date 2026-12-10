@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 
 ShellRoot {
@@ -210,11 +211,11 @@ ShellRoot {
       try {
         check(owner !== null, "real native Todo owner opened");
         api = Service.createPluginAPI("todo", manifest, owner, {}, {}, {});
-        Service.loadedPlugins = {
-          todo: {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           todo: {
+                                                             api: api
+                                                           }
+                                                         });
         function runtimes() {
           selected = PluginInstances.apiFor("todo", placement);
           sibling = PluginInstances.apiFor("todo", Object.assign({}, placement, {

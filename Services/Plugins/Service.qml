@@ -6,6 +6,7 @@ import Quickshell.Io
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import "../../Helpers/SettingsListCommands.js" as Lists
 import "../../Helpers/WallpaperOutput.js" as WallpaperOutput
+import "PluginLifecycle.js" as Lifecycle
 import "PluginLoadReceipt.js" as Receipts
 import "PluginOperationReporter.js" as OperationReporter
 import "PluginRetirement.js" as PluginRetirement
@@ -31,6 +32,31 @@ Singleton {
   }
 
   signal pluginLoaded(string pluginId)
+  property var _lifecycle: Object.freeze(Object.create(null))
+  property int _lastRuntimeGeneration: 0
+  property var _translationRequests: Object.create(null)
+  readonly property var loadedPlugins: Lifecycle.loadedView(_lifecycle)
+
+  function lifecycleFor(pluginId) {
+    return _lifecycle[pluginId] ?? Lifecycle.absent;
+  }
+
+  function _transitionLifecycle(pluginId, event) {
+    const next = Lifecycle.transition(lifecycleFor(pluginId), event);
+    if (!next)
+      return null;
+    _lifecycle = Object.freeze(Object.assign(Object.create(null), _lifecycle, {
+                                               [pluginId]: next
+                                             }));
+    return next;
+  }
+
+  function _beginRuntime(pluginId) {
+    return _transitionLifecycle(pluginId, {
+                                  type: "begin",
+                                  generation: ++_lastRuntimeGeneration
+                                });
+  }
   signal placementPolicyInputsChanged
   signal pluginUnloaded(string pluginId)
   signal pluginPresentationInvalidated(string pluginId)
@@ -77,7 +103,7 @@ Singleton {
   }
 
   function registerUpdateInterceptor(ownerPluginId, handler) {
-    const owner = root.loadedPlugins[ownerPluginId];
+    const owner = root.getPluginAPI(ownerPluginId) ?? root._pluginLoads[ownerPluginId]?.registration?.api;
     if (!owner || root._retiringPlugins[ownerPluginId] || typeof handler?.claim !== "function" || typeof handler?.updated !== "function")
       return false;
     if (root._updateInterceptor) {
@@ -108,7 +134,7 @@ Singleton {
   }
 
   function _isCurrentUpdateInterceptor(interceptor) {
-    return !!interceptor && root._updateInterceptor === interceptor && root.loadedPlugins[interceptor.ownerPluginId] === interceptor.owner;
+    return !!interceptor && root._updateInterceptor === interceptor && root.getPluginAPI(interceptor.ownerPluginId) === interceptor.owner;
   }
 
   function _claimPluginUpdate(pluginId, newVersion) {
@@ -645,6 +671,10 @@ Singleton {
         }
         delete root._retiringPlugins[pluginId];
         delete root._pluginEntries[pluginId];
+        root._transitionLifecycle(pluginId, {
+                                    type: "release",
+                                    generation: retirement.generation
+                                  });
       } else {
         // Keep failed requested work and its APIs available for explicit Retry.
         root.recordPluginError(pluginId, "settings", "Final plugin settings save failed; preferences retained");
@@ -843,7 +873,6 @@ Singleton {
             }
 
             // Loaded plugin instances
-            property var loadedPlugins: ({}) // { pluginId: { component, instance, api } }
 
             // Available plugins from all sources (fetched from registries)
             property var _catalogRows: []
@@ -1635,6 +1664,17 @@ Singleton {
               if (operation.done)
                 return;
               operation.done = true;
+              if (operation.generation && !registration) {
+                root._transitionLifecycle(pluginId, {
+                                            type: operation.cancelled ? "cancel" : "fail",
+                                            generation: operation.generation,
+                                            error: result?.error?.code
+                                          });
+                if (operation.registration && !operation.retirementOwnsRegistration) {
+                  root.unregisterUpdateInterceptor(pluginId);
+                  root._unloadRegisteredRuntime(pluginId, operation.registration, true);
+                }
+              }
               if (root._pluginLoads[pluginId] === operation)
                 delete root._pluginLoads[pluginId];
               if (operation.startup)
@@ -1656,19 +1696,24 @@ Singleton {
                 return;
               const runtimeError = root.pluginErrors[pluginId];
               const failed = runtimeError && runtimeError.entryPoint !== "sourcePolicy";
-              var loaded = root.loadedPlugins[pluginId];
+              const loaded = operation.registration;
               if (!failed) {
                 root._clearPluginRuntimeError(pluginId);
                 if (loaded) {
                   // Submit the matching native metadata before making this
                   // incarnation available to new placement acquisitions.
                   root.placementPolicyInputsChanged();
-                  loaded = Object.assign({}, loaded, {
-                                           serving: true
-                                         });
-                  root.loadedPlugins = Object.assign({}, root.loadedPlugins, {
-                                                       [pluginId]: loaded
-                                                     });
+                  loaded.serving = true;
+                  if (!root._transitionLifecycle(pluginId, {
+                                                   type: "ready",
+                                                   generation: operation.generation,
+                                                   runtime: loaded,
+                                                   directory: operation.runtime.dir,
+                                                   selections: operation.selections
+                                                 })) {
+                    root._finishPluginLoad(pluginId, operation, root._cancelledPluginLoadResult());
+                    return;
+                  }
                 }
                 if (loaded && loaded.barWidget)
                   operation.barCallbacks.forEach(function (barCallback) {
@@ -1769,6 +1814,12 @@ Singleton {
             }
 
             function _startPluginLoad(pluginId, operation) {
+              const loading = root._beginRuntime(pluginId);
+              if (!loading) {
+                root._finishPluginLoad(pluginId, operation, root._cancelledPluginLoadResult());
+                return;
+              }
+              operation.generation = loading.generation;
               // Keep one pair for the whole async load. Recovery can supply a serving
               // pair that deliberately differs from the installed selection.
               operation.runtime = operation.runtime || {
@@ -1949,9 +2000,10 @@ Singleton {
                   api: pluginApi,
                   manifest: manifest
                 };
-                root.loadedPlugins = Object.assign({}, root.loadedPlugins, {
-                                                     [pluginId]: registration
-                                                   });
+                operation.registration = registration;
+                operation.selections = registration.wallpaperSelection ? {
+                                                                           wallpapers: registration.wallpaperSelection
+                                                                         } : {};
 
                 // Keep a previous refusal visible until this revision actually loads.
                 if (root.pluginErrors[pluginId]?.entryPoint !== "sourcePolicy")
@@ -2003,7 +2055,7 @@ Singleton {
 
                     if (mainInstance) {
                       root._recordLoadEntry(operation, "main", "create", "instantiated");
-                      root.loadedPlugins[pluginId].mainInstance = mainInstance;
+                      registration.mainInstance = mainInstance;
                       pluginApi.mainInstance = mainInstance;
                       Logger.i("PluginService", "Loaded Main.qml for plugin:", pluginId);
                     }
@@ -2020,7 +2072,8 @@ Singleton {
                   const widgetComponent = selection.component;
 
                   if (widgetComponent.status === Component.Ready) {
-                    root.loadedPlugins[pluginId].barWidget = widgetComponent;
+                    registration.barWidget = widgetComponent;
+                    operation.selections.barWidget = selection;
                     pluginApi.barWidget = widgetComponent;
 
                     // Register with BarWidgetRegistry
@@ -2046,7 +2099,8 @@ Singleton {
                   const desktopWidgetComponent = selection.component;
 
                   if (desktopWidgetComponent.status === Component.Ready) {
-                    root.loadedPlugins[pluginId].desktopWidget = desktopWidgetComponent;
+                    registration.desktopWidget = desktopWidgetComponent;
+                    operation.selections.desktopWidget = selection;
                     pluginApi.desktopWidget = desktopWidgetComponent;
 
                     // Register with DesktopWidgetRegistry
@@ -2061,10 +2115,12 @@ Singleton {
                 if (manifest.entryPoints && manifest.entryPoints.launcherProvider) {
                   if (!root._pluginLoadCurrent(pluginId, operation))
                     return;
-                  var launcherProviderComponent = root._compileLoadEntry(pluginId, operation, "launcherProvider").component;
+                  const selection = root._compileLoadEntry(pluginId, operation, "launcherProvider");
+                  const launcherProviderComponent = selection.component;
 
                   if (launcherProviderComponent.status === Component.Ready) {
-                    root.loadedPlugins[pluginId].launcherProvider = launcherProviderComponent;
+                    registration.launcherProvider = launcherProviderComponent;
+                    operation.selections.launcherProvider = selection;
                     pluginApi.launcherProvider = launcherProviderComponent;
 
                     // Register with LauncherProviderRegistry
@@ -2083,7 +2139,8 @@ Singleton {
                   const ccWidgetComponent = selection.component;
 
                   if (ccWidgetComponent.status === Component.Ready) {
-                    root.loadedPlugins[pluginId].controlCenterWidget = ccWidgetComponent;
+                    registration.controlCenterWidget = ccWidgetComponent;
+                    operation.selections.controlCenterWidget = selection;
                     pluginApi.controlCenterWidget = ccWidgetComponent;
 
                     // Register with ControlCenterWidgetRegistry
@@ -2098,10 +2155,12 @@ Singleton {
                 if (manifest.entryPoints && manifest.entryPoints.lockScreen) {
                   if (!root._pluginLoadCurrent(pluginId, operation))
                     return;
-                  var lockScreenComponent = root._compileLoadEntry(pluginId, operation, "lockScreen").component;
+                  const selection = root._compileLoadEntry(pluginId, operation, "lockScreen");
+                  const lockScreenComponent = selection.component;
 
                   if (lockScreenComponent.status === Component.Ready) {
-                    root.loadedPlugins[pluginId].lockScreen = lockScreenComponent;
+                    registration.lockScreen = lockScreenComponent;
+                    operation.selections.lockScreen = selection;
                     LockScreenRegistry.register(pluginId, lockScreenComponent, manifest.metadata?.name ?? manifest.name);
                     Logger.i("PluginService", "Loaded lock screen for plugin:", pluginId);
                   } else if (lockScreenComponent.status === Component.Error) {
@@ -2144,6 +2203,10 @@ Singleton {
             // preserveSettings: if true, don't remove desktop widget settings (used for hot reload)
             function unloadPlugin(pluginId, preserveSettings, callback) {
               root.unregisterUpdateInterceptor(pluginId);
+              const pending = root._pluginLoads[pluginId];
+              const plugin = root.loadedPlugins[pluginId] ?? pending?.registration;
+              if (pending && plugin)
+                pending.retirementOwnsRegistration = true;
               root._cancelPluginLoad(pluginId);
               if (_retiringPlugins[pluginId]) {
                 _retiringPlugins[pluginId].retry = _retiringPlugins[pluginId].failed === true;
@@ -2153,15 +2216,19 @@ Singleton {
                 return;
               }
               var preferences = _settingsOwners[pluginId];
-              var plugin = root.loadedPlugins[pluginId];
               var retirement = {
                 owner: preferences,
                 api: plugin ? plugin.api : null,
+                generation: root.lifecycleFor(pluginId).generation,
                 notified: false,
                 settling: false,
                 callbacks: typeof callback === "function" ? [callback] : []
               };
               _retiringPlugins[pluginId] = retirement;
+              root._transitionLifecycle(pluginId, {
+                                          type: "retire",
+                                          generation: retirement.generation
+                                        });
               root.pluginPresentationInvalidated(pluginId);
               // A pending load or settings owner can need retirement without a runtime.
               if (plugin)
@@ -2220,9 +2287,7 @@ Singleton {
                 plugin.mainInstance.destroy();
               }
 
-              const remaining = Object.assign({}, root.loadedPlugins);
-              delete remaining[pluginId];
-              root.loadedPlugins = remaining;
+              delete root._translationRequests[pluginId];
               plugin.wallpaperSelection?.component.destroy();
               root.pluginUnloaded(pluginId);
             }
@@ -2719,9 +2784,9 @@ Singleton {
                                                                                           return false;
                                                                                         const language = I18n.langCode;
                                                                                         const request = {};
-                                                                                        plugin.translationRequest = request;
+                                                                                        root._translationRequests[pluginId] = request;
                                                                                         function current() {
-                                                                                          return root.loadedPlugins[pluginId] === plugin && plugin.api === api && !root._retiringPlugins[pluginId] && plugin.translationRequest === request && I18n.langCode === language;
+                                                                                          return root.loadedPlugins[pluginId] === plugin && plugin.api === api && !root._retiringPlugins[pluginId] && root._translationRequests[pluginId] === request && I18n.langCode === language;
                                                                                         }
                                                                                         root._readPluginTranslationBundle(pluginId, api.pluginDir, language, function (bundle, primaryLoaded) {
                                                                                           if (!current())

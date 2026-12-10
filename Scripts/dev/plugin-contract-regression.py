@@ -23,6 +23,7 @@ from guest_profile import activate_profile, profile_argument
 
 FILES = [
     "Services/Plugins/PluginContract.js",
+    "Services/Plugins/PluginLifecycle.js",
     "Helpers/QmlRootDeclarations.js",
     "Scripts/dev/fixtures/plugin-contract.qml",
     "Scripts/dev/fixtures/plugin-contract-sample.qml",
@@ -124,6 +125,8 @@ def expected_cases():
     cases["initial:wallpapers-omitted"] = {"pluginApi": {"theme": {}}, "filterText": "forest"}
     cases.update({"placement:no-api": False, "placement:unplaced": True, "placement:pending": False,
                   "placement:ready": True, "placement:retired": False})
+    for case in ("publication", "boundaries", "refused", "recovery", "compatibility"):
+        cases[f"lifecycle:{case}"] = True
     for name, names in ROOT_EXPECTED.items():
         cases[name] = sorted(names)
     return cases

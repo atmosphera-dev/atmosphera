@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -114,11 +115,11 @@ ShellRoot {
       try {
         check(owner, "actual native owner");
         api = Service.createPluginAPI("assistant-panel", descriptor, owner, dict, dict, {});
-        Service.loadedPlugins = {
-          "assistant-panel": {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           "assistant-panel": {
+                                                             api: api
+                                                           }
+                                                         });
         main = create("main", api);
         api.mainInstance = main;
         selected = PluginInstances.apiFor("assistant-panel", {

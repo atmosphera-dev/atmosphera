@@ -5,6 +5,7 @@ import Quickshell
 import Quickshell.Io
 import "plugin-editor-probe.js" as EditorProbe
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -225,7 +226,7 @@ ShellRoot {
     loaded[row.plugin] = {
       api: api
     };
-    Service.loadedPlugins = loaded;
+    LifecycleFixtures.PluginLifecycleFixture.replace(loaded);
     var factory = api.createSettingsEditor;
     api.createSettingsEditor = function (fieldIntent) {
       var editor = factory(fieldIntent);

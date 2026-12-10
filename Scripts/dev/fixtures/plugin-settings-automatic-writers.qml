@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 
 ShellRoot {
@@ -76,11 +77,11 @@ ShellRoot {
       try {
         check(owner, "native owner");
         api = Service.createPluginAPI("2-in-1-tools", descriptor, owner, translations, translations, {});
-        Service.loadedPlugins = {
-          "2-in-1-tools": {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           "2-in-1-tools": {
+                                                             api: api
+                                                           }
+                                                         });
         const component = Qt.createComponent("file://" + api.pluginDir + "/Main.qml");
         check(component.status === Component.Ready, component.errorString());
         main = PluginLoader.createObject("2-in-1-tools", "main", component, content, api, {});

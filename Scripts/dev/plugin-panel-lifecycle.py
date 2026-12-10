@@ -54,9 +54,9 @@ PROBE = r'''
   }
 
   function lifecycleLoad(id) {
-    Service.loadedPlugins = Object.assign({}, Service.loadedPlugins, {
+    LifecycleFixtures.PluginLifecycleFixture.replace(Object.assign({}, Service.loadedPlugins, {
       [id]: {manifest: {entryPoints: {panel: "Panel.qml"}}, api: lifecycleApi}
-    });
+    }));
     lifecyclePanel.currentPluginId = id;
     lifecyclePanel.currentPluginApi = lifecycleApi;
     lifecyclePanel.open();
@@ -167,7 +167,7 @@ def main():
     shutil.copytree(args.source, shell, ignore=shutil.ignore_patterns('.git', '.envrc', '__pycache__', '*.bak'))
     entry = probe_owner_path(shell)
     original = entry.read_text()
-    entry.write_text(inject_probe(original, PROBE))
+    entry.write_text(inject_probe("import qs.Scripts.dev.fixtures as LifecycleFixtures\n" + original, PROBE))
     env = dict(os.environ, QT_QPA_PLATFORM='wayland', QT_QUICK_BACKEND='software')
     for key, leaf in (('HOME', 'home'), ('XDG_CONFIG_HOME', 'config'),
                       ('XDG_DATA_HOME', 'data'), ('XDG_CACHE_HOME', 'cache'),

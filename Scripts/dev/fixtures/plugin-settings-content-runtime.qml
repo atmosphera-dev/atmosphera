@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 
 ShellRoot {
@@ -166,11 +167,11 @@ ShellRoot {
     if (started || !Settings.isLoaded)
       return;
     started = true;
-    Service.loadedPlugins = {
-      todo: {
-        api: todoApi
-      }
-    };
+    LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                       todo: {
+                                                         api: todoApi
+                                                       }
+                                                     });
     main = create("Main", {
                     pluginApi: api
                   });

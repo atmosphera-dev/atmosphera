@@ -5,6 +5,7 @@ import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
 import qs.Modules.MainScreen
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -104,11 +105,11 @@ ShellRoot {
       try {
         check(owner !== null, "native plugin owner");
         api = Service.createPluginAPI("git-companion", manifest, owner, {}, {}, {});
-        Service.loadedPlugins = {
-          "git-companion": {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           "git-companion": {
+                                                             api: api
+                                                           }
+                                                         });
         main = create("main", root, api);
         api.mainInstance = main;
         if (cold) {

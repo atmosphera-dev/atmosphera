@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -127,7 +128,7 @@ ShellRoot {
         loaded[plugin] = {
           api: api
         };
-        Service.loadedPlugins = loaded;
+        LifecycleFixtures.PluginLifecycleFixture.replace(loaded);
         main = create("main", api);
         api.mainInstance = main;
         var instances = [0, 1, 2].map(index => PluginInstances.apiFor(plugin, {
@@ -326,7 +327,7 @@ ShellRoot {
       observe("following");
       probe("following", ssh ? "actions" : "retire");
     } else if (phase === "retire") {
-      Service.loadedPlugins = ({});
+      LifecycleFixtures.PluginLifecycleFixture.replace(({}));
       phase = "retired";
     } else if (phase === "retired" && !selected.settingsContext.current()) {
       check(main._settingsConsumers.size === 0 && presentations.every(item => item.bar.mainInstance === null && item.second.mainInstance === null && item.panel.mainInstance === null), "retired contexts release every query client");

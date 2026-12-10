@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -103,11 +104,11 @@ ShellRoot {
       try {
         check(owner, "native owner");
         api = Service.createPluginAPI("sticky-notes", descriptor, owner, translations, translations, {});
-        Service.loadedPlugins = {
-          "sticky-notes": {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           "sticky-notes": {
+                                                             api: api
+                                                           }
+                                                         });
         const component = Qt.createComponent("file://" + api.pluginDir + "/Main.qml");
         check(component.status === Component.Ready, component.errorString());
         main = PluginLoader.createObject("sticky-notes", "main", component, content, api, {});

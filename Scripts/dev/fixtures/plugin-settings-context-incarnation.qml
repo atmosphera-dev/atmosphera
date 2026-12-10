@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 
 ShellRoot {
@@ -90,11 +91,11 @@ function begin() {
     try {
       check(owner, "native owner");
       shared = Service.createPluginAPI("catwalk", descriptor, owner, {}, {}, {});
-      Service.loadedPlugins = {
-        catwalk: {
-          api: shared
-        }
-      };
+      LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                         catwalk: {
+                                                           api: shared
+                                                         }
+                                                       });
       selected = PluginInstances.apiFor("catwalk", placement);
       if (!original)
         selected.settingsErrorChanged.connect(function () {

@@ -5,6 +5,7 @@ import QtTest
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -61,11 +62,11 @@ ShellRoot {
     };
     Service._openSettingsOwner("observation-fixture", function (owner) {
       api = Service.createPluginAPI("observation-fixture", manifest, owner, {}, {}, {});
-      Service.loadedPlugins = {
-        "observation-fixture": {
-          api: api
-        }
-      };
+      LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                         "observation-fixture": {
+                                                           api: api
+                                                         }
+                                                       });
       if (scenario === "inherited-preview") {
         externalPreview = api.createSettingsPreview();
         check(externalPreview && externalPreview.update({
@@ -319,7 +320,7 @@ ShellRoot {
         check(!session.pageApi.previewDirty && selected.settingsReadOwner === (placed ? instance.runtime : api.settingsHandle) && session.editor === openedEditor, "only acknowledged preview left; same editor and committed reader");
       check(!session.applySettings() && !session.requestClose() && !session.confirmDiscard(), "all competing actions excluded");
       if (scenario === "owner-loss") {
-        Service.loadedPlugins = {};
+        LifecycleFixtures.PluginLifecycleFixture.replace({});
         phase = "retired";
       } else if (scenario === "destroy") {
         session.destroy();

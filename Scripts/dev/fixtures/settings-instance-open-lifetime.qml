@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 
 ShellRoot {
@@ -104,9 +105,9 @@ ShellRoot {
                                       id: "i5-owner",
                                       metadata: {}
                                     }, base, {}, {}, {});
-      Service.loadedPlugins["i5-owner"] = {
-        api: api
-      };
+      LifecycleFixtures.PluginLifecycleFixture.publish("i5-owner", {
+                                                         api: api
+                                                       });
       Settings.data.bar.widgets.left = [
             {
               id: "plugin:i5-owner",

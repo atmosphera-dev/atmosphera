@@ -67,7 +67,7 @@ ShellRoot {
       if (root.updateFailedDuringLoad || !IconRegistry.iconSets[root.goodKey])
         return;
       // This signal runs inside the icons callback, before it settles the load.
-      if (!root.check(Service.loadedPlugins[root.goodKey]?.serving === false, "icons registered outside an active load"))
+      if (!root.check(Service.lifecycleFor(root.goodKey).phase === "loading" && !Service.loadedPlugins[root.goodKey], "icons registered outside an active load"))
         return;
       root.updateFailedDuringLoad = true;
       Service.recordPluginOperationError(root.goodKey, "update", {

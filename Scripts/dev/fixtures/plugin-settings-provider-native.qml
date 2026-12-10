@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -113,11 +114,11 @@ ShellRoot {
       try {
         check(owner !== null, "actual native plugin owner");
         api = Service.createPluginAPI("github-feed", manifest, owner, dictionary, dictionary, {});
-        Service.loadedPlugins = {
-          "github-feed": {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           "github-feed": {
+                                                             api: api
+                                                           }
+                                                         });
         main = create("main", api);
         api.mainInstance = main;
         var contexts = [0, 1, 2].map(index => PluginInstances.apiFor("github-feed", {
@@ -276,7 +277,7 @@ ShellRoot {
       observe("following");
       probe("following", "retire");
     } else if (phase === "retire") {
-      Service.loadedPlugins = ({});
+      LifecycleFixtures.PluginLifecycleFixture.replace(({}));
       phase = "retired";
     } else if (phase === "retired" && !selected.settingsContext.current()) {
       check(main._settingsConsumers.size === 0 && presentations.every(item => item.bar.settingsConsumer === null), "retirement releases all provider clients");

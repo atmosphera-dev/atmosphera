@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -125,11 +126,11 @@ ShellRoot {
       try {
         check(owner, "actual native owner");
         api = Service.createPluginAPI("keybind-cheatsheet", descriptor, owner, dict, dict, {});
-        Service.loadedPlugins = {
-          "keybind-cheatsheet": {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           "keybind-cheatsheet": {
+                                                             api: api
+                                                           }
+                                                         });
         main = create("main", api);
         api.mainInstance = main;
         var placement = index => ({

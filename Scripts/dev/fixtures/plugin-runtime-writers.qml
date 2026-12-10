@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 
 // Actual plugin Main writers -> native completion -> consumer; disk/cold oracle
@@ -35,7 +36,7 @@ ShellRoot {
         loaded[root.name] = {
           api: root.api
         };
-        Service.loadedPlugins = loaded;
+        LifecycleFixtures.PluginLifecycleFixture.replace(loaded);
         owner.completed.connect(function (receipt) {
           console.log("I5_RUNTIME_WRITER_RECEIPT", root.name, root.phase, JSON.stringify(receipt));
           if (receipt.status === "saved")

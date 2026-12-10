@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 
 ShellRoot {
@@ -79,11 +80,11 @@ ShellRoot {
       try {
         check(owner, "actual native plugin owner");
         api = Service.createPluginAPI("mawaqit", meta, owner, translations, translations, {});
-        Service.loadedPlugins = {
-          mawaqit: {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           mawaqit: {
+                                                             api: api
+                                                           }
+                                                         });
         var component = Qt.createComponent("file://" + api.pluginDir + "/Main.qml");
         check(component.status === Component.Ready, component.errorString());
         main = component.createObject(root, {
@@ -179,7 +180,7 @@ ShellRoot {
       probe("selected", "retire");
     } else if (phase === "retire") {
       console.log("PRAYER_RETIRE " + Date.now());
-      Service.loadedPlugins = ({});
+      LifecycleFixtures.PluginLifecycleFixture.replace(({}));
       phase = "retired";
     } else if (phase === "retired" && Date.now() - since > 5600) {
       check(main._settingsConsumers.size === 0 && !selected.settingsContext.current(), "last-owner retirement releases retry/XHR/countdown clients");

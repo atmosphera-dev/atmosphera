@@ -16,6 +16,7 @@ import Quickshell.Io
 import qs.Commons
 import qs.Modules.Bar.Extras
 import qs.Modules.Panels.ControlCenter
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Services.UI
 
@@ -231,12 +232,12 @@ Item {
                      registry: "preferences",
                      ready: root.runtimeApi.settingsReady && !!root.runtimeApi.theme
                    });
-      Service.loadedPlugins = Object.assign({}, Service.loadedPlugins, {
-                                              [root.pluginId]: {
-                                                api: root.runtimeApi,
-                                                manifest: manifest
-                                              }
-                                            });
+      LifecycleFixtures.PluginLifecycleFixture.replace(Object.assign({}, Service.loadedPlugins, {
+                                                                       [root.pluginId]: {
+                                                                         api: root.runtimeApi,
+                                                                         manifest: manifest
+                                                                       }
+                                                                     }));
     });
   }
 

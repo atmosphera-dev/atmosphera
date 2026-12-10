@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import "wallpaper-api-events.js" as Events
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Services.UI
 
@@ -105,10 +106,10 @@ ShellRoot {
   function checkWallpaperEventLifetime() {
     const id = "mw-wallpaper-event-lifetime";
     const old = Service.createPluginAPI(id, {}, null, {}, {}, {}, "en", Quickshell.shellDir);
-    Service.loadedPlugins[id] = {
-      api: old,
-      manifest: {}
-    };
+    LifecycleFixtures.PluginLifecycleFixture.publish(id, {
+                                                       api: old,
+                                                       manifest: {}
+                                                     });
     const oldEvents = [];
     const collectOld = (screen, path) => oldEvents.push([screen, path]);
     old.wallpaper.changed.connect(collectOld);
@@ -120,10 +121,10 @@ ShellRoot {
     Service.unloadPlugin(id, true);
     require(!Service.loadedPlugins[id], "event fixture plugin did not unload");
     const replacement = Service.createPluginAPI(id, {}, null, {}, {}, {}, "en", Quickshell.shellDir);
-    Service.loadedPlugins[id] = {
-      api: replacement,
-      manifest: {}
-    };
+    LifecycleFixtures.PluginLifecycleFixture.publish(id, {
+                                                       api: replacement,
+                                                       manifest: {}
+                                                     });
     const newEvents = [];
     const collectNew = (screen, path) => newEvents.push([screen, path]);
     replacement.wallpaper.changed.connect(collectNew);

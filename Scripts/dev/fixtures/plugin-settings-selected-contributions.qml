@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -113,11 +114,11 @@ ShellRoot {
       try {
         check(owner !== null, "native owner");
         api = Service.createPluginAPI("github-contributions", manifest, owner, {}, {}, {});
-        Service.loadedPlugins = {
-          "github-contributions": {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           "github-contributions": {
+                                                             api: api
+                                                           }
+                                                         });
         main = create("main", root, api);
         api.mainInstance = main;
         if (cold) {
@@ -306,7 +307,7 @@ ShellRoot {
       if (++stableTicks < 12)
         return;
       check(popup.requestClose(), "clean Close");
-      Service.loadedPlugins = ({});
+      LifecycleFixtures.PluginLifecycleFixture.replace(({}));
       phase = "retired";
     } else if (phase === "retired" && main._settingsConsumers.size === 0) {
       check(!desktopA.hasData && !desktopB.hasData && desktopB.slicedDays.length === 0, "retired account clients no longer drive graphs");

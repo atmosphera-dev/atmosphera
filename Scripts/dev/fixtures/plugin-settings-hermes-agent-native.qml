@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -128,11 +129,11 @@ ShellRoot {
       try {
         check(owner, "native owner");
         api = Service.createPluginAPI("hermes-agent", descriptor, owner, translations, translations, {});
-        Service.loadedPlugins = {
-          "hermes-agent": {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           "hermes-agent": {
+                                                             api: api
+                                                           }
+                                                         });
         if (mode === "detect")
           Service.pluginSettingsCompleted.connect(function (id, result) {
             if (id === "hermes-agent" && result.status === "saved" && result.publicationState === "known")

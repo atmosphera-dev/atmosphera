@@ -6,6 +6,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -274,7 +275,7 @@ ShellRoot {
         loaded[key] = {
           api: apis[key]
         };
-      Service.loadedPlugins = loaded;
+      LifecycleFixtures.PluginLifecycleFixture.replace(loaded);
       phase = "next";
       return;
     }

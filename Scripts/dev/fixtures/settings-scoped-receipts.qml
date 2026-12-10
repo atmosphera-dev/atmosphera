@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Keyboard
 import qs.Services.Plugins
 import qs.Services.UI
@@ -101,9 +102,9 @@ ShellRoot {
                                               id: "shell-profiles",
                                               metadata: {}
                                             }, owner, {}, {}, {});
-        Service.loadedPlugins["shell-profiles"] = {
-          api: api
-        };
+        LifecycleFixtures.PluginLifecycleFixture.publish("shell-profiles", {
+                                                           api: api
+                                                         });
         if (mode === "overlay") {
           editor = PluginInstances.createSettingsEditor("shell-profiles", {
                                                           kind: "bar",

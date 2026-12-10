@@ -4,6 +4,7 @@ import Quickshell
 import Quickshell.Io
 import "../../../Helpers/SettingsValues.js" as SettingsValues
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Services.UI
 import qs.Widgets
@@ -111,7 +112,7 @@ ShellRoot {
     loaded["keybind-cheatsheet"] = {
       api: api
     };
-    Service.loadedPlugins = loaded;
+    LifecycleFixtures.PluginLifecycleFixture.replace(loaded);
     main = create("Main.qml", {
                     parserStarted: true,
                     pluginApi: api

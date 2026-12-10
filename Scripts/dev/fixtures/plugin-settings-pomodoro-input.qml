@@ -9,6 +9,7 @@ import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
 import qs.Modules.MainScreen
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -81,11 +82,11 @@ ShellRoot {
       try {
         check(owner !== null, "native owner opened");
         api = Service.createPluginAPI("pomodoro", manifest, owner, {}, {}, {});
-        Service.loadedPlugins = {
-          pomodoro: {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           pomodoro: {
+                                                             api: api
+                                                           }
+                                                         });
         var component = Qt.createComponent("file://" + api.pluginDir + "/" + manifest.entryPoints.main);
         check(component.status === Component.Ready, "actual Main compiles: " + component.errorString());
         main = PluginLoader.createObject("pomodoro", "main", component, root, api, {});

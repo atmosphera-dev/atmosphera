@@ -5,6 +5,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -103,11 +104,11 @@ ShellRoot {
       try {
         check(owner !== null, "native plugin owner");
         api = Service.createPluginAPI("catwalk", manifest, owner, {}, {}, {});
-        Service.loadedPlugins = {
-          catwalk: {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           catwalk: {
+                                                             api: api
+                                                           }
+                                                         });
         var component = Qt.createComponent("file://" + api.pluginDir + "/Main.qml");
         main = PluginLoader.createObject("catwalk", "main", component, host.contentItem, api, {});
         api.mainInstance = main;

@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -122,11 +123,11 @@ ShellRoot {
       try {
         check(owner !== null, "native owner");
         api = Service.createPluginAPI("currency-exchange", manifest, owner, dictionary, dictionary, {});
-        Service.loadedPlugins = {
-          "currency-exchange": {
-            api: api
-          }
-        };
+        LifecycleFixtures.PluginLifecycleFixture.replace({
+                                                           "currency-exchange": {
+                                                             api: api
+                                                           }
+                                                         });
         api.mainInstance = create("main", api);
         if (mode === "policy") {
           policyClient = api.mainInstance.settingsConsumer;
@@ -359,7 +360,7 @@ ShellRoot {
       if (!heldFile.loaded)
         return;
       retiredContext = selected.settingsContext;
-      Service.loadedPlugins = ({});
+      LifecycleFixtures.PluginLifecycleFixture.replace(({}));
       phase = "retiring";
     } else if (phase === "retiring" && !retiredContext.current()) {
       check(api.mainInstance._settingsConsumers.size === 0, "retired contexts removed from Main cache");

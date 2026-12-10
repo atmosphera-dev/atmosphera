@@ -6,6 +6,7 @@ import Quickshell.Io
 import "../../../Helpers/SettingsValues.js" as SettingsValues
 import "plugin-editor-probe.js" as EditorProbe
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services
 import qs.Services.Plugins
 import qs.Services.System
@@ -373,7 +374,7 @@ ShellRoot {
     plugins[manifest.id] = {
       api: api
     };
-    Service.loadedPlugins = plugins;
+    LifecycleFixtures.PluginLifecycleFixture.replace(plugins);
     if (manifest.id === "catwalk")
       createMain(api);
     var original = api.createSettingsEditor;
@@ -482,7 +483,7 @@ ShellRoot {
         plugins[item.manifest.id] = {
           api: restarted
         };
-        Service.loadedPlugins = plugins;
+        LifecycleFixtures.PluginLifecycleFixture.replace(plugins);
         root.index++;
         root.verifyNext();
       } catch (error) {

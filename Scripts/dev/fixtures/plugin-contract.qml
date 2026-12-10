@@ -6,6 +6,7 @@ import Quickshell
 import Quickshell.Io
 import "../../../Helpers/QmlRootDeclarations.js" as RootDeclarations
 import "../../../Services/Plugins/PluginContract.js" as PluginContract
+import "../../../Services/Plugins/PluginLifecycle.js" as Lifecycle
 
 Item {
   id: probe
@@ -115,6 +116,7 @@ Item {
     emit("contract:constructor", PluginContract.contextNames("constructor"));
     testWallpaperInitialProperties();
     testPlacementReadiness();
+    testLifecycle();
 
     const cases = rootCases();
     const names = Object.keys(cases);
@@ -137,6 +139,96 @@ Item {
     emit("placement:ready", PluginContract.placementReady(api));
     api.settingsReady = false;
     emit("placement:retired", PluginContract.placementReady(api));
+  }
+
+  function testLifecycle() {
+    const a = Lifecycle.transition(null, {
+                                     type: "begin",
+                                     generation: 1
+                                   });
+    const component = {};
+    const runtime = {
+      api: {
+        pluginDir: "A"
+      }
+    };
+    const supply = {
+      type: "ready",
+      generation: 1,
+      runtime,
+      directory: "A",
+      selections: {
+        barWidget: {
+          component,
+          revisionId: "A"
+        }
+      }
+    };
+    const ready = Lifecycle.transition(a, supply);
+    const retiring = Lifecycle.transition(ready, {
+                                            type: "retire",
+                                            generation: 1
+                                          });
+    const absent = Lifecycle.transition(retiring, {
+                                          type: "release",
+                                          generation: 1
+                                        });
+    const b = Lifecycle.transition(absent, {
+                                     type: "begin",
+                                     generation: 2
+                                   });
+    const result = Lifecycle.resolve(ready, {
+                                       generation: 1,
+                                       entryPoint: "barWidget"
+                                     });
+    emit("lifecycle:publication", a.phase === "loading" && ready.phase === "ready" && retiring.phase === "retiring" && absent.phase === "absent" && b.phase === "loading" && result.api === runtime.api && result.directory === "A" && result.selection.component === component);
+    emit("lifecycle:boundaries", Lifecycle.resolve(a) === null && Lifecycle.resolve(retiring) === null && Lifecycle.resolve(absent) === null && Lifecycle.resolve(ready, {
+                                                                                                                                                                    generation: 2
+                                                                                                                                                                  }) === null && Lifecycle.resolve(ready, {
+                                                                                                                                                                                                     entryPoint: "desktopWidget"
+                                                                                                                                                                                                   }) === null && Lifecycle.isCurrent(ready, 1) && !Lifecycle.isCurrent(retiring, 1));
+    emit("lifecycle:refused", Lifecycle.transition(a, {
+                                                     type: "begin",
+                                                     generation: 2
+                                                   }) === null && Lifecycle.transition(b, supply) === null && Lifecycle.transition(a, Object.assign({}, supply, {
+                                                                                                                                                      directory: "B"
+                                                                                                                                                    })) === null && Lifecycle.transition(a, Object.assign({}, supply, {
+                                                                                                                                                                                                            selections: {
+                                                                                                                                                                                                              barWidget: {
+                                                                                                                                                                                                                component,
+                                                                                                                                                                                                                revisionId: "B"
+                                                                                                                                                                                                              }
+                                                                                                                                                                                                            }
+                                                                                                                                                                                                          })) === null && Lifecycle.transition(ready, {
+                                                                                                                                                                                                                                                 type: "release",
+                                                                                                                                                                                                                                                 generation: 1
+                                                                                                                                                                                                                                               }) === null);
+    const failed = Lifecycle.transition(b, {
+                                          type: "fail",
+                                          generation: 2,
+                                          error: "load"
+                                        });
+    const c = Lifecycle.transition(failed, {
+                                     type: "begin",
+                                     generation: 3
+                                   });
+    const cancelled = Lifecycle.transition(c, {
+                                             type: "cancel",
+                                             generation: 3
+                                           });
+    emit("lifecycle:recovery", failed.phase === "failed" && failed.error === "load" && Lifecycle.resolve(failed) === null && cancelled.phase === "absent" && Lifecycle.transition(cancelled, Object.assign({}, supply, {
+                                                                                                                                                                                                             generation: 3
+                                                                                                                                                                                                           })) === null && Lifecycle.transition(cancelled, {
+                                                                                                                                                                                                                                                  type: "begin",
+                                                                                                                                                                                                                                                  generation: 3
+                                                                                                                                                                                                                                                }) === null);
+    const loaded = Lifecycle.loadedView({
+                                          a: ready,
+                                          b: failed,
+                                          c: cancelled,
+                                          d: retiring
+                                        });
+    emit("lifecycle:compatibility", Object.keys(loaded).join() === "a" && loaded.a === runtime && Object.isFrozen(loaded));
   }
 
   function testWallpaperInitialProperties() {

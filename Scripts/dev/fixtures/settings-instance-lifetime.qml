@@ -1,8 +1,9 @@
 import QtQuick
 import Quickshell
-import qs.Commons
-import qs.Services.Plugins
 import "../../../Helpers/OwnedProcess.js" as OwnedProcess
+import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
+import qs.Services.Plugins
 
 ShellRoot {
   id: root
@@ -24,21 +25,41 @@ ShellRoot {
     cacheDirectory: root.directory + "/cache"
     evidenceDirectory: root.directory + "/evidence"
   }
-  function check(ok, label) { if (!ok) throw new Error("I5_INSTANCE_LIFETIME_ASSERT: " + label); checks++; }
-  function fail(error) { console.error(String(error)); Qt.exit(2); }
+  function check(ok, label) {
+    if (!ok)
+      throw new Error("I5_INSTANCE_LIFETIME_ASSERT: " + label);
+    checks++;
+  }
+  function fail(error) {
+    console.error(String(error));
+    Qt.exit(2);
+  }
   function protect(value, callback) {
     OwnedProcess.run(root, ["chmod", value, Settings.overridesDir], null, function (result) {
-      try { check(result.success, "fault permission change"); callback(); }
-      catch (error) { fail(error); }
+      try {
+        check(result.success, "fault permission change");
+        callback();
+      } catch (error) {
+        fail(error);
+      }
     });
   }
   function openingCases() {
     var cancelled = PluginInstances.createSettingsEditor("i5-owner", instance.placement, api);
-    cancelled.whenReady(function () { root.unexpectedCompletions++; });
+    cancelled.whenReady(function () {
+      root.unexpectedCompletions++;
+    });
     cancelled.destroy();
-    var cancel = PluginInstances.openRuntime(api, instance.placement, function () { root.unexpectedCompletions++; });
+    var cancel = PluginInstances.openRuntime(api, instance.placement, function () {
+      root.unexpectedCompletions++;
+    });
     Qt.callLater(cancel);
-    var missing = PluginInstances.createSettingsEditor("i5-owner", {kind: "bar", list: "global", section: "left", index: 999}, api);
+    var missing = PluginInstances.createSettingsEditor("i5-owner", {
+                                                         kind: "bar",
+                                                         list: "global",
+                                                         section: "left",
+                                                         index: 999
+                                                       }, api);
     var synchronous = true;
     var opened = 0;
     missing.whenReady(function (result) {
@@ -48,7 +69,9 @@ ShellRoot {
         check(!missing.closed && missing.error === "overlay-selection", "refused editor observable until explicit discard");
         missing.discard();
         finish.start();
-      } catch (error) { fail(error); }
+      } catch (error) {
+        fail(error);
+      }
     });
     synchronous = false;
   }
@@ -59,17 +82,30 @@ ShellRoot {
         check(PluginInstances.entryFor(instance.placement).instanceSettings === undefined, "retry removes only instance override");
         check(!retained.dirty && retained.ready && retained.discard(), "confirmed reset permits explicit discard");
         openingCases();
-      } catch (error) { fail(error); }
+      } catch (error) {
+        fail(error);
+      }
     });
   }
   function begin() {
     if (!started && Settings.isLoaded && base.status === "Ready") {
       started = true;
-      api = Service.createPluginAPI("i5-owner", {id: "i5-owner", metadata: {}}, base, {}, {}, {});
-      Service.loadedPlugins["i5-owner"] = {api: api};
-      instance = PluginInstances.apiFor("i5-owner", {kind: "bar", list: "global", section: "left", index: 0});
+      api = Service.createPluginAPI("i5-owner", {
+                                      id: "i5-owner",
+                                      metadata: {}
+                                    }, base, {}, {}, {});
+      LifecycleFixtures.PluginLifecycleFixture.publish("i5-owner", {
+                                                         api: api
+                                                       });
+      instance = PluginInstances.apiFor("i5-owner", {
+                                          kind: "bar",
+                                          list: "global",
+                                          section: "left",
+                                          index: 0
+                                        });
     }
-    if (!instance || !instance.settingsReady || submitted) return;
+    if (!instance || !instance.settingsReady || submitted)
+      return;
     submitted = true;
     protect("0555", function () {
       retained = instance.resetSettings(function (result) {
@@ -81,13 +117,22 @@ ShellRoot {
             try {
               check(readback.success, "failed reset preserves published file");
               protect("0755", retry);
-            } catch (error) { fail(error); }
+            } catch (error) {
+              fail(error);
+            }
           });
-        } catch (error) { fail(error); }
+        } catch (error) {
+          fail(error);
+        }
       });
     });
   }
-  Timer { interval: 10; repeat: true; running: true; onTriggered: root.begin() }
+  Timer {
+    interval: 10
+    repeat: true
+    running: true
+    onTriggered: root.begin()
+  }
   Timer {
     id: finish
     interval: 200
@@ -102,12 +147,22 @@ ShellRoot {
                 root.check(shared.status === "nothing_to_save", "no shared save during instance reset");
                 console.log("I5_INSTANCE_LIFETIME: PASS " + root.checks);
                 Qt.exit(0);
-              } catch (error) { root.fail(error); }
+              } catch (error) {
+                root.fail(error);
+              }
             });
-          } catch (error) { root.fail(error); }
+          } catch (error) {
+            root.fail(error);
+          }
         });
-      } catch (error) { root.fail(error); }
+      } catch (error) {
+        root.fail(error);
+      }
     }
   }
-  Timer { interval: 30000; running: true; onTriggered: root.fail("lifetime timeout") }
+  Timer {
+    interval: 30000
+    running: true
+    onTriggered: root.fail("lifetime timeout")
+  }
 }

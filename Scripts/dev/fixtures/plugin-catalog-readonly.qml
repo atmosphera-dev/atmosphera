@@ -5,6 +5,7 @@ import Quickshell
 import Quickshell.Io
 import "plugin-editor-probe.js" as EditorProbe
 import qs.Commons
+import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
 import qs.Widgets
 
@@ -61,7 +62,7 @@ ShellRoot {
     loaded[manifest.id] = {
       api: api
     };
-    Service.loadedPlugins = loaded;
+    LifecycleFixtures.PluginLifecycleFixture.replace(loaded);
     phase = "waiting-api";
   }
   function drive() {
