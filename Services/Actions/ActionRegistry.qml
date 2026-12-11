@@ -31,7 +31,7 @@ Singleton {
   }
 
   function rebuild() {
-    const plugins = Object.fromEntries(Service.readyPluginRecords().map(([key, record]) => [key, record.runtime]));
+    const plugins = Service.loadedPlugins;
     var keys = Object.keys(plugins).sort(function (a, b) {
       var aId = plugins[a].manifest.id;
       var bId = plugins[b].manifest.id;

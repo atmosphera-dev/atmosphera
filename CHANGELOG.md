@@ -17,8 +17,10 @@ widget placements so they can return when you enable it again.
 
 Wallpaper source views now accept actions from the current plugin instance,
 so choosing a picture in Local Disk or Built-in applies it to the desktop.
+The action picker loads its command list on the shipped Qt engine.
 
 - Restore wallpaper application from the source panel (regression from `adecfaa57`).
+- Reuse the ready-plugin map when rebuilding the action registry (regression from `adecfaa57`).
 
 ### 2026-12-10
 
