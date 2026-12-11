@@ -1,5 +1,151 @@
 # Changelog
 
+## [0.15.0] - 2026-12-11
+
+Wallpaper sources are now plugins. Local Disk and Built-in ship with the
+shell, and Atmosphera Wallpapers is available in the plugin catalog. Its
+collection starts empty. The built-in Wallhaven source has been removed and
+will return as a plugin in a future release.
+
+The file chooser no longer crashes while opening. Plugin updates no longer
+hang or show raw commands in their results, and disabling a plugin keeps its
+widget placements so they can return when you enable it again.
+
+### 2026-12-10
+
+**Fixes**
+
+Plugin widgets now follow the plugin's lifecycle, so the bar and lock screen
+can tell when a widget is ready or unavailable. Disabling a plugin hides its
+widgets without deleting their placements. Wallpaper downloads with a supplied
+SHA-256 checksum are verified before they are saved.
+
+- Use plugin availability in the lock screen picker and preview (`f3b2fc3df`)
+- Derive widget placements from the ready plugin runtime (`adecfaa57`)
+- Keep widget placements when a plugin is disabled (`62294311b`)
+- Acquire placements from the current plugin policy (`35ca5aa6e`)
+- Verify wallpaper download checksums before saving (`02f221a7c`)
+- Restore bar widgets after settings change (`12b81184d`)
+- Wait for placement settings before displaying widgets (`f754b95a2`)
+
+**Refactor**
+
+Plugin views and services now read one lifecycle record per plugin, including
+when a plugin is still loading. This keeps them from combining separate
+snapshots of the plugin's state.
+
+- Publish one lifecycle record per plugin (`32ab882f5`)
+
+**Tests**
+
+The regression checks cover an unavailable lock screen widget and the final
+settings write in an update. An update must not report success before that
+write finishes.
+
+- Check lock screen preview fallback for unavailable plugins (`3018997b7`)
+- Check that updates wait for the final settings save (`255c16746`)
+
+### 2026-12-09
+
+**Breaking changes**
+
+The wallpaper panel now uses plugin sources instead of the old native sources
+and wallpaper pools. Existing wallpaper settings migrate to Local Disk, and
+any already applied wallpaper stays in place. Wallhaven is no longer built in.
+
+- Replace the native wallpaper sources and pools (`f78cc7a86`)
+
+**Fixes**
+
+The plugin store now uses one reporter for individual and batch outcomes. It
+reports failures without showing raw commands and keeps cache cleanup from
+interrupting the update. Wallpaper migration handles retries and existing
+files, preserves the user's plugin enablement, and keeps chooser history and
+favorite changes in order.
+
+- Own batch update summaries and isolate cache eviction (`fcdfff634`)
+- Recover plugin cache swaps and cancel local reads (`c5cf8f79d`)
+- Report typed plugin store outcomes through one reporter (`709231f2a`)
+- Dispatch configured wallpaper picker commands (`d68791c55`)
+- Recheck picker command execution and report failures (`6b3b6dac7`)
+- Order favorite changes by wallpaper path (`48f096741`)
+- Refuse wallpaper source migration when a target conflicts (`a318fa156`)
+- Preserve explicit plugin enablement on migration retry (`aadccd5ed`)
+- Coalesce migrated chooser history (`b5c95937c`)
+- Handle Escape in the chooser's location field (`263bc1558`)
+- Report malformed plugin entry points during lint (`9264f2017`)
+
+**Features**
+
+Wallpaper plugins now supply their own views and can use shared controls for
+folder browsing, downloads and favorites. The wallpaper panel remembers the
+active source. The plugin store uses the same source snapshot to list and stage
+plugins so an operation works from one revision.
+
+- Share source snapshots between plugin listing and staging (`df203a4ef`)
+- Expose wallpaper favorites to source plugins (`17841b24a`)
+- Remember the active wallpaper source (`5ab471d1e`)
+- Add wallpaper downloads and a shared folder browser (`5da2c6d4f`)
+- Load wallpaper views supplied by plugins (`290f6ef65`)
+
+**Build and tests**
+
+Release checks now cover the shipped plugins and older profiles. The wallpaper
+tests own their guest shell teardown, and the plugin tests wait for the correct
+tab and isolate a refused Hot Corners backup. The Nix lockfile was refreshed.
+
+- Contain wallpaper upgrade test teardown (`ccff9510b`)
+- Track owned shell processes during test teardown (`f44e90040`)
+- Check the shipped plugin inventory and older profiles (`b52726de7`)
+- Wait for the Installed tab in plugin tests (`23cdc0f7c`)
+- Isolate the Hot Corners backup refusal test (`8c083dea9`)
+- Refresh the Nix lockfile (`5b1973999`)
+
+### 2026-12-08
+
+**Fixes**
+
+The file chooser now publishes its directory listing only after its proxy is
+initialized. This fixes a crash when opening the chooser before the view is
+ready.
+
+- Publish the listing after proxy initialization (`e34d66a27`)
+
+**Tests**
+
+The file chooser unit checks now use the same preview and settings behavior as
+the shipped chooser. That keeps the tests aligned with the path users open.
+
+- Align chooser tests with the shipped preview and settings (`94c53b25d`)
+
+### 2026-12-07
+
+**Fixes**
+
+Plugin previews still use their implicit size when a plugin does not supply a
+size. Plugins that rely on that fallback keep their intended preview dimensions.
+
+- Preserve implicit sizing for plugin previews (`2a81a5b50`)
+
+**Features**
+
+Plugins can request desktop widget placement and a calendar month from the
+shell. This gives plugins access to those operations without implementing
+their own versions.
+
+- Expose desktop placement and calendar month requests to plugins (`09d120fea`)
+
+### 2026-12-06
+
+**Fixes**
+
+Installing a plugin for the first time no longer warns about unloading a
+runtime that was never loaded. Plugin panel previews now honor the size the
+plugin declares.
+
+- Avoid runtime unload warnings on first install (`5ffa74141`)
+- Honor declared plugin panel sizes in previews (`311bbf000`)
+
 ## [0.14.0] - 2026-12-06
 
 Atmosphera 0.13.0 could not be installed alongside current Arch Hyprland
