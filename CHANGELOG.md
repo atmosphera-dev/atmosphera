@@ -11,6 +11,15 @@ The file chooser no longer crashes while opening. Plugin updates no longer
 hang or show raw commands in their results, and disabling a plugin keeps its
 widget placements so they can return when you enable it again.
 
+### 2026-12-11
+
+**Fixes**
+
+Wallpaper source views now accept actions from the current plugin instance,
+so choosing a picture in Local Disk or Built-in applies it to the desktop.
+
+- Restore wallpaper application from the source panel (regression from `adecfaa57`).
+
 ### 2026-12-10
 
 **Fixes**

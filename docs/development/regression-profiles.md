@@ -136,3 +136,15 @@ and pending live-prerequisite entries. A baseline with missing hardware transpor
 or other prerequisites is BLOCKED, not PASS. Retain its result and restoration
 facts rather than faking input or loosening an assertion. Restore the console and
 shut down assigned guests at the end of the authorized task.
+# Natural-session wallpaper apply check
+
+In an owned one-output Niri test VM, start the installed shell normally. Open
+the wallpaper panel and test both sources using real input: for Local Disk,
+double-click a local image, then apply a different image with Enter; for
+Built-in, click a thumbnail, then apply a different thumbnail with the arrow
+keys and Enter. Before each activation, save the current output path with
+`bash Scripts/dev/wallpaper-panel-apply-check.sh before`. After activation,
+run `bash Scripts/dev/wallpaper-panel-apply-check.sh applied "$expected" "$before"`,
+where `expected` is the exact local or installed plugin image path. Capture
+the desktop after each source and verify that it shows the selected image.
+Do not use wallpaper-set IPC or preseed the expected applied path.

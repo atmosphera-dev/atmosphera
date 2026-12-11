@@ -79,8 +79,9 @@ FocusScope {
       }
 
       function ownsSelection() {
-        // A callback from a departing view cannot act on its replacement.
-        return root.active && api.base && root.runtime === modelData && root.pluginKey === api.pluginId && Service.isPluginCurrent(api.pluginId, modelData.generation) && Service.canPresentPlugin(api.pluginId);
+        // Repeater modelData may wrap a copy of the record. The plugin key and
+        // generation identify the ready runtime even across that QML boundary.
+        return _lifetime.alive && root.active && api.base && root.pluginKey === api.pluginId && Service.isPluginCurrent(api.pluginId, modelData.generation) && Service.canPresentPlugin(api.pluginId);
       }
 
       function requestWallpaper(path, target, settle) {
