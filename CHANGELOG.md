@@ -1,5 +1,40 @@
 # Changelog
 
+## [0.15.1] - 2026-12-12
+
+Corner plugin panels, including Niri Windows Map and dmenu, are embedded in
+the frame again and grow from their corner. With panel attachment turned off
+or no frame visible, they open as floating panels.
+
+### 2026-12-11
+
+**Fixes**
+
+Corner panels finish opening even if their placement changes mid-animation.
+The plugin preview also recognizes root properties declared across multiple
+lines, so splitting a declaration no longer prevents it from loading.
+
+- Complete interrupted corner reveals (`2b075e8d7`)
+- Recognize multiline QML root property declarations (`b16ceab6a`)
+
+**Features**
+
+The shell now handles corner placement and the reveal animation for plugins,
+so panels can join the frame without each plugin managing its own placement.
+The plugin preview can also load a single QML file without registering it as
+an installed plugin.
+
+- Let the shell place corner plugin panels (`12286dfb8`)
+- Grow and shrink panels from their corner (`2810d7f6f`)
+- Preview a single QML file (`d28194b10`)
+
+**Dependencies**
+
+The Nix flake now pins a newer nixpkgs revision. This updates the Nix inputs
+without changing the Arch package recipe.
+
+- Update the nixpkgs lock (`2ddd0de1d`)
+
 ## [0.15.0] - 2026-12-11
 
 Wallpaper sources are now plugins. Local Disk and Built-in ship with the
