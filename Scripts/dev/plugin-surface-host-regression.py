@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import tempfile
 
-from plugin_core_probe import manifest, parse_guest_args, put_json, run_probe
+from plugin_core_probe import manifest, parse_guest_args, put_json, require, run_probe
 from plugin_construction_fixture import observe_entry
 
 
@@ -15,6 +15,7 @@ PLUGIN_KEYS = ("surface-a", "surface-b")
 ENTRIES = {"barWidget": "Parts/Strip.qml", "panel": "Parts/Body.qml",
            "desktopWidget": "Parts/Tile.qml", "controlCenterWidget": "Parts/Button.qml"}
 CASES = ("theme-construction", "geometry", "isolation", "last-good", "creation-failed", "newest", "containment", "release")
+THEME_CASES = ("retire", "quit", "provider-first")
 
 
 def make_revision(path, name, broken=False):
@@ -96,6 +97,50 @@ def setup(work):
     escaped.symlink_to(work / 'good %?# "é"/Parts/Strip.qml')
 
 
+def theme_warning_counts(log):
+    return {name: len(re.findall(rf"^\s*WARN[^\n]*\b{name}\.qml\b", log, re.MULTILINE))
+            for name in ("PluginSurfaceApi", "PluginThemeSource")}
+
+
+def check_theme_lifetime(source, out, env):
+    failures = []
+    for case in THEME_CASES:
+        output = out / case
+        output.mkdir()
+        with tempfile.TemporaryDirectory(prefix="m8-theme-", dir=os.environ["TMPDIR"]) as scratch:
+            work = Path(scratch)
+            install = work / "config/plugins/theme-test/1.0.0"
+            manifest(install, "theme-test", "1.0.0")
+            info = json.loads((install / "manifest.json").read_text())
+            info["entryPoints"]["barWidget"] = "BarWidget.qml"
+            put_json(install / "manifest.json", info)
+            put_json(install.parent / ".versions.json", {"active": "1.0.0", "previous": None})
+            put_json(work / "config/plugins.json", {"version": 6, "states": {"theme-test": {"enabled": False}}, "sources": []})
+            private = {key: str(work / name) for key, name in (
+                ("HOME", "home"), ("XDG_CONFIG_HOME", "xdg-config"), ("XDG_CACHE_HOME", "xdg-cache"),
+                ("XDG_DATA_HOME", "xdg-data"), ("XDG_STATE_HOME", "xdg-state"),
+            )}
+            for path in private.values():
+                Path(path).mkdir()
+            (install / "BarWidget.qml").write_text('''import QtQuick
+Rectangle {
+  required property var pluginApi
+  color: pluginApi.theme.mPrimary
+  width: pluginApi.theme.marginM
+}
+''')
+            rc, log = run_probe(source, work, output, "plugin-surface-theme-lifetime.qml",
+                                dict(env, **private, M8_THEME_CASE=case, M8_THEME_PAYLOAD=str(install)))
+        warnings = theme_warning_counts(log)
+        warnings["consumer"] = len(re.findall(r"^\s*WARN[^\n]*\bBarWidget\.qml\b", log, re.MULTILINE))
+        passed = (rc == 0 and log.count(f"M8_THEME_PASS|{case}") == 1 and not any(warnings.values())
+                  and not re.search(r"M8_THEME_ASSERT\||TypeError|ReferenceError", log))
+        print(f"{case}: {'PASS' if passed else 'FAIL'}, theme warnings {warnings}, exit {rc}")
+        if not passed:
+            failures.append(str(output / "run.log"))
+    return failures
+
+
 def main():
     source, out, env = parse_guest_args(__doc__, loader_workspace=True)
     with tempfile.TemporaryDirectory(prefix="m8-", dir=os.environ["TMPDIR"]) as scratch:
@@ -107,12 +152,20 @@ def main():
     absent = rc == 3 and "M8_MISSING|the shell did not render a preview Item" in log
     failed = bool(re.search(r"M8_ASSERT\||M8_UNEXPECTED_ENTRY|TypeError|ReferenceError|Binding loop|Cannot assign", log))
     lease_warnings = len(re.findall(r"^\s*WARN[^\n]*\bPluginSurfaceLease\b", log, re.MULTILINE))
+    theme_warnings = theme_warning_counts(log)
     events = re.findall(r"M8_(ACKNOWLEDGED|DESTROYED|RELEASED)\|new$", log, re.MULTILINE)
     release_order = events == ["ACKNOWLEDGED", "DESTROYED", "RELEASED"]
-    verdict = "RED" if absent and not failed else "GREEN" if rc == 0 and cases == CASES and release_order and not failed and lease_warnings == 0 else "INVALID"
-    put_json(out / "result.json", {"verdict": verdict, "cases": cases, "exit": rc, "leaseWarnings": lease_warnings})
+    observed = rc == 0 and cases == CASES and release_order and not failed and lease_warnings == 0
+    verdict = "RED" if absent and not failed else "GREEN" if observed and not any(theme_warnings.values()) else "INVALID"
     print(f"surface host: {verdict} ({len(cases)}/{len(CASES)} observations, "
-          f"{lease_warnings} lease warnings, exit {rc})")
+          f"{lease_warnings} lease warnings, theme warnings {theme_warnings}, exit {rc})")
+    failures = check_theme_lifetime(source, out, env) if observed else []
+    if failures:
+        verdict = "INVALID"
+    put_json(out / "result.json", {"verdict": verdict, "cases": cases, "exit": rc,
+                                  "leaseWarnings": lease_warnings, "themeWarnings": theme_warnings,
+                                  "themeFailures": failures})
+    require(not failures, "Theme lifetime diagnostics: " + ", ".join(failures))
     # A correctly failing baseline stays nonzero. The combined driver checks
     # the recorded RED verdict rather than accepting any nonzero exit.
     return verdict != "GREEN"

@@ -45,12 +45,16 @@ Singleton {
       if (window?.screen?.name === screenName && window.visible)
         return Object.freeze({
                                edge: window.barPosition,
-                               thickness: window.barHeight
+                               thickness: window.barHeight,
+                               showCapsule: window.widgetLayout?.showCapsule ?? false,
+                               showOutline: window.widgetLayout?.showOutline ?? false
                              });
     }
     return Object.freeze({
                            edge: "none",
-                           thickness: 0
+                           thickness: 0,
+                           showCapsule: false,
+                           showOutline: false
                          });
   }
 
