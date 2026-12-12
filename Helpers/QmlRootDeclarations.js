@@ -1,187 +1,183 @@
 .pragma library
 
 // Names declared on the root object of a QML file (shared-loader design,
-// section 3.2). Comments, string/template literals and regex literals are
-// blanked before braces are counted, so only declarations at brace depth 1
-// inside the root object are considered. Nested objects, function bodies and
-// braced property values never contribute.
-//
-// Known limit: a regex literal is recognised from the preceding token only
-// (punctuation or a keyword such as `return`). A miss can only hide names, and
-// the loader then falls back to the late-assignment path.
-
+// section 3.2). Declaration tokens don't depend on line layout. Comments
+// are trivia; string, template and regex literals are opaque tokens.
 var KEYWORDS_BEFORE_REGEX = ["return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await"];
 var PUNCTUATORS_BEFORE_REGEX = "(,=:[!&|?{};+-*%<>~^";
+var MODIFIERS = ["default", "required", "readonly"];
+var IDENTIFIER_RE = /^[A-Za-z_]\w*$/;
+var LINE_BREAK_RE = /[\r\n\u2028\u2029]/;
+var LITERAL = "<literal>";
 
-var ALIAS_RE = /^(?:(?:default|required|readonly)\s+)*property\s+alias\s+([A-Za-z_]\w*)(?!\w)/;
-var TYPED_RE = /^(?:(?:default|required|readonly)\s+)*property\s+[A-Za-z_][\w.]*(?:\s*<.*?>)?\s+([A-Za-z_]\w*)(?!\w)/;
-var REQUIRED_RE = /^required\s+([A-Za-z_]\w*)$/;
-
-function isWordChar(ch) {
-    return /^\w$/.test(ch);
+function isIdentifier(token) {
+    return !!token && IDENTIFIER_RE.test(token.text);
 }
 
-// Same-length copy of `text` in which comment, string, template and regex
-// literal contents are replaced by spaces. Newlines are kept so line structure
-// survives.
-function maskLiterals(text) {
-    var out = [];
-    var i = 0;
-    var n = text.length;
-    var prev = "";       // last non-space character outside literals
-    var word = "";       // identifier being read right now
-    var lastWord = "";   // last completed identifier
+function tokenize(text) {
+    var tokens = [];
+    var previous = "";
+    var lineBreak = false;
+    // Each backtick opens a frame: 0 for template text, positive for the
+    // brace depth of ${...}. Even its interpolation stays inside the literal.
+    var templates = [];
 
-    function blank(ch) {
-        out.push(ch === "\n" ? "\n" : " ");
-    }
-
-    function regexAllowed() {
-        if (prev === "" || PUNCTUATORS_BEFORE_REGEX.indexOf(prev) >= 0)
-            return true;
-        if (!isWordChar(prev))
-            return false;
-        var token = word !== "" ? word : lastWord;
-        return KEYWORDS_BEFORE_REGEX.indexOf(token) >= 0;
-    }
-
-    while (i < n) {
-        var c = text.charAt(i);
-        var d = text.charAt(i + 1);
-
-        if (c === "/" && d === "/") {
-            while (i < n && text.charAt(i) !== "\n") {
-                blank(text.charAt(i));
+    for (var i = 0; i < text.length;) {
+        var c = text[i++];
+        var next = text[i];
+        var frame = templates.length - 1;
+        if (templates[frame] === 0) {
+            if (c === "\\") {
                 i++;
+            } else if (c === "`") {
+                templates.pop();
+                previous = LITERAL;
+            } else if (c === "$" && next === "{") {
+                i++;
+                templates[frame] = 1;
+                previous = "{";
             }
             continue;
         }
 
-        if (c === "/" && d === "*") {
-            blank(c);
-            blank(d);
-            i += 2;
-            while (i < n && !(text.charAt(i) === "*" && text.charAt(i + 1) === "/")) {
-                blank(text.charAt(i));
+        if (/\s/.test(c)) {
+            lineBreak = lineBreak || LINE_BREAK_RE.test(c);
+            continue;
+        }
+        if (c === "/" && next === "/") {
+            while (i < text.length && !LINE_BREAK_RE.test(text[i]))
                 i++;
-            }
-            if (i < n) {
-                blank("*");
-                blank("/");
-                i += 2;
-            }
+            continue;
+        }
+        if (c === "/" && next === "*") {
+            var end = text.indexOf("*/", i + 1);
+            end = end < 0 ? text.length : end + 2;
+            lineBreak = lineBreak || LINE_BREAK_RE.test(text.slice(i, end));
+            i = end;
             continue;
         }
 
-        if (c === "\"" || c === "'" || c === "`") {
-            blank(c);
-            i++;
-            while (i < n && text.charAt(i) !== c) {
-                var q = text.charAt(i);
-                if (q === "\n" && c !== "`")
+        var token = c;
+        if (c === "\"" || c === "'") {
+            while (i < text.length && !LINE_BREAK_RE.test(text[i])) {
+                var quoted = text[i++];
+                if (quoted === c)
                     break;
-                if (q === "\\" && i + 1 < n) {
-                    blank(q);
-                    blank(text.charAt(i + 1));
-                    i += 2;
-                    continue;
-                }
-                blank(q);
-                i++;
+                if (quoted === "\\")
+                    i += text[i] === "\r" && text[i + 1] === "\n" ? 2 : 1;
             }
-            if (i < n && text.charAt(i) === c) {
-                blank(c);
-                i++;
-            }
-            prev = ")";     // a literal is a value
-            word = "";
-            lastWord = "";
-            continue;
-        }
-
-        if (c === "/" && regexAllowed()) {
-            blank(c);
-            i++;
+            token = LITERAL;
+        } else if (c === "`") {
+            templates.push(0);
+            token = LITERAL;
+        } else if (c === "/" && (previous === "" || (previous.length === 1 && PUNCTUATORS_BEFORE_REGEX.indexOf(previous) >= 0) || KEYWORDS_BEFORE_REGEX.indexOf(previous) >= 0)) {
+            // As before, distinguish a regex from division by its preceding token.
             var inClass = false;
-            while (i < n && text.charAt(i) !== "\n") {
-                var r = text.charAt(i);
-                if (r === "\\" && i + 1 < n && text.charAt(i + 1) !== "\n") {
-                    blank(r);
-                    blank(text.charAt(i + 1));
-                    i += 2;
-                    continue;
-                }
-                if (r === "[")
-                    inClass = true;
-                else if (r === "]")
-                    inClass = false;
-                else if (r === "/" && !inClass) {
-                    blank(r);
+            while (i < text.length && !LINE_BREAK_RE.test(text[i])) {
+                var regexChar = text[i++];
+                if (regexChar === "\\") {
                     i++;
+                } else if (regexChar === "/" && !inClass) {
+                    while (i < text.length && /\w/.test(text[i]))
+                        i++;
                     break;
+                } else if (regexChar === "[" || regexChar === "]") {
+                    inClass = regexChar === "[";
                 }
-                blank(r);
-                i++;
             }
-            prev = ")";
-            word = "";
-            lastWord = "";
-            continue;
+            token = LITERAL;
+        } else if (/\w/.test(c)) {
+            var start = i - 1;
+            while (i < text.length && /\w/.test(text[i]))
+                i++;
+            token = text.slice(start, i);
+        } else if ((c === "+" || c === "-") && next === c) {
+            i++;
+            token = c + c;
+        } else if (frame >= 0 && (c === "{" || c === "}")) {
+            templates[frame] += c === "{" ? 1 : -1;
         }
 
-        out.push(c);
-        if (isWordChar(c)) {
-            word += c;
-        } else {
-            if (word !== "")
-                lastWord = word;
-            word = "";
-        }
-        if (!/\s/.test(c))
-            prev = c;
-        i++;
+        if (frame < 0)
+            tokens.push({text: token, lineBreak: lineBreak});
+        previous = token;
+        lineBreak = false;
     }
-    return out.join("");
+    return tokens;
 }
 
-// Text of the root object's own body: everything at brace depth 1 (inside the
-// first top-level brace pair), with nested braces and their contents blanked.
-function rootBodyFlat(masked) {
-    var start = masked.indexOf("{");
-    if (start < 0)
-        return "";
-    var flat = [];
-    var depth = 0;
-    for (var i = start + 1; i < masked.length; i++) {
-        var c = masked.charAt(i);
-        if (c === "}" && depth === 0)
-            break;
-        if (c === "{") {
+// Return the index after a dotted or generic property type. Alias is an
+// ordinary identifier here, so property alias follows the same token shape.
+function afterType(tokens, i) {
+    if (!isIdentifier(tokens[i]))
+        return i;
+    i++;
+    while (tokens[i]?.text === "." && isIdentifier(tokens[i + 1]))
+        i += 2;
+    if (tokens[i]?.text !== "<")
+        return i;
+
+    var depth = 1;
+    while (++i < tokens.length) {
+        var token = tokens[i];
+        if (token.text === "<")
             depth++;
-            flat.push(" ");
-        } else if (c === "}") {
-            depth--;
-            flat.push(" ");
-        } else if (depth > 0) {
-            flat.push(c === "\n" ? "\n" : " ");
-        } else {
-            flat.push(c);
+        else if (token.text === ">") {
+            if (--depth === 0)
+                return i + 1;
+        } else if (!isIdentifier(token) && token.text !== ".") {
+            break;
         }
     }
-    return flat.join("");
+    return -1;
+}
+
+function declarationNameIndex(tokens, start) {
+    var i = start;
+    while (MODIFIERS.indexOf(tokens[i]?.text) >= 0)
+        i++;
+    if (tokens[i]?.text === "property" && isIdentifier(tokens[i + 1])) {
+        var name = afterType(tokens, i + 1);
+        return isIdentifier(tokens[name]) ? name : -1;
+    }
+
+    // QML also allows making an inherited property required without repeating
+    // its type. A line break can terminate this statement, not a typed one.
+    if (i === start + 1 && tokens[start].text === "required" && isIdentifier(tokens[i]) && tokens[i].text !== "property") {
+        var next = tokens[i + 1];
+        if (next && (next.text === ";" || next.text === "}" || (next.lineBreak && next.text !== ":")))
+            return i;
+    }
+    return -1;
 }
 
 // Sorted unique names declared on the root object of `text`.
 function rootPropertyNames(text) {
+    var tokens = tokenize(String(text));
     var names = [];
-    var statements = rootBodyFlat(maskLiterals(String(text))).split(/[\n;]/);
-    for (var i = 0; i < statements.length; i++) {
-        var statement = statements[i].trim();
-        if (statement === "" || /^(import|pragma)\b/.test(statement))
-            continue;
-        var match = ALIAS_RE.exec(statement) || TYPED_RE.exec(statement) || REQUIRED_RE.exec(statement);
-        if (match && names.indexOf(match[1]) < 0)
-            names.push(match[1]);
+    var depth = 0;
+    var groups = 0;
+    for (var i = 0; i < tokens.length; i++) {
+        var token = tokens[i].text;
+        if (token === "{") {
+            depth++;
+        } else if (token === "}") {
+            if (--depth === 0)
+                break;
+        } else if (depth === 1) {
+            if (token === "(" || token === "[")
+                groups++;
+            else if (token === ")" || token === "]")
+                groups--;
+            else if (groups === 0 && (token === "property" || MODIFIERS.indexOf(token) >= 0) && tokens[i - 1]?.text !== ".") {
+                var name = declarationNameIndex(tokens, i);
+                if (name >= 0) {
+                    i = name;
+                    if (names.indexOf(tokens[i].text) < 0)
+                        names.push(tokens[i].text);
+                }
+            }
+        }
     }
     return names.sort();
 }

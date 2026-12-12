@@ -151,11 +151,19 @@ ShellRoot {
       const item = checkRectangle(200, 100, AtmoColor.mPrimary);
       check(item.contextIsNull && item.fontSize === Style.fontSizeM, "unqualified pluginApi resolves without a declaration and normal imports work");
       pass("context");
+      phase = "multiline";
+      submit("multiline");
+    } else if (phase === "multiline" && receipt?.requestId === "request-multiline" && receipt.outcome === "failed") {
+      check(false, "multiline required pluginApi prevented creation: " + JSON.stringify(receipt.entries));
+    } else if (phase === "multiline" && receipt?.outcome === "loaded" && released.includes("bare")) {
+      const item = rendered();
+      check(receipt.servingRevisionId === "multiline" && item && item.color === Qt.color("purple") && item.pluginApi === null, "preview with multiline required property mounts with null pluginApi");
+      pass("multiline-context");
       phase = "release";
       host.release();
-      check(!rendered() && !released.includes("bare"), "teardown precedes the final folder-safe callback");
-    } else if (phase === "release" && released.includes("bare")) {
-      check(released.slice().sort().join(",") === "bare,broken,context,edited,escape,plain" && !rendered(), "every staged hold released once");
+      check(!rendered() && !released.includes("multiline"), "teardown precedes the final folder-safe callback");
+    } else if (phase === "release" && released.includes("multiline")) {
+      check(released.slice().sort().join(",") === "bare,broken,context,edited,escape,multiline,plain" && !rendered(), "every staged hold released once");
       host.destroy();
       pass("release");
       Qt.quit();

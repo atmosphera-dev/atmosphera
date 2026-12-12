@@ -9,7 +9,7 @@ import tempfile
 from plugin_core_probe import manifest, parse_guest_args, put_json, run_probe
 
 
-CASES = ("admission", "plain", "edited", "last-good", "context", "release")
+CASES = ("admission", "plain", "edited", "last-good", "context", "multiline-context", "release")
 
 
 def setup(work):
@@ -37,6 +37,13 @@ Rectangle {
   color: AtmoColor.mPrimary
   readonly property bool contextIsNull: pluginApi === null
   readonly property real fontSize: Style.fontSizeM
+}''',
+        "multiline": '''Rectangle {
+  required property var
+    pluginApi
+  implicitWidth: 220
+  implicitHeight: 110
+  color: "purple"
 }''',
     }.items():
         directory = work / name
