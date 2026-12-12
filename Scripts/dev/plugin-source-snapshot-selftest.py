@@ -325,7 +325,7 @@ class SnapshotTest(unittest.TestCase):
                     self.assertEqual(len(requests), request_count)
                     self.assertEqual(list(cache.iterdir()), [repo])
 
-    def receipt(self, action, *args, budget=None, eviction_error=False):
+    def receipt(self, action, *args, budget=None, eviction_error=False, succeeds=True):
         launcher = [STORE] if budget is None else ["-c", (
             "import runpy,sys; p=sys.argv.pop(1); sys.path.insert(0,p.rsplit('/',1)[0]); "
             "import plugin_source_snapshot as s; s.CACHE_BYTES=int(sys.argv.pop(1)); "
@@ -351,8 +351,8 @@ runpy.run_path(store, run_name='__main__')
         self.assertEqual(len(lines), 1, result)
         self.assertEqual(result.stderr, "", result)
         outcome = json.loads(lines[0], parse_constant=reject_constant)
-        self.assertEqual(result.returncode, 0, outcome)
-        self.assertTrue(outcome["ok"], outcome)
+        self.assertEqual(result.returncode, 0 if succeeds else 1, outcome)
+        self.assertIs(outcome["ok"], succeeds, outcome)
         return outcome
 
     def worker(self, action, *args, **options):
@@ -749,6 +749,31 @@ runpy.run_path(store, run_name='__main__')
             self.assertEqual(self.worker("seed", "one", url, budget=100 * 1024)["manifest"]["version"], "1.0.0")
             self.assertFalse(list(self.work.rglob(".acquire-*")))
             self.assertFalse(list((self.work / "cache").rglob(result["snapshot"]["commit"])))
+
+    def test_split_resolve_refuses_pin_if_catalog_cannot_be_retained(self):
+        source = self.work / "source.git"
+        init_source(source, ["one"])
+        with smart_http(self.work) as (server, _):
+            outcome = self.receipt("resolve", server + "/source.git", budget=1, succeeds=False)
+        self.assertEqual(outcome["code"], "source-cache", outcome)
+        self.assertIn("catalog-source", outcome["detail"])
+        self.assertNotIn("value", outcome)
+        self.assertFalse(list(self.work.rglob(".acquire-*")))
+
+    def test_offline_stage_refuses_unavailable_payload_before_staging(self):
+        init_source(self.work / "source.git", ["one"])
+        with smart_http(self.work) as (server, requests):
+            snapshot = self.worker("resolve", server + "/source.git")
+            descriptor = json.dumps(snapshot)
+            self.assertEqual(self.worker("catalog", descriptor)["plugins"][0]["id"], "one")
+            before_stage = list(requests)
+            outcome = self.receipt("stage", "one", descriptor, succeeds=False)
+            self.assertEqual(outcome["code"], "source-cache", outcome)
+            self.assertIn("stage-source", outcome["detail"])
+            self.assertEqual(requests, before_stage)
+            self.assertFalse((self.work / "installed/one").exists())
+            self.assert_staged(self.worker("stage-source", descriptor, "one"), snapshot, ("one",))
+        self.assertEqual(self.worker("stage", "one", descriptor)["version"], "1.0.0")
 
 
 def seed_settings_sources(work, server):

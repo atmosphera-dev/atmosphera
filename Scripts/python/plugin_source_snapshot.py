@@ -515,7 +515,7 @@ def discover_git(url):
 
 
 @contextmanager
-def prepared_source(request, entries, eviction_failed=None):
+def prepared_source(request, entries, eviction_failed=None, *, require_retained=False):
     """Pin a repo or literal source until the operation has read or staged it."""
     if isinstance(request, str) and request.startswith("file://"):
         local_path(request[7:])
@@ -529,11 +529,13 @@ def prepared_source(request, entries, eviction_failed=None):
     with locked_cache(url) as source:
         snapshot = request if isinstance(request, dict) else discover_git(url)
         with prepare_git(source, snapshot, entries, eviction_failed) as repo:
+            if require_retained and repo != source / snapshot["commit"]:
+                raise SourceCacheError("Catalog snapshot could not be retained; use catalog-source to read it in one operation")
             yield snapshot, repo
 
 
 def resolve(source, eviction_failed=None):
-    with prepared_source(source, (CATALOG_PATH,), eviction_failed) as (snapshot, _):
+    with prepared_source(source, (CATALOG_PATH,), eviction_failed, require_retained=True) as (snapshot, _):
         return snapshot
 
 
@@ -619,6 +621,8 @@ def materialized(snapshot, entry, scratch_root=None, *, repo=None):
             with locked_cache(snapshot["url"], read_only=True) as source:
                 cached = source / snapshot["commit"]
                 read_commit(cached, snapshot["commit"])
+                if missing_blobs(cached, selected_blobs(cached, snapshot, (entry,))):
+                    raise SourceCacheError("Payload blobs are not retained for offline staging; use stage-source to acquire them")
                 extract_entry(cached, snapshot["commit"], entry, Path(scratch))
         else:
             extract_entry(repo, snapshot["commit"], entry, Path(scratch))
