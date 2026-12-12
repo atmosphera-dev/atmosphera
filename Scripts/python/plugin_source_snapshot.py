@@ -379,6 +379,10 @@ def fetch_blobs(repo, url, missing):
 
 
 CATALOG_PATH = "registry.json"
+# Match Linux's symbolic-link depth limit and bound total path-component work
+# across branches of the walk, not just the currently active link chain.
+CATALOG_LINK_DEPTH = 40
+CATALOG_LINK_WORK = 4096
 
 
 class CatalogBlobMissing(Exception):
@@ -388,10 +392,15 @@ class CatalogBlobMissing(Exception):
 def catalog_blob(repo, snapshot, require_blob):
     """Follow links in the Git tree, never in the host filesystem."""
     directory = (b"040000", b"tree", None)
+    remaining = CATALOG_LINK_WORK
 
     def walk(components, parent, links):
+        nonlocal remaining
         entry = directory
         for component in components:
+            if remaining == 0:
+                raise StoreFailure("catalog-invalid", "Catalog link work limit exceeded")
+            remaining -= 1
             if entry[1] != b"tree":
                 raise StoreFailure("catalog-invalid", "Catalog link traverses a non-directory")
             if component in ("", "."):
@@ -412,6 +421,8 @@ def catalog_blob(repo, snapshot, require_blob):
             if mode == b"120000":
                 if path in links:
                     raise StoreFailure("catalog-invalid", "Catalog link cycle")
+                if len(links) >= CATALOG_LINK_DEPTH:
+                    raise StoreFailure("catalog-invalid", "Catalog link depth limit exceeded")
                 require_blob(oid)
                 destination = run_git("cat-file", "blob", oid, repo=repo)
                 if not destination or destination.startswith(b"/") or b"\0" in destination:
@@ -587,6 +598,17 @@ def checkout_regular_files(repo, commit, scratch, files):
         run_git("checkout-index", f"--prefix={scratch}/", "-z", "--stdin", repo=repo, data=paths, checkout=checkout)
 
 
+def validate_extracted_links(boundary, links):
+    for target, _ in links:
+        check_cancelled()
+        try:
+            contained = target.resolve().is_relative_to(boundary)
+        except RuntimeError as error:
+            raise StoreFailure("payload-invalid", f"Could not resolve source resource symlink: {target.relative_to(boundary)}") from error
+        if not contained:
+            raise StoreFailure("payload-invalid", f"Source resource symlink escapes its payload: {target.relative_to(boundary)}")
+
+
 def extract_entry(repo, commit, entry, scratch):
     failure = "payload-invalid"
     tree = run_git("ls-tree", "-r", "-z", commit, "--", entry, repo=repo)
@@ -614,6 +636,9 @@ def extract_entry(repo, commit, entry, scratch):
         return
     # Handle links separately from checkout so regular files are never written
     # through links, and the store rather than Git owns payload containment.
+    boundary = scratch / entry
+    for target, _ in links:
+        target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryFile(dir=scratch) as contents:
         run_git("cat-file", "--batch", repo=repo, output=contents, data=b"\n".join(oid for _, oid in links) + b"\n")
         contents.seek(0)
@@ -622,14 +647,14 @@ def extract_entry(repo, commit, entry, scratch):
             if len(fields) != 3 or fields[:2] != [oid, b"blob"]:
                 raise SourceCacheError("Selected blob missing from prepared snapshot")
             count = int(fields[2])
-            target.parent.mkdir(parents=True, exist_ok=True)
             link = os.fsdecode(contents.read(count))
-            boundary = scratch / entry
-            if target == boundary or not link or "\0" in link or os.path.isabs(link) or not (target.parent / link).resolve().is_relative_to(boundary):
+            if target == boundary or not link or "\0" in link or os.path.isabs(link):
                 raise StoreFailure(failure, f"Source resource symlink escapes its payload: {target.relative_to(scratch)}")
             target.symlink_to(link)
             if contents.read(1) != b"\n":
                 raise SourceCacheError("Invalid blob delimiter in prepared snapshot")
+    # Only now does resolution see the same topology that staging will copy.
+    validate_extracted_links(boundary, links)
 
 
 @contextmanager

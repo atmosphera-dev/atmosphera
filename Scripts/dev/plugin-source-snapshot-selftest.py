@@ -698,6 +698,48 @@ runpy.run_path(store, run_name='__main__')
                     self.assertEqual((outcome["code"], outcome["phase"]), ("catalog-invalid", "catalog-source"))
             self.assertEqual(self.worker("catalog", json.dumps(result["snapshot"])), result["catalog"])
 
+    def test_catalog_link_budgets_count_depth_and_aggregate_work(self):
+        snapshot = {"commit": "pinned"}
+        tree = {"registry.json": ("120000 blob link", b"docs/index.json"),
+                "docs": ("040000 tree dir", None),
+                "docs/index.json": ("100644 blob catalog", None)}
+
+        def read_tree(*args, **_):
+            if args[0] == "cat-file":
+                return tree["registry.json"][1]
+            path = args[-1].removeprefix(":(literal)")
+            return (tree[path][0] + "\t" + path + "\0").encode()
+
+        with patch.object(worker_snapshot, "run_git", side_effect=read_tree):
+            for work, depth in ((2, 1), (3, 0), (3, 1)):
+                with (self.subTest(work=work, depth=depth),
+                      patch.object(worker_snapshot, "CATALOG_LINK_WORK", work, create=True),
+                      patch.object(worker_snapshot, "CATALOG_LINK_DEPTH", depth, create=True)):
+                    if work == 3 and depth == 1:
+                        self.assertEqual(worker_snapshot.catalog_blob(None, snapshot, Mock()), b"catalog")
+                    else:
+                        with self.assertRaisesRegex(worker_snapshot.StoreFailure, "Catalog link .* limit") as error:
+                            worker_snapshot.catalog_blob(None, snapshot, Mock())
+                        self.assertEqual(error.exception.code, "catalog-invalid")
+
+    def test_git_stage_admits_link_using_a_later_contained_link(self):
+        source = self.work / "source.git"
+        init_source(source, ["one"])
+        plugin = source / "one"
+        (plugin / "docs/sections").mkdir(parents=True)
+        (plugin / "docs/sections/entry").write_text("nested guide")
+        (plugin / "guide.txt").write_text("root guide")
+        (plugin / "a-guide").symlink_to("z-sections/../../guide.txt")
+        (plugin / "z-sections").symlink_to("docs/sections")
+        self.assertEqual((plugin / "a-guide").read_text(), "root guide")
+        git("-C", str(source), "add", ".")
+        git("-C", str(source), "commit", "-qm", "relative documentation link")
+        with smart_http(self.work) as (server, _):
+            snapshot = self.worker("resolve", server + "/source.git")
+            self.assert_staged(self.worker("stage-source", json.dumps(snapshot), "one"), snapshot, ("one",))
+        self.worker("activate", "one", "1.0.0", "")
+        self.assertEqual((self.work / "installed/one/1.0.0/a-guide").read_text(), "root guide")
+
     def test_malformed_manifest_fails_one_row_without_poisoning_batch_json(self):
         source = self.work / "source"
         publish(source, "1.0.0", ("bad", "good"))
