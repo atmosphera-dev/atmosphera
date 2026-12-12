@@ -775,6 +775,31 @@ runpy.run_path(store, run_name='__main__')
             self.assert_staged(self.worker("stage-source", descriptor, "one"), snapshot, ("one",))
         self.assertEqual(self.worker("stage", "one", descriptor)["version"], "1.0.0")
 
+    def test_payload_matches_pinned_checkout_attributes(self):
+        source = self.work / "source.git"
+        init_source(source, ["one"])
+        (source / ".gitattributes").write_text("*.txt text eol=crlf\n*.txt export-ignore\n")
+        (source / "one/.gitattributes").write_text("nested.txt eol=lf\n")
+        for name in ("root.txt", "nested.txt"):
+            (source / "one" / name).write_bytes(b"first\nsecond\n")
+        git("-C", str(source), "add", ".")
+        git("-C", str(source), "commit", "-qm", "checkout attributes")
+        checkout = self.work / "checkout"
+        git("clone", "-q", str(source), str(checkout))
+        self.assertEqual((checkout / "one/root.txt").read_bytes(), b"first\r\nsecond\r\n")
+        self.assertEqual((checkout / "one/nested.txt").read_bytes(), b"first\nsecond\n")
+
+        with smart_http(self.work) as (server, _):
+            snapshot = self.worker("resolve", server + "/source.git")
+            (source / ".gitattributes").write_text("*.txt text eol=lf\n")
+            git("-C", str(source), "commit", "-qam", "move branch attributes")
+            self.assert_staged(self.worker("stage-source", json.dumps(snapshot), "one"), snapshot, ("one",))
+        self.assertEqual(self.worker("stage", "one", json.dumps(snapshot))["version"], "1.0.0")
+        self.worker("activate", "one", "1.0.0", "")
+        for name in ("root.txt", "nested.txt"):
+            self.assertEqual((self.work / "installed/one/1.0.0" / name).read_bytes(),
+                             (checkout / "one" / name).read_bytes())
+
 
 def seed_settings_sources(work, server):
     config = work / "config"
