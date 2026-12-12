@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 import "../../../Services/Plugins/PluginViewLayout.js" as ViewLayout
+import "../../MainScreen/CornerPanelPlacement.js" as Corner
 import qs.Commons
 import qs.Modules.MainScreen
 import qs.Services.Plugins
@@ -15,6 +16,7 @@ SmartPanel {
 
   // Which plugin slot this is (1 or 2)
   property int slotNumber: 1
+  property bool frameVisible: false
 
   // Currently loaded plugin ID (empty if no plugin using this slot)
   property string currentPluginId: ""
@@ -60,7 +62,7 @@ SmartPanel {
     screen: root.screen
     available: root.isPanelVisible && !root.isClosing
     placementKey: root.presentationGeneration
-    workArea: root.panelWorkArea
+    workArea: root.panelInsetWorkArea
     closeSourcePanel: () => root.close()
   }
 
@@ -76,14 +78,30 @@ SmartPanel {
   panelAnchorLeft: _corner !== "" ? _corner.endsWith("Left") : (pluginInstance?.panelAnchorLeft ?? false)
   panelAnchorRight: _corner !== "" ? _corner.endsWith("Right") : (pluginInstance?.panelAnchorRight ?? false)
 
+  cornerPlacement: Corner.placementForAnchors({
+                                                horizontalCenter: panelAnchorHorizontalCenter,
+                                                verticalCenter: panelAnchorVerticalCenter,
+                                                left: panelAnchorLeft,
+                                                right: panelAnchorRight,
+                                                top: panelAnchorTop,
+                                                bottom: panelAnchorBottom
+                                              }, Settings.data.ui.panelsAttachedToBar, frameVisible, barPosition)
+  onCornerPlacementChanged: {
+    if (!cornerPlacement || !Settings.isDebug)
+      return;
+    const flags = Corner.takeDeprecatedFlags(currentPluginId, pluginInstance);
+    if (flags.length > 0)
+      Logger.d("PluginPanelSlot", currentPluginId, "corner panel ignores deprecated placement flags:", flags.join(", "));
+  }
+
   // Pass through SmartPanel behavior opt-outs when the plugin declares them
   // (defaults preserve the standard modal panel behavior)
   dimEnabled: pluginInstance?.dimEnabled ?? true
   closeOnClickOutside: pluginInstance?.closeOnClickOutside ?? true
   exclusiveKeyboard: pluginInstance?.exclusiveKeyboard ?? true
-  flattenScreenCorners: pluginInstance?.flattenScreenCorners ?? false
+  flattenScreenCorners: !cornerPlacement && (pluginInstance?.flattenScreenCorners ?? false)
   exclusiveOpen: pluginInstance?.exclusiveOpen ?? true
-  respectPanelWorkArea: pluginInstance?.respectPanelWorkArea ?? false
+  respectPanelWorkArea: !cornerPlacement && (pluginInstance?.respectPanelWorkArea ?? false)
   blurEnabled: pluginInstance?.blurEnabled ?? true
 
   // Panel background color
@@ -98,12 +116,10 @@ SmartPanel {
       readonly property var geometryPlaceholder: pluginContentItem
 
       // Panel properties expected by SmartPanel
-      // A plugin can opt out of attachment (allowAttach: false) but cannot override
-      // the global "attach panels to bar" setting — if that setting is off, panels
-      // stay detached regardless of what the plugin requests.
+      // SmartPanel owns corner attachment; only legacy placements read this flag.
       readonly property bool allowAttach: {
         var globalAllow = Settings.data.ui.panelsAttachedToBar || root.forceAttachToBar;
-        if (!globalAllow)
+        if (root.cornerPlacement || !globalAllow)
           return false;
         if (pluginContentLoader.item && pluginContentLoader.item.allowAttach !== undefined)
           return pluginContentLoader.item.allowAttach;

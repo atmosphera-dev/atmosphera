@@ -121,6 +121,9 @@ PanelWindow {
     // If monitors specified, only show if this screen is in the list
     return monitors.length === 0 || monitors.includes(screenName);
   }
+  // Match the frame renderer, not the widget bar's input mask: an auto-hidden
+  // widget bar can leave its frame visible.
+  readonly property bool frameVisible: barPlaceholder.isFramed && barShouldShow && (Settings.data.bar.useSeparateOpacity ? Style.effectiveBarOpacity : Style.effectivePanelOpacity) > 0
 
   // Make everything click-through except bar
   mask: Region {
@@ -485,6 +488,7 @@ PanelWindow {
       id: pluginPanel1
       objectName: "pluginPanel1-" + (root.screen?.name || "unknown")
       screen: root.screen
+      frameVisible: root.frameVisible
       slotNumber: 1
     }
 
@@ -492,6 +496,7 @@ PanelWindow {
       id: pluginPanel2
       objectName: "pluginPanel2-" + (root.screen?.name || "unknown")
       screen: root.screen
+      frameVisible: root.frameVisible
       slotNumber: 2
     }
 

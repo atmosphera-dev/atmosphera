@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import "CornerPanelPlacement.js" as Corner
 import qs.Commons
 import qs.Services.Plugins
 import qs.Services.UI
@@ -24,7 +25,7 @@ Item {
     screen: root.screen
     available: root.keyboardActive && root.isPanelVisible
     generation: root.presentationGeneration
-    bounds: root.panelWorkArea
+    bounds: root.panelInsetWorkArea
   }
 
   // Dynamic hosts construct content before its modality is known. They must
@@ -32,7 +33,12 @@ Item {
   property bool panelBehaviorReady: true
   // A detached panel can opt into the same bounds for sizing and placement.
   property bool respectPanelWorkArea: false
-  readonly property rect panelWorkArea: {
+  // Only the plugin host supplies a managed corner; core panels keep their
+  // existing placement and chrome.
+  property var cornerPlacement: null
+  readonly property bool _usesPanelBounds: !!cornerPlacement || respectPanelWorkArea
+  readonly property rect panelWorkArea: Corner.usableBounds(cornerPlacement, panelInsetWorkArea, width, height, frameThickness - attachmentOverlap, _placementEdges())
+  readonly property rect panelInsetWorkArea: {
     const edges = _placementEdges();
     let left = edges.marginL;
     let right = width - edges.marginR;
@@ -51,8 +57,9 @@ Item {
     return Qt.rect(left, top, Math.max(0, right - left), Math.max(0, bottom - top));
   }
   onRespectPanelWorkAreaChanged: _repositionIfOpen()
+  onCornerPlacementChanged: _repositionIfOpen()
   onPanelWorkAreaChanged: {
-    if (respectPanelWorkArea)
+    if (_usesPanelBounds)
       _repositionIfOpen();
   }
   onPanelBehaviorReadyChanged: {
@@ -536,9 +543,9 @@ Item {
     else {
       w = root.preferredWidth;
     }
-    var panelWidth = Math.min(w, root.respectPanelWorkArea ? root.panelWorkArea.width : root.width - e.marginL - e.marginR);
+    var panelWidth = Math.min(w, root._usesPanelBounds ? root.panelWorkArea.width : root.width - e.marginL - e.marginR);
     // For floating bars, additionally clamp to available space accounting for corner insets
-    if (!root.respectPanelWorkArea && root.barFloating && !root.barIsVertical) {
+    if (!root._usesPanelBounds && root.barFloating && !root.barIsVertical) {
       var floatCornerInset = Style.radiusL * 2;
       panelWidth = Math.min(panelWidth, root.width - 2 * (root.barMarginH + floatCornerInset));
     }
@@ -554,9 +561,9 @@ Item {
     else {
       h = root.preferredHeight;
     }
-    var panelHeight = Math.min(h, root.respectPanelWorkArea ? root.panelWorkArea.height : root.height - root.barHeight - e.marginT - e.marginB);
+    var panelHeight = Math.min(h, root._usesPanelBounds ? root.panelWorkArea.height : root.height - root.barHeight - e.marginT - e.marginB);
     // For vertical floating bars, clamp panelHeight to available space accounting for corner insets
-    if (!root.respectPanelWorkArea && root.barFloating && root.barIsVertical) {
+    if (!root._usesPanelBounds && root.barFloating && root.barIsVertical) {
       var floatCornerInset = Style.radiusL * 2;
       panelHeight = Math.min(panelHeight, root.height - 2 * (root.barMarginV + floatCornerInset));
     }
@@ -614,7 +621,7 @@ Item {
   // Horizontal placement of a panel of the given width. A pure function of
   // the width, so the fixed point under a width change can be measured.
   function placeX(panelWidth, e) {
-    if (root.respectPanelWorkArea) {
+    if (root._usesPanelBounds) {
       const area = root.panelWorkArea;
       if (root.panelAnchorHorizontalCenter)
         return area.x + (area.width - panelWidth) / 2;
@@ -778,7 +785,7 @@ Item {
 
   // Vertical placement of a panel of the given height (see placeX).
   function placeY(panelHeight, e) {
-    if (root.respectPanelWorkArea) {
+    if (root._usesPanelBounds) {
       const area = root.panelWorkArea;
       if (root.panelAnchorVerticalCenter)
         return area.y + (area.height - panelHeight) / 2;
@@ -1133,6 +1140,8 @@ Item {
     // Screen-dependent attachment properties
     // Allow panel content to override allowAttach (e.g., plugin panels)
     readonly property bool allowAttach: {
+      if (root.cornerPlacement)
+        return root.cornerPlacement.embedded;
       if (root.respectPanelWorkArea)
         return false;
       if (contentLoader.item && contentLoader.item.allowAttach !== undefined) {
@@ -1141,6 +1150,8 @@ Item {
       return Settings.data.ui.panelsAttachedToBar || root.forceAttachToBar;
     }
     readonly property bool allowAttachToBar: {
+      if (root.cornerPlacement)
+        return root.cornerPlacement.barSide !== "";
       if (!(Settings.data.ui.panelsAttachedToBar || root.forceAttachToBar)) {
         return false;
       }
@@ -1491,6 +1502,8 @@ Item {
 
       // Smart corner state calculation based on bar attachment and edge touching
       property int topLeftCornerState: {
+        if (root.cornerPlacement?.embedded && root.panelAnchorTop && root.panelAnchorLeft)
+          return -1;
         // If bar is not visible, don't show outer corners based on bar attachment
         if (!root.barShouldShow) {
           // Only check edge touching, not bar touching
@@ -1524,6 +1537,8 @@ Item {
       }
 
       property int topRightCornerState: {
+        if (root.cornerPlacement?.embedded && root.panelAnchorTop && root.panelAnchorRight)
+          return -1;
         // If bar is not visible, don't show outer corners based on bar attachment
         if (!root.barShouldShow) {
           // Only check edge touching, not bar touching
@@ -1557,6 +1572,8 @@ Item {
       }
 
       property int bottomLeftCornerState: {
+        if (root.cornerPlacement?.embedded && root.panelAnchorBottom && root.panelAnchorLeft)
+          return -1;
         // If bar is not visible, don't show outer corners based on bar attachment
         if (!root.barShouldShow) {
           // Only check edge touching, not bar touching
@@ -1590,6 +1607,8 @@ Item {
       }
 
       property int bottomRightCornerState: {
+        if (root.cornerPlacement?.embedded && root.panelAnchorBottom && root.panelAnchorRight)
+          return -1;
         // If bar is not visible, don't show outer corners based on bar attachment
         if (!root.barShouldShow) {
           // Only check edge touching, not bar touching

@@ -516,6 +516,21 @@ same table is the source of truth in `Services/Plugins/PluginContract.js`.
 | `lockScreen` | `lockContext`, `screen`, `lockScreenApi` |
 | `wallpapers` | `screenName`, `filterText`, `active` |
 
+The shell owns placement for a plugin panel anchored to a screen corner. A
+panel can declare `corner` (`topLeft`, `topRight`, `bottomLeft`, `bottomRight`)
+or request one vertical and one horizontal edge via its `panelAnchor*`
+properties. If panel attachment is enabled and the output has a visible frame,
+the panel joins the frame at that corner; otherwise it floats there. For corner
+panels, `allowAttach`, `respectPanelWorkArea`, and `flattenScreenCorners` are
+deprecated and ignored. Non-corner panels keep their existing placement rules.
+
+`panelWorkArea` is a live rectangle in output-local coordinates. For a corner
+panel, its width and height are the available size in the shell's placement:
+the embedded rectangle includes the intentional join on the chosen corner's
+edges; the floating rectangle leaves clearance from the frame and bar. Use its
+size to fit the content, without adding offsets for the bar or frame. For other
+panels, the value continues to describe the inset rectangle.
+
 `wallpapers` names a relative QML file such as `Wallpapers.qml`, not a
 directory. The view fills the Wallpaper panel's content area. The panel owns
 the header and updates `screenName`, `filterText`, and `active` on the current
