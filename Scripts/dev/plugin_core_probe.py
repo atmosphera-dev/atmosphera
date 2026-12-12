@@ -20,6 +20,18 @@ def put_json(path, value):
     path.write_text(json.dumps(value) + "\n", encoding="utf-8")
 
 
+def store_diagnostic(result):
+    stdout, stderr = result.stdout.strip(), result.stderr.strip()
+    try:
+        receipt = json.loads(stdout)
+    except ValueError:
+        receipt = None
+    fields = ("phase", "code", "detail")
+    if isinstance(receipt, dict) and all(isinstance(receipt.get(key), str) for key in fields):
+        stdout = ": ".join(receipt[key] for key in fields if receipt[key])
+    return "\n".join(part for part in (stdout, stderr) if part)
+
+
 def copy_shell_tree(source, work):
     """Copy the input tree without copying the active fixture into itself."""
     shell = work / "shell"

@@ -249,7 +249,7 @@ class SnapshotTest(unittest.TestCase):
                         GIT_CONFIG_NOSYSTEM="1", NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
 
     def test_blocked_literal_reads_return_typed_cancellation(self):
-        literal = self.work / "literal"
+        literal = self.work / "literal source"
         (literal / "one").mkdir(parents=True)
         snapshot = json.dumps({"kind": "local", "path": str(literal)})
         catalog = literal / "registry.json"
@@ -257,7 +257,7 @@ class SnapshotTest(unittest.TestCase):
         os.mkfifo(catalog)
         os.mkfifo(manifest_file)
         for action, fifo, args in (
-            ("catalog-source", catalog, (literal.as_uri(),)),
+            ("catalog-source", catalog, ("file://" + str(literal),)),
             ("catalog", catalog, (snapshot,)),
             ("stage-source", manifest_file, (snapshot, "one")),
             ("stage", manifest_file, ("one", snapshot)),

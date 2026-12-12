@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from plugin_core_probe import manifest, parse_guest_args, put_json, require, run_probe
+from plugin_core_probe import manifest, parse_guest_args, put_json, require, run_probe, store_diagnostic
 
 PLUGIN, CONTROL, DISABLED = "data-target", "data-control", "data-disabled"
 
@@ -45,7 +45,7 @@ def check(source, work, output, env):
     def store(action, *args):
         result = subprocess.run(["python3", "-B", str(source / "Scripts/python/plugin-install-store.py"),
                                  action, str(plugins), PLUGIN, *args], capture_output=True, text=True, timeout=8)
-        require(result.returncode == 0, f"{action} failed: {result.stderr}")
+        require(result.returncode == 0, f"{action} failed: {store_diagnostic(result)}")
         return json.loads(result.stdout)["value"]
 
     store("stage", json.dumps({"kind": "local", "path": str(catalog)}))
@@ -95,11 +95,11 @@ def check_cleanup_retry(source, work, output, env):
 
         scanned = store("bootstrap", str(source / "builtin/plugins"))
         require(scanned.returncode == 0 and json.loads(scanned.stdout)["value"][PLUGIN]["cleanupPending"],
-                f"cleanup intent did not survive a new process: {scanned.stderr}")
+                f"cleanup intent did not survive a new process: {store_diagnostic(scanned)}")
         catalog = work / "catalog"
         manifest(catalog / PLUGIN, PLUGIN, "1.0.0")
         staged = store("stage", json.dumps({"kind": "local", "path": str(catalog)}))
-        require(staged.returncode == 0, f"staging changed removal status: {staged.stderr}")
+        require(staged.returncode == 0, f"staging changed removal status: {store_diagnostic(staged)}")
         activated = store("activate", "1.0.0", "")
         require(activated.returncode != 0 and json.loads(activated.stdout)["code"] == "cleanup-pending"
                 and str(blocked) in json.loads(activated.stdout)["detail"],
@@ -116,7 +116,7 @@ def check_cleanup_retry(source, work, output, env):
     selected = json.loads((folder / ".versions.json").read_text())
     put_json(folder / ".versions.json", dict(selected, cleanupPending=True))
     activated = store("activate", "1.0.0", "")
-    require(activated.returncode == 0, f"reinstall did not resume interrupted cleanup: {activated.stderr}")
+    require(activated.returncode == 0, f"reinstall did not resume interrupted cleanup: {store_diagnostic(activated)}")
     require(store("ensure-data").returncode == 0 and data.is_dir() and not list(data.iterdir()),
             "new lifetime did not receive a fresh data directory")
     print("PASS: uninstall reports permission failure, persists retry, and cannot reuse old data")
