@@ -2,6 +2,7 @@ import QtQuick
 import "../Location/Calendar/CalendarMonth.js" as CalendarMonth
 import "PluginShellRequests.js" as ShellRequests
 import "PluginSurface.js" as Surface
+import qs.Services.Theming
 
 QtObject {
   id: root
@@ -10,7 +11,8 @@ QtObject {
   required property string pluginDir
   required property var manifest
   required property var pluginSettings
-  required property QtObject _themeValues
+  required property var _themeSource
+  property QtObject _themeLayout: null
   property var state: ({})
   property var translations: ({})
   property var layout: null
@@ -18,13 +20,22 @@ QtObject {
   property Item boundary: null
   property bool active: false
   readonly property bool settingsReady: true
-  readonly property QtObject theme: _themeValues
+  readonly property QtObject theme: readTheme(_themeSource)
   readonly property var settingsView: pluginSettings
   readonly property bool stateLoaded: true
   readonly property string dataDir: ""
   readonly property var mainInstance: null
   readonly property var panelOpenScreen: null
   readonly property var _calendarRequests: new Map()
+
+  readonly property IslandPluginTheme _neutralTheme: IslandPluginTheme {
+    id: neutralTheme
+    layout: root._themeLayout
+  }
+
+  function readTheme(source): QtObject {
+    return source?.values ?? neutralTheme.values;
+  }
 
   function contains(item): bool {
     if (!boundary || !(item instanceof Item))

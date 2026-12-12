@@ -6,6 +6,8 @@ import "../../../Services/Plugins/PluginViewLayout.js" as ViewLayout
 import qs.Services.Plugins
 
 QtObject {
+  id: root
+
   function runFileAdmission(check, host) {
     const request = {
       root: "/stage",
@@ -28,7 +30,7 @@ QtObject {
   }
 
   function runTheme(check, screen) {
-    const source = PluginLoader.createPreviewTheme({
+    const source = PluginLoader.createPreviewTheme(root, {
                                                      entryPoint: "barWidget",
                                                      height: 23
                                                    });
@@ -41,10 +43,19 @@ QtObject {
     };
     check(source.values === theme && theme.barHeight === 41 && theme.capsuleHeight === 30 && theme.barFontSize === 17 && theme.getBarHeightForScreen(screen) === 41 && theme.getCapsuleHeightForScreen(screen) === 30 && theme.getBarFontSizeForScreen(screen) === 17, "island theme unit: live layout feeds all compatibility readers");
     check(String(theme.resolveColorKey("primary")) === String(theme.mPrimary) && theme.colorKeyModel.length === 5, "island theme unit: neutral default palette has the shared key contract");
+    source.palette = {
+      mOnPrimary: Qt.color("white")
+    };
+    source.styleValues = {
+      marginM: undefined,
+      radiusM: 0
+    };
+    check(String(theme.mPrimary) === "#a8c7fa" && String(theme.resolveColorKey("primary")) === "#a8c7fa" && String(theme.resolveOnColorKey("primary")) === "#ffffff" && theme.colorKeyModel.length === 5 && theme.marginM === 9 && theme.radiusM === 0, "island theme unit: missing members fall back without replacing available tokens");
+    source.destroy();
   }
 
   function runLeasePlacement(check, window) {
-    const themeSource = PluginLoader.createPreviewTheme({
+    const themeSource = PluginLoader.createPreviewTheme(window.contentItem, {
                                                           entryPoint: "panel"
                                                         });
     const lease = PluginLoader.createPreviewLease(window.contentItem, {
@@ -65,6 +76,7 @@ QtObject {
                                                   });
     check(lease?.parent === window.contentItem && lease.Window.window === window, "lease factory unit: lease belongs to the live host scene");
     lease.retire();
+    themeSource.destroy();
   }
 
   function runReleaseOrder(host, rendered, check, duringAcknowledgement) {

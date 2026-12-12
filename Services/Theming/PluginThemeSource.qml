@@ -11,6 +11,8 @@ QtObject {
   required property var palette
   required property var barSizes
   property var barValues: styleValues
+  property var paletteDefaults: null
+  property var styleDefaults: null
 
   // The host retains this adapter. Consumers get only the values object.
   readonly property Values values: root._publishedValues
@@ -18,107 +20,112 @@ QtObject {
   readonly property var _publishedValues: root.installColorKeyModel(root._values)
   readonly property Values _values: Values {}
 
+  function providerValue(provider, defaults, name: string): var {
+    // During engine teardown a provider wrapper can survive its members.
+    return provider?.[name] ?? defaults?.[name];
+  }
+
   function installColorKeyModel(value: Values): Values {
     // Qt's array mutators can bypass Object.freeze. Never share the array.
     Object.defineProperty(value, "colorKeyModel", {
                             get: function colorKeyModelSnapshot() {
-                              return ColorKeys.freezeColorKeyModel(root.palette.colorKeyModel);
+                              return ColorKeys.freezeColorKeyModel(root.providerValue(root.palette, root.paletteDefaults, "colorKeyModel"));
                             }
                           });
     return value;
   }
 
   component Values: QtObject {
-    readonly property color mPrimary: root.palette.mPrimary
-    readonly property color mOnPrimary: root.palette.mOnPrimary
-    readonly property color mSecondary: root.palette.mSecondary
-    readonly property color mOnSecondary: root.palette.mOnSecondary
-    readonly property color mTertiary: root.palette.mTertiary
-    readonly property color mOnTertiary: root.palette.mOnTertiary
-    readonly property color mStandout: root.palette.mStandout
-    readonly property color mOnStandout: root.palette.mOnStandout
-    readonly property color mError: root.palette.mError
-    readonly property color mOnError: root.palette.mOnError
-    readonly property color mSurface: root.palette.mSurface
-    readonly property color mOnSurface: root.palette.mOnSurface
-    readonly property color mSurfaceVariant: root.palette.mSurfaceVariant
-    readonly property color mOnSurfaceVariant: root.palette.mOnSurfaceVariant
-    readonly property color mOutline: root.palette.mOutline
-    readonly property color mShadow: root.palette.mShadow
-    readonly property color mHover: root.palette.mHover
-    readonly property color mOnHover: root.palette.mOnHover
-    readonly property bool isTransitioning: root.palette.isTransitioning
+    readonly property color mPrimary: root.providerValue(root.palette, root.paletteDefaults, "mPrimary")
+    readonly property color mOnPrimary: root.providerValue(root.palette, root.paletteDefaults, "mOnPrimary")
+    readonly property color mSecondary: root.providerValue(root.palette, root.paletteDefaults, "mSecondary")
+    readonly property color mOnSecondary: root.providerValue(root.palette, root.paletteDefaults, "mOnSecondary")
+    readonly property color mTertiary: root.providerValue(root.palette, root.paletteDefaults, "mTertiary")
+    readonly property color mOnTertiary: root.providerValue(root.palette, root.paletteDefaults, "mOnTertiary")
+    readonly property color mStandout: root.providerValue(root.palette, root.paletteDefaults, "mStandout")
+    readonly property color mOnStandout: root.providerValue(root.palette, root.paletteDefaults, "mOnStandout")
+    readonly property color mError: root.providerValue(root.palette, root.paletteDefaults, "mError")
+    readonly property color mOnError: root.providerValue(root.palette, root.paletteDefaults, "mOnError")
+    readonly property color mSurface: root.providerValue(root.palette, root.paletteDefaults, "mSurface")
+    readonly property color mOnSurface: root.providerValue(root.palette, root.paletteDefaults, "mOnSurface")
+    readonly property color mSurfaceVariant: root.providerValue(root.palette, root.paletteDefaults, "mSurfaceVariant")
+    readonly property color mOnSurfaceVariant: root.providerValue(root.palette, root.paletteDefaults, "mOnSurfaceVariant")
+    readonly property color mOutline: root.providerValue(root.palette, root.paletteDefaults, "mOutline")
+    readonly property color mShadow: root.providerValue(root.palette, root.paletteDefaults, "mShadow")
+    readonly property color mHover: root.providerValue(root.palette, root.paletteDefaults, "mHover")
+    readonly property color mOnHover: root.providerValue(root.palette, root.paletteDefaults, "mOnHover")
+    readonly property bool isTransitioning: root.providerValue(root.palette, root.paletteDefaults, "isTransitioning")
 
-    readonly property real fontSizeXXS: root.styleValues.fontSizeXXS
-    readonly property real fontSizeXS: root.styleValues.fontSizeXS
-    readonly property real fontSizeS: root.styleValues.fontSizeS
-    readonly property real fontSizeM: root.styleValues.fontSizeM
-    readonly property real fontSizeL: root.styleValues.fontSizeL
-    readonly property real fontSizeXL: root.styleValues.fontSizeXL
-    readonly property real fontSizeXXL: root.styleValues.fontSizeXXL
-    readonly property real fontSizeXXXL: root.styleValues.fontSizeXXXL
-    readonly property int fontWeightRegular: root.styleValues.fontWeightRegular
-    readonly property int fontWeightMedium: root.styleValues.fontWeightMedium
-    readonly property int fontWeightSemiBold: root.styleValues.fontWeightSemiBold
-    readonly property int fontWeightBold: root.styleValues.fontWeightBold
-    readonly property real opacityNone: root.styleValues.opacityNone
-    readonly property real opacityMedium: root.styleValues.opacityMedium
-    readonly property real opacityHeavy: root.styleValues.opacityHeavy
-    readonly property real opacityFull: root.styleValues.opacityFull
-    readonly property int shadowBlurMax: root.styleValues.shadowBlurMax
-    readonly property int tooltipDelay: root.styleValues.tooltipDelay
-    readonly property int tooltipDelayLong: root.styleValues.tooltipDelayLong
-    readonly property int pillDelay: root.styleValues.pillDelay
-    readonly property real baseWidgetSize: root.styleValues.baseWidgetSize
-    readonly property real sliderWidth: root.styleValues.sliderWidth
+    readonly property real fontSizeXXS: root.providerValue(root.styleValues, root.styleDefaults, "fontSizeXXS")
+    readonly property real fontSizeXS: root.providerValue(root.styleValues, root.styleDefaults, "fontSizeXS")
+    readonly property real fontSizeS: root.providerValue(root.styleValues, root.styleDefaults, "fontSizeS")
+    readonly property real fontSizeM: root.providerValue(root.styleValues, root.styleDefaults, "fontSizeM")
+    readonly property real fontSizeL: root.providerValue(root.styleValues, root.styleDefaults, "fontSizeL")
+    readonly property real fontSizeXL: root.providerValue(root.styleValues, root.styleDefaults, "fontSizeXL")
+    readonly property real fontSizeXXL: root.providerValue(root.styleValues, root.styleDefaults, "fontSizeXXL")
+    readonly property real fontSizeXXXL: root.providerValue(root.styleValues, root.styleDefaults, "fontSizeXXXL")
+    readonly property int fontWeightRegular: root.providerValue(root.styleValues, root.styleDefaults, "fontWeightRegular")
+    readonly property int fontWeightMedium: root.providerValue(root.styleValues, root.styleDefaults, "fontWeightMedium")
+    readonly property int fontWeightSemiBold: root.providerValue(root.styleValues, root.styleDefaults, "fontWeightSemiBold")
+    readonly property int fontWeightBold: root.providerValue(root.styleValues, root.styleDefaults, "fontWeightBold")
+    readonly property real opacityNone: root.providerValue(root.styleValues, root.styleDefaults, "opacityNone")
+    readonly property real opacityMedium: root.providerValue(root.styleValues, root.styleDefaults, "opacityMedium")
+    readonly property real opacityHeavy: root.providerValue(root.styleValues, root.styleDefaults, "opacityHeavy")
+    readonly property real opacityFull: root.providerValue(root.styleValues, root.styleDefaults, "opacityFull")
+    readonly property int shadowBlurMax: root.providerValue(root.styleValues, root.styleDefaults, "shadowBlurMax")
+    readonly property int tooltipDelay: root.providerValue(root.styleValues, root.styleDefaults, "tooltipDelay")
+    readonly property int tooltipDelayLong: root.providerValue(root.styleValues, root.styleDefaults, "tooltipDelayLong")
+    readonly property int pillDelay: root.providerValue(root.styleValues, root.styleDefaults, "pillDelay")
+    readonly property real baseWidgetSize: root.providerValue(root.styleValues, root.styleDefaults, "baseWidgetSize")
+    readonly property real sliderWidth: root.providerValue(root.styleValues, root.styleDefaults, "sliderWidth")
 
-    readonly property real uiScaleRatio: root.styleValues.uiScaleRatio
-    readonly property int borderS: root.styleValues.borderS
-    readonly property int borderM: root.styleValues.borderM
-    readonly property int borderL: root.styleValues.borderL
-    readonly property int marginXXXS: root.styleValues.marginXXXS
-    readonly property int marginXXS: root.styleValues.marginXXS
-    readonly property int marginXS: root.styleValues.marginXS
-    readonly property int marginS: root.styleValues.marginS
-    readonly property int marginM: root.styleValues.marginM
-    readonly property int marginL: root.styleValues.marginL
-    readonly property int marginXL: root.styleValues.marginXL
-    readonly property int margin2XXS: root.styleValues.margin2XXS
-    readonly property int margin2XS: root.styleValues.margin2XS
-    readonly property int margin2S: root.styleValues.margin2S
-    readonly property int margin2M: root.styleValues.margin2M
-    readonly property int margin2L: root.styleValues.margin2L
-    readonly property int margin2XL: root.styleValues.margin2XL
-    readonly property int radiusXXXS: root.styleValues.radiusXXXS
-    readonly property int radiusXXS: root.styleValues.radiusXXS
-    readonly property int radiusXS: root.styleValues.radiusXS
-    readonly property int radiusS: root.styleValues.radiusS
-    readonly property int radiusM: root.styleValues.radiusM
-    readonly property int radiusL: root.styleValues.radiusL
-    readonly property int iRadiusXXXS: root.styleValues.iRadiusXXXS
-    readonly property int iRadiusXXS: root.styleValues.iRadiusXXS
-    readonly property int iRadiusXS: root.styleValues.iRadiusXS
-    readonly property int iRadiusS: root.styleValues.iRadiusS
-    readonly property int iRadiusM: root.styleValues.iRadiusM
-    readonly property int iRadiusL: root.styleValues.iRadiusL
+    readonly property real uiScaleRatio: root.providerValue(root.styleValues, root.styleDefaults, "uiScaleRatio")
+    readonly property int borderS: root.providerValue(root.styleValues, root.styleDefaults, "borderS")
+    readonly property int borderM: root.providerValue(root.styleValues, root.styleDefaults, "borderM")
+    readonly property int borderL: root.providerValue(root.styleValues, root.styleDefaults, "borderL")
+    readonly property int marginXXXS: root.providerValue(root.styleValues, root.styleDefaults, "marginXXXS")
+    readonly property int marginXXS: root.providerValue(root.styleValues, root.styleDefaults, "marginXXS")
+    readonly property int marginXS: root.providerValue(root.styleValues, root.styleDefaults, "marginXS")
+    readonly property int marginS: root.providerValue(root.styleValues, root.styleDefaults, "marginS")
+    readonly property int marginM: root.providerValue(root.styleValues, root.styleDefaults, "marginM")
+    readonly property int marginL: root.providerValue(root.styleValues, root.styleDefaults, "marginL")
+    readonly property int marginXL: root.providerValue(root.styleValues, root.styleDefaults, "marginXL")
+    readonly property int margin2XXS: root.providerValue(root.styleValues, root.styleDefaults, "margin2XXS")
+    readonly property int margin2XS: root.providerValue(root.styleValues, root.styleDefaults, "margin2XS")
+    readonly property int margin2S: root.providerValue(root.styleValues, root.styleDefaults, "margin2S")
+    readonly property int margin2M: root.providerValue(root.styleValues, root.styleDefaults, "margin2M")
+    readonly property int margin2L: root.providerValue(root.styleValues, root.styleDefaults, "margin2L")
+    readonly property int margin2XL: root.providerValue(root.styleValues, root.styleDefaults, "margin2XL")
+    readonly property int radiusXXXS: root.providerValue(root.styleValues, root.styleDefaults, "radiusXXXS")
+    readonly property int radiusXXS: root.providerValue(root.styleValues, root.styleDefaults, "radiusXXS")
+    readonly property int radiusXS: root.providerValue(root.styleValues, root.styleDefaults, "radiusXS")
+    readonly property int radiusS: root.providerValue(root.styleValues, root.styleDefaults, "radiusS")
+    readonly property int radiusM: root.providerValue(root.styleValues, root.styleDefaults, "radiusM")
+    readonly property int radiusL: root.providerValue(root.styleValues, root.styleDefaults, "radiusL")
+    readonly property int iRadiusXXXS: root.providerValue(root.styleValues, root.styleDefaults, "iRadiusXXXS")
+    readonly property int iRadiusXXS: root.providerValue(root.styleValues, root.styleDefaults, "iRadiusXXS")
+    readonly property int iRadiusXS: root.providerValue(root.styleValues, root.styleDefaults, "iRadiusXS")
+    readonly property int iRadiusS: root.providerValue(root.styleValues, root.styleDefaults, "iRadiusS")
+    readonly property int iRadiusM: root.providerValue(root.styleValues, root.styleDefaults, "iRadiusM")
+    readonly property int iRadiusL: root.providerValue(root.styleValues, root.styleDefaults, "iRadiusL")
 
-    readonly property int animationFast: root.styleValues.animationFast
-    readonly property int animationNormal: root.styleValues.animationNormal
-    readonly property int animationSlow: root.styleValues.animationSlow
-    readonly property int animationSlowest: root.styleValues.animationSlowest
-    readonly property color capsuleColor: root.styleValues.capsuleColor
-    readonly property color capsuleBorderColor: root.styleValues.capsuleBorderColor
-    readonly property int capsuleBorderWidth: root.styleValues.capsuleBorderWidth
-    readonly property color boxBorderColor: root.styleValues.boxBorderColor
+    readonly property int animationFast: root.providerValue(root.styleValues, root.styleDefaults, "animationFast")
+    readonly property int animationNormal: root.providerValue(root.styleValues, root.styleDefaults, "animationNormal")
+    readonly property int animationSlow: root.providerValue(root.styleValues, root.styleDefaults, "animationSlow")
+    readonly property int animationSlowest: root.providerValue(root.styleValues, root.styleDefaults, "animationSlowest")
+    readonly property color capsuleColor: root.providerValue(root.styleValues, root.styleDefaults, "capsuleColor")
+    readonly property color capsuleBorderColor: root.providerValue(root.styleValues, root.styleDefaults, "capsuleBorderColor")
+    readonly property int capsuleBorderWidth: root.providerValue(root.styleValues, root.styleDefaults, "capsuleBorderWidth")
+    readonly property color boxBorderColor: root.providerValue(root.styleValues, root.styleDefaults, "boxBorderColor")
 
     function resolveColorKey(key): var {
-      return ColorKeys.resolveColorKey(root.palette, key);
+      return ColorKeys.resolveColorKey(root._values, key);
     }
     function resolveOnColorKey(key): var {
-      return ColorKeys.resolveOnColorKey(root.palette, key);
+      return ColorKeys.resolveOnColorKey(root._values, key);
     }
     function resolveColorKeyOptional(key): var {
-      return ColorKeys.resolveColorKeyOptional(root.palette, key);
+      return ColorKeys.resolveColorKeyOptional(root._values, key);
     }
     function pixelAlignCenter(containerSize, contentSize): real {
       return StyleMath.pixelAlignCenter(containerSize, contentSize);

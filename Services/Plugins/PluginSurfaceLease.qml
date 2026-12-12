@@ -51,7 +51,8 @@ Item {
       pluginDir: root.checkedRoot
       manifest: Surface.valueCopy(root.manifest)
       pluginSettings: Surface.valueCopy(root.settingsSnapshot) ?? ({})
-      _themeValues: root.themeSource.values
+      _themeSource: root.themeSource
+      _themeLayout: root.bar ? barLayout : null
       state: Surface.valueCopy(root.stateSnapshot) ?? ({})
       translations: Surface.valueCopy(root.translationsSnapshot) ?? ({})
       layout: root.bar ? barLayout : root.entryPoint === "panel" ? panelLayout : null
@@ -193,6 +194,8 @@ except (ValueError, OSError):
       return;
     retired = true;
     revoke();
+    // Even a retired lease retains its facade until deferred destruction.
+    themeSource = null;
     const wasPromoted = promoted;
     promoted = false;
     try {
