@@ -407,7 +407,7 @@ Singleton {
       }
     };
   }
-  function _open(base, placement, mode, callback, previewBase, captureFields) {
+  function _open(base, placement, mode, callback, previewBase, captureFields, capturedAddress) {
     var active = true;
     var submitted = false;
     var scope = previewBase || (base ? base.settingsHandle : null);
@@ -415,8 +415,8 @@ Singleton {
     const generation = base ? Service.lifecycleFor(base.pluginId).generation : null;
     // A placement belongs to the displayed publication at the request boundary.
     // Waiting for settled input must not recapture a different row at this index.
-    var selected = address(placement);
-    var ownerGeneration = selected ? main.info(selected.path).publicationGeneration : null;
+    var selected = capturedAddress?.address ?? address(placement);
+    var ownerGeneration = capturedAddress?.generation ?? (selected ? main.info(selected.path).publicationGeneration : null);
     function disconnect() {
       main.completed.disconnect(attempt);
       main.statusChanged.disconnect(attempt);
@@ -555,6 +555,44 @@ Singleton {
   }
   function openPreviewView(base, placement, scope, callback) {
     return _open(base, Lists.copy(placement), "view", callback, scope);
+  }
+  function readBarSettingsSnapshot(base, spot, mounted, project, callback) {
+    const placement = {
+      kind: "bar",
+      list: barList(spot.output),
+      section: spot.section,
+      index: spot.index
+    };
+    const selected = address(placement);
+    if (!selected || entryFor(placement)?.id !== "plugin:" + base.pluginId) {
+      Qt.callLater(callback, "stale", null);
+      return;
+    }
+    const main = Settings.store;
+    const generation = main.info(selected.path).publicationGeneration;
+    function placementCurrent() {
+      return mounted() && barList(spot.output) === placement.list && JSON.stringify(address(placement)) === JSON.stringify(selected) && main.info(selected.path).publicationGeneration === generation && entryFor(placement)?.id === "plugin:" + base.pluginId;
+    }
+    _open(base, placement, "view", function (result) {
+      const view = result.editor;
+      let status = "unavailable";
+      let settings = null;
+      try {
+        if (!placementCurrent() || result.error?.code === "overlay-identity" || (view && !view.placementToken))
+          status = "stale";
+        else if (result.status === "opened" && view?.ready) {
+          settings = project(view.values);
+          if (settings !== null)
+            status = "ok";
+        }
+      } finally {
+        view?.detach();
+      }
+      callback(status, settings);
+    }, null, false, {
+      address: selected,
+      generation
+    });
   }
   function createSettingsEditor(pluginKey, placement, base, fieldIntent) {
     if (!base || !base.settingsOwner || base.settingsOwner.closed || !placement || Service.getPluginAPI(pluginKey) !== base)

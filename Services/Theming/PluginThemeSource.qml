@@ -130,15 +130,16 @@ QtObject {
     readonly property real barHeight: root.barValues.barHeight
     readonly property real capsuleHeight: root.barValues.capsuleHeight
     readonly property real barFontSize: root.barValues.barFontSize
+    readonly property bool supportsBarMetricsForEdge: root.barSizes.supportsBarMetricsForEdge === true
 
-    function getBarHeightForScreen(screenName): real {
-      return root.barSizes.getBarHeightForScreen(screenName);
+    function getBarHeightForScreen(screenName, edge): real {
+      return supportsBarMetricsForEdge ? root.barSizes.getBarHeightForScreen(screenName, edge) : root.barSizes.getBarHeightForScreen(screenName);
     }
-    function getCapsuleHeightForScreen(screenName): real {
-      return root.barSizes.getCapsuleHeightForScreen(screenName);
+    function getCapsuleHeightForScreen(screenName, edge): real {
+      return supportsBarMetricsForEdge ? root.barSizes.getCapsuleHeightForScreen(screenName, edge) : root.barSizes.getCapsuleHeightForScreen(screenName);
     }
-    function getBarFontSizeForScreen(screenName): real {
-      return root.barSizes.getBarFontSizeForScreen(screenName);
+    function getBarFontSizeForScreen(screenName, edge): real {
+      return supportsBarMetricsForEdge ? root.barSizes.getBarFontSizeForScreen(screenName, edge) : root.barSizes.getBarFontSizeForScreen(screenName);
     }
   }
 }

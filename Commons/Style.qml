@@ -237,25 +237,25 @@ Singleton {
   }
 
   // Convenience functions for per-screen bar sizing
-  function getBarHeightForScreen(screenName) {
+  function getBarHeightForScreen(screenName, edge) {
     var density = Settings.getBarDensityForScreen(screenName);
-    var position = Settings.getBarPositionForScreen(screenName);
+    var position = edge ?? Settings.getBarPositionForScreen(screenName);
     if (position === "none")
       return 0;
     var isVertical = position === "left" || position === "right";
     return getBarHeightForDensity(density, isVertical);
   }
 
-  function getCapsuleHeightForScreen(screenName) {
-    var barHeight = getBarHeightForScreen(screenName);
+  function getCapsuleHeightForScreen(screenName, edge) {
+    var barHeight = getBarHeightForScreen(screenName, edge);
     var density = Settings.getBarDensityForScreen(screenName);
     return getCapsuleHeightForDensity(density, barHeight);
   }
 
-  function getBarFontSizeForScreen(screenName) {
-    var barHeight = getBarHeightForScreen(screenName);
-    var capsuleHeight = getCapsuleHeightForScreen(screenName);
-    var position = Settings.getBarPositionForScreen(screenName);
+  function getBarFontSizeForScreen(screenName, edge) {
+    var position = edge ?? Settings.getBarPositionForScreen(screenName);
+    var barHeight = getBarHeightForScreen(screenName, position);
+    var capsuleHeight = getCapsuleHeightForScreen(screenName, position);
     var isVertical = position === "left" || position === "right";
     return getBarFontSizeForDensity(barHeight, capsuleHeight, isVertical);
   }
