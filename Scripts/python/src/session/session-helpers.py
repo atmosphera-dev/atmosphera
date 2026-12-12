@@ -8,10 +8,10 @@ import sys
 import subprocess
 
 from helper_autostart import resolve_settings_paths, suppress_xdg_fcitx
-from helper_fcitx import exec_fcitx, niri_config, reconcile_fcitx, withdraw_fcitx
-from helper_session import (LIFETIME, AdmissionError, DisplayUnavailable, ProfileUnavailable, call, caller_request,
+from helper_fcitx import bus_call, exec_fcitx, niri_config, reconcile_fcitx, withdraw_fcitx
+from helper_session import (LIFETIME, AdmissionError, DisplayUnavailable, ProfileMissing, ProfileUnavailable, call, caller_request,
                             compositor_peer, display_socket, helper_environment, hold_session, request_admission, serialize_requests,
-                            session_profile)
+                            session_profile, systemd_properties, validate_request)
 
 
 def allow_xdg_autostart(quickshell='qs'):
@@ -53,13 +53,20 @@ def run_bindings_apply(command):
         if expected is None:
             mode = 'offline'
         else:
-            profile = session_profile(expected)
-            env.update(ATMOSPHERA_APPLY_CONFIG_HOME=profile.paths.config_home,
-                       ATMOSPHERA_APPLY_SETTINGS_FILE=profile.paths.settings_file,
-                       ATMOSPHERA_APPLY_OVERRIDES_DIR=profile.paths.overrides_dir)
-            if mode == 'graphical':
-                call('systemctl', '--user', 'start', LIFETIME)
-            session_profile(expected)
+            try:
+                profile = session_profile(expected)
+            except ProfileMissing:
+                if mode != 'graphical' or systemd_properties(LIFETIME, 'ActiveState')['ActiveState'] not in {'inactive', 'failed'}:
+                    raise
+                validate_request(expected)
+                mode = 'offline'
+            else:
+                env.update(ATMOSPHERA_APPLY_CONFIG_HOME=profile.paths.config_home,
+                           ATMOSPHERA_APPLY_SETTINGS_FILE=profile.paths.settings_file,
+                           ATMOSPHERA_APPLY_OVERRIDES_DIR=profile.paths.overrides_dir)
+                if mode == 'graphical':
+                    call('systemctl', '--user', 'start', LIFETIME)
+                session_profile(expected)
         return subprocess.run(command, env=dict(env, ATMOSPHERA_APPLY_MODE=mode), timeout=120).returncode
 
 
@@ -94,7 +101,8 @@ def main():
         elif action == 'publish-profile':
             paths = resolve_settings_paths(args.quickshell)
             with serialize_requests():
-                request_admission(paths, start=False, refresh=True)
+                if not bus_call('NameHasOwner', 's', 'app.atmosphera.Shell')[0]:
+                    request_admission(paths, start=False)
         else:
             with serialize_requests():
                 profile = request_admission(args.profile, start=action != 'fcitx-off')

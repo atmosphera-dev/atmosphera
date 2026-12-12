@@ -39,6 +39,10 @@ class ProfileUnavailable(AdmissionError):
     """No usable profile belongs to the requested live graphical generation."""
 
 
+class ProfileMissing(ProfileUnavailable):
+    """No live owner has published a profile; file-only provisioning is safe."""
+
+
 @dataclass(frozen=True)
 class Compositor:
     socket: str
@@ -189,6 +193,8 @@ def session_profile(expected=None):
         record = json.loads(request_path().read_text())
         request = Request(Compositor(**record['compositor']), record['route'])
         if expected is not None and request != expected:
+            if request.compositor != expected.compositor and not owner_still_has_display(request):
+                raise ProfileMissing('The previous profile has no live compositor')
             raise ProfileUnavailable('Session profile belongs to a different graphical generation')
         paths = profile_paths(record['paths'])
         env = record['environment']
@@ -200,6 +206,8 @@ def session_profile(expected=None):
         validate_request(request)
     except ProfileUnavailable:
         raise
+    except FileNotFoundError as error:
+        raise ProfileMissing('No live session profile has been published') from error
     except (AdmissionError, KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError) as error:
         raise ProfileUnavailable('No usable session profile has been published') from error
     return SessionProfile(request, paths, env)
@@ -238,7 +246,7 @@ def caller_request():
     return Request(compositor, route)
 
 
-def request_admission(paths=None, *, start=True, refresh=False):
+def request_admission(paths=None, *, start=True):
     requested = caller_request()
     state = systemd_properties(LIFETIME, 'ActiveState')['ActiveState']
     if state not in {'inactive', 'failed'}:
@@ -259,16 +267,17 @@ def request_admission(paths=None, *, start=True, refresh=False):
         if paths is None:
             raise
         profile = None
-    if paths is not None and (profile is None or refresh or profile.paths != profile_paths(paths)):
+    if paths is not None:
         # The shell (or its ExecStartPre) is the only writer. Prepare the
         # complete profile before replacing the previous atomic snapshot.
         paths = profile_paths(paths)
         environment = capture_environment(requested, os.environ)
         environment['XDG_CONFIG_HOME'] = paths.config_home
-        validate_request(requested)
-        record = dict(asdict(requested), paths=asdict(paths), environment=environment)
-        atomic_text(request_path(), json.dumps(record))
-        profile = session_profile(requested)
+        if SessionProfile(requested, paths, environment) != profile:
+            validate_request(requested)
+            record = dict(asdict(requested), paths=asdict(paths), environment=environment)
+            atomic_text(request_path(), json.dumps(record))
+            profile = session_profile(requested)
     if start:
         call('systemctl', '--user', 'start', LIFETIME)
     validate_request(requested)

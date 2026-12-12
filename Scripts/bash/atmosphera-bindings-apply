@@ -36,7 +36,7 @@ case "${ATMOSPHERA_APPLY_MODE:?}" in
     OVERRIDES_DIR="$ATMOSPHERA_APPLY_OVERRIDES_DIR"
     ;;
   offline)
-    # No helper generation to control. Keep TTY provisioning for next login.
+    # No helper generation to control. Provision files without starting helpers.
     CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
     profile_dir="${ATMOSPHERA_CONFIG_DIR:-$CONFIG_HOME/atmosphera}"
     SETTINGS_FILE="${ATMOSPHERA_SETTINGS_FILE:-$profile_dir/settings.json}"
@@ -154,9 +154,8 @@ apply_macos() {
     "$NIRI_DIR/atmosphera-shortcuts-macos.kdl"
   log "deployed niri: atmosphera-shortcuts-macos.kdl"
 
-  # xremap — deploy config; the running shell starts/restarts the user
-  # service via the systemd user manager (XremapService). CLI fallback
-  # for the shell-off case: restart it directly (user units need no root).
+  # xremap: deploy config and restart only against an admitted profile.
+  # With no shell profile, leave the files ready for the next admission.
   mkdir -p "$XREMAP_DIR"
   install -m 0644 "$env_dir/xremap/atmosphera-xremap.yml" \
     "$XREMAP_DIR/atmosphera-xremap.yml"

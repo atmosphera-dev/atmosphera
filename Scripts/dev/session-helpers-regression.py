@@ -19,7 +19,7 @@ from unittest.mock import patch
 session_dir = Path(__file__).resolve().parents[1] / 'python/src/session'
 sys.path.insert(0, str(session_dir))
 from helper_session import AdmissionError, Compositor, DisplayUnavailable, Request, display_socket, compositor_peer
-from helper_session import (ProfilePaths, ProfileUnavailable, SessionProfile, capture_environment,
+from helper_session import (ProfileMissing, ProfilePaths, ProfileUnavailable, SessionProfile, capture_environment,
                             helper_environment, request_admission, route_for, select_route, session_profile)
 from helper_fcitx import Owner, accept_bus_owner, classify_owner, startup_conflicts
 from helper_autostart import niri_shell_spawn, suppress_xdg_fcitx
@@ -143,6 +143,24 @@ esac
         self.assertEqual(events, ['pin', 'handoff', 'check'])
         call.assert_not_called()
         run.assert_not_called()
+
+    def test_shell_off_graphical_provisioning_is_file_only(self):
+        request = Request(RouteTests.niri, 'direct')
+        with (patch.object(entry, 'caller_request', return_value=request),
+              patch.object(entry, 'serialize_requests'),
+              patch.object(entry, 'session_profile', side_effect=ProfileMissing('no profile')),
+              patch.object(entry, 'systemd_properties', return_value={'ActiveState': 'inactive'}) as properties,
+              patch.object(entry, 'validate_request') as validate,
+              patch.object(entry, 'call') as call, patch.object(entry.subprocess, 'run') as run):
+            run.return_value.returncode = 0
+            self.assertEqual(entry.run_bindings_apply(['deploy']), 0)
+            properties.return_value = {'ActiveState': 'active'}
+            with self.assertRaises(ProfileMissing):
+                entry.run_bindings_apply(['deploy'])
+        validate.assert_called_once_with(request)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.kwargs['env']['ATMOSPHERA_APPLY_MODE'], 'offline')
+        call.assert_not_called()
 
 
 class RouteTests(unittest.TestCase):
@@ -321,7 +339,7 @@ class AdmissionTests(unittest.TestCase):
     old = Request(replace(new, socket='/run/user/1000/wayland-0', pid=17, start=50), 'direct')
     paths = {'settings_file': '/elsewhere/preferences.json', 'overrides_dir': '/shell/settings', 'config_home': '/shell'}
 
-    def admit(self, states, previous, *, old_peer=None):
+    def admit(self, states, previous, *, old_peer=None, extra_env=None):
         events = []
 
         def properties(unit, *names):
@@ -354,7 +372,8 @@ class AdmissionTests(unittest.TestCase):
               patch('helper_session.systemd_properties', side_effect=properties),
               patch('helper_session.read_request', return_value=previous) as read,
               patch('helper_session.request_path', return_value=Record()),
-              patch('helper_session.capture_environment', return_value={'WAYLAND_DISPLAY': self.new.socket}),
+              patch('helper_session.capture_environment', return_value={'WAYLAND_DISPLAY': self.new.socket,
+                                                                         **(extra_env or {})}),
               patch('helper_session.atomic_text', side_effect=lambda path, body: events.append(('write', json.loads(body)))),
               patch('helper_session.call', side_effect=lambda *argv: events.append(tuple(argv[2:])))):
             try:
@@ -387,6 +406,13 @@ class AdmissionTests(unittest.TestCase):
                 self.assertEqual(result, request)
                 self.assertEqual([event[0] for event in events], expected)
                 self.assertEqual(count, reads)
+
+    def test_replacement_can_update_environment_without_changing_settings_paths(self):
+        request = Request(self.new, 'direct')
+        result, events, _ = self.admit(iter(['active']), request, extra_env={'XDG_DATA_HOME': '/new-data'})
+        self.assertEqual(result, request)
+        self.assertEqual([event[0] for event in events], ['write', 'start'])
+        self.assertEqual(events[0][1]['environment']['XDG_DATA_HOME'], '/new-data')
 
     def test_only_absent_or_refused_calling_display_defers(self):
         with (tempfile.TemporaryDirectory() as work, socket.socket(socket.AF_UNIX) as server,
@@ -629,6 +655,16 @@ class ConflictTests(unittest.TestCase):
 
 
 class PreferenceTests(unittest.TestCase):
+    def test_supervised_start_does_not_replace_an_elected_shell_profile(self):
+        with (patch.object(sys, 'argv', ['session-helpers.py', 'publish-profile']),
+              patch.object(entry, 'serialize_requests'),
+              patch.object(entry, 'resolve_settings_paths', return_value={'stub': 'paths'}),
+              patch.object(entry, 'bus_call', return_value=[True]) as bus,
+              patch.object(entry, 'request_admission') as admit):
+            self.assertEqual(entry.main(), 0)
+        admit.assert_not_called()
+        bus.assert_called_once_with('NameHasOwner', 's', 'app.atmosphera.Shell')
+
     @patch.object(entry, 'serialize_requests')
     @patch.object(entry, 'request_admission')
     @patch.object(entry, 'withdraw_fcitx')
