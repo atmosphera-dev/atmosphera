@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import "CornerPanelPlacement.js" as Corner
 import qs.Commons
 import qs.Services.Plugins
 import qs.Services.UI
@@ -24,7 +25,7 @@ Item {
     screen: root.screen
     available: root.keyboardActive && root.isPanelVisible
     generation: root.presentationGeneration
-    bounds: root.panelWorkArea
+    bounds: root.panelInsetWorkArea
   }
 
   // Dynamic hosts construct content before its modality is known. They must
@@ -32,7 +33,12 @@ Item {
   property bool panelBehaviorReady: true
   // A detached panel can opt into the same bounds for sizing and placement.
   property bool respectPanelWorkArea: false
-  readonly property rect panelWorkArea: {
+  // Only the plugin host supplies a managed corner; core panels keep their
+  // existing placement and chrome.
+  property var cornerPlacement: null
+  readonly property bool _usesPanelBounds: !!cornerPlacement || respectPanelWorkArea
+  readonly property rect panelWorkArea: Corner.usableBounds(cornerPlacement, panelInsetWorkArea, width, height, frameThickness - attachmentOverlap, _placementEdges())
+  readonly property rect panelInsetWorkArea: {
     const edges = _placementEdges();
     let left = edges.marginL;
     let right = width - edges.marginR;
@@ -51,8 +57,9 @@ Item {
     return Qt.rect(left, top, Math.max(0, right - left), Math.max(0, bottom - top));
   }
   onRespectPanelWorkAreaChanged: _repositionIfOpen()
+  onCornerPlacementChanged: _repositionIfOpen()
   onPanelWorkAreaChanged: {
-    if (respectPanelWorkArea)
+    if (_usesPanelBounds)
       _repositionIfOpen();
   }
   onPanelBehaviorReadyChanged: {
@@ -180,6 +187,28 @@ Item {
   readonly property bool animationsDisabled: Settings.data.general.animationDisabled
   property bool cachedShouldAnimateWidth: false
   property bool cachedShouldAnimateHeight: false
+
+  // One progress value drives both axes, the background geometry and the
+  // content transform. On reversal it starts at the currently presented size.
+  property real _cornerRevealProgress: cornerPlacement && isPanelVisible && !isClosing ? 1 : 0
+  property bool _cornerRevealOwnsOpening: false
+  readonly property string _cornerRevealCompletion: Corner.revealCompletion(!!cornerPlacement, isPanelVisible, isClosing, _cornerRevealProgress, _cornerRevealOwnsOpening)
+  on_CornerRevealCompletionChanged: {
+    if (_cornerRevealCompletion === "closed")
+      closeCompletionTimer.restart();
+    else if (_cornerRevealCompletion === "opened") {
+      _cornerRevealOwnsOpening = false;
+      sizeAnimationComplete = true;
+    }
+  }
+  Behavior on _cornerRevealProgress {
+    enabled: !!root.cornerPlacement && !root.animationsDisabled && !PanelService.closedImmediately
+    NumberAnimation {
+      duration: root.isClosing ? Style.animationFast : Style.animationNormal
+      easing.type: Easing.BezierSpline
+      easing.bezierCurve: panelBackground.bezierCurve
+    }
+  }
 
   // Whether blur should be applied behind this panel
   property bool blurEnabled: true
@@ -429,6 +458,12 @@ Item {
     closeWatchdogActive = true;
     closeWatchdogTimer.restart();
 
+    if (cornerPlacement) {
+      if (_cornerRevealProgress === 0 || animationsDisabled)
+        closeCompletionTimer.restart();
+      return;
+    }
+
     // If opacity is already 0 (closed during open animation before fade-in),
     // skip directly to size animation
     if (root.opacity === 0.0) {
@@ -536,9 +571,9 @@ Item {
     else {
       w = root.preferredWidth;
     }
-    var panelWidth = Math.min(w, root.respectPanelWorkArea ? root.panelWorkArea.width : root.width - e.marginL - e.marginR);
+    var panelWidth = Math.min(w, root._usesPanelBounds ? root.panelWorkArea.width : root.width - e.marginL - e.marginR);
     // For floating bars, additionally clamp to available space accounting for corner insets
-    if (!root.respectPanelWorkArea && root.barFloating && !root.barIsVertical) {
+    if (!root._usesPanelBounds && root.barFloating && !root.barIsVertical) {
       var floatCornerInset = Style.radiusL * 2;
       panelWidth = Math.min(panelWidth, root.width - 2 * (root.barMarginH + floatCornerInset));
     }
@@ -554,9 +589,9 @@ Item {
     else {
       h = root.preferredHeight;
     }
-    var panelHeight = Math.min(h, root.respectPanelWorkArea ? root.panelWorkArea.height : root.height - root.barHeight - e.marginT - e.marginB);
+    var panelHeight = Math.min(h, root._usesPanelBounds ? root.panelWorkArea.height : root.height - root.barHeight - e.marginT - e.marginB);
     // For vertical floating bars, clamp panelHeight to available space accounting for corner insets
-    if (!root.respectPanelWorkArea && root.barFloating && root.barIsVertical) {
+    if (!root._usesPanelBounds && root.barFloating && root.barIsVertical) {
       var floatCornerInset = Style.radiusL * 2;
       panelHeight = Math.min(panelHeight, root.height - 2 * (root.barMarginV + floatCornerInset));
     }
@@ -614,7 +649,7 @@ Item {
   // Horizontal placement of a panel of the given width. A pure function of
   // the width, so the fixed point under a width change can be measured.
   function placeX(panelWidth, e) {
-    if (root.respectPanelWorkArea) {
+    if (root._usesPanelBounds) {
       const area = root.panelWorkArea;
       if (root.panelAnchorHorizontalCenter)
         return area.x + (area.width - panelWidth) / 2;
@@ -778,7 +813,7 @@ Item {
 
   // Vertical placement of a panel of the given height (see placeX).
   function placeY(panelHeight, e) {
-    if (root.respectPanelWorkArea) {
+    if (root._usesPanelBounds) {
       const area = root.panelWorkArea;
       if (root.panelAnchorVerticalCenter)
         return area.y + (area.height - panelHeight) / 2;
@@ -977,11 +1012,13 @@ Item {
     root.cachedAnimateFromRight = panelBackground.animateFromRight;
     root.cachedShouldAnimateWidth = panelBackground.shouldAnimateWidth;
     root.cachedShouldAnimateHeight = panelBackground.shouldAnimateHeight;
+    // Keep an owner until completion even if plugin anchors change mid-open.
+    root._cornerRevealOwnsOpening = !!root.cornerPlacement;
     root.isPanelVisible = true;
 
-    if (root.animationsDisabled) {
+    if (root.animationsDisabled || (root.cornerPlacement && root._cornerRevealProgress === 1)) {
       root.sizeAnimationComplete = true;
-    } else {
+    } else if (!root.cornerPlacement) {
       opacityTrigger.start();
       root.openWatchdogActive = true;
       openWatchdogTimer.start();
@@ -1012,6 +1049,8 @@ Item {
   // Opening: fade in after size animation reaches 75%
   // Closing: fade out immediately
   opacity: {
+    if (cornerPlacement)
+      return isPanelVisible ? 1.0 : 0.0;
     if (isClosing)
       return 0.0; // Fade out when closing
     if (isPanelVisible && sizeAnimationComplete)
@@ -1020,7 +1059,7 @@ Item {
   }
 
   Behavior on opacity {
-    enabled: !PanelService.closedImmediately
+    enabled: !root.cornerPlacement && !PanelService.closedImmediately
     NumberAnimation {
       id: opacityAnimation
       duration: root.isClosing ? Style.animationFaster : Style.animationFast
@@ -1133,6 +1172,8 @@ Item {
     // Screen-dependent attachment properties
     // Allow panel content to override allowAttach (e.g., plugin panels)
     readonly property bool allowAttach: {
+      if (root.cornerPlacement)
+        return root.cornerPlacement.embedded;
       if (root.respectPanelWorkArea)
         return false;
       if (contentLoader.item && contentLoader.item.allowAttach !== undefined) {
@@ -1141,6 +1182,8 @@ Item {
       return Settings.data.ui.panelsAttachedToBar || root.forceAttachToBar;
     }
     readonly property bool allowAttachToBar: {
+      if (root.cornerPlacement)
+        return root.cornerPlacement.barSide !== "";
       if (!(Settings.data.ui.panelsAttachedToBar || root.forceAttachToBar)) {
         return false;
       }
@@ -1381,8 +1424,8 @@ Item {
       // Priority: horizontal edges (top/bottom) take precedence over vertical edges (left/right)
       // This prevents diagonal animations when panel is attached to a corner
       // Use reactive values here - they're evaluated BEFORE isPanelVisible becomes true
-      readonly property bool shouldAnimateWidth: !shouldAnimateHeight && (animateFromLeft || animateFromRight)
-      readonly property bool shouldAnimateHeight: animateFromTop || animateFromBottom
+      readonly property bool shouldAnimateWidth: !root.cornerPlacement && !shouldAnimateHeight && (animateFromLeft || animateFromRight)
+      readonly property bool shouldAnimateHeight: !root.cornerPlacement && (animateFromTop || animateFromBottom)
 
       // Current animated width/height (referenced by x/y for right/bottom positioning)
       readonly property real currentWidth: {
@@ -1404,8 +1447,10 @@ Item {
         return shouldAnimateHeight ? 0 : targetHeight;
       }
 
-      width: currentWidth
-      height: currentHeight
+      // These dimensions retain the panel's normal content-resize behavior.
+      // The corner reveal applies to their result, not to the layout itself.
+      property real animatedWidth: currentWidth
+      property real animatedHeight: currentHeight
 
       // Placement's fixed point per axis (set by setPosition): 0 = start
       // edge, 0.5 = centre, 1 = end edge
@@ -1420,10 +1465,14 @@ Item {
       readonly property real _fixedX: (_revealing && root.cachedShouldAnimateWidth) ? (root.cachedAnimateFromRight ? 1 : 0) : anchorX
       readonly property real _fixedY: (_revealing && root.cachedShouldAnimateHeight) ? (root.cachedAnimateFromBottom ? 1 : 0) : anchorY
 
-      x: targetX + (targetWidth - width) * _fixedX
-      y: targetY + (targetHeight - height) * _fixedY
+      readonly property rect layoutBounds: Qt.rect(targetX + (targetWidth - animatedWidth) * _fixedX, targetY + (targetHeight - animatedHeight) * _fixedY, animatedWidth, animatedHeight)
+      readonly property rect presentedBounds: root.cornerPlacement ? Corner.revealBounds(layoutBounds, root.cornerPlacement, root._cornerRevealProgress) : layoutBounds
+      x: presentedBounds.x
+      y: presentedBounds.y
+      width: presentedBounds.width
+      height: presentedBounds.height
 
-      Behavior on width {
+      Behavior on animatedWidth {
         enabled: !PanelService.closedImmediately
         NumberAnimation {
           id: widthAnimation
@@ -1453,7 +1502,7 @@ Item {
         }
       }
 
-      Behavior on height {
+      Behavior on animatedHeight {
         enabled: !PanelService.closedImmediately
         NumberAnimation {
           id: heightAnimation
@@ -1491,6 +1540,8 @@ Item {
 
       // Smart corner state calculation based on bar attachment and edge touching
       property int topLeftCornerState: {
+        if (root.cornerPlacement?.embedded && root.panelAnchorTop && root.panelAnchorLeft)
+          return -1;
         // If bar is not visible, don't show outer corners based on bar attachment
         if (!root.barShouldShow) {
           // Only check edge touching, not bar touching
@@ -1524,6 +1575,8 @@ Item {
       }
 
       property int topRightCornerState: {
+        if (root.cornerPlacement?.embedded && root.panelAnchorTop && root.panelAnchorRight)
+          return -1;
         // If bar is not visible, don't show outer corners based on bar attachment
         if (!root.barShouldShow) {
           // Only check edge touching, not bar touching
@@ -1557,6 +1610,8 @@ Item {
       }
 
       property int bottomLeftCornerState: {
+        if (root.cornerPlacement?.embedded && root.panelAnchorBottom && root.panelAnchorLeft)
+          return -1;
         // If bar is not visible, don't show outer corners based on bar attachment
         if (!root.barShouldShow) {
           // Only check edge touching, not bar touching
@@ -1590,6 +1645,8 @@ Item {
       }
 
       property int bottomRightCornerState: {
+        if (root.cornerPlacement?.embedded && root.panelAnchorBottom && root.panelAnchorRight)
+          return -1;
         // If bar is not visible, don't show outer corners based on bar attachment
         if (!root.barShouldShow) {
           // Only check edge touching, not bar touching
@@ -1639,10 +1696,16 @@ Item {
       id: contentLoader
       active: isPanelOpen
       enabled: root.keyboardActive
-      x: panelBackground.x
-      y: panelBackground.y
-      width: panelBackground.width
-      height: panelBackground.height
+      x: panelBackground.layoutBounds.x
+      y: panelBackground.layoutBounds.y
+      width: panelBackground.layoutBounds.width
+      height: panelBackground.layoutBounds.height
+      transform: Scale {
+        origin.x: root.cornerPlacement?.horizontal === "right" ? contentLoader.width : 0
+        origin.y: root.cornerPlacement?.vertical === "bottom" ? contentLoader.height : 0
+        xScale: root.cornerPlacement ? root._cornerRevealProgress : 1
+        yScale: xScale
+      }
       sourceComponent: root.panelContent
 
       onLoaded: {
