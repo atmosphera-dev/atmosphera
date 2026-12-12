@@ -115,7 +115,7 @@ def read_git(process, output, network):
     return code, bytes(stdout) if output is None else b"", stderr.decode(errors="replace").strip()
 
 
-def run_git(*args, repo=None, source=None, data=None, output=None):
+def run_git(*args, repo=None, source=None, data=None, output=None, checkout=None):
     check_cancelled()
     try:
         enable_reaping()
@@ -132,6 +132,16 @@ def run_git(*args, repo=None, source=None, data=None, output=None):
                "-c", "fetch.negotiationAlgorithm=noop", "-c", "fetch.recurseSubmodules=false"]
     if repo is not None:
         command.extend(["--git-dir", repo])
+    if checkout is not None:
+        worktree, commit, index = checkout
+        # Only repository-supplied declarative attributes apply. In particular,
+        # a remote attribute cannot opt into a locally configured smudge driver.
+        for key in tuple(env):
+            if key.startswith("GIT_CONFIG"):
+                env.pop(key)
+        env.update(GIT_INDEX_FILE=str(index), GIT_CONFIG_GLOBAL=os.devnull,
+                   GIT_CONFIG_NOSYSTEM="1", GIT_ATTR_NOSYSTEM="1")
+        command.extend(["--work-tree", worktree, f"--attr-source={commit}", "-c", f"core.attributesFile={os.devnull}"])
     with tempfile.TemporaryFile() if data is not None else nullcontext(None) as input_file:
         if input_file is not None:
             input_file.write(data)
@@ -339,9 +349,16 @@ def fetch_commit(repo, snapshot):
 
 
 def selected_blobs(repo, snapshot, entries):
-    objects = run_git("ls-tree", "-r", "-z", "--format=%(objecttype) %(objectname)", snapshot["commit"], "--", *entries,
-                      repo=repo)
-    return sorted({line[5:] for line in objects.split(b"\0") if line.startswith(b"blob ")})
+    # The root attributes affect the checkout even though they do not belong to
+    # any installed plugin. Nested attributes are already in its selected tree.
+    objects = run_git("ls-tree", "-r", "-z", "--format=%(objecttype) %(objectname)%x09%(path)", snapshot["commit"], "--", *entries,
+                       ".gitattributes", repo=repo)
+    selected = set()
+    for line in objects.split(b"\0"):
+        meta, _, path = line.partition(b"\t")
+        if meta.startswith(b"blob ") and not path.startswith(b".gitattributes/"):
+            selected.add(meta[5:])
+    return sorted(selected)
 
 
 def missing_blobs(repo, blobs):
@@ -362,6 +379,10 @@ def fetch_blobs(repo, url, missing):
 
 
 CATALOG_PATH = "registry.json"
+# Match Linux's symbolic-link depth limit and bound total path-component work
+# across branches of the walk, not just the currently active link chain.
+CATALOG_LINK_DEPTH = 40
+CATALOG_LINK_WORK = 4096
 
 
 class CatalogBlobMissing(Exception):
@@ -371,10 +392,15 @@ class CatalogBlobMissing(Exception):
 def catalog_blob(repo, snapshot, require_blob):
     """Follow links in the Git tree, never in the host filesystem."""
     directory = (b"040000", b"tree", None)
+    remaining = CATALOG_LINK_WORK
 
     def walk(components, parent, links):
+        nonlocal remaining
         entry = directory
         for component in components:
+            if remaining == 0:
+                raise StoreFailure("catalog-invalid", "Catalog link work limit exceeded")
+            remaining -= 1
             if entry[1] != b"tree":
                 raise StoreFailure("catalog-invalid", "Catalog link traverses a non-directory")
             if component in ("", "."):
@@ -395,6 +421,8 @@ def catalog_blob(repo, snapshot, require_blob):
             if mode == b"120000":
                 if path in links:
                     raise StoreFailure("catalog-invalid", "Catalog link cycle")
+                if len(links) >= CATALOG_LINK_DEPTH:
+                    raise StoreFailure("catalog-invalid", "Catalog link depth limit exceeded")
                 require_blob(oid)
                 destination = run_git("cat-file", "blob", oid, repo=repo)
                 if not destination or destination.startswith(b"/") or b"\0" in destination:
@@ -515,7 +543,7 @@ def discover_git(url):
 
 
 @contextmanager
-def prepared_source(request, entries, eviction_failed=None):
+def prepared_source(request, entries, eviction_failed=None, *, require_retained=False):
     """Pin a repo or literal source until the operation has read or staged it."""
     if isinstance(request, str) and request.startswith("file://"):
         local_path(request[7:])
@@ -529,11 +557,13 @@ def prepared_source(request, entries, eviction_failed=None):
     with locked_cache(url) as source:
         snapshot = request if isinstance(request, dict) else discover_git(url)
         with prepare_git(source, snapshot, entries, eviction_failed) as repo:
+            if require_retained and repo != source / snapshot["commit"]:
+                raise SourceCacheError("Catalog snapshot could not be retained; use catalog-source to read it in one operation")
             yield snapshot, repo
 
 
 def resolve(source, eviction_failed=None):
-    with prepared_source(source, (CATALOG_PATH,), eviction_failed) as (snapshot, _):
+    with prepared_source(source, (CATALOG_PATH,), eviction_failed, require_retained=True) as (snapshot, _):
         return snapshot
 
 
@@ -557,12 +587,34 @@ def read_pinned_catalog(snapshot, repo=None):
         return read(repo)
 
 
+def checkout_regular_files(repo, commit, scratch, files):
+    if not files:
+        return
+    with tempfile.TemporaryDirectory(dir=scratch) as index_dir:
+        checkout = (scratch, commit, Path(index_dir) / "index")
+        records = b"".join(mode + b" " + oid + b"\t" + name + b"\0" for name, mode, oid in files)
+        run_git("update-index", "-z", "--index-info", repo=repo, data=records, checkout=checkout)
+        paths = b"".join(name + b"\0" for name, _, _ in files)
+        run_git("checkout-index", f"--prefix={scratch}/", "-z", "--stdin", repo=repo, data=paths, checkout=checkout)
+
+
+def validate_extracted_links(boundary, links):
+    for target, _ in links:
+        check_cancelled()
+        try:
+            contained = target.resolve().is_relative_to(boundary)
+        except RuntimeError as error:
+            raise StoreFailure("payload-invalid", f"Could not resolve source resource symlink: {target.relative_to(boundary)}") from error
+        if not contained:
+            raise StoreFailure("payload-invalid", f"Source resource symlink escapes its payload: {target.relative_to(boundary)}")
+
+
 def extract_entry(repo, commit, entry, scratch):
     failure = "payload-invalid"
     tree = run_git("ls-tree", "-r", "-z", commit, "--", entry, repo=repo)
     if not tree:
         raise StoreFailure(failure, f"{entry} is not in the source snapshot")
-    files = []
+    files, links = [], []
     for record in tree[:-1].split(b"\0"):
         meta, _, name = record.partition(b"\t")
         mode, kind, oid = meta.split()
@@ -575,38 +627,34 @@ def extract_entry(repo, commit, entry, scratch):
             continue
         if kind != b"blob" or mode not in (b"100644", b"100755", b"120000"):
             raise StoreFailure(failure, "Invalid source tree entry")
-        files.append((target, mode, oid))
-    if not files:
+        if mode == b"120000":
+            links.append((target, oid))
+        else:
+            files.append((name, mode, oid))
+    checkout_regular_files(repo, commit, scratch, files)
+    if not links:
         return
-    # Git archive can read additional objects (such as attributes), and applies
-    # export rules. Read exactly the selected tree's blobs, with no checkout.
+    # Handle links separately from checkout so regular files are never written
+    # through links, and the store rather than Git owns payload containment.
+    boundary = scratch / entry
+    for target, _ in links:
+        target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryFile(dir=scratch) as contents:
-        run_git("cat-file", "--batch", repo=repo, output=contents, data=b"\n".join(oid for _, _, oid in files) + b"\n")
+        run_git("cat-file", "--batch", repo=repo, output=contents, data=b"\n".join(oid for _, oid in links) + b"\n")
         contents.seek(0)
-        for target, mode, oid in files:
+        for target, oid in links:
             fields = contents.readline().split()
             if len(fields) != 3 or fields[:2] != [oid, b"blob"]:
                 raise SourceCacheError("Selected blob missing from prepared snapshot")
             count = int(fields[2])
-            target.parent.mkdir(parents=True, exist_ok=True)
-            if mode == b"120000":
-                link = os.fsdecode(contents.read(count))
-                boundary = scratch / entry
-                if target == boundary or not link or "\0" in link or os.path.isabs(link) or not (target.parent / link).resolve().is_relative_to(boundary):
-                    raise StoreFailure(failure, f"Source resource symlink escapes its payload: {target.relative_to(scratch)}")
-                target.symlink_to(link)
-            else:
-                with target.open("xb") as stream:
-                    while count:
-                        block = contents.read(min(count, 64 * 1024))
-                        if not block:
-                            raise SourceCacheError("Truncated blob in prepared snapshot")
-                        stream.write(block)
-                        count -= len(block)
-                if mode == b"100755":
-                    target.chmod(0o755)
+            link = os.fsdecode(contents.read(count))
+            if target == boundary or not link or "\0" in link or os.path.isabs(link):
+                raise StoreFailure(failure, f"Source resource symlink escapes its payload: {target.relative_to(scratch)}")
+            target.symlink_to(link)
             if contents.read(1) != b"\n":
                 raise SourceCacheError("Invalid blob delimiter in prepared snapshot")
+    # Only now does resolution see the same topology that staging will copy.
+    validate_extracted_links(boundary, links)
 
 
 @contextmanager
@@ -619,6 +667,8 @@ def materialized(snapshot, entry, scratch_root=None, *, repo=None):
             with locked_cache(snapshot["url"], read_only=True) as source:
                 cached = source / snapshot["commit"]
                 read_commit(cached, snapshot["commit"])
+                if missing_blobs(cached, selected_blobs(cached, snapshot, (entry,))):
+                    raise SourceCacheError("Payload blobs are not retained for offline staging; use stage-source to acquire them")
                 extract_entry(cached, snapshot["commit"], entry, Path(scratch))
         else:
             extract_entry(repo, snapshot["commit"], entry, Path(scratch))

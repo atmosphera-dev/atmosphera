@@ -249,7 +249,7 @@ class SnapshotTest(unittest.TestCase):
                         GIT_CONFIG_NOSYSTEM="1", NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
 
     def test_blocked_literal_reads_return_typed_cancellation(self):
-        literal = self.work / "literal"
+        literal = self.work / "literal source"
         (literal / "one").mkdir(parents=True)
         snapshot = json.dumps({"kind": "local", "path": str(literal)})
         catalog = literal / "registry.json"
@@ -257,7 +257,7 @@ class SnapshotTest(unittest.TestCase):
         os.mkfifo(catalog)
         os.mkfifo(manifest_file)
         for action, fifo, args in (
-            ("catalog-source", catalog, (literal.as_uri(),)),
+            ("catalog-source", catalog, ("file://" + str(literal),)),
             ("catalog", catalog, (snapshot,)),
             ("stage-source", manifest_file, (snapshot, "one")),
             ("stage", manifest_file, ("one", snapshot)),
@@ -325,7 +325,7 @@ class SnapshotTest(unittest.TestCase):
                     self.assertEqual(len(requests), request_count)
                     self.assertEqual(list(cache.iterdir()), [repo])
 
-    def receipt(self, action, *args, budget=None, eviction_error=False):
+    def receipt(self, action, *args, budget=None, eviction_error=False, succeeds=True):
         launcher = [STORE] if budget is None else ["-c", (
             "import runpy,sys; p=sys.argv.pop(1); sys.path.insert(0,p.rsplit('/',1)[0]); "
             "import plugin_source_snapshot as s; s.CACHE_BYTES=int(sys.argv.pop(1)); "
@@ -351,8 +351,8 @@ runpy.run_path(store, run_name='__main__')
         self.assertEqual(len(lines), 1, result)
         self.assertEqual(result.stderr, "", result)
         outcome = json.loads(lines[0], parse_constant=reject_constant)
-        self.assertEqual(result.returncode, 0, outcome)
-        self.assertTrue(outcome["ok"], outcome)
+        self.assertEqual(result.returncode, 0 if succeeds else 1, outcome)
+        self.assertIs(outcome["ok"], succeeds, outcome)
         return outcome
 
     def worker(self, action, *args, **options):
@@ -698,6 +698,48 @@ runpy.run_path(store, run_name='__main__')
                     self.assertEqual((outcome["code"], outcome["phase"]), ("catalog-invalid", "catalog-source"))
             self.assertEqual(self.worker("catalog", json.dumps(result["snapshot"])), result["catalog"])
 
+    def test_catalog_link_budgets_count_depth_and_aggregate_work(self):
+        snapshot = {"commit": "pinned"}
+        tree = {"registry.json": ("120000 blob link", b"docs/index.json"),
+                "docs": ("040000 tree dir", None),
+                "docs/index.json": ("100644 blob catalog", None)}
+
+        def read_tree(*args, **_):
+            if args[0] == "cat-file":
+                return tree["registry.json"][1]
+            path = args[-1].removeprefix(":(literal)")
+            return (tree[path][0] + "\t" + path + "\0").encode()
+
+        with patch.object(worker_snapshot, "run_git", side_effect=read_tree):
+            for work, depth in ((2, 1), (3, 0), (3, 1)):
+                with (self.subTest(work=work, depth=depth),
+                      patch.object(worker_snapshot, "CATALOG_LINK_WORK", work, create=True),
+                      patch.object(worker_snapshot, "CATALOG_LINK_DEPTH", depth, create=True)):
+                    if work == 3 and depth == 1:
+                        self.assertEqual(worker_snapshot.catalog_blob(None, snapshot, Mock()), b"catalog")
+                    else:
+                        with self.assertRaisesRegex(worker_snapshot.StoreFailure, "Catalog link .* limit") as error:
+                            worker_snapshot.catalog_blob(None, snapshot, Mock())
+                        self.assertEqual(error.exception.code, "catalog-invalid")
+
+    def test_git_stage_admits_link_using_a_later_contained_link(self):
+        source = self.work / "source.git"
+        init_source(source, ["one"])
+        plugin = source / "one"
+        (plugin / "docs/sections").mkdir(parents=True)
+        (plugin / "docs/sections/entry").write_text("nested guide")
+        (plugin / "guide.txt").write_text("root guide")
+        (plugin / "a-guide").symlink_to("z-sections/../../guide.txt")
+        (plugin / "z-sections").symlink_to("docs/sections")
+        self.assertEqual((plugin / "a-guide").read_text(), "root guide")
+        git("-C", str(source), "add", ".")
+        git("-C", str(source), "commit", "-qm", "relative documentation link")
+        with smart_http(self.work) as (server, _):
+            snapshot = self.worker("resolve", server + "/source.git")
+            self.assert_staged(self.worker("stage-source", json.dumps(snapshot), "one"), snapshot, ("one",))
+        self.worker("activate", "one", "1.0.0", "")
+        self.assertEqual((self.work / "installed/one/1.0.0/a-guide").read_text(), "root guide")
+
     def test_malformed_manifest_fails_one_row_without_poisoning_batch_json(self):
         source = self.work / "source"
         publish(source, "1.0.0", ("bad", "good"))
@@ -749,6 +791,56 @@ runpy.run_path(store, run_name='__main__')
             self.assertEqual(self.worker("seed", "one", url, budget=100 * 1024)["manifest"]["version"], "1.0.0")
             self.assertFalse(list(self.work.rglob(".acquire-*")))
             self.assertFalse(list((self.work / "cache").rglob(result["snapshot"]["commit"])))
+
+    def test_split_resolve_refuses_pin_if_catalog_cannot_be_retained(self):
+        source = self.work / "source.git"
+        init_source(source, ["one"])
+        with smart_http(self.work) as (server, _):
+            outcome = self.receipt("resolve", server + "/source.git", budget=1, succeeds=False)
+        self.assertEqual(outcome["code"], "source-cache", outcome)
+        self.assertIn("catalog-source", outcome["detail"])
+        self.assertNotIn("value", outcome)
+        self.assertFalse(list(self.work.rglob(".acquire-*")))
+
+    def test_offline_stage_refuses_unavailable_payload_before_staging(self):
+        init_source(self.work / "source.git", ["one"])
+        with smart_http(self.work) as (server, requests):
+            snapshot = self.worker("resolve", server + "/source.git")
+            descriptor = json.dumps(snapshot)
+            self.assertEqual(self.worker("catalog", descriptor)["plugins"][0]["id"], "one")
+            before_stage = list(requests)
+            outcome = self.receipt("stage", "one", descriptor, succeeds=False)
+            self.assertEqual(outcome["code"], "source-cache", outcome)
+            self.assertIn("stage-source", outcome["detail"])
+            self.assertEqual(requests, before_stage)
+            self.assertFalse((self.work / "installed/one").exists())
+            self.assert_staged(self.worker("stage-source", descriptor, "one"), snapshot, ("one",))
+        self.assertEqual(self.worker("stage", "one", descriptor)["version"], "1.0.0")
+
+    def test_payload_matches_pinned_checkout_attributes(self):
+        source = self.work / "source.git"
+        init_source(source, ["one"])
+        (source / ".gitattributes").write_text("*.txt text eol=crlf\n*.txt export-ignore\n")
+        (source / "one/.gitattributes").write_text("nested.txt eol=lf\n")
+        for name in ("root.txt", "nested.txt"):
+            (source / "one" / name).write_bytes(b"first\nsecond\n")
+        git("-C", str(source), "add", ".")
+        git("-C", str(source), "commit", "-qm", "checkout attributes")
+        checkout = self.work / "checkout"
+        git("clone", "-q", str(source), str(checkout))
+        self.assertEqual((checkout / "one/root.txt").read_bytes(), b"first\r\nsecond\r\n")
+        self.assertEqual((checkout / "one/nested.txt").read_bytes(), b"first\nsecond\n")
+
+        with smart_http(self.work) as (server, _):
+            snapshot = self.worker("resolve", server + "/source.git")
+            (source / ".gitattributes").write_text("*.txt text eol=lf\n")
+            git("-C", str(source), "commit", "-qam", "move branch attributes")
+            self.assert_staged(self.worker("stage-source", json.dumps(snapshot), "one"), snapshot, ("one",))
+        self.assertEqual(self.worker("stage", "one", json.dumps(snapshot))["version"], "1.0.0")
+        self.worker("activate", "one", "1.0.0", "")
+        for name in ("root.txt", "nested.txt"):
+            self.assertEqual((self.work / "installed/one/1.0.0" / name).read_bytes(),
+                             (checkout / "one" / name).read_bytes())
 
 
 def seed_settings_sources(work, server):
