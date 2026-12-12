@@ -15,6 +15,7 @@ import time
 from xml.sax.saxutils import escape
 
 from qml_probe import inject_probe, probe_owner_path
+from plugin_core_probe import store_diagnostic
 from workspace_guard import check_execution_paths
 
 
@@ -94,7 +95,7 @@ def check_store(workspace, source):
 
     def check(name, predicate, result):
         ok = result.returncode == 0 and predicate(json.loads(result.stdout)["value"])
-        print("PASS" if ok else "FAIL", name, result.stderr.strip(), flush=True)
+        print("PASS" if ok else "FAIL", name, result.stderr.strip() if ok else store_diagnostic(result), flush=True)
         if not ok:
             errors.append(name)
 
