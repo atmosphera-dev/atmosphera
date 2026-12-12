@@ -66,6 +66,9 @@ ROOT_EXPECTED = {
     "root:regex-literal": ["rx", "after2", "tail"],
     "root:dotted-root": ["screen"],
     "root:empty": [],
+    "root:multiline-declaration": ["pluginApi"],
+    "root:declaration-comments": ["items", "pluginApi", "screen"],
+    "root:not-declarations": ["quoted", "templated"],
     "root:real-file": ["activateOnLeftClick", "active", "mainInstance", "pluginApi", "remainingText", "scope",
                        "screen", "section", "sectionWidgetIndex", "sectionWidgetsCount", "showText", "widgetId"],
 }

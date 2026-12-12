@@ -6,6 +6,27 @@ import "../../../Services/Plugins/PluginViewLayout.js" as ViewLayout
 import qs.Services.Plugins
 
 QtObject {
+  function runFileAdmission(check, host) {
+    const request = {
+      root: "/stage",
+      revisionId: "revision"
+    };
+    check(host._validFileRequest(request, "Parts/Preview.qml"), "file admission unit: relative QML path accepted");
+    for (const path of [undefined, "", "/Preview.qml", "../Preview.qml", "Parts//Preview.qml", "Preview.js"])
+      check(!host._validFileRequest(request, path), "file admission unit: invalid entry refused: " + path);
+    check(!host._validFileRequest({
+                                    root: "stage",
+                                    revisionId: "revision"
+                                  }, "Preview.qml"), "file admission unit: relative root refused");
+    check(!host._validFileRequest({
+                                    root: "/stage",
+                                    revisionId: null
+                                  }, "Preview.qml"), "file admission unit: invalid revision ID refused");
+    host.entryPoint = "panel";
+    check(!host._validFileRequest(request, "Preview.qml"), "file admission unit: non-desktop host refused");
+    host.entryPoint = "desktopWidget";
+  }
+
   function runTheme(check, screen) {
     const source = PluginLoader.createPreviewTheme({
                                                      entryPoint: "barWidget",

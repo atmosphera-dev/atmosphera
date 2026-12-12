@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Quickshell.Io
 import "PluginLoadReceipt.js" as Receipt
@@ -11,6 +13,9 @@ Item {
   required property string pluginKey
   required property string entryPoint
   required property var manifest
+  property bool fileEntry: false
+  // The creation context supplies a null name even without a root declaration.
+  readonly property var pluginApi: fileEntry ? null : undefined
   required property var revision
   required property string relativeFile
   required property var onResult
@@ -38,19 +43,22 @@ Item {
   implicitWidth: (panel ? Layout.panelPreferredDimension(contentItem, "contentPreferredWidth") : undefined) ?? (contentItem?.implicitWidth || 0)
   implicitHeight: (panel ? Layout.panelPreferredDimension(contentItem, "contentPreferredHeight") : undefined) ?? (contentItem?.implicitHeight || 0)
 
-  PluginSurfaceApi {
-    id: api
-    pluginId: root.pluginKey
-    pluginDir: root.checkedRoot
-    manifest: Surface.valueCopy(root.manifest)
-    pluginSettings: Surface.valueCopy(root.settingsSnapshot) ?? ({})
-    _themeValues: root.themeSource.values
-    state: Surface.valueCopy(root.stateSnapshot) ?? ({})
-    translations: Surface.valueCopy(root.translationsSnapshot) ?? ({})
-    layout: root.bar ? barLayout : root.entryPoint === "panel" ? panelLayout : null
-    hooks: root.hooks
-    boundary: root
-    active: root.promoted && !root.revoked && root.visible && !!root.Window.window?.visible
+  Component {
+    id: apiFactory
+
+    PluginSurfaceApi {
+      pluginId: root.pluginKey
+      pluginDir: root.checkedRoot
+      manifest: Surface.valueCopy(root.manifest)
+      pluginSettings: Surface.valueCopy(root.settingsSnapshot) ?? ({})
+      _themeValues: root.themeSource.values
+      state: Surface.valueCopy(root.stateSnapshot) ?? ({})
+      translations: Surface.valueCopy(root.translationsSnapshot) ?? ({})
+      layout: root.bar ? barLayout : root.entryPoint === "panel" ? panelLayout : null
+      hooks: root.hooks
+      boundary: root
+      active: root.promoted && !root.revoked && root.visible && !!root.Window.window?.visible
+    }
   }
 
   QtObject {
@@ -142,7 +150,7 @@ except (ValueError, OSError):
       return;
     }
     try {
-      const properties = Plugins.PluginLoader.initialProperties(entryPoint, sourceUrl, api, context);
+      const properties = initialProperties();
       const object = compiled.createObject(root, properties);
       contentItem = object as Item;
       if (object && !contentItem)
@@ -158,8 +166,16 @@ except (ValueError, OSError):
     }
   }
 
+  function initialProperties(): var {
+    if (fileEntry)
+      return Plugins.PluginLoader.declaredNames(sourceUrl).includes("pluginApi") ? {
+                                                                                     pluginApi: null
+                                                                                   } : {};
+    return Plugins.PluginLoader.initialProperties(entryPoint, sourceUrl, apiFactory.createObject(root), context);
+  }
+
   function syncContext() {
-    if (!revoked && contentItem)
+    if (!fileEntry && !revoked && contentItem)
       Plugins.PluginLoader.assignContext(contentItem, entryPoint, context);
   }
 

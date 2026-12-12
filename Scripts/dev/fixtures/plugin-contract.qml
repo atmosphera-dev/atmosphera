@@ -103,6 +103,35 @@ QtQuick.Item {
       "root:empty": `import QtQuick
 Item {
   Item { property var nested }
+}`,
+      "root:multiline-declaration": `import QtQuick
+Item {
+  required property var
+    pluginApi
+}`,
+      "root:declaration-comments": `import QtQuick
+Item {
+  required /* modifier */ property var // name follows
+    /* comment containing } and property var fake */ pluginApi
+  readonly
+  property /* type follows */ list <
+    QtQuick /* qualifier */ . Item
+  > /* name follows */ items: []
+  required /* inherited */ screen;
+}`,
+      "root:not-declarations": `import QtQuick
+Item {
+  property string quoted: "required property var pluginApi }"
+  property string templated: \x60\${\x60nested\x60}
+    required property var pluginApi\x60
+  // required property var pluginApi
+  Item {
+    required property var
+      pluginApi
+  }
+  function context() {
+    return "required property var pluginApi";
+  }
 }`
     };
   }
