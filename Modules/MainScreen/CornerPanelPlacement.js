@@ -41,10 +41,10 @@ function revealBounds(settled, placement, progress) {
                  placement.vertical === "bottom" ? settled.y + settled.height - height : settled.y, width, height);
 }
 
-function revealCompletion(managed, visible, closing, progress) {
-  if (!managed || !visible)
+function revealCompletion(managed, visible, closing, progress, ownsOpening = false) {
+  if (!visible)
     return "";
   if (closing)
-    return progress === 0 ? "closed" : "";
-  return progress === 1 ? "opened" : "";
+    return managed && progress === 0 ? "closed" : "";
+  return (managed ? progress === 1 : ownsOpening) ? "opened" : "";
 }

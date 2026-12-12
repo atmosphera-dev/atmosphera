@@ -146,4 +146,12 @@ TestCase {
     compare(Corner.revealCompletion(true, true, true, .25), "");
     compare(Corner.revealCompletion(true, true, true, 0), "closed");
   }
+
+  function test_openingChangesPlacement() {
+    compare(Corner.revealCompletion(true, true, false, .25, true), "");
+    compare(Corner.revealCompletion(false, true, false, .25, true), "opened");
+    compare(Corner.revealCompletion(false, true, false, .25, false), "");
+    compare(Corner.revealCompletion(false, false, false, 0, true), "");
+    compare(Corner.revealCompletion(false, true, true, .25, true), "");
+  }
 }

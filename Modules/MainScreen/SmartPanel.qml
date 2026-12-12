@@ -191,12 +191,15 @@ Item {
   // One progress value drives both axes, the background geometry and the
   // content transform. On reversal it starts at the currently presented size.
   property real _cornerRevealProgress: cornerPlacement && isPanelVisible && !isClosing ? 1 : 0
-  on_CornerRevealProgressChanged: {
-    const completion = Corner.revealCompletion(!!cornerPlacement, isPanelVisible, isClosing, _cornerRevealProgress);
-    if (completion === "closed")
+  property bool _cornerRevealOwnsOpening: false
+  readonly property string _cornerRevealCompletion: Corner.revealCompletion(!!cornerPlacement, isPanelVisible, isClosing, _cornerRevealProgress, _cornerRevealOwnsOpening)
+  on_CornerRevealCompletionChanged: {
+    if (_cornerRevealCompletion === "closed")
       closeCompletionTimer.restart();
-    else if (completion === "opened")
+    else if (_cornerRevealCompletion === "opened") {
+      _cornerRevealOwnsOpening = false;
       sizeAnimationComplete = true;
+    }
   }
   Behavior on _cornerRevealProgress {
     enabled: !!root.cornerPlacement && !root.animationsDisabled && !PanelService.closedImmediately
@@ -1009,6 +1012,8 @@ Item {
     root.cachedAnimateFromRight = panelBackground.animateFromRight;
     root.cachedShouldAnimateWidth = panelBackground.shouldAnimateWidth;
     root.cachedShouldAnimateHeight = panelBackground.shouldAnimateHeight;
+    // Keep an owner until completion even if plugin anchors change mid-open.
+    root._cornerRevealOwnsOpening = !!root.cornerPlacement;
     root.isPanelVisible = true;
 
     if (root.animationsDisabled || (root.cornerPlacement && root._cornerRevealProgress === 1)) {
