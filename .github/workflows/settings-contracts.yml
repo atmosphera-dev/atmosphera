@@ -11,8 +11,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Check the packaged locker import closure
-        run: python3 -B Scripts/dev/locker-closure-check.py
+      - name: Check curated QML package import closures
+        run: |
+          python3 -B Scripts/dev/packaged-qml-closure-check.py
+          python3 -B Scripts/dev/packaged-qml-closure-selftest.py
       - name: Build the shared check-tool image
         run: docker build --target settings-check -t atmosphera-settings-check .devcontainer
       - name: Full settings analysis, freshness and regressions
