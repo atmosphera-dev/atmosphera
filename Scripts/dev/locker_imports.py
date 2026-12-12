@@ -1,4 +1,4 @@
-"""Check local imports against the actual assembled locker closure."""
+"""Check local imports against an assembled curated QML closure."""
 import re
 
 
@@ -15,7 +15,7 @@ def blank(match):
     return re.sub(r'[^\n]', ' ', match[0])
 
 
-def unresolved_imports(source, config):
+def unresolved_imports(source, config, entry_source=None):
     unresolved = []
     catalog = {}
     for path in config.rglob('*'):
@@ -46,8 +46,9 @@ def unresolved_imports(source, config):
             except ValueError:
                 continue  # Already checked the path of the explicit import.
             if directory not in catalog:
+                originals = entry_source if not directory.parts and entry_source is not None else source / directory
                 catalog[directory] = {p.stem: bool(re.search(r'^\s*pragma\s+Singleton\b', p.read_text(), re.MULTILINE))
-                                      for p in (source / directory).glob('[A-Z]*.qml')}
+                                      for p in originals.glob('[A-Z]*.qml')}
             for name, singleton in catalog[directory].items():
                 reference = (alias + '.' if alias else '') + name
                 filename = name + '.qml'
