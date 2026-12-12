@@ -104,7 +104,7 @@ class Contract(unittest.TestCase):
         self.file('atmosphera-input.kdl', 'binds { Alt+Space { spawn "own"; }; }\n')
         result = self.niri('binds { Alt+Space { spawn "external"; }; }\ninclude "atmosphera-input.kdl"\n')
         self.assertIn('external', result['owners']['Alt+space'])
-        self.assertNotIn('own', result['owners']['Alt+space'])
+        self.assertNotIn('spawn "own"', result['owners']['Alt+space'])
 
     def test_niri_comments_disabled_nodes_and_multiline_strings(self):
         result = self.niri('''/* braces { and /* nested */ includes are ignored */
@@ -227,6 +227,19 @@ binds {
                         '{ locked = true, repeating = false, description = "' + title + '" })\n')
         own = dict(self.row('HL.Dispatcher(exec_cmd)', '6'), description=title, locked=True, repeat=False)
         self.assertEqual(M.hypr_live(self.hypr(''), [own], lua), [])
+
+    def test_hypr_typed_lua_keeps_unicode_separators_in_generated_labels(self):
+        label = 'Input method: Name\u2028Line\u2029Paragraph'
+        lua = self.file('atmosphera-input.lua',
+                        'hl.bind("ALT + Space", hl.dsp.exec_cmd("own"), '
+                        '{ locked = true, repeating = false, description = "' + label + '" })\n')
+        own = dict(self.row('HL.Dispatcher(exec_cmd)', '6'), description=label, locked=True, repeat=False)
+        external = dict(own, description='other')
+        result = M.hypr_live(self.hypr(''), [own, external], lua)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]['action'], 'HL.Dispatcher(exec_cmd)')
+        self.assertEqual(M.hypr_live(self.hypr(''), [own], lua), [])
+        self.assertEqual(len(M.hypr_live(self.hypr(''), [external], lua)), 1)
 
     def test_stopped_lua_is_unknown_never_executed(self):
         root = self.file('hyprland.lua', 'error("must never execute config")\n')

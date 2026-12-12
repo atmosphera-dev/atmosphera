@@ -570,6 +570,12 @@ class ConflictTests(unittest.TestCase):
         for script, expected in (
                 ('exec /usr/bin/fcitx5 >logs/ime 2>&1', True),
                 ('exec /usr/bin/fcitx5 &>>logs/ime', True),
+                ('exec /usr/bin/fcitx5 >>$HOME/log', True),
+                ('>${HOME}/log exec /usr/bin/fcitx5', True),
+                ('echo >>$HOME/fcitx5', False),
+                ('>>$HOME/fcitx5', False),
+                ('exec $HOME/fcitx5', False),
+                ('echo >$(fcitx5)', False),
                 ('2>logs/ime env -iu DISPLAY -- /usr/bin/fcitx5', True),
                 ('<input command -- env --unset=DISPLAY fcitx5', True),
                 ('env -C work --chdir=elsewhere -uDISPLAY fcitx5', True),

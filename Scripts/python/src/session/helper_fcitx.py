@@ -34,12 +34,16 @@ LEGACY_UNIT = re.compile(r'dbus-:[0-9]+\.[0-9]+-org\.fcitx\.Fcitx5@[0-9]+\.servi
 ASSIGNMENT = re.compile(r'[a-zA-Z_][a-zA-Z_0-9]*=')
 # Recognize only literal simple commands and lists, not shell expansions or
 # control flow. Keep raw quotes/escapes until after finding list separators.
-SHELL_TOKEN = re.compile(r'''
+SHELL_WORD = r'''(?:'[^']*'|"(?:\\.|[^"\\])*"|\\[^\n]|[^ \t\n;&|'"\\$`<>()])'''
+SHELL_TOKEN = re.compile(rf'''
     (?P<unsupported>;;|;&|\|&|[0-9]*<<)
     | (?P<redirect>[0-9]*(?:>>|<>|>\||[<>]&|[<>])|&>>?)
     | (?P<separator>\n|&&|\|\||[;&|]) | [ \t]+ | \#[^\n]*
-    | (?P<word>(?:'[^']*'|"(?:\\.|[^"\\])*"|\\[^\n]|[^ \t\n;&|'"\\$`<>()])+)
+    | (?P<word>{SHELL_WORD}+)
 ''', re.VERBOSE)
+# Redirection filenames do not select the executable. Skip ordinary positional
+# and environment parameter references without expanding them or their value.
+SHELL_REDIRECT_WORD = re.compile(rf'''(?:{SHELL_WORD}|\$\{{[a-zA-Z_][a-zA-Z_0-9]*\}}|\$)+''')
 
 
 @dataclass(frozen=True)
@@ -70,6 +74,10 @@ def literal_shell_commands(script):
     commands, argv, offset = [], [], 0
     operand = False
     while offset < len(script):
+        if operand and script[offset] != '#' and (word := SHELL_REDIRECT_WORD.match(script, offset)):
+            offset = word.end()
+            operand = False
+            continue
         token = SHELL_TOKEN.match(script, offset)
         if token is None or token['unsupported']:
             return []
@@ -121,14 +129,13 @@ def launcher_command(args, *, short_flags='', short_values='', long_flags=(), lo
     return []
 
 
-def launches_fcitx(argv, *, shell=False):
+def launcher_executable(argv, *, shell=False):
+    """Find the literal executable and arguments after recognized wrappers."""
     while argv:
         executable, *args = argv
         name = Path(executable).name
         if shell and ASSIGNMENT.match(executable):
             argv = args
-        elif name == 'fcitx5':
-            return True
         elif name == 'env':
             args = launcher_command(args, short_flags='iv', short_values='uC', empty_env=True,
                                     long_flags=('--ignore-environment', '--debug'), long_values=('--unset', '--chdir'))
@@ -140,11 +147,16 @@ def launches_fcitx(argv, *, shell=False):
             argv = (launcher_command(args, short_flags='cl', short_values='a') if executable == 'exec'
                     else launcher_command(args, short_flags='p'))
             shell = False
-        elif name in {'sh', 'bash', 'dash', 'zsh'} and len(args) >= 2 and re.fullmatch(r'-[il]*c[il]*', args[0]):
-            return any(launches_fcitx(cmd, shell=True) for cmd in literal_shell_commands(args[1]))
         else:
-            return False
-    return False
+            return name, args
+    return None, []
+
+
+def launches_fcitx(argv, *, shell=False):
+    name, args = launcher_executable(argv, shell=shell)
+    if name in {'sh', 'bash', 'dash', 'zsh'} and len(args) >= 2 and re.fullmatch(r'-[il]*c[il]*', args[0]):
+        return any(launches_fcitx(cmd, shell=True) for cmd in literal_shell_commands(args[1]))
+    return name == 'fcitx5'
 
 
 def starts_fcitx(name, args):
