@@ -49,6 +49,7 @@ PanelWindow {
   readonly property real barMarginH: Math.ceil(barFloating ? Settings.data.bar.marginHorizontal : 0)
   readonly property real barMarginV: Math.ceil(barFloating ? Settings.data.bar.marginVertical : 0)
   readonly property real barHeight: Style.getBarHeightForScreen(barWindow.screen?.name)
+  readonly property QtObject widgetLayout: (barLoader.item as LoadedBar)?.widgetLayout ?? null
 
   // Auto-hide properties
   readonly property bool autoHide: Settings.getBarDisplayModeForScreen(barWindow.screen?.name) === "auto_hide"
@@ -225,48 +226,51 @@ PanelWindow {
     anchors.fill: parent
     active: barWindow.contentLoaded
 
-    sourceComponent: Item {
-      anchors.fill: parent
+    sourceComponent: LoadedBar {}
+  }
 
-      // Fade animation
-      opacity: barWindow.isHidden ? 0 : 1
+  component LoadedBar: Item {
+    anchors.fill: parent
+    readonly property alias widgetLayout: barContent.widgetLayout
 
-      Behavior on opacity {
-        enabled: barWindow.autoHide
-        NumberAnimation {
-          duration: Style.animationFast
-          easing.type: Easing.OutQuad
-        }
+    // Fade animation
+    opacity: barWindow.isHidden ? 0 : 1
+
+    Behavior on opacity {
+      enabled: barWindow.autoHide
+      NumberAnimation {
+        duration: Style.animationFast
+        easing.type: Easing.OutQuad
       }
+    }
 
-      Bar {
-        id: barContent
-        anchors.fill: parent
-        screen: barWindow.screen
-        screenOrigin: barWindow.screenOrigin
+    Bar {
+      id: barContent
+      anchors.fill: parent
+      screen: barWindow.screen
+      screenOrigin: barWindow.screenOrigin
 
-        // Hover detection using HoverHandler (doesn't block child hover events)
-        HoverHandler {
-          id: hoverHandler
+      // Hover detection using HoverHandler (doesn't block child hover events)
+      HoverHandler {
+        id: hoverHandler
 
-          onHoveredChanged: {
-            if (hovered) {
-              barWindow.barHovered = true;
-              BarService.setScreenHovered(barWindow.screen?.name, true);
-              if (barWindow.autoHide) {
-                hideTimer.stop();
-                showTimer.restart();
-              }
-            } else {
-              // Skip if already hidden (being destroyed)
-              if (barWindow.isHidden)
-                return;
-              barWindow.barHovered = false;
-              BarService.setScreenHovered(barWindow.screen?.name, false);
-              if (barWindow.autoHide && !barWindow.panelOpen) {
-                showTimer.stop();
-                hideTimer.restart();
-              }
+        onHoveredChanged: {
+          if (hovered) {
+            barWindow.barHovered = true;
+            BarService.setScreenHovered(barWindow.screen?.name, true);
+            if (barWindow.autoHide) {
+              hideTimer.stop();
+              showTimer.restart();
+            }
+          } else {
+            // Skip if already hidden (being destroyed)
+            if (barWindow.isHidden)
+              return;
+            barWindow.barHovered = false;
+            BarService.setScreenHovered(barWindow.screen?.name, false);
+            if (barWindow.autoHide && !barWindow.panelOpen) {
+              showTimer.stop();
+              hideTimer.restart();
             }
           }
         }

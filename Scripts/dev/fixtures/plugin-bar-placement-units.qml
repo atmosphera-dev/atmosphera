@@ -18,6 +18,11 @@ ShellRoot {
     property bool visible: true
     property string barPosition: "top"
     property real barHeight: 32
+    readonly property QtObject widgetLayout: QtObject {
+      id: firstLayout
+      property bool showCapsule: true
+      property bool showOutline: false
+    }
   }
 
   QtObject {
@@ -28,13 +33,17 @@ ShellRoot {
     property bool visible: true
     property string barPosition: "left"
     property real barHeight: 57
+    readonly property QtObject widgetLayout: QtObject {
+      property bool showCapsule: false
+      property bool showOutline: true
+    }
   }
 
-  function expectPlacement(actual, edge, thickness, step) {
-    if (!actual || actual.edge !== edge || actual.thickness !== thickness)
+  function expectPlacement(actual, edge, thickness, step, showCapsule = false, showOutline = false) {
+    if (!actual || actual.edge !== edge || actual.thickness !== thickness || actual.showCapsule !== showCapsule || actual.showOutline !== showOutline)
       throw new Error(step + ": " + JSON.stringify(actual));
-    if (!Object.isFrozen(actual) || Object.keys(actual).sort().join(",") !== "edge,thickness")
-      throw new Error(step + ": placement must be a frozen pair");
+    if (!Object.isFrozen(actual) || Object.keys(actual).sort().join(",") !== "edge,showCapsule,showOutline,thickness")
+      throw new Error(step + ": placement must be a frozen data record");
   }
 
   function verifyPlacement() {
@@ -42,16 +51,18 @@ ShellRoot {
     BarService.registerBarContentWindow(firstBar);
     BarService.registerBarContentWindow(secondBar);
     BarService.registerBarContentWindow(secondBar);
-    expectPlacement(first, "top", 32, "first registered output");
-    expectPlacement(second, "left", 57, "second registered output");
+    expectPlacement(first, "top", 32, "first registered output", true, false);
+    expectPlacement(second, "left", 57, "second registered output", false, true);
     firstBar.barPosition = "right";
     firstBar.barHeight = 44;
-    expectPlacement(first, "right", 44, "live native geometry");
+    expectPlacement(first, "right", 44, "live native geometry", true, false);
+    firstLayout.showOutline = true;
+    expectPlacement(first, "right", 44, "live capsule settings", true, true);
     firstBar.visible = false;
     expectPlacement(first, "none", 0, "hidden native window");
-    expectPlacement(second, "left", 57, "peer unaffected");
+    expectPlacement(second, "left", 57, "peer unaffected", false, true);
     firstBar.visible = true;
-    expectPlacement(first, "right", 44, "shown native window");
+    expectPlacement(first, "right", 44, "shown native window", true, true);
     BarService.unregisterBarContentWindow(firstBar);
     BarService.unregisterBarContentWindow(secondBar);
     expectPlacement(first, "none", 0, "first window removed");
