@@ -1,5 +1,63 @@
 # Changelog
 
+## [0.15.2] - 2026-12-12
+
+The packaged settings query works again, restoring Atmosphera's management
+of Fcitx5 in Niri sessions it manages. Changing the shell language no longer
+requires restarting the shell.
+
+### 2026-12-12
+
+**Fixes**
+
+The installed settings query now includes all its QML and JavaScript
+dependencies. Session helpers agree on which profile owns settings and
+bindings, and recognize Fcitx5 launcher commands and Niri Lua bindings more
+accurately. Plugin store operations use the retained catalog revision and
+its checkout rules, reject invalid payload links, and preserve complete pins
+when eviction fails. Plugin previews keep their theme sources tied to the
+preview that owns them.
+
+- Ship the full settings query import closure (`1798c5218`)
+- Agree on the helper session profile and paths (`546c0316d`)
+- Fix launcher detection and Lua binding parsing (`2ca9edcc5`)
+- Preserve provisioning and elected profile ownership (`21c5d53d3`)
+- Require retained objects for offline source commands (`7c8251728`)
+- Apply pinned checkout attributes to plugin payloads (`7dcd8275a`)
+- Validate payload links and bound catalog traversal (`23260998f`)
+- Keep complete catalog pins after failed eviction (`c8a405411`)
+- Tie preview theme sources to their preview (`bd92a8bc1`)
+
+**Features**
+
+Language changes now take effect without stopping the shell. Plugins can
+read whether their bar uses a capsule and outline. The wallpaper panel can
+offer the Wallhaven plugin to users with saved Wallhaven preferences when
+the plugin is available in the official catalog.
+
+- Apply language changes without restarting (`f5f62b551`)
+- Report bar capsule and outline settings to plugins (`97c3dce75`)
+- Offer the Wallhaven wallpaper plugin on upgrade (`69a802226`)
+
+**Tests**
+
+Session tests now derive the expected Niri hash from the shipped files.
+Plugin tests preserve literal fixture paths and keep the worker diagnostics
+needed to explain failures.
+
+- Derive the shipped Niri hash in the A/B harness (`5721fb74f`)
+- Preserve fixture paths and worker diagnostics (`9d69087b6`)
+
+### 2026-12-11
+
+**Features**
+
+Plugin consumers can request a read-only snapshot of selected plugin
+settings without taking ownership of the live settings object. The snapshot
+also supports settings lookups for specific widget placements.
+
+- Add a read-only plugin settings snapshot query (`1440eb374`)
+
 ## [0.15.1] - 2026-12-12
 
 Corner plugin panels, including Niri Windows Map and dmenu, are embedded in
