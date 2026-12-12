@@ -29,8 +29,10 @@ QtObject {
 
   readonly property PluginThemeSource _projection: PluginThemeSource {
     id: projection
-    styleValues: root.styleValues ?? root._defaultStyle
-    palette: root.palette ?? root._defaultPalette
+    styleValues: root.styleValues
+    styleDefaults: root._defaultStyle
+    palette: root.palette
+    paletteDefaults: root._defaultPalette
     barValues: root
     barSizes: root
   }

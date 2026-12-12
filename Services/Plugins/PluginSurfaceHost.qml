@@ -33,8 +33,7 @@ Item {
   property bool _receiptIsFile: false
   property string _viewId: ""
   property string _releasePhase: "idle"
-  // The singleton's factory has a longer-lived creation context. The host
-  // and each lease retain this source until their references are gone.
+  // The host owns one projection for the candidate and serving plugin leases.
   property var _themeSource: null
 
   // Host acknowledgement is not the revision's folder-safe callback.
@@ -94,6 +93,7 @@ Item {
     const entries = Receipts.notAttemptedEntries(manifest);
     const valid = fileEntry ? _validFileRequest(request, relativeFile) : Surface.isVisualEntry(entryPoint) && !!relativeFile && Surface.isRevisionId(request.revisionId) && Surface.validPaths(request.root, relativeFile);
     if (!valid) {
+      releaseUnusedTheme();
       const refused = Receipts.entry(entryPoint, relativeFile, "admission", "failed", [
                                        {
                                          relativeFile,
@@ -107,7 +107,7 @@ Item {
     }
 
     if (!fileEntry && !_themeSource) {
-      _themeSource = Plugins.PluginLoader.createPreviewTheme({
+      _themeSource = Plugins.PluginLoader.createPreviewTheme(root, {
                                                                palette: Qt.binding(() => root.themePalette),
                                                                styleValues: Qt.binding(() => root.themeStyleValues),
                                                                layout: Qt.binding(() => root.hostLayout),
@@ -147,6 +147,7 @@ Item {
                                                            onResult: finishCandidate,
                                                            onReleased
                                                          });
+    releaseUnusedTheme();
     _candidate.begin();
     return true;
   }
@@ -156,16 +157,33 @@ Item {
       return;
     _candidate = null;
     const entries = Receipts.withEntry(Receipts.notAttemptedEntries(candidate.manifest), entry);
+    const previous = _serving;
     if (outcome === "loaded") {
-      const previous = _serving;
       _serving = candidate;
       candidate.promoted = true;
-      publishReceipt(candidate.revision, outcome, entries);
-      previous?.retire();
-    } else {
-      publishReceipt(candidate.revision, outcome, entries);
-      candidate.retire();
     }
+    try {
+      publishReceipt(candidate.revision, outcome, entries);
+    } finally {
+      try {
+        if (outcome === "loaded")
+          previous?.retire();
+        else
+          candidate.retire();
+      } finally {
+        releaseUnusedTheme();
+      }
+    }
+  }
+
+  function releaseUnusedTheme() {
+    if (!_themeSource || _candidate?.fileEntry === false || _serving?.fileEntry === false)
+      return;
+    const source = _themeSource;
+    _themeSource = null;
+    source.palette = null;
+    source.styleValues = null;
+    source.destroy();
   }
 
   function publishReceipt(revision, outcome, entries) {
@@ -202,6 +220,7 @@ Item {
       try {
         serving?.retire();
       } finally {
+        releaseUnusedTheme();
         _releasePhase = "idle";
       }
     }

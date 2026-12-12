@@ -69,8 +69,8 @@ Singleton {
     PluginSurfaceLease {}
   }
 
-  function createPreviewTheme(properties): var {
-    return previewThemeFactory.createObject(null, properties);
+  function createPreviewTheme(owner: QtObject, properties): IslandPluginTheme {
+    return previewThemeFactory.createObject(owner, properties) as IslandPluginTheme;
   }
 
   Component {
