@@ -115,4 +115,35 @@ TestCase {
                                          flattenScreenCorners: false
                                        }), ["flattenScreenCorners"]);
   }
+
+  function test_revealGeometry() {
+    const settled = Qt.rect(120, 60, 240, 160);
+    for (const horizontal of ["left", "right"]) {
+      for (const vertical of ["top", "bottom"]) {
+        const placement = {
+          horizontal,
+          vertical
+        };
+        const startX = horizontal === "left" ? 120 : 360;
+        const startY = vertical === "top" ? 60 : 220;
+        compare(Corner.revealBounds(settled, placement, 0), Qt.rect(startX, startY, 0, 0));
+        const partial = Qt.rect(horizontal === "left" ? 120 : 300, vertical === "top" ? 60 : 180, 60, 40);
+        compare(Corner.revealBounds(settled, placement, .25), partial);
+        compare(Corner.revealBounds(settled, placement, 1), settled);
+        compare(Corner.revealBounds(settled, placement, .25), partial);
+        compare(Corner.revealBounds(settled, placement, 0), Qt.rect(startX, startY, 0, 0));
+      }
+    }
+  }
+
+  function test_revealCompletion() {
+    compare(Corner.revealCompletion(false, true, false, 1), "");
+    compare(Corner.revealCompletion(true, false, true, 0), "");
+    compare(Corner.revealCompletion(true, true, false, 0), "");
+    compare(Corner.revealCompletion(true, true, false, .25), "");
+    compare(Corner.revealCompletion(true, true, false, 1), "opened");
+    compare(Corner.revealCompletion(true, true, true, 1), "");
+    compare(Corner.revealCompletion(true, true, true, .25), "");
+    compare(Corner.revealCompletion(true, true, true, 0), "closed");
+  }
 }

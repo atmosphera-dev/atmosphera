@@ -33,3 +33,18 @@ function takeDeprecatedFlags(pluginId, item) {
     loggedPlugins.add(pluginId);
   return flags;
 }
+
+function revealBounds(settled, placement, progress) {
+  const width = settled.width * progress;
+  const height = settled.height * progress;
+  return Qt.rect(placement.horizontal === "right" ? settled.x + settled.width - width : settled.x,
+                 placement.vertical === "bottom" ? settled.y + settled.height - height : settled.y, width, height);
+}
+
+function revealCompletion(managed, visible, closing, progress) {
+  if (!managed || !visible)
+    return "";
+  if (closing)
+    return progress === 0 ? "closed" : "";
+  return progress === 1 ? "opened" : "";
+}
