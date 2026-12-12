@@ -3,17 +3,33 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../Helpers/I18nState.js" as I18nState
 import qs.Commons
 
 Singleton {
   id: root
 
-  property bool isLoaded: false
+  property var _translationState: ({
+                                     isLoaded: false,
+                                     version: 0,
+                                     degraded: false,
+                                     language: "",
+                                     localeCode: "",
+                                     translations: {}
+                                   })
+  property bool _isLoaded: false
+  readonly property bool isLoaded: _isLoaded
+  readonly property int translationVersion: _translationState.version
+  readonly property bool degraded: _translationState.degraded
+  readonly property string publishedLanguage: _translationState.language
+  readonly property var translations: _translationState.translations
+  readonly property string fullLocaleCode: _translationState.localeCode // Preserves regional locale variants
+  readonly property var locale: fullLocaleCode ? Qt.locale(fullLocaleCode) : Qt.locale()
+
+  // The plugin translation loader still follows the requested language.
   property string langCode: ""
-  property var locale: Qt.locale()
+  property string _requestedLocaleCode: ""
   property string systemDetectedLangCode: ""
-  property string fullLocaleCode: "" // Preserves regional locale variants
-  property var translations: ({})
   property var fallbackTranslations: ({})
 
   // Static list of available translations — update when adding/removing translation files
@@ -55,54 +71,28 @@ Singleton {
     watchChanges: true
     onFileChanged: reload()
     onLoaded: {
+      let data;
       try {
-        var data = JSON.parse(text());
-        root.translations = data;
-        Logger.i("I18n", `Loaded translations for "${root.langCode}"`);
-
-        root.isLoaded = true;
-        root.translationsLoaded();
-
-        // Load English fallback for non-English languages (only after main file succeeds)
-        if (root.langCode !== "en") {
-          fallbackFileView.path = `file://${Quickshell.shellDir}/Assets/Translations/en.json`;
-        }
+        data = JSON.parse(text());
+        if (!data || typeof data !== "object" || Array.isArray(data))
+          throw new Error("expected a translation object");
       } catch (e) {
-        Logger.e("I18n", `Failed to parse translation file: ${e}`);
-        setLanguage("en");
-      }
-    }
-    onLoadFailed: function (error) {
-      if (root.langCode === "en") {
-        Logger.e("I18n", `Failed to load English translation file: ${error}`);
-        // English also failed - still emit signal to unblock startup
-        root.isLoaded = true;
-        root.translationsLoaded();
+        root.translationFailed(`parse error: ${e}`, false);
         return;
       }
+      root.publishTranslations({
+                                 language: root.langCode,
+                                 localeCode: root._requestedLocaleCode,
+                                 translations: data
+                               });
+      Logger.i("I18n", `Loaded translations for "${root.publishedLanguage}"`);
 
-      // Qt.callLater is needed because FileView doesn't re-trigger when path
-      // is changed inside its own onLoadFailed handler
-      var strippedCode = stripScript(root.langCode);
-      if (strippedCode !== root.langCode) {
-        Logger.d("I18n", `Translation file for "${root.langCode}" not found, trying "${strippedCode}"`);
-        root.langCode = strippedCode;
-        Qt.callLater(loadTranslations);
-      } else {
-        // Try language-only code (e.g. "zh-CN" → "zh")
-        var shortCode = root.langCode.substring(0, 2);
-        if (shortCode !== root.langCode) {
-          Logger.d("I18n", `Translation file for "${root.langCode}" not found, trying "${shortCode}"`);
-          root.langCode = shortCode;
-          Qt.callLater(loadTranslations);
-        } else {
-          Logger.w("I18n", `Translation file for "${root.langCode}" not found, falling back to English`);
-          root.langCode = "en";
-          root.fullLocaleCode = "en";
-          root.locale = Qt.locale("en");
-          Qt.callLater(loadTranslations);
-        }
-      }
+      // Load English per-key fallback for non-English languages after the main file succeeds.
+      if (root.publishedLanguage !== "en")
+        fallbackFileView.path = `file://${Quickshell.shellDir}/Assets/Translations/en.json`;
+    }
+    onLoadFailed: function (error) {
+      root.translationFailed(`read error: ${error}`, true);
     }
   }
 
@@ -145,8 +135,7 @@ Singleton {
 
     var lang = determineFastLanguage();
     langCode = lang.code;
-    fullLocaleCode = lang.fullLocale;
-    locale = Qt.locale(lang.fullLocale);
+    _requestedLocaleCode = lang.fullLocale;
     systemDetectedLangCode = lang.code;
     Logger.i("I18n", `Loading "${lang.code}" (locale: "${lang.fullLocale}")`);
     loadTranslations();
@@ -214,7 +203,7 @@ Singleton {
   }
 
   function dateFormat() {
-    var lang = langCode.split("-")[0];
+    var lang = publishedLanguage.split("-")[0];
     return dateFormats[lang] || "dddd, d MMMM";
   }
 
@@ -226,8 +215,7 @@ Singleton {
 
     if (newLangCode !== langCode && availableLanguages.includes(newLangCode)) {
       langCode = newLangCode;
-      fullLocaleCode = fullLocale;
-      locale = Qt.locale(fullLocale);
+      _requestedLocaleCode = fullLocale;
       Logger.i("I18n", `Language set to "${langCode}" with locale "${fullLocale}"`);
       languageChanged(langCode);
       loadTranslations();
@@ -242,7 +230,32 @@ Singleton {
       return;
     const filePath = `file://${Quickshell.shellDir}/Assets/Translations/${langCode}.json`;
     fileView.path = filePath;
-    isLoaded = false;
+  }
+
+  function publishTranslations(result) {
+    const next = I18nState.nextTranslationState(_translationState, result);
+    if (next !== _translationState) {
+      _translationState = next;
+      // Notify startup consumers only after the dictionary and its metadata are published.
+      _isLoaded = next.isLoaded;
+      translationsLoaded();
+    }
+  }
+
+  function translationFailed(reason, tryShorterCodes) {
+    if (!isLoaded && langCode !== "en") {
+      const next = I18nState.startupFallback(langCode, tryShorterCodes, stripScript(langCode));
+      Logger.d("I18n", `Failed to load translations for "${langCode}" (${reason}), trying "${next}"`);
+      langCode = next;
+      if (next === "en")
+        _requestedLocaleCode = "en";
+      // Changing the FileView path inside its completion handler does not retrigger it reliably.
+      Qt.callLater(loadTranslations);
+      return;
+    }
+
+    Logger.e("I18n", `Failed to load translations for "${langCode}" (${reason})`);
+    publishTranslations(null);
   }
 
   // -------------------------------------------
@@ -299,7 +312,8 @@ Singleton {
     if (typeof interpolations === "undefined")
       interpolations = {};
 
-    if (!isLoaded) {
+    const state = _translationState;
+    if (!state.isLoaded) {
       //Logger.d("I18n", "Translations not loaded yet")
       return key;
     }
@@ -308,7 +322,7 @@ Singleton {
     const keys = key.split(".");
 
     // Look-up translation in the active language
-    var value = translations;
+    var value = state.translations;
     var notFound = false;
     for (var i = 0; i < keys.length; i++) {
       if (value && typeof value === "object" && keys[i] in value) {
@@ -322,7 +336,7 @@ Singleton {
     }
 
     // Fallback to english if not found
-    if (notFound && availableLanguages.includes("en") && langCode !== "en") {
+    if (notFound && availableLanguages.includes("en") && state.language !== "en") {
       value = fallbackTranslations;
       for (var i = 0; i < keys.length; i++) {
         if (value && typeof value === "object" && keys[i] in value) {
