@@ -1,10 +1,12 @@
 pragma Singleton
+import ConfigQml 1.0
 
 import QtQuick
 import Quickshell
 import Quickshell.Io
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import "../../Helpers/SettingsListCommands.js" as Lists
+import "../../Helpers/WallhavenUpgrade.js" as WallhavenUpgrade
 import "../../Helpers/WallpaperOutput.js" as WallpaperOutput
 import "PluginLifecycle.js" as Lifecycle
 import "PluginLoadReceipt.js" as Receipts
@@ -27,6 +29,79 @@ Singleton {
 
   readonly property PluginThemeSource.Values nativeTheme: nativeThemeAdapter.theme
   readonly property string _retiredRouteMode: "warn" // Switch to "enforce" in 0.15.
+
+  function maybeOfferWallhaven() {
+    if (!Settings.isLoaded || !WallpaperService.isInitialized || Settings.data.wallpaper.wallhavenOfferSeen)
+      return;
+    const installed = Registry.getAllInstalledPluginIds().some(key => Registry.parseCompositeKey(key).pluginId === "wallhaven");
+    if (!WallhavenUpgrade.wallhavenOfferNeeded(WallpaperService.getWallpapersEffectiveMap(), installed, false))
+      return;
+    const candidate = root.availablePlugins.find(row => WallhavenUpgrade.isWallhavenCatalogEntry(row.id, row.source.url) && root.checkPluginCompatibility(row).compatible);
+    if (!candidate)
+      return;
+    Settings.data.wallpaper.wallhavenOfferSeen = true;
+    ToastService.showNotice(I18n.tr("toast.wallhaven-offer-title"), I18n.tr("toast.wallhaven-offer-description"), "wallpaper-selector", 12000, I18n.tr("common.install"), function installWallhaven() {
+      const current = root.availablePlugins.find(row => row.key === candidate.key && WallhavenUpgrade.isWallhavenCatalogEntry(row.id, row.source.url) && root.checkPluginCompatibility(row).compatible);
+      if (current)
+        root.installPlugin(current, false, function enableWallhaven(success, _error, key) {
+          if (success)
+            root.enablePlugin(key);
+        });
+    });
+  }
+
+  Connections {
+    target: WallpaperService
+    function onIsInitializedChanged() {
+      root.maybeOfferWallhaven();
+    }
+    function onWallpaperChanged() {
+      root.maybeOfferWallhaven();
+    }
+  }
+
+  function importLegacyWallhavenSettings(pluginId, continuation) {
+    const legacy = Settings.data.wallpaper;
+    root._openSettingsOwner(pluginId, function importIntoOwner(owner) {
+      function settleImport(ok) {
+        if (!ok)
+          Logger.w("PluginService", "Wallhaven settings could not be imported; original settings retained");
+        continuation();
+      }
+      const scope = owner ? ConfigPrimitives.forStore(owner.store)?.root?.scopes?.settings : null;
+      if (!scope) {
+        settleImport(false);
+        return;
+      }
+      const saved = {};
+      for (const [key, field] of Object.entries(scope.fields)) {
+        if (field.state.targetPresent || field.state.pending !== "none")
+          saved[key] = true;
+      }
+      // The effective namespace includes schema defaults. Only the legacy
+      // preferences actually read from disk become plugin overrides.
+      const values = WallhavenUpgrade.importLegacyWallhavenSettings(legacy, saved, key => Settings.store.info(["wallpaper", key]).sourceId);
+      const changes = Object.keys(values).filter(key => !!scope.fields[key]).map(key => ({
+        path: [key],
+        value: values[key]
+      }));
+      if (changes.length === 0) {
+        settleImport(true);
+        return;
+      }
+      const write = scope.set(changes);
+      write.finished.connect(function saveImport() {
+        if (write.isError) {
+          settleImport(false);
+          return;
+        }
+        const save = scope.apply();
+        save.finished.connect(function importSaved() {
+          settleImport(!save.isError);
+        });
+      });
+    });
+  }
 
   NativePluginTheme {
     id: nativeThemeAdapter
@@ -955,7 +1030,10 @@ Singleton {
               void (_catalogStateRevision);
               return PluginRetirement.availablePlugins(_catalogRows, Registry.isRetired, Registry.isPluginDownloaded, Registry.isPluginEnabled);
             }
-            onAvailablePluginsChanged: availablePluginsUpdated()
+            onAvailablePluginsChanged: {
+              root.maybeOfferWallhaven();
+              availablePluginsUpdated();
+            }
 
             // Plugin updates available: { pluginId: { currentVersion, availableVersion } }
             property var pluginUpdates: ({})
@@ -3656,6 +3734,8 @@ Singleton {
                                                                                         root._finishPluginReplacement(pluginId, operation, {
                                                                                         status: "completed"
                                                                                       });
+                                                                                      } else if (operation.kind === "install" && receipt.manifest && WallhavenUpgrade.isWallhavenCatalogEntry(Registry.parseCompositeKey(pluginId).pluginId, operation.sourceUrl)) {
+                                                                                        root.importLegacyWallhavenSettings(pluginId, () => root._loadSelectedVersion(pluginId, operation));
                                                                                       } else {
                                                                                         root._loadSelectedVersion(pluginId, operation);
                                                                                       }

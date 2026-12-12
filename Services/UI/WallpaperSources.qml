@@ -23,6 +23,12 @@ QtObject {
   property int _revision: 0
 
   readonly property var activeSource: Sources.resolveActiveSource(entries, Settings.data.wallpaper.source, Settings.store.localDiskSource)
+  readonly property var settingsManifest: Sources.sourceSettingsManifest(activeSource, Plugins.Registry.installedPlugins)
+
+  function openSettings(screen) {
+    const popup = PanelService.getPluginPopupMenuWindow(screen);
+    return !!popup && Sources.openSourceSettings(() => root.settingsManifest, (manifest, current) => BarService.openPluginSettingsIn(popup, screen, manifest, current));
+  }
 
   function sourceForKey(key) {
     return Sources.resolveActiveSource(root.entries, key);

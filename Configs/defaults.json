@@ -267,6 +267,7 @@
     "wallhavenQuery": "",
     "wallhavenSorting": "relevance",
     "wallhavenOrder": "desc",
+    "wallhavenOfferSeen": false,
     "wallhavenCategories": "111",
     "wallhavenPurity": "100",
     "wallhavenRatios": "",
