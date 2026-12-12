@@ -240,7 +240,7 @@ Call `release()` before removing the host. It revokes preview requests and
 pending callbacks, emits `releaseAcknowledged` while the host and serving item
 are still mounted, then tears down the leases. Destroying the host directly
 also retires its leases but does not acknowledge an explicit host release.
-Only the separate `onReleased` callback from `requestRevision` is safe for
+Only the separate `onReleased` callback from a revision request is safe for
 directory pruning: it receives the released request after the lease's item,
 facade and declaration-cache reference are gone. Wait for every lease using
 the directory. Neither a load receipt nor `releaseAcknowledged` permits pruning.
@@ -257,6 +257,24 @@ must keep its presentations in the island and close that revision's UI on
 `closePresentations(revision)`. Captured actions do not dispatch after their
 lease retires. Detached and explicit-screen routes and native persistence
 are refused. Do not supply hooks that call native presentation services.
+
+#### Previewing a plain QML file
+
+Set `entryPoint` to `desktopWidget` and call
+`requestFileRevision({root, relativeFile, revisionId, requestId}, onReleased)`.
+`root` and the IDs follow the same rules as `requestRevision`. `relativeFile`
+must be a relative `.qml` path to a regular file within the staged revision.
+The host uses the same sizing, last-good replacement, receipts and folder-safe
+release callback as an installed plugin preview. Use a `file:<id>` value for
+`pluginKey` to correlate receipts; it does not install a plugin or publish a
+row in `Service.pluginSurfaces`.
+
+No manifest, plugin facade, settings, state, translations, theme or request
+hooks are supplied. The host passes `null` to a root-declared `pluginApi` and
+provides `null` for unqualified reads in the creation context. It does not add
+a `pluginApi` property to a plain Item or set desktop context such as `screen`
+or `widgetData`. Use normal QML imports for style and colors. To support older
+shells, check `typeof host.requestFileRevision === "function"` before calling.
 
 **This is not a sandbox.** A hidden candidate can execute QML during
 construction. The facade constrains host-mediated requests, not arbitrary

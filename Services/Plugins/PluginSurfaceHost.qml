@@ -30,6 +30,7 @@ Item {
   property PluginSurfaceLease _candidate: null
   property PluginSurfaceLease _serving: null
   property var _receipt: null
+  property bool _receiptIsFile: false
   property string _viewId: ""
   property string _releasePhase: "idle"
   // The singleton's factory has a longer-lived creation context. The host
@@ -53,12 +54,24 @@ Item {
     viewId: root.viewId
     placement: root.placement
     revisionId: root._serving?.revision.revisionId ?? root._candidate?.revision.revisionId ?? root.receipt?.requestedRevisionId ?? null
-    mounted: !!root._serving || !!root._candidate || root.status === "failed" || root.status === "refused"
+    mounted: !(root._serving?.fileEntry ?? root._candidate?.fileEntry ?? root._receiptIsFile) && (!!root._serving || !!root._candidate || root.status === "failed" || root.status === "refused")
     status: root._serving ? "instantiated" : root.status
     visible: status === "instantiated" && !!root._serving.contentItem?.visible && root._serving.contentItem.opacity > 0 && !!root.Window.window?.visible
   }
 
   function requestRevision(revision, onReleased = undefined): bool {
+    return _requestRevision(revision, false, onReleased);
+  }
+
+  function requestFileRevision(revision, onReleased = undefined): bool {
+    return _requestRevision(revision, true, onReleased);
+  }
+
+  function _validFileRequest(request, relativeFile): bool {
+    return entryPoint === "desktopWidget" && typeof relativeFile === "string" && relativeFile.endsWith(".qml") && Surface.isRevisionId(request.revisionId) && Surface.validPaths(request.root, relativeFile);
+  }
+
+  function _requestRevision(revision, fileEntry, onReleased): bool {
     const request = {
       pluginKey,
       root: revision?.root,
@@ -75,10 +88,12 @@ Item {
     _receipt = null;
     previous?.retire();
 
-    const manifest = Plugins.Registry.getPluginManifest(pluginKey);
-    const relativeFile = Surface.relativeEntry(manifest, entryPoint);
+    _receiptIsFile = fileEntry;
+    const manifest = fileEntry ? null : Plugins.Registry.getPluginManifest(pluginKey);
+    const relativeFile = fileEntry ? revision?.relativeFile : Surface.relativeEntry(manifest, entryPoint);
     const entries = Receipts.notAttemptedEntries(manifest);
-    if (!Surface.isVisualEntry(entryPoint) || !relativeFile || !Surface.isRevisionId(request.revisionId) || !Surface.validPaths(request.root, relativeFile)) {
+    const valid = fileEntry ? _validFileRequest(request, relativeFile) : Surface.isVisualEntry(entryPoint) && !!relativeFile && Surface.isRevisionId(request.revisionId) && Surface.validPaths(request.root, relativeFile);
+    if (!valid) {
       const refused = Receipts.entry(entryPoint, relativeFile, "admission", "failed", [
                                        {
                                          relativeFile,
@@ -91,7 +106,7 @@ Item {
       return false;
     }
 
-    if (!_themeSource) {
+    if (!fileEntry && !_themeSource) {
       _themeSource = Plugins.PluginLoader.createPreviewTheme({
                                                                palette: Qt.binding(() => root.themePalette),
                                                                styleValues: Qt.binding(() => root.themeStyleValues),
@@ -106,9 +121,10 @@ Item {
                                                            pluginKey,
                                                            entryPoint,
                                                            manifest,
+                                                           fileEntry,
                                                            relativeFile,
                                                            revision: request,
-                                                           themeSource: _themeSource,
+                                                           themeSource: fileEntry ? null : _themeSource,
                                                            width: Qt.binding(function bindWidth() {
                                                              return root.width;
                                                            }),
@@ -124,10 +140,10 @@ Item {
                                                            hostLayout: Qt.binding(function bindLayout() {
                                                              return root.hostLayout;
                                                            }),
-                                                           hooks: requestHooks,
-                                                           settingsSnapshot: settingsSnapshot ?? manifest.metadata?.defaultSettings ?? {},
-                                                           stateSnapshot: stateSnapshot ?? {},
-                                                           translationsSnapshot: translationsSnapshot ?? {},
+                                                           hooks: fileEntry ? null : requestHooks,
+                                                           settingsSnapshot: fileEntry ? null : settingsSnapshot ?? manifest.metadata?.defaultSettings ?? {},
+                                                           stateSnapshot: fileEntry ? null : stateSnapshot ?? {},
+                                                           translationsSnapshot: fileEntry ? null : translationsSnapshot ?? {},
                                                            onResult: finishCandidate,
                                                            onReleased
                                                          });
