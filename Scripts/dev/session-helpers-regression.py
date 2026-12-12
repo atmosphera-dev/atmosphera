@@ -7,6 +7,7 @@ from io import StringIO
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import socket
 import subprocess
@@ -648,6 +649,44 @@ class PreferenceTests(unittest.TestCase):
                 self.assertEqual(entry.main(), 1)
                 admit.assert_called_once_with(None, start=True)
         withdraw.assert_called_once_with()
+
+
+class HarnessTests(unittest.TestCase):
+    def test_niri_ab_backup_accepts_exact_shipped_bytes_not_user_edits(self):
+        from types import SimpleNamespace
+
+        root = Path(__file__).resolve().parents[2]
+        namespace = runpy.run_path(str(root / 'Scripts/dev/inputmethod-regression.py'))
+        backup_niri = namespace['backup_niri']
+        with tempfile.TemporaryDirectory() as work:
+            work = Path(work)
+            niri = work / 'niri'
+            niri.mkdir()
+            installed = niri / 'atmosphera-i18n.kdl'
+            shipped = (root / 'Configs/niri' / installed.name).read_bytes()
+            installed.write_bytes(shipped)
+            context = SimpleNamespace(source=root, work=work, profile='A')
+            with patch.dict(backup_niri.__globals__, NIRI_DIR=niri):
+                backup_niri(context)
+                self.assertEqual((context.niri_backup / installed.name).read_bytes(), shipped)
+                installed.write_bytes(shipped + b'// user edit\n')
+                context.work = work / 'other'
+                context.profile = 'B'
+                with self.assertRaisesRegex(namespace['SetupError'], 'not the shipped file'):
+                    backup_niri(context)
+                self.assertFalse(context.work.exists())
+
+    def test_tty_defer_requires_admit_flag_and_missing_display_together(self):
+        for action, flag, error, status in (
+                ('admit', True, DisplayUnavailable('no display'), 3),
+                ('admit', False, DisplayUnavailable('no display'), 1),
+                ('admit', True, AdmissionError('wrong generation'), 1),
+                ('fcitx-on', True, DisplayUnavailable('no display'), 1)):
+            argv = ['session-helpers.py', action] + (['--defer-no-display'] if flag else [])
+            with (self.subTest(argv=argv, error=error), patch.object(sys, 'argv', argv),
+                  patch.object(entry, 'serialize_requests'),
+                  patch.object(entry, 'request_admission', side_effect=error), redirect_stderr(StringIO())):
+                self.assertEqual(entry.main(), status)
 
 
 if __name__ == '__main__':

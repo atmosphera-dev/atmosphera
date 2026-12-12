@@ -137,8 +137,6 @@ FIXTURE = Path(__file__).resolve().parent / 'fixtures' / 'input-method-secure-mo
 FIXTURE_NAME = FIXTURE.name
 LEGACY_FIXTURE = Path(__file__).resolve().parent / 'fixtures' / 'input-method-legacy-import.qml'
 LEGACY_FIXTURE_NAME = LEGACY_FIXTURE.name
-# sha256 of the only shipped atmosphera-i18n.kdl (commit 95d03c3d5).
-SHIPPED_I18N_SHA256 = '1a6c4aeda09bc15264c7a4c2eb031659bbb100e79d686c9510dd50234a7fdb35'
 TOAST_MARK = 'Layout toast:'
 KEY_DISPATCH_MARK = 'IMREG_KEY_DISPATCH|toggleIM|'
 GDBUS = ['gdbus', 'call', '--session', '--dest', 'org.fcitx.Fcitx5', '--object-path', '/controller', '--method']
@@ -1325,9 +1323,13 @@ def backup_niri(ctx):
     """
     if not NIRI_DIR.is_dir():
         raise SetupError(f'{NIRI_DIR} does not exist in the guest')
-    if ctx.profile in ('A', 'B') and (not (NIRI_DIR / NIRI_I18N).is_file()
-                                     or sha256_of(NIRI_DIR / NIRI_I18N) != SHIPPED_I18N_SHA256):
-        raise SetupError(f'{NIRI_DIR / NIRI_I18N} is not the shipped file; restore it before the run')
+    if ctx.profile in ('A', 'B'):
+        shipped = ctx.source / 'Configs/niri' / NIRI_I18N
+        installed = NIRI_DIR / NIRI_I18N
+        if not shipped.is_file():
+            raise SetupError(f'Shipped niri layer is missing from the source: {shipped}')
+        if not installed.is_file() or sha256_of(installed) != sha256_of(shipped):
+            raise SetupError(f'{installed} is not the shipped file; restore it before the run')
     dst = ctx.work / 'niri-backup'
     dst.mkdir()
     for p in NIRI_DIR.iterdir():
