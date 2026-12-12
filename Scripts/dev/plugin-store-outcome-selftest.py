@@ -29,10 +29,10 @@ class StoreOutcomeTest(unittest.TestCase):
         self.addCleanup(work.cleanup)
         self.work = Path(work.name)
         self.root = self.work / "installed"
-        self.catalog = self.work / "catalog"
+        self.catalog = self.work / "fixture catalog"
         self.payload = self.catalog / "example"
         self.payload.mkdir(parents=True)
-        self.url = self.catalog.as_uri()
+        self.url = "file://" + str(self.catalog)
         self.snapshot = json.dumps({"kind": "local", "path": str(self.catalog)})
 
     def worker(self, action, *args, env=None, stdin=None):
@@ -52,6 +52,17 @@ class StoreOutcomeTest(unittest.TestCase):
         self.assertEqual((receipt["code"], receipt["phase"]), (code, phase))
         self.assertNotIn("value", receipt)
         return receipt["detail"]
+
+    def test_diagnostic_reads_typed_detail_and_falls_back_to_raw_streams(self):
+        from plugin_core_probe import store_diagnostic
+
+        stdout = '{"v":1,"ok":false,"code":"payload-invalid","phase":"stage","detail":"bad manifest"}\n'
+        result = subprocess.CompletedProcess([], 1, stdout, "")
+        self.assertEqual(store_diagnostic(result), "stage: payload-invalid: bad manifest")
+        for stdout in ("truncated {", "[]", ""):
+            result = subprocess.CompletedProcess([], 1, stdout, "child died\n")
+            self.assertIn("child died", store_diagnostic(result))
+            self.assertIn(stdout, store_diagnostic(result))
 
     def test_wallpaper_migration_cli_keeps_typed_stdin_and_outcomes(self):
         builtin = WORKER.parents[2] / "builtin/plugins"
