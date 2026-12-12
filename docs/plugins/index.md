@@ -667,10 +667,12 @@ installed plugin's Main or placed runtime API, bind to
 readonly property var barPlacement: pluginApi.barPlacementFor("DP-1")
 ```
 
-The result contains only `edge` (`top`, `bottom`, `left`, `right`, or `none`)
-and `thickness` (the bar's cross-axis size in logical pixels, without margins).
-A hidden or absent bar, including an unknown output, gives `none` and `0`.
-The binding updates when the native bar moves, resizes, appears, or hides.
+The result contains `edge` (`top`, `bottom`, `left`, `right`, or `none`),
+`thickness` (the bar's cross-axis size in logical pixels, without margins), and
+the bar's `showCapsule` and `showOutline` booleans. A hidden or absent bar,
+including an unknown output, gives `none`, `0`, and two `false` values. The
+booleans may be absent on older shells. The binding updates when the native bar
+moves, resizes, appears, hides, or its capsule settings change.
 When `pluginApi.theme.supportsBarMetricsForEdge` is true, the native theme's
 `getBarHeightForScreen`, `getCapsuleHeightForScreen` and
 `getBarFontSizeForScreen` accept an optional `edge` after `screenName`. This
