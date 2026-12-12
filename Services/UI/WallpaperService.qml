@@ -4,6 +4,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import "../../Helpers/WallpaperFavorites.js" as WallpaperFavorites
+import "../../Helpers/WallpaperModelLabels.js" as WallpaperModelLabels
 import "../../Helpers/WallpaperOutput.js" as WallpaperOutput
 import "../../Helpers/WallpaperSelection.js" as WallpaperSelection
 import "../../Helpers/WallpaperWorkspace.js" as WallpaperWorkspace
@@ -21,7 +22,38 @@ Singleton {
     return ImageCacheService.retainImage(url, directory, complete, false, fileName, expectedSha256);
   }
 
-  readonly property ListModel fillModeModel: ListModel {}
+  readonly property ListModel fillModeModel: ListModel {
+    ListElement {
+      key: "center"
+      name: ""
+      labelKey: "positions.center"
+      uniform: 0.0
+    }
+    ListElement {
+      key: "crop"
+      name: ""
+      labelKey: "wallpaper.fill-modes.crop"
+      uniform: 1.0
+    }
+    ListElement {
+      key: "fit"
+      name: ""
+      labelKey: "wallpaper.fill-modes.fit"
+      uniform: 2.0
+    }
+    ListElement {
+      key: "stretch"
+      name: ""
+      labelKey: "wallpaper.fill-modes.stretch"
+      uniform: 3.0
+    }
+    ListElement {
+      key: "repeat"
+      name: ""
+      labelKey: "wallpaper.fill-modes.repeat"
+      uniform: 4.0
+    }
+  }
   // Keep the settings choices and the drawer's easing lookup in sync. The
   // keys are also the values saved by the retired Parallax Wallpaper plugin.
   readonly property var _parallaxEasings: ({
@@ -51,7 +83,48 @@ Singleton {
   }
 
   // All available wallpaper transitions
-  readonly property ListModel transitionsModel: ListModel {}
+  readonly property ListModel transitionsModel: ListModel {
+    ListElement {
+      key: "none"
+      name: ""
+      labelKey: "common.none"
+    }
+    ListElement {
+      key: "random"
+      name: ""
+      labelKey: "common.random"
+    }
+    ListElement {
+      key: "fade"
+      name: ""
+      labelKey: "wallpaper.transitions.fade"
+    }
+    ListElement {
+      key: "disc"
+      name: ""
+      labelKey: "wallpaper.transitions.disc"
+    }
+    ListElement {
+      key: "stripes"
+      name: ""
+      labelKey: "wallpaper.transitions.stripes"
+    }
+    ListElement {
+      key: "wipe"
+      name: ""
+      labelKey: "wallpaper.transitions.wipe"
+    }
+    ListElement {
+      key: "pixelate"
+      name: ""
+      labelKey: "wallpaper.transitions.pixelate"
+    }
+    ListElement {
+      key: "honeycomb"
+      name: ""
+      labelKey: "wallpaper.transitions.honeycomb"
+    }
+  }
 
   // All transition keys but filter out "none" and "random" so we are left with the real transitions
   readonly property var allTransitions: Array.from({
@@ -105,6 +178,17 @@ Singleton {
 
   // After favoriting, refresh snapshot once theme colors finish transitioning
   property var pendingFavoriteSchemeRefresh: null
+
+  Connections {
+    target: I18n
+    function onTranslationsLoaded() {
+      root.relabelModels();
+    }
+    // English per-key fallbacks can arrive after the primary dictionary.
+    function onFallbackTranslationsChanged() {
+      root.relabelModels();
+    }
+  }
 
   // Signal emitted when browse path changes for a screen
   Connections {
@@ -306,7 +390,7 @@ Singleton {
   function init() {
     Logger.i("Wallpaper", "Service started");
 
-    translateModels();
+    relabelModels();
     Qt.callLater(root._dedupeWallpaperFavoritesByPath);
 
     // Initialize cache file path
@@ -333,73 +417,11 @@ Singleton {
   }
 
   // -------------------------------------------------
-  function translateModels() {
-    // Wait for i18n to be ready by retrying every time
-    if (!I18n.isLoaded) {
-      Qt.callLater(translateModels);
+  function relabelModels() {
+    if (!I18n.isLoaded)
       return;
-    }
-
-    // Populate fillModeModel with translated names
-    fillModeModel.append({
-                           "key": "center",
-                           "name": I18n.tr("positions.center"),
-                           "uniform": 0.0
-                         });
-    fillModeModel.append({
-                           "key": "crop",
-                           "name": I18n.tr("wallpaper.fill-modes.crop"),
-                           "uniform": 1.0
-                         });
-    fillModeModel.append({
-                           "key": "fit",
-                           "name": I18n.tr("wallpaper.fill-modes.fit"),
-                           "uniform": 2.0
-                         });
-    fillModeModel.append({
-                           "key": "stretch",
-                           "name": I18n.tr("wallpaper.fill-modes.stretch"),
-                           "uniform": 3.0
-                         });
-    fillModeModel.append({
-                           "key": "repeat",
-                           "name": I18n.tr("wallpaper.fill-modes.repeat"),
-                           "uniform": 4.0
-                         });
-
-    // Populate transitionsModel with translated names
-    transitionsModel.append({
-                              "key": "none",
-                              "name": I18n.tr("common.none")
-                            });
-    transitionsModel.append({
-                              "key": "random",
-                              "name": I18n.tr("common.random")
-                            });
-    transitionsModel.append({
-                              "key": "fade",
-                              "name": I18n.tr("wallpaper.transitions.fade")
-                            });
-    transitionsModel.append({
-                              "key": "disc",
-                              "name": I18n.tr("wallpaper.transitions.disc")
-                            });
-    transitionsModel.append({
-                              "key": "stripes",
-                              "name": I18n.tr("wallpaper.transitions.stripes")
-                            });
-    transitionsModel.append({
-                              "key": "wipe",
-                              "name": I18n.tr("wallpaper.transitions.wipe")
-                            });
-    transitionsModel.append({
-                              "key": "pixelate",
-                              "name": I18n.tr("wallpaper.transitions.pixelate")
-                            });
-    transitionsModel.append({
-                              "key": "honeycomb",
-                              "name": I18n.tr("wallpaper.transitions.honeycomb")
-                            });
+    WallpaperModelLabels.relabelRows(fillModeModel, I18n.tr);
+    WallpaperModelLabels.relabelRows(transitionsModel, I18n.tr);
   }
 
   // -------------------------------------------------------------------

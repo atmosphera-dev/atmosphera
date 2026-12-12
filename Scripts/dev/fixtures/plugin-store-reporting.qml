@@ -210,7 +210,7 @@ ShellRoot {
     running: true
     repeat: true
     onTriggered: {
-      if (root.step === "startup" && I18n.isLoaded && I18n.langCode === Quickshell.env("REPORTING_LANGUAGE") && Service.pluginsFullyLoaded && Service.getPluginAPI(root.failedKey)?.mainInstance && Service.getPluginAPI(root.goodKey)?.mainInstance && Object.keys(Service.pluginUpdates).length === 2) {
+      if (root.step === "startup" && I18n.isLoaded && I18n.publishedLanguage === Quickshell.env("REPORTING_LANGUAGE") && Service.pluginsFullyLoaded && Service.getPluginAPI(root.failedKey)?.mainInstance && Service.getPluginAPI(root.goodKey)?.mainInstance && Object.keys(Service.pluginUpdates).length === 2) {
         if (!root.checkLoadOverlap())
           return;
         if (Quickshell.env("REPORTING_MISMATCH")) {

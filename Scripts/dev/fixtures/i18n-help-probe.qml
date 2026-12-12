@@ -12,6 +12,7 @@ Item {
   id: probe
 
   property bool _done: false
+  property bool _sawReady: false
   // Expected language for this run ("" = system/en). Report only once the
   // settings-driven language switch has actually landed — the first
   // translationsLoaded is the pre-settings default (en), the fixture's
@@ -25,29 +26,43 @@ Item {
 
   Connections {
     target: I18n
+    function onIsLoadedChanged() {
+      probe.checkColdReadiness();
+    }
     function onTranslationsLoaded() {
       probe.report();
     }
   }
 
+  function checkColdReadiness() {
+    if (_sawReady || !I18n.isLoaded || I18n.publishedLanguage === "" || I18n.publishedLanguage !== I18n.langCode || I18n.translationVersion !== 1 || !I18n.fullLocaleCode || !Object.keys(I18n.translations).length) {
+      _done = true;
+      console.error("I18NHELP|FAIL|cold readiness", I18n.publishedLanguage, I18n.translationVersion, I18n.fullLocaleCode);
+      Qt.exit(2);
+      return;
+    }
+    _sawReady = true;
+    console.log("I18NHELP|READY|" + I18n.publishedLanguage + "|" + I18n.translationVersion);
+  }
+
   function report() {
     if (_done)
       return;
-    // Wait until settings are in and I18n's langCode matches the fixture's
+    // Wait until settings are in and I18n's published language matches the fixture's
     // configured language ("" in settings resolves to the system locale).
     var want = expectLang;
     var configured = "";
     try {
       configured = Settings.data.general.language || "";
     } catch (e) {}
-    if (!Settings.isLoaded)
+    if (!_sawReady || !Settings.isLoaded || !I18n.isLoaded)
       return;
-    if (configured !== "" && I18n.langCode !== configured)
+    if (configured !== "" && I18n.publishedLanguage !== configured)
       return; // settings-driven switch still pending
-    if (configured === "" && want !== "" && I18n.langCode !== want)
+    if (configured === "" && want !== "" && I18n.publishedLanguage !== want)
       return;
     _done = true;
-    console.log("I18NHELP|LANG|" + (I18n.langCode || "en"));
+    console.log("I18NHELP|LANG|" + I18n.publishedLanguage);
     console.log("I18NHELP|TEXT|" + I18n.tr("bar.custom-button.ipc-identifier-description"));
     Qt.exit(0);
   }
@@ -62,7 +77,7 @@ Item {
       probe.report();
       if (probe._polls > 36 && !probe._done) {
         checkTimer.stop();
-        console.log("I18NHELP|FAIL|language never settled (langCode=" + I18n.langCode + ")");
+        console.log("I18NHELP|FAIL|language never settled (publishedLanguage=" + I18n.publishedLanguage + ")");
         Qt.exit(2);
       }
     }

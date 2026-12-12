@@ -228,7 +228,7 @@ ShellRoot {
           root.phase = "instance";
         } else if (root.phase === "instance" && popup.opened && popup.settingsPage)
           root.shot("en-instance");
-        else if (root.phase === "french-open" && !popup.currentPlugin && I18n.isLoaded && I18n.langCode === "fr" && Object.keys(I18n.fallbackTranslations).length) {
+        else if (root.phase === "french-open" && !popup.currentPlugin && I18n.isLoaded && I18n.publishedLanguage === "fr" && Object.keys(I18n.fallbackTranslations).length) {
           popup.openInstanceSettings(root.manifest, root.selected);
           root.phase = "french";
         } else if (root.phase === "french" && popup.opened && popup.settingsPage)

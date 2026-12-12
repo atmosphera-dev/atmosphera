@@ -210,8 +210,8 @@ ShellRoot {
         if (view.children[i].objectName === "languageSelector") language = view.children[i];
       if (!language) return;
       if (root.step === 0) { language.selected("fr"); root.step = 1; }
-      else if (root.step === 1 && I18n.langCode === "fr") { language.selected(""); root.step = 2; }
-      else if (root.step === 2 && I18n.langCode === I18n.systemDetectedLangCode) {
+      else if (root.step === 1 && I18n.publishedLanguage === "fr") { language.selected(""); root.step = 2; }
+      else if (root.step === 2 && I18n.publishedLanguage === I18n.systemDetectedLangCode) {
         console.log("LANGUAGE_AUTOMATIC_COMPLETE"); Qt.quit();
       }
     }

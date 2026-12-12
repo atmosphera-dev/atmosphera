@@ -25,6 +25,7 @@ Helpers/BluetoothUtils.js
 Helpers/BusLease.qml
 Helpers/ColorsConvert.js
 Helpers/CompositorEnvironment.js
+Helpers/I18nState.js
 Helpers/ImageBytes.js
 Helpers/ImageTextSources.js
 Helpers/ImageTypes.js
@@ -48,6 +49,7 @@ Helpers/sha256.js
 Helpers/PluginSourceIdentity.js
 Helpers/SwayWorkspace.js
 Helpers/WallpaperFavorites.js
+Helpers/WallpaperModelLabels.js
 Helpers/WallpaperOutput.js
 Helpers/WallpaperScan.js
 Helpers/WallpaperSelection.js
