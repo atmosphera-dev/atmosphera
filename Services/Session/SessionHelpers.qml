@@ -26,7 +26,7 @@ Singleton {
   }
 
   function command(action) {
-    return ["python3", "-B", Quickshell.shellDir + "/Scripts/python/src/session/session-helpers.py", action];
+    return ["python3", "-B", Quickshell.shellDir + "/Scripts/python/src/session/session-helpers.py", action, "--profile", JSON.stringify(SettingsPaths.helperProfile)];
   }
 
   function publishNotice(message) {

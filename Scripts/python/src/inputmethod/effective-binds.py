@@ -214,11 +214,17 @@ def live_identity(record):
 LUA_EXEC = 'HL.Dispatcher(exec_cmd)'
 
 
+def generated_lua_lines(text):
+    # InputMethodBinds._lua removes physical CR/LF from string literals and
+    # the writer joins declarations with LF. Unicode label text isn't syntax.
+    return text.split('\n')
+
+
 def generated_lua_binds(text):
     """Read only our generated Lua; never evaluate or scan a user's Lua config."""
     quoted = r'"(?:[^"\\]|\\.)*"'
     declarations = Counter()
-    for line in text.splitlines():
+    for line in generated_lua_lines(text):
         bind = re.match(rf'hl\.bind\(({quoted})\s*,', line)
         if not bind:
             continue

@@ -11,8 +11,6 @@
 
 set -euo pipefail
 
-SETTINGS_FILE="${ATMOSPHERA_SETTINGS_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/atmosphera/settings.json}"
-
 # Resolve shell directory (the checkout or install path).
 if [ -n "${ATMOSPHERA_SHELL_DIR:-}" ]; then
   SHELL_DIR="$ATMOSPHERA_SHELL_DIR"
@@ -24,7 +22,28 @@ fi
 
 BINDINGS_DIR="$SHELL_DIR/Bindings"
 
-CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+if [[ ${1:-} == --apply-with-profile ]]; then
+  shift
+else
+  exec python3 -B "$SHELL_DIR/Scripts/python/src/session/session-helpers.py" apply-bindings \
+    bash "$SHELL_DIR/Scripts/bash/atmosphera-bindings-apply" --apply-with-profile "$@"
+fi
+
+case "${ATMOSPHERA_APPLY_MODE:?}" in
+  graphical|tty)
+    CONFIG_HOME="$ATMOSPHERA_APPLY_CONFIG_HOME"
+    SETTINGS_FILE="$ATMOSPHERA_APPLY_SETTINGS_FILE"
+    OVERRIDES_DIR="$ATMOSPHERA_APPLY_OVERRIDES_DIR"
+    ;;
+  offline)
+    # No helper generation to control. Provision files without starting helpers.
+    CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+    profile_dir="${ATMOSPHERA_CONFIG_DIR:-$CONFIG_HOME/atmosphera}"
+    SETTINGS_FILE="${ATMOSPHERA_SETTINGS_FILE:-$profile_dir/settings.json}"
+    OVERRIDES_DIR="$profile_dir/settings"
+    ;;
+  *) exit 2 ;;
+esac
 NIRI_DIR="$CONFIG_HOME/niri"
 XREMAP_DIR="$CONFIG_HOME/xremap"
 ZED_DIR="$CONFIG_HOME/zed"
@@ -34,7 +53,7 @@ log() { printf '[bindings-apply] %s\n' "$*" >&2; }
 read_environment() {
   # Per-panel layout: settings/bindings.json takes precedence; the legacy
   # monolith (settings.json) is the fallback layer.
-  local section_file="$(dirname "$SETTINGS_FILE")/settings/bindings.json"
+  local section_file="$OVERRIDES_DIR/bindings.json"
   python3 -c "
 import json,sys
 for path in sys.argv[1:]:
@@ -53,7 +72,11 @@ else:
 }
 
 apply_xremap() {
-  local operation="$1" load active admission=0
+  local operation="$1" load active
+  if [ "$ATMOSPHERA_APPLY_MODE" = "offline" ]; then
+    log "deferred: xremap requires an admitted graphical session"
+    return 0
+  fi
   if ! command -v systemctl >/dev/null 2>&1; then
     log "not-applicable: systemd user manager tooling is absent"
     return 0
@@ -68,25 +91,18 @@ apply_xremap() {
     log "not-applicable: xremap is already inactive"
     return 0
   fi
-  if [ "$operation" = "restart" ]; then
-    python3 -B "$SHELL_DIR/Scripts/python/src/session/session-helpers.py" admit --defer-no-display || admission=$?
-    case "$admission" in
-      0) ;;
-      3)
-        # No live display: refresh only an already-running unit.
-        if [ "$active" = "active" ] || [ "$active" = "reloading" ]; then
-          operation=try-restart
-        else
-          log "deferred: xremap will start in an admitted graphical session"
-          return 0
-        fi ;;
-      *) return 1 ;;
-    esac
+  if [ "$operation" = "restart" ] && [ "$ATMOSPHERA_APPLY_MODE" = "tty" ]; then
+    if [ "$active" = "active" ] || [ "$active" = "reloading" ]; then
+      operation=try-restart
+    else
+      log "deferred: xremap will start in an admitted graphical session"
+      return 0
+    fi
   fi
   systemctl --user "$operation" xremap-atmosphera.service || return 1
   active="$(systemctl --user show xremap-atmosphera.service -p ActiveState --value)" || return 1
   if [ "$operation" = "restart" ] && [ "$active" != "active" ]; then
-    log "xremap start did not reach active state; check the user-manager XDG configuration path"
+    log "xremap start did not reach active state for the admitted session"
     return 1
   fi
   if [ "$operation" = "try-restart" ] && [ "$active" = "failed" ]; then
@@ -138,9 +154,8 @@ apply_macos() {
     "$NIRI_DIR/atmosphera-shortcuts-macos.kdl"
   log "deployed niri: atmosphera-shortcuts-macos.kdl"
 
-  # xremap — deploy config; the running shell starts/restarts the user
-  # service via the systemd user manager (XremapService). CLI fallback
-  # for the shell-off case: restart it directly (user units need no root).
+  # xremap: deploy config and restart only against an admitted profile.
+  # With no shell profile, leave the files ready for the next admission.
   mkdir -p "$XREMAP_DIR"
   install -m 0644 "$env_dir/xremap/atmosphera-xremap.yml" \
     "$XREMAP_DIR/atmosphera-xremap.yml"
