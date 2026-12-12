@@ -293,6 +293,18 @@ does not promise an unobscured pixel. On a failed preview candidate an older
 visible row continues to identify the serving revision; diagnostics are on the
 host receipt. The inventory contains no items or placement mutators.
 
+`Service.requestSettingsSnapshot(key, placementOrNull, callback)` reads
+applied render settings without a Settings draft. Pass `null` for the base
+settings (including for an installed, unloaded plugin), or pass an
+instantiated native bar row from `Service.pluginSurfaces(key)` for the
+effective settings of that placement. The callback receives
+`{status, settings}`: `ok` contains a detached object, possibly empty;
+`stale` means the selection or its owner changed; `unavailable` means the
+request could not be read. Both failure statuses carry `settings: null`.
+The snapshot has no writable handles and is not a save receipt. Sensitive
+fields use shipped defaults if present, never saved values. An undeclared
+saved record member is not part of the snapshot.
+
 ```
 your-plugin/
 ├── manifest.json              # Plugin metadata (required)
@@ -657,6 +669,12 @@ The result contains only `edge` (`top`, `bottom`, `left`, `right`, or `none`)
 and `thickness` (the bar's cross-axis size in logical pixels, without margins).
 A hidden or absent bar, including an unknown output, gives `none` and `0`.
 The binding updates when the native bar moves, resizes, appears, or hides.
+When `pluginApi.theme.supportsBarMetricsForEdge` is true, the native theme's
+`getBarHeightForScreen`, `getCapsuleHeightForScreen` and
+`getBarFontSizeForScreen` accept an optional `edge` after `screenName`. This
+measures a top, bottom, left or right bar with that output's configured
+density and font scale even when the visible bar is elsewhere. Omitting
+`edge` uses the configured edge as before.
 Each result is immutable; retain the binding, not a one-time result. Use
 `layoutFor(item)` for a mounted view's own layout.
 

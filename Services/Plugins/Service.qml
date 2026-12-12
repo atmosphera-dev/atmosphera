@@ -11,6 +11,7 @@ import "PluginLoadReceipt.js" as Receipts
 import "PluginOperationReporter.js" as OperationReporter
 import "PluginRetirement.js" as PluginRetirement
 import "PluginSettingsRead.js" as SettingsRead
+import "PluginSettingsSnapshot.js" as SettingsSnapshot
 import "PluginShellRequests.js" as ShellRequests
 import "PluginViewLayout.js" as ViewLayout
 import qs.Commons
@@ -101,6 +102,65 @@ Singleton {
   function pluginSurfaces(pluginId, previewOwner = null) {
     return _surfaceRegistry.pluginSurfaces(pluginId, previewOwner);
   }
+
+  function requestSettingsSnapshot(pluginKey, placementOrNull, callback) {
+    if (typeof callback !== "function")
+      return;
+    function deliver(status, settings = null) {
+      callback({
+                 status,
+                 settings
+               });
+    }
+    if (typeof pluginKey !== "string" || !Registry.isPluginDownloaded(pluginKey) || (placementOrNull !== null && !SettingsSnapshot.barObservation(placementOrNull))) {
+      Qt.callLater(deliver, "unavailable");
+      return;
+    }
+    const installed = Registry.getPluginManifest(pluginKey);
+    const directory = Registry.getPluginDir(pluginKey);
+    const lifecycle = lifecycleFor(pluginKey);
+    const api = lifecycle.api;
+    const ownerAtRequest = _settingsOwners[pluginKey];
+    function current(owner) {
+      const now = root.lifecycleFor(pluginKey);
+      return Registry.getPluginManifest(pluginKey) === installed && Registry.getPluginDir(pluginKey) === directory && now.generation === lifecycle.generation && now.api === api && !root._retiringPlugins[pluginKey] && (!owner || (root._settingsOwners[pluginKey] === owner && !owner.closed && owner.pluginDirectory === directory && (!ownerAtRequest || owner
+                                                                                                                                                                                                                                                                                                                                           === ownerAtRequest)));
+    }
+    function project(owner, values) {
+      return owner?.store?.ready ? SettingsSnapshot.settings(owner.store, values) : null;
+    }
+    function readBase(owner) {
+      if (!current(owner)) {
+        deliver("stale");
+        return;
+      }
+      const settings = project(owner, owner?.settingsScope?.values);
+      deliver(settings === null ? "unavailable" : "ok", settings);
+    }
+    if (placementOrNull === null) {
+      root._openSettingsOwner(pluginKey, readBase, directory);
+      return;
+    }
+    const selected = Lists.copy(placementOrNull);
+    function mounted() {
+      return root.pluginSurfaces(pluginKey).some(row => SettingsSnapshot.sameBarObservation(row, selected));
+    }
+    if (!api || !mounted() || !current(api.settingsOwner)) {
+      Qt.callLater(deliver, "stale");
+      return;
+    }
+    const owner = api.settingsOwner;
+    function projectPlacement(values) {
+      return current(owner) ? project(owner, values) : null;
+    }
+    PluginInstances.readBarSettingsSnapshot(api, selected.placement, mounted, projectPlacement, function (status, settings) {
+      if (!current(owner) || status === "stale")
+        deliver("stale");
+      else
+        deliver(status, settings);
+    });
+  }
+
   property var _updateInterceptor: null
   property var _pluginCaptures: Object.create(null)
   readonly property string _captureNamespace: Quickshell.instanceId + ":" + Date.now() + ":" + Math.random()
