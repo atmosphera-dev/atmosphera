@@ -8,6 +8,67 @@ import "../../../../../builtin/plugins/builtin-wallpapers/PictureNames.js" as Pi
 TestCase {
   name: "WallpaperSources"
 
+  function test_settingsTargetFollowsTheActiveSource() {
+    const plain = {
+      key: "plain"
+    };
+    const first = {
+      key: "first"
+    };
+    const next = {
+      key: "next"
+    };
+    const installed = {
+      plain: {
+        entryPoints: {
+          wallpapers: "View.qml"
+        }
+      },
+      first: {
+        entryPoints: {
+          wallpapers: "View.qml",
+          settings: "Settings.qml"
+        }
+      },
+      next: {
+        entryPoints: {
+          wallpapers: "View.qml",
+          settings: "Preferences.qml"
+        }
+      }
+    };
+    compare(Sources.sourceSettingsManifest(null, installed), null);
+    compare(Sources.sourceSettingsManifest(plain, installed), null);
+    compare(Sources.sourceSettingsManifest(first, installed), installed.first);
+    compare(Sources.sourceSettingsManifest(next, installed), installed.next);
+    compare(Sources.sourceSettingsManifest(plain, installed), null);
+
+    let active = plain;
+    const opened = [];
+    const activeManifest = () => Sources.sourceSettingsManifest(active, installed);
+    const present = (manifest, current) => {
+      opened.push({
+                    manifest,
+                    current
+                  });
+      return true;
+    };
+    verify(!Sources.openSourceSettings(activeManifest, present));
+    active = first;
+    verify(Sources.openSourceSettings(activeManifest, present));
+    compare(opened.length, 1);
+    compare(opened[0].manifest, installed.first);
+    verify(opened[0].current());
+    active = next;
+    verify(!opened[0].current());
+    verify(Sources.openSourceSettings(activeManifest, present));
+    compare(opened[1].manifest, installed.next);
+    active = plain;
+    verify(!opened[1].current());
+    verify(!Sources.openSourceSettings(activeManifest, present));
+    compare(opened.length, 2);
+  }
+
   function test_menuListsInstalledEnabledSources() {
     const entries = Sources.wallpaperSources({
                                                good: {

@@ -15,6 +15,16 @@ function resolveActiveSource(sources, saved, localDiskKey) {
     return sources.find(source => source.key === saved) ?? sources.find(source => source.key === localDiskKey) ?? null;
 }
 
+function sourceSettingsManifest(activeSource, installed) {
+    const manifest = installed[activeSource?.key];
+    return manifest?.entryPoints?.settings ? manifest : null;
+}
+
+function openSourceSettings(activeManifest, open) {
+    const manifest = activeManifest();
+    return !!manifest && open(manifest, () => activeManifest() === manifest);
+}
+
 function selectionTarget(screenName, allOutputs, slot) {
     // Loss of the selected output is not authority to broadcast.
     return allOutputs || screenName ? {screen: allOutputs ? undefined : screenName, slot} : null;

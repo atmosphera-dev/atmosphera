@@ -2333,6 +2333,8 @@
     "lockscreen-plugin-missing-desc": "The configured lock screen plugin ({id}) is not installed; using the built-in lock screen.",
     "plugin-widget-added": "Plugin widget added",
     "wallpaper-retired": "Wallpaper plugins retired",
+    "wallhaven-offer-title": "Wallhaven is now a plugin",
+    "wallhaven-offer-description": "Your current Wallhaven wallpaper stays in place. Install Wallhaven to find more wallpapers.",
     "plugins-retired": "Plugins retired",
     "plugin-manager-retired": "Plugin Manager has been retired. Install plugins from Settings -> Plugins -> Available.",
     "wallpaper-retired-parallax": "Parallax Wallpaper is built into Atmosphera. Vertical motion is not available in 0.14.",

@@ -351,6 +351,18 @@ SmartPanel {
               currentKey: panelContent.pluginSource?.key ?? ""
               onSelected: key => panelContent.selectSource(key)
             }
+
+            AtmoIconButton {
+              objectName: "wallpaperSourceSettings"
+              tooltipApi: root.panelFeedback
+              icon: Icon.settings
+              tooltipText: I18n.tr("panels.plugins.plugin-settings-title", {
+                                     plugin: WallpaperSources.settingsManifest?.name ?? ""
+                                   })
+              baseSize: Style.baseWidgetSize * 0.8
+              visible: !!WallpaperSources.settingsManifest
+              onClicked: WallpaperSources.openSettings(root.screen)
+            }
           }
         }
       }

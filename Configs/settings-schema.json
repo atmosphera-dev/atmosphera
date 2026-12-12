@@ -1,7 +1,7 @@
 {
   "format": 1,
   "inputs": {
-    "Configs/defaults.json": "2165eff4b2b71784464d046778994a024d6adf11e5288d1cf7e4b865026c0380",
+    "Configs/defaults.json": "23399f93458c9bd8507d48a124c642e172dbf182ac9364e06594e3d89f2fe77a",
     "Configs/settings-schema-overlay.json": "52661c73012359d06d69cbf4ccca2b2425f8afd08e2582dcc4e05978f4dc2264"
   },
   "paths": [
@@ -9632,6 +9632,13 @@
         "wallhavenCategories"
       ],
       "type": "String"
+    },
+    {
+      "path": [
+        "wallpaper",
+        "wallhavenOfferSeen"
+      ],
+      "type": "Boolean"
     },
     {
       "path": [

@@ -555,6 +555,8 @@ the header and updates `screenName`, `filterText`, and `active` on the current
 view. An optional `filterPlaceholder` string supplies the header's search
 placeholder. Use `pluginApi.wallpaper.request` to apply a selected image and
 `pluginApi.wallpaper.setFavorite` to edit the shell-owned favorites.
+If the active wallpaper source declares a `settings` entry point, the shell
+shows a gear beside the source menu that opens its standard plugin settings.
 
 The content view receives keyboard focus when selected. Make the view a
 focus scope and give its primary control focus within that scope. The view

@@ -121,6 +121,16 @@ var transform = `function(input) {
       delete view.monitorPools;
     }
   }
+  function keepAuthoredWallhavenSettings(rawSection, projectedSection) {
+    if (!object(projectedSection))
+      return;
+    // Keep schema defaults below both disk layers. The installer needs to
+    // distinguish authored Wallhaven preferences, including empty strings.
+    Object.keys(projectedSection).forEach(function(key) {
+      if (key.startsWith("wallhaven") && typeof projectedSection[key] === "string" && !own(rawSection, key))
+        delete projectedSection[key];
+    });
+  }
 
   if (input.source.presence !== "present")
     return {values: values, compatibilityRaw: compatibilityRaw, effects: [], diagnostics: []};
@@ -138,6 +148,7 @@ var transform = `function(input) {
       wallpaperTransitions(["transitionType"]);
     retireWallpaperEdge([]);
     retireWallpaperSources([]);
+    keepAuthoredWallhavenSettings(raw, values);
     return {values: values, compatibilityRaw: compatibilityRaw, effects: [], diagnostics: []};
   }
 
@@ -281,6 +292,7 @@ var transform = `function(input) {
   if (version < 66)
     migrateWallpaperSource(values);
   retireWallpaperSources(["wallpaper"]);
+  keepAuthoredWallhavenSettings(raw.wallpaper, values.wallpaper);
   // Desktop placement is migrated lazily by DesktopWidgetRegistry when its
   // owning viewport becomes known. Projection must not guess a screen size.
   values.settingsVersion = 67;

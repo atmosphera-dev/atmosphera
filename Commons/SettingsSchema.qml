@@ -66,8 +66,8 @@ ConfigSchema {
                                         "[\"wallpaper\",\"carousel\"]": ["borderWidth", "carouselMode", "cornerRadius", "enableHoldExpand", "expandMultiplier", "expandSelected", "holdDelay", "holdExpandRatio", "itemHeight", "itemWidth", "overlayOpacity", "selectedScale"],
                                         "[\"wallpaper\",\"parallax\"]": ["amount", "autoZoom", "duration", "easing", "enabled", "invert", "zoom"],
                                         "[\"wallpaper\"]": ["automationEnabled", "carousel", "directory", "enableMultiMonitorDirectories", "enabled", "favorites", "fillColor", "fillMode", "hideWallpaperFilenames", "linkLightAndDarkWallpapers", "monitorDirectories", "overviewBlur", "overviewEnabled", "overviewTint", "panelPosition", "parallax", "randomIntervalSec",
-                                          "retiredPlugins", "setWallpaperOnAllMonitors", "showHiddenFiles", "skipStartupTransition", "solidColor", "sortOrder", "source", "transitionDuration", "transitionType", "useOriginalImages", "useSolidColor", "viewMode", "wallhavenApiKey", "wallhavenCategories", "wallhavenOrder", "wallhavenPurity", "wallhavenQuery",
-                                          "wallhavenRatios", "wallhavenResolutionHeight", "wallhavenResolutionMode", "wallhavenResolutionWidth", "wallhavenSorting", "wallpaperChangeMode", "workspaceMode"],
+                                          "retiredPlugins", "setWallpaperOnAllMonitors", "showHiddenFiles", "skipStartupTransition", "solidColor", "sortOrder", "source", "transitionDuration", "transitionType", "useOriginalImages", "useSolidColor", "viewMode", "wallhavenApiKey", "wallhavenCategories", "wallhavenOfferSeen", "wallhavenOrder", "wallhavenPurity",
+                                          "wallhavenQuery", "wallhavenRatios", "wallhavenResolutionHeight", "wallhavenResolutionMode", "wallhavenResolutionWidth", "wallhavenSorting", "wallpaperChangeMode", "workspaceMode"],
                                         "[]": ["appLauncher", "atmospheraPerformance", "audio", "bar", "bindings", "brightness", "calendar", "colorSchemes", "controlCenter", "desktopContextMenu", "desktopWidgets", "dock", "general", "hardwareHealth", "hooks", "icons", "idle", "inputMethod", "location", "network", "nightLight", "notifications", "osd", "plugins", "sessionMenu",
                                           "settingsVersion", "systemMonitor", "templates", "ui", "wallpaper"]
                                       })
@@ -147,8 +147,9 @@ ConfigSchema {
                                                                                                                                                                                                                                                                                                                                                             "autoZoom"],
     ["wallpaper", "parallax", "duration"], ["wallpaper", "parallax", "easing"], ["wallpaper", "parallax", "enabled"], ["wallpaper", "parallax", "invert"], ["wallpaper", "parallax", "zoom"], ["wallpaper", "randomIntervalSec"], ["wallpaper", "retiredPlugins"], ["wallpaper", "setWallpaperOnAllMonitors"], ["wallpaper", "showHiddenFiles"], ["wallpaper",
                                                                                                                                                                                                                                                                                                                                                   "skipStartupTransition"],
-    ["wallpaper", "solidColor"], ["wallpaper", "sortOrder"], ["wallpaper", "source"], ["wallpaper", "transitionDuration"], ["wallpaper", "transitionType"], ["wallpaper", "useOriginalImages"], ["wallpaper", "useSolidColor"], ["wallpaper", "viewMode"], ["wallpaper", "wallhavenApiKey"], ["wallpaper", "wallhavenCategories"], ["wallpaper", "wallhavenOrder"],
-    ["wallpaper", "wallhavenPurity"], ["wallpaper", "wallhavenQuery"], ["wallpaper", "wallhavenRatios"], ["wallpaper", "wallhavenResolutionHeight"], ["wallpaper", "wallhavenResolutionMode"], ["wallpaper", "wallhavenResolutionWidth"], ["wallpaper", "wallhavenSorting"], ["wallpaper", "wallpaperChangeMode"], ["wallpaper", "workspaceMode"]]
+    ["wallpaper", "solidColor"], ["wallpaper", "sortOrder"], ["wallpaper", "source"], ["wallpaper", "transitionDuration"], ["wallpaper", "transitionType"], ["wallpaper", "useOriginalImages"], ["wallpaper", "useSolidColor"], ["wallpaper", "viewMode"], ["wallpaper", "wallhavenApiKey"], ["wallpaper", "wallhavenCategories"], ["wallpaper", "wallhavenOfferSeen"],
+    ["wallpaper", "wallhavenOrder"], ["wallpaper", "wallhavenPurity"], ["wallpaper", "wallhavenQuery"], ["wallpaper", "wallhavenRatios"], ["wallpaper", "wallhavenResolutionHeight"], ["wallpaper", "wallhavenResolutionMode"], ["wallpaper", "wallhavenResolutionWidth"], ["wallpaper", "wallhavenSorting"], ["wallpaper", "wallpaperChangeMode"], ["wallpaper",
+                                                                                                                                                                                                                                                                                                                                                     "workspaceMode"]]
 
   ConfigGroup {
     key: "appLauncher"
@@ -10242,6 +10243,11 @@ ConfigSchema {
       key: "wallhavenCategories"
       valueType: ConfigValue.String
       defaultValue: "111"
+    }
+    ConfigValue {
+      key: "wallhavenOfferSeen"
+      valueType: ConfigValue.Boolean
+      defaultValue: false
     }
     ConfigValue {
       key: "wallhavenOrder"
