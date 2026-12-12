@@ -28,7 +28,7 @@ class SessionQmlTests(unittest.TestCase):
         work = tempfile.TemporaryDirectory(prefix='session-qml-')
         self.addCleanup(work.cleanup)
         self.sandbox = Path(work.name)
-        for name in ('Services/Session/SessionHelpers.qml', 'Services/Compositor/NiriSessionInit.qml',
+        for name in ('Commons/SettingsPaths.qml', 'Services/Session/SessionHelpers.qml', 'Services/Compositor/NiriSessionInit.qml',
                      'Services/Compositor/NiriIpcStatus.qml', 'Services/Keyboard/InputMethodBinds.qml',
                      'Helpers/OwnedProcess.js', 'Helpers/OwnedProcessChild.qml', 'Helpers/CompositorEnvironment.js',
                      'Scripts/python/src/niri', 'Configs/niri/atmosphera.kdl'):

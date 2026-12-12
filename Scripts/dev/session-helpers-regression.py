@@ -18,7 +18,8 @@ from unittest.mock import patch
 session_dir = Path(__file__).resolve().parents[1] / 'python/src/session'
 sys.path.insert(0, str(session_dir))
 from helper_session import AdmissionError, Compositor, DisplayUnavailable, Request, display_socket, compositor_peer
-from helper_session import helper_environment, request_admission, route_for, select_route
+from helper_session import (ProfilePaths, ProfileUnavailable, SessionProfile, capture_environment,
+                            helper_environment, request_admission, route_for, select_route, session_profile)
 from helper_fcitx import Owner, accept_bus_owner, classify_owner, startup_conflicts
 from helper_autostart import niri_shell_spawn, suppress_xdg_fcitx
 
@@ -30,13 +31,13 @@ entry_spec.loader.exec_module(entry)
 class BindingsApplyTests(unittest.TestCase):
     def test_tty_deploys_without_starting_xremap_and_refreshes_an_active_unit(self):
         source = Path(__file__).resolve().parents[2]
-        for initial, graphical, state_after, commands, succeed in (
-                ('inactive', 3, 'inactive', ['admit'], True),
-                ('active', 3, 'active', ['admit', 'try-restart'], True),
-                ('inactive', 0, 'active', ['admit', 'restart'], True),
-                ('inactive', 0, 'inactive', ['admit', 'restart'], False),
-                ('inactive', 1, 'inactive', ['admit'], False)):
-            with self.subTest(initial=initial, graphical=graphical, after=state_after), tempfile.TemporaryDirectory() as work:
+        for initial, mode, state_after, commands, succeed in (
+                ('inactive', 'offline', 'inactive', [], True),
+                ('inactive', 'tty', 'inactive', [], True),
+                ('active', 'tty', 'active', ['try-restart'], True),
+                ('inactive', 'graphical', 'active', ['restart'], True),
+                ('inactive', 'graphical', 'inactive', ['restart'], False)):
+            with self.subTest(initial=initial, mode=mode, after=state_after), tempfile.TemporaryDirectory() as work:
                 root = Path(work)
                 systemctl = root / 'systemctl'
                 systemctl.write_text('''#!/usr/bin/env bash
@@ -48,16 +49,16 @@ case "$2:$5" in
   *) exit 99 ;;
 esac
 ''')
-                admit = root / 'python3'
-                admit.write_text('#!/usr/bin/env bash\n[[ $3 = admit ]] || exit 99\necho "$3" >> "$CALLS"\nexit "$ADMIT"\n')
-                for executable in (systemctl, admit):
-                    executable.chmod(0o755)
+                systemctl.chmod(0o755)
                 calls = root / 'calls'
                 calls.touch()
-                env = dict(os.environ, PATH=f'{root}:{os.environ["PATH"]}', HOME=work, XDG_CONFIG_HOME=work,
-                           ATMOSPHERA_SHELL_DIR=str(source), WAYLAND_DISPLAY='wayland-1', ADMIT=str(graphical),
+                config = root / 'profile' if mode != 'offline' else root / 'caller'
+                env = dict(os.environ, PATH=f'{root}:{os.environ["PATH"]}', HOME=work, XDG_CONFIG_HOME=str(root / 'caller'),
+                           ATMOSPHERA_SHELL_DIR=str(source), ATMOSPHERA_APPLY_MODE=mode,
+                           ATMOSPHERA_APPLY_CONFIG_HOME=str(config), ATMOSPHERA_APPLY_SETTINGS_FILE=str(root / 'alternate.json'),
+                           ATMOSPHERA_APPLY_OVERRIDES_DIR=str(root / 'overlays'),
                            STATE=str(root / 'state'), CALLS=str(calls), INITIAL=initial, AFTER=state_after)
-                script = ['bash', source / 'Scripts/bash/atmosphera-bindings-apply', '--environment', 'macos']
+                script = ['bash', source / 'Scripts/bash/atmosphera-bindings-apply', '--apply-with-profile', '--environment', 'macos']
                 isolated = None
                 if Path('/etc/keyd').is_dir():
                     # Hide the guest's real keyd layer; the test never writes into it.
@@ -75,8 +76,72 @@ esac
                 self.assertEqual(result.returncode == 0, succeed, result.stderr)
                 self.assertEqual(calls.read_text().splitlines(), commands)
                 for relative in ('niri/atmosphera-shortcuts-macos.kdl', 'xremap/atmosphera-xremap.yml'):
-                    self.assertTrue((root / relative).is_file(), result.stderr)
-                self.assertEqual((root / 'zed/keymap.json').is_file(), succeed)
+                    self.assertTrue((config / relative).is_file(), result.stderr)
+                self.assertEqual((config / 'zed/keymap.json').is_file(), succeed)
+                if mode != 'offline':
+                    self.assertFalse((root / 'caller').exists())
+
+    def test_graphical_apply_pins_generation_then_holds_lock_through_restart(self):
+        request = Request(RouteTests.niri, 'managed')
+        profile = SessionProfile(request, ProfilePaths('/elsewhere/settings.json', '/overlays', '/graphical'), {})
+        events = []
+
+        @contextmanager
+        def locked():
+            events.append('lock')
+            try:
+                yield
+            finally:
+                events.append('unlock')
+
+        def checked(expected):
+            self.assertEqual(expected, request)
+            events.append('check-generation')
+            return profile
+
+        def deploy(_command, *, env, timeout):
+            self.assertEqual(env['ATMOSPHERA_APPLY_CONFIG_HOME'], '/graphical')
+            self.assertEqual(env['ATMOSPHERA_APPLY_SETTINGS_FILE'], '/elsewhere/settings.json')
+            self.assertEqual(env['ATMOSPHERA_APPLY_OVERRIDES_DIR'], '/overlays')
+            events.append('deploy-and-restart')
+            return subprocess.CompletedProcess([], 0)
+
+        with (patch.object(entry, 'caller_request', side_effect=lambda: events.append('pin') or request),
+              patch.object(entry, 'serialize_requests', locked),
+              patch.object(entry, 'session_profile', side_effect=checked),
+              patch.object(entry, 'call', side_effect=lambda *_: events.append('start-lifetime')),
+              patch.object(entry.subprocess, 'run', side_effect=deploy)):
+            self.assertEqual(entry.run_bindings_apply(['deploy']), 0)
+        self.assertEqual(events, ['pin', 'lock', 'check-generation', 'start-lifetime',
+                                  'check-generation', 'deploy-and-restart', 'unlock'])
+
+    def test_waiting_old_cli_never_deploys_after_handoff(self):
+        events = []
+        request = Request(RouteTests.niri, 'managed')
+        active = request
+
+        @contextmanager
+        def lock_after_handoff():
+            nonlocal active
+            active = replace(active, compositor=replace(active.compositor, start=101))
+            events.append('handoff')
+            yield
+
+        def read(expected):
+            self.assertEqual(expected, request)
+            events.append('check')
+            if active != expected:
+                raise ProfileUnavailable('replaced')
+
+        with (patch.object(entry, 'caller_request', side_effect=lambda: events.append('pin') or request),
+              patch.object(entry, 'serialize_requests', lock_after_handoff),
+              patch.object(entry, 'session_profile', side_effect=read),
+              patch.object(entry, 'call') as call, patch.object(entry.subprocess, 'run') as run):
+            with self.assertRaisesRegex(ProfileUnavailable, 'replaced'):
+                entry.run_bindings_apply(['deploy'])
+        self.assertEqual(events, ['pin', 'handoff', 'check'])
+        call.assert_not_called()
+        run.assert_not_called()
 
 
 class RouteTests(unittest.TestCase):
@@ -208,13 +273,15 @@ class EnvironmentTests(unittest.TestCase):
                              'LANG': 'ja_JP.UTF-8', 'NIRI_SOCKET': '/stale', 'WAYLAND_DISPLAY': 'stale',
                              'PATH': '/other-bin', 'SSH_AUTH_SOCK': '/another-agent'}
         peer.return_value = replace(self.direct.compositor, socket='/run/user/1000/niri.wayland-1.31.sock')
-        base = {'PATH': '/packaged-bin', 'XDG_SESSION_ID': 'old', 'DISPLAY': ':1',
+        base = {'PATH': '/packaged-bin', 'XDG_CONFIG_HOME': '/shell-profile', 'XDG_SESSION_ID': 'old', 'DISPLAY': ':1',
                 'WAYLAND_SOCKET': '2', 'NIRI_SOCKET': '/stale', 'HYPRLAND_INSTANCE_SIGNATURE': 'old'}
-        env = helper_environment(self.direct, base)
+        captured = capture_environment(self.direct, base)
+        profile = SessionProfile(self.direct, ProfilePaths('/settings.json', '/settings', '/shell-profile'), captured)
+        env = helper_environment(profile, dict(base, XDG_CONFIG_DIRS='/stale', PATH='/packaged-bin'))
         self.assertEqual(env, {'PATH': '/packaged-bin', 'XDG_SESSION_ID': '2',
                                'WAYLAND_DISPLAY': '/run/user/1000/wayland-1',
                                'NIRI_SOCKET': '/run/user/1000/niri.wayland-1.31.sock',
-                               'XDG_CONFIG_HOME': '/test/niri-config', 'LANG': 'ja_JP.UTF-8'})
+                               'XDG_CONFIG_HOME': '/shell-profile', 'LANG': 'ja_JP.UTF-8'})
         self.assertEqual(base['XDG_SESSION_ID'], 'old')
         read.assert_called_once_with(31)
         peer.assert_called_once_with(Path(env['NIRI_SOCKET']))
@@ -226,7 +293,7 @@ class EnvironmentTests(unittest.TestCase):
     def test_direct_environment_refuses_another_niri_ipc_peer(self, _validate, _read, peer):
         peer.return_value = replace(self.direct.compositor, start=99)
         with self.assertRaisesRegex(AdmissionError, 'same compositor'):
-            helper_environment(self.direct, {})
+            capture_environment(self.direct, {})
 
     @patch('helper_session.call')
     @patch('helper_session.process_environment', return_value={})
@@ -238,19 +305,20 @@ class EnvironmentTests(unittest.TestCase):
         match = {'pid': 31, 'wl_socket': 'wayland-1', 'instance': 'abcd_1_2'}
         base = {'HYPRLAND_INSTANCE_SIGNATURE': 'stale', 'PATH': '/packaged-bin'}
         call.return_value = json.dumps(unrelated + [match])
-        env = helper_environment(hypr, base)
+        env = capture_environment(hypr, base)
         self.assertEqual(env['HYPRLAND_INSTANCE_SIGNATURE'], match['instance'])
         call.assert_called_once_with('hyprctl', '-j', 'instances')
         self.assertEqual(validate.call_count, 2)
         for entries in (unrelated, [match, dict(match, instance='abcd_1_3')]):
             call.return_value = json.dumps(entries)
             with self.assertRaisesRegex(AdmissionError, 'Hyprland instance'):
-                helper_environment(hypr, base)
+                capture_environment(hypr, base)
 
 
 class AdmissionTests(unittest.TestCase):
     new = replace(RouteTests.niri, name='mango', cgroup='/session-3.scope')
     old = Request(replace(new, socket='/run/user/1000/wayland-0', pid=17, start=50), 'direct')
+    paths = {'settings_file': '/elsewhere/preferences.json', 'overrides_dir': '/shell/settings', 'config_home': '/shell'}
 
     def admit(self, states, previous, *, old_peer=None):
         events = []
@@ -266,16 +334,30 @@ class AdmissionTests(unittest.TestCase):
                 return old_peer
             raise ConnectionRefusedError(path)
 
+        def read_record():
+            writes = [json.dumps(event[1]) for event in events if event[0] == 'write']
+            if writes:
+                return writes[-1]
+            if previous is None or previous.compositor != self.new:
+                raise FileNotFoundError()
+            return json.dumps({'compositor': previous.compositor.__dict__, 'route': previous.route,
+                               'paths': self.paths, 'environment': {'WAYLAND_DISPLAY': self.new.socket,
+                                                                     'XDG_CONFIG_HOME': '/shell'}})
+
+        class Record:
+            read_text = staticmethod(read_record)
+
         with (patch('helper_session.display_socket', return_value=Path(self.new.socket)),
               patch('helper_session.compositor_peer', side_effect=peer),
               patch('helper_session.route_for', return_value='direct'),
               patch('helper_session.systemd_properties', side_effect=properties),
               patch('helper_session.read_request', return_value=previous) as read,
-              patch('helper_session.request_path', return_value=Path('/run/user/1000/request.json')),
+              patch('helper_session.request_path', return_value=Record()),
+              patch('helper_session.capture_environment', return_value={'WAYLAND_DISPLAY': self.new.socket}),
               patch('helper_session.atomic_text', side_effect=lambda path, body: events.append(('write', json.loads(body)))),
               patch('helper_session.call', side_effect=lambda *argv: events.append(tuple(argv[2:])))):
             try:
-                return request_admission(), events, read.call_count
+                return request_admission(self.paths).request, events, read.call_count
             except AdmissionError as error:
                 return error, events, read.call_count
 
@@ -300,7 +382,7 @@ class AdmissionTests(unittest.TestCase):
         request = Request(self.new, 'direct')
         for state, expected, reads in (('inactive', ['write', 'start'], 0), ('active', ['start'], 1)):
             with self.subTest(state=state):
-                result, events, count = self.admit(iter([state]), request)
+                result, events, count = self.admit(iter([state]), request if state == 'active' else None)
                 self.assertEqual(result, request)
                 self.assertEqual([event[0] for event in events], expected)
                 self.assertEqual(count, reads)
@@ -370,6 +452,30 @@ class OwnerTests(unittest.TestCase):
         call.assert_not_called()
         self.assertEqual(order, ['display', ('MainPID', 'ControlGroup', 'InvocationID'), ('InvocationID',), 'display'])
 
+    def test_first_install_redirect_observes_the_current_permission(self):
+        from helper_fcitx import admit_then_redirect
+
+        request = Request(RouteTests.niri, 'managed')
+        with tempfile.TemporaryDirectory() as work:
+            permission = Path(work) / 'admission.json'
+            redirect = Path(work) / 'redirect.service'
+            events = []
+
+            def publish(path, enabled):
+                self.assertEqual((path, enabled), (redirect, True))
+                self.assertEqual(json.loads(permission.read_text()), {
+                    'executable': '/usr/bin/fcitx5', 'generation': request.compositor.start,
+                    'socket': request.compositor.socket, 'pid': request.compositor.pid, 'route': 'managed'})
+                events.append('activate')
+
+            with (patch('helper_fcitx.permission_path', return_value=permission),
+                  patch('helper_fcitx.redirect_path', return_value=redirect),
+                  patch('helper_fcitx.accept_bus_owner', side_effect=lambda *_: events.append('owner')),
+                  patch('helper_fcitx.validate_request', side_effect=lambda *_: events.append('generation')),
+                  patch('helper_fcitx.reconcile_redirect', side_effect=publish)):
+                admit_then_redirect(request, '/usr/bin/fcitx5')
+            self.assertEqual(events, ['owner', 'generation', 'activate'])
+
     @patch('helper_fcitx.competing_display', return_value=False)
     @patch('helper_fcitx.os.getuid', return_value=1000)
     @patch('helper_fcitx.systemd_properties')
@@ -391,21 +497,41 @@ class OwnerTests(unittest.TestCase):
 
 
 class AutostartTests(unittest.TestCase):
+    def test_managed_hook_asks_about_the_published_profile_not_its_environment(self):
+        from types import SimpleNamespace
+
+        for launch in (True, False):
+            with self.subTest(launch=launch), tempfile.TemporaryDirectory() as work:
+                profile = SimpleNamespace(settings_file=f'{work}/shell/alternate.json',
+                                          overrides_dir=f'{work}/shell-config/settings')
+                with (patch.dict(os.environ, ATMOSPHERA_SETTINGS_FILE=f'{work}/hook/settings.json'),
+                      patch('helper_autostart.route_for', return_value='managed'),
+                      patch('helper_autostart.systemd_enrolls_shell', return_value=True),
+                      patch('helper_autostart.session_profile', create=True, return_value=profile),
+                      patch('helper_autostart.settings_manage_fcitx', return_value=launch) as query):
+                    self.assertEqual(suppress_xdg_fcitx(RouteTests.niri), launch)
+                self.assertIn(profile, query.call_args.args)
+
     @patch('helper_autostart.settings_manage_fcitx', return_value=True)
     @patch('helper_autostart.boot_enrolls_shell')
     @patch('helper_autostart.systemd_enrolls_shell')
     @patch('helper_autostart.route_for')
-    def test_only_verified_enrolled_managed_niri_skips_distro_start(self, route, unit, boot, manage):
+    @patch('helper_autostart.wait_for_boot_profile')
+    @patch('helper_autostart.session_profile')
+    def test_only_verified_enrolled_managed_niri_skips_distro_start(self, read, wait, route, unit, boot, manage):
         compositor = RouteTests.niri
         route.return_value = 'managed'
         unit.return_value, boot.return_value = True, False
         self.assertFalse(suppress_xdg_fcitx(replace(compositor, name='Hyprland')))
         manage.assert_not_called()
         self.assertTrue(suppress_xdg_fcitx(compositor))
+        wait.assert_not_called()
         unit.return_value = False
         self.assertFalse(suppress_xdg_fcitx(compositor))
         boot.return_value = True
+        wait.return_value = read.return_value
         self.assertTrue(suppress_xdg_fcitx(compositor))
+        wait.assert_called_once_with(Request(compositor, 'managed'))
         for invalid in ('direct', None):
             route.return_value = invalid
             self.assertFalse(suppress_xdg_fcitx(compositor))
@@ -421,6 +547,20 @@ class AutostartTests(unittest.TestCase):
                      'spawn-at-startup "echo" "qs" "-c" "atmosphera"'):
             with self.subTest(text=text):
                 self.assertFalse(niri_shell_spawn(text))
+
+    def test_missing_or_replaced_profile_does_not_suppress_the_distro(self):
+        peer = RouteTests.niri
+        request = Request(peer, 'managed')
+        profile = SessionProfile(request, ProfilePaths('/settings.json', '/settings', '/config'), {})
+        different_profile = replace(profile, paths=replace(profile.paths, settings_file='/other.json'))
+        for results in ([ProfileUnavailable('missing')], [profile, different_profile]):
+            with (patch.object(entry, 'display_socket', return_value=Path(peer.socket)),
+                  patch.object(entry, 'compositor_peer', return_value=peer),
+                  patch('helper_autostart.route_for', return_value='managed'),
+                  patch('helper_autostart.systemd_enrolls_shell', return_value=True),
+                  patch('helper_autostart.session_profile', side_effect=results),
+                  patch('helper_autostart.settings_manage_fcitx', return_value=True)):
+                self.assertTrue(entry.allow_xdg_autostart())
 
 
 class ConflictTests(unittest.TestCase):
@@ -483,7 +623,7 @@ class ConflictTests(unittest.TestCase):
 
 class PreferenceTests(unittest.TestCase):
     @patch.object(entry, 'serialize_requests')
-    @patch.object(entry, 'request_admission', side_effect=AdmissionError('graphical target deactivating'))
+    @patch.object(entry, 'request_admission')
     @patch.object(entry, 'withdraw_fcitx')
     def test_turning_off_withdraws_without_admitting_a_graphical_session(self, withdraw, admit, serialize):
         @contextmanager
@@ -493,13 +633,14 @@ class PreferenceTests(unittest.TestCase):
         serialize.side_effect = serialized
         with patch.object(sys, 'argv', ['session-helpers.py', 'fcitx-off']), redirect_stderr(StringIO()) as stderr:
             self.assertEqual(entry.main(), 0, stderr.getvalue())
-        admit.assert_not_called()
+        admit.assert_called_once_with(None, start=False)
         withdraw.assert_called_once_with()
+        admit.side_effect = AdmissionError('graphical target deactivating')
         for action in ('admit', 'fcitx-on'):
             with self.subTest(action=action), patch.object(sys, 'argv', ['session-helpers.py', action]), redirect_stderr(StringIO()):
                 admit.reset_mock()
                 self.assertEqual(entry.main(), 1)
-                admit.assert_called_once_with()
+                admit.assert_called_once_with(None, start=True)
         withdraw.assert_called_once_with()
 
 

@@ -10,8 +10,10 @@ StartLimitIntervalSec=60
 StartLimitBurst=5
 
 [Service]
-Type=dbus
-BusName=org.freedesktop.Notifications
+# Start completion means the profile step and exec, not QML readiness. The
+# shell elects/registers itself on D-Bus independently.
+Type=exec
+ExecStartPre=-/usr/bin/env python3 -B /etc/xdg/quickshell/atmosphera/Scripts/python/src/session/session-helpers.py publish-profile
 ExecStart=/usr/bin/qs -n -c atmosphera
 Restart=on-failure
 RestartSec=2

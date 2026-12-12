@@ -21,6 +21,8 @@ SESSION_ENV = frozenset({
     'XDG_SESSION_ID', 'XDG_SESSION_TYPE', 'XDG_SEAT', 'XDG_VTNR',
     'LANG', 'LANGUAGE',
 })
+CONFIG_ENV = frozenset(key for key in SESSION_ENV if key.startswith((
+    'XDG_CONFIG_', 'XDG_CACHE_', 'XDG_DATA_', 'XDG_STATE_')))
 DISPLAY_ENV = frozenset({'DISPLAY', 'WAYLAND_DISPLAY', 'WAYLAND_SOCKET', 'XAUTHORITY',
                          'NIRI_SOCKET', 'HYPRLAND_INSTANCE_SIGNATURE', 'SWAYSOCK'})
 
@@ -31,6 +33,10 @@ class AdmissionError(Exception):
 
 class DisplayUnavailable(AdmissionError):
     """The caller has no named live Wayland socket, rather than a denied peer."""
+
+
+class ProfileUnavailable(AdmissionError):
+    """No usable profile belongs to the requested live graphical generation."""
 
 
 @dataclass(frozen=True)
@@ -46,6 +52,20 @@ class Compositor:
 class Request:
     compositor: Compositor
     route: str
+
+
+@dataclass(frozen=True)
+class ProfilePaths:
+    settings_file: str
+    overrides_dir: str
+    config_home: str
+
+
+@dataclass(frozen=True)
+class SessionProfile:
+    request: Request
+    paths: ProfilePaths
+    environment: dict[str, str]
 
 
 def call(*argv):
@@ -156,7 +176,38 @@ def request_path():
     return runtime_dir() / 'atmosphera-helper-request.json'
 
 
+def profile_paths(record):
+    paths = ProfilePaths(**record)
+    if not all(isinstance(value, str) and value.startswith('/') and '\0' not in value
+               for value in asdict(paths).values()):
+        raise ValueError('Session profile paths must be absolute')
+    return paths
+
+
+def session_profile(expected=None):
+    try:
+        record = json.loads(request_path().read_text())
+        request = Request(Compositor(**record['compositor']), record['route'])
+        if expected is not None and request != expected:
+            raise ProfileUnavailable('Session profile belongs to a different graphical generation')
+        paths = profile_paths(record['paths'])
+        env = record['environment']
+        if (not isinstance(env, dict) or env.get('XDG_CONFIG_HOME') != paths.config_home
+                or env.get('WAYLAND_DISPLAY') != request.compositor.socket
+                or not all(isinstance(value, str) and '\0' not in value and key != 'WAYLAND_SOCKET'
+                           and (key in DISPLAY_ENV or is_session_env(key)) for key, value in env.items())):
+            raise ValueError('Invalid session profile environment')
+        validate_request(request)
+    except ProfileUnavailable:
+        raise
+    except (AdmissionError, KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError) as error:
+        raise ProfileUnavailable('No usable session profile has been published') from error
+    return SessionProfile(request, paths, env)
+
+
 def read_request():
+    # Handoff must also recognize the owner left by the previous installed
+    # version, even though its record cannot be consumed as a profile.
     record = json.loads(request_path().read_text())
     return Request(Compositor(**record['compositor']), record['route'])
 
@@ -179,12 +230,16 @@ def owner_still_has_display(owner):
         return False
 
 
-def request_admission():
+def caller_request():
     compositor = compositor_peer(display_socket(), defer_missing=True)
     route = route_for(compositor)
     if not route:
         raise AdmissionError('Graphical target does not belong to this compositor')
-    requested = Request(compositor, route)
+    return Request(compositor, route)
+
+
+def request_admission(paths=None, *, start=True, refresh=False):
+    requested = caller_request()
     state = systemd_properties(LIFETIME, 'ActiveState')['ActiveState']
     if state not in {'inactive', 'failed'}:
         previous = read_request()
@@ -198,12 +253,26 @@ def request_admission():
             state = systemd_properties(LIFETIME, 'ActiveState')['ActiveState']
             if state not in {'inactive', 'failed'}:
                 raise AdmissionError('Previous Atmosphera helper generation did not stop')
-    if state in {'inactive', 'failed'}:
+    try:
+        profile = session_profile(requested)
+    except ProfileUnavailable:
+        if paths is None:
+            raise
+        profile = None
+    if paths is not None and (profile is None or refresh or profile.paths != profile_paths(paths)):
+        # The shell (or its ExecStartPre) is the only writer. Prepare the
+        # complete profile before replacing the previous atomic snapshot.
+        paths = profile_paths(paths)
+        environment = capture_environment(requested, os.environ)
+        environment['XDG_CONFIG_HOME'] = paths.config_home
         validate_request(requested)
-        atomic_text(request_path(), json.dumps(asdict(requested)))
-    call('systemctl', '--user', 'start', LIFETIME)
+        record = dict(asdict(requested), paths=asdict(paths), environment=environment)
+        atomic_text(request_path(), json.dumps(record))
+        profile = session_profile(requested)
+    if start:
+        call('systemctl', '--user', 'start', LIFETIME)
     validate_request(requested)
-    return requested
+    return profile
 
 
 def validate_request(requested):
@@ -226,15 +295,16 @@ def hyprland_signature(compositor):
     return matches[0]
 
 
-def helper_environment(requested, manager_env):
+def capture_environment(requested, shell_env):
     validate_request(requested)
     compositor = requested.compositor
-    env = dict(manager_env)
+    env = {key: value for key, value in shell_env.items() if key in DISPLAY_ENV or is_session_env(key)}
     if requested.route == 'direct':
-        env = {key: value for key, value in env.items() if key not in DISPLAY_ENV and not is_session_env(key)}
+        env = {key: value for key, value in env.items() if key in CONFIG_ENV}
         # /proc exposes only the initial environment. PAM and XDG paths are
         # there; the compositor creates its Wayland and IPC sockets later.
-        env.update((key, value) for key, value in process_environment(compositor.pid).items() if is_session_env(key))
+        env.update((key, value) for key, value in process_environment(compositor.pid).items()
+                   if is_session_env(key) and key not in CONFIG_ENV)
         if compositor.name == 'niri':
             display = Path(compositor.socket)
             ipc = display.with_name(f'niri.{display.name}.{compositor.pid}.sock')
@@ -252,6 +322,11 @@ def helper_environment(requested, manager_env):
     return env
 
 
+def helper_environment(profile, manager_env):
+    env = {key: value for key, value in manager_env.items() if key not in DISPLAY_ENV and not is_session_env(key)}
+    return dict(env, **profile.environment)
+
+
 def notify_ready(route, compositor):
     address = os.environ['NOTIFY_SOCKET']
     if address.startswith('@'):
@@ -261,7 +336,7 @@ def notify_ready(route, compositor):
 
 
 def hold_session():
-    requested = read_request()
+    requested = session_profile().request
     compositor = requested.compositor
     pidfd = os.pidfd_open(compositor.pid)
     try:

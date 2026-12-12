@@ -5,26 +5,42 @@ import Quickshell
 import qs.Commons
 
 ShellRoot {
-  SettingsStore {
-    id: store
-    readOnlySnapshot: true
-    legacyFile: SettingsPaths.settingsFile
-    overridesDirectory: SettingsPaths.overridesDir.slice(0, -1)
-    evidencePath: ""
-    homeDirectory: Quickshell.env("HOME")
-    defaultFont: Application.font.family
-    fixedFont: "monospace"
+  id: root
+  readonly property bool resolveProfile: Quickshell.env("ATMOSPHERA_QUERY_PROFILE") === "1"
 
-    onStatusChanged: {
-      if (ready)
-        Qt.callLater(finishManagementQuery);
-      else if (status === ConfigStore.Error)
-        Qt.callLater(Qt.exit, 2);
-    }
+  function reportProfile() {
+    console.info("ATMOSPHERA_HELPER_PROFILE:" + JSON.stringify(SettingsPaths.helperProfile));
+    Qt.exit(0);
+  }
 
-    function finishManagementQuery() {
-      const manages = values.inputMethod.launchFcitx5 === true;
-      close(result => Qt.exit(result.status === "failed" ? 2 : manages ? 20 : 0));
+  Component.onCompleted: {
+    if (root.resolveProfile)
+      Qt.callLater(root.reportProfile);
+  }
+
+  Loader {
+    active: !root.resolveProfile
+    sourceComponent: SettingsStore {
+      id: store
+      readOnlySnapshot: true
+      legacyFile: Quickshell.env("ATMOSPHERA_QUERY_SETTINGS_FILE")
+      overridesDirectory: Quickshell.env("ATMOSPHERA_QUERY_OVERRIDES_DIR")
+      evidencePath: ""
+      homeDirectory: Quickshell.env("HOME")
+      defaultFont: Application.font.family
+      fixedFont: "monospace"
+
+      onStatusChanged: {
+        if (ready)
+          Qt.callLater(finishManagementQuery);
+        else if (status === ConfigStore.Error)
+          Qt.callLater(Qt.exit, 2);
+      }
+
+      function finishManagementQuery() {
+        const manages = values.inputMethod.launchFcitx5 === true;
+        close(result => Qt.exit(result.status === "failed" ? 2 : manages ? 20 : 0));
+      }
     }
   }
 }

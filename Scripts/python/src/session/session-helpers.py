@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Session-helper unit entry points and the shell's post-readiness request."""
 import argparse
+import json
 import os
 from pathlib import Path
 import sys
 import subprocess
 
-from helper_autostart import suppress_xdg_fcitx
+from helper_autostart import resolve_settings_paths, suppress_xdg_fcitx
 from helper_fcitx import exec_fcitx, niri_config, reconcile_fcitx, withdraw_fcitx
-from helper_session import (AdmissionError, DisplayUnavailable, compositor_peer, display_socket, helper_environment, hold_session,
-                            read_request, request_admission, serialize_requests)
+from helper_session import (LIFETIME, AdmissionError, DisplayUnavailable, ProfileUnavailable, call, caller_request,
+                            compositor_peer, display_socket, helper_environment, hold_session, request_admission, serialize_requests,
+                            session_profile)
 
 
 def allow_xdg_autostart(quickshell='qs'):
@@ -21,19 +23,60 @@ def allow_xdg_autostart(quickshell='qs'):
 
 
 def exec_xremap(executable):
-    env = helper_environment(read_request(), os.environ)
-    config_home = Path(env.get('XDG_CONFIG_HOME') or (Path.home() / '.config'))
-    config = config_home / 'xremap/atmosphera-xremap.yml'
+    profile = session_profile()
+    env = helper_environment(profile, os.environ)
+    config = Path(profile.paths.config_home) / 'xremap/atmosphera-xremap.yml'
     if config.is_file():
         os.execve(executable, [executable, '--watch=device', '--watch=config', os.fspath(config)], env)
 
 
+def run_bindings_apply(command):
+    # Pin before acquiring the lock: a blocked call must not rebind to the
+    # singleton's next owner. A TTY may refresh only a profile already live
+    # when it entered (and never starts a helper).
+    try:
+        expected = caller_request()
+        mode = 'graphical'
+    except (DisplayUnavailable, KeyError):
+        if os.environ.get('WAYLAND_DISPLAY') or os.environ.get('WAYLAND_SOCKET'):
+            raise
+        mode = 'tty'
+        expected = None
+    if mode == 'tty':
+        try:
+            expected = session_profile().request
+        except ProfileUnavailable:
+            pass
+
+    with serialize_requests():
+        env = dict(os.environ)
+        if expected is None:
+            mode = 'offline'
+        else:
+            profile = session_profile(expected)
+            env.update(ATMOSPHERA_APPLY_CONFIG_HOME=profile.paths.config_home,
+                       ATMOSPHERA_APPLY_SETTINGS_FILE=profile.paths.settings_file,
+                       ATMOSPHERA_APPLY_OVERRIDES_DIR=profile.paths.overrides_dir)
+            if mode == 'graphical':
+                call('systemctl', '--user', 'start', LIFETIME)
+            session_profile(expected)
+        return subprocess.run(command, env=dict(env, ATMOSPHERA_APPLY_MODE=mode), timeout=120).returncode
+
+
 def main():
+    if sys.argv[1:2] == ['apply-bindings']:
+        try:
+            return run_bindings_apply(sys.argv[2:])
+        except (AdmissionError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+            print(f'Atmosphera bindings apply: {error}', file=sys.stderr)
+            return 1
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('admit', 'hold', 'fcitx-on', 'fcitx-off', 'run-fcitx', 'run-xremap', 'xdg-autostart'))
+    parser.add_argument('action', choices=('publish-profile', 'admit', 'hold', 'fcitx-on', 'fcitx-off',
+                                           'run-fcitx', 'run-xremap', 'xdg-autostart'))
     parser.add_argument('executable', nargs='?', help='Packaged xremap executable for run-xremap')
     parser.add_argument('--niri-config', type=Path, help='Config accepted by the current niri peer')
     parser.add_argument('--quickshell', default='qs', help='Settings query executable for xdg-autostart')
+    parser.add_argument('--profile', type=json.loads, help='Paths resolved by the elected shell')
     parser.add_argument('--defer-no-display', action='store_true', help='Return 3 from admit if the caller has no live display')
     args = parser.parse_args()
     action = args.action
@@ -48,14 +91,17 @@ def main():
             exec_fcitx()
         elif action == 'run-xremap':
             exec_xremap(args.executable)
+        elif action == 'publish-profile':
+            paths = resolve_settings_paths(args.quickshell)
+            with serialize_requests():
+                request_admission(paths, start=False, refresh=True)
         else:
             with serialize_requests():
+                profile = request_admission(args.profile, start=action != 'fcitx-off')
                 if action == 'fcitx-off':
                     withdraw_fcitx()
-                else:
-                    requested = request_admission()
-                    if action == 'fcitx-on':
-                        reconcile_fcitx(requested, args.niri_config)
+                elif action == 'fcitx-on':
+                    reconcile_fcitx(profile, args.niri_config)
     except (AdmissionError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         if action == 'admit' and args.defer_no_display and isinstance(error, DisplayUnavailable):
             return 3
