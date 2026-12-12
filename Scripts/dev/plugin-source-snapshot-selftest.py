@@ -802,6 +802,22 @@ runpy.run_path(store, run_name='__main__')
         self.assertNotIn("value", outcome)
         self.assertFalse(list(self.work.rglob(".acquire-*")))
 
+    def test_split_resolve_keeps_retained_catalog_after_failed_eviction(self):
+        init_source(self.work / "source.git", ["one"])
+        with smart_http(self.work) as (server, requests):
+            url = server + "/source.git"
+            snapshot = self.worker("resolve", url)
+            cache = next((self.work / "cache").rglob(snapshot["commit"])).parent
+            blocked = cache / ("f" * 40) / "protected"
+            blocked.mkdir(parents=True)
+            os.utime(blocked.parent, (0, 0))
+            before = len(requests)
+            outcome = self.receipt("resolve", url, eviction_error=True)
+            self.assertEqual(outcome["value"], snapshot)
+            self.assertEqual((outcome["warning"]["code"], outcome["warning"]["phase"]), ("source-cache", "evict"))
+            self.assertFalse(any(b"0011command=fetch" in body for _, body in requests[before:]))
+        self.assertEqual(self.worker("catalog", json.dumps(snapshot))["plugins"][0]["id"], "one")
+
     def test_offline_stage_refuses_unavailable_payload_before_staging(self):
         init_source(self.work / "source.git", ["one"])
         with smart_http(self.work) as (server, requests):

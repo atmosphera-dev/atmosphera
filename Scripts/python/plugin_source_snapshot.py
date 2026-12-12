@@ -505,7 +505,7 @@ def acquire_repo(repo, snapshot, entries, missing, *, copy_cached, eviction_fail
 
 
 @contextmanager
-def prepare_git(source, snapshot, entries, eviction_failed):
+def prepare_git(source, snapshot, entries, eviction_failed, *, require_retained=False):
     repo = source / snapshot["commit"]
     missing = None
     copy_cached = False
@@ -524,13 +524,19 @@ def prepare_git(source, snapshot, entries, eviction_failed):
             copy_cached = True
         except SourceCacheError as error:
             print(f"source-cache: reacquiring damaged snapshot: {error}", file=sys.stderr)
-    if missing == [] and retain_cache(source, repo, None, eviction_failed):
-        os.utime(repo)
-        yield repo
-    else:
-        with acquire_repo(repo, snapshot, entries, missing, copy_cached=copy_cached,
-                          eviction_failed=eviction_failed, retain=missing != []) as acquired:
-            yield acquired
+    if missing == []:
+        pruned = retain_cache(source, repo, None, eviction_failed)
+        if pruned:
+            os.utime(repo)
+        # Maintenance failure does not unpublish a complete canonical pin.
+        if pruned or require_retained:
+            yield repo
+            return
+    with acquire_repo(repo, snapshot, entries, missing, copy_cached=copy_cached,
+                      eviction_failed=eviction_failed, retain=missing != []) as acquired:
+        if require_retained and acquired != repo:
+            raise SourceCacheError("Catalog snapshot could not be retained; use catalog-source to read it in one operation")
+        yield acquired
 
 
 def discover_git(url):
@@ -556,9 +562,7 @@ def prepared_source(request, entries, eviction_failed=None, *, require_retained=
     # lock. No QML or worker process must remember to release an on-disk lease.
     with locked_cache(url) as source:
         snapshot = request if isinstance(request, dict) else discover_git(url)
-        with prepare_git(source, snapshot, entries, eviction_failed) as repo:
-            if require_retained and repo != source / snapshot["commit"]:
-                raise SourceCacheError("Catalog snapshot could not be retained; use catalog-source to read it in one operation")
+        with prepare_git(source, snapshot, entries, eviction_failed, require_retained=require_retained) as repo:
             yield snapshot, repo
 
 
