@@ -1,9 +1,10 @@
 pragma Singleton
+import DBus 1.0
 
 import QtQuick
 import Quickshell
 import Quickshell.Io
-import DBus 1.0
+import "../../Helpers/SessionPolling.js" as Polling
 import qs.Commons
 
 // Lock actuation presence + universal lock state for the out-of-process
@@ -23,6 +24,9 @@ Singleton {
 
   readonly property bool contractAvailable: _contractAvailable
   readonly property bool locked: _locked
+  // Non-essential work yields during acquisition and recovery as well as a
+  // confirmed lock. This is not security confirmation or an unlock fact.
+  readonly property bool backgroundPollingAllowed: Polling.allowed(locked, LockOwnerService.state)
   // Corroborating session state only, never a candidate's secure ack.
   readonly property bool lockedHintAvailable: _lockedHintAvailable
 
@@ -104,7 +108,10 @@ Singleton {
     }
     _contractOwner = owner;
     if (owner !== "")
-      _contractSubscription = contractSubscription.createObject(root, {owner: owner, revision: _contractRevision});
+      _contractSubscription = contractSubscription.createObject(root, {
+                                                                  owner: owner,
+                                                                  revision: _contractRevision
+                                                                });
   }
 
   function _ownerCall(owner, revision, iface, member, args, signature, done) {
@@ -112,8 +119,15 @@ Singleton {
       done(null);
       return;
     }
-    var pending = SessionBus.asyncCall({service: owner, path: "/app/atmosphera/Locker",
-      iface: iface, member: member, arguments: args, signature: signature, autoStart: false});
+    var pending = SessionBus.asyncCall({
+                                         service: owner,
+                                         path: "/app/atmosphera/Locker",
+                                         iface: iface,
+                                         member: member,
+                                         arguments: args,
+                                         signature: signature,
+                                         autoStart: false
+                                       });
     _settle(pending, function (reply) {
       // A daemon round trip also fences a name change whose watcher delivery
       // has not run yet. A->B->A is rejected by the lifetime revision as well.
@@ -143,23 +157,33 @@ Singleton {
   // older services keep the original Lock(). complete({ok, owner, version}).
   function requestContract(requestId, complete) {
     if (!root._contractAvailable) {
-      complete({ok: false});
+      complete({
+                 ok: false
+               });
       return;
     }
     root._resolveOwner(function (owner, revision) {
       if (owner === "") {
-        complete({ok: false});
+        complete({
+                   ok: false
+                 });
         return;
       }
       root._ownerCall(owner, revision, "org.freedesktop.DBus.Properties", "Get", ["app.atmosphera.Locker1", "Version"], "ss", function (versionReply) {
         if (!versionReply) {
-          complete({ok: false});
+          complete({
+                     ok: false
+                   });
           return;
         }
         var value = versionReply && !versionReply.isError ? Number(versionReply.value) : 1;
         var version = Number.isInteger(value) && value >= 2 ? value : 1;
         root._ownerCall(owner, revision, "app.atmosphera.Locker1", version >= 2 ? "LockRequest" : "Lock", version >= 2 ? [requestId] : [], version >= 2 ? "s" : "", function (reply) {
-          complete({ok: !!reply && !reply.isError, owner: owner, version: version});
+          complete({
+                     ok: !!reply && !reply.isError,
+                     owner: owner,
+                     version: version
+                   });
         });
       });
     });
@@ -168,16 +192,24 @@ Singleton {
   // Restart reconciliation: the service's own view of one request.
   function queryContract(requestId, complete) {
     if (!root._contractAvailable) {
-      complete({ok: false});
+      complete({
+                 ok: false
+               });
       return;
     }
     root._resolveOwner(function (owner, revision) {
       if (owner === "") {
-        complete({ok: false});
+        complete({
+                   ok: false
+                 });
         return;
       }
       root._ownerCall(owner, revision, "app.atmosphera.Locker1", "RequestState", [requestId], "s", function (reply) {
-        complete({ok: !!reply && !reply.isError, owner: owner, state: reply && !reply.isError ? String(reply.value) : ""});
+        complete({
+                   ok: !!reply && !reply.isError,
+                   owner: owner,
+                   state: reply && !reply.isError ? String(reply.value) : ""
+                 });
       });
     });
   }
