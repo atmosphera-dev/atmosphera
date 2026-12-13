@@ -1,5 +1,9 @@
 .pragma library
 
+function restartDelay(failures) {
+    return 250 * Math.pow(2, Math.min(failures - 1, 5));
+}
+
 function decode(line, generation) {
     try {
         const event = JSON.parse(line);

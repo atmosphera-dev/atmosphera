@@ -5,6 +5,13 @@ import "../../../Helpers/LockerEvents.js" as Events
 TestCase {
   name: "LockerEvents"
 
+  function test_restart_backoff_remains_bounded() {
+    compare(Events.restartDelay(1), 250);
+    compare(Events.restartDelay(2), 500);
+    compare(Events.restartDelay(6), 8000);
+    compare(Events.restartDelay(20), 8000);
+  }
+
   function makeView(now) {
     return {
       descriptor: {

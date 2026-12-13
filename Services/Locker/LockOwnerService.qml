@@ -208,13 +208,15 @@ Singleton {
     }
     if (!LockerService.sessionObserved)
       LockerService.observeSession(_session);
+    if (watchRetryTimer.running)
+      return;
     if (_needsInspect) {
       inspectOnce();
       return;
     }
     var d = _view?.descriptor;
     if (d && d.phase !== "settled") {
-      if (_watchGeneration !== d.generation && (_failedGeneration !== d.generation || _watchFailures <= 1))
+      if (_watchGeneration !== d.generation)
         startWatcher(d.generation);
       else if (_watcher) {
         // A new intent (in particular a new sleep window) must not consume a
@@ -240,9 +242,12 @@ Singleton {
       _view = reply.value;
       if (_view.descriptor?.phase === "settled" || !_view.descriptor)
         reconcileView();
-      else if (_failedGeneration === _view.descriptor.generation && _watchFailures > 1)
+      else if (_failedGeneration === _view.descriptor.generation) {
+        // Reconcile any transition from the gap even when the replacement
+        // process will fail before delivering its initial snapshot.
         reconcileView();
-      else
+        Qt.callLater(pump);
+      } else
         Qt.callLater(pump);
     });
   }
@@ -251,25 +256,33 @@ Singleton {
     stopWatcher();
     _watchGeneration = generation;
     const epoch = _watchEpoch;
-    var child = OwnedProcess.open(root, ["python3", adapterPath, "watch", _session, generation], function (line) {
-      if (epoch === _watchEpoch)
-        receiveWatch(line, generation);
-    }, function (error) {
-      if (epoch !== _watchEpoch)
-        return;
-      _watcher = null;
-      _watchGeneration = "";
-      _awaitSync = 0;
-      if (_closing || _view?.descriptor?.phase === "settled")
-        return;
-      _watchFailures = _failedGeneration === generation ? _watchFailures + 1 : 1;
-      _failedGeneration = generation;
-      Logger.e("LockOwner", error || "Watcher exited before the generation settled");
-      _needsInspect = true;
-      Qt.callLater(pump);
-    });
-    if (epoch === _watchEpoch && _watchGeneration === generation)
-      _watcher = child;
+    try {
+      var child = OwnedProcess.open(root, ["python3", adapterPath, "watch", _session, generation], function (line) {
+        if (epoch === _watchEpoch)
+          receiveWatch(line, generation);
+      }, function (error) {
+        watcherExited(epoch, generation, error);
+      });
+      if (epoch === _watchEpoch && _watchGeneration === generation)
+        _watcher = child;
+    } catch (error) {
+      watcherExited(epoch, generation, String(error));
+    }
+  }
+
+  function watcherExited(epoch, generation, error) {
+    if (epoch !== _watchEpoch)
+      return;
+    _watcher = null;
+    stopWatcher();
+    if (_closing || _view?.descriptor?.phase === "settled" || _view?.descriptor?.generation !== generation)
+      return;
+    _watchFailures = _failedGeneration === generation ? _watchFailures + 1 : 1;
+    _failedGeneration = generation;
+    Logger.e("LockOwner", error || "Watcher exited before the generation settled");
+    _needsInspect = true;
+    watchRetryTimer.interval = Events.restartDelay(_watchFailures);
+    watchRetryTimer.restart();
   }
 
   function stopWatcher() {
@@ -279,6 +292,7 @@ Singleton {
     _watcher = null;
     _watchGeneration = "";
     _awaitSync = 0;
+    watchHealthyTimer.stop();
   }
 
   function receiveWatch(line, generation) {
@@ -300,6 +314,8 @@ Singleton {
       return;
     _awaitSync = 0;
     _view = view;
+    if (_failedGeneration === generation && !watchHealthyTimer.running)
+      watchHealthyTimer.start();
     reconcileView();
   }
 
@@ -807,6 +823,20 @@ Singleton {
     id: retryTimer
     interval: 100
     onTriggered: root.pump()
+  }
+
+  Timer {
+    id: watchRetryTimer
+    onTriggered: root.pump()
+  }
+
+  Timer {
+    id: watchHealthyTimer
+    interval: 30000
+    onTriggered: {
+      root._watchFailures = 0;
+      root._failedGeneration = "";
+    }
   }
 
   IpcHandler {

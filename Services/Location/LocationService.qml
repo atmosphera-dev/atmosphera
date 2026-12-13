@@ -16,8 +16,12 @@ Singleton {
   readonly property string _geocodeKey: JSON.stringify([Settings.data.location.name, Settings.data.location.autoLocate])
   property var _geocodeRetry: Retry.initial()
   property var _geocodeRequest: null
+  readonly property bool busy: isFetchingWeather || _geocodeRequest !== null
 
   on_GeocodeKeyChanged: {
+    const previous = _geocodeRequest;
+    _geocodeRequest = null;
+    previous?.xhr?.abort();
     _geocodeRetry = Retry.initial();
     Qt.callLater(update);
   }
@@ -152,7 +156,7 @@ Singleton {
       return;
     }
 
-    if (isFetchingWeather || _geocodeRequest) {
+    if (busy) {
       return;
     }
 
@@ -167,7 +171,7 @@ Singleton {
       Logger.d("Location", "Location changed from", adapter.name, "to", Settings.data.location.name);
     }
 
-    geocodeLocation(locationName, function (latitude, longitude, name, country) {
+    request.xhr = geocodeLocation(locationName, function (latitude, longitude, name, country) {
       if (!finishGeocode(request))
         return;
       _geocodeRetry = Retry.initial();
@@ -194,6 +198,8 @@ Singleton {
   }
 
   function finishGeocode(request) {
+    if (_geocodeRequest !== request)
+      return false;
     _geocodeRequest = null;
     if (request.key === _geocodeKey && request.retry === _geocodeRetry)
       return true;
@@ -207,7 +213,7 @@ Singleton {
       return;
     }
 
-    if (isFetchingWeather || _geocodeRequest) {
+    if (busy) {
       return;
     }
 
@@ -253,6 +259,7 @@ Singleton {
     };
     xhr.open("GET", geoUrl);
     xhr.send();
+    return xhr;
   }
 
   // Fetch weather data from Open-Meteo API
@@ -319,7 +326,7 @@ Singleton {
 
   // Geolocate via IP and apply the result as the current location
   function geolocateAndApply() {
-    if (isFetchingWeather || _geocodeRequest) {
+    if (busy) {
       Logger.w("Location", "Geolocate skipped, fetch already in progress");
       return;
     }

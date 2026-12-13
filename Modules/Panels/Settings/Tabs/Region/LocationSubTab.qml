@@ -65,7 +65,7 @@ ColumnLayout {
       NButton {
         text: I18n.tr("panels.location.geolocate-now-button")
         icon: Icon.currentLocation
-        enabled: !LocationService.isFetchingWeather
+        enabled: !LocationService.busy
         onClicked: LocationService.geolocateAndApply()
       }
     }

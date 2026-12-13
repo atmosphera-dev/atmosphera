@@ -1055,10 +1055,16 @@ def run_unit(args):
             record = data['units'][role]
             members = [p for p in cgroup_members(record['identity']['ControlGroup']) if p['pid'] != os.getpid()]
             events.watch_processes(members)
-            if child.poll() is not None and not any(same_process(member) for member in members):
-                result = child.returncode
-                events.loop.quit()
-                return
+            if child.poll() is not None:
+                if not members:
+                    result = child.returncode
+                    events.loop.quit()
+                    return
+                # A descendant may fork just before it exits. A membership
+                # snapshot whose processes all died is not proof of an empty
+                # cgroup; rescan rather than losing the newly forked child.
+                if not any(same_process(member) for member in members):
+                    events.queue()
             # Once a grant has escaped the wrapper, the client may already be
             # secure before publishing that fact. Never turn startup expiry
             # into an active-lock lifetime. The owner resolves in-flight fate.

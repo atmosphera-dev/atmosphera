@@ -182,8 +182,9 @@ During an active generation one owned helper watches the descriptor directory,
 systemd user units, logind and the pinned lifetimes of exact members. It emits
 changed observations, and acknowledges explicit snapshot barriers after adapter
 effects. A fresh clock sample does not itself make an observation different.
-The owner uses one-shot deadline wakes, and reconciles once on watcher exit
-before allowing one restart. The managed client watches atomic descriptor
+The owner uses one-shot deadline wakes. After watcher failure it reconciles
+with an inspect before each restart, backing off up to eight seconds while
+the generation stays active. The managed client watches atomic descriptor
 replacement for authority changes and contacts the adapter only on those changes,
 its own status events or a refused transaction. The descriptor never grants
 unlock without the private PAM transaction and its existing fences.
