@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.15.3] - 2026-12-12
+
+### 2026-12-12
+
+**Breaking**
+
+The Playground now colors its own code, so the Nix package no longer
+adds KDE's syntax highlighter; remove `playgroundSyntaxSupport` from
+Nix overrides. Wallhaven is no longer handled specially by the shell:
+it no longer offers to install the plugin or copies legacy Wallhaven
+preferences into plugin settings on installation.
+
+- Drop the optional Playground syntax package from Nix (`ca520a311`)
+- Remove the shell's Wallhaven install offer and settings import (`0f8db495d`)
+
+**Docs**
+
+The development guide now tells Nix users how to update existing
+overrides. Delete the old option rather than setting it to false.
+
+- Document the Playground Nix override removal (`40f7adea8`)
+
 ## [0.15.2] - 2026-12-12
 
 The packaged settings query works again, restoring Atmosphera's management
