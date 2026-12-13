@@ -144,7 +144,7 @@ QtObject {
     // Touch live transforms so the popup can discard a now-stale snapshot.
     for (let item = anchor; item; item = item.parent) {
       if (!Number.isFinite(item.x + item.y + item.width + item.height + item.rotation + item.scale))
-        return Qt.rect(0, 0, 0, 0);
+        return Qt.rect(0, 0, -1, -1);
     }
     const local = rect ?? Qt.rect(0, 0, anchor.width, anchor.height);
     const mapped = anchor.mapToItem(null, local);
