@@ -3,8 +3,9 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
-import qs.Commons
 import "../../Helpers/PortalPaths.js" as PortalPaths
+import qs.Commons
+import qs.Services.Locker
 
 Singleton {
   id: root
@@ -27,7 +28,7 @@ Singleton {
   property bool _editing: false
   property int _editRevision: 0
   property var _xdgFolders: ({})
-  signal refreshed()
+  signal refreshed
 
   // Parse formats as data, never source/eval user-dirs.dirs or bookmarks.
   // XBEL uses an XML parser so escaped attributes and namespaces stay intact.
@@ -103,6 +104,8 @@ print(json.dumps({'places': places + favorites, 'favorites': favorites, 'recent'
 `
 
   function refresh() {
+    if (!LockerService.backgroundPollingAllowed)
+      return;
     if (!_scanning && !scan.running) {
       _scanning = true;
       scan.editRevision = _editRevision;
@@ -111,45 +114,71 @@ print(json.dumps({'places': places + favorites, 'favorites': favorites, 'recent'
       _refreshPending = true;
   }
 
-  function isFavorite(path) { return favorites.some(entry => entry.path === path); }
-  function addFavorite(path) { _edit("add", path, 0); }
-  function removeFavorite(path) { _edit("remove", path, 0); }
-  function moveFavorite(path, direction) { _edit("move", path, direction); }
+  function isFavorite(path) {
+    return favorites.some(entry => entry.path === path);
+  }
+  function addFavorite(path) {
+    _edit("add", path, 0);
+  }
+  function removeFavorite(path) {
+    _edit("remove", path, 0);
+  }
+  function moveFavorite(path, direction) {
+    _edit("move", path, direction);
+  }
   function _edit(kind, path, direction) {
-    if (editing) return;
+    if (editing)
+      return;
     errorText = "";
     _editing = true;
     bookmarkEdit.running = true;
-    bookmarkEdit.write(JSON.stringify({kind: kind, path: path, direction: direction}));
+    bookmarkEdit.write(JSON.stringify({
+                                        kind: kind,
+                                        path: path,
+                                        direction: direction
+                                      }));
     bookmarkEdit.stdinEnabled = false;
   }
   Process {
     id: bookmarkEdit
     command: ["timeout", "5", "python3", PortalPaths.uriToPath(Qt.resolvedUrl("../../Scripts/python/file-bookmarks.py").toString()).path]
     stdinEnabled: true
-    onRunningChanged: if (!running) stdinEnabled = true
-    stdout: StdioCollector { id: editOutput }
+    onRunningChanged: if (!running)
+                        stdinEnabled = true
+    stdout: StdioCollector {
+      id: editOutput
+    }
     onExited: code => {
       var result;
-      try { result = JSON.parse(editOutput.text); } catch (error) { result = {ok: false}; }
-      if (code !== 0 || !result.ok) root.errorText = I18n.tr("widgets.file-picker.bookmark-error") + (result.error ? " " + result.error : "");
+      try {
+        result = JSON.parse(editOutput.text);
+      } catch (error) {
+        result = {
+          ok: false
+        };
+      }
+      if (code !== 0 || !result.ok)
+        root.errorText = I18n.tr("widgets.file-picker.bookmark-error") + (result.error ? " " + result.error : "");
       root._editRevision++;
       root.refresh();
     }
   }
 
-  Component.onCompleted: refresh()
   Connections {
     target: FileChooserMemory
-    function onRefreshed() { root.refresh(); }
+    function onRefreshed() {
+      root.refresh();
+    }
   }
 
   Process {
     id: scan
     property int editRevision: 0
     command: ["timeout", "5", "python3", "-c", root._scanCode, JSON.stringify(FileChooserMemory.recentEntries)]
-    stdout: StdioCollector { id: output }
-    onExited: function(code) {
+    stdout: StdioCollector {
+      id: output
+    }
+    onExited: function (code) {
       try {
         if (code !== 0)
           throw new Error("places scan failed");
@@ -161,11 +190,13 @@ print(json.dumps({'places': places + favorites, 'favorites': favorites, 'recent'
         root._xdgFolders = data.xdg;
       } catch (e) {
         Logger.w("FilePlaces", "Invalid places response");
-        if (root._editing) root.errorText = I18n.tr("widgets.file-picker.bookmark-error");
+        if (root._editing)
+          root.errorText = I18n.tr("widgets.file-picker.bookmark-error");
       } finally {
         // Completion belongs to the published filesystem snapshot, not the
         // worker's running edge. An older in-flight scan cannot finish an edit.
-        if (editRevision === root._editRevision && !bookmarkEdit.running) root._editing = false;
+        if (editRevision === root._editRevision && !bookmarkEdit.running)
+          root._editing = false;
         root._scanning = false;
         if (root._refreshPending) {
           root._refreshPending = false;
@@ -179,7 +210,9 @@ print(json.dumps({'places': places + favorites, 'favorites': favorites, 'recent'
   Timer {
     interval: 10000
     repeat: true
-    running: true
+    running: LockerService.backgroundPollingAllowed
+    // One scan at startup and on unlock, then resume the normal interval.
+    triggeredOnStart: true
     onTriggered: root.refresh()
   }
 }
