@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/LocationRetry.js" as Retry
 import qs.Commons
 
 // Location and weather service with decoupled geocoding and weather fetching.
@@ -12,6 +13,14 @@ Singleton {
   property string locationFile: Quickshell.env("ATMOSPHERA_WEATHER_FILE") || (Settings.cacheDir + "location.json")
   property int weatherUpdateFrequency: 30 * 60
   property bool isFetchingWeather: false
+  readonly property string _geocodeKey: JSON.stringify([Settings.data.location.name, Settings.data.location.autoLocate])
+  property var _geocodeRetry: Retry.initial()
+  property var _geocodeRequest: null
+
+  on_GeocodeKeyChanged: {
+    _geocodeRetry = Retry.initial();
+    Qt.callLater(update);
+  }
 
   // Talia weather
   readonly property int taliaMascotWeatherMonth: 3
@@ -135,26 +144,34 @@ Singleton {
 
   // Runs independently of weather toggle
   function updateLocation() {
-    const locationChanged = adapter.name !== Settings.data.location.name;
+    const locationName = Settings.data.location.name;
+    const locationChanged = adapter.name !== locationName;
     const needsGeocoding = (adapter.latitude === "") || (adapter.longitude === "") || locationChanged;
 
-    if (!needsGeocoding) {
+    if (!locationName || !needsGeocoding || !Retry.allowed(_geocodeRetry, Time.timestamp)) {
       return;
     }
 
-    if (isFetchingWeather) {
+    if (isFetchingWeather || _geocodeRequest) {
       return;
     }
 
-    isFetchingWeather = true;
+    const request = {
+      key: _geocodeKey,
+      retry: _geocodeRetry
+    };
+    _geocodeRequest = request;
 
     if (locationChanged) {
       root.coordinatesReady = false;
       Logger.d("Location", "Location changed from", adapter.name, "to", Settings.data.location.name);
     }
 
-    geocodeLocation(Settings.data.location.name, function (latitude, longitude, name, country) {
-      adapter.name = Settings.data.location.name;
+    geocodeLocation(locationName, function (latitude, longitude, name, country) {
+      if (!finishGeocode(request))
+        return;
+      _geocodeRetry = Retry.initial();
+      adapter.name = locationName;
       adapter.latitude = latitude.toString();
       adapter.longitude = longitude.toString();
       root.stableLatitude = adapter.latitude;
@@ -162,14 +179,26 @@ Singleton {
       root.stableName = `${name}, ${country}`;
       root.coordinatesReady = true;
 
-      isFetchingWeather = false;
-      Logger.i("Location", `Geocoded ${Settings.data.location.name}: ${root.stableLatitude}, ${root.stableLongitude}`);
+      Logger.i("Location", `Geocoded ${locationName}: ${root.stableLatitude}, ${root.stableLongitude}`);
 
       if (locationChanged) {
         adapter.weatherLastFetch = 0;
         updateWeatherData();
       }
-    }, errorCallback);
+    }, function (message, status) {
+      if (finishGeocode(request)) {
+        _geocodeRetry = Retry.failed(request.retry, status, Time.timestamp);
+        Logger.w("Location", message);
+      }
+    });
+  }
+
+  function finishGeocode(request) {
+    _geocodeRequest = null;
+    if (request.key === _geocodeKey && request.retry === _geocodeRetry)
+      return true;
+    Qt.callLater(update);
+    return false;
   }
 
   // Fetch weather data if enabled and coordinates are available
@@ -178,7 +207,7 @@ Singleton {
       return;
     }
 
-    if (isFetchingWeather) {
+    if (isFetchingWeather || _geocodeRequest) {
       return;
     }
 
@@ -197,7 +226,7 @@ Singleton {
   // Query geocoding API to convert location name to coordinates
   function geocodeLocation(locationName, callback, errorCallback) {
     if (locationName === "") {
-      isFetchingWeather = false;
+      errorCallback("No location name", 0);
       return;
     }
 
@@ -212,13 +241,13 @@ Singleton {
             if (geoData.length > 0 && geoData[0].lat != null) {
               callback(geoData[0].lat, geoData[0].lon, locationName, "");
             } else {
-              errorCallback("Location", "could not resolve location name");
+              errorCallback("Could not resolve location name", xhr.status);
             }
           } catch (e) {
-            errorCallback("Location", "Failed to parse geocoding data: " + e);
+            errorCallback("Failed to parse geocoding data: " + e, xhr.status);
           }
         } else {
-          errorCallback("Location", `Geocoding error: ${xhr.status} ${xhr.responseText}`);
+          errorCallback(`Geocoding error: ${xhr.status} ${xhr.responseText}`, xhr.status);
         }
       }
     };
@@ -290,7 +319,7 @@ Singleton {
 
   // Geolocate via IP and apply the result as the current location
   function geolocateAndApply() {
-    if (isFetchingWeather) {
+    if (isFetchingWeather || _geocodeRequest) {
       Logger.w("Location", "Geolocate skipped, fetch already in progress");
       return;
     }
