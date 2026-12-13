@@ -9,6 +9,8 @@ No operation here performs a Wayland unlock or accepts a password.
 import argparse
 import base64
 from contextlib import contextmanager
+from copy import deepcopy
+import ctypes
 import fcntl
 import json
 import os
@@ -375,8 +377,8 @@ class Session:
         data['settingsRevision'] = revision
 
 
-def observe(record):
-    current = unit_status(record['name'])
+def observe(record, status=None, observer_pid=None):
+    current = (status or unit_status)(record['name'])
     saved = record.get('identity')
     same = bool(saved and current['InvocationID'] == saved['InvocationID'])
     if saved and current['InvocationID'] and not same:
@@ -384,7 +386,7 @@ def observe(record):
     if same and current['ControlGroup'] and current['ControlGroup'] != saved['ControlGroup']:
         raise Refused('recorded invocation changed control group')
     group = saved['ControlGroup'] if saved else ''
-    members = cgroup_members(group) if group else []
+    members = [item for item in cgroup_members(group) if item['pid'] != observer_pid] if group else []
     alive = [item for item in record.get('members', []) if same_process(item)]
     gone = not members and not alive and current['ActiveState'] in ('', 'inactive', 'failed')
     if saved and group and members:
@@ -413,7 +415,7 @@ def valid_client(data, role, pid):
     if not record or not record.get('identity'):
         raise Refused('no recorded client invocation')
     identity = proc_identity(pid)
-    observation = observe(record)
+    observation = observe(record, observer_pid=os.getpid())
     if identity is None or identity not in observation['members'] or not observation['sameInvocation']:
         raise Refused('client is not in the recorded invocation')
     previous = record.get('clientIdentity')
@@ -426,12 +428,27 @@ def valid_client(data, role, pid):
 def client_reply(data, role):
     record = data['units'][role]
     return {'grant': bool(record.get('grant') and data['phase'] not in ('unlocking', 'settled')),
-            'retire': bool(record.get('retire') or data['phase'] == 'settled'),
+             'retire': bool(record.get('retire') or data['phase'] == 'settled'),
             'externalUnlocked': bool(role == 'emergency' and data['snapshot']['adapter'] != 'bundled'
                                      and data.get('sessionUnlockObserved') and not data.get('probeRaceWon')),
             'phase': data['phase'], 'generation': data['generation'],
-            'report': dict(record['reportInfo'], schema=1, session=data['session'], generation=data['generation'],
-                role=role, invocation=record['identity']['InvocationID'], identity=record['clientIdentity'])}
+             'report': dict(record['reportInfo'], schema=1, session=data['session'], generation=data['generation'],
+                 role=role, invocation=record['identity']['InvocationID'], identity=record['clientIdentity'])}
+
+
+def refresh_reports(data):
+    for role, record in data['units'].items():
+        if role in ('real', 'emergency'):
+            refresh_report(data, role, record)
+
+
+def inspect(session, data, status=None):
+    original = deepcopy(data)
+    refresh_reports(data)
+    observations = {role: observe(record, status or unit_status) for role, record in data['units'].items()}
+    if data != original:
+        session.write(data)
+    return {'descriptor': data, 'units': observations, 'now': time.monotonic()}
 
 
 def manage(job):
@@ -473,13 +490,9 @@ def manage(job):
     with session.locked(None if operation == 'inspect' else job['generation']) as data:
         if data is None:
             return {'descriptor': None, 'now': time.monotonic()}
-        for saved_role, saved_record in data['units'].items():
-            if saved_role in ('real', 'emergency'):
-                refresh_report(data, saved_role, saved_record)
         if operation == 'inspect':
-            observations = {role: observe(record) for role, record in data['units'].items()}
-            session.write(data)
-            return {'descriptor': data, 'units': observations, 'now': time.monotonic()}
+            return inspect(session, data)
+        refresh_reports(data)
         role = job.get('role')
         if operation == 'settings':
             if data['phase'] in ('unlocking', 'settled'):
@@ -554,6 +567,7 @@ def manage(job):
             pid = int(job['pid'])
             if os.getppid() != pid:
                 raise Refused('client publication must come from its own process')
+            before = deepcopy(data)
             record = valid_client(data, role, pid)
             payload = job['status']
             if payload.get('session') != data['session'] or payload.get('generation') != data['generation'] or payload.get('role') != role:
@@ -563,12 +577,12 @@ def manage(job):
             record['client']['ready'] = record['client']['ready'] and not record['client']['terminal']
             settlement = payload.get('settlement', '')
             record['client']['settlement'] = settlement if settlement in ('finished', 'retired', 'authenticated-unlock', 'authentication-revoked', 'stale-generation') else ''
-            record['client']['observedAt'] = time.monotonic()
             refresh_report(data, role, record)
             if role == 'real' and time.monotonic() >= data['deadline'] and not record['grant'] and not record.get('everSecure'):
                 record['retire'] = True
-            session.write(data)
-            return client_reply(data, role)
+            if data != before:
+                session.write(data)
+            return dict(client_reply(data, role), descriptorPath=str(session.path))
         if operation == 'grant':
             record = data['units'][role]
             if data['phase'] in ('unlocking', 'settled') or record['retire']:
@@ -765,6 +779,261 @@ def manage(job):
         raise Refused('unknown locker management operation')
 
 
+class LockerEvents:
+    """Subscribe before reading. File names survive atomic replacement."""
+
+    def __init__(self, session, changed):
+        import dbus
+        import dbus.mainloop.glib
+        from gi.repository import GLib
+
+        self.dbus = dbus
+        self.glib = GLib
+        self.loop = GLib.MainLoop()
+        self.session = session
+        self.changed = changed
+        self.pending = False
+        self.failed = False
+        self.processes = {}
+        self.names = {session.path.name}
+        self.session_removed = False
+        self.logind_path = None
+        dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+        self.system = dbus.SystemBus()
+        self.system.add_signal_receiver(self.session_signal, signal_name='PropertiesChanged',
+            dbus_interface='org.freedesktop.DBus.Properties', bus_name='org.freedesktop.login1', path_keyword='path')
+        self.system.add_signal_receiver(self.session_end, signal_name='SessionRemoved',
+            dbus_interface='org.freedesktop.login1.Manager', bus_name='org.freedesktop.login1',
+            path='/org/freedesktop/login1')
+        self.system.watch_name_owner('org.freedesktop.login1', self.logind_owner)
+        self.inotify = self.watch_directory()
+        self.watch_fd(self.inotify, self.files_changed)
+
+    def call(self, bus, name, path, interface, method, signature='', args=()):
+        return bus.call_blocking(name, path, interface, method, signature, args, timeout=2)
+
+    def session_state(self):
+        if self.session_removed:
+            return 'closing'
+        try:
+            if self.logind_path is None:
+                self.logind_path = self.call(self.system, 'org.freedesktop.login1', '/org/freedesktop/login1',
+                    'org.freedesktop.login1.Manager', 'GetSession', 's', (self.session.session,))
+            return str(self.call(self.system, 'org.freedesktop.login1', self.logind_path,
+                'org.freedesktop.DBus.Properties', 'Get', 'ss', ('org.freedesktop.login1.Session', 'State')))
+        except self.dbus.DBusException:
+            # Inconclusive evidence never stops a live lock holder.
+            return None
+
+    def logind_owner(self, _owner):
+        self.logind_path = None
+        self.queue()
+
+    def session_signal(self, iface, values, invalidated, path):
+        if (iface == 'org.freedesktop.login1.Session' and path == self.logind_path
+                and ('State' in values or 'State' in invalidated)):
+            self.queue()
+
+    def session_end(self, session, path):
+        if session == self.session.session and path == self.logind_path:
+            self.session_removed = True
+            self.queue()
+
+    def watch_directory(self):
+        libc = ctypes.CDLL(None, use_errno=True)
+        fd = libc.inotify_init1(os.O_CLOEXEC | os.O_NONBLOCK)
+        if fd < 0:
+            raise OSError(ctypes.get_errno(), 'cannot initialize locker inotify')
+        # CLOSE_WRITE (non-atomic report fixtures), MOVED_FROM/TO, DELETE,
+        # DELETE_SELF, MOVE_SELF. Overflow also demands a fresh snapshot.
+        if libc.inotify_add_watch(fd, os.fsencode(self.session.root), 0xFC8) < 0:
+            error = ctypes.get_errno()
+            os.close(fd)
+            raise OSError(error, 'cannot watch the locker runtime directory')
+        return fd
+
+    def watch_fd(self, fd, callback):
+        glib = self.glib
+        return glib.unix_fd_add_full(glib.PRIORITY_DEFAULT, fd,
+            glib.IO_IN | glib.IO_HUP | glib.IO_ERR, callback)
+
+    def files_changed(self, fd, condition):
+        if condition & (self.glib.IO_HUP | self.glib.IO_ERR):
+            self.fail('locker directory watch failed')
+            return False
+        header = struct.Struct('iIII')
+        while True:
+            try:
+                batch = os.read(fd, 65536)
+            except BlockingIOError:
+                break
+            offset = 0
+            while offset < len(batch):
+                _, mask, _, size = header.unpack_from(batch, offset)
+                offset += header.size
+                name = os.fsdecode(batch[offset:offset + size].split(b'\0', 1)[0])
+                offset += size
+                if mask & (0x400 | 0x800 | 0x8000):  # watch lost
+                    self.fail('locker runtime directory disappeared')
+                    return False
+                if mask & 0x4000 or name in self.names:  # queue overflow or known atomic publish
+                    self.queue()
+        return True
+
+    def watch_processes(self, identities):
+        keys = {(item['pid'], item['start']) for item in identities if item is not None}
+        for key in self.processes.keys() - keys:
+            fd, source = self.processes.pop(key)
+            self.glib.source_remove(source)
+            os.close(fd)
+        for key in keys - self.processes.keys():
+            pid, start = key
+            try:
+                fd = os.pidfd_open(pid)
+            except ProcessLookupError:
+                continue
+            if not same_process({'pid': pid, 'start': start}):
+                os.close(fd)
+                continue
+
+            def exited(fd, _condition, key=key):
+                self.processes.pop(key)
+                os.close(fd)
+                self.queue()
+                return False
+
+            self.processes[key] = (fd, self.watch_fd(fd, exited))
+
+    def fail(self, error):
+        print(f'locker events: {error}', file=sys.stderr)
+        self.failed = True
+        self.loop.quit()
+
+    def queue(self):
+        if not self.pending:
+            self.pending = True
+            self.glib.idle_add(self.dispatch)
+
+    def dispatch(self):
+        self.pending = False
+        try:
+            self.changed()
+        except (OSError, ValueError, KeyError, Refused, subprocess.SubprocessError, self.dbus.DBusException) as error:
+            self.fail(error)
+        return False
+
+    def run(self):
+        self.queue()
+        self.loop.run()
+        return int(self.failed)
+
+
+SYSTEMD_NAME = 'org.freedesktop.systemd1'
+SYSTEMD_PATH = '/org/freedesktop/systemd1'
+
+
+class UnitEvents:
+    def __init__(self, events, session):
+        self.events = events
+        self.bus = events.dbus.SessionBus()
+        self.names = {session.name(role) for role in ('real', 'emergency', 'prehook', 'lockhook', 'unlockhook')}
+        self.paths = set()
+        for member in ('UnitNew', 'UnitRemoved'):
+            self.bus.add_signal_receiver(self.unit_event, signal_name=member,
+                dbus_interface=SYSTEMD_NAME + '.Manager', bus_name=SYSTEMD_NAME, path=SYSTEMD_PATH)
+        self.bus.add_signal_receiver(self.properties_changed, signal_name='PropertiesChanged',
+            dbus_interface='org.freedesktop.DBus.Properties', bus_name=SYSTEMD_NAME, path_keyword='path')
+        self.call(SYSTEMD_PATH, SYSTEMD_NAME + '.Manager', 'Subscribe')
+
+    def call(self, path, interface, method, signature='', args=()):
+        return self.events.call(self.bus, SYSTEMD_NAME, path, interface, method, signature, args)
+
+    def unit_event(self, name, _path):
+        if name in self.names:
+            self.events.queue()
+
+    def properties_changed(self, _iface, values, invalidated, path):
+        if path in self.paths and any(key in values or key in invalidated for key in FIELDS):
+            self.events.queue()
+
+    def status(self, name):
+        try:
+            path = self.call(SYSTEMD_PATH, SYSTEMD_NAME + '.Manager', 'GetUnit', 's', (name,))
+            self.paths.add(path)
+            get = 'org.freedesktop.DBus.Properties'
+            values = self.call(path, get, 'GetAll', 's', (SYSTEMD_NAME + '.Unit',))
+            values.update(self.call(path, get, 'GetAll', 's', (SYSTEMD_NAME + '.Service',)))
+        except self.events.dbus.DBusException as error:
+            if error.get_dbus_name() not in (SYSTEMD_NAME + '.NoSuchUnit', 'org.freedesktop.DBus.Error.UnknownObject'):
+                raise
+            values = {}
+        identity = bytes(values.get('InvocationID', ())).hex()
+        values['InvocationID'] = identity if identity.strip('0') else ''
+        return {key: str(values.get(key, '')) for key in FIELDS}
+
+
+def watch_update(previous, current):
+    """A fresh monotonic sample alone isn't a different observation."""
+    facts = {key: value for key, value in current.items() if key != 'now'}
+    return facts, facts != previous
+
+
+def watch_generation(session_id, generation):
+    session = Session(session_id)
+    previous = None
+    pending_syncs = []
+
+    def publish():
+        nonlocal previous
+        if events.session_state() == 'closing':
+            print(json.dumps({'event': 'closing', 'generation': generation}), flush=True)
+            events.loop.quit()
+            return
+        with session.locked() as data:
+            if not data or data['generation'] != generation:
+                events.loop.quit()
+                return
+            units.paths.clear()
+            records = data['units'].values()
+            events.names = {session.path.name, *(Path(record['reportInfo']['path']).name
+                for record in records if record.get('reportInfo'))}
+            # Subscribe to exact client/descendant death before refreshing the
+            # protocol outcome, even when systemd's unit remains active.
+            events.watch_processes([item for record in records for item in
+                [record.get('clientIdentity'), *record.get('members', []),
+                 *cgroup_members(record['identity']['ControlGroup'])]])
+            view = inspect(session, data, units.status)
+        previous, changed = watch_update(previous, view)
+        if changed or pending_syncs:
+            print(json.dumps({'event': 'snapshot', 'generation': generation, 'value': view,
+                'sync': pending_syncs[-1] if pending_syncs else None}, separators=(',', ':')), flush=True)
+        pending_syncs.clear()
+        if view['descriptor']['phase'] == 'settled':
+            events.loop.quit()
+
+    events = LockerEvents(session, publish)
+    units = UnitEvents(events, session)
+    buffer = b''
+
+    def receive(fd, condition):
+        nonlocal buffer
+        if condition & events.glib.IO_IN:
+            chunk = os.read(fd, 4096)
+            if chunk:
+                buffer += chunk
+                while b'\n' in buffer:
+                    line, buffer = buffer.split(b'\n', 1)
+                    if line.isdigit() and len(line) <= 12:
+                        pending_syncs.append(int(line))
+                events.queue()
+                return True
+        events.loop.quit()
+        return False
+
+    events.watch_fd(sys.stdin.fileno(), receive)
+    return events.run()
+
+
 def run_unit(args):
     session = Session(os.environ['ATMOSPHERA_LOCK_SESSION'])
     role = os.environ['ATMOSPHERA_LOCK_ROLE']
@@ -777,37 +1046,60 @@ def run_unit(args):
         if record['identity']['InvocationID'] != os.environ.get('INVOCATION_ID'):
             raise Refused('wrapper invocation does not match its launch record')
     child = subprocess.Popen(args.command)
-    last_session_check = time.monotonic()
-    while True:
-        child.poll()
+    result = 0
+    expiry = None
+
+    def check():
+        nonlocal result, expiry
         with session.locked(args.generation) as data:
             record = data['units'][role]
             members = [p for p in cgroup_members(record['identity']['ControlGroup']) if p['pid'] != os.getpid()]
-            if not members:
-                return child.returncode or 0
+            events.watch_processes(members)
+            if child.poll() is not None and not any(same_process(member) for member in members):
+                result = child.returncode
+                events.loop.quit()
+                return
             # Once a grant has escaped the wrapper, the client may already be
             # secure before publishing that fact. Never turn startup expiry
             # into an active-lock lifetime. The owner resolves in-flight fate.
-            expired = (args.deadline is not None and time.monotonic() >= args.deadline
-                       and not record['grant'] and not record.get('everSecure'))
+            deadline = args.deadline if not record['grant'] and not record.get('everSecure') else None
+            expired = deadline is not None and time.monotonic() >= deadline
             cancelled = (record['retire'] and not record.get('everSecure')) or data['phase'] == 'settled'
-        if expired or cancelled:
+        if expired or cancelled or events.session_state() == 'closing':
             command(['systemctl', '--user', 'stop', '--no-block', session.name(role)])
-        if time.monotonic() - last_session_check >= 1:
-            last_session_check = time.monotonic()
-            try:
-                result = command(['loginctl', 'show-session', session.session, '-p', 'State', '--value'], check=False)
-            except (OSError, subprocess.SubprocessError):
-                result = None
-            if result is not None and result.returncode == 0 and result.stdout.strip() == 'closing':
-                command(['systemctl', '--user', 'stop', '--no-block', session.name(role)])
-        time.sleep(.1)
+            return
+        if expiry is not None:
+            events.glib.source_remove(expiry)
+            expiry = None
+        if deadline is not None:
+            def expire():
+                nonlocal expiry
+                expiry = None
+                events.queue()
+                return False
+
+            expiry = events.glib.timeout_add(max(1, int((deadline - time.monotonic()) * 1000) + 1), expire)
+
+    events = LockerEvents(session, check)
+    # An owned, unreaped direct child has a pin even if it exited during setup.
+    # Its pidfd is separate from later exact descendant lifetimes.
+    child_fd = os.pidfd_open(child.pid)
+    def child_exited(fd, _condition):
+        os.close(fd)
+        events.queue()
+        return False
+
+    events.watch_fd(child_fd, child_exited)
+    return events.run() or result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='mode', required=True)
     sub.add_parser('manage')
+    watcher = sub.add_parser('watch')
+    watcher.add_argument('session')
+    watcher.add_argument('generation')
     sub.add_parser('prepare-report')
     retire = sub.add_parser('retire-report')
     retire.add_argument('path')
@@ -836,6 +1128,8 @@ def main():
                 path.unlink(missing_ok=True)
             print(json.dumps({'ok': True, 'value': None}, separators=(',', ':')))
             return 0
+        if args.mode == 'watch':
+            return watch_generation(args.session, args.generation)
         if args.mode == 'run':
             args.deadline = None if args.deadline == 'none' else float(args.deadline)
             if args.command_encoded is not None:

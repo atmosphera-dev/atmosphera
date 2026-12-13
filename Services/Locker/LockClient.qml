@@ -1,7 +1,7 @@
+import DBus 1.0
 import QtQuick
 import Quickshell
 import Quickshell.Io
-import DBus 1.0
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
 
 // Process-local protocol lifetime, shared by the full and emergency lockers.
@@ -28,6 +28,10 @@ Scope {
   property bool _syncPending: false
   property bool _syncDirty: false
   property bool _authPending: false
+  property bool _syncRetry: false
+  property bool _authRetry: false
+  property string _descriptorPath: ""
+  property string _descriptorAuthority: ""
   property string _settlement: ""
   property var _reportInfo: null
   property int _reportSequence: 0
@@ -47,7 +51,11 @@ Scope {
   signal nativeReported(string event)
 
   function contractError(name, message) {
-    return {dbusError: true, name: "app.atmosphera.Locker1.Error." + name, message: message};
+    return {
+      dbusError: true,
+      name: "app.atmosphera.Locker1.Error." + name,
+      message: message
+    };
   }
 
   function contractState(requestId) {
@@ -67,7 +75,9 @@ Scope {
     next[requestId] = endpoint.secure ? "secure" : "pending";
     _contractRequests = next;
     if (next[requestId] === "secure")
-      Qt.callLater(function () { root.emitContract("secured", requestId); });
+      Qt.callLater(function () {
+        root.emitContract("secured", requestId);
+      });
   }
 
   function emitContract(kind, requestId) {
@@ -118,7 +128,9 @@ Scope {
         Qt.quit();
         return;
       }
-      reply.finished.connect(function () { Qt.quit(); });
+      reply.finished.connect(function () {
+        Qt.quit();
+      });
       if (reply.isFinished)
         Qt.quit();
     });
@@ -134,8 +146,13 @@ Scope {
   function prepareStandaloneReport() {
     OwnedProcess.run(root, ["python3", reportHelper, "prepare-report"], "", function (result) {
       var reply;
-      try { reply = JSON.parse(result.stdout); }
-      catch (error) { reply = {ok: false}; }
+      try {
+        reply = JSON.parse(result.stdout);
+      } catch (error) {
+        reply = {
+          ok: false
+        };
+      }
       if (!reply.ok) {
         finish("report-unavailable");
         return;
@@ -151,8 +168,11 @@ Scope {
       return false;
     if (event === "locked")
       _reportEverSecure = true;
-    var report = Object.assign({}, _reportInfo, {event: event, sequence: ++_reportSequence,
-      everSecure: _reportEverSecure});
+    var report = Object.assign({}, _reportInfo, {
+                                 event: event,
+                                 sequence: ++_reportSequence,
+                                 everSecure: _reportEverSecure
+                               });
     delete report.path;
     _reportSaved = false;
     nativeReport.setText(JSON.stringify(report));
@@ -261,13 +281,24 @@ Scope {
   }
 
   function callAdapter(operation, extra, complete) {
-    var job = {operation: operation, session: session, generation: generation,
-      role: role, pid: Quickshell.processId};
+    var job = {
+      operation: operation,
+      session: session,
+      generation: generation,
+      role: role,
+      pid: Quickshell.processId
+    };
     Object.assign(job, extra || {});
     OwnedProcess.run(root, ["python3", adapter, "manage"], JSON.stringify(job), function (result) {
       var reply;
-      try { reply = JSON.parse(result.stdout); }
-      catch (error) { reply = {ok: false, error: "Locker adapter did not return a result"}; }
+      try {
+        reply = JSON.parse(result.stdout);
+      } catch (error) {
+        reply = {
+          ok: false,
+          error: "Locker adapter did not return a result"
+        };
+      }
       complete(reply);
     });
   }
@@ -280,12 +311,16 @@ Scope {
       _authPending = false;
       if (_terminal || _retiring)
         return;
+      _authRetry = false;
       if (reply.ok && reply.value.unlock)
         completeAuthentication();
       else if (reply.ok && reply.value.retire)
         finish("authentication-revoked");
-      // A failed stop/identity barrier never authorizes unlock. The timer
-      // retries the same private successful-PAM transaction, not PAM itself.
+      else {
+        // Retry only a refused private transaction, never PAM itself.
+        _authRetry = true;
+        adapterRetry.start();
+      }
     });
   }
 
@@ -298,57 +333,115 @@ Scope {
     _syncDirty = false;
     _syncPending = true;
     var snapshot = JSON.parse(status());
-    callAdapter("client", {status: snapshot}, function (reply) {
-      _syncPending = false;
-      if (snapshot.terminal) {
-        Qt.quit();
-        return;
+    callAdapter("client", {
+                  status: snapshot
+                }, function (reply) {
+                  _syncPending = false;
+                  if (snapshot.terminal) {
+                    Qt.quit();
+                    return;
+                  }
+                  if (reply.ok && reply.value.generation === generation) {
+                    _syncRetry = false;
+                    if (_descriptorPath === "" && reply.value.descriptorPath) {
+                      _descriptorPath = reply.value.descriptorPath;
+                      // Read once after arming the watch: a grant could have arrived
+                      // between the initial receipt and the first subscription.
+                      Qt.callLater(synchronize);
+                    }
+                    configureReport(reply.value.report);
+                    _granted = reply.value.grant;
+                    if (reply.value.retire)
+                      retire(session, generation);
+                    else if (reply.value.externalUnlocked && !_requested)
+                      finish("retired");
+                    else if (_granted && prepared && !_requested)
+                      acquire(session, generation);
+                  } else if (reply.error === "stale locker generation") {
+                    finish("stale-generation");
+                  } else {
+                    _syncRetry = true;
+                    adapterRetry.start();
+                  }
+                  if (_syncDirty)
+                    Qt.callLater(synchronize);
+                });
+  }
+
+  // This is only a notification filter. The adapter still validates the
+  // inhabiting process and returns the actual grant/retirement decision.
+  function observeDescriptor() {
+    var key = "invalid";
+    try {
+      const d = JSON.parse(descriptorWatch.text());
+      if (d.session === session && d.generation === generation) {
+        const record = d.units[role];
+        key = JSON.stringify([d.phase, record?.identity?.InvocationID, record?.grant, record?.retire, d.sessionUnlockObserved === true && !d.probeRaceWon]);
       }
-      if (reply.ok && reply.value.generation === generation) {
-        configureReport(reply.value.report);
-        _granted = reply.value.grant;
-        if (reply.value.retire)
-          retire(session, generation);
-        else if (reply.value.externalUnlocked && !_requested)
-          finish("retired");
-        else if (_granted && prepared && !_requested)
-          acquire(session, generation);
-      } else if (reply.error === "stale locker generation") {
-        finish("stale-generation");
-      }
-      if (_syncDirty)
-        Qt.callLater(synchronize);
-    });
+    } catch (error) {
+      // Missing/replaced descriptors still prompt the adapter to check identity.
+    }
+    if (key !== _descriptorAuthority) {
+      _descriptorAuthority = key;
+      Qt.callLater(synchronize);
+    }
   }
 
   function status() {
-    return JSON.stringify({session: session, generation: generation, role: role,
-      ready: prepared, requested: _requested, locked: endpoint.locked,
-      secure: endpoint.secure, terminal: _terminal,
-      authenticated: _authenticated, retiring: _retiring, settlement: _settlement});
+    return JSON.stringify({
+                            session: session,
+                            generation: generation,
+                            role: role,
+                            ready: prepared,
+                            requested: _requested,
+                            locked: endpoint.locked,
+                            secure: endpoint.secure,
+                            terminal: _terminal,
+                            authenticated: _authenticated,
+                            retiring: _retiring,
+                            settlement: _settlement
+                          });
   }
 
   onChanged: synchronize()
 
+  FileView {
+    id: descriptorWatch
+    path: root._descriptorPath
+    watchChanges: path !== "" && !root.terminal
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: root.observeDescriptor()
+    onLoadFailed: root.observeDescriptor()
+  }
+
   Timer {
-    interval: root.endpoint.secure ? 500 : 100
-    running: root.adapter !== "" && !root.terminal
-    repeat: true
+    id: adapterRetry
+    interval: 100
     onTriggered: {
-      root.synchronize();
-      if (root._authenticated)
+      if (root.terminal)
+        return;
+      if (root._syncRetry)
+        root.synchronize();
+      if (root._authRetry)
         root.fenceAuthentication();
     }
   }
 
   Connections {
     target: root.endpoint
-    function onLockStateChanged() { root.observe(); }
-    function onSecureStateChanged() { root.observeNative(); }
+    function onLockStateChanged() {
+      root.observe();
+    }
+    function onSecureStateChanged() {
+      root.observeNative();
+    }
   }
   Connections {
     target: root.auth
-    function onUnlocked() { root.authenticate(); }
+    function onUnlocked() {
+      root.authenticate();
+    }
   }
 
   onPreparedChanged: {
@@ -418,8 +511,14 @@ Scope {
 
   IpcHandler {
     target: "locker"
-    function status(): string { return root.status(); }
-    function acquire(session: string, generation: string): bool { return root.acquire(session, generation); }
-    function retire(session: string, generation: string): bool { return root.retire(session, generation); }
+    function status(): string {
+      return root.status();
+    }
+    function acquire(session: string, generation: string): bool {
+      return root.acquire(session, generation);
+    }
+    function retire(session: string, generation: string): bool {
+      return root.retire(session, generation);
+    }
   }
 }

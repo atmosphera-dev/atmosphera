@@ -168,8 +168,8 @@ any recovery probe. Observations are indexed by request and unique sender.
 Sleep transitions reach the adapter in arrival order, so a resume and the next
 sleep both arrive even while the owner is busy; a new window is never taken for
 a retry. A refused transition goes back in front of newer ones, except a refused
-start that a newer resume already superseded. Adapter failures retry
-on the existing owner timer, not a callback spin loop.
+start that a newer resume already superseded. Adapter failures schedule one-shot
+retries instead of returning to a periodic inspect loop.
 `locker-owner-progress-proof.py` exercises these actual-owner receipt boundaries;
 it does not establish native locking or authentication.
 
@@ -177,6 +177,16 @@ it does not establish native locking or authentication.
 Its startup bound covers ungranted preparation while the main shell is absent;
 it never infers successful unlock from process death. Client protocol refusal
 or terminal settlement stops local auth/resource work and exits the client.
+
+During an active generation one owned helper watches the descriptor directory,
+systemd user units, logind and the pinned lifetimes of exact members. It emits
+changed observations, and acknowledges explicit snapshot barriers after adapter
+effects. A fresh clock sample does not itself make an observation different.
+The owner uses one-shot deadline wakes, and reconciles once on watcher exit
+before allowing one restart. The managed client watches atomic descriptor
+replacement for authority changes and contacts the adapter only on those changes,
+its own status events or a refused transaction. The descriptor never grants
+unlock without the private PAM transaction and its existing fences.
 
 ## Diagnostics
 

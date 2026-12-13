@@ -29,6 +29,7 @@ Helpers/I18nState.js
 Helpers/ImageBytes.js
 Helpers/ImageTextSources.js
 Helpers/ImageTypes.js
+Helpers/LockerEvents.js
 Helpers/LockerLifecycle.js
 Helpers/LockerSettingsInput.js
 Helpers/ImageFill.js
