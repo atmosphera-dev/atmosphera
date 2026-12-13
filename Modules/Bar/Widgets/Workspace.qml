@@ -95,6 +95,10 @@ Item {
   readonly property int iconSize: root.pluginApi.theme.toOdd(baseItemSize * iconScale)
   readonly property real textRatio: 0.50
 
+  function windowAnchorKey(win): string {
+    return win && win.id !== undefined && win.id !== null ? String(win.id) : "";
+  }
+
   // Helper to get the current window object from ID
   function getWindowById(windowId) {
     if (!windowId)
@@ -703,7 +707,7 @@ Item {
             id: groupedTaskbarItem
 
             required property var modelData
-            readonly property var presentationIdentity: modelData
+            readonly property string presentationIdentity: root.windowAnchorKey(modelData)
             readonly property bool isFocused: modelData?.isFocused ?? false
 
             width: root.iconSize

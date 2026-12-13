@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import Quickshell
+import "../../Helpers/PresentationIdentity.js" as PresentationIdentity
 import "PluginViewLayout.js" as ViewLayout
 import qs.Commons
 import qs.Modules.Tooltip
@@ -42,8 +43,16 @@ QtObject {
     required property var checkCurrent
     required property var retire
     readonly property bool current: checkCurrent(requester, anchor, anchorIdentity)
+    property bool _identityWarned: false
 
     onCurrentChanged: retire(origin)
+
+    function warnInvalidIdentity(value): void {
+      if (_identityWarned || value === null || value === undefined || PresentationIdentity.isValidExplicitIdentity(value))
+        return;
+      _identityWarned = true;
+      Logger.w("TooltipAnchor", "presentationIdentity must be a scalar or live QObject; plain JS snapshots are unsupported");
+    }
   }
 
   property Component _originFactory: Component {
@@ -70,12 +79,14 @@ QtObject {
   }
 
   function isTipOriginCurrent(requester: Item, anchor: Item, anchorIdentity: var): bool {
-    return Settings.data.ui.tooltipsEnabled && accepts(api, requester) && contains(anchor) && identity(anchor) === anchorIdentity;
+    return Settings.data.ui.tooltipsEnabled && accepts(api, requester) && contains(anchor) && ("presentationIdentity" in anchor ? PresentationIdentity.sameExplicitIdentity(anchorIdentity, identity(anchor)) : anchorIdentity === null);
   }
 
   function retireStaleTip(origin: TipOrigin): void {
-    if (_tipOrigin === origin && !origin.current)
+    if (_tipOrigin === origin && !origin.current) {
+      origin.warnInvalidIdentity(identity(origin.anchor));
       retireTip();
+    }
   }
 
   function contains(item): bool {
@@ -129,11 +140,13 @@ QtObject {
       return true;
     }
     retireTip();
+    const anchorIdentity = identity(target);
     const origin = _originFactory.createObject(root, {
                                                  requester: item,
                                                  anchor: target,
-                                                 anchorIdentity: identity(target)
+                                                 anchorIdentity: anchorIdentity
                                                }) as TipOrigin;
+    origin?.warnInvalidIdentity(anchorIdentity);
     if (!origin?.current) {
       origin?.destroy();
       return false;
