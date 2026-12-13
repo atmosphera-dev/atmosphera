@@ -3,8 +3,6 @@
   extraPackages ? [ ],
   # Optional QtPdf renderer for PDF preview in the file chooser.
   pdfPreviewSupport ? false,
-  # Optional QML syntax colors in the Playground editor.
-  playgroundSyntaxSupport ? false,
   runtimeDeps ? [
     quickshell
     brightnessctl
@@ -24,7 +22,6 @@
   stdenvNoCC,
   # build
   qt6,
-  kdePackages,
   quickshell,
   configqml,
   dbusqml,
@@ -125,8 +122,7 @@ stdenvNoCC.mkDerivation {
     qt6.qtbase
     qt6.qtmultimedia
   ]
-  ++ lib.optional pdfPreviewSupport qt6.qtwebengine
-  ++ lib.optional playgroundSyntaxSupport kdePackages.syntax-highlighting;
+  ++ lib.optional pdfPreviewSupport qt6.qtwebengine;
 
   installPhase = ''
     mkdir -p $out/share/atmosphera $out/bin
