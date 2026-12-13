@@ -31,13 +31,10 @@ preview that owns them.
 **Features**
 
 Language changes now take effect without stopping the shell. Plugins can
-read whether their bar uses a capsule and outline. The wallpaper panel can
-offer the Wallhaven plugin to users with saved Wallhaven preferences when
-the plugin is available in the official catalog.
+read whether their bar uses a capsule and outline.
 
 - Apply language changes without restarting (`f5f62b551`)
 - Report bar capsule and outline settings to plugins (`97c3dce75`)
-- Offer the Wallhaven wallpaper plugin on upgrade (`69a802226`)
 
 **Tests**
 
