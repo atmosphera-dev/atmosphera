@@ -14,11 +14,18 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Require a release tag
+        run: |
+          if [ "$GITHUB_REF_TYPE" != tag ]; then
+            echo "Select a release tag when dispatching this workflow." >&2
+            exit 1
+          fi
+
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0 # needed so git describe/git log can see full history and tags
-          fetch-tags: true # tag objects must be present for the tag-body release-notes path below
+          fetch-depth: 0
+          fetch-tags: true
 
       - name: Create release archive
         run: |
@@ -38,29 +45,8 @@ jobs:
 
       - name: Generate release notes
         run: |
-          set -euo pipefail
-          TAG_BODY=$(git tag -l --format='%(contents:body)' "${GITHUB_REF_NAME}")
-          if [ -n "${TAG_BODY}" ]; then
-            echo "${TAG_BODY}" > release_notes.md
-          else
-            PREV_TAG=$(git describe --tags --abbrev=0 "${GITHUB_REF}^" 2>/dev/null || true)
-            if [ -z "${PREV_TAG:-}" ]; then
-              PREV_TAG=$(git tag --sort=-version:refname | grep -v "^${GITHUB_REF_NAME}$" | head -n1 || true)
-            fi
-            if [ -z "${PREV_TAG:-}" ]; then
-              RANGE="$(git rev-list --max-parents=0 HEAD)..${GITHUB_REF_NAME}"
-              SINCE_LABEL="initial"
-            else
-              RANGE="${PREV_TAG}..${GITHUB_REF_NAME}"
-              SINCE_LABEL="${PREV_TAG}"
-            fi
-            echo "# Release ${GITHUB_REF_NAME}" > release_notes.md
-            echo "" >> release_notes.md
-            echo "## Changes since ${SINCE_LABEL}" >> release_notes.md
-            echo "" >> release_notes.md
-            git log --max-count=200 ${RANGE} --pretty=format:"- %s (%an)" >> release_notes.md
-            echo "" >> release_notes.md
-          fi
+          python3 Scripts/release/extract-release-notes.py \
+            "$GITHUB_REF_NAME" release_notes.md --expected-commit "$GITHUB_SHA"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v1
@@ -71,3 +57,12 @@ jobs:
           body_path: release_notes.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify published release notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${GITHUB_REF_NAME}" \
+            | jq -je '.body | strings' \
+            | cmp release_notes.md -
