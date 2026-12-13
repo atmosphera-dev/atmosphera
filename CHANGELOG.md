@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.15.4] - 2026-12-13
+
+### 2026-12-13
+
+**Fix**
+
+Locking the desktop no longer starts a stream of background processes or
+rewrites the lock descriptor while idle. The shell reconnects to lock state
+after watcher failures and pauses non-essential polling while locked. Location
+lookups stop retrying on HTTP 403 until the location setting changes and back
+off after other errors.
+
+- Observe lock state changes instead of polling (`33a216a29`)
+- Pause background pollers while locked (`7659b1ab2`)
+- Stop retrying rejected geocoding requests (`71c096c5a`)
+- Recover from repeated lock watcher failures (`a342a38a5`)
+- Reconcile uncertain lock-start receipts and logout observations (`d2dd03338`)
+
 ## [0.15.3] - 2026-12-12
 
 ### 2026-12-12
