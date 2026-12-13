@@ -80,6 +80,8 @@ nix build github:atmosphera-dev/atmosphera
 ./result/bin/atmosphera
 ```
 
+`playgroundSyntaxSupport` was removed; the Playground colours code itself now. Remove the setting from overrides.
+
 ## Run
 
 ```sh
