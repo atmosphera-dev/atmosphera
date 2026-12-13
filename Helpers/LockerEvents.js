@@ -1,5 +1,9 @@
 .pragma library
 
+function committedBegin(pending, descriptor) {
+    return !!descriptor && descriptor.generation !== pending.previousGeneration && descriptor.beginAttempt === pending.attempt;
+}
+
 function restartDelay(failures) {
     return 250 * Math.pow(2, Math.min(failures - 1, 5));
 }

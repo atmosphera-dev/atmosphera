@@ -483,6 +483,8 @@ def manage(job):
                     'probeEvents': {}, 'sleepWindow': 1 if job['snapshot'].get('sleepWindow') else 0,
                     'sleepWindowActive': job['snapshot'].get('sleepWindow') is True,
                     'probeRaceWon': False}
+            if isinstance(job.get('attempt'), str):
+                data['beginAttempt'] = job['attempt']
             if job.get('settingsJson') is not None:
                 session.write_settings(data, job['settingsJson'])
             session.write(data)
@@ -798,6 +800,8 @@ class LockerEvents:
         self.names = {session.path.name}
         self.session_removed = False
         self.logind_path = None
+        self.logind_retry_source = None
+        self.logind_retry_ms = 250
         dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
         self.system = dbus.SystemBus()
         self.system.add_signal_receiver(self.session_signal, signal_name='PropertiesChanged',
@@ -815,18 +819,38 @@ class LockerEvents:
     def session_state(self):
         if self.session_removed:
             return 'closing'
+        # This timer also bounds retries triggered by unrelated locker events.
+        if self.logind_retry_source is not None:
+            return None
         try:
             if self.logind_path is None:
                 self.logind_path = self.call(self.system, 'org.freedesktop.login1', '/org/freedesktop/login1',
                     'org.freedesktop.login1.Manager', 'GetSession', 's', (self.session.session,))
-            return str(self.call(self.system, 'org.freedesktop.login1', self.logind_path,
+            state = str(self.call(self.system, 'org.freedesktop.login1', self.logind_path,
                 'org.freedesktop.DBus.Properties', 'Get', 'ss', ('org.freedesktop.login1.Session', 'State')))
         except self.dbus.DBusException:
-            # Inconclusive evidence never stops a live lock holder.
+            # No failure establishes session closure. Re-arm discovery while
+            # inconclusive; in steady state the event source is the only wakeup.
+            self.logind_path = None
+            self.logind_retry_source = self.glib.timeout_add(self.logind_retry_ms, self.retry_logind)
+            self.logind_retry_ms = min(self.logind_retry_ms * 2, 8000)
             return None
+        self.logind_retry_ms = 250
+        return state
+
+    def retry_logind(self):
+        self.logind_retry_source = None
+        self.queue()
+        return False
+
+    def cancel_logind_retry(self):
+        if self.logind_retry_source is not None:
+            self.glib.source_remove(self.logind_retry_source)
+            self.logind_retry_source = None
 
     def logind_owner(self, _owner):
         self.logind_path = None
+        self.cancel_logind_retry()
         self.queue()
 
     def session_signal(self, iface, values, invalidated, path):
@@ -835,8 +859,11 @@ class LockerEvents:
             self.queue()
 
     def session_end(self, session, path):
-        if session == self.session.session and path == self.logind_path:
+        # The trusted manager's typed signal includes the session ID, so
+        # path discovery is not a prerequisite for observing its removal.
+        if session == self.session.session and self.logind_path in (None, path):
             self.session_removed = True
+            self.cancel_logind_retry()
             self.queue()
 
     def watch_directory(self):

@@ -12,6 +12,32 @@ TestCase {
     compare(Events.restartDelay(20), 8000);
   }
 
+  function test_begin_receipt_resolves_exact_attempt() {
+    const pending = {
+      attempt: "123:1",
+      previousGeneration: "old"
+    };
+    verify(!Events.committedBegin(pending, null));
+    verify(!Events.committedBegin(pending, {
+                                    beginAttempt: pending.attempt,
+                                    generation: "old"
+                                  }));
+    verify(!Events.committedBegin(pending, {
+                                    beginAttempt: "123:2",
+                                    generation: "other"
+                                  }));
+    verify(Events.committedBegin(pending, {
+                                   beginAttempt: pending.attempt,
+                                   generation: "new",
+                                   phase: "starting"
+                                 }));
+    verify(Events.committedBegin(pending, {
+                                   beginAttempt: pending.attempt,
+                                   generation: "new",
+                                   phase: "settled"
+                                 }));
+  }
+
   function makeView(now) {
     return {
       descriptor: {

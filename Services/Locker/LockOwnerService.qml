@@ -66,6 +66,8 @@ Singleton {
   property bool _pumpQueued: false
   property bool _needsInspect: true
   property bool _closing: false
+  property var _beginPending: null
+  property int _beginSerial: 0
 
   signal suspendReady
   signal secureChangedForSleep(bool confirmed)
@@ -239,6 +241,8 @@ Singleton {
         return;
       }
       _needsInspect = false;
+      if (_beginPending)
+        resolveBegin(reply.value.descriptor, Events.committedBegin(_beginPending, reply.value.descriptor));
       _view = reply.value;
       if (_view.descriptor?.phase === "settled" || !_view.descriptor)
         reconcileView();
@@ -413,6 +417,22 @@ Singleton {
     _pendingSuspend = _pendingSuspend || request.suspend;
   }
 
+  function resolveBegin(descriptor, committed) {
+    const pending = _beginPending;
+    _beginPending = null;
+    if (!committed) {
+      restoreRequest(pending.request);
+      restoreSleepTransitions(pending.sleepTransitions);
+      return;
+    }
+    _contractFacts = null;
+    _contractQuery = null;
+    _contractRejected = "";
+    _unlockObserved = false;
+    _contractFailed = false;
+    _settingsGeneration = descriptor.generation;
+  }
+
   function contractKey(d) {
     return d.generation + ":" + d.contractRequestId + ":" + d.contractOwner + ":" + _sleepRevision;
   }
@@ -446,30 +466,32 @@ Singleton {
       }
       if (_pendingRequest) {
         var config = snapshot();
-        var submitted = takeRequest();
-        var sleepTransitions = _sleepTransitions;
+        _beginPending = {
+          attempt: Quickshell.processId + ":" + (++_beginSerial),
+          previousGeneration: d?.generation || "",
+          request: takeRequest(),
+          sleepTransitions: _sleepTransitions
+        };
         _sleepTransitions = [];
         _settingsPending = false;
+        // An in-flight or uncertain lock request must not look unlocked.
+        publish("starting", "", false);
         call("begin", {
+               attempt: _beginPending.attempt,
                snapshot: config,
                settingsJson: config.adapter === "bundled" ? SettingsInput.capture(Settings.data, Settings.store) : null
              }, function (reply) {
                if (reply.ok) {
-                 _contractFacts = null;
-                 _contractQuery = null;
-                 _contractRejected = "";
-                 _unlockObserved = false;
-                 _contractFailed = false;
-                 _settingsGeneration = reply.value.generation;
+                 resolveBegin(reply.value, true);
                  _view = {
                    descriptor: reply.value,
                    units: {},
                    now: reply.value.requestedAt
                  };
                } else {
-                 restoreRequest(submitted);
-                 restoreSleepTransitions(sleepTransitions);
-                 // The error receipt schedules a one-shot retry.
+                 // A missing receipt is not a rollback. Read the descriptor
+                 // before deciding whether to adopt or requeue this intent.
+                 _needsInspect = true;
                  return;
                }
                Qt.callLater(pump);
