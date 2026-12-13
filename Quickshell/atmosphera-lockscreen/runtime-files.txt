@@ -29,6 +29,8 @@ Helpers/I18nState.js
 Helpers/ImageBytes.js
 Helpers/ImageTextSources.js
 Helpers/ImageTypes.js
+Helpers/LocationRetry.js
+Helpers/LockerEvents.js
 Helpers/LockerLifecycle.js
 Helpers/LockerSettingsInput.js
 Helpers/ImageFill.js
@@ -38,6 +40,7 @@ Helpers/NiriStateApi.js
 Helpers/NiriRowMove.js
 Helpers/OwnedProcess.js
 Helpers/OwnedProcessChild.qml
+Helpers/SessionPolling.js
 Helpers/PortalPaths.js
 Helpers/QtObj2JS.js
 Helpers/SettingsDefaults.js

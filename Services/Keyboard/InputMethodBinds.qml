@@ -5,6 +5,7 @@ import Quickshell
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import qs.Commons
 import qs.Services.Compositor
+import qs.Services.Locker
 import qs.Services.UI
 
 // Generates the input-method binds of the running compositor from
@@ -778,7 +779,7 @@ Singleton {
   // or reload. The same serialized owner handles settings and external changes.
   Timer {
     interval: 1500
-    running: true
+    running: LockerService.backgroundPollingAllowed
     repeat: true
     onTriggered: root.regenerate()
   }

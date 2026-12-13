@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/LockerEvents.js" as Events
 import "../../Helpers/LockerLifecycle.js" as Lifecycle
 import "../../Helpers/LockerSettingsInput.js" as SettingsInput
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
@@ -55,6 +56,18 @@ Singleton {
   property string _sleepWindow: ""
   property int _sleepRevision: 0
   property string _suspendReceipt: ""
+  property var _watcher: null
+  property string _watchGeneration: ""
+  property string _failedGeneration: ""
+  property int _watchFailures: 0
+  property int _watchEpoch: 0
+  property int _syncId: 0
+  property int _awaitSync: 0
+  property bool _pumpQueued: false
+  property bool _needsInspect: true
+  property bool _closing: false
+  property var _beginPending: null
+  property int _beginSerial: 0
 
   signal suspendReady
   signal secureChangedForSleep(bool confirmed)
@@ -116,11 +129,14 @@ Singleton {
       if (!reply.ok) {
         _error = reply.error;
         Logger.e("LockOwner", operation + ": " + _error);
+        retryTimer.start();
       } else {
         _error = "";
       }
       if (complete)
         complete(reply);
+      if (_pumpQueued && !_busy)
+        Qt.callLater(pump);
     });
   }
 
@@ -175,8 +191,13 @@ Singleton {
   }
 
   function pump() {
-    if (!_initialized || _busy)
+    if (!_initialized || _closing)
       return;
+    if (_busy) {
+      _pumpQueued = true;
+      return;
+    }
+    _pumpQueued = false;
     if (_session === "") {
       call("discover", {}, function (reply) {
         if (reply.ok) {
@@ -189,6 +210,28 @@ Singleton {
     }
     if (!LockerService.sessionObserved)
       LockerService.observeSession(_session);
+    if (watchRetryTimer.running)
+      return;
+    if (_needsInspect) {
+      inspectOnce();
+      return;
+    }
+    var d = _view?.descriptor;
+    if (d && d.phase !== "settled") {
+      if (_watchGeneration !== d.generation)
+        startWatcher(d.generation);
+      else if (_watcher) {
+        // A new intent (in particular a new sleep window) must not consume a
+        // snapshot captured for an older request still in the pipe.
+        _awaitSync = ++_syncId;
+        _watcher.write(String(_awaitSync) + "\n");
+      }
+      return;
+    }
+    reconcileView();
+  }
+
+  function inspectOnce() {
     var sleepRevision = _sleepRevision;
     call("inspect", {}, function (reply) {
       if (!reply.ok)
@@ -197,9 +240,97 @@ Singleton {
         Qt.callLater(pump);
         return;
       }
+      _needsInspect = false;
+      if (_beginPending)
+        resolveBegin(reply.value.descriptor, Events.committedBegin(_beginPending, reply.value.descriptor));
       _view = reply.value;
-      reconcile();
+      if (_view.descriptor?.phase === "settled" || !_view.descriptor)
+        reconcileView();
+      else if (_failedGeneration === _view.descriptor.generation) {
+        // Reconcile any transition from the gap even when the replacement
+        // process will fail before delivering its initial snapshot.
+        reconcileView();
+        Qt.callLater(pump);
+      } else
+        Qt.callLater(pump);
     });
+  }
+
+  function startWatcher(generation) {
+    stopWatcher();
+    _watchGeneration = generation;
+    const epoch = _watchEpoch;
+    try {
+      var child = OwnedProcess.open(root, ["python3", adapterPath, "watch", _session, generation], function (line) {
+        if (epoch === _watchEpoch)
+          receiveWatch(line, generation);
+      }, function (error) {
+        watcherExited(epoch, generation, error);
+      });
+      if (epoch === _watchEpoch && _watchGeneration === generation)
+        _watcher = child;
+    } catch (error) {
+      watcherExited(epoch, generation, String(error));
+    }
+  }
+
+  function watcherExited(epoch, generation, error) {
+    if (epoch !== _watchEpoch)
+      return;
+    _watcher = null;
+    stopWatcher();
+    if (_closing || _view?.descriptor?.phase === "settled" || _view?.descriptor?.generation !== generation)
+      return;
+    _watchFailures = _failedGeneration === generation ? _watchFailures + 1 : 1;
+    _failedGeneration = generation;
+    Logger.e("LockOwner", error || "Watcher exited before the generation settled");
+    _needsInspect = true;
+    watchRetryTimer.interval = Events.restartDelay(_watchFailures);
+    watchRetryTimer.restart();
+  }
+
+  function stopWatcher() {
+    _watchEpoch++;
+    if (_watcher)
+      _watcher.stdinEnabled = false;
+    _watcher = null;
+    _watchGeneration = "";
+    _awaitSync = 0;
+    watchHealthyTimer.stop();
+  }
+
+  function receiveWatch(line, generation) {
+    const event = Events.decode(line, generation);
+    if (!event)
+      return;
+    if (event.event === "closing") {
+      _closing = true;
+      deadlineTimer.stop();
+      return;
+    }
+    if (_busy) {
+      _pumpQueued = true;
+      _awaitSync = 0;
+      return;
+    }
+    const view = Events.merge(_view, event, _awaitSync);
+    if (!view)
+      return;
+    _awaitSync = 0;
+    _view = view;
+    if (_failedGeneration === generation && !watchHealthyTimer.running)
+      watchHealthyTimer.start();
+    reconcileView();
+  }
+
+  function reconcileView() {
+    deadlineTimer.stop();
+    const deadline = Events.nextDeadline(_view);
+    if (deadline) {
+      deadlineTimer.interval = Math.max(1, Math.ceil((deadline - _view.now) * 1000));
+      deadlineTimer.start();
+    }
+    reconcile();
   }
 
   function effect(operation, extra) {
@@ -286,6 +417,22 @@ Singleton {
     _pendingSuspend = _pendingSuspend || request.suspend;
   }
 
+  function resolveBegin(descriptor, committed) {
+    const pending = _beginPending;
+    _beginPending = null;
+    if (!committed) {
+      restoreRequest(pending.request);
+      restoreSleepTransitions(pending.sleepTransitions);
+      return;
+    }
+    _contractFacts = null;
+    _contractQuery = null;
+    _contractRejected = "";
+    _unlockObserved = false;
+    _contractFailed = false;
+    _settingsGeneration = descriptor.generation;
+  }
+
   function contractKey(d) {
     return d.generation + ":" + d.contractRequestId + ":" + d.contractOwner + ":" + _sleepRevision;
   }
@@ -319,30 +466,32 @@ Singleton {
       }
       if (_pendingRequest) {
         var config = snapshot();
-        var submitted = takeRequest();
-        var sleepTransitions = _sleepTransitions;
+        _beginPending = {
+          attempt: Quickshell.processId + ":" + (++_beginSerial),
+          previousGeneration: d?.generation || "",
+          request: takeRequest(),
+          sleepTransitions: _sleepTransitions
+        };
         _sleepTransitions = [];
         _settingsPending = false;
+        // An in-flight or uncertain lock request must not look unlocked.
+        publish("starting", "", false);
         call("begin", {
+               attempt: _beginPending.attempt,
                snapshot: config,
                settingsJson: config.adapter === "bundled" ? SettingsInput.capture(Settings.data, Settings.store) : null
              }, function (reply) {
                if (reply.ok) {
-                 _contractFacts = null;
-                 _contractQuery = null;
-                 _contractRejected = "";
-                 _unlockObserved = false;
-                 _contractFailed = false;
-                 _settingsGeneration = reply.value.generation;
+                 resolveBegin(reply.value, true);
                  _view = {
                    descriptor: reply.value,
                    units: {},
                    now: reply.value.requestedAt
                  };
                } else {
-                 restoreRequest(submitted);
-                 restoreSleepTransitions(sleepTransitions);
-                 // The existing pump timer owns retries after adapter errors.
+                 // A missing receipt is not a rollback. Read the descriptor
+                 // before deciding whether to adopt or requeue this intent.
+                 _needsInspect = true;
                  return;
                }
                Qt.callLater(pump);
@@ -549,7 +698,7 @@ Singleton {
       var generation = d.generation;
       call("consume-suspend", {}, function (reply) {
         if (!reply.ok)
-          return; // the durable intent stays pending; the pump timer retries
+          return; // a refusal schedules retry without clearing durable intent
         if (reply.value.pending)
           _suspendReceipt = generation;
         Qt.callLater(pump);
@@ -653,18 +802,28 @@ Singleton {
     target: Settings
     function onEffectiveSettingsChanged(section) {
       root._settingsPending = true;
+      if (root._view?.descriptor && root._view.descriptor.phase !== "settled")
+        Qt.callLater(root.pump);
     }
   }
 
   Connections {
     target: LockerService
     function onSessionUnlocked() {
-      if (_view?.descriptor && _view.descriptor.phase !== "settled")
+      if (_view?.descriptor && _view.descriptor.phase !== "settled") {
         _unlockObserved = true;
+        Qt.callLater(pump);
+      }
     }
     function onContractAvailableChanged() {
-      if (!LockerService.contractAvailable && _view?.descriptor?.snapshot.adapter === "contract")
+      if (!LockerService.contractAvailable && _view?.descriptor?.snapshot.adapter === "contract") {
         _contractFailed = true;
+        Qt.callLater(pump);
+      }
+    }
+    function onContractObserved(requestId) {
+      if (requestId === _view?.descriptor?.contractRequestId)
+        Qt.callLater(pump);
     }
     function onContractOwnerChanged() {
       var d = _view?.descriptor;
@@ -678,10 +837,28 @@ Singleton {
   }
 
   Timer {
-    interval: root._view?.descriptor && root._view.descriptor.phase !== "settled" ? 100 : 1000
-    running: root._initialized
-    repeat: true
+    id: deadlineTimer
     onTriggered: root.pump()
+  }
+
+  Timer {
+    id: retryTimer
+    interval: 100
+    onTriggered: root.pump()
+  }
+
+  Timer {
+    id: watchRetryTimer
+    onTriggered: root.pump()
+  }
+
+  Timer {
+    id: watchHealthyTimer
+    interval: 30000
+    onTriggered: {
+      root._watchFailures = 0;
+      root._failedGeneration = "";
+    }
   }
 
   IpcHandler {
