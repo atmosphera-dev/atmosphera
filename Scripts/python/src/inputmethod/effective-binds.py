@@ -16,6 +16,9 @@ import shutil
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from path_watch import nearest_directory, path_stamp
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'niri'))
 from kdl_nodes import kdl_nodes
 
@@ -66,6 +69,7 @@ def process_config(name, variable, default):
 
 class Inventory:
     def __init__(self, generated=()):
+        generated = tuple(generated)
         self.generated = {Path(p).resolve() for p in generated}
         self.entries = []
         self.unknown = []
@@ -75,13 +79,52 @@ class Inventory:
         self.variables = dict(os.environ)
         self.generated_modes = set()
         self.niri_mod = 'Super'
+        self.watch_files = {}
+        self.watch_dirs = {}
+        for path in generated:
+            self.observe_file(path)
 
     def problem(self, text):
         if text not in self.unknown:
             self.unknown.append(text)
 
+    def observe_directory(self, path, glob_parent=False):
+        key = str(path)
+        old = self.watch_dirs.get(key)
+        if old is None:
+            self.watch_dirs[key] = dict(stamp=path_stamp(path), glob=glob_parent)
+        elif glob_parent:
+            old['glob'] = True
+
+    def observe_file_path(self, path):
+        key = str(path)
+        if key not in self.watch_files:
+            self.watch_files[key] = path_stamp(path)
+            self.observe_directory(nearest_directory(path.parent))
+
+    def observe_file(self, path):
+        literal = Path(path).expanduser().absolute()
+        self.observe_file_path(literal)
+        resolved = literal.resolve()
+        self.observe_file_path(resolved)
+        return resolved
+
+    def observe_glob(self, path):
+        # Watch each expansion frontier before globbing its children. A new
+        # directory can introduce a match even when the full pattern was empty.
+        for parent in reversed(path.absolute().parents):
+            if glob.has_magic(str(parent)):
+                candidates = map(Path, glob.glob(str(parent)))
+            elif parent == path.parent or glob.has_magic(path.relative_to(parent).parts[0]):
+                candidates = (parent,)
+            else:
+                continue
+            for candidate in candidates:
+                self.observe_directory(nearest_directory(candidate))
+                self.observe_directory(candidate, glob_parent=True)
+
     def read(self, path):
-        path = Path(path).expanduser().resolve()
+        path = self.observe_file(path)
         if path in self.generated and not path.exists():
             return path, ''
         if path in self.stack or len(self.stack) >= 64:
@@ -139,7 +182,12 @@ class Inventory:
                     if not target.is_absolute():
                         # Mango 0.17.5 ./ is CLI-root-relative, never include-relative.
                         target = (source_dir if dialect == 'mango' else path.parent) / target
-                    matches = sorted(glob.glob(str(target))) if dialect == 'hypr' else [str(target)]
+                    if dialect == 'hypr' and glob.has_magic(str(target)):
+                        self.observe_glob(target)
+                        matches = sorted(glob.glob(str(target)))
+                    else:
+                        self.observe_file(target)
+                        matches = [str(target)] if dialect != 'hypr' or target.exists() else []
                     if not matches:
                         self.problem(f'missing include {target} at {path}:{number}')
                     for included in matches:
@@ -205,6 +253,11 @@ class Inventory:
             self.problem(f'unparsed KDL at {path}: {error}')
         finally:
             self.stack.pop()
+
+
+def collect_watch_targets(graph):
+    """Return the graph's file and glob/ancestor directory observations."""
+    return dict(files=graph.watch_files, dirs=graph.watch_dirs)
 
 
 def live_identity(record):
@@ -341,6 +394,7 @@ def inventory(dialect, directory, environment='none'):
     scan = Inventory([generated])
     if dialect == 'mango':
         default = Path.home() / '.config/mango/config.conf'
+        scan.observe_file(default)
         if not default.exists():
             default = Path('/etc/mango/config.conf')
         root, proc = process_config('mango', '_ATMOSPHERA_NO_MANGO_ENV', default)
@@ -352,14 +406,17 @@ def inventory(dialect, directory, environment='none'):
         entries = [e for e in scan.entries if not e['own'] and (e['mode'] in modes or e['mode'] == 'common')]
     elif dialect == 'niri':
         session = directory / 'atmosphera-session.kdl'
+        scan.observe_file(session)
         if session.exists():
             scan.niri(session)
         else:
             root, _ = process_config('niri', 'NIRI_CONFIG', directory / 'config.kdl')
             scan.niri(root)
             for name in ['atmosphera.kdl', 'atmosphera-i18n.kdl'] + (['atmosphera-shortcuts-macos.kdl'] if environment == 'macos' else []):
-                if (directory / name).exists():
-                    scan.niri(directory / name)
+                candidate = directory / name
+                scan.observe_file(candidate)
+                if candidate.exists():
+                    scan.niri(candidate)
         effective = {}
         for entry in scan.entries:
             if entry['own']:
@@ -369,6 +426,9 @@ def inventory(dialect, directory, environment='none'):
             effective[entry['combo']] = entry
         entries = list(effective.values())
     else:
+        scan.observe_file(root)
+        lua_file = directory / ('atmosphera-input.lua' if route else '.no-generated-lua')
+        scan.observe_file(lua_file)
         if language == 'hyprlang':
             active_root, _ = process_config('Hyprland', 'HYPRLAND_CONFIG', root)
             if active_root.suffix == '.conf':
@@ -381,7 +441,7 @@ def inventory(dialect, directory, environment='none'):
         if rows.returncode == 0:
             # Static coverage is only attribution when live occupancy is complete.
             scan.unknown = []
-            entries = hypr_live(scan, json.loads(rows.stdout), directory / 'atmosphera-input.lua' if route else directory / '.no-generated-lua')
+            entries = hypr_live(scan, json.loads(rows.stdout), lua_file)
         else:
             if language == 'lua':
                 scan.problem('Lua coverage unknown without a running Hyprland compositor')
@@ -390,7 +450,8 @@ def inventory(dialect, directory, environment='none'):
     for entry in entries:
         owners.setdefault(entry['combo'], diagnostic(entry))
     return dict(owners=owners, unknown='; '.join(scan.unknown), entries=entries, writable=True,
-                directory=str(directory), route=route, fcitx5=shutil.which('fcitx5') is not None)
+                directory=str(directory), route=route, fcitx5=shutil.which('fcitx5') is not None,
+                watch=collect_watch_targets(scan))
 
 
 def main():

@@ -1,0 +1,205 @@
+import QtQuick
+import QtQuick.Controls
+import QtTest
+import "../../../Helpers/WpctlVolume.js" as WpctlVolume
+import "../../../Services/Media" as Media
+
+Item {
+  id: root
+  width: 200
+  height: 80
+  property int device: 12
+  property real backend: 0.3
+  property bool busy: false
+  property var writes: []
+
+  Media.VolumeInput {
+    id: control
+    deviceId: root.device
+    backendValue: root.backend
+    backendBusy: root.busy
+    onWriteRequested: (deviceId, value) => {
+      root.writes = root.writes.concat([
+                                         {
+                                           device: deviceId,
+                                           value: value
+                                         }
+                                       ]);
+      root.backend = value;
+    }
+  }
+
+  Slider {
+    id: thumb
+    width: parent.width
+    value: control.displayValue()
+    onMoved: control.move(value)
+    onPressedChanged: control.setPressed(pressed)
+  }
+
+  TestCase {
+    name: "AudioVolumeInput"
+    when: windowShown
+
+    function init() {
+      control.setPressed(false);
+      control.cancel();
+      root.busy = false;
+      root.device = 12;
+      root.backend = 0.3;
+      root.writes = [];
+    }
+
+    function test_reconcile() {
+      const requested = {
+        deviceId: 12,
+        value: 0.7
+      };
+      compare(control.reconcile(requested, 12, 0.3), 0.7);
+      compare(control.reconcile(requested, 17, 0.3), null);
+      compare(control.reconcile(requested, 12, 0.7), null);
+      compare(control.reconcile(null, 12, 0.3), null);
+    }
+
+    function test_command_addresses_the_captured_node() {
+      const output = WpctlVolume.command(42, "@DEFAULT_AUDIO_SINK@", 0.65);
+      const input = WpctlVolume.command(68, "@DEFAULT_AUDIO_SOURCE@", 0.35);
+      const shortcut = WpctlVolume.command(-1, "@DEFAULT_AUDIO_SINK@", 0.7);
+      compare(output[2], 'wpctl set-mute "$1" 0 && wpctl set-volume "$1" "$2"');
+      compare(output.slice(4), ["42", "65%"]);
+      compare(input.slice(4), ["68", "35%"]);
+      compare(shortcut.slice(4), ["@DEFAULT_AUDIO_SINK@", "70%"]);
+    }
+
+    function test_backend_updates_do_not_arm_or_write() {
+      compare(control.armed, false);
+      compare(control.value, 0.3);
+      root.backend = 0.8;
+      compare(control.value, 0.8);
+      compare(control.armed, false);
+      compare(root.writes, []);
+    }
+
+    function test_drag_coalesces_and_disarms() {
+      control.setPressed(true);
+      compare(control.armed, false);
+      control.move(0.45);
+      control.move(0.6);
+      control.move(0.68);
+      compare(control.armed, true);
+      compare(control.value, 0.68);
+      compare(root.writes, []);
+      tryCompare(root, "writes", [
+                   {
+                     device: 12,
+                     value: 0.68
+                   }
+                 ]);
+      compare(control.armed, false);
+      control.setPressed(false);
+      compare(root.writes.length, 1);
+    }
+
+    function test_release_delivers_last_input() {
+      control.setPressed(true);
+      control.move(0.4);
+      control.move(0.5);
+      control.setPressed(false);
+      compare(root.writes, [
+                {
+                  device: 12,
+                  value: 0.5
+                }
+              ]);
+      compare(control.armed, false);
+    }
+
+    function test_busy_backend_delivers_last_input_after_completion() {
+      root.busy = true;
+      control.setPressed(true);
+      control.move(0.64);
+      control.setPressed(false);
+      compare(root.writes, []);
+      compare(control.armed, false);
+      control.move(0.71);
+      root.busy = false;
+      tryCompare(root, "writes", [
+                   {
+                     device: 12,
+                     value: 0.71
+                   }
+                 ]);
+      compare(control.armed, false);
+    }
+
+    function test_busy_value_is_not_a_confirmed_noop() {
+      root.busy = true;
+      control.setPressed(true);
+      control.move(0.6);
+      control.move(0.3);
+      control.setPressed(false);
+      compare(root.writes, []);
+      root.busy = false;
+      tryCompare(root, "writes", [
+                   {
+                     device: 12,
+                     value: 0.3
+                   }
+                 ]);
+    }
+
+    function test_switch_drops_pending_and_old_drag() {
+      control.setPressed(true);
+      control.move(0.51);
+      compare(control.armed, true);
+      root.device = 17;
+      root.backend = 0.75;
+      compare(control.armed, false);
+      compare(control.value, 0.75);
+      control.move(0.52);
+      root.device = 12;
+      control.move(0.53);
+      control.setPressed(false);
+      compare(root.writes, []);
+      compare(control.armed, false);
+      control.move(0.85);
+      tryCompare(root, "writes", [
+                   {
+                     device: 12,
+                     value: 0.85
+                   }
+                 ]);
+    }
+
+    function test_switch_clears_write_waiting_on_backend() {
+      root.busy = true;
+      control.setPressed(true);
+      control.move(0.7);
+      control.setPressed(false);
+      root.device = 14;
+      root.busy = false;
+      compare(root.writes, []);
+      compare(control.value, 0.3);
+      compare(control.armed, false);
+    }
+
+    function test_stale_drag_restores_the_actual_thumb() {
+      mousePress(thumb, 60, thumb.height / 2);
+      compare(thumb.pressed, true);
+      root.device = 14;
+      root.backend = 0.4;
+      mouseMove(thumb, 160, thumb.height / 2);
+      mouseRelease(thumb, 160, thumb.height / 2);
+      compare(root.writes, []);
+      compare(thumb.value, 0.4);
+    }
+
+    function test_cancel_drops_pending() {
+      control.move(0.72);
+      control.cancel();
+      compare(root.writes, []);
+      compare(control.armed, false);
+      compare(control.value, 0.3);
+    }
+  }
+}

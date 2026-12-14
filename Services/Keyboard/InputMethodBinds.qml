@@ -2,6 +2,7 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import qs.Commons
 import qs.Services.Compositor
@@ -39,6 +40,11 @@ Singleton {
   property bool _writing: false
   property bool _dirty: false
   property int _serial: 0
+  property bool _initialized: false
+  readonly property bool _watchEnabled: root._initialized && (CompositorService.isNiri || CompositorService.isHyprland || CompositorService.isMango)
+  property bool _watchReady: false
+  property int _watchRetryDelay: 250
+  property int _inventoryRetryDelay: 250
 
   // Legacy atmosphera-i18n.kdl (see checkLegacy), before and after the raw launch was retired.
   readonly property string i18nFile: root.niriDir + "/atmosphera-i18n.kdl"
@@ -58,6 +64,7 @@ Singleton {
   readonly property string _writeScript: 'set -eu\numask 077\nDIR="$1"; shift\nmkdir -p "$DIR"\nwhile [ $# -ge 3 ]; do\n  printf \'%s\' "$3" > "$2"\n  mv -f "$2" "$1"\n  shift 3\ndone\n'
 
   function init() {
+    root._initialized = true;
     root.schedule();
     root.checkLegacy();
   }
@@ -65,7 +72,17 @@ Singleton {
   // Debounced regeneration for settings and fcitx5 changes.
   function schedule() {
     root._forceGeneration = true;
+    inventoryRetry.stop();
     debounce.restart();
+  }
+
+  function _retryInventory() {
+    root._forceGeneration = true;
+    if (root._initialized) {
+      inventoryRetry.interval = root._inventoryRetryDelay;
+      root._inventoryRetryDelay = Math.min(root._inventoryRetryDelay * 2, 8000);
+      inventoryRetry.restart();
+    }
   }
 
   // Immediate regeneration, serialized: a request during a run is replayed after it.
@@ -96,10 +113,23 @@ Singleton {
           root._owners = ({});
           root._coverage = "effective inventory could not be read";
           Logger.w("InputMethodBinds", root._coverage, dialect.name);
+          root._retryInventory();
           finish();
           return;
         }
-        var key = JSON.stringify(parsed);
+        if (parsed.watch && root._watchReady)
+          bindWatcher.write(JSON.stringify(parsed.watch) + "\n");
+        if (!parsed.writable) {
+          root._owners = parsed.owners;
+          root._coverage = parsed.unknown;
+          Logger.w("InputMethodBinds", "coverage unknown:", root._coverage);
+          root._retryInventory();
+          finish();
+          return;
+        }
+        inventoryRetry.stop();
+        root._inventoryRetryDelay = 250;
+        var key = JSON.stringify([parsed.owners, parsed.entries, parsed.unknown, parsed.writable, parsed.directory, parsed.route, parsed.fcitx5]);
         if (key === root._inventoryKey && !root._forceGeneration) {
           finish();
           return;
@@ -108,11 +138,6 @@ Singleton {
         root._forceGeneration = false;
         root._owners = parsed.owners;
         root._coverage = parsed.unknown;
-        if (!parsed.writable) {
-          Logger.w("InputMethodBinds", "coverage unknown:", root._coverage);
-          finish();
-          return;
-        }
         dialect.dir = parsed.directory;
         var plan = root._plan(parsed.fcitx5, dialect.plain);
         var pending = [];
@@ -128,6 +153,7 @@ Singleton {
       });
     } catch (error) {
       Logger.w("InputMethodBinds", "regeneration could not start");
+      root._retryInventory();
       finish();
     }
   }
@@ -773,13 +799,58 @@ Singleton {
     onTriggered: root.regenerate()
   }
 
-  // Re-read the full graph, including missing paths and new glob matches. This
-  // also observes live-only Hyprland changes; unchanged inventories do not write
-  // or reload. The same serialized owner handles settings and external changes.
+  function _watchEvent(line) {
+    var message;
+    try {
+      message = JSON.parse(line);
+    } catch (error) {
+      Logger.w("InputMethodBinds", "invalid watch event");
+      return;
+    }
+    if (message.event === "ready") {
+      root._watchReady = true;
+      root.schedule();
+    } else if (message.event === "watching") {
+      root._watchRetryDelay = 250;
+    } else if (message.event === "changed") {
+      root.schedule();
+    }
+  }
+
+  on_WatchEnabledChanged: {
+    watchRetry.stop();
+    bindWatcher.stdinEnabled = root._watchEnabled;
+    if (root._watchEnabled)
+      bindWatcher.running = true;
+  }
+
+  Process {
+    id: bindWatcher
+    command: ["python3", "-B", Quickshell.shellDir + "/Scripts/python/src/inputmethod/watch-binds.py"].concat(CompositorService.isHyprland ? ["--hypr"] : [])
+    stdout: SplitParser {
+      onRead: line => root._watchEvent(line)
+    }
+    stderr: SplitParser {
+      onRead: line => Logger.w("InputMethodBinds", line)
+    }
+    onExited: {
+      root._watchReady = false;
+      if (root._watchEnabled) {
+        watchRetry.interval = root._watchRetryDelay;
+        root._watchRetryDelay = Math.min(root._watchRetryDelay * 2, 8000);
+        watchRetry.restart();
+      }
+    }
+  }
+
   Timer {
-    interval: 1500
-    running: true
-    repeat: true
+    id: watchRetry
+    onTriggered: if (root._watchEnabled)
+                   bindWatcher.running = true
+  }
+
+  Timer {
+    id: inventoryRetry
     onTriggered: root.regenerate()
   }
 

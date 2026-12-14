@@ -4,6 +4,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import Quickshell.Services.Pipewire
+import "../../Helpers/WpctlVolume.js" as WpctlVolume
 import qs.Commons
 import qs.Services.System
 
@@ -47,17 +48,21 @@ Singleton {
   }
 
   function refreshWpctlOutputState(): void {
-    if (!wpctlAvailable || wpctlStateProcess.running) {
+    if (!wpctlAvailable || wpctlStateProcess.running || wpctlSetVolumeProcess.request !== null) {
       return;
     }
+    wpctlStateProcess.writeSerial = wpctlSetVolumeProcess.serial;
+    wpctlStateProcess.deviceId = sink?.id ?? -1;
     wpctlStateProcess.command = ["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"];
     wpctlStateProcess.running = true;
   }
 
   function refreshWpctlInputState(): void {
-    if (!wpctlAvailable || wpctlInputStateProcess.running) {
+    if (!wpctlAvailable || wpctlInputStateProcess.running || wpctlSetInputVolumeProcess.request !== null) {
       return;
     }
+    wpctlInputStateProcess.writeSerial = wpctlSetInputVolumeProcess.serial;
+    wpctlInputStateProcess.deviceId = source?.id ?? -1;
     wpctlInputStateProcess.command = ["wpctl", "get-volume", "@DEFAULT_AUDIO_SOURCE@"];
     wpctlInputStateProcess.running = true;
   }
@@ -781,12 +786,14 @@ Singleton {
   Connections {
     target: root
     function onSinkChanged() {
+      root.wpctlStateValid = false;
       if (root.wpctlAvailable) {
         root.refreshWpctlOutputState();
       }
     }
 
     function onSourceChanged() {
+      root.wpctlInputStateValid = false;
       if (root.wpctlAvailable) {
         root.refreshWpctlInputState();
       }
@@ -824,8 +831,14 @@ Singleton {
   Process {
     id: wpctlStateProcess
     running: false
+    property int writeSerial: 0
+    property int deviceId: -1
 
     onExited: function (code) {
+      if (writeSerial !== wpctlSetVolumeProcess.serial || deviceId !== (root.sink?.id ?? -1)) {
+        root.refreshWpctlOutputState();
+        return;
+      }
       if (code !== 0 || !root.applyWpctlOutputState(stdout.text)) {
         root.wpctlStateValid = false;
       }
@@ -837,18 +850,30 @@ Singleton {
   Process {
     id: wpctlSetVolumeProcess
     running: false
+    property int serial: 0
+    property var request: null
 
-    onExited: function (code) {
-      root.isSettingOutputVolume = false;
+    function finish(code) {
+      const completed = request;
+      if (completed === null)
+        return;
+      request = null;
       if (code !== 0) {
         Logger.w("AudioService", "wpctl set-volume failed, falling back to PipeWire node audio");
-        if (root.sink?.audio) {
-          root.sink.audio.muted = false;
-          root.sink.audio.volume = root.clampOutputVolume(root.wpctlOutputVolume);
+        root.wpctlStateValid = false;
+        const node = completed.scoped ? completed.node : root.sink;
+        if (node?.audio) {
+          node.audio.muted = false;
+          node.audio.volume = root.clampOutputVolume(completed.volume);
         }
       }
+      root.isSettingOutputVolume = false;
       root.refreshWpctlOutputState();
     }
+
+    onExited: code => finish(code)
+    onRunningChanged: if (!running && request !== null)
+                        finish(1)
   }
 
   Process {
@@ -863,8 +888,14 @@ Singleton {
   Process {
     id: wpctlInputStateProcess
     running: false
+    property int writeSerial: 0
+    property int deviceId: -1
 
     onExited: function (code) {
+      if (writeSerial !== wpctlSetInputVolumeProcess.serial || deviceId !== (root.source?.id ?? -1)) {
+        root.refreshWpctlInputState();
+        return;
+      }
       if (code !== 0 || !root.applyWpctlInputState(stdout.text)) {
         root.wpctlInputStateValid = false;
       }
@@ -876,18 +907,30 @@ Singleton {
   Process {
     id: wpctlSetInputVolumeProcess
     running: false
+    property int serial: 0
+    property var request: null
 
-    onExited: function (code) {
-      root.isSettingInputVolume = false;
+    function finish(code) {
+      const completed = request;
+      if (completed === null)
+        return;
+      request = null;
       if (code !== 0) {
         Logger.w("AudioService", "wpctl set-volume failed for default source, falling back to PipeWire node audio");
-        if (root.source?.audio) {
-          root.source.audio.muted = false;
-          root.source.audio.volume = Math.max(0, Math.min(root.maxVolume, root.wpctlInputVolume));
+        root.wpctlInputStateValid = false;
+        const node = completed.scoped ? completed.node : root.source;
+        if (node?.audio) {
+          node.audio.muted = false;
+          node.audio.volume = Math.max(0, Math.min(root.maxVolume, completed.volume));
         }
       }
+      root.isSettingInputVolume = false;
       root.refreshWpctlInputState();
     }
+
+    onExited: code => finish(code)
+    onRunningChanged: if (!running && request !== null)
+                        finish(1)
   }
 
   Process {
@@ -1013,6 +1056,12 @@ Singleton {
   }
 
   function setVolume(newVolume: real) {
+    root.setDeviceVolume(newVolume, -1);
+  }
+
+  function setDeviceVolume(newVolume: real, deviceId: int) {
+    if (deviceId >= 0 && sink?.id !== deviceId)
+      return;
     if (!Pipewire.ready || (!sink?.audio && !wpctlAvailable)) {
       Logger.w("AudioService", "No sink available or not ready");
       return;
@@ -1020,7 +1069,7 @@ Singleton {
 
     const clampedVolume = clampOutputVolume(newVolume);
     const delta = Math.abs(clampedVolume - volume);
-    if (delta < root.epsilon) {
+    if (deviceId < 0 && delta < root.epsilon) {
       return;
     }
 
@@ -1029,13 +1078,18 @@ Singleton {
         return;
       }
 
+      wpctlSetVolumeProcess.serial++;
+      wpctlSetVolumeProcess.request = {
+        scoped: deviceId >= 0,
+        node: sink,
+        volume: clampedVolume
+      };
       isSettingOutputVolume = true;
       wpctlOutputMuted = false;
       wpctlOutputVolume = clampedVolume;
       wpctlStateValid = true;
 
-      const volumePct = Math.round(clampedVolume * 10000) / 100;
-      wpctlSetVolumeProcess.command = ["sh", "-c", "wpctl set-mute @DEFAULT_AUDIO_SINK@ 0 && wpctl set-volume @DEFAULT_AUDIO_SINK@ " + volumePct + "%"];
+      wpctlSetVolumeProcess.command = WpctlVolume.command(deviceId, "@DEFAULT_AUDIO_SINK@", clampedVolume);
       wpctlSetVolumeProcess.running = true;
 
       playVolumeFeedback(clampedVolume);
@@ -1117,6 +1171,12 @@ Singleton {
   }
 
   function setInputVolume(newVolume: real) {
+    root.setDeviceInputVolume(newVolume, -1);
+  }
+
+  function setDeviceInputVolume(newVolume: real, deviceId: int) {
+    if (deviceId >= 0 && source?.id !== deviceId)
+      return;
     if (!Pipewire.ready) {
       return;
     }
@@ -1129,7 +1189,7 @@ Singleton {
       currentVol = source.audio.volume;
     }
     const delta = Math.abs(clampedVolume - currentVol);
-    if (delta < root.epsilon) {
+    if (deviceId < 0 && delta < root.epsilon) {
       return;
     }
 
@@ -1138,13 +1198,18 @@ Singleton {
         return;
       }
 
+      wpctlSetInputVolumeProcess.serial++;
+      wpctlSetInputVolumeProcess.request = {
+        scoped: deviceId >= 0,
+        node: source,
+        volume: clampedVolume
+      };
       isSettingInputVolume = true;
       wpctlInputMuted = false;
       wpctlInputVolume = clampedVolume;
       wpctlInputStateValid = true;
 
-      const volumePct = Math.round(clampedVolume * 10000) / 100;
-      wpctlSetInputVolumeProcess.command = ["sh", "-c", "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ 0 && wpctl set-volume @DEFAULT_AUDIO_SOURCE@ " + volumePct + "%"];
+      wpctlSetInputVolumeProcess.command = WpctlVolume.command(deviceId, "@DEFAULT_AUDIO_SOURCE@", clampedVolume);
       wpctlSetInputVolumeProcess.running = true;
       return;
     }
