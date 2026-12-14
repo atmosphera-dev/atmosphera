@@ -1,5 +1,55 @@
 # Changelog
 
+## [0.15.5] - 2026-12-14
+
+### 2026-12-14
+
+**Fixes**
+
+The shell now reacts to events from the desktop and system instead of
+repeatedly checking for changes. BlueZ, MPRIS, logind and Evolution Data
+Server notify it about Bluetooth, media, resume and calendar updates.
+Clipboard history, input-method bindings and file chooser places refresh
+when their inputs change. The battery tooltip updates from live readings,
+the locker uses a single sleep-inhibitor deadline, and volume sliders
+combine pending writes for the device being adjusted.
+
+- Preserve media and BlueZ state across reconnects (`9d85e369b`)
+- Recover file watchers and keep volume writes scoped to their device (`32b9f2da2`)
+- Recover clipboard and calendar watchers and handle Bluetooth pairing transitions (`3bd428d1d`)
+- Combine volume writes after slider input (`f80a50352`)
+- Watch file chooser places and mounts for changes (`00723ab72`)
+- Watch compositor input-method bindings for changes (`2125ffffa`)
+- Update the battery tooltip from live readings (`21ea771e6`)
+- React to MPRIS player changes (`d7da00d71`)
+- Pair devices over BlueZ D-Bus (`8ea36087a`)
+- Track BlueZ devices and adapters over D-Bus (`29bd8d85c`)
+- Subscribe to Evolution Data Server calendar updates (`571e28899`)
+- Observe system resume through logind (`db33c1b0a`)
+- Watch the clipboard history database for changes (`3db251684`)
+- Arm a single sleep-inhibitor deadline (`0fe22c8eb`)
+
+### 2026-12-13
+
+**Fixes**
+
+Locking no longer pauses unrelated shell services. The event-driven locker
+and the fix for repeated Location requests after HTTP 403 remain in place.
+Bar context menus stay open when their widget resizes, and Workspace window
+menus use stable window IDs to stay attached across updates.
+
+- Remove unrelated polling pauses tied to the lock screen (`a3d9e6ae3`)
+- Keep bar context menus open when their widget resizes (`d2c188586`)
+- Use stable window IDs for Workspace menu anchors (`69510a852`)
+
+**Release tooling**
+
+GitHub Releases now read their notes from the changelog at the tagged commit.
+The publishing workflow checks that the public release body matches the
+extracted notes.
+
+- Extract and verify release notes from the tagged changelog (`f84e6cb8b`)
+
 ## [0.15.4] - 2026-12-13
 
 ### 2026-12-13
