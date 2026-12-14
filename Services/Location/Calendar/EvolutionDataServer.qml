@@ -9,23 +9,78 @@ import qs.Services.Location
 Singleton {
   id: root
 
-  // Python scripts
+  readonly property bool eventDriven: true
   readonly property string checkCalendarAvailableScript: Quickshell.shellDir + '/Scripts/python/src/calendar/check-calendar.py'
-  readonly property string listCalendarsScript: Quickshell.shellDir + '/Scripts/python/src/calendar/list-calendars.py'
   readonly property string calendarEventsScript: Quickshell.shellDir + '/Scripts/python/src/calendar/calendar-events.py'
+  readonly property bool _selected: CalendarService.available && CalendarService.dataProvider === root
+  property int _requestId: 0
+  property var _range: null
+  property var _deliver: null
 
   function init() {
     availabilityCheckProcess.running = true;
   }
-  function loadCalendars() {
-    listCalendarsProcess.running = true;
-  }
-  function loadEvents(daysAhead, daysBehind, complete, now) {
-    const startDate = new Date(now - daysBehind * 86400000);
-    const endDate = new Date(now + daysAhead * 86400000);
 
-    loadEventsProcess.start(["python3", root.calendarEventsScript, String(Math.floor(startDate.getTime() / 1000)), String(Math.ceil(endDate.getTime() / 1000))], complete);
+  function loadCalendars() {
+    if (_selected)
+      CalendarService.loadEvents();
   }
+
+  function loadEvents(daysAhead, daysBehind, complete, now) {
+    _range = {
+      id: ++_requestId,
+      start: Math.floor((now - daysBehind * 86400000) / 1000),
+      end: Math.ceil((now + daysAhead * 86400000) / 1000)
+    };
+    _deliver = complete;
+    if (stream.running)
+      sendRange();
+    else if (!retry.running)
+      stream.running = true;
+  }
+
+  function sendRange(): void {
+    if (_selected && _range && stream.processId > 0)
+      stream.write(JSON.stringify(_range) + "\n");
+  }
+
+  function acceptSnapshot(line): void {
+    if (!_selected || !_deliver)
+      return;
+    let snapshot;
+    try {
+      snapshot = JSON.parse(line);
+      if (snapshot.id !== _range?.id)
+        return;
+      if (!Array.isArray(snapshot.calendars) || !Array.isArray(snapshot.events))
+        throw new Error("Expected full calendar and event lists");
+    } catch (error) {
+      _deliver([], "Invalid EDS calendar snapshot: " + error);
+      return;
+    }
+    CalendarService.setCalendars(snapshot.calendars);
+    _deliver(snapshot.events, "");
+  }
+
+  function stopStream(): void {
+    const previous = _deliver;
+    _deliver = null;
+    _range = null;
+    retry.stop();
+    stream.running = false;
+    if (previous)
+      previous([], "EDS calendar provider stopped");
+  }
+
+  function streamFailed(error): void {
+    if (_selected && _deliver && !retry.running) {
+      _deliver([], error);
+      retry.restart();
+    }
+  }
+
+  on_SelectedChanged: if (!_selected)
+                        stopStream()
 
   // Process to check for evolution-data-server libraries
   Process {
@@ -41,10 +96,9 @@ Singleton {
           CalendarService.available = true;
         }
 
-        if (CalendarService.available) {
+        if (root._selected) {
           Logger.i("Calendar", "EDS libraries available");
-          loadCalendars();
-        } else {
+        } else if (!CalendarService.available && result !== "available") {
           Logger.w("Calendar", "EDS libraries not available: " + result);
           CalendarService.lastError = "Evolution Data Server libraries not installed";
         }
@@ -53,7 +107,7 @@ Singleton {
 
     stderr: StdioCollector {
       onStreamFinished: {
-        if (text.trim()) {
+        if (text.trim() && !CalendarService.available) {
           Logger.d("Calendar", "Availability check error: " + text);
           CalendarService.lastError = "Failed to check library availability";
         }
@@ -61,43 +115,29 @@ Singleton {
     }
   }
 
-  // Process to list available calendars
   Process {
-    id: listCalendarsProcess
-    running: false
-    command: ["python3", root.listCalendarsScript]
-
-    stdout: StdioCollector {
-      onStreamFinished: {
-        try {
-          const result = JSON.parse(text.trim());
-          CalendarService.setCalendars(result);
-          Logger.d("Calendar", `Found ${result.length} calendar(s)`);
-
-          // Auto-load events after discovering calendars
-          if (result.length > 0) {
-            CalendarService.loadEvents();
-          }
-        } catch (e) {
-          Logger.d("Calendar", "Failed to parse calendars: " + e);
-          CalendarService.lastError = "Failed to parse calendar list";
-        }
-      }
+    id: stream
+    command: ["python3", "-B", root.calendarEventsScript, "--watch"]
+    stdinEnabled: true
+    onStarted: root.sendRange()
+    onRunningChanged: if (!running && root._selected && root._deliver)
+                        Qt.callLater(function checkStreamStart() {
+                          if (!stream.running)
+                            root.streamFailed("EDS calendar watcher did not start");
+                        })
+    stdout: SplitParser {
+      onRead: line => root.acceptSnapshot(line)
     }
-
-    stderr: StdioCollector {
-      onStreamFinished: {
-        if (text.trim()) {
-          Logger.d("Calendar", "List calendars error: " + text);
-          CalendarService.lastError = text.trim();
-        }
-      }
+    stderr: SplitParser {
+      onRead: line => Logger.w("Calendar", line)
     }
+    onExited: code => root.streamFailed(`EDS calendar watcher exited (${code})`)
   }
 
-  // Process to load events
-  EventQuery {
-    id: loadEventsProcess
-    parseEvents: text => JSON.parse(text)
+  Timer {
+    id: retry
+    interval: 5000
+    onTriggered: if (root._selected && root._range)
+                   stream.running = true
   }
 }
