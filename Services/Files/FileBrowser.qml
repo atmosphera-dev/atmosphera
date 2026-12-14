@@ -10,6 +10,8 @@ import qs.Commons
 Scope {
   id: root
 
+  Component.onCompleted: FileTypes.refreshMounts()
+
   readonly property string currentPath: _currentPath
   readonly property var model: _listingInitialized ? listing : null
   readonly property string status: _status
@@ -188,6 +190,7 @@ except OSError as e:
     _hasHidden = result.hidden;
     if (monitor)
       return;
+    FileTypes.refreshMounts();
     if (_folderSource && _folderSource.targetPath === currentPath)
       historyLeaving();
     if (historyIndex >= 0) {

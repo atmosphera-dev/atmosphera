@@ -126,7 +126,7 @@ class WatcherRegression(unittest.TestCase):
         self.receive(process, 'changed')
 
     def test_queue_overflow_invalidates_even_without_a_watched_name(self):
-        module = run_path(str(SOURCE / 'watch-binds.py'))
+        module = run_path(str(SOURCE.parent / 'path_watch.py'))
         overflow = struct.pack('iIII', -1, module['IN_Q_OVERFLOW'], 0, 0)
         self.assertTrue(module['relevant_event'](overflow, {}))
 

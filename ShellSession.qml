@@ -33,6 +33,7 @@ import qs.Modules.Toast
 import qs.Portals
 import qs.Services
 import qs.Services.Control
+import qs.Services.Files
 import qs.Services.Hardware
 import qs.Services.Keyboard
 import qs.Services.Location
@@ -118,6 +119,7 @@ ShellRoot {
               IdleService.init();
               InputMethodService.init();
               InputMethodBinds.init();
+              FilePlaces.init();
               LogindService.init();
               LockerService.init();
               PowerProfileService.init();

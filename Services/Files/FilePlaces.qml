@@ -27,6 +27,11 @@ Singleton {
   property bool _editing: false
   property int _editRevision: 0
   property var _xdgFolders: ({})
+  property bool _initialized: false
+  property bool _watchReady: false
+  readonly property string _configDir: Quickshell.env("XDG_CONFIG_HOME") || home + "/.config"
+  readonly property string _dataDir: Quickshell.env("XDG_DATA_HOME") || home + "/.local/share"
+  readonly property var _inputs: [_configDir + "/user-dirs.dirs", _configDir + "/gtk-3.0/bookmarks", _dataDir + "/recently-used.xbel"]
   signal refreshed
 
   // Parse formats as data, never source/eval user-dirs.dirs or bookmarks.
@@ -34,8 +39,7 @@ Singleton {
   readonly property string _scanCode: `
 import datetime, json, os, pathlib, re, sys, urllib.parse, xml.etree.ElementTree as ET
 home = pathlib.Path.home()
-config = pathlib.Path(os.environ.get('XDG_CONFIG_HOME', str(home / '.config')))
-data = pathlib.Path(os.environ.get('XDG_DATA_HOME', str(home / '.local/share')))
+user_dirs, bookmarks, xbel = map(pathlib.Path, sys.argv[2:])
 places = [{'name': 'Home', 'path': str(home), 'kind': 'home'}]
 xdg = {}
 seen = {str(home)}
@@ -47,7 +51,7 @@ def local_uri(uri):
     u = urllib.parse.urlsplit(uri)
     return (urllib.parse.unquote(u.path).rstrip('/') or '/') if u.scheme == 'file' and u.netloc in ('', 'localhost') and u.path.startswith('/') and not u.query and not u.fragment else ''
 try:
-    for line in (config / 'user-dirs.dirs').read_text().splitlines():
+    for line in user_dirs.read_text().splitlines():
         match = re.fullmatch(r'XDG_([A-Z]+)_DIR="(.*)"', line.strip())
         if match:
             value = match[2].replace('$HOME', str(home))
@@ -60,7 +64,7 @@ except OSError:
     pass
 favorites = []
 try:
-    for line in (config / 'gtk-3.0/bookmarks').read_text().splitlines():
+    for line in bookmarks.read_text().splitlines():
         uri, _, label = line.partition(' ')
         path = local_uri(uri)
         if path and os.path.isdir(path) and not any(p['path'] == path for p in favorites):
@@ -80,7 +84,7 @@ for entry in json.loads(sys.argv[1]):
     # stable sorting preserves that order without fabricating historical dates.
     recent_folder(entry['path'], float(entry.get('lastUsed') or 0))
 try:
-    for bookmark in ET.parse(data / 'recently-used.xbel').getroot().findall('bookmark'):
+    for bookmark in ET.parse(xbel).getroot().findall('bookmark'):
         path = local_uri(bookmark.get('href', ''))
         modified = bookmark.get('modified', '')
         try:
@@ -109,6 +113,31 @@ print(json.dumps({'places': places + favorites, 'favorites': favorites, 'recent'
       scan.running = true;
     } else
       _refreshPending = true;
+  }
+
+  function init() {
+    if (!root._initialized) {
+      root._initialized = true;
+      placesWatcher.running = true;
+    }
+  }
+
+  Component.onCompleted: root.init()
+
+  function _onWatchEvent(line) {
+    let event;
+    try {
+      event = JSON.parse(line).event;
+    } catch (error) {
+      Logger.w("FilePlaces", "Invalid places watch event");
+      return;
+    }
+    if (event === "ready") {
+      root._watchReady = true;
+      root.refresh();
+    } else if (event === "changed") {
+      placesDebounce.restart();
+    }
   }
 
   function isFavorite(path) {
@@ -169,9 +198,38 @@ print(json.dumps({'places': places + favorites, 'favorites': favorites, 'recent'
   }
 
   Process {
+    id: placesWatcher
+    command: ["python3", "-B", PortalPaths.uriToPath(Qt.resolvedUrl("../../Scripts/python/src/path_watch.py").toString()).path].concat(root._inputs)
+    stdinEnabled: true
+    stdout: SplitParser {
+      onRead: line => root._onWatchEvent(line)
+    }
+    stderr: SplitParser {
+      onRead: line => Logger.w("FilePlaces", line)
+    }
+    onExited: {
+      if (!root._watchReady)
+        root.refresh();
+      watchRetry.restart();
+    }
+  }
+
+  Timer {
+    id: placesDebounce
+    interval: 150
+    onTriggered: root.refresh()
+  }
+
+  Timer {
+    id: watchRetry
+    interval: 1000
+    onTriggered: placesWatcher.running = true
+  }
+
+  Process {
     id: scan
     property int editRevision: 0
-    command: ["timeout", "5", "python3", "-c", root._scanCode, JSON.stringify(FileChooserMemory.recentEntries)]
+    command: ["timeout", "5", "python3", "-c", root._scanCode, JSON.stringify(FileChooserMemory.recentEntries)].concat(root._inputs)
     stdout: StdioCollector {
       id: output
     }
@@ -202,13 +260,5 @@ print(json.dumps({'places': places + favorites, 'favorites': favorites, 'recent'
         root.refreshed();
       }
     }
-  }
-
-  Timer {
-    interval: 10000
-    repeat: true
-    running: true
-    triggeredOnStart: true
-    onTriggered: root.refresh()
   }
 }

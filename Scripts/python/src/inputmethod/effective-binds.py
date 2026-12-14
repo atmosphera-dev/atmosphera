@@ -16,8 +16,8 @@ import shutil
 import subprocess
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bind_watch_targets import nearest_directory, path_stamp
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from path_watch import nearest_directory, path_stamp
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'niri'))
 from kdl_nodes import kdl_nodes

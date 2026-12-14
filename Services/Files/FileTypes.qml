@@ -66,11 +66,15 @@ Singleton {
     printErrors: false
     onLoaded: root._mounts = root.parseMounts(text())
   }
-  Timer {
-    interval: 10000
-    repeat: true
-    running: true
-    onTriggered: mountInfo.reload()
+  function refreshMounts() {
+    mountInfo.reload();
+  }
+
+  Connections {
+    target: FileVolumes
+    function onVolumesChanged() {
+      root.refreshMounts();
+    }
   }
 
   function fileType(name) {
