@@ -14,11 +14,12 @@ from fixtures.event_session import private_session
 
 
 PROBE = """\
-import base64, os, subprocess, sys, time
+import base64, os, select, subprocess, sys, time
 from pathlib import Path
 
 db = Path(os.environ["CLIPHIST_DB_PATH"])
 log = Path(os.environ["CLIPBOARD_TEST_LISTS"])
+watches = Path(os.environ["CLIPBOARD_TEST_WATCHES"])
 action = sys.argv[1]
 if action == "store":
     subprocess.run(["/usr/bin/cliphist", "store"], input=b"stored independently", check=True)
@@ -36,6 +37,24 @@ elif action == "idle":
     previous = log.read_text()
     time.sleep(5.5)
     assert log.read_text() == previous, "An idle clipboard started another list"
+elif action == "watch-stopped":
+    starts = watches.read_text().splitlines()
+    assert len(starts) == 2, "Expected the initial watcher and its replacement"
+    try:
+        pidfd = os.pidfd_open(int(starts[-1]))
+    except ProcessLookupError:
+        pass
+    else:
+        try:
+            assert select.select([pidfd], [], [], 4)[0], "Disabled clipboard retained its watcher"
+        finally:
+            os.close(pidfd)
+elif action == "store-after-reenable":
+    deadline = time.monotonic() + 4
+    while len(watches.read_text().splitlines()) < 3:
+        assert time.monotonic() < deadline, "Reenabled clipboard did not start a watcher"
+        time.sleep(0.05)
+    subprocess.run(["/usr/bin/cliphist", "store"], input=b"stored after reenable", check=True)
 """
 
 
@@ -82,6 +101,18 @@ fi
 exec /usr/bin/cliphist "$@"
 """)
     cliphist.chmod(0o755)
+    python = work / "bin/python3"
+    python.write_text("""#!/bin/sh
+if [ "$1" = -B ] && [ "${2##*/}" = watch-cliphist.py ]; then
+    if [ ! -e "$CLIPBOARD_TEST_WATCHES" ]; then
+        echo "$$" >"$CLIPBOARD_TEST_WATCHES"
+        exit 75
+    fi
+    echo "$$" >>"$CLIPBOARD_TEST_WATCHES"
+fi
+exec /usr/bin/python3 "$@"
+""")
+    python.chmod(0o755)
     # The fixture deliberately receives external database writes.
     wl_paste = work / "bin/wl-paste"
     wl_paste.write_text("#!/bin/sh\nexit 1\n")
@@ -91,11 +122,12 @@ exec /usr/bin/cliphist "$@"
                XDG_CONFIG_HOME=str(work / "config"), XDG_CACHE_HOME=str(work / "cache"),
                XDG_RUNTIME_DIR=str(work / "r"), QT_QPA_PLATFORM="wayland", WAYLAND_DISPLAY=str(wayland),
                CLIPHIST_DB_PATH=str(work / "missing" / "cliphist" / "db"),
-               CLIPBOARD_TEST_PROBE=str(startup), CLIPBOARD_TEST_LISTS=str(work / "list.log"))
-    command = private_session(work / "r", ["timeout", "20", "qs", "-p", str(fixture)])
+               CLIPBOARD_TEST_PROBE=str(startup), CLIPBOARD_TEST_LISTS=str(work / "list.log"),
+               CLIPBOARD_TEST_WATCHES=str(work / "watches.log"))
+    command = private_session(work / "r", ["timeout", "25", "qs", "-p", str(fixture)])
     result = subprocess.run(command,
                             cwd=shell, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            text=True, timeout=25)
+                            text=True, timeout=30)
     assert result.returncode == 0 and "CLIPBOARD_EVENTS: PASS" in result.stdout, result.stdout
     assert "ReferenceError" not in result.stdout and "TypeError" not in result.stdout, result.stdout
 
@@ -105,7 +137,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="cb-") as directory:
         run_fixture(source, Path(directory))
     check_watcher_units(source)
-    print("Clipboard database writes/replacement, idle, and preview outcomes: PASS")
+    print("Clipboard database writes/replacement, idle, preview, retry and reenable: PASS")
 
 
 if __name__ == "__main__":

@@ -29,6 +29,8 @@ DBUS = "org.freedesktop.DBus"
 PROPERTIES = DBUS + ".Properties"
 OBJECTS = DBUS + ".ObjectManager"
 CALL_TIMEOUT = 5000
+# GDBus reserves the largest signed millisecond timeout for caller-owned deadlines.
+DBUS_NO_TIMEOUT = (1 << 31) - 1
 AGENT_XML = """
 <node><interface name="org.bluez.Agent1">
   <method name="Release"/>
@@ -55,7 +57,8 @@ def parse_args(argv):
     if len(address) < 17:
         raise ValueError(f"Invalid Bluetooth address: '{address}'")
     wait, attempts, interval = float(argv[1]), int(argv[2]), float(argv[3])
-    if not math.isfinite(wait) or not math.isfinite(interval) or interval < 0:
+    if (not math.isfinite(wait) or wait >= DBUS_NO_TIMEOUT / 1000
+            or not 0 <= interval < (DBUS_NO_TIMEOUT - CALL_TIMEOUT) / 1000):
         raise ValueError("Invalid Bluetooth pairing timeout or retry interval.")
     if wait < 30:
         log(f"Warning: pairWaitSeconds ({wait}s) is too short. Enforcing 45s minimum.")
@@ -87,11 +90,17 @@ def pin_reply(method, pin):
     raise ValueError("Invalid Bluetooth PIN.")
 
 
+def open_system_bus():
+    address = Gio.dbus_address_get_for_bus_sync(Gio.BusType.SYSTEM, None)
+    flags = Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION
+    return Gio.DBusConnection.new_for_address_sync(address, flags, None, None)
+
+
 class Pairing:
     def __init__(self, bus, address, wait, attempts, interval, input_fd):
         self.bus = bus
         self.address = address
-        self.wait = wait
+        self.wait_ms = math.ceil(wait * 1000)
         self.attempts = attempts
         self.interval_ms = math.ceil(interval * 1000)
         self.input_fd = input_fd
@@ -110,7 +119,6 @@ class Pairing:
         self.signal_ids = []
         self.subscriptions = []
         self.registered = False
-        self.pair_pending = False
         self.pin_request = None
         self.pin_buffer = b""
         self.result = 1
@@ -148,7 +156,7 @@ class Pairing:
             self.objects = self.call_sync("/", OBJECTS, "GetManagedObjects").unpack()[0]
             self.signal_ids = [add_unix_signal(GLib.PRIORITY_DEFAULT, signum, self.interrupted)
                                for signum in (signal.SIGINT, signal.SIGTERM)]
-            self.deadline_id = GLib.timeout_add(math.ceil(self.wait * 1000), self.pair_timeout)
+            self.deadline_id = GLib.timeout_add(self.wait_ms, self.pair_timeout)
             self.select_device()
             self.loop.run()
         except GLib.Error as error:
@@ -196,11 +204,19 @@ class Pairing:
         for key in invalidated:
             self.props.pop(key, None)
         self.observe_state()
-        if self.phase != "done" and {"Paired", "Bonded", "Connected"}.intersection(invalidated):
+        if self.phase != "done" and {"Paired", "Bonded", "Connected", "ServicesResolved"}.intersection(invalidated):
             self.call(self.device, PROPERTIES, "GetAll", GLib.Variant("(s)", (DEVICE,)), self.state_received)
 
     def observe_state(self):
-        if self.phase == "waiting-for-pair" and self.paired():
+        if self.phase == "pairing" and self.paired():
+            self.wait_for_services("resolving-pair")
+        elif self.phase == "waiting-for-pair" and self.paired():
+            self.stop_timer("retry_id")
+            if self.props.get("ServicesResolved"):
+                self.trust_device()
+            else:
+                self.wait_for_services("resolving-other")
+        elif self.phase == "resolving-other" and self.props.get("ServicesResolved"):
             self.trust_device()
         elif self.phase in ("checking-connect", "retrying") and self.props.get("Connected"):
             self.finish("Connected successfully, we are done here.", 0)
@@ -213,6 +229,11 @@ class Pairing:
     def paired(self):
         return self.props.get("Paired") or self.props.get("Bonded")
 
+    def wait_for_services(self, phase):
+        self.phase = phase
+        self.stop_timer("deadline_id")
+        self.deadline_id = GLib.timeout_add(self.wait_ms, self.pair_timeout)
+
     def agent_registered(self, _reply, error):
         if error:
             self.finish(f"Could not register pairing agent: {error.message}")
@@ -221,18 +242,21 @@ class Pairing:
         if self.paired():
             self.trust_device()
             return
+        self.begin_pair()
+
+    def begin_pair(self):
+        self.retry_id = 0
         self.phase = "pairing"
-        self.pair_pending = True
-        self.call(self.device, DEVICE, "Pair", None, self.pair_finished, math.ceil(self.wait * 1000))
+        self.call(self.device, DEVICE, "Pair", None, self.pair_finished, DBUS_NO_TIMEOUT)
+        return GLib.SOURCE_REMOVE
 
     def pair_finished(self, _reply, error):
-        if error and error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.TIMED_OUT):
-            self.finish("Failed to pair within timeout.")
-            return
         remote_error = Gio.DBusError.get_remote_error(error) if error else None
-        self.pair_pending = False
-        if remote_error == BLUEZ + ".Error.InProgress" and not self.paired():
+        if remote_error == BLUEZ + ".Error.InProgress":
             self.phase = "waiting-for-pair"
+            self.observe_state()
+            if self.phase == "waiting-for-pair":
+                self.retry_id = GLib.timeout_add(self.interval_ms or CALL_TIMEOUT, self.begin_pair)
             return
         if not error or self.paired() or remote_error == BLUEZ + ".Error.AlreadyExists":
             self.trust_device()
@@ -240,9 +264,9 @@ class Pairing:
             self.finish(f"Failed to pair: {error.message}")
 
     def trust_device(self):
-        self.pair_pending = False
         self.phase = "trusting"
         self.stop_timer("deadline_id")
+        self.stop_timer("retry_id")
         log("Device is paired. Trusting...")
         self.call(self.device, PROPERTIES, "Set",
                   GLib.Variant("(ssv)", (DEVICE, "Trusted", GLib.Variant("b", True))), self.trusted)
@@ -343,7 +367,10 @@ class Pairing:
 
     def pair_timeout(self):
         self.deadline_id = 0
-        self.finish("Failed to pair within timeout.")
+        if self.phase in ("resolving-pair", "resolving-other"):
+            self.finish("Device bonded, but Bluetooth service discovery timed out.")
+        else:
+            self.finish("Failed to pair within timeout.")
         return GLib.SOURCE_REMOVE
 
     def interrupted(self):
@@ -369,8 +396,6 @@ class Pairing:
         if self.pin_request:
             _, invocation = self.pin_request
             invocation.return_dbus_error(BLUEZ + ".Error.Canceled", "Pairing ended.")
-        if self.pair_pending:
-            self.cleanup_call(self.device, DEVICE, "CancelPairing")
         if self.registered:
             self.cleanup_call("/org/bluez", MANAGER, "UnregisterAgent", GLib.Variant("(o)", (AGENT_PATH,)))
         self.cancellable.cancel()
@@ -380,6 +405,12 @@ class Pairing:
             self.bus.unregister_object(self.agent_id)
         for source_id in self.signal_ids:
             GLib.source_remove(source_id)
+        # BlueZ cancels its pending Pair operation when the initiating D-Bus
+        # connection closes. CancelPairing itself is not scoped to its caller.
+        try:
+            self.bus.close_sync(None)
+        except GLib.Error as error:
+            log(f"Closing BlueZ connection: {error.message}")
 
     def cleanup_call(self, path, interface, method, args=None):
         try:
@@ -395,7 +426,7 @@ def main(argv):
         log(error)
         return 2
     try:
-        bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        bus = open_system_bus()
     except GLib.Error as error:
         log(error.message)
         return 1

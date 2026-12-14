@@ -42,6 +42,9 @@ ShellRoot {
         isImage: true,
         mime: "image/png"
       };
+    } else if (phase === 7 && items[0]?.preview === "stored after reenable") {
+      console.info("CLIPBOARD_EVENTS: PASS");
+      Qt.quit();
     }
   }
 
@@ -52,8 +55,10 @@ ShellRoot {
     const selected = preview.currentItem;
     preview.currentItem = null;
     preview.currentItem = selected;
-    if (preview.imageDataUrl === "" || preview.loadingFullContent)
-      throw new Error("Cached image was not displayed synchronously");
+    if (preview.imageDataUrl === "" || preview.loadingFullContent) {
+      fail("Cached image was not displayed synchronously");
+      return;
+    }
     preview.currentItem = {
       clipboardId: "999998",
       isImage: true,
@@ -63,10 +68,31 @@ ShellRoot {
 
   function observeFailure(): void {
     if (phase === 4 && preview.currentItem?.clipboardId === "999998" && !preview.loadingFullContent) {
-      if (preview.imageDataUrl !== "")
-        throw new Error("Failed decoder published image data");
+      if (preview.imageDataUrl !== "") {
+        fail("Failed decoder published image data");
+        return;
+      }
       phase = 5;
       runAction("idle");
+    }
+  }
+
+  function fail(message): void {
+    console.error("CLIPBOARD_EVENTS: " + message);
+    Qt.exit(1);
+  }
+
+  function continueAfterAction(code): void {
+    if (code !== 0) {
+      fail("Mutation or watcher check exited with status " + code);
+    } else if (phase === 5) {
+      phase = 6;
+      Settings.data.appLauncher.enableClipboardHistory = false;
+      runAction("watch-stopped");
+    } else if (phase === 6) {
+      phase = 7;
+      Settings.data.appLauncher.enableClipboardHistory = true;
+      runAction("store-after-reenable");
     }
   }
 
@@ -88,11 +114,6 @@ ShellRoot {
     stderr: SplitParser {
       onRead: data => console.error(data)
     }
-    onExited: code => {
-      if (code === 0 && root.phase === 5) {
-        console.info("CLIPBOARD_EVENTS: PASS");
-        Qt.quit();
-      }
-    }
+    onExited: code => root.continueAfterAction(code)
   }
 }

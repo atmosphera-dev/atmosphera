@@ -39,7 +39,7 @@ def event_time(value):
         try:
             zone = ZoneInfo(tzid)
         except ZoneInfoNotFoundError:
-            return value.as_timet()
+            return value.as_timet_with_zone(value.get_timezone())
     return int(datetime(*day, value.get_hour(), value.get_minute(), value.get_second(), tzinfo=zone).timestamp())
 
 

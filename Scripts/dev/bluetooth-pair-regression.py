@@ -68,6 +68,13 @@ def check_units():
             pass
         else:
             raise AssertionError(f"Accepted invalid passkey {bad_pin!r}")
+    for options in ((ADDRESS, "1e308", "1", "1"), (ADDRESS, "30", "1", "1e308")):
+        try:
+            helper.parse_args(options)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"Accepted unrepresentable clock arguments {options!r}")
     devices = {
         "/first": {DEVICE: {"Address": ADDRESS, "Adapter": "/hci0"}},
         "/second": {DEVICE: {"Address": ADDRESS, "Adapter": "/hci1"}},
@@ -85,11 +92,15 @@ class MockBlueZ:
         self.agent = None
         self.agent_owner = None
         self.pair_request = None
+        self.pair_tries = 0
         self.trail = []
+        self.agent_errors = []
+        self.exited = False
         self.received = b""
         self.properties = {"Address": GLib.Variant("s", ADDRESS),
                            "Paired": GLib.Variant("b", False),
                            "Bonded": GLib.Variant("b", False),
+                           "ServicesResolved": GLib.Variant("b", False),
                            "Connected": GLib.Variant("b", False),
                            "Trusted": GLib.Variant("b", False)}
         self.error = None
@@ -97,6 +108,8 @@ class MockBlueZ:
         node = Gio.DBusNodeInfo.new_for_xml(BLUEZ_XML)
         self.objects = [bus.register_object(path, interface, self.method, None, None)
                         for path, interface in zip(("/", "/org/bluez", DEVICE_PATH, DEVICE_PATH), node.interfaces)]
+        self.owner_watch = bus.signal_subscribe(DBUS, DBUS, "NameOwnerChanged", "/org/freedesktop/DBus",
+                                               None, Gio.DBusSignalFlags.NONE, self.owner_changed)
 
     def method(self, _bus, sender, _path, interface, method, arguments, invocation):
         try:
@@ -120,14 +133,19 @@ class MockBlueZ:
             invocation.return_value(None)
         elif method == "Pair":
             self.trail.append(method)
+            self.pair_tries += 1
             assert sender == self.agent_owner, sender
+            if self.case == "retry-pair" and self.pair_tries == 1:
+                invocation.return_dbus_error("org.bluez.Error.InProgress", "Another client is connecting")
+                return
             self.pair_request = invocation
-            if self.case != "timeout":
+            if self.case == "timely-bond":
+                GLib.timeout_add(1000, self.report_bond)
+            elif self.case != "timeout":
                 self.request_agent("RequestConfirmation", GLib.Variant("(ou)", (DEVICE_PATH, 100200)),
                                    self.confirmed)
         elif method == "CancelPairing":
             self.trail.append(method)
-            self.cancel_pair()
             invocation.return_value(None)
         elif method == "Set":
             self.trail.append("Trusted")
@@ -176,17 +194,27 @@ class MockBlueZ:
             self.pair_request.return_dbus_error("org.bluez.Error.AuthenticationCanceled", "Cancelled")
             self.pair_request = None
 
+    def owner_changed(self, _connection, _sender, _path, _interface, _signal, params):
+        name, old, new = params.unpack()
+        if self.pair_request and name == self.agent_owner and old and not new:
+            self.trail.append("PairOwnerLost")
+            self.cancel_pair()
+            self.finish_if_settled()
+
     def request_agent(self, method, value, callback):
         self.trail.append(method)
         self.bus.call(self.agent_owner, self.agent, "org.bluez.Agent1", method, value, None,
-                      Gio.DBusCallFlags.NONE, 4000, None, self.agent_response, callback)
+                      Gio.DBusCallFlags.NONE, 4000, None, self.agent_response, (method, callback))
 
-    def agent_response(self, bus, result, callback):
+    def agent_response(self, bus, result, request):
+        method, callback = request
         try:
             reply = bus.call_finish(result).unpack()
         except GLib.Error as error:
+            self.agent_errors.append((method, Gio.DBusError.get_remote_error(error)))
             if self.case not in ("cancel", "closed-pin"):
                 self.error = str(error)
+            self.finish_if_settled()
             return
         try:
             callback(reply)
@@ -196,7 +224,7 @@ class MockBlueZ:
 
     def confirmed(self, reply):
         assert reply == (), reply
-        if self.case == "retry":
+        if self.case in ("retry", "retry-pair"):
             self.pair_success()
         else:
             self.request_agent("RequestPinCode", GLib.Variant("(o)", (DEVICE_PATH,)), self.pin_entered)
@@ -212,8 +240,22 @@ class MockBlueZ:
     def pair_success(self):
         self.update("Paired", True)
         self.update("Bonded", True)
-        self.pair_request.return_value(None)
-        self.pair_request = None
+        self.finish_discovery()
+
+    def report_bond(self):
+        self.update("Bonded", True)
+        # Complete discovery after the original two-second authentication deadline.
+        GLib.timeout_add(1400, self.finish_discovery)
+        return GLib.SOURCE_REMOVE
+
+    def finish_discovery(self):
+        if self.pair_request:
+            if not self.properties["Paired"].unpack():
+                self.update("Paired", True)
+            self.update("ServicesResolved", True)
+            self.pair_request.return_value(None)
+            self.pair_request = None
+        return GLib.SOURCE_REMOVE
 
     def read_output(self, _fd, _condition):
         chunk = os.read(self.child.stdout.fileno(), 4096)
@@ -235,8 +277,14 @@ class MockBlueZ:
         return GLib.SOURCE_CONTINUE
 
     def child_exited(self, _fd, _condition):
-        self.loop.quit()
+        self.exited = True
+        self.finish_if_settled()
         return GLib.SOURCE_REMOVE
+
+    def finish_if_settled(self):
+        if self.exited and not self.pair_request:
+            if self.case not in ("cancel", "closed-pin") or self.agent_errors:
+                self.loop.quit()
 
     def watchdog(self):
         self.error = "Pairing subprocess did not finish"
@@ -244,8 +292,8 @@ class MockBlueZ:
         return GLib.SOURCE_REMOVE
 
     def run(self, env, fixture=None):
-        command = [sys.executable, "-B", str(HELPER), ADDRESS, "30", "2", "0"]
-        if self.case == "timeout":
+        command = [sys.executable, "-B", str(HELPER), ADDRESS, "30", "2", "0.05"]
+        if self.case in ("timeout", "timely-bond"):
             command = [sys.executable, "-B", __file__, "--short-deadline"]
         elif fixture is not None:
             command = ["qs", "-p", str(fixture), "--no-color"]
@@ -269,6 +317,7 @@ class MockBlueZ:
                 if self.loop.get_context().find_source_by_id(source):
                     GLib.source_remove(source)
             os.close(with_fd)
+            self.bus.signal_unsubscribe(self.owner_watch)
             for registration in self.objects:
                 self.bus.unregister_object(registration)
 
@@ -307,9 +356,11 @@ def run_cases():
             ("success", 0, normal),
             ("late-device", 0, normal),
             ("retry", 0, short + ["Trusted", "Connect", "Connect", "UnregisterAgent"]),
-            ("timeout", 1, ["RegisterAgent", "Pair", "CancelPairing", "UnregisterAgent"]),
-            ("closed-pin", 1, short + ["RequestPinCode", "CancelPairing", "UnregisterAgent"]),
-            ("cancel", 1, short + ["RequestPinCode", "CancelPairing", "UnregisterAgent"]),
+            ("timely-bond", 0, ["RegisterAgent", "Pair", "Trusted", "Connect", "UnregisterAgent"]),
+            ("retry-pair", 0, ["RegisterAgent", "Pair", "Pair", "RequestConfirmation", "Trusted", "Connect", "UnregisterAgent"]),
+            ("timeout", 1, ["RegisterAgent", "Pair", "UnregisterAgent", "PairOwnerLost"]),
+            ("closed-pin", 1, short + ["RequestPinCode", "UnregisterAgent", "PairOwnerLost"]),
+            ("cancel", 1, short + ["RequestPinCode", "UnregisterAgent", "PairOwnerLost"]),
             ("qml", 0, normal),
         ]
         for name, status, trail in cases:
@@ -327,14 +378,16 @@ def run_cases():
                 assert stdout.count("[pair] PIN_REQUIRED\n") == 2, stdout
             if name == "timeout":
                 assert "Failed to pair within timeout." in stdout, stdout
+            if name in ("closed-pin", "cancel"):
+                assert service.agent_errors == [("RequestPinCode", "org.bluez.Error.Canceled")], service.agent_errors
             print(f"BlueZ {name}: PASS", flush=True)
 
 
 def main():
     if sys.argv[1:] == ["--short-deadline"]:
         helper = load_helper()
-        bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
-        return helper.Pairing(bus, ADDRESS, 1.0, 1, 0, sys.stdin.fileno()).run()
+        bus = helper.open_system_bus()
+        return helper.Pairing(bus, ADDRESS, 2.0, 1, 0, sys.stdin.fileno()).run()
     if sys.argv[1:] == ["--private-bus"]:
         run_cases()
         check_units()

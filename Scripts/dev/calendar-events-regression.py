@@ -63,7 +63,7 @@ def mutate(action):
 
 
 def check_units():
-    from calendar_rows import ICalGLib, range_query, rows_for
+    from calendar_rows import ICalGLib, event_time, range_query, rows_for
     from calendar_watch import parse_request
 
     assert parse_request(b'{"id":1,"start":1,"end":2}') == (1, 1, 2)
@@ -75,6 +75,14 @@ def check_units():
         else:
             raise AssertionError(f"Accepted invalid range: {invalid!r}")
     assert "19700101T000000Z" in range_query(0, 86400)
+    zone = ICalGLib.Timezone.new()
+    timezone_component = ICalGLib.Component.new_from_string(
+        "BEGIN:VTIMEZONE\r\nTZID:Fixture-Custom\r\nBEGIN:STANDARD\r\nDTSTART:19700101T000000\r\n"
+        "TZOFFSETFROM:-0500\r\nTZOFFSETTO:-0500\r\nTZNAME:Fixture\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n")
+    assert zone.set_component(timezone_component)
+    custom_time = ICalGLib.Time.new_from_string("20261214T090000")
+    custom_time.set_timezone(zone)
+    assert event_time(custom_time) == int(datetime(2026, 12, 14, 14, tzinfo=timezone.utc).timestamp())
     calendar = {"uid": "unit", "name": "Unit"}
     recurring = ICalGLib.Component.new_from_string(
         "BEGIN:VEVENT\r\nUID:recurring\r\nSUMMARY:Recurring\r\n"

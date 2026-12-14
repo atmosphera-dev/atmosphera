@@ -21,24 +21,35 @@ ShellRoot {
     action.running = true;
   }
 
+  function fail(message): void {
+    console.error("CALENDAR_EVENTS: " + message);
+    Qt.exit(1);
+  }
+
   function observe(): void {
     if (action.running || !CalendarService.available || CalendarService.loading || CalendarService.dataProvider !== EvolutionDataServer || CalendarService.calendars.length === 0)
       return;
     const rows = CalendarService.events;
     if (phase === 0) {
-      if (CalendarService.polling === true)
-        throw new Error("EDS activated the periodic calendar query");
+      if (CalendarService.polling === true) {
+        fail("EDS activated the periodic calendar query");
+        return;
+      }
       // Seed the subscription with a successful initial result.
-      if (rows.length !== 0)
-        throw new Error("Expected an empty calendar");
+      if (rows.length !== 0) {
+        fail("Expected an empty calendar");
+        return;
+      }
       phase = 1;
       mutate("add");
     } else if (phase === 1 && rows.some(row => row.summary === "EDS original")) {
       phase = 2;
       mutate("modify");
     } else if (phase === 2 && rows.some(row => row.summary === "EDS changed")) {
-      if (rows.some(row => row.summary === "EDS original"))
-        throw new Error("Modification retained old event");
+      if (rows.some(row => row.summary === "EDS original")) {
+        fail("Modification retained old event");
+        return;
+      }
       phase = 3;
       mutate("remove");
     } else if (phase === 3 && !rows.some(row => row.summary === "EDS changed")) {
@@ -58,8 +69,10 @@ ShellRoot {
     } else if (phase === 7 && !CalendarService.calendars.some(calendar => calendar.uid === "event-subscription-test")) {
       phase = 8;
       CalendarService.dataProvider = Khal;
-      if (!CalendarService.polling)
-        throw new Error("Selected Khal provider did not activate polling");
+      if (!CalendarService.polling) {
+        fail("Selected Khal provider did not activate polling");
+        return;
+      }
       console.info("CALENDAR_EVENTS: PASS");
       Qt.quit();
     }

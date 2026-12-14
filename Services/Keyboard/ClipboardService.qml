@@ -94,11 +94,13 @@ Singleton {
   onActiveChanged: {
     if (root.active) {
       startWatchers();
+      watchDatabase.running = true;
       list();
     } else {
       stopWatchers();
       databaseDebounce.stop();
       databaseRetry.stop();
+      watchDatabase.running = false;
       _pendingListWidth = 0;
       listProc.running = false;
       loading = false;
@@ -109,7 +111,6 @@ Singleton {
   Process {
     id: watchDatabase
     command: ["python3", "-B", Quickshell.shellDir + "/Scripts/python/src/clipboard/watch-cliphist.py"]
-    running: root.active
     stdinEnabled: true
     stdout: SplitParser {
       onRead: line => root.onDatabaseEvent(line)
