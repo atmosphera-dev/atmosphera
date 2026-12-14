@@ -19,10 +19,13 @@ Singleton {
   property var calendars: ([])
 
   property var dataProvider: null
+  readonly property bool polling: available && dataProvider !== null && dataProvider.eventDriven !== true
+  readonly property string _localDate: Qt.formatDate(Time.now, "yyyy-MM-dd")
   property var _ranges: new Map()
   readonly property var _monthRequests: new Map()
   property int _revision: 0
   property var _activeQuery: null
+  property var _subscriptionQuery: null
   property int _pendingAhead: -1
   property int _pendingBehind: -1
   property bool _hasFreshEvents: false
@@ -30,8 +33,13 @@ Singleton {
   onAvailableChanged: {
     if (!available)
       ++_revision;
+    else if (dataProvider)
+      loadEvents();
     Qt.callLater(root._startEventQuery);
   }
+
+  on_LocalDateChanged: if (available && dataProvider?.eventDriven === true)
+                         loadEvents()
   onDataProviderChanged: {
     ++_revision;
     if (available && dataProvider)
@@ -119,7 +127,7 @@ Singleton {
   Timer {
     id: refreshTimer
     interval: 300000
-    running: true
+    running: root.polling
     repeat: true
     onTriggered: loadEvents()
   }
@@ -165,7 +173,7 @@ Singleton {
     ++_revision;
     // Invalidate work already in flight, without issuing a request just for a
     // closed view. An in-flight query must be replaced for surviving views.
-    if (_activeQuery && _ranges.size)
+    if (dataProvider?.eventDriven === true || (_activeQuery && _ranges.size))
       loadEvents();
   }
 
@@ -247,6 +255,7 @@ Singleton {
       end: now + (ahead - 1) * day
     };
     _activeQuery = query;
+    _subscriptionQuery = dataProvider.eventDriven === true ? query : null;
     loading = true;
     lastError = "";
     dataProvider.loadEvents(ahead, behind, function complete(result, error) {
@@ -255,20 +264,24 @@ Singleton {
   }
 
   function _finishEventQuery(query, result, error) {
-    if (_activeQuery !== query)
+    const initial = _activeQuery === query;
+    if (!initial && _subscriptionQuery !== query)
       return;
-    _activeQuery = null;
-    loading = false;
+    if (initial) {
+      _activeQuery = null;
+      loading = false;
+    }
     if (available && query.revision === _revision) {
+      lastError = error || "";
       if (error) {
-        lastError = error;
         Logger.w("Calendar", error);
       } else {
         setEvents(result);
       }
-      if (available && dataProvider && query.revision === _revision)
+      if (initial && available && dataProvider && query.revision === _revision)
         _settleMonthRequests(query, error ? "error" : "ready", result);
     }
-    Qt.callLater(root._startEventQuery);
+    if (initial)
+      Qt.callLater(root._startEventQuery);
   }
 }

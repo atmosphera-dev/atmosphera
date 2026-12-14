@@ -22,6 +22,7 @@ Singleton {
   // Optional automatic watchers to feed cliphist DB
   property bool autoWatch: true
   property bool watchersStarted: false
+  property int _pendingListWidth: 0
 
   // Decoded thumbnails by id. imageDecoded(id) announces each one, so a
   // decode only touches the rows of that item.
@@ -71,7 +72,7 @@ Singleton {
   Process {
     id: dependencyCheckProcess
     stdout: StdioCollector {}
-    onExited: (exitCode) => {
+    onExited: exitCode => {
       root.dependencyChecked = true;
       if (exitCode === 0) {
         root.cliphistAvailable = true;
@@ -93,26 +94,61 @@ Singleton {
   onActiveChanged: {
     if (root.active) {
       startWatchers();
+      watchDatabase.running = true;
+      list();
     } else {
       stopWatchers();
+      databaseDebounce.stop();
+      databaseRetry.stop();
+      watchDatabase.running = false;
+      _pendingListWidth = 0;
+      listProc.running = false;
       loading = false;
       items = [];
     }
   }
 
-  // Fallback: periodically refresh list so UI updates even if not in clip mode
+  Process {
+    id: watchDatabase
+    command: ["python3", "-B", Quickshell.shellDir + "/Scripts/python/src/clipboard/watch-cliphist.py"]
+    stdinEnabled: true
+    stdout: SplitParser {
+      onRead: line => root.onDatabaseEvent(line)
+    }
+    stderr: SplitParser {
+      onRead: line => Logger.w("Clipboard", line)
+    }
+    onExited: {
+      if (root.active)
+        databaseRetry.restart();
+    }
+  }
+
+  function onDatabaseEvent(line): void {
+    if (active && line === "changed")
+      databaseDebounce.restart();
+  }
+
   Timer {
-    interval: 5000
-    repeat: true
-    running: root.active
-    onTriggered: list()
+    id: databaseDebounce
+    interval: 150
+    onTriggered: root.list()
+  }
+
+  Timer {
+    id: databaseRetry
+    interval: 1000
+    onTriggered: if (root.active)
+                   watchDatabase.running = true
   }
 
   // Internal process objects
   Process {
     id: listProc
     stdout: StdioCollector {}
-    onExited: (exitCode) => {
+    onExited: exitCode => {
+      if (!root.active)
+        return;
       const out = String(stdout.text);
       const lines = out.split('\n').filter(l => l.length > 0);
       // cliphist list default format: "<id> <preview>" or "<id>\t<preview>"
@@ -201,6 +237,7 @@ Singleton {
       }
 
       root.listCompleted();
+      Qt.callLater(root.startPendingList);
     }
   }
 
@@ -208,7 +245,7 @@ Singleton {
     id: decodeProc
     property int requestId: 0
     stdout: StdioCollector {}
-    onExited: (exitCode) => {
+    onExited: exitCode => {
       if (requestId === root._decodeRequestId && root._decodeCallback) {
         const out = String(stdout.text);
         try {
@@ -234,9 +271,18 @@ Singleton {
   Process {
     id: deleteProc
     stdout: StdioCollector {}
-    onExited: (exitCode) => {
+    onExited: exitCode => {
       revision++;
       Qt.callLater(() => list());
+    }
+  }
+
+  Process {
+    id: wipeProc
+    command: ["cliphist", "wipe"]
+    onExited: {
+      root.revision++;
+      root.list();
     }
   }
 
@@ -244,42 +290,47 @@ Singleton {
   Process {
     id: decodeB64Proc
     stdout: StdioCollector {}
-    onExited: (exitCode) => {
+    onExited: exitCode => {
       const b64 = String(stdout.text).trim();
-      const url = `data:${root._b64CurrentMime};base64,${b64}`;
-      for (const cb of root._b64CurrentCbs) {
-        try {
-          cb(url);
-        } catch (e) {}
-      }
-      const entryId = root._b64CurrentId;
-      if (entryId !== "") {
-        root.imageDataById[entryId] = url;
-        // Track insertion order (one slot per id) and evict the oldest beyond
-        // the cap. Eviction drops only this cache; shown images stay loaded.
-        const previous = root._imageDataInsertOrder.indexOf(entryId);
-        if (previous !== -1)
-          root._imageDataInsertOrder.splice(previous, 1);
-        root._imageDataInsertOrder.push(entryId);
-        while (root._imageDataInsertOrder.length > root._imageDataMaxEntries) {
-          const evicted = root._imageDataInsertOrder.shift();
-          delete root.imageDataById[evicted];
-        }
-      }
-      root._b64CurrentCbs = [];
-      root._b64CurrentMime = "";
-      root._b64CurrentId = "";
-      if (entryId !== "")
-        root.imageDecoded(entryId);
-      Qt.callLater(root._startNextB64);
+      root.finishImageDecode(exitCode === 0 ? b64 : "");
     }
+  }
+
+  function finishImageDecode(b64): void {
+    const url = b64 ? `data:${root._b64CurrentMime};base64,${b64}` : "";
+    const entryId = root._b64CurrentId;
+    const callbacks = root._b64CurrentCbs;
+    if (entryId !== "" && url) {
+      root.imageDataById[entryId] = url;
+      // Track insertion order (one slot per id) and evict the oldest beyond
+      // the cap. Eviction drops only this cache; shown images stay loaded.
+      const previous = root._imageDataInsertOrder.indexOf(entryId);
+      if (previous !== -1)
+        root._imageDataInsertOrder.splice(previous, 1);
+      root._imageDataInsertOrder.push(entryId);
+      while (root._imageDataInsertOrder.length > root._imageDataMaxEntries) {
+        const evicted = root._imageDataInsertOrder.shift();
+        delete root.imageDataById[evicted];
+      }
+    }
+    root._b64CurrentCbs = [];
+    root._b64CurrentMime = "";
+    root._b64CurrentId = "";
+    for (const cb of callbacks) {
+      try {
+        cb(url);
+      } catch (e) {}
+    }
+    if (entryId !== "" && url)
+      root.imageDecoded(entryId);
+    Qt.callLater(root._startNextB64);
   }
 
   // Text watcher - stores to cliphist and triggers content capture
   Process {
     id: watchText
     stdout: StdioCollector {}
-    onExited: (exitCode) => {
+    onExited: exitCode => {
       if (root.autoWatch && root.watchersStarted && Settings.data.appLauncher.clipboardWatchTextCommand.trim() !== "") {
         watchTextRestartTimer.restart();
       }
@@ -292,7 +343,7 @@ Singleton {
     repeat: false
     onTriggered: {
       if (root.autoWatch && root.watchersStarted)
-      watchText.running = true;
+        watchText.running = true;
     }
   }
 
@@ -300,7 +351,7 @@ Singleton {
   Process {
     id: watchImage
     stdout: StdioCollector {}
-    onExited: (exitCode) => {
+    onExited: exitCode => {
       if (root.autoWatch && root.watchersStarted && Settings.data.appLauncher.clipboardWatchImageCommand.trim() !== "") {
         watchImageRestartTimer.restart();
       }
@@ -313,7 +364,7 @@ Singleton {
     repeat: false
     onTriggered: {
       if (root.autoWatch && root.watchersStarted)
-      watchImage.running = true;
+        watchImage.running = true;
     }
   }
 
@@ -321,7 +372,7 @@ Singleton {
   Process {
     id: captureTextProc
     stdout: StdioCollector {}
-    onExited: (exitCode) => {
+    onExited: exitCode => {
       if (exitCode === 0) {
         const content = String(stdout.text);
         if (content.length > 0) {
@@ -370,14 +421,18 @@ Singleton {
   }
 
   function list(maxPreviewWidth) {
-    if (!root.active || !root.cliphistAvailable) {
+    if (!root.active || !root.cliphistAvailable)
       return;
-    }
-    if (listProc.running)
+    _pendingListWidth = maxPreviewWidth || _pendingListWidth || 100;
+    startPendingList();
+  }
+
+  function startPendingList(): void {
+    if (!active || listProc.running || !_pendingListWidth)
       return;
     loading = true;
-    const width = maxPreviewWidth || 100;
-    listProc.command = ["cliphist", "list", "-preview-width", String(width)];
+    listProc.command = ["cliphist", "list", "-preview-width", String(_pendingListWidth)];
+    _pendingListWidth = 0;
     listProc.running = true;
   }
 
@@ -467,7 +522,7 @@ Singleton {
     root._b64CurrentCbs = job.cbs;
     root._b64CurrentMime = job.mime;
     root._b64CurrentId = job.id;
-    decodeB64Proc.command = ["sh", "-c", `cliphist decode ${job.id} | base64 -w 0`];
+    decodeB64Proc.command = ["sh", "-c", 'cliphist decode "$1" | base64 -w 0', "cliphist-decode", job.id];
     decodeB64Proc.running = true;
   }
 
@@ -534,9 +589,7 @@ Singleton {
     root._latestTextContent = "";
     root._latestTextId = "";
 
-    Quickshell.execDetached(["cliphist", "wipe"]);
-    revision++;
-    Qt.callLater(() => list());
+    wipeProc.running = true;
   }
 
   // Parse image metadata from cliphist preview string
