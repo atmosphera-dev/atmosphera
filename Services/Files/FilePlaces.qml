@@ -28,7 +28,7 @@ Singleton {
   property int _editRevision: 0
   property var _xdgFolders: ({})
   property bool _initialized: false
-  property bool _watchReady: false
+  property int _watchRetryDelay: 250
   readonly property string _configDir: Quickshell.env("XDG_CONFIG_HOME") || home + "/.config"
   readonly property string _dataDir: Quickshell.env("XDG_DATA_HOME") || home + "/.local/share"
   readonly property var _inputs: [_configDir + "/user-dirs.dirs", _configDir + "/gtk-3.0/bookmarks", _dataDir + "/recently-used.xbel"]
@@ -133,7 +133,7 @@ print(json.dumps({'places': places + favorites, 'favorites': favorites, 'recent'
       return;
     }
     if (event === "ready") {
-      root._watchReady = true;
+      root._watchRetryDelay = 250;
       root.refresh();
     } else if (event === "changed") {
       placesDebounce.restart();
@@ -208,8 +208,9 @@ print(json.dumps({'places': places + favorites, 'favorites': favorites, 'recent'
       onRead: line => Logger.w("FilePlaces", line)
     }
     onExited: {
-      if (!root._watchReady)
-        root.refresh();
+      root.refresh();
+      watchRetry.interval = root._watchRetryDelay;
+      root._watchRetryDelay = Math.min(root._watchRetryDelay * 2, 8000);
       watchRetry.restart();
     }
   }
@@ -222,7 +223,6 @@ print(json.dumps({'places': places + favorites, 'favorites': favorites, 'recent'
 
   Timer {
     id: watchRetry
-    interval: 1000
     onTriggered: placesWatcher.running = true
   }
 

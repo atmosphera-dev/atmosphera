@@ -1,6 +1,7 @@
 """Linux path watches that follow replacements and missing ancestors."""
 
 import argparse
+from collections import deque
 import ctypes
 import errno
 import json
@@ -22,6 +23,7 @@ IN_MOVE_SELF = 0x0800
 IN_Q_OVERFLOW = 0x4000
 IN_IGNORED = 0x8000
 IN_ONLYDIR = 0x01000000
+MAX_SYMLINKS = 40  # Linux's path resolution limit.
 CHILDREN = IN_MOVED_FROM | IN_MOVED_TO | IN_CREATE | IN_DELETE
 FILE_CHANGE = CHILDREN | IN_ATTRIB | IN_CLOSE_WRITE
 INVALIDATED = IN_DELETE_SELF | IN_MOVE_SELF | IN_IGNORED
@@ -52,16 +54,46 @@ def add_edges(edges, path, mask):
         path, mask = path.parent, CHILDREN | IN_ATTRIB
 
 
+def symlink_hops(path):
+    """Include intermediate links whose replacement changes the resolved path."""
+    current = Path(path.anchor)
+    parts = deque(path.parts[1:])
+    count = 0
+    while parts:
+        part = parts.popleft()
+        if part == '..':
+            current = current.parent
+            continue
+        entry = current / part
+        try:
+            destination = Path(os.readlink(entry))
+        except OSError:
+            current = entry
+            continue
+        if count == MAX_SYMLINKS:
+            return
+        count += 1
+        yield entry
+        if destination.is_absolute():
+            current = Path(destination.anchor)
+            parts.extendleft(reversed(destination.parts[1:]))
+        else:
+            parts.extendleft(reversed(destination.parts))
+
+
 def directory_edges(targets):
     """Watch each named path entry, including ancestors and both sides of links."""
     edges = {}
     for file in targets['files']:
         literal = Path(file).absolute()
-        for path in (literal, literal.resolve()):
+        for path in (literal, *symlink_hops(literal), literal.resolve()):
             add_edges(edges, path, FILE_CHANGE)
     for directory, state in targets['dirs'].items():
         if state['glob']:
-            for path in (Path(directory), Path(directory).resolve()):
+            literal = Path(directory).absolute()
+            for hop in symlink_hops(literal):
+                add_edges(edges, hop, CHILDREN | IN_ATTRIB)
+            for path in (literal, literal.resolve()):
                 add_edges(edges, path, CHILDREN)
                 edges.setdefault(path, {})[''] = CHILDREN
     return edges

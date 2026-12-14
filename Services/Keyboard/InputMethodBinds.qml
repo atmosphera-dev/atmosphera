@@ -44,6 +44,7 @@ Singleton {
   readonly property bool _watchEnabled: root._initialized && (CompositorService.isNiri || CompositorService.isHyprland || CompositorService.isMango)
   property bool _watchReady: false
   property int _watchRetryDelay: 250
+  property int _inventoryRetryDelay: 250
 
   // Legacy atmosphera-i18n.kdl (see checkLegacy), before and after the raw launch was retired.
   readonly property string i18nFile: root.niriDir + "/atmosphera-i18n.kdl"
@@ -71,7 +72,17 @@ Singleton {
   // Debounced regeneration for settings and fcitx5 changes.
   function schedule() {
     root._forceGeneration = true;
+    inventoryRetry.stop();
     debounce.restart();
+  }
+
+  function _retryInventory() {
+    root._forceGeneration = true;
+    if (root._initialized) {
+      inventoryRetry.interval = root._inventoryRetryDelay;
+      root._inventoryRetryDelay = Math.min(root._inventoryRetryDelay * 2, 8000);
+      inventoryRetry.restart();
+    }
   }
 
   // Immediate regeneration, serialized: a request during a run is replayed after it.
@@ -102,11 +113,22 @@ Singleton {
           root._owners = ({});
           root._coverage = "effective inventory could not be read";
           Logger.w("InputMethodBinds", root._coverage, dialect.name);
+          root._retryInventory();
           finish();
           return;
         }
         if (parsed.watch && root._watchReady)
           bindWatcher.write(JSON.stringify(parsed.watch) + "\n");
+        if (!parsed.writable) {
+          root._owners = parsed.owners;
+          root._coverage = parsed.unknown;
+          Logger.w("InputMethodBinds", "coverage unknown:", root._coverage);
+          root._retryInventory();
+          finish();
+          return;
+        }
+        inventoryRetry.stop();
+        root._inventoryRetryDelay = 250;
         var key = JSON.stringify([parsed.owners, parsed.entries, parsed.unknown, parsed.writable, parsed.directory, parsed.route, parsed.fcitx5]);
         if (key === root._inventoryKey && !root._forceGeneration) {
           finish();
@@ -116,11 +138,6 @@ Singleton {
         root._forceGeneration = false;
         root._owners = parsed.owners;
         root._coverage = parsed.unknown;
-        if (!parsed.writable) {
-          Logger.w("InputMethodBinds", "coverage unknown:", root._coverage);
-          finish();
-          return;
-        }
         dialect.dir = parsed.directory;
         var plan = root._plan(parsed.fcitx5, dialect.plain);
         var pending = [];
@@ -136,6 +153,7 @@ Singleton {
       });
     } catch (error) {
       Logger.w("InputMethodBinds", "regeneration could not start");
+      root._retryInventory();
       finish();
     }
   }
@@ -829,6 +847,11 @@ Singleton {
     id: watchRetry
     onTriggered: if (root._watchEnabled)
                    bindWatcher.running = true
+  }
+
+  Timer {
+    id: inventoryRetry
+    onTriggered: root.regenerate()
   }
 
   // Retries a legacy conversion that failed (session busy or handoff refused).

@@ -15,6 +15,7 @@ import tempfile
 import time
 import unittest
 from runpy import run_path
+from unittest.mock import patch
 
 
 SOURCE = Path(__file__).resolve().parents[1] / 'python/src/inputmethod'
@@ -125,6 +126,45 @@ class WatcherRegression(unittest.TestCase):
         self.update(process, targets)
         self.receive(process, 'changed')
 
+    def test_symlink_retarget_during_observation_is_reconciled(self):
+        before = self.root / 'before.kdl'
+        after = self.root / 'after.kdl'
+        before.touch()
+        after.touch()
+        alias = self.root / 'alias.kdl'
+        alias.symlink_to(before)
+        original_resolve = Path.resolve
+
+        def retarget(path, *args, **kwargs):
+            result = original_resolve(path, *args, **kwargs)
+            if path == alias and result == before:
+                alias.unlink()
+                alias.symlink_to(after)
+            return result
+
+        scan = INVENTORY.Inventory()
+        with patch.object(Path, 'resolve', retarget):
+            self.assertEqual(scan.observe_file(alias), before)
+        process = self.start()
+        self.update(process, INVENTORY.collect_watch_targets(scan))
+        self.receive(process, 'changed')
+
+    def test_intermediate_symlink_retarget_invalidates(self):
+        config = self.root / 'atmosphera-session.kdl'
+        config.write_text('include "alias.kdl"\n')
+        for name in ('v1', 'v2'):
+            folder = self.root / name
+            folder.mkdir()
+            (folder / 'included.kdl').touch()
+        (self.root / 'current').symlink_to('v1')
+        (self.root / 'alias.kdl').symlink_to('current/included.kdl')
+        process = self.start()
+        self.update(process, self.snapshot())
+        replacement = self.root / 'replacement'
+        replacement.symlink_to('v2')
+        replacement.replace(self.root / 'current')
+        self.receive(process, 'changed')
+
     def test_queue_overflow_invalidates_even_without_a_watched_name(self):
         module = run_path(str(SOURCE.parent / 'path_watch.py'))
         overflow = struct.pack('iIII', -1, module['IN_Q_OVERFLOW'], 0, 0)
@@ -184,16 +224,28 @@ class ShellRegression(unittest.TestCase):
         python = root / 'bin/python3'
         python.write_text(
             '#!/bin/sh\n'
-            'case "${2-}" in */inputmethod/effective-binds.py) printf "scan\\n" >> "$SCAN_LOG";; esac\n'
+            'case "${2-}" in */inputmethod/effective-binds.py)\n'
+            '  printf "scan\\n" >> "$SCAN_LOG"\n'
+            '  if [ ! -e "$SCAN_LOG.failed" ]; then touch "$SCAN_LOG.failed"; exit 1; fi\n'
+            '  if [ ! -e "$SCAN_LOG.read-only" ]; then\n'
+            '    touch "$SCAN_LOG.read-only"\n'
+            '    printf \'%s\\n\' \'{"writable":false,"owners":{},"unknown":"test probe unavailable"}\'\n'
+            '    exit 0\n'
+            '  fi;;\n'
+            'esac\n'
             'exec /usr/bin/python3 "$@"\n')
         python.chmod(0o700)
         env = dict(os.environ, SCAN_LOG=str(scans), PATH=f'{root}/bin:{os.environ["PATH"]}',
                    XDG_RUNTIME_DIR=str(root / 'runtime'), XDG_CONFIG_HOME=str(root / 'config'),
                    XDG_CACHE_HOME=str(root / 'cache'), XDG_DATA_HOME=str(root / 'data'),
                    XDG_STATE_HOME=str(root / 'state'), NIRI_SOCKET=str(root / 'absent-niri'),
+                   XDG_CURRENT_DESKTOP='niri',
                    DBUS_SESSION_BUS_ADDRESS=f'unix:path={root}/absent-session',
                    DBUS_SYSTEM_BUS_ADDRESS=f'unix:path={root}/absent-system',
                    QT_QPA_PLATFORM='wayland')
+        env.pop('LABWC_PID', None)
+        if not Path(env.get('WAYLAND_DISPLAY', 'wayland-0')).is_absolute():
+            env['WAYLAND_DISPLAY'] = str(Path(os.environ['XDG_RUNTIME_DIR']) / env.get('WAYLAND_DISPLAY', 'wayland-0'))
         log = root / 'qml.log'
         with log.open('wb') as output:
             process = subprocess.Popen(['qs', '--no-color', '-p', probe], env=env,
@@ -207,7 +259,7 @@ class ShellRegression(unittest.TestCase):
             extra.write_text('binds { Alt+C { spawn "created"; }; }\n')
             self.report(log, 'BIND-WATCH: Alt+C', process)
             before = scans.read_text()
-            self.assertGreaterEqual(len(before.splitlines()), 3)
+            self.assertGreaterEqual(len(before.splitlines()), 5)
             # Longer than the former 1.5 s interval to count actual execs at
             # rest; no assertion depends on how quickly a refresh completes.
             time.sleep(2)

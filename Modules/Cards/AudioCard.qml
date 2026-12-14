@@ -15,7 +15,7 @@ NBox {
     deviceId: AudioService.sink?.id ?? -1
     backendValue: AudioService.volume
     backendBusy: AudioService.isSettingOutputVolume
-    onWriteRequested: value => AudioService.setVolume(value)
+    onWriteRequested: (deviceId, value) => AudioService.setDeviceVolume(value, deviceId)
   }
 
   VolumeInput {
@@ -23,7 +23,7 @@ NBox {
     deviceId: AudioService.source?.id ?? -1
     backendValue: AudioService.inputVolume
     backendBusy: AudioService.isSettingInputVolume
-    onWriteRequested: value => AudioService.setInputVolume(value)
+    onWriteRequested: (deviceId, value) => AudioService.setDeviceInputVolume(value, deviceId)
   }
 
   RowLayout {
@@ -71,7 +71,7 @@ NBox {
         Layout.fillWidth: true
         from: 0
         to: Settings.data.audio.volumeOverdrive ? 1.5 : 1.0
-        value: outputVolume.value
+        value: outputVolume.displayValue()
         stepSize: 0.01
         heightRatio: 0.5
         onMoved: outputVolume.move(value)
@@ -140,7 +140,7 @@ NBox {
         Layout.fillWidth: true
         from: 0
         to: Settings.data.audio.volumeOverdrive ? 1.5 : 1.0
-        value: inputVolume.value
+        value: inputVolume.displayValue()
         stepSize: 0.01
         heightRatio: 0.5
         onMoved: inputVolume.move(value)

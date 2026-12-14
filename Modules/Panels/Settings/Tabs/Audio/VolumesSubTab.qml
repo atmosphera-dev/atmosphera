@@ -18,7 +18,7 @@ ColumnLayout {
     deviceId: AudioService.sink?.id ?? -1
     backendValue: AudioService.volume
     backendBusy: AudioService.isSettingOutputVolume
-    onWriteRequested: value => AudioService.setVolume(value)
+    onWriteRequested: (deviceId, value) => AudioService.setDeviceVolume(value, deviceId)
   }
 
   // Output Volume
@@ -32,7 +32,7 @@ ColumnLayout {
       description: I18n.tr("panels.audio.volumes-output-volume-description")
       from: 0
       to: Settings.data.audio.volumeOverdrive ? 1.5 : 1.0
-      value: outputVolume.value
+      value: outputVolume.displayValue()
       stepSize: 0.01
       text: Math.round(outputVolume.value * 100) + "%"
       onMoved: value => outputVolume.move(value)

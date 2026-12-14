@@ -96,13 +96,17 @@ class Inventory:
         elif glob_parent:
             old['glob'] = True
 
+    def observe_file_path(self, path):
+        key = str(path)
+        if key not in self.watch_files:
+            self.watch_files[key] = path_stamp(path)
+            self.observe_directory(nearest_directory(path.parent))
+
     def observe_file(self, path):
         literal = Path(path).expanduser().absolute()
+        self.observe_file_path(literal)
         resolved = literal.resolve()
-        for target in (literal, resolved):
-            if str(target) not in self.watch_files:
-                self.watch_files[str(target)] = path_stamp(target)
-                self.observe_directory(nearest_directory(target.parent))
+        self.observe_file_path(resolved)
         return resolved
 
     def observe_glob(self, path):

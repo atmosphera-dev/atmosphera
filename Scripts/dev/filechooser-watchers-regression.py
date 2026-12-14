@@ -68,7 +68,11 @@ class FileChooserWatches(unittest.TestCase):
         (self.root / 'config/user-dirs.dirs').write_text(f'XDG_DOCUMENTS_DIR="{docs}"\n')
         bookmarks = self.root / 'config/gtk-3.0/bookmarks'
         bookmarks.write_text(f'{(self.root / "fav").as_uri()} Initial\n')
+        display = Path(os.environ.get('WAYLAND_DISPLAY', 'wayland-0'))
+        if not display.is_absolute():
+            display = Path(os.environ['XDG_RUNTIME_DIR']) / display
         self.env = dict(os.environ, HOME=str(self.root / 'home'), XDG_RUNTIME_DIR=str(self.root / 'runtime'),
+                        WAYLAND_DISPLAY=str(display),
                         XDG_CONFIG_HOME=str(self.root / 'config'), XDG_CACHE_HOME=str(self.root / 'cache'),
                         XDG_STATE_HOME=str(self.root / 'state'), XDG_DATA_HOME=str(self.root / 'data/share'),
                         DBUS_SESSION_BUS_ADDRESS=f'unix:path={self.root}/absent-session',

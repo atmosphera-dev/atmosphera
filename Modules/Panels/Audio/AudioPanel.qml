@@ -26,7 +26,7 @@ SmartPanel {
       deviceId: AudioService.sink?.id ?? -1
       backendValue: AudioService.volume
       backendBusy: AudioService.isSettingOutputVolume
-      onWriteRequested: value => AudioService.setVolume(value)
+      onWriteRequested: (deviceId, value) => AudioService.setDeviceVolume(value, deviceId)
     }
 
     VolumeInput {
@@ -34,7 +34,7 @@ SmartPanel {
       deviceId: AudioService.source?.id ?? -1
       backendValue: AudioService.inputVolume
       backendBusy: AudioService.isSettingInputVolume
-      onWriteRequested: value => AudioService.setInputVolume(value)
+      onWriteRequested: (deviceId, value) => AudioService.setDeviceInputVolume(value, deviceId)
     }
 
     // Find application streams that are actually playing audio (connected to default sink)
@@ -169,7 +169,7 @@ SmartPanel {
                     Layout.fillWidth: true
                     from: 0
                     to: Settings.data.audio.volumeOverdrive ? 1.5 : 1.0
-                    value: outputVolume.value
+                    value: outputVolume.displayValue()
                     stepSize: 0.01
                     heightRatio: 0.5
                     onMoved: value => outputVolume.move(value)
@@ -240,7 +240,7 @@ SmartPanel {
                     Layout.fillWidth: true
                     from: 0
                     to: Settings.data.audio.volumeOverdrive ? 1.5 : 1.0
-                    value: inputVolume.value
+                    value: inputVolume.displayValue()
                     stepSize: 0.01
                     heightRatio: 0.5
                     onMoved: value => inputVolume.move(value)
