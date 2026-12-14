@@ -5,7 +5,6 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Services.Pipewire
 import qs.Commons
-import qs.Services.Locker
 import qs.Services.System
 
 Singleton {
@@ -798,7 +797,7 @@ Singleton {
     id: wpctlPollTimer
     // Safety net only; regular updates are event-driven from sink audio signals.
     interval: 20000
-    running: root.wpctlAvailable && LockerService.backgroundPollingAllowed
+    running: root.wpctlAvailable
     repeat: true
     onTriggered: {
       root.refreshWpctlOutputState();

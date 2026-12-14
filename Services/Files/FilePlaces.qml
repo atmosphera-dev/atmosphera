@@ -5,7 +5,6 @@ import Quickshell
 import Quickshell.Io
 import "../../Helpers/PortalPaths.js" as PortalPaths
 import qs.Commons
-import qs.Services.Locker
 
 Singleton {
   id: root
@@ -104,8 +103,6 @@ print(json.dumps({'places': places + favorites, 'favorites': favorites, 'recent'
 `
 
   function refresh() {
-    if (!LockerService.backgroundPollingAllowed)
-      return;
     if (!_scanning && !scan.running) {
       _scanning = true;
       scan.editRevision = _editRevision;
@@ -210,8 +207,7 @@ print(json.dumps({'places': places + favorites, 'favorites': favorites, 'recent'
   Timer {
     interval: 10000
     repeat: true
-    running: LockerService.backgroundPollingAllowed
-    // One scan at startup and on unlock, then resume the normal interval.
+    running: true
     triggeredOnStart: true
     onTriggered: root.refresh()
   }
