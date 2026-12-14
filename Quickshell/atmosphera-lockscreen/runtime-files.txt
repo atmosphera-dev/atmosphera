@@ -40,7 +40,6 @@ Helpers/NiriStateApi.js
 Helpers/NiriRowMove.js
 Helpers/OwnedProcess.js
 Helpers/OwnedProcessChild.qml
-Helpers/SessionPolling.js
 Helpers/PortalPaths.js
 Helpers/QtObj2JS.js
 Helpers/SettingsDefaults.js

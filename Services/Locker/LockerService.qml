@@ -4,7 +4,6 @@ import DBus 1.0
 import QtQuick
 import Quickshell
 import Quickshell.Io
-import "../../Helpers/SessionPolling.js" as Polling
 import qs.Commons
 
 // Lock actuation presence + universal lock state for the out-of-process
@@ -24,9 +23,6 @@ Singleton {
 
   readonly property bool contractAvailable: _contractAvailable
   readonly property bool locked: _locked
-  // Non-essential work yields during acquisition and recovery as well as a
-  // confirmed lock. This is not security confirmation or an unlock fact.
-  readonly property bool backgroundPollingAllowed: Polling.allowed(locked, LockOwnerService.state)
   // Corroborating session state only, never a candidate's secure ack.
   readonly property bool lockedHintAvailable: _lockedHintAvailable
 
