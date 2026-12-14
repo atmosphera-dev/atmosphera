@@ -21,11 +21,14 @@ Item {
       return;
 
     if (isImageContent) {
-      // For images, check cache first then decode
       imageDataUrl = ClipboardService.getImageData(currentItem.clipboardId) || "";
-      loadingFullContent = !imageDataUrl;
-      if (!imageDataUrl && currentItem.mime) {
-        ClipboardService.decodeToDataUrl(currentItem.clipboardId, currentItem.mime, null);
+      if (!imageDataUrl) {
+        loadingFullContent = true;
+        const requestedItem = currentItem;
+        ClipboardService.decodeToDataUrl(requestedItem.clipboardId, requestedItem.mime, function completeDecode(url) {
+          if (!url && previewPanel && previewPanel.currentItem === requestedItem)
+            previewPanel.loadingFullContent = false;
+        });
       }
     } else {
       // For text, check sync cache first
@@ -81,21 +84,15 @@ Item {
     }
   }
 
-  Timer {
-    id: imageUpdateTimer
-    interval: 200
-    running: currentItem && currentItem.isImage && imageDataUrl === ""
-    repeat: currentItem && currentItem.isImage && imageDataUrl === ""
-
-    onTriggered: {
-      if (currentItem && currentItem.clipboardId) {
-        const newData = ClipboardService.getImageData(currentItem.clipboardId) || "";
-        if (newData !== imageDataUrl) {
-          imageDataUrl = newData;
-          if (newData) {
-            loadingFullContent = false;
-          }
-        }
+  Connections {
+    target: ClipboardService
+    function onImageDecoded(id) {
+      if (!isImageContent || String(currentItem?.clipboardId) !== id)
+        return;
+      const decoded = ClipboardService.getImageData(id);
+      if (decoded) {
+        imageDataUrl = decoded;
+        loadingFullContent = false;
       }
     }
   }
