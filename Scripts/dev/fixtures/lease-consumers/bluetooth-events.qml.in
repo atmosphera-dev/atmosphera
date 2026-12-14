@@ -1,0 +1,143 @@
+import QtQuick
+import Quickshell
+import "Services/Networking"
+import "Mocks"
+
+Scope {
+  id: test
+  readonly property string props: "org.freedesktop.DBus.Properties"
+  readonly property string manager: "org.freedesktop.DBus.ObjectManager"
+  readonly property string deviceInterface: "org.bluez.Device1"
+  readonly property string adapterInterface: "org.bluez.Adapter1"
+  readonly property bool preferencesLoaded: BluetoothService.getDeviceAutoConnect(fourth)
+  property bool powerChecked: false
+  property var pendingConnect
+  onPreferencesLoadedChanged: startQueueWhenReady()
+
+  component Device: QtObject {
+    required property string address
+    readonly property string dbusPath: adapter.dbusPath + "/dev_" + address.replace(/:/g, "_")
+    property bool connected: false
+    property bool paired: true
+    property bool trusted: false
+    property bool blocked: false
+    property bool pairing: false
+    property string name: address
+  }
+
+  Device { id: sample; address: "01:00:00:00:00:01"; connected: true }
+  Device { id: first; address: "01:00:00:00:00:02" }
+  Device { id: second; address: "01:00:00:00:00:03" }
+  Device { id: third; address: "01:00:00:00:00:04" }
+  Device { id: fourth; address: "01:00:00:00:00:05" }
+
+  QtObject {
+    id: adapter
+    property string dbusPath: "/org/bluez/hci0"
+    property bool enabled: true
+    property int state: 0
+    property QtObject devices: QtObject { property var values: [sample, first, second, third, fourth] }
+  }
+
+  function step(callback) {
+    Qt.callLater(function() {
+      try {
+        callback();
+      } catch (error) {
+        console.error(error.stack, String(error));
+        Qt.exit(1);
+      }
+    });
+  }
+
+  function change(path, iface, changed, invalidated = []) {
+    SystemBus.deliver(path, props, "PropertiesChanged", [iface, changed, invalidated]);
+  }
+
+  function remove(device) {
+    SystemBus.deliver("/", manager, "InterfacesRemoved", [device.dbusPath, [deviceInterface]]);
+  }
+
+  function checkSeed() {
+    SystemBus.take(adapter.dbusPath, "Get").complete(true);
+    const seed = SystemBus.take(sample.dbusPath, "GetAll");
+    change(sample.dbusPath, deviceInterface, {RSSI: -79});
+    seed.complete({RSSI: -65});
+    Trace.expect(BluetoothService.getSignalPercent(sample), 42);
+    change(sample.dbusPath, deviceInterface, {}, ["RSSI"]);
+    Trace.expect(BluetoothService.getSignalPercent(sample), null);
+    change(sample.dbusPath, deviceInterface, {RSSI: -68});
+    Trace.expect(BluetoothService.getSignalPercent(sample), 64);
+    remove(sample);
+    Trace.expect(BluetoothService.getSignalPercent(sample), null);
+    SystemBus.deliver("/", manager, "InterfacesAdded", [sample.dbusPath, {[deviceInterface]: {}}]);
+    step(checkPower);
+  }
+
+  function checkPower() {
+    SystemBus.take(sample.dbusPath, "GetAll").complete({RSSI: -60});
+    Trace.expect(BluetoothService.getSignalPercent(sample), 80);
+    Time.resumed();
+    SystemBus.take(adapter.dbusPath, "Get").complete(false);
+    Trace.expect(BluetoothService.enabled, false);
+    Trace.expect(adapter.enabled, true);
+    BluetoothService.setBluetoothEnabled(true);
+    // The user can enable power even when Quickshell still reports enabled.
+    SystemBus.take(adapter.dbusPath, "Set").complete(null, true);
+    change(adapter.dbusPath, adapterInterface, {Powered: true});
+    Trace.expect(BluetoothService.enabled, true);
+    Time.resumed();
+    const stale = SystemBus.take(adapter.dbusPath, "Get");
+    change(adapter.dbusPath, adapterInterface, {Powered: false});
+    stale.complete(true);
+    Trace.expect(BluetoothService.enabled, false);
+    change(adapter.dbusPath, adapterInterface, {Powered: true});
+    powerChecked = true;
+    startQueueWhenReady();
+  }
+
+  function startQueueWhenReady() {
+    if (powerChecked && preferencesLoaded)
+      step(checkQueueStart);
+  }
+
+  function checkQueueStart() {
+    Settings.data.network.bluetoothAutoConnect = true;
+    BluetoothService.attemptAutoConnect();
+    pendingConnect = SystemBus.take(first.dbusPath, "Connect");
+    Trace.expect(first.trusted, true);
+    Trace.expect(SystemBus.calls.filter(call => call.request.member === "Connect").length, 0);
+    change(first.dbusPath, deviceInterface, {Connected: true});
+    step(checkQueueCompletion);
+  }
+
+  function checkQueueCompletion() {
+    const secondConnect = SystemBus.take(second.dbusPath, "Connect");
+    pendingConnect.complete(null);
+    Trace.expect(SystemBus.calls.filter(call => call.request.member === "Connect").length, 0);
+    secondConnect.complete(null, true);
+    step(checkQueueRemoval);
+  }
+
+  function checkQueueRemoval() {
+    SystemBus.take(third.dbusPath, "Connect");
+    remove(third);
+    step(checkQueueDone);
+  }
+
+  function checkQueueDone() {
+    SystemBus.take(fourth.dbusPath, "Connect").complete(null);
+    Trace.expect(SystemBus.calls.filter(call => call.request.member === "Connect").length, 0);
+    console.info("PASS lease-bluetooth-events");
+    Qt.quit();
+  }
+
+  Component.onCompleted: {
+    step(function () {
+      Hardware.adapter = adapter;
+      Settings.data.network.bluetoothRssiPollingEnabled = true;
+      Trace.expect(BluetoothService.enabled, true);
+      step(checkSeed);
+    });
+  }
+}

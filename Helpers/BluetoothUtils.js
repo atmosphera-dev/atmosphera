@@ -30,26 +30,6 @@ var dedupeDevices = (list) => {
   return out;
 };
 
-// RSSI parsing
-var parseRssiOutput = (text) => {
-  try {
-    text = text || "";
-    var mParen = text.match(/\(\s*(-?\d+)\s*(?:d?b?m?)?\s*\)/i);
-    if (mParen && mParen.length > 1) return Number(mParen[1]);
-    var mDec = text.match(/RSSI:\s*(-?\d+)/i);
-    if (mDec && mDec.length > 1) return Number(mDec[1]);
-    var mHex = text.match(/RSSI:\s*0x([0-9a-fA-F]+)/i);
-    if (mHex && mHex.length > 1) {
-      var v = parseInt(mHex[1], 16);
-      if (v >= 0x80000000) v = v - 0x100000000; // 32-bit two's complement
-      else if (v >= 0x8000) v = v - 0x10000;     // 16-bit
-      else if (v >= 0x80) v = v - 0x100;         // 8-bit
-      return v;
-    }
-  } catch (e) {}
-  return null;
-};
-
 var dbmToPercent = (dbm) => {
   if (dbm === null || dbm === undefined || isNaN(dbm)) return null;
   // Clamp simple linear map roughly from -100..0 dBm to 0..100%
@@ -59,15 +39,9 @@ var dbmToPercent = (dbm) => {
 };
 
 // Signal helpers
-var signalPercent = (device, cache, _version) => {
+var signalPercent = (device, rssiPercent) => {
   if (!device) return null;
-  try {
-    var addr = macFromDevice(device);
-    if (addr && cache && cache[addr] !== undefined) {
-      var cached = Number(cache[addr]) | 0;
-      return Math.max(0, Math.min(100, cached));
-    }
-  } catch (e) {}
+  if (rssiPercent !== null) return rssiPercent;
   var s = device && device.signalStrength;
   if (s === undefined || s <= 0) return null;
   var p = Number(s) | 0;

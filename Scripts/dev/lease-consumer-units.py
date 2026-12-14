@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run consumer policy tests with recording lease endpoints in the assigned VM."""
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -81,9 +82,13 @@ def run(case, service, prepare):
         with qmldir.open('a') as module:
             module.write(f'singleton {name} {name}.qml\n')
         write(work, 'shell.qml', (FIXTURES / f'{case}.qml.in').read_text())
-        result = subprocess.run(['qs', '--no-color', '-p', str(work / 'shell.qml')],
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                timeout=20, env=dict(os.environ, QT_QPA_PLATFORM='offscreen'))
+        try:
+            result = subprocess.run(['qs', '--no-color', '-p', str(work / 'shell.qml')],
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                    timeout=20, env=dict(os.environ, QT_QPA_PLATFORM='offscreen'))
+        except subprocess.TimeoutExpired as error:
+            print((error.stdout or b'').decode(errors='replace'), end='')
+            raise
         print(result.stdout, end='')
         if result.returncode or f'PASS lease-{case}' not in result.stdout:
             raise SystemExit(1)
@@ -93,24 +98,40 @@ def idle(_work, source):
     return source
 
 
-def bluetooth(work, source):
+def bluetooth(work, source, events=False):
     mock_singletons(work, {
         'Time': 'signal resumed()',
-        'Settings': '''property string cacheDir: ""
-                       property QtObject data: QtObject {
-                           property QtObject network: QtObject { property bool bluetoothAutoConnect: false }
-                       }''',
-        'NetworkService': 'property bool wifiEnabled: true',
+        'Settings': f'property string cacheDir: "{work}/"\n' + '''
+                        property QtObject data: QtObject {
+                            property QtObject network: QtObject {
+                                property bool bluetoothAutoConnect: false
+                                property bool bluetoothRssiPollingEnabled: false
+                            }
+                        }''',
+        'NetworkService': '''property bool wifiEnabled: true
+                             property bool airplaneModeEnabled: false''',
         'Hardware': '''property QtObject adapter: null
                        property QtObject pairing: null''',
     })
     write(work, 'Helpers/BluetoothUtils.js', (ROOT / 'Helpers/BluetoothUtils.js').read_text())
     write(work, 'Services/Networking/qmldir', 'BluetoothRssi BluetoothRssi.qml\nPairingStub PairingStub.qml\n')
-    write(work, 'Services/Networking/BluetoothRssi.qml', '''import QtQuick
+    if events:
+        source = replace_once(source, 'import DBus 1.0\n', '')
+        rssi = (ROOT / 'Services/Networking/BluetoothRssi.qml').read_text()
+        write(work, 'Services/Networking/BluetoothRssi.qml',
+              rssi.replace('import DBus 1.0\n', '').replace('import QtQuick\n', 'import QtQuick\nimport "../../Mocks"\n'))
+        mock_bluez_bus(work)
+        write(work, 'bluetooth_devices.json', json.dumps({'autoConnectSettings': {
+            f'01:00:00:00:00:{index:02d}': {'autoConnect': True} for index in range(2, 6)
+        }}))
+    else:
+        write(work, 'Services/Networking/BluetoothRssi.qml', '''import QtQuick
 QtObject {
     property bool enabled
-    property int intervalMs
     property var connectedDevices
+    function getPercent(device) { return null; }
+    function setDevicePresent(path, present) {}
+    function ownerChanged(available) {}
 }
 ''')
     write(work, 'Services/Networking/PairingStub.qml', '''import QtQuick
@@ -125,10 +146,72 @@ QtObject {
     Component.onCompleted: Hardware.pairing = this
 }
 ''')
-    source = replace_once(source, 'import qs.Services.System', '')
     source = replace_once(source, 'property BluetoothAdapter adapter: Bluetooth.defaultAdapter',
                           'property QtObject adapter: Hardware.adapter')
     return replace_once(source, 'Process {\n    id: pairingProcess', 'PairingStub {\n    id: pairingProcess')
+
+
+def mock_bluez_bus(work):
+    mock_singletons(work, {
+        'SystemBus': '''id: bus
+                        property var watchers: []
+                        property var calls: []
+                        property Component replyFactory: Component {
+                            QtObject {
+                                id: pending
+                                property var value
+                                property bool isError: false
+                                property var error: ({message: "controlled failure"})
+                                signal finished()
+                                function complete(result, failed = false) {
+                                    pending.value = result;
+                                    pending.isError = failed;
+                                    finished();
+                                }
+                            }
+                        }
+                        function asyncCall(request) {
+                            const reply = replyFactory.createObject(bus);
+                            calls.push({request, reply});
+                            return reply;
+                        }
+                        function take(path, member) {
+                            const i = calls.findIndex(call => call.request.path === path && call.request.member === member);
+                            if (i === -1) throw new Error(`Missing ${member} for ${path}`);
+                            return calls.splice(i, 1)[0].reply;
+                        }
+                        function deliver(path, iface, member, args) {
+                            for (const watcher of watchers.slice()) {
+                                if (watcher.enabled && watcher.path === path && watcher.iface === iface &&
+                                        (watcher.member === "" || watcher.member === member))
+                                    watcher.received(member, args);
+                            }
+                        }''',
+    })
+    with (work / 'Mocks/qmldir').open('a') as qmldir:
+        qmldir.write('DBusSignalWatcher DBusSignalWatcher.qml\nDBusServiceWatcher DBusServiceWatcher.qml\n')
+    write(work, 'Mocks/DBusSignalWatcher.qml', '''import QtQuick
+QtObject {
+    id: watcher
+    property var connection
+    property string service
+    property string path
+    property string iface
+    property string member
+    property bool enabled: true
+    signal received(string member, var args)
+    Component.onCompleted: SystemBus.watchers.push(watcher)
+    Component.onDestruction: SystemBus.watchers = SystemBus.watchers.filter(item => item !== watcher)
+}
+''')
+    write(work, 'Mocks/DBusServiceWatcher.qml', '''import QtQuick
+QtObject {
+    property var connection
+    property string service
+    property bool registered: true
+    signal ownerChanged(string oldOwner, string newOwner)
+}
+''')
 
 
 def night_light(work, source):
@@ -178,6 +261,7 @@ QtObject {
 if __name__ == '__main__':
     cases = {'idle': ('Power/IdleInhibitorService.qml', idle),
              'bluetooth': ('Networking/BluetoothService.qml', bluetooth),
+             'bluetooth-events': ('Networking/BluetoothService.qml', lambda work, source: bluetooth(work, source, events=True)),
              'night-light': ('Location/NightLightService.qml', night_light)}
     for case in sys.argv[1:] or cases:
         run(case, *cases[case])
