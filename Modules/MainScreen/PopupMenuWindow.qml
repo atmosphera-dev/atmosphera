@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Wayland
+import "../../Helpers/PopupAnchorGeometry.js" as PopupAnchorGeometry
 import qs.Commons
 import qs.Services.Compositor
 import qs.Services.Plugins
@@ -115,6 +116,7 @@ PanelWindow {
     property Item source: null
     property Item target: null
     property var localRect: null
+    readonly property bool isPointAnchor: !!localRect && (localRect.width === 0 || localRect.height === 0)
     property rect targetRect
     property rect workArea
     property rect barRect
@@ -122,8 +124,8 @@ PanelWindow {
     property var key: null
     property var callback: null
     property bool invalidated: false
-    readonly property bool current: !!host && host.view === view && host.screen === root.shellScreen && key === host.placementKey && host.accepts(api, source) && !!target?.visible && host.contains(target, view) && host.anchorRect(target, localRect) === targetRect && host.workArea === workArea && host.barRect === barRect && host.barEdge === barEdge
-                                    && pluginAnchor.valid
+    readonly property bool current: !!host && host.view === view && host.screen === root.shellScreen && key === host.placementKey && host.accepts(api, source) && !!target?.visible && host.contains(target, view) && PopupAnchorGeometry.isAnchorRectCurrent(targetRect, host.anchorRect(target, localRect), barRect, workArea, barEdge !== "none", isPointAnchor)
+                                    && host.workArea === workArea && host.barRect === barRect && host.barEdge === barEdge && pluginAnchor.valid
     onCurrentChanged: {
       if (current || invalidated || root._closing || root.popupContentItem !== pluginMenu)
         return;
