@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 
 from fixtures.source_delivery import link_or_copy
+from fixtures.event_session import private_session
 
 
 PROBE = """\
@@ -91,7 +92,8 @@ exec /usr/bin/cliphist "$@"
                XDG_RUNTIME_DIR=str(work / "r"), QT_QPA_PLATFORM="wayland", WAYLAND_DISPLAY=str(wayland),
                CLIPHIST_DB_PATH=str(work / "missing" / "cliphist" / "db"),
                CLIPBOARD_TEST_PROBE=str(startup), CLIPBOARD_TEST_LISTS=str(work / "list.log"))
-    result = subprocess.run(["dbus-run-session", "--", "timeout", "20", "qs", "-p", str(fixture)],
+    command = private_session(work / "r", ["timeout", "20", "qs", "-p", str(fixture)])
+    result = subprocess.run(command,
                             cwd=shell, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, timeout=25)
     assert result.returncode == 0 and "CLIPBOARD_EVENTS: PASS" in result.stdout, result.stdout

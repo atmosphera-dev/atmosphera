@@ -12,6 +12,7 @@ import sys
 import tempfile
 
 from fixtures.source_delivery import link_or_copy
+from fixtures.event_session import private_session
 
 
 SOURCE = Path(__file__).resolve().parents[2]
@@ -129,13 +130,13 @@ def run_fixture(work):
                XDG_DATA_HOME=str(work / "data"), XDG_STATE_HOME=str(work / "state"),
                XDG_RUNTIME_DIR=str(work / "r"), QT_QPA_PLATFORM="wayland", WAYLAND_DISPLAY=str(wayland),
                CALENDAR_EVENT_FIXTURE=str(Path(__file__).resolve()))
-    command = ["dbus-run-session", "--", "timeout", "30", "qs", "-p", str(fixture), "--no-color"]
+    command = private_session(work / "r", ["timeout", "30", "qs", "-p", str(fixture), "--no-color"], activate=True)
     result = subprocess.run(command, cwd=shell, env=env, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True, timeout=35)
     assert result.returncode == 0 and "CALENDAR_EVENTS: PASS" in result.stdout, result.stdout
     assert "ReferenceError" not in result.stdout and "TypeError" not in result.stdout, result.stdout
-    subprocess.run(["dbus-run-session", "--", "python3", "-B", __file__, "--eof"],
-                   cwd=shell, env=env, check=True, timeout=30)
+    command = private_session(work / "r", ["python3", "-B", __file__, "--eof"], activate=True)
+    subprocess.run(command, cwd=shell, env=env, check=True, timeout=30)
 
 
 def main():
