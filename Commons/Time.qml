@@ -1,4 +1,5 @@
 pragma Singleton
+import DBus 1.0
 import QtQuick
 
 import Quickshell
@@ -11,11 +12,22 @@ Singleton {
   // Current date
   property var now: new Date()
 
-  // Unix timestamp of the last update
-  property real _lastUpdateTs: Date.now()
-
-  // Signal emitted when a significant time jump is detected (e.g. system resume)
+  // Emitted when logind reports that system sleep preparation has ended.
   signal resumed
+
+  DBusSignalWatcher {
+    connection: SystemBus
+    service: "org.freedesktop.login1"
+    path: "/org/freedesktop/login1"
+    iface: "org.freedesktop.login1.Manager"
+    member: "PrepareForSleep"
+    onReceived: (member, args) => root.handlePrepareForSleep(args[0])
+  }
+
+  function handlePrepareForSleep(sleeping) {
+    if (sleeping === false)
+      root.resumed();
+  }
 
   // Returns a Unix Timestamp (in seconds)
   readonly property int timestamp: {
@@ -40,15 +52,6 @@ Singleton {
     triggeredOnStart: false
     onTriggered: {
       var newTime = new Date();
-      var currentTs = newTime.getTime();
-
-      // Detect time jump (e.g. system resume) - threshold: 5 seconds
-      if (currentTs - root._lastUpdateTs > 5000) {
-        Logger.i("Time", "Time jump detected (" + Math.round((currentTs - root._lastUpdateTs) / 1000) + "s) - likely system resume");
-        root.resumed();
-      }
-      root._lastUpdateTs = currentTs;
-
       root.now = newTime;
 
       // Update timer if running
