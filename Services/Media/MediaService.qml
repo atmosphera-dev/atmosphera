@@ -114,20 +114,18 @@ Singleton {
               "trackAlbum": dataPlayer.trackAlbum,
               "trackArtUrl": dataPlayer.trackArtUrl,
               "length": dataPlayer.length || 0,
-              get position() {
-                return dataPlayer.position || 0;
-              },
               "playbackState": dataPlayer.playbackState,
               "isPlaying": dataPlayer.isPlaying || false,
-              "canPlay": dataPlayer.canPlay || false,
-              "canPause": dataPlayer.canPause || false,
-              "canGoNext": dataPlayer.canGoNext || false,
-              "canGoPrevious": dataPlayer.canGoPrevious || false,
-              "canSeek": dataPlayer.canSeek || false,
-              "canControl": dataPlayer.canControl || false,
               "_stateSource": dataPlayer,
               "_controlTarget": identityPlayer
             };
+            Object.defineProperty(virtualPlayer, "position", {
+                                    get: () => dataPlayer.position || 0
+                                  });
+            for (const capability of ["canPlay", "canPause", "canGoNext", "canGoPrevious", "canSeek", "canControl"])
+              Object.defineProperty(virtualPlayer, capability, {
+                                      get: () => dataPlayer[capability] || false
+                                    });
             finalPlayers.push(virtualPlayer);
             matchedGenericIndices[j] = true;
             wasMatched = true;
@@ -158,11 +156,12 @@ Singleton {
     return controllablePlayers;
   }
 
-  function findActivePlayer(availablePlayers = getAvailablePlayers()) {
-  if (availablePlayers.length === 0) {
-    //Logger.i("Media", "No active player found")
-    return null;
-  }
+  function findActivePlayer(availablePlayers) {
+    availablePlayers = availablePlayers ?? getAvailablePlayers();
+    if (availablePlayers.length === 0) {
+      //Logger.i("Media", "No active player found")
+      return null;
+    }
 
     // Prioritize the actively playing player ---
     for (var i = 0; i < availablePlayers.length; i++) {
@@ -171,225 +170,232 @@ Singleton {
         selectedPlayerIndex = i;
         return availablePlayers[i];
       }
+    }
+
+    // fallback if nothing is playing)
+    const preferred = (Settings.data.audio.preferredPlayer || "");
+    if (preferred !== "") {
+      for (var i = 0; i < availablePlayers.length; i++) {
+        const p = availablePlayers[i];
+        const identity = String(p.identity || "").toLowerCase();
+        const pref = preferred.toLowerCase();
+        if (identity.includes(pref)) {
+          selectedPlayerIndex = i;
+          return p;
+        }
       }
+    }
 
-        // fallback if nothing is playing)
-        const preferred = (Settings.data.audio.preferredPlayer || "");
-        if (preferred !== "") {
-          for (var i = 0; i < availablePlayers.length; i++) {
-            const p = availablePlayers[i];
-            const identity = String(p.identity || "").toLowerCase();
-            const pref = preferred.toLowerCase();
-            if (identity.includes(pref)) {
-              selectedPlayerIndex = i;
-              return p;
-            }
-            }
-            }
+    if (selectedPlayerIndex < availablePlayers.length) {
+      return availablePlayers[selectedPlayerIndex];
+    } else {
+      selectedPlayerIndex = 0;
+      return availablePlayers[0];
+    }
+  }
 
-              if (selectedPlayerIndex < availablePlayers.length) {
-                return availablePlayers[selectedPlayerIndex];
-              } else {
-                  selectedPlayerIndex = 0;
-                  return availablePlayers[0];
-                }
-                }
+  property bool autoSwitchingPaused: false
+  onAutoSwitchingPausedChanged: {
+    if (!autoSwitchingPaused)
+      refreshPlayerState();
+  }
 
-                  property bool autoSwitchingPaused: false
-                  onAutoSwitchingPausedChanged: {
-                    if (!autoSwitchingPaused)
-                      refreshPlayerState();
-                  }
+  function switchToPlayer(index) {
+    let availablePlayers = getAvailablePlayers();
+    if (index >= 0 && index < availablePlayers.length) {
+      let newPlayer = availablePlayers[index];
+      if (newPlayer !== currentPlayer) {
+        currentPlayer = newPlayer;
+        selectedPlayerIndex = index;
+        currentPosition = currentPlayer ? currentPlayer.position : 0;
+        Logger.d("Media", "Manually switched to player " + currentPlayer.identity);
+      }
+    }
+  }
 
-                  function switchToPlayer(index) {
-                    let availablePlayers = getAvailablePlayers();
-                    if (index >= 0 && index < availablePlayers.length) {
-                      let newPlayer = availablePlayers[index];
-                      if (newPlayer !== currentPlayer) {
-                        currentPlayer = newPlayer;
-                        selectedPlayerIndex = index;
-                        currentPosition = currentPlayer ? currentPlayer.position : 0;
-                        Logger.d("Media", "Manually switched to player " + currentPlayer.identity);
-                      }
-                    }
-                  }
+  // Switch to the most recently active player
+  function updateCurrentPlayer(availablePlayers) {
+    publishPlayer(findActivePlayer(availablePlayers));
+  }
 
-                  // Switch to the most recently active player
-                  function updateCurrentPlayer(availablePlayers = getAvailablePlayers()) {
-                  publishPlayer(findActivePlayer(availablePlayers));
-                }
+  function publishPlayer(player) {
+    if (player === currentPlayer)
+      return;
+    const sameSelection = (player?._controlTarget ?? player) === (currentPlayer?._controlTarget ?? currentPlayer);
+    currentPlayer = player;
+    if (!root.isSeeking || !sameSelection)
+      currentPosition = player?.position ?? 0;
+    Logger.d("Media", "Switching player");
+  }
 
-                  function publishPlayer(player) {
-                    if (player === currentPlayer)
-                    return;
-                    const sameSelection = (player?._controlTarget ?? player) === (currentPlayer?._controlTarget ?? currentPlayer);
-                    currentPlayer = player;
-                    if (!root.isSeeking || !sameSelection)
-                    currentPosition = player?.position ?? 0;
-                    Logger.d("Media", "Switching player");
-                  }
+  function refreshPlayerState() {
+    const available = getAvailablePlayers();
+    const target = currentPlayer?._controlTarget ?? currentPlayer;
+    const index = available.findIndex(player => (player._controlTarget ?? player) === target);
+    const selected = available[index];
+    if (selected && (autoSwitchingPaused || selected.playbackState === MprisPlaybackState.Playing)) {
+      // Rebuild a browser pairing even when the user's selection stays put.
+      selectedPlayerIndex = index;
+      publishPlayer(selected);
+    } else if (!autoSwitchingPaused || index < 0) {
+      updateCurrentPlayer(available);
+    }
+  }
 
-                    function refreshPlayerState() {
-                      const available = getAvailablePlayers();
-                      const target = currentPlayer?._controlTarget ?? currentPlayer;
-                      const index = available.findIndex(player => (player._controlTarget ?? player) === target);
-                      const selected = available[index];
-                      if (selected && (autoSwitchingPaused || selected.playbackState === MprisPlaybackState.Playing)) {
-                        // Rebuild a browser pairing even when the user's selection stays put.
-                        selectedPlayerIndex = index;
-                        publishPlayer(selected);
-                      } else if (!autoSwitchingPaused || index < 0) {
-                          updateCurrentPlayer(available);
-                        }
-                        }
+  function playPause() {
+    if (currentPlayer) {
+      let stateSource = currentPlayer._stateSource || currentPlayer;
+      let controlTarget = currentPlayer._controlTarget || currentPlayer;
+      if (stateSource.playbackState === MprisPlaybackState.Playing) {
+        controlTarget.pause();
+      } else {
+        controlTarget.play();
+      }
+    }
+  }
 
-                          function playPause() {
-                            if (currentPlayer) {
-                              let stateSource = currentPlayer._stateSource || currentPlayer;
-                              let controlTarget = currentPlayer._controlTarget || currentPlayer;
-                              if (stateSource.playbackState === MprisPlaybackState.Playing) {
-                                controlTarget.pause();
-                              } else {
-                                  controlTarget.play();
-                                }
-                                }
-                                }
+  function play() {
+    let target = currentPlayer ? (currentPlayer._controlTarget || currentPlayer) : null;
+    if (target && target.canPlay) {
+      target.play();
+    }
+  }
 
-                                  function play() {
-                                    let target = currentPlayer ? (currentPlayer._controlTarget || currentPlayer) : null;
-                                    if (target && target.canPlay) {
-                                      target.play();
-                                    }
-                                    }
+  function stop() {
+    let target = currentPlayer ? (currentPlayer._controlTarget || currentPlayer) : null;
+    if (target) {
+      target.stop();
+    }
+  }
 
-                                      function stop() {
-                                        let target = currentPlayer ? (currentPlayer._controlTarget || currentPlayer) : null;
-                                        if (target) {
-                                          target.stop();
-                                        }
-                                        }
+  function pause() {
+    let target = currentPlayer ? (currentPlayer._controlTarget || currentPlayer) : null;
+    if (target && target.canPause) {
+      target.pause();
+    }
+  }
 
-                                          function pause() {
-                                            let target = currentPlayer ? (currentPlayer._controlTarget || currentPlayer) : null;
-                                            if (target && target.canPause) {
-                                              target.pause();
-                                            }
-                                            }
+  function next() {
+    let target = currentPlayer ? (currentPlayer._controlTarget || currentPlayer) : null;
+    if (target && target.canGoNext) {
+      target.next();
+    }
+  }
 
-                                              function next() {
-                                                let target = currentPlayer ? (currentPlayer._controlTarget || currentPlayer) : null;
-                                                if (target && target.canGoNext) {
-                                                  target.next();
-                                                }
-                                                }
+  function previous() {
+    let target = currentPlayer ? (currentPlayer._controlTarget || currentPlayer) : null;
+    if (target && target.canGoPrevious) {
+      target.previous();
+    }
+  }
 
-                                                  function previous() {
-                                                    let target = currentPlayer ? (currentPlayer._controlTarget || currentPlayer) : null;
-                                                    if (target && target.canGoPrevious) {
-                                                      target.previous();
-                                                    }
-                                                    }
+  function seek(position) {
+    let target = currentPlayer ? (currentPlayer._controlTarget || currentPlayer) : null;
+    if (target && target.canSeek) {
+      target.position = position;
+      currentPosition = position;
+    }
+  }
 
-                                                      function seek(position) {
-                                                        let target = currentPlayer ? (currentPlayer._controlTarget || currentPlayer) : null;
-                                                        if (target && target.canSeek) {
-                                                          target.position = position;
-                                                          currentPosition = position;
-                                                        }
-                                                        }
+  function seekRelative(offset) {
+    let target = currentPlayer ? (currentPlayer._controlTarget || currentPlayer) : null;
+    if (target && target.canSeek && target.length > 0) {
+      let seekPosition = target.position + offset;
+      target.position = seekPosition;
+      currentPosition = seekPosition;
+    }
+  }
 
-                                                          function seekRelative(offset) {
-                                                            let target = currentPlayer ? (currentPlayer._controlTarget || currentPlayer) : null;
-                                                            if (target && target.canSeek && target.length > 0) {
-                                                              let seekPosition = target.position + offset;
-                                                              target.position = seekPosition;
-                                                              currentPosition = seekPosition;
-                                                            }
-                                                            }
+  // Seek to position based on ratio (0.0 to 1.0)
+  function seekByRatio(ratio) {
+    let target = currentPlayer ? (currentPlayer._controlTarget || currentPlayer) : null;
+    if (target && target.canSeek && target.length > 0) {
+      let seekPosition = ratio * target.length;
+      target.position = seekPosition;
+      currentPosition = seekPosition;
+    }
+  }
 
-                                                              // Seek to position based on ratio (0.0 to 1.0)
-                                                              function seekByRatio(ratio) {
-                                                                let target = currentPlayer ? (currentPlayer._controlTarget || currentPlayer) : null;
-                                                                if (target && target.canSeek && target.length > 0) {
-                                                                  let seekPosition = ratio * target.length;
-                                                                  target.position = seekPosition;
-                                                                  currentPosition = seekPosition;
-                                                                }
-                                                                }
+  // Update progress bar every second while playing
+  Timer {
+    id: positionTimer
+    interval: 1000
+    running: currentPlayer && !root.isSeeking && currentPlayer.isPlaying && currentPlayer.length > 0 && currentPlayer.playbackState === MprisPlaybackState.Playing
+    repeat: true
+    onTriggered: {
+      if (currentPlayer && !root.isSeeking && currentPlayer.isPlaying && currentPlayer.playbackState === MprisPlaybackState.Playing) {
+        currentPosition = currentPlayer.position;
+      } else {
+        running = false;
+      }
+    }
+  }
 
-                                                                  // Update progress bar every second while playing
-                                                                  Timer {
-                                                                    id: positionTimer
-                                                                    interval: 1000
-                                                                    running: currentPlayer && !root.isSeeking && currentPlayer.isPlaying && currentPlayer.length > 0 && currentPlayer.playbackState === MprisPlaybackState.Playing
-                                                                    repeat: true
-                                                                    onTriggered: {
-                                                                      if (currentPlayer && !root.isSeeking && currentPlayer.isPlaying && currentPlayer.playbackState === MprisPlaybackState.Playing) {
-                                                                        currentPosition = currentPlayer.position;
-                                                                      } else {
-                                                                        running = false;
-                                                                      }
-                                                                    }
-                                                                  }
+  // Avoid overwriting currentPosition while seeking due to backend position changes
+  Connections {
+    target: root.currentPlayer ? (root.currentPlayer._stateSource || root.currentPlayer) : null
+    function onPositionChanged() {
+      if (!root.isSeeking && currentPlayer) {
+        currentPosition = currentPlayer.position;
+      }
+    }
+    function onPlaybackStateChanged() {
+      if (!root.isSeeking && currentPlayer) {
+        currentPosition = currentPlayer.position;
+      }
+    }
+  }
 
-                                                                  // Avoid overwriting currentPosition while seeking due to backend position changes
-                                                                  Connections {
-                                                                    target: root.currentPlayer ? (root.currentPlayer._stateSource || root.currentPlayer) : null
-                                                                    function onPositionChanged() {
-                                                                      if (!root.isSeeking && currentPlayer) {
-                                                                        currentPosition = currentPlayer.position;
-                                                                      }
-                                                                    }
-                                                                    function onPlaybackStateChanged() {
-                                                                      if (!root.isSeeking && currentPlayer) {
-                                                                        currentPosition = currentPlayer.position;
-                                                                      }
-                                                                    }
-                                                                  }
+  // Reset position when switching to inactive player
+  onCurrentPlayerChanged: {
+    if (!isSeeking && (!currentPlayer || !currentPlayer.isPlaying || currentPlayer.playbackState !== MprisPlaybackState.Playing)) {
+      currentPosition = 0;
+    }
+  }
 
-                                                                  // Reset position when switching to inactive player
-                                                                  onCurrentPlayerChanged: {
-                                                                    if (!isSeeking && (!currentPlayer || !currentPlayer.isPlaying || currentPlayer.playbackState !== MprisPlaybackState.Playing)) {
-                                                                      currentPosition = 0;
-                                                                    }
-                                                                  }
+  Instantiator {
+    model: Mpris.players?.values ?? []
+    delegate: Connections {
+      required property var modelData
+      target: modelData
+      function onPlaybackStateChanged() {
+        root.refreshPlayerState();
+      }
+      function onMetadataChanged() {
+        root.refreshPlayerState();
+      }
+      function onCanPlayChanged() {
+        root.refreshPlayerState();
+      }
+      function onIdentityChanged() {
+        root.refreshPlayerState();
+      }
+    }
+  }
 
-                                                                  Instantiator {
-                                                                    model: Mpris.players?.values ?? []
-                                                                    delegate: Connections {
-                                                                      required property var modelData
-                                                                      target: modelData
-                                                                      function onPlaybackStateChanged() {
-                                                                        root.refreshPlayerState();
-                                                                      }
-                                                                      function onMetadataChanged() {
-                                                                        root.refreshPlayerState();
-                                                                      }
-                                                                      function onCanPlayChanged() {
-                                                                        root.refreshPlayerState();
-                                                                      }
-                                                                      function onIdentityChanged() {
-                                                                        root.refreshPlayerState();
-                                                                      }
-                                                                    }
-                                                                  }
+  Connections {
+    target: Settings.data.audio
+    function onPreferredPlayerChanged() {
+      root.refreshPlayerSettings();
+    }
+    function onMprisBlacklistChanged() {
+      root.refreshPlayerSettings();
+    }
+  }
 
-                                                                  Connections {
-                                                                    target: Settings.data.audio
-                                                                    function onPreferredPlayerChanged() {
-                                                                      root.updateCurrentPlayer();
-                                                                    }
-                                                                    function onMprisBlacklistChanged() {
-                                                                      root.updateCurrentPlayer();
-                                                                    }
-                                                                  }
+  function refreshPlayerSettings() {
+    if (root.autoSwitchingPaused)
+      root.refreshPlayerState();
+    else
+      root.updateCurrentPlayer();
+  }
 
-                                                                  // Update current player when available players change
-                                                                  Connections {
-                                                                    target: Mpris.players
-                                                                    function onValuesChanged() {
-                                                                      Logger.d("Media", "Players changed");
-                                                                      updateCurrentPlayer();
-                                                                    }
-                                                                  }
-                                                                }
+  // Update current player when available players change
+  Connections {
+    target: Mpris.players
+    function onValuesChanged() {
+      Logger.d("Media", "Players changed");
+      updateCurrentPlayer();
+    }
+  }
+}

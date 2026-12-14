@@ -59,6 +59,11 @@ Scope {
     MediaService.switchToPlayer(1);
     first.metadata = {title: "A new song"};
     expect(MediaService.playerIdentity, "Second", "manual choice while auto-switch is suspended");
+    Settings.data.audio.preferredPlayer = "first";
+    expect(MediaService.playerIdentity, "Second", "external preference respects suspended auto-switch");
+    Settings.data.audio.mprisBlacklist = ["Second"];
+    expect(MediaService.playerIdentity, "First", "blacklisting a manual selection forces a replacement");
+    Settings.data.audio.mprisBlacklist = [];
     MediaService.autoSwitchingPaused = false;
     expect(MediaService.playerIdentity, "First", "reconsider selection when auto-switch resumes");
 
@@ -73,6 +78,14 @@ Scope {
     browser.trackArtist = "Old artist";
     Players.players.values = [first, second, browser];
     expect(MediaService.trackArtist, "Old artist", "current browser pairing");
+    browser.canSeek = false;
+    expect(MediaService.canSeek, false, "live paired seek capability");
+    browser.canPause = false;
+    expect(MediaService.canPause, false, "live paired pause capability");
+    browser.canGoNext = false;
+    expect(MediaService.canGoNext, false, "live paired next capability");
+    browser.canGoPrevious = false;
+    expect(MediaService.canGoPrevious, false, "live paired previous capability");
     browser.trackArtist = "New artist";
     browser.metadata = {artist: "New artist"};
     expect(MediaService.trackArtist, "New artist", "paired player's metadata changed");

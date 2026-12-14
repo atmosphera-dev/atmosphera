@@ -7,7 +7,9 @@ import selectors
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
+from unittest.mock import call, patch
 
 import dbus
 
@@ -43,9 +45,10 @@ Item {
     target: Time
     function onNowChanged() {
       root.ticks++;
-      if (root.resumes !== 0)
-        Qt.exit(2);
-      else if (root.ticks === 1)
+      if (root.resumes === 1) {
+        console.log("TIME_PROBE post-resume tick");
+        Qt.quit();
+      } else if (root.ticks === 1)
         console.log("TIME_PROBE clock");
       else if (root.sawPrepare && !root.reportedPrepare) {
         root.reportedPrepare = true;
@@ -59,7 +62,6 @@ Item {
         return;
       }
       console.log("TIME_PROBE resumed");
-      Qt.quit();
     }
   }
 }
@@ -67,6 +69,17 @@ Item {
 
 
 class TimeResumeTest(unittest.TestCase):
+    def test_continuous_output_does_not_extend_marker_deadline(self):
+        with patch('time.monotonic', side_effect=[0, 1, 8]), \
+                patch('selectors.DefaultSelector') as factory, patch('os.read', return_value=b'other output'):
+            selector = factory.return_value.__enter__.return_value
+            # Give the old implementation a way to finish too, so the red
+            # test fails at the timeout arguments rather than hanging.
+            selector.select.side_effect = [[object()], []]
+            with self.assertRaisesRegex(AssertionError, 'missing .*marker'):
+                self.wait_for(factory, b'marker')
+            self.assertEqual(selector.select.call_args_list, [call(timeout=7)])
+
     def write(self, work, relative, text):
         path = work / relative
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -82,7 +95,8 @@ class TimeResumeTest(unittest.TestCase):
         with selectors.DefaultSelector() as ready:
             ready.register(output, selectors.EVENT_READ)
             observed = bytearray()
-            while ready.select(timeout=8):
+            deadline = time.monotonic() + 8
+            while (remaining := deadline - time.monotonic()) > 0 and ready.select(timeout=remaining):
                 chunk = os.read(output.fileno(), 65536)
                 if not chunk:
                     break
@@ -127,7 +141,7 @@ class TimeResumeTest(unittest.TestCase):
                     self.signal(bus, MANAGER_PATH, MANAGER, True)
                     self.wait_for(shell.stdout, b'TIME_PROBE prepared')
                     self.signal(bus, MANAGER_PATH, MANAGER, False)
-                    self.wait_for(shell.stdout, b'TIME_PROBE resumed')
+                    self.wait_for(shell.stdout, b'TIME_PROBE post-resume tick')
                     self.assertEqual(shell.wait(timeout=5), 0)
                 bus.close()
 

@@ -150,7 +150,7 @@ Singleton {
 
   function bluezOwnerChanged(available) {
     root._powerReadRevision++;
-    root._observedPowered = false;
+    root._observedPowered = available ? null : false;
     root.rssi.ownerChanged(available);
     root._autoConnectQueue = [];
     root.settleAutoConnect(root._autoConnectActive);
