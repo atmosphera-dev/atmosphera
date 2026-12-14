@@ -129,6 +129,12 @@ Item {
 
     return rows;
   }
+  onTooltipContentChanged: refreshGraphicTooltip()
+
+  function refreshGraphicTooltip() {
+    if (root.useGraphicMode && graphicMouseArea?.containsMouse)
+      root.pluginApi?.updateTooltip(root, root.tooltipContent);
+  }
 
   visible: shouldShow
   opacity: shouldShow ? 1.0 : 0.0
@@ -187,11 +193,9 @@ Item {
     onEntered: {
       if (!getBatteryPanel()?.isPanelOpen && root.tooltipContent) {
         root.pluginApi?.showTooltip(root, root.tooltipContent);
-        tooltipRefreshTimer.start();
       }
     }
     onExited: {
-      tooltipRefreshTimer.stop();
       root.pluginApi?.hideTooltip(root);
     }
     onClicked: mouse => {
@@ -200,17 +204,6 @@ Item {
         root.pluginApi?.showContextMenu(nBattery, []);
       } else {
         toggleBatteryPanel();
-      }
-    }
-  }
-
-  Timer {
-    id: tooltipRefreshTimer
-    interval: 1000
-    repeat: true
-    onTriggered: {
-      if (graphicMouseArea.containsMouse) {
-        root.pluginApi?.updateTooltip(root, root.tooltipContent);
       }
     }
   }

@@ -1,72 +1,98 @@
+pragma ComponentBehavior: Bound
+
+import DBus 1.0
 import QtQuick
 import Quickshell
-import Quickshell.Io
 import "../../Helpers/BluetoothUtils.js" as BluetoothUtils
 
-QtObject {
+Scope {
   id: root
 
-  // Controls
   property bool enabled: false
-  property int intervalMs: 10000
   property var connectedDevices: []
+  readonly property string deviceInterface: "org.bluez.Device1"
 
-  // Output cache and version for bindings
-  property var cache: ({}) // addr -> percent (0..100)
-  property int version: 0
-
-  // Internal rotation state
-  property int _index: 0
-  property string _currentAddr: ""
-
-  // Single process reused for RSSI queries
-  property Process rssiProcess: Process {
-    id: proc
-    running: false
-    stdout: StdioCollector {
-      id: out
-    }
-    onExited: function (exitCode) {
-      try {
-        var text = out.text || "";
-        var dbm = BluetoothUtils.parseRssiOutput(text);
-        if (root._currentAddr !== "" && dbm !== null) {
-          var pct = BluetoothUtils.dbmToPercent(dbm);
-          if (pct !== null) {
-            root.cache[root._currentAddr] = pct;
-            root.version++;
-          }
-        }
-      } catch (e) {} finally {
-        root._currentAddr = "";
+  function getPercent(device) {
+    if (root.enabled && device?.dbusPath) {
+      for (const sample of samples.instances) {
+        if (sample.devicePath === device.dbusPath)
+          return BluetoothUtils.dbmToPercent(sample.dbm);
       }
+    }
+    return null;
+  }
+
+  function setDevicePresent(path, present) {
+    for (const sample of samples.instances) {
+      if (sample.devicePath === path)
+        sample.setPresent(present);
     }
   }
 
-  // Periodic RSSI polling timer
-  property Timer rssiTimer: Timer {
-    interval: root.intervalMs
-    repeat: true
-    running: root.enabled
-    onTriggered: {
-      var list = root.connectedDevices || [];
-      if (!list || list.length === 0)
-        return;
-      if (root._index >= list.length)
-        root._index = 0;
-      var dev = list[root._index++];
-      if (!dev)
-        return;
-      var addr = BluetoothUtils.macFromDevice(dev);
-      if (!addr || addr.length < 7)
-        return;
-      if (proc.running)
-        return; // avoid overlap
-      root._currentAddr = addr;
-      proc.command = ["sh", "-c", `bluetoothctl info "${addr}"`];
-      try {
-        proc.running = true;
-      } catch (e) {}
+  function ownerChanged(available) {
+    for (const sample of samples.instances)
+      sample.setPresent(available);
+  }
+
+  Variants {
+    id: samples
+    model: root.enabled ? root.connectedDevices : []
+    delegate: Scope {
+      id: sample
+      required property var modelData
+      readonly property string devicePath: modelData?.dbusPath ?? ""
+      property var dbm: null
+      property bool present: true
+      property int revision: 0
+
+      function setPresent(value) {
+        sample.present = value;
+        sample.revision++;
+        sample.dbm = null;
+        if (value)
+          Qt.callLater(sample.seed);
+      }
+
+      function seed() {
+        if (!sample.present || !root.enabled || !sample.devicePath)
+          return;
+        const current = ++sample.revision;
+        const reply = SystemBus.asyncCall({
+                                            service: "org.bluez",
+                                            path: sample.devicePath,
+                                            iface: "org.freedesktop.DBus.Properties",
+                                            member: "GetAll",
+                                            arguments: [root.deviceInterface],
+                                            signature: "s"
+                                          });
+        reply.finished.connect(function () {
+          if (current === sample.revision && !reply.isError)
+            sample.dbm = reply.value?.RSSI ?? null;
+        });
+      }
+
+      function receiveRssi(args) {
+        if (args[0] !== root.deviceInterface)
+          return;
+        if (args[1]?.RSSI !== undefined) {
+          sample.revision++;
+          sample.dbm = args[1].RSSI;
+        } else if (args[2]?.includes("RSSI")) {
+          sample.revision++;
+          sample.dbm = null;
+        }
+      }
+
+      DBusSignalWatcher {
+        connection: SystemBus
+        service: "org.bluez"
+        path: sample.devicePath
+        iface: "org.freedesktop.DBus.Properties"
+        member: "PropertiesChanged"
+        enabled: root.enabled && sample.present
+        onReceived: (member, args) => sample.receiveRssi(args)
+      }
+      Component.onCompleted: Qt.callLater(sample.seed)
     }
   }
 }

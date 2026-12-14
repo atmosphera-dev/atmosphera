@@ -344,25 +344,12 @@ Item {
           }
         }
 
-        // RSSI Polling
+        // BlueZ signal strength
         NToggle {
           label: I18n.tr("panels.connections.bluetooth-rssi-polling-label")
           description: I18n.tr("panels.connections.bluetooth-rssi-polling-description")
           checked: Settings.data.network.bluetoothRssiPollingEnabled
           onToggled: checked => Settings.data.network.bluetoothRssiPollingEnabled = checked
-        }
-        NSpinBox {
-          label: I18n.tr("panels.connections.bluetooth-rssi-polling-interval-label")
-          description: I18n.tr("panels.connections.bluetooth-rssi-polling-interval-description")
-          from: 10000
-          to: 120000
-          stepSize: 1000
-          value: Settings.data.network.bluetoothRssiPollIntervalMs
-          defaultValue: Settings.getDefaultValue("network.bluetoothRssiPollIntervalMs")
-          onValueChanged: Settings.data.network.bluetoothRssiPollIntervalMs = value
-          suffix: " ms"
-          Layout.alignment: Qt.AlignVCenter
-          visible: Settings.data.network.bluetoothRssiPollingEnabled
         }
       }
     }

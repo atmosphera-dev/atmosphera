@@ -699,18 +699,6 @@
     "subTabLabel": "common.bluetooth"
   },
   {
-    "labelKey": "panels.connections.bluetooth-rssi-polling-interval-label",
-    "descriptionKey": "panels.connections.bluetooth-rssi-polling-interval-description",
-    "widget": "NSpinBox",
-    "tab": 16,
-    "tabLabel": "panels.connections.title",
-    "subTab": 1,
-    "subTabLabel": "common.bluetooth",
-    "visibleWhen": [
-      "Settings.data.network.bluetoothRssiPollingEnabled"
-    ]
-  },
-  {
     "labelKey": "common.auto-connect",
     "descriptionKey": null,
     "widget": "NCheckbox",

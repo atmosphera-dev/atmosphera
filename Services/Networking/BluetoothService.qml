@@ -1,6 +1,7 @@
 pragma Singleton
 
 import DBus 1.0
+import DBus 1.0 as DBusQML
 import QtQuick
 import Quickshell
 import Quickshell.Bluetooth
@@ -8,17 +9,17 @@ import Quickshell.Io
 import "../../Helpers/BluetoothUtils.js" as BluetoothUtils
 import "../../Helpers" as Helpers
 import qs.Commons
-import qs.Services.System
 import qs.Services.UI
 
 Singleton {
   id: root
 
   readonly property BluetoothAdapter adapter: Bluetooth.defaultAdapter
+  readonly property string adapterPath: adapter?.dbusPath ?? ""
 
   // Power/availability state
   readonly property bool bluetoothAvailable: !!adapter
-  readonly property bool enabled: adapter?.enabled ?? false
+  readonly property bool enabled: !!adapter && (_observedPowered ?? adapter.enabled)
   readonly property bool blocked: adapter?.state === BluetoothAdapter.Blocked
 
   // Exposed scanning flag for UI button state; reflects adapter discovery when available
@@ -34,15 +35,10 @@ Singleton {
     return adapter.devices.values.filter(dev => dev && dev.connected);
   }
 
-  // Experimental: best‑effort RSSI polling for connected devices (without root)
-  // Enabled in debug mode or via user setting in Settings > Network
-  property bool rssiPollingEnabled: Settings?.data?.network?.bluetoothRssiPollingEnabled || Settings?.isDebug || false
-  // Interval can be configured from Settings; defaults to 60s
-  property int rssiPollIntervalMs: Settings?.data?.network?.bluetoothRssiPollIntervalMs || 60000
-  // RSSI helper sub‑component
+  // BlueZ publishes best-effort discovery RSSI; connected-link RSSI is optional.
+  readonly property bool rssiEnabled: Settings?.data?.network?.bluetoothRssiPollingEnabled || Settings?.isDebug || false
   property BluetoothRssi rssi: BluetoothRssi {
-    enabled: root.enabled && root.rssiPollingEnabled
-    intervalMs: root.rssiPollIntervalMs
+    enabled: root.enabled && root.rssiEnabled
     connectedDevices: root.connectedDevices
   }
 
@@ -57,8 +53,13 @@ Singleton {
   // Internal variables
   property list<QtObject> _scanViews: []
   property bool _pairingSuspended: false
-  property bool _ctlInit: false
+  property var _observedPowered: null
+  property int _powerReadRevision: 0
+  readonly property string _adapterInterface: "org.bluez.Adapter1"
+  readonly property string _deviceInterface: "org.bluez.Device1"
+  readonly property bool _autoConnectAllowed: enabled && !!Settings.data.network.bluetoothAutoConnect && !NetworkService.airplaneModeEnabled
   property var _autoConnectQueue: []
+  property var _autoConnectActive: null
 
   // Persistent cache for per-device auto-connect toggle
   property string cacheFile: Settings.cacheDir + "bluetooth_devices.json"
@@ -74,12 +75,44 @@ Singleton {
     }
   }
 
-  // Handle potential case where Quickshell doesnt't properly update adapter after system wakeup
+  // A resume may leave Quickshell's adapter cache stale without a new BlueZ signal.
   Connections {
     target: Time
     function onResumed() {
-      ctlPollTimer.restart();
+      root.refreshAdapterPower();
     }
+  }
+
+  DBusServiceWatcher {
+    connection: SystemBus
+    service: "org.bluez"
+    onOwnerChanged: (oldOwner, newOwner) => root.bluezOwnerChanged(newOwner !== "")
+  }
+
+  DBusSignalWatcher {
+    connection: SystemBus
+    service: "org.bluez"
+    path: root.adapterPath
+    iface: "org.freedesktop.DBus.Properties"
+    member: "PropertiesChanged"
+    onReceived: (member, args) => root.receiveAdapterProperties(args)
+  }
+
+  DBusSignalWatcher {
+    connection: SystemBus
+    service: "org.bluez"
+    path: "/"
+    iface: "org.freedesktop.DBus.ObjectManager"
+    onReceived: (member, args) => root.receiveObjectChange(member, args)
+  }
+
+  DBusSignalWatcher {
+    connection: SystemBus
+    service: "org.bluez"
+    path: root._autoConnectActive?.path ?? ""
+    iface: "org.freedesktop.DBus.Properties"
+    member: "PropertiesChanged"
+    onReceived: (member, args) => root.receiveConnectProperties(args)
   }
 
   // Track adapter state changes
@@ -91,27 +124,15 @@ Singleton {
       }
       checkAirplaneMode();
     }
-    function onEnabledChanged() {
-      if (adapter?.enabled && Settings.data.network.bluetoothAutoConnect) {
-        autoConnectTimer.restart();
-      }
-    }
   }
 
-  Connections {
-    target: Settings.data.network
-    function onBluetoothAutoConnectChanged() {
-      if (Settings.data.network.bluetoothAutoConnect && adapter?.enabled) {
-        autoConnectTimer.restart();
-      } else {
-        autoConnectTimer.stop();
-      }
-    }
-  }
+  on_AutoConnectAllowedChanged: syncAutoConnect()
+  onAdapterPathChanged: resetAdapterPower()
 
   Component.onCompleted: {
     Logger.i("Bluetooth", "Service started");
-    autoConnectTimer.restart();
+    Qt.callLater(root.refreshAdapterPower);
+    syncAutoConnect();
   }
 
   Timer {
@@ -121,35 +142,64 @@ Singleton {
     onTriggered: attemptAutoConnect()
   }
 
-  Timer {
-    id: autoConnectStepTimer
-    interval: 500
-    repeat: false
-    onTriggered: {
-      var device = root._autoConnectQueue.shift();
-      if (device && device.paired && !device.connected && !device.blocked) {
-        Logger.i("Bluetooth", "Auto-connecting to:", device.name || device.deviceName);
-        connectDeviceWithTrust(device);
-      }
-      if (root._autoConnectQueue.length > 0) {
-        autoConnectStepTimer.restart();
-      }
+  function resetAdapterPower() {
+    root._powerReadRevision++;
+    root._observedPowered = null;
+    Qt.callLater(root.refreshAdapterPower);
+  }
+
+  function bluezOwnerChanged(available) {
+    root._powerReadRevision++;
+    root._observedPowered = available ? null : false;
+    root.rssi.ownerChanged(available);
+    root._autoConnectQueue = [];
+    root.settleAutoConnect(root._autoConnectActive);
+    if (available)
+      Qt.callLater(root.refreshAdapterPower);
+  }
+
+  function receiveAdapterProperties(args) {
+    if (args[0] !== root._adapterInterface)
+      return;
+    if (typeof args[1]?.Powered === "boolean") {
+      root._powerReadRevision++;
+      root._observedPowered = args[1].Powered;
+    } else if (args[2]?.includes("Powered")) {
+      root.refreshAdapterPower();
     }
   }
 
-  Timer {
-    id: ctlPollTimer
-    interval: 2000
-    running: false
-    onTriggered: {
-      if (!adapter || !ProgramCheckerService.bluetoothctlAvailable) {
-        return;
-      }
-      ctlPollProcess.running = true;
+  function refreshAdapterPower() {
+    if (!root.adapterPath)
+      return;
+    const current = ++root._powerReadRevision;
+    const reply = SystemBus.asyncCall({
+                                        service: "org.bluez",
+                                        path: root.adapterPath,
+                                        iface: "org.freedesktop.DBus.Properties",
+                                        member: "Get",
+                                        signature: "ss",
+                                        arguments: [root._adapterInterface, "Powered"]
+                                      });
+    reply.finished.connect(function () {
+      if (current === root._powerReadRevision && !reply.isError && typeof reply.value === "boolean")
+        root._observedPowered = reply.value;
+    });
+  }
+
+  function receiveObjectChange(member, args) {
+    const [path, interfaces] = args;
+    if (member === "InterfacesAdded" && interfaces?.[root._deviceInterface] !== undefined) {
+      root.rssi.setDevicePresent(path, true);
+    } else if (member === "InterfacesRemoved" && interfaces?.includes(root._deviceInterface)) {
+      root.rssi.setDevicePresent(path, false);
+      root._autoConnectQueue = root._autoConnectQueue.filter(device => device?.dbusPath !== path);
+      if (root._autoConnectActive?.path === path)
+        root.settleAutoConnect(root._autoConnectActive);
     }
   }
 
-  // Adapter power (enable/disable) via bluetoothctl
+  // Adapter power changes are only sent for explicit user actions.
   // Note: noctalia-qs lifted rfkill soft-blocks automatically in C++.
   // Upstream quickshell does not — we shell out to rfkill as a fallback.
   function setBluetoothEnabled(state) {
@@ -158,7 +208,10 @@ Singleton {
       return;
     }
     try {
-      adapter.enabled = state;
+      if (state === adapter.enabled && state !== root.enabled && !root.blocked)
+        root.requestPowerWithStaleAdapter(state);
+      else
+        adapter.enabled = state;
       Logger.i("Bluetooth", "SetBluetoothEnabled", state);
     } catch (e) {
       // If enabling failed and the adapter is soft-blocked, try rfkill unblock first.
@@ -173,6 +226,26 @@ Singleton {
         ToastService.showWarning(I18n.tr("common.bluetooth"), I18n.tr("toast.bluetooth.state-change-failed"));
       }
     }
+  }
+
+  function requestPowerWithStaleAdapter(state) {
+    const path = root.adapterPath;
+    const reply = SystemBus.asyncCall({
+                                        service: "org.bluez",
+                                        path: path,
+                                        iface: "org.freedesktop.DBus.Properties",
+                                        member: "Set",
+                                        signature: "ssv",
+                                        arguments: [root._adapterInterface, "Powered", new DBusQML.variant(state)]
+                                      });
+    reply.finished.connect(function () {
+      if (path !== root.adapterPath)
+        return;
+      if (reply.isError)
+        ToastService.showWarning(I18n.tr("common.bluetooth"), I18n.tr("toast.bluetooth.state-change-failed"));
+      else
+        root.refreshAdapterPower();
+    });
   }
 
   Process {
@@ -214,7 +287,7 @@ Singleton {
       NetworkService.airplaneModeEnabled = false;
       ToastService.showNotice(I18n.tr("toast.airplane-mode.title"), I18n.tr("common.disabled"), "plane-off");
       Logger.i("AirplaneMode", "Disabled");
-    } else if (adapter.enabled) {
+    } else if (root.enabled) {
       ToastService.showNotice(I18n.tr("common.bluetooth"), I18n.tr("common.enabled"), "bluetooth");
       Logger.d("Bluetooth", "Adapter enabled");
     } else {
@@ -332,9 +405,7 @@ Singleton {
 
   // Numeric helpers for UI rendering
   function getSignalPercent(device) {
-    // Establish binding dependency so UI updates when RSSI cache changes
-    var _v = rssi.version;
-    return BluetoothUtils.signalPercent(device, rssi.cache, _v);
+    return BluetoothUtils.signalPercent(device, rssi.getPercent(device));
   }
 
   function getBatteryPercent(device) {
@@ -350,7 +421,7 @@ Singleton {
     if (!device) {
       return false;
     }
-    return device.pairing || device.state === BluetoothDevice.Disconnecting || device.state === BluetoothDevice.Connecting;
+    return device.pairing || device.state === BluetoothDevice.Disconnecting || device.state === BluetoothDevice.Connecting || root._autoConnectActive?.device === device;
   }
 
   // Return a stable unique key for a device (prefer MAC address)
@@ -453,7 +524,7 @@ Singleton {
         return "pairing";
       if (device.blocked)
         return "blocked";
-      if (device.state === BluetoothDevice.Connecting)
+      if (device.state === BluetoothDevice.Connecting || root._autoConnectActive?.device === device)
         return "connecting";
       if (device.state === BluetoothDevice.Disconnecting)
         return "disconnecting";
@@ -492,28 +563,82 @@ Singleton {
     cacheFileView.writeAdapter();
   }
 
-  function attemptAutoConnect() {
-    if (NetworkService.airplaneModeEnabled || !adapter || !adapter.enabled || !Settings.data.network.bluetoothAutoConnect) {
-      return;
-    }
-
-    _autoConnectQueue = adapter.devices.values.filter(dev => dev && dev.paired && !dev.connected && !dev.blocked && getDeviceAutoConnect(dev) === true);
-
-    if (root._autoConnectQueue.length > 0) {
-      autoConnectStepTimer.restart();
+  function syncAutoConnect() {
+    if (root._autoConnectAllowed) {
+      autoConnectTimer.restart();
+    } else {
+      autoConnectTimer.stop();
+      root._autoConnectQueue = [];
     }
   }
 
-  function connectDeviceWithTrust(device) {
+  function canAutoConnect(device) {
+    return !!device?.dbusPath && device.paired && !device.connected && !device.blocked && !device.pairing && root.getDeviceAutoConnect(device);
+  }
+
+  function attemptAutoConnect() {
+    autoConnectTimer.stop();
+    if (!root._autoConnectAllowed)
+      return;
+    root._autoConnectQueue = (root.devices?.values ?? []).filter(device => device !== root._autoConnectActive?.device && root.canAutoConnect(device));
+    root.advanceAutoConnect();
+  }
+
+  function advanceAutoConnect() {
+    if (!root._autoConnectAllowed || root._autoConnectActive)
+      return;
+    while (root._autoConnectQueue.length > 0) {
+      const device = root._autoConnectQueue.shift();
+      if (!root.canAutoConnect(device) || !root.devices?.values?.includes(device))
+        continue;
+      const attempt = {
+        device: device,
+        path: device.dbusPath
+      };
+      root._autoConnectActive = attempt;
+      Logger.i("Bluetooth", "Auto-connecting to:", device.name || device.deviceName);
+      root.connectDeviceWithTrust(device, attempt);
+      return;
+    }
+  }
+
+  function receiveConnectProperties(args) {
+    if (args[0] === root._deviceInterface && args[1]?.Connected === true)
+      root.settleAutoConnect(root._autoConnectActive);
+  }
+
+  function settleAutoConnect(attempt) {
+    if (!attempt || attempt !== root._autoConnectActive)
+      return;
+    root._autoConnectActive = null;
+    Qt.callLater(root.advanceAutoConnect);
+  }
+
+  function connectDeviceWithTrust(device, attempt) {
     if (!device) {
       return;
     }
     try {
       device.trusted = true;
-      device.connect();
+      if (attempt) {
+        const reply = SystemBus.asyncCall({
+                                            service: "org.bluez",
+                                            path: attempt.path,
+                                            iface: root._deviceInterface,
+                                            member: "Connect"
+                                          });
+        reply.finished.connect(function () {
+          if (attempt === root._autoConnectActive && reply.isError)
+            Logger.w("Bluetooth", "Auto-connect failed", reply.error.message);
+          root.settleAutoConnect(attempt);
+        });
+      } else {
+        device.connect();
+      }
     } catch (e) {
       Logger.w("Bluetooth", "connectDeviceWithTrust failed", e);
       ToastService.showWarning(I18n.tr("common.bluetooth"), I18n.tr("toast.bluetooth.connect-failed"));
+      root.settleAutoConnect(attempt);
     }
   }
 
@@ -539,32 +664,6 @@ Singleton {
     } catch (e) {
       Logger.w("Bluetooth", "forgetDevice failed", e);
       ToastService.showWarning(I18n.tr("common.bluetooth"), I18n.tr("toast.bluetooth.forget-failed"));
-    }
-  }
-
-  // Poll Bluetooth power state with bluetoothctl to handle a Quickshell bug on resume after suspend
-  Process {
-    id: ctlPollProcess
-    command: ["bluetoothctl", "show"]
-    running: false
-    stdout: StdioCollector {
-      onStreamFinished: {
-        var powered = false;
-        var mp = text.match(/\bPowered:\s*(yes|no)\b/i);
-        if (mp) {
-          powered = mp[1].toLowerCase() === 'yes';
-        }
-        if (adapter.enabled !== powered) {
-          adapter.enabled = powered;
-        }
-      }
-    }
-    stderr: StdioCollector {
-      onStreamFinished: {
-        if (text.trim()) {
-          Logger.d("Bluetooth", "Failed to parse bluetoothctl show output" + text);
-        }
-      }
     }
   }
 

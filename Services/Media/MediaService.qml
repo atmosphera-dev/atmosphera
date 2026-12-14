@@ -1,4 +1,5 @@
 pragma Singleton
+pragma ComponentBehavior: Bound
 
 import QtQuick
 import Quickshell
@@ -113,18 +114,18 @@ Singleton {
               "trackAlbum": dataPlayer.trackAlbum,
               "trackArtUrl": dataPlayer.trackArtUrl,
               "length": dataPlayer.length || 0,
-              "position": dataPlayer.position || 0,
               "playbackState": dataPlayer.playbackState,
               "isPlaying": dataPlayer.isPlaying || false,
-              "canPlay": dataPlayer.canPlay || false,
-              "canPause": dataPlayer.canPause || false,
-              "canGoNext": dataPlayer.canGoNext || false,
-              "canGoPrevious": dataPlayer.canGoPrevious || false,
-              "canSeek": dataPlayer.canSeek || false,
-              "canControl": dataPlayer.canControl || false,
               "_stateSource": dataPlayer,
               "_controlTarget": identityPlayer
             };
+            Object.defineProperty(virtualPlayer, "position", {
+                                    get: () => dataPlayer.position || 0
+                                  });
+            for (const capability of ["canPlay", "canPause", "canGoNext", "canGoPrevious", "canSeek", "canControl"])
+              Object.defineProperty(virtualPlayer, capability, {
+                                      get: () => dataPlayer[capability] || false
+                                    });
             finalPlayers.push(virtualPlayer);
             matchedGenericIndices[j] = true;
             wasMatched = true;
@@ -155,8 +156,8 @@ Singleton {
     return controllablePlayers;
   }
 
-  function findActivePlayer() {
-    let availablePlayers = getAvailablePlayers();
+  function findActivePlayer(availablePlayers) {
+    availablePlayers = availablePlayers ?? getAvailablePlayers();
     if (availablePlayers.length === 0) {
       //Logger.i("Media", "No active player found")
       return null;
@@ -194,6 +195,10 @@ Singleton {
   }
 
   property bool autoSwitchingPaused: false
+  onAutoSwitchingPausedChanged: {
+    if (!autoSwitchingPaused)
+      refreshPlayerState();
+  }
 
   function switchToPlayer(index) {
     let availablePlayers = getAvailablePlayers();
@@ -209,12 +214,31 @@ Singleton {
   }
 
   // Switch to the most recently active player
-  function updateCurrentPlayer() {
-    let newPlayer = findActivePlayer();
-    if (newPlayer !== currentPlayer) {
-      currentPlayer = newPlayer;
-      currentPosition = currentPlayer ? currentPlayer.position : 0;
-      Logger.d("Media", "Switching player");
+  function updateCurrentPlayer(availablePlayers) {
+    publishPlayer(findActivePlayer(availablePlayers));
+  }
+
+  function publishPlayer(player) {
+    if (player === currentPlayer)
+      return;
+    const sameSelection = (player?._controlTarget ?? player) === (currentPlayer?._controlTarget ?? currentPlayer);
+    currentPlayer = player;
+    if (!root.isSeeking || !sameSelection)
+      currentPosition = player?.position ?? 0;
+    Logger.d("Media", "Switching player");
+  }
+
+  function refreshPlayerState() {
+    const available = getAvailablePlayers();
+    const target = currentPlayer?._controlTarget ?? currentPlayer;
+    const index = available.findIndex(player => (player._controlTarget ?? player) === target);
+    const selected = available[index];
+    if (selected && (autoSwitchingPaused || selected.playbackState === MprisPlaybackState.Playing)) {
+      // Rebuild a browser pairing even when the user's selection stays put.
+      selectedPlayerIndex = index;
+      publishPlayer(selected);
+    } else if (!autoSwitchingPaused || index < 0) {
+      updateCurrentPlayer(available);
     }
   }
 
@@ -309,7 +333,7 @@ Singleton {
 
   // Avoid overwriting currentPosition while seeking due to backend position changes
   Connections {
-    target: currentPlayer
+    target: root.currentPlayer ? (root.currentPlayer._stateSource || root.currentPlayer) : null
     function onPositionChanged() {
       if (!root.isSeeking && currentPlayer) {
         currentPosition = currentPlayer.position;
@@ -324,25 +348,46 @@ Singleton {
 
   // Reset position when switching to inactive player
   onCurrentPlayerChanged: {
-    if (!currentPlayer || !currentPlayer.isPlaying || currentPlayer.playbackState !== MprisPlaybackState.Playing) {
+    if (!isSeeking && (!currentPlayer || !currentPlayer.isPlaying || currentPlayer.playbackState !== MprisPlaybackState.Playing)) {
       currentPosition = 0;
     }
   }
 
-  Timer {
-    id: playerStateMonitor
-    interval: 2000 // Check every 2 seconds
-    repeat: true
-    running: true
-    onTriggered: {
-      //Logger.d("MediaService", "playerStateMonitor triggered. autoSwitchingPaused: " + root.autoSwitchingPaused)
-      if (autoSwitchingPaused)
-      return;
-      // Only update if we don't have a playing player or if current player is paused
-      if (!currentPlayer || !currentPlayer.isPlaying || currentPlayer.playbackState !== MprisPlaybackState.Playing) {
-        updateCurrentPlayer();
+  Instantiator {
+    model: Mpris.players?.values ?? []
+    delegate: Connections {
+      required property var modelData
+      target: modelData
+      function onPlaybackStateChanged() {
+        root.refreshPlayerState();
+      }
+      function onMetadataChanged() {
+        root.refreshPlayerState();
+      }
+      function onCanPlayChanged() {
+        root.refreshPlayerState();
+      }
+      function onIdentityChanged() {
+        root.refreshPlayerState();
       }
     }
+  }
+
+  Connections {
+    target: Settings.data.audio
+    function onPreferredPlayerChanged() {
+      root.refreshPlayerSettings();
+    }
+    function onMprisBlacklistChanged() {
+      root.refreshPlayerSettings();
+    }
+  }
+
+  function refreshPlayerSettings() {
+    if (root.autoSwitchingPaused)
+      root.refreshPlayerState();
+    else
+      root.updateCurrentPlayer();
   }
 
   // Update current player when available players change

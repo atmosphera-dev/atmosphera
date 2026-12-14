@@ -6,6 +6,7 @@ and reacquired on resume. Logind's configured window is observed, never extended
 stdin EOF closes it, so shell death cannot leak an inhibitor. No lock/unlock API.
 """
 import json
+import math
 import os
 import secrets
 import sys
@@ -16,6 +17,10 @@ import dbus.mainloop.glib
 from gi.repository import GLib
 
 
+def deadline_delay_ms(deadline, now):
+    return max(0, math.ceil((deadline - now) * 1000))
+
+
 def main():
     dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
     bus = dbus.SystemBus()
@@ -24,13 +29,19 @@ def main():
     properties = dbus.Interface(proxy, 'org.freedesktop.DBus.Properties')
     max_delay = int(properties.Get('org.freedesktop.login1.Manager', 'InhibitDelayMaxUSec')) / 1_000_000
     state = {'fd': None, 'secure': False, 'opaque': False, 'sleeping': False, 'window': '',
-             'started': None, 'expired': False, 'failed': False}
+             'started': None, 'deadline_source': None, 'failed': False}
     loop = GLib.MainLoop()
 
     def emit(event, **values):
         print(json.dumps(dict(event=event, monotonic=time.monotonic(), **values)), flush=True)
 
+    def cancel_deadline():
+        if state['deadline_source'] is not None:
+            GLib.source_remove(state['deadline_source'])
+            state['deadline_source'] = None
+
     def release():
+        cancel_deadline()
         if state['fd'] is not None:
             closing = time.monotonic()
             os.close(state['fd'])
@@ -42,18 +53,32 @@ def main():
             state['fd'] = manager.Inhibit('sleep', 'Atmosphera', 'Lock before suspend', 'delay').take()
             emit('acquired', maxDelay=max_delay)
 
+    def expire_window():
+        state['deadline_source'] = None
+        if not state['secure']:
+            emit('unconfirmed', message='suspend without confirmed secure lock (opaque locker)'
+                 if state['opaque'] else 'suspend without confirmed secure lock', maxDelay=max_delay)
+        release()
+        return GLib.SOURCE_REMOVE
+
+    def arm_deadline():
+        deadline = state['started'] + max_delay
+        state['deadline_source'] = GLib.timeout_add(deadline_delay_ms(deadline, time.monotonic()), expire_window)
+
     def prepare(start):
         if state['started'] is not None and state['sleeping'] == bool(start):
             return
         state['sleeping'] = bool(start)
         state['started'] = time.monotonic() if start else None
-        state['expired'] = False
         # A pre-window boolean cannot authorize this fd's release. Tokens also
         # fence replies queued before a helper restart or an earlier resume.
         state['secure'] = False
         state['window'] = secrets.token_hex(24) if start else ''
         emit('prepare', sleeping=bool(start), window=state['window'], secure=False)
-        if not start:
+        if start:
+            arm_deadline()
+        else:
+            cancel_deadline()
             try:
                 acquire()
             except (dbus.DBusException, OSError) as error:
@@ -64,16 +89,6 @@ def main():
                 emit('unavailable', reason=str(error))
                 loop.quit()
                 return False
-
-    def check_window():
-        if state['sleeping'] and state['started'] is not None and not state['expired']:
-            if time.monotonic() >= state['started'] + max_delay:
-                state['expired'] = True
-                if not state['secure']:
-                    emit('unconfirmed', message='suspend without confirmed secure lock (opaque locker)'
-                         if state['opaque'] else 'suspend without confirmed secure lock', maxDelay=max_delay)
-                release()
-        return True
 
     def receive(channel, condition):
         # Read bytes rather than a buffered TextIOWrapper: a second complete
@@ -108,7 +123,6 @@ def main():
                             dbus_interface='org.freedesktop.login1.Manager',
                             bus_name='org.freedesktop.login1', path='/org/freedesktop/login1')
     GLib.io_add_watch(sys.stdin.fileno(), GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, receive)
-    GLib.timeout_add(50, check_window)
     try:
         try:
             acquire()
