@@ -1,7 +1,9 @@
 import QtQuick
 import Quickshell
+import "../../../Helpers/PresentationIdentity.js" as PresentationIdentity
 import "../../../Services/Plugins/PluginViewLayout.js" as ViewLayout
 import qs.Commons
+import qs.Modules.MainScreen
 import qs.Modules.Panels.Launcher
 import qs.Modules.Panels.Settings.DesktopWidgets
 import qs.Modules.Toast
@@ -16,6 +18,7 @@ ShellRoot {
   property var events: []
   property var offeredToast: null
   property var desktopReceipt: null
+  property int menuDispatches: 0
 
   function same(name, actual, expected): void {
     const passed = JSON.stringify(actual) === JSON.stringify(expected);
@@ -73,6 +76,17 @@ ShellRoot {
       Item {
         id: recycled
         property int presentationIdentity: 0
+      }
+      Item {
+        id: windowTile
+        width: 40
+        height: 40
+        property var modelData: ({
+                                   id: 14,
+                                   title: "Initial"
+                                 })
+        property bool useSnapshot: false
+        readonly property var presentationIdentity: useSnapshot ? modelData : String(modelData.id)
       }
       Item {
         readonly property var _pluginViewFeedback: host
@@ -150,6 +164,19 @@ ShellRoot {
     screen: Quickshell.screens[0] ?? null
     side: "bottom"
     generation: 1
+  }
+
+  PluginViewPresentation {
+    id: menuHost
+    view: hostView
+    api: requesterApi
+    screen: host.screen
+  }
+
+  PopupMenuWindow {
+    id: menuWindow
+    shellScreen: host.screen
+    legacyAvailable: false
   }
 
   ToastScreen {
@@ -246,6 +273,81 @@ ShellRoot {
   function disableAndTry(): bool {
     Settings.data.ui.tooltipsEnabled = false;
     return host.showTooltip(cpu, "disabled", {});
+  }
+
+  function openWindowMenu(): bool {
+    return menuHost.showMenu(windowTile, [
+                               {
+                                 id: "pin",
+                                 label: "Pin"
+                               }
+                             ], () => menuDispatches++, {});
+  }
+
+  function explicitIdentityCases(): void {
+    const valid = ["", "14", 14, true, requesterApi];
+    const invalid = [
+            {
+              id: 14
+            },
+            {
+              objectName: "pretender"
+            },
+            [], null, undefined, NaN];
+    same("explicit identity accepts only scalars and Qt objects", [...valid, ...invalid].map(value => PresentationIdentity.isValidExplicitIdentity(value)), [true, true, true, true, true, false, false, false, false, false, false]);
+    same("explicit identity equality is strict and rejects invalid values", [PresentationIdentity.sameExplicitIdentity(requesterApi, requesterApi), PresentationIdentity.sameExplicitIdentity("", ""), PresentationIdentity.sameExplicitIdentity("14", 14), PresentationIdentity.sameExplicitIdentity(invalid[0], invalid[0])], [true, true, false, false]);
+  }
+
+  function windowIdentityCases(): void {
+    same("show menu on window key", openWindowMenu(), true);
+    same("show tooltip on window key", host.showTooltip(windowTile, "Window", {
+                                                          delayMs: 60000
+                                                        }), true);
+    windowTile.modelData = {
+      id: 14,
+      title: "Refreshed"
+    };
+    same("same window keeps its menu and tooltip", [menuWindow.ownsPluginMenu(menuHost), host.tipCurrent], [true, true]);
+    windowTile.modelData = {
+      id: 15,
+      title: "Reused"
+    };
+    same("new window retires the tooltip", [host.tipCurrent, host.tip], [false, null]);
+    Qt.callLater(finishWindowIdentityCases);
+  }
+
+  function finishWindowIdentityCases(): void {
+    same("new window dismisses the menu", [menuWindow.visible, menuWindow.popupContentItem], [false, null]);
+    same("reopen menu on the new window", openWindowMenu(), true);
+    const staleMenu = menuWindow.popupContentItem as NPopupContextMenu;
+    const staleRow = staleMenu?.model[0];
+    windowTile.modelData = {
+      id: 16,
+      title: "Reused again"
+    };
+    staleMenu?.triggered("", staleRow);
+    same("reused window cannot dispatch a stale action", menuDispatches, 0);
+
+    same("open menu and tooltip before invalid identity update", [openWindowMenu(), host.showTooltip(windowTile, "Window", {
+                                                                                                       delayMs: 60000
+                                                                                                     })], [true, true]);
+    windowTile.useSnapshot = true;
+    same("snapshot update retires the tooltip", [host.tipCurrent, host.tip], [false, null]);
+    windowTile.modelData = {
+      id: 16,
+      title: "Second snapshot"
+    };
+    Qt.callLater(rejectSnapshotCases);
+  }
+
+  function rejectSnapshotCases(): void {
+    same("snapshot update dismisses the menu", [menuWindow.visible, menuWindow.popupContentItem], [false, null]);
+    same("plain object cannot anchor either request", [openWindowMenu(), host.showTooltip(windowTile, "Window", {})], [false, false]);
+    windowTile.modelData = [];
+    same("array cannot anchor either request", [openWindowMenu(), host.showTooltip(windowTile, "Window", {})], [false, false]);
+    menuWindow.close();
+    host.retireTip();
+    desktopDialog.open();
   }
 
   function toastCases(): void {
@@ -405,6 +507,7 @@ ShellRoot {
     toastScreenCases();
     routingCases();
     presentationCases();
-    desktopDialog.open();
+    explicitIdentityCases();
+    windowIdentityCases();
   })
 }
