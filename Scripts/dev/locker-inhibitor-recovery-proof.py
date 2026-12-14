@@ -29,6 +29,7 @@ def main():
         calls = []
         quits = []
         reads = []
+        deadlines = []
         in_progress = 'org.freedesktop.login1.OperationInProgress'
         class Manager:
             def Inhibit(self, *args):
@@ -53,6 +54,7 @@ def main():
                 quits.append(True)
             def run(self):
                 if scenario == 'resume-refusal':
+                    assert not deadlines, 'awake startup armed a deadline'
                     callbacks['prepare'](True)
                     window = json.loads(output.getvalue().splitlines()[-1])['window']
                     input_file.write((json.dumps(dict(window=window, secure=True)) + '\n').encode())
@@ -65,6 +67,7 @@ def main():
                     events = [json.loads(line) for line in output.getvalue().splitlines()]
                     assert any(e['event'] == 'prepare' and e['sleeping'] and e['window'] for e in events), events
                     assert not acquired, 'startup claimed an fd that logind refused'
+                    assert len(deadlines) == 1, 'active startup did not arm exactly one deadline'
                     callbacks['prepare'](False)
                     assert len(acquired) == 1, 'resume did not acquire the first real fd'
                 elif scenario == 'startup-progress-ended':
@@ -75,7 +78,8 @@ def main():
                 patch.object(helper.dbus, 'Interface', side_effect=lambda obj, iface: manager if iface.endswith('.Manager') else properties), \
                 patch.object(helper.GLib, 'MainLoop', Loop), \
                 patch.object(helper.GLib, 'io_add_watch', side_effect=lambda fd, cond, cb: callbacks.update(receive=cb)), \
-                patch.object(helper.GLib, 'timeout_add'), patch.object(helper.sys, 'stdin', input_file):
+                patch.object(helper.GLib, 'timeout_add', side_effect=lambda *args: deadlines.append(args) or len(deadlines)), \
+                patch.object(helper.GLib, 'source_remove'), patch.object(helper.sys, 'stdin', input_file):
             try:
                 helper.main()
             except Exception as caught:
