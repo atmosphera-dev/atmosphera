@@ -18,132 +18,23 @@ SmartPanel {
   panelContent: Item {
     id: panelContent
 
-    // Volume state (lazy-loaded with panelContent)
-    property real localOutputVolume: AudioService.volume || 0
-    property bool localOutputVolumeChanging: false
-    property int lastSinkId: -1
-
-    property real localInputVolume: AudioService.inputVolume || 0
-    property bool localInputVolumeChanging: false
-    property int lastSourceId: -1
-
-    readonly property bool outputVolumeGuard: outputVolumeSlider.sliderActive || localOutputVolumeChanging
-    readonly property bool inputVolumeGuard: inputVolumeSlider.sliderActive || localInputVolumeChanging
-
     // UI state (lazy-loaded with panelContent)
     property int currentTabIndex: 0
 
-    Component.onCompleted: {
-      var vol = AudioService.volume;
-      localOutputVolume = (vol !== undefined && !isNaN(vol)) ? vol : 0;
-      var inputVol = AudioService.inputVolume;
-      localInputVolume = (inputVol !== undefined && !isNaN(inputVol)) ? inputVol : 0;
-      if (AudioService.sink) {
-        lastSinkId = AudioService.sink.id;
-      }
-      if (AudioService.source) {
-        lastSourceId = AudioService.source.id;
-      }
+    VolumeInput {
+      id: outputVolume
+      deviceId: AudioService.sink?.id ?? -1
+      backendValue: AudioService.volume
+      backendBusy: AudioService.isSettingOutputVolume
+      onWriteRequested: value => AudioService.setVolume(value)
     }
 
-    // Reset local volume when device changes - use current device's volume
-    Connections {
-      target: AudioService
-      function onSinkChanged() {
-        if (AudioService.sink) {
-          const newSinkId = AudioService.sink.id;
-          if (newSinkId !== panelContent.lastSinkId) {
-            panelContent.lastSinkId = newSinkId;
-            // Immediately set local volume to current device's volume
-            var vol = AudioService.volume;
-            panelContent.localOutputVolume = (vol !== undefined && !isNaN(vol)) ? vol : 0;
-          }
-        } else {
-          panelContent.lastSinkId = -1;
-          panelContent.localOutputVolume = 0;
-        }
-      }
-    }
-
-    Connections {
-      target: AudioService
-      function onSourceChanged() {
-        if (AudioService.source) {
-          const newSourceId = AudioService.source.id;
-          if (newSourceId !== panelContent.lastSourceId) {
-            panelContent.lastSourceId = newSourceId;
-            // Immediately set local volume to current device's volume
-            var vol = AudioService.inputVolume;
-            panelContent.localInputVolume = (vol !== undefined && !isNaN(vol)) ? vol : 0;
-          }
-        } else {
-          panelContent.lastSourceId = -1;
-          panelContent.localInputVolume = 0;
-        }
-      }
-    }
-
-    // Connections to update local volumes when AudioService changes
-    Connections {
-      target: AudioService
-      function onVolumeChanged() {
-        if (!panelContent.outputVolumeGuard && !AudioService.isSettingOutputVolume && AudioService.sink && AudioService.sink.id === panelContent.lastSinkId) {
-          var vol = AudioService.volume;
-          panelContent.localOutputVolume = (vol !== undefined && !isNaN(vol)) ? vol : 0;
-        }
-      }
-    }
-
-    Connections {
-      target: AudioService
-      function onInputVolumeChanged() {
-        if (!panelContent.inputVolumeGuard && !AudioService.isSettingInputVolume && AudioService.source && AudioService.source.id === panelContent.lastSourceId) {
-          var vol = AudioService.inputVolume;
-          panelContent.localInputVolume = (vol !== undefined && !isNaN(vol)) ? vol : 0;
-        }
-      }
-    }
-
-    Connections {
-      target: outputVolumeSlider
-      function onSliderActiveChanged() {
-        if (!outputVolumeSlider.sliderActive && AudioService.sink && AudioService.sink.id === panelContent.lastSinkId) {
-          var vol = AudioService.volume;
-          panelContent.localOutputVolume = (vol !== undefined && !isNaN(vol)) ? vol : 0;
-        }
-      }
-    }
-
-    Connections {
-      target: inputVolumeSlider
-      function onSliderActiveChanged() {
-        if (!inputVolumeSlider.sliderActive && AudioService.source && AudioService.source.id === panelContent.lastSourceId) {
-          var vol = AudioService.inputVolume;
-          panelContent.localInputVolume = (vol !== undefined && !isNaN(vol)) ? vol : 0;
-        }
-      }
-    }
-
-    // Timer to debounce volume changes
-    // Only sync if the device hasn't changed (check by comparing IDs)
-    Timer {
-      interval: 100
-      running: true
-      repeat: true
-      onTriggered: {
-        // Only sync if sink hasn't changed
-        if (AudioService.sink && AudioService.sink.id === panelContent.lastSinkId) {
-          if (Math.abs(panelContent.localOutputVolume - AudioService.volume) >= 0.01) {
-            AudioService.setVolume(panelContent.localOutputVolume);
-          }
-        }
-        // Only sync if source hasn't changed
-        if (AudioService.source && AudioService.source.id === panelContent.lastSourceId) {
-          if (Math.abs(panelContent.localInputVolume - AudioService.inputVolume) >= 0.01) {
-            AudioService.setInputVolume(panelContent.localInputVolume);
-          }
-        }
-      }
+    VolumeInput {
+      id: inputVolume
+      deviceId: AudioService.source?.id ?? -1
+      backendValue: AudioService.inputVolume
+      backendBusy: AudioService.isSettingInputVolume
+      onWriteRequested: value => AudioService.setInputVolume(value)
     }
 
     // Find application streams that are actually playing audio (connected to default sink)
@@ -275,23 +166,18 @@ SmartPanel {
                   spacing: Style.marginM
 
                   NValueSlider {
-                    id: outputVolumeSlider
                     Layout.fillWidth: true
                     from: 0
                     to: Settings.data.audio.volumeOverdrive ? 1.5 : 1.0
-                    value: localOutputVolume
+                    value: outputVolume.value
                     stepSize: 0.01
                     heightRatio: 0.5
-                    onMoved: function (value) {
-                      localOutputVolume = value;
-                    }
-                    onPressedChanged: function (pressed) {
-                      localOutputVolumeChanging = pressed;
-                    }
+                    onMoved: value => outputVolume.move(value)
+                    onPressedChanged: pressed => outputVolume.setPressed(pressed)
                   }
 
                   NText {
-                    text: Math.round((panelContent.outputVolumeGuard ? localOutputVolume : AudioService.volume) * 100) + "%"
+                    text: Math.round(outputVolume.value * 100) + "%"
                     pointSize: Style.fontSizeM
                     family: Settings.data.ui.fontFixed
                     color: AtmoColor.mOnSurface
@@ -351,23 +237,18 @@ SmartPanel {
                   spacing: Style.marginM
 
                   NValueSlider {
-                    id: inputVolumeSlider
                     Layout.fillWidth: true
                     from: 0
                     to: Settings.data.audio.volumeOverdrive ? 1.5 : 1.0
-                    value: localInputVolume
+                    value: inputVolume.value
                     stepSize: 0.01
                     heightRatio: 0.5
-                    onMoved: function (value) {
-                      localInputVolume = value;
-                    }
-                    onPressedChanged: function (pressed) {
-                      localInputVolumeChanging = pressed;
-                    }
+                    onMoved: value => inputVolume.move(value)
+                    onPressedChanged: pressed => inputVolume.setPressed(pressed)
                   }
 
                   NText {
-                    text: Math.round((panelContent.inputVolumeGuard ? localInputVolume : AudioService.inputVolume) * 100) + "%"
+                    text: Math.round(inputVolume.value * 100) + "%"
                     pointSize: Style.fontSizeM
                     family: Settings.data.ui.fontFixed
                     color: AtmoColor.mOnSurface
@@ -775,8 +656,8 @@ SmartPanel {
                     text: modelData.description
                     checked: AudioService.sink?.id === modelData.id
                     onClicked: {
+                      outputVolume.cancel();
                       AudioService.setAudioSink(modelData);
-                      localOutputVolume = AudioService.volume;
                     }
                     Layout.fillWidth: true
                   }

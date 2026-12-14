@@ -13,23 +13,12 @@ ColumnLayout {
   spacing: Style.marginL
   Layout.fillWidth: true
 
-  property real localVolume: AudioService.volume
-
-  Connections {
-    target: AudioService
-    function onSinkChanged() {
-      localVolume = AudioService.volume;
-    }
-    function onVolumeChanged() {
-      localVolume = AudioService.volume;
-    }
-  }
-
-  Connections {
-    target: AudioService.sink?.audio ? AudioService.sink?.audio : null
-    function onVolumeChanged() {
-      localVolume = AudioService.volume;
-    }
+  VolumeInput {
+    id: outputVolume
+    deviceId: AudioService.sink?.id ?? -1
+    backendValue: AudioService.volume
+    backendBusy: AudioService.isSettingOutputVolume
+    onWriteRequested: value => AudioService.setVolume(value)
   }
 
   // Output Volume
@@ -43,21 +32,11 @@ ColumnLayout {
       description: I18n.tr("panels.audio.volumes-output-volume-description")
       from: 0
       to: Settings.data.audio.volumeOverdrive ? 1.5 : 1.0
-      value: localVolume
+      value: outputVolume.value
       stepSize: 0.01
-      text: Math.round(AudioService.volume * 100) + "%"
-      onMoved: value => localVolume = value
-    }
-
-    Timer {
-      interval: 100
-      running: true
-      repeat: true
-      onTriggered: {
-        if (!AudioService.isSwitchingSink && Math.abs(localVolume - AudioService.volume) >= 0.01) {
-          AudioService.setVolume(localVolume);
-        }
-      }
+      text: Math.round(outputVolume.value * 100) + "%"
+      onMoved: value => outputVolume.move(value)
+      onPressedChanged: pressed => outputVolume.setPressed(pressed)
     }
   }
 
