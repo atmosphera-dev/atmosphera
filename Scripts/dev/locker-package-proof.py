@@ -32,7 +32,7 @@ def main():
         assert (real / name).resolve() == configs / 'atmosphera' / name
     for name in ('Commons', 'Services', 'Modules', 'Widgets', 'Helpers', 'builtin'):
         assert not (real / name).is_symlink(), 'whole-tree locker dependency link: ' + name
-    for name in ('Portals', 'Services/Plugins/Registry.qml', 'Services/Plugins/Service.qml', 'Commons/Migrations/Migration36.qml'):
+    for name in ('Portals', 'Services/Plugins/Registry.qml', 'Services/Plugins/Service.qml', 'Commons/Migrations/MigrationEffects.qml'):
         assert not (real / name).exists(), 'non-lock startup dependency: ' + name
     expected = {'shell.qml', 'EmergencyLock.qml', 'Services/Locker/LockAuth.qml', 'Services/Locker/LockClient.qml',
         'Helpers/OwnedProcess.js', 'Helpers/OwnedProcessChild.qml', 'Scripts/python/locker-unit.py'}
