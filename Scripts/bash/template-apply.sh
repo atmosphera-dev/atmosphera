@@ -11,6 +11,14 @@ fi
 APP_NAME="$1"
 MODE="${2:-}" # Optional second argument for dark/light mode
 
+# Resolve from this script, not the caller's working directory.
+apply_toml_theme() {
+    local script_path script_dir
+    script_path=$(readlink -f -- "${BASH_SOURCE[0]}") || return
+    script_dir=$(dirname -- "$script_path") || return
+    python3 "$script_dir/../python/src/theming/apply-toml-theme.py" "$@"
+}
+
 # --- Apply theme based on the application name ---
 case "$APP_NAME" in
 kitty)
@@ -96,42 +104,7 @@ alacritty)
     CONFIG_FILE="$HOME/.config/alacritty/alacritty.toml"
     NEW_THEME_PATH='~/.config/alacritty/themes/noctalia.toml'
 
-    # Check if the config file exists, create it if it doesn't.
-    if [ ! -f "$CONFIG_FILE" ]; then
-        # Create the config directory if it doesn't exist
-        mkdir -p "$(dirname "$CONFIG_FILE")"
-        # Create the config file with the noctalia theme import
-        cat >"$CONFIG_FILE" <<'EOF'
-[general]
-import = [
-    "~/.config/alacritty/themes/noctalia.toml"
-]
-EOF
-    else
-        # Check if noctalia theme is already imported (any path variant)
-        if grep -q 'noctalia\.toml' "$CONFIG_FILE"; then
-            # Update old relative path to new absolute path if needed
-            if grep -q '"themes/noctalia.toml"' "$CONFIG_FILE"; then
-                sed -i 's|"themes/noctalia.toml"|"'"$NEW_THEME_PATH"'"|g' "$CONFIG_FILE"
-            fi
-            # Already has noctalia import with correct path, nothing to do
-        else
-            # No noctalia import found, add it
-            if grep -q '^\[general\]' "$CONFIG_FILE"; then
-                # Check if import line already exists under [general]
-                if grep -q '^import\s*=' "$CONFIG_FILE"; then
-                    # Append to existing import array (before the closing bracket)
-                    sed -i '/^import\s*=\s*\[/,/\]/{/\]/s|]|    "'"$NEW_THEME_PATH"'",\n]|}' "$CONFIG_FILE"
-                else
-                    # Add import line after [general] section header
-                    sed -i '/^\[general\]/a import = ["'"$NEW_THEME_PATH"'"]' "$CONFIG_FILE"
-                fi
-            else
-                # Create [general] section with import at the beginning of the file
-                sed -i '1i [general]\nimport = ["'"$NEW_THEME_PATH"'"]\n' "$CONFIG_FILE"
-            fi
-        fi
-    fi
+    apply_toml_theme alacritty "$CONFIG_FILE" --theme-path "$NEW_THEME_PATH" || exit $?
     ;;
 
 wezterm)
@@ -195,22 +168,7 @@ EOF
 
 walker)
     CONFIG_FILE="$HOME/.config/walker/config.toml"
-
-    # Check if the config file exists.
-    if [ -f "$CONFIG_FILE" ]; then
-        # Check if theme is already set to noctalia (flexible spacing)
-        if grep -qE '^theme\s*=\s*"noctalia"' "$CONFIG_FILE"; then
-            : # Already correct
-        elif grep -qE '^theme\s*=' "$CONFIG_FILE"; then
-            # Replace existing theme line in-place
-            sed -i -E 's/^theme\s*=.*/theme = "noctalia"/' "$CONFIG_FILE"
-        else
-            echo 'theme = "noctalia"' >>"$CONFIG_FILE"
-        fi
-    else
-        echo "Error: walker config file not found at $CONFIG_FILE" >&2
-        exit 1
-    fi
+    apply_toml_theme walker "$CONFIG_FILE" || exit $?
     ;;
 
 vicinae)
@@ -274,38 +232,7 @@ cava)
 
 yazi)
     CONFIG_FILE="$HOME/.config/yazi/theme.toml"
-
-    # Create config directory if it doesn't exist
-    mkdir -p "$(dirname "$CONFIG_FILE")"
-
-    if [ ! -f "$CONFIG_FILE" ]; then
-        cat >"$CONFIG_FILE" <<'EOF'
-[flavor]
-dark  = "noctalia"
-light = "noctalia"
-EOF
-    else
-        # Check if [flavor] section exists
-        if grep -q '^\[flavor\]' "$CONFIG_FILE"; then
-            # Update or add dark/light lines under [flavor]
-            if sed -n '/^\[flavor\]/,/^\[/p' "$CONFIG_FILE" | grep -q '^dark\s*='; then
-                sed -i '/^\[flavor\]/,/^\[/{s/^dark\s*=.*/dark  = "noctalia"/}' "$CONFIG_FILE"
-            else
-                sed -i '/^\[flavor\]/a dark  = "noctalia"' "$CONFIG_FILE"
-            fi
-            if sed -n '/^\[flavor\]/,/^\[/p' "$CONFIG_FILE" | grep -q '^light\s*='; then
-                sed -i '/^\[flavor\]/,/^\[/{s/^light\s*=.*/light = "noctalia"/}' "$CONFIG_FILE"
-            else
-                sed -i '/^\[flavor\]/,/^dark/a light = "noctalia"' "$CONFIG_FILE"
-            fi
-        else
-            # Add [flavor] section at the end
-            echo "" >>"$CONFIG_FILE"
-            echo "[flavor]" >>"$CONFIG_FILE"
-            echo 'dark  = "noctalia"' >>"$CONFIG_FILE"
-            echo 'light = "noctalia"' >>"$CONFIG_FILE"
-        fi
-    fi
+    apply_toml_theme yazi "$CONFIG_FILE" || exit $?
     ;;
 
 labwc)
@@ -572,73 +499,20 @@ zathura)
     ;;
 
 starship)
-            PALETTE_FILE="$HOME/.cache/noctalia/starship-palette.toml"
+    PALETTE_FILE="$HOME/.cache/noctalia/starship-palette.toml"
 
-            # Respect STARSHIP_CONFIG env var, then fall back to standard lookup order
-            if [ -n "$STARSHIP_CONFIG" ]; then
-                CONFIG_FILE="$STARSHIP_CONFIG"
-            elif [ -f "$HOME/.config/starship.toml" ]; then
-                CONFIG_FILE="$HOME/.config/starship.toml"
-            elif [ -f "$HOME/.config/starship/starship.toml" ]; then
-                CONFIG_FILE="$HOME/.config/starship/starship.toml"
-            else
-                CONFIG_FILE="$HOME/.config/starship.toml"
-            fi
-
-            if [ ! -f "$PALETTE_FILE" ]; then
-                echo "Error: Starship palette file not found at $PALETTE_FILE" >&2
-                return 1
-            fi
-
-            MARKER_BEGIN='# >>> NOCTALIA STARSHIP PALETTE >>>'
-            MARKER_END='# <<< NOCTALIA STARSHIP PALETTE <<<'
-
-            # Create config file from scratch if it doesn't exist yet
-            if [ ! -f "$CONFIG_FILE" ]; then
-                mkdir -p "$(dirname "$CONFIG_FILE")"
-                {
-                    printf 'palette = "noctalia"\n\n'
-                    printf '%s\n' "$MARKER_BEGIN"
-                    cat "$PALETTE_FILE"
-                    printf '%s\n' "$MARKER_END"
-                } > "$CONFIG_FILE"
-                return 0
-            fi
-
-            # Follow symlinks so we edit the real file (safe for stow / dotfile managers)
-            if [ -L "$CONFIG_FILE" ]; then
-                CONFIG_FILE="$(readlink -f "$CONFIG_FILE")"
-            fi
-
-            # Set or insert top-level  palette = "noctalia"
-            if grep -qE '^[[:space:]]*palette[[:space:]]*=' "$CONFIG_FILE"; then
-                sed -i -E 's/^([[:space:]]*)palette([[:space:]]*)=.*/\1palette\2= "noctalia"/' "$CONFIG_FILE"
-            elif grep -qE '^[[:space:]]*"\$schema"' "$CONFIG_FILE"; then
-                sed -i '/^[[:space:]]*"\$schema"/a palette = "noctalia"' "$CONFIG_FILE"
-            else
-                sed -i '1i palette = "noctalia"' "$CONFIG_FILE"
-            fi
-
-            # Remove existing palette block using awk for literal string matching
-            # (avoids sed misinterpreting >, #, or other chars in the markers as regex)
-            if grep -qF "$MARKER_BEGIN" "$CONFIG_FILE"; then
-                awk -v begin="$MARKER_BEGIN" -v end="$MARKER_END" '
-                    $0 == begin { skip = 1; next }
-                    $0 == end   { skip = 0; next }
-                    !skip
-                ' "$CONFIG_FILE" > "${CONFIG_FILE}.noctalia.tmp" \
-                    && mv "${CONFIG_FILE}.noctalia.tmp" "$CONFIG_FILE"
-            fi
-
-            # Append fresh palette block, ensuring a clean newline boundary
-            {
-                printf '\n%s\n' "$MARKER_BEGIN"
-                cat "$PALETTE_FILE"
-                # Guard: ensure palette file ends with newline before closing marker
-                tail -c1 "$PALETTE_FILE" | grep -q $'\n' || printf '\n'
-                printf '%s\n' "$MARKER_END"
-            } >> "$CONFIG_FILE"
-            ;;
+    # Respect STARSHIP_CONFIG env var, then fall back to standard lookup order.
+    if [ -n "$STARSHIP_CONFIG" ]; then
+        CONFIG_FILE="$STARSHIP_CONFIG"
+    elif [ -f "$HOME/.config/starship.toml" ]; then
+        CONFIG_FILE="$HOME/.config/starship.toml"
+    elif [ -f "$HOME/.config/starship/starship.toml" ]; then
+        CONFIG_FILE="$HOME/.config/starship/starship.toml"
+    else
+        CONFIG_FILE="$HOME/.config/starship.toml"
+    fi
+    apply_toml_theme starship --palette-file "$PALETTE_FILE" -- "$CONFIG_FILE" || exit $?
+    ;;
 
 *)
     # Handle unknown application names.
