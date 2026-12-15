@@ -370,8 +370,12 @@ function reconcileDevice(path: string) {
 function reconcileManager() {
   NmState._session.manager.reconcile();
 }
-function retireManager() {
-  NmState._session.manager.retire();
+function retireManager(): bool {
+  const manager = NmState._session.manager;
+  if (!manager.live || !manager.readRetry.pending)
+    return false;
+  manager.retire();
+  return !manager.live && !manager.readRetry.pending;
 }
 function vpnConnect(uuid: string) {
   VPNService.connect(uuid);

@@ -209,7 +209,7 @@ daemon).
 | File | Purpose |
 | --- | --- |
 | `atmosphera.portal` | Backend registration file (installed to `/usr/share/xdg-desktop-portal/portals/`) |
-| `niri-portals.conf` | Backend preference for niri sessions (installed to `/usr/share/xdg-desktop-portal/`) |
+| `niri-portals.conf` | Backend preference for niri sessions (installed to `/etc/xdg/xdg-desktop-portal/`) |
 | `SettingsPortal.qml` | Settings interface backend (DBusAdaptor) |
 | `FileChooserPortal.qml` | FileChooser interface backend (DBusAdaptor, deferred replies, per-call Request objects) |
 | `InhibitPortal.qml` | Inhibit interface backend (DBusAdaptor, per-call Request/Session adaptors, StateChanged emission) |
@@ -229,12 +229,16 @@ therefore ships `niri-portals.conf`:
 
 ```ini
 [preferred]
-default=atmosphera
+default=atmosphera;gnome;gtk;
+org.freedesktop.impl.portal.Access=gtk;
+org.freedesktop.impl.portal.Notification=gtk;
+org.freedesktop.impl.portal.Secret=gnome-keyring;
+org.freedesktop.impl.portal.ScreenCast=gnome;
 ```
 
-which pins the shell's backend for every interface it implements (other
-interfaces still fall through to whatever else is installed). To override
-per-user, use `~/.config/xdg-desktop-portal/portals.conf` and
+which prefers Atmosphera for the interfaces it implements, keeps niri's
+standard routes, and routes ScreenCast to GNOME when installed. To override
+per-user, use `~/.config/xdg-desktop-portal/niri-portals.conf` and
 `systemctl --user restart xdg-desktop-portal`.
 
 ## Screencast (out of scope)

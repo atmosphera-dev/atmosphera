@@ -174,6 +174,13 @@ def native_read_matrix(owner, bus, ipc, state, until, calls):
         ticket = int(ipc("fence").stdout)
         return until(lambda s: s["fence"] >= ticket, "two-turn backend event fence")
 
+    def accepted_reads(method, path):
+        return [call for call in calls(method, path) if call.get("reply") in ("held", "replied")]
+
+    def held_reads(method, path, owner_name):
+        return [call for call in calls(method, path)
+                if call.get("reply") == "held" and call["owner"] == owner_name]
+
     def quiet(label):
         def settled(s):
             reads = s["reads"]
@@ -249,11 +256,15 @@ def native_read_matrix(owner, bus, ipc, state, until, calls):
     bus.control("signal", path=wifi, iface=NM + ".Settings.Connection", member="Updated")
     until(lambda s: s["reads"]["profiles"][wifi]["pending"], "Wi-Fi retry debt before Updated")
     bus.control("delay", path=wifi, method="GetSettings")
-    before = len(calls("GetSettings", wifi))
+    before = len(accepted_reads("GetSettings", wifi))
+    live_owner = state()["diagnostics"]["owner"]
+    held_before = len(held_reads("GetSettings", wifi, live_owner))
     bus.control("allow", path=wifi, method="GetSettings")
     bus.control("signal", path=wifi, iface=NM + ".Settings.Connection", member="Updated")
     until(lambda s: s["reads"]["profiles"][wifi]["reading"] and not s["reads"]["profiles"][wifi]["pending"],
           "Updated cancels waiting debt on read start")
+    wait_for(lambda: len(held_reads("GetSettings", wifi, live_owner)) == held_before + 1,
+             "daemon captured profile recovery")
     for name in ("Recovery burst one", "Recovery burst final"):
         bus.control("settings", path=wifi, settings={
             "connection": {"uuid": "recovery-wifi", "id": name, "type": "802-11-wireless"},
@@ -261,7 +272,7 @@ def native_read_matrix(owner, bus, ipc, state, until, calls):
     until(lambda s: s["reads"]["profiles"][wifi]["dirtyAgain"], "Updated burst coalesced behind held recovery")
     bus.control("release")
     until(lambda s: s["profiles"].get(wifi, {}).get("id") == "Recovery burst final", "current Updated revision wins")
-    owner.check("native-retry-updated-burst-single-followup", len(calls("GetSettings", wifi)) == before + 2)
+    owner.check("native-retry-updated-burst-single-followup", len(accepted_reads("GetSettings", wifi)) == before + 2)
     quiet("native-updated-satisfies-debt")
 
     # Failure of a later enumeration retains already published summaries.
@@ -288,7 +299,9 @@ def native_read_matrix(owner, bus, ipc, state, until, calls):
     wait_for(lambda: len(calls("GetAll", ip6)) == before + 1, "linked IP bulk held")
     bus.control("deny", path=ip6, method="Get")
     bus.control("change", path=ip6, iface=NM + ".IP6Config", invalidated=["Nameservers"])
-    until(lambda s: s["reads"]["ips"][key]["pending"] and s["network"]["ethernet"].get("dns6") == [],
+    until(lambda s: s["reads"]["ips"][key]["reading"]
+          and (s["reads"]["ips"][key]["pending"] or s["reads"]["ips"][key]["dirtyAgain"])
+          and s["network"]["ethernet"].get("dns6") == [],
           "failed property Get owns debt while older GetAll is held")
     bus.control("allow", path=ip6, method="Get")
     bus.control("release")
@@ -313,13 +326,19 @@ def native_read_matrix(owner, bus, ipc, state, until, calls):
     owner.check("native-removed-summary-debt-no-dispatch", len(calls("GetSettings", wifi)) == retired_calls)
     bus.control("allow", path=wifi, method="GetSettings")
     bus.control("delay", path=vpn, method="GetSettings")
+    live_owner = state()["diagnostics"]["owner"]
+    held_before = len(held_reads("GetSettings", vpn, live_owner))
     bus.control("settings", path=vpn, settings={"connection": {"uuid": "old-held", "id": "Old held", "type": "vpn"}})
     until(lambda s: s["reads"]["profiles"][vpn]["reading"], "successful old summary held")
+    wait_for(lambda: len(held_reads("GetSettings", vpn, live_owner)) == held_before + 1,
+             "daemon captured old summary")
     bus.control("remove", path=vpn)
     until(lambda s: vpn not in s["reads"]["profiles"], "old held record removed")
     put_profile(vpn, "Reused current", "wireguard", "reused-current")
     bus.control("signal", path=settings_path, iface=NM + ".Settings", member="NewConnection", signature="(o)", args=[vpn])
     until(lambda s: s["reads"]["profiles"].get(vpn, {}).get("reading"), "replacement path has its own held read")
+    wait_for(lambda: len(held_reads("GetSettings", vpn, live_owner)) == held_before + 2,
+             "daemon captured replacement summary")
     bus.control("release")
     reused = until(lambda s: s["profiles"].get(vpn, {}).get("uuid") == "reused-current", "replacement survives old successful reply")
     owner.check("native-reused-path-no-old-resurrection", "old-held" not in reused["vpn"])
@@ -344,17 +363,24 @@ def native_read_matrix(owner, bus, ipc, state, until, calls):
     quiet("native-successor")
     owner.check("native-successor-one-seed-no-command-replay", len(calls("ListConnections")) == enumerations + 1
                 and len(calls("ActivateConnection")) == mutations)
-    for path, method in ((settings_path, "ListConnections"), (vpn, "GetSettings")):
+    live_owner = state()["diagnostics"]["owner"]
+    controlled_reads = ((settings_path, "ListConnections"), (vpn, "GetSettings"))
+    held_before = {method: len(held_reads(method, path, live_owner)) for path, method in controlled_reads}
+    for path, method in controlled_reads:
         bus.control("delay", path=path, method=method)
     ipc("reconcile")
     until(lambda s: s["reads"]["list"]["reading"] and s["reads"]["profiles"][vpn]["reading"], "old owner holds both native reads")
+    wait_for(lambda: all(len(held_reads(method, path, live_owner)) == held_before[method] + 1
+                         for path, method in controlled_reads), "daemon captured both old owner reads")
     old_epoch = state()["epoch"]
     bus.control("settings", path=vpn, settings={"connection": {
         "uuid": "successor-held", "id": "Successor held", "type": "wireguard"}})
     enumerations = len(calls("ListConnections"))
-    bus.control("restart")
+    successor_owner = bus.control("restart")
     until(lambda s: s["epoch"] > old_epoch and s["reads"]["list"] is not None
           and s["reads"]["list"]["reading"] and not s["profiles"], "new owner holds fresh enumeration")
+    wait_for(lambda: len(held_reads("ListConnections", settings_path, successor_owner)) == 1,
+             "daemon captured successor enumeration")
     bus.control("release")
     successor = until(lambda s: s["profiles"].get(vpn, {}).get("uuid") == "successor-held", "new owner reads successor summary")
     owner.check("native-held-owner-replacement-reseeds-not-old-reply", "reused-current" not in successor["vpn"]
@@ -722,7 +748,7 @@ def main():
         before = len(calls("GetAll", ROOT))
         ipc("reconcileManager")
         wait_for(lambda: len(calls("GetAll", ROOT)) > before, "failed manager reconciliation")
-        ipc("retireManager")
+        wait_for(lambda: ipc("retireManager").stdout.strip() == "true", "retire a live manager with an armed retry")
         retired = state()["reads"]["manager"]
         owner.check("retirement-cancels-interface-retry", not retired["live"] and not retired["pending"])
         ipc("stop")

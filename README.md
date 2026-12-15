@@ -194,7 +194,8 @@ sudo ln -sf atmosphera /usr/local/bin/atmosphera-session
 sudo ln -sf atmosphera /usr/local/bin/atmosphera-settings
 sudo ln -sf atmosphera /usr/local/bin/atmosphera-lock
 sudo install -Dm644 Portals/atmosphera.portal /usr/share/xdg-desktop-portal/portals/atmosphera.portal
-sudo install -Dm644 Portals/niri-portals.conf /etc/xdg/xdg-desktop-portal/niri-portals.conf
+sudo mkdir -p /etc/xdg/xdg-desktop-portal
+sudo cp --update=none Portals/niri-portals.conf /etc/xdg/xdg-desktop-portal/niri-portals.conf
 sudo install -Dm644 Scripts/systemd/atmosphera-keyd-reload.service /usr/lib/systemd/system/atmosphera-keyd-reload.service
 sudo install -Dm644 Scripts/systemd/xremap-atmosphera.service /usr/lib/systemd/user/xremap-atmosphera.service
 sudo install -Dm644 Scripts/systemd/atmosphera-fcitx5.service /usr/lib/systemd/user/atmosphera-fcitx5.service
@@ -210,6 +211,14 @@ sudo install -Dm644 Scripts/polkit/app.atmosphera.hwcontroller.policy /usr/share
 sudo install -Dm644 Scripts/systemd/atmosphera.service /usr/lib/systemd/user/atmosphera.service
 systemctl --user daemon-reload
 ```
+
+The niri preference file is copied only if no file is already installed. If
+you maintain your own file, keep its existing routes and set the Settings,
+FileChooser, and Inhibit interfaces to `atmosphera` in `[preferred]`. For
+screen sharing under niri, install `xdg-desktop-portal-gnome` and keep
+`org.freedesktop.impl.portal.ScreenCast=gnome` in your preference file.
+After updating these files, restart an already-running portal daemon from
+the graphical session: `systemctl --user restart xdg-desktop-portal.service`.
 
 **5. Run it**
 
