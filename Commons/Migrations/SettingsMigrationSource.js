@@ -122,6 +122,31 @@ var transform = `function(input) {
     }
   }
 
+  function migratePowerOptionKeybinds() {
+    var path = ["sessionMenu", "powerOptions"];
+    var powerOptions = read(raw, path);
+    if (!Array.isArray(powerOptions) || powerOptions.some(function(option) {
+      return object(option) && option.keybind && option.keybind !== "";
+    }))
+      return;
+    var currentOptions = read(values, path);
+    if (!Array.isArray(currentOptions))
+      return;
+    var defaults = {lock: "1", suspend: "2", hibernate: "3", reboot: "4", logout: "5", shutdown: "6"};
+    put(values, path, currentOptions.map(function(option, index) {
+      // Leave malformed rows for FieldFallback; use the corresponding raw action only.
+      if (!object(option) || index >= powerOptions.length || !object(powerOptions[index]))
+        return option;
+      var action = powerOptions[index].action;
+      if (!has.call(defaults, action))
+        return option;
+      var replacement = Object.create(null);
+      Object.keys(option).forEach(function(key) { replacement[key] = option[key]; });
+      replacement.keybind = defaults[action];
+      return replacement;
+    }));
+  }
+
   if (input.source.presence !== "present")
     return {values: values, compatibilityRaw: compatibilityRaw, effects: [], diagnostics: []};
 
@@ -220,25 +245,8 @@ var transform = `function(input) {
         put(values, ["general", "keybinds", key], [keybinds[key]]);
     });
   }
-  if (version < 53) {
-    var powerOptions = read(raw, ["sessionMenu", "powerOptions"]);
-    if (Array.isArray(powerOptions) && !powerOptions.some(function(option) { return option.keybind && option.keybind !== ""; })) {
-      var defaults = {lock: "1", suspend: "2", hibernate: "3", reboot: "4", logout: "5", shutdown: "6"};
-      var currentOptions = read(values, ["sessionMenu", "powerOptions"]);
-      if (Array.isArray(currentOptions)) {
-        currentOptions = currentOptions.map(function(option, index) {
-          var action = powerOptions[index].action;
-          if (!has.call(defaults, action))
-            return option;
-          var replacement = Object.create(null);
-          Object.keys(option).forEach(function(key) { replacement[key] = option[key]; });
-          replacement.keybind = defaults[action];
-          return replacement;
-        });
-        put(values, ["sessionMenu", "powerOptions"], currentOptions);
-      }
-    }
-  }
+  if (version < 53)
+    migratePowerOptionKeybinds();
   if (version < 54 && keybinds && Array.isArray(keybinds.keyEnter) && keybinds.keyEnter[0] === "Return" && keybinds.keyEnter.indexOf("Enter") === -1) {
     var enter = keybinds.keyEnter.slice();
     enter.splice(1, 0, "Enter");
