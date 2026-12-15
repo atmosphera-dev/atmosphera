@@ -23,6 +23,7 @@ Item {
   property string widgetId: ""
   property string section: ""
   property int sectionWidgetIndex: -1
+  property int visualWidgetIndex: -1
   property int sectionWidgetsCount: 0
 
   // Settings
@@ -379,10 +380,11 @@ Item {
     anchors.fill: parent
 
     // Extend click area to screen edge if widget is at the start/end
-    anchors.leftMargin: (!root.isVertical && root.section === "left" && root.sectionWidgetIndex === 0) ? -root.pluginApi.theme.marginS : 0
-    anchors.rightMargin: (!root.isVertical && root.section === "right" && root.sectionWidgetIndex === root.sectionWidgetsCount - 1) ? -root.pluginApi.theme.marginS : 0
-    anchors.topMargin: (root.isVertical && root.section === "left" && root.sectionWidgetIndex === 0) ? -root.pluginApi.theme.marginM : 0
-    anchors.bottomMargin: (root.isVertical && root.section === "right" && root.sectionWidgetIndex === root.sectionWidgetsCount - 1) ? -root.pluginApi.theme.marginM : 0
+    readonly property int edgeIndex: root.visualWidgetIndex >= 0 ? root.visualWidgetIndex : root.sectionWidgetIndex
+    anchors.leftMargin: (!root.isVertical && root.section === "left" && edgeIndex === 0) ? -root.pluginApi.theme.marginS : 0
+    anchors.rightMargin: (!root.isVertical && root.section === "right" && edgeIndex === root.sectionWidgetsCount - 1) ? -root.pluginApi.theme.marginS : 0
+    anchors.topMargin: (root.isVertical && root.section === "left" && edgeIndex === 0) ? -root.pluginApi.theme.marginM : 0
+    anchors.bottomMargin: (root.isVertical && root.section === "right" && edgeIndex === root.sectionWidgetsCount - 1) ? -root.pluginApi.theme.marginM : 0
 
     hoverEnabled: true
     cursorShape: Qt.PointingHandCursor

@@ -6,6 +6,7 @@ import QtQuick.Layouts
 import Quickshell
 import Quickshell.Services.UPower
 import Quickshell.Wayland
+import "../../Helpers/BarWidgetSelection.js" as WidgetSelection
 import qs.Commons
 import qs.Modules.Bar.Extras
 import qs.Modules.Notification
@@ -32,20 +33,9 @@ Item {
     generation: root.barPosition
   }
 
-  // Filter widgets to only include those that exist in the registry
-  // This prevents errors when plugins are missing or widgets are being cleaned up.
-  // Installed-but-unloadable plugin widgets stay (a placeholder renders in
-  // their slot) — they are never treated as invalid.
-  function filterValidWidgets(widgets: list<var>): list<var> {
-    if (!widgets)
-      return [];
-    return widgets.filter(function (w) {
-      if (!w || !w.id)
-        return false;
-      if (BarWidgetRegistry.hasWidget(w.id))
-        return true;
-      return BarWidgetRegistry.isPluginWidget(w.id) && Registry.isPluginDownloaded(w.id.substring(7));
-    });
+  // Installed-but-unloadable plugins keep their slots for placeholders.
+  function isValidWidgetId(widgetId: string): bool {
+    return BarWidgetRegistry.hasWidget(widgetId) || (BarWidgetRegistry.isPluginWidget(widgetId) && Registry.isPluginDownloaded(widgetId.substring(7)));
   }
 
   // Hot corner: trigger click on first widget in a section
@@ -125,38 +115,16 @@ Item {
 
   // Sync a ListModel with widget data, preserving delegates when only settings change
   function syncWidgetModel(model, newWidgets) {
-    var validWidgets = filterValidWidgets(newWidgets);
+    const rows = WidgetSelection.projectValidWidgets(newWidgets, root.isValidWidgetId);
+    const currentRows = [];
+    for (let i = 0; i < model.count; ++i)
+      currentRows.push(model.get(i));
+    if (WidgetSelection.mappingKey(currentRows) === WidgetSelection.mappingKey(rows))
+      return;
 
-    // Build list of current IDs in model
-    var currentIds = [];
-    for (var i = 0; i < model.count; i++) {
-      currentIds.push(model.get(i).id);
-    }
-
-    // Build list of new IDs
-    var newIds = validWidgets.map(w => w.id);
-
-    // Check if structure changed (different IDs or order)
-    var structureChanged = currentIds.length !== newIds.length;
-    if (!structureChanged) {
-      for (var i = 0; i < currentIds.length; i++) {
-        if (currentIds[i] !== newIds[i]) {
-          structureChanged = true;
-          break;
-        }
-      }
-    }
-
-    Logger.d("Bar", "syncWidgetModel:", currentIds.join("|"), "→", newIds.join("|"), "changed:", structureChanged);
-
-    if (structureChanged) {
-      // Rebuild model - IDs changed
-      model.clear();
-      for (var i = 0; i < validWidgets.length; i++) {
-        model.append(validWidgets[i]);
-      }
-    }
-    // If structure didn't change, delegates are preserved and will read fresh settings
+    model.clear();
+    for (const row of rows)
+      model.append(row);
   }
 
   // Sync models when widget revision changes
@@ -641,7 +609,8 @@ Item {
             widgetProps: ({
                             "widgetId": model.id,
                             "section": "left",
-                            "sectionWidgetIndex": index,
+                            "sectionWidgetIndex": model.sourceIndex,
+                            "visualWidgetIndex": index,
                             "sectionWidgetsCount": root.leftWidgetsModel.count
                           })
             Layout.alignment: Qt.AlignHCenter
@@ -668,7 +637,8 @@ Item {
             widgetProps: ({
                             "widgetId": model.id,
                             "section": "center",
-                            "sectionWidgetIndex": index,
+                            "sectionWidgetIndex": model.sourceIndex,
+                            "visualWidgetIndex": index,
                             "sectionWidgetsCount": root.centerWidgetsModel.count
                           })
             Layout.alignment: Qt.AlignHCenter
@@ -696,7 +666,8 @@ Item {
             widgetProps: ({
                             "widgetId": model.id,
                             "section": "right",
-                            "sectionWidgetIndex": index,
+                            "sectionWidgetIndex": model.sourceIndex,
+                            "visualWidgetIndex": index,
                             "sectionWidgetsCount": root.rightWidgetsModel.count
                           })
             Layout.alignment: Qt.AlignHCenter
@@ -770,7 +741,8 @@ Item {
             widgetProps: ({
                             "widgetId": model.id,
                             "section": "left",
-                            "sectionWidgetIndex": index,
+                            "sectionWidgetIndex": model.sourceIndex,
+                            "visualWidgetIndex": index,
                             "sectionWidgetsCount": root.leftWidgetsModel.count
                           })
             Layout.alignment: Qt.AlignVCenter
@@ -799,7 +771,8 @@ Item {
             widgetProps: ({
                             "widgetId": model.id,
                             "section": "center",
-                            "sectionWidgetIndex": index,
+                            "sectionWidgetIndex": model.sourceIndex,
+                            "visualWidgetIndex": index,
                             "sectionWidgetsCount": root.centerWidgetsModel.count
                           })
             Layout.alignment: Qt.AlignVCenter
@@ -829,7 +802,8 @@ Item {
             widgetProps: ({
                             "widgetId": model.id,
                             "section": "right",
-                            "sectionWidgetIndex": index,
+                            "sectionWidgetIndex": model.sourceIndex,
+                            "visualWidgetIndex": index,
                             "sectionWidgetsCount": root.rightWidgetsModel.count
                           })
             Layout.alignment: Qt.AlignVCenter

@@ -516,11 +516,8 @@ Singleton {
         return true;
       } else {
         // middle section
-        if (widgetInstance.sectionWidgetIndex < widgetInstance.sectionWidgetsCount / 2) {
-          return true;
-        } else {
-          return false;
-        }
+        const visualIndex = widgetInstance.visualWidgetIndex >= 0 ? widgetInstance.visualWidgetIndex : widgetInstance.sectionWidgetIndex;
+        return visualIndex < widgetInstance.sectionWidgetsCount / 2;
       }
     } catch (e) {
       Logger.e(e);
@@ -555,7 +552,7 @@ Singleton {
 
   // Capture the displayed owner before asynchronous component creation. A widget
   // type is repeatable, so its id alone cannot fence a retained row index.
-  function createWidgetSettingsEditor(screenName, section, index) {
+  function createWidgetSettingsEditor(screenName, section, index, expectedWidgetId) {
     function route() {
       return Settings.getBarWidgetsForScreen(screenName) === Settings.data.bar.widgets ? "global" : screenName;
     }
@@ -586,6 +583,9 @@ Singleton {
     if (!commands || !Number.isSafeInteger(index) || index < 0 || index >= commands.initialValue.length)
       return null;
     var initial = commands.initialValue[index];
+    // Fence cross-type mismatches when the caller knows the rendered widget ID.
+    if (!initial || (expectedWidgetId && initial.id !== expectedWidgetId))
+      return null;
     function fail(code, callback) {
       Qt.callLater(function () {
         if (typeof callback === "function")
@@ -682,7 +682,7 @@ Singleton {
     }
 
     var screenName = screen?.name || "";
-    var editor = root.createWidgetSettingsEditor(screenName, section, index);
+    var editor = root.createWidgetSettingsEditor(screenName, section, index, widgetId);
     if (!editor)
       return;
 

@@ -546,6 +546,9 @@ same table is the source of truth in `Services/Plugins/PluginContract.js`.
 | `lockScreen` | `lockContext`, `screen`, `lockScreenApi` |
 | `wallpapers` | `screenName`, `filterText`, `active` |
 
+For `barWidget`, `sectionWidgetIndex` is the zero-based visual position among
+the `sectionWidgetsCount` rendered slots. Skipped settings rows do not count.
+
 The shell owns placement for a plugin panel anchored to a screen corner. A
 panel can declare `corner` (`topLeft`, `topRight`, `bottomLeft`, `bottomRight`)
 or request one vertical and one horizontal edge via its `panelAnchor*`

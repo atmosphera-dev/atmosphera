@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import Quickshell
+import "../../../Helpers/BarWidgetSelection.js" as WidgetSelection
 import "../../../Services/Plugins/PluginViewLayout.js" as ViewLayout
 import qs.Commons
 import qs.Services.Plugins
@@ -38,7 +39,7 @@ Item {
     readonly property real capsuleHeight: barPosition === "none" ? 0 : root.hostLayout.capsuleHeight
     readonly property real barFontSize: barPosition === "none" ? 0 : root.hostLayout.barFontSize
     readonly property string tooltipDirection: ViewLayout.tooltipDirection(barPosition)
-    readonly property bool pillOppositeDirection: barPosition !== "none" && (root.section === "right" || (root.section === "center" && root.sectionIndex < root._currentContext.sectionWidgetsCount / 2))
+    readonly property bool pillOppositeDirection: barPosition !== "none" && (root.section === "right" || (root.section === "center" && root.visualIndex < root._currentContext.sectionWidgetsCount / 2))
     readonly property real availableWidth: barPosition === "none" ? 0 : root.hostLayout.availableWidth
     readonly property bool showCapsule: barPosition !== "none" && !!root.hostLayout.showCapsule
     readonly property bool showOutline: barPosition !== "none" && !!root.hostLayout.showOutline
@@ -77,9 +78,10 @@ Item {
     }
   }
 
-  // Extract section info from widgetProps
+  // Settings and placement use the source row; presentation uses the ordinal.
   readonly property string section: widgetProps ? (widgetProps.section || "") : ""
   readonly property int sectionIndex: widgetProps ? (widgetProps.sectionWidgetIndex || 0) : 0
+  readonly property int visualIndex: WidgetSelection.resolveVisualIndex(widgetProps)
 
   // Store registration key at registration time so unregistration always uses the correct key,
   // even if binding properties (section, sectionIndex) have changed by destruction time
@@ -126,25 +128,22 @@ Item {
 
   readonly property bool _isPlugin: BarWidgetRegistry.isPluginWidget(widgetId)
 
-  // Values for the bar widget's context names (shared-loader design 3.1,
-  // barWidget). Core widgets get them as initial properties, so they are
-  // available during Component.onCompleted and registration keys built from
-  // screen.name / section / sectionWidgetIndex stay correct. Plugin widgets get
-  // them through PluginLoader, which hands over only the names they declare.
-  function _contextProps() {
+  // Core widgets get the source index at construction for Settings lookup.
+  // Plugins receive the visual index alongside the rendered section count.
+  function _contextProps(sectionWidgetIndex: int): var {
     var props = widgetProps || {};
     return {
       "screen": widgetScreen,
       "widgetId": props.widgetId || "",
       "section": props.section || "",
-      "sectionWidgetIndex": props.sectionWidgetIndex || 0,
+      "sectionWidgetIndex": sectionWidgetIndex,
       "sectionWidgetsCount": props.sectionWidgetsCount || 0
     };
   }
 
   // PluginWidgetLoader receives this snapshot through pluginContext and owns
   // both initial delivery and updates through syncPluginContext.
-  readonly property var _currentContext: _contextProps()
+  readonly property var _currentContext: _contextProps(visualIndex)
 
   // The plugin instance this widget is placed as (plugin-instances design, 4).
   // A move can replace the placement API and therefore the loaded widget.
@@ -174,9 +173,12 @@ Item {
       root._loadPlaceholder();
     else if (_registeredComponent) {
       const url = _barWidgetsDir + root.widgetId + ".qml";
-      const props = _contextProps();
-      if (PluginLoader.declaredNames(url).includes("pluginApi"))
+      const props = _contextProps(sectionIndex);
+      const declared = PluginLoader.declaredNames(url);
+      if (declared.includes("pluginApi"))
         props.pluginApi = coreApi;
+      if (declared.includes("visualWidgetIndex"))
+        props.visualWidgetIndex = visualIndex;
       loader.setSource(url, props);
     }
   }
@@ -247,10 +249,14 @@ Item {
       } else {
         // Apply remaining widget properties (screen is already set as initial prop)
         for (var prop in widgetProps) {
+          if (prop === "visualWidgetIndex")
+            continue;
           if (item.hasOwnProperty(prop)) {
             item[prop] = widgetProps[prop];
           }
         }
+        if (item.hasOwnProperty("visualWidgetIndex"))
+          item.visualWidgetIndex = root.visualIndex;
       }
 
       // Unregister any previous registration before registering the new instance
