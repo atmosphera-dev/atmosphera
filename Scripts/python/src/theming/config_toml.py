@@ -789,16 +789,18 @@ def stage_file(directory, content, mode, acl=None):
             raise PublicationError(f'{error}; TOML staging descriptor close failed: {close_error}') from error
         raise
     try:
+        # The inherited ACL is masked by the exclusive 0600 creation. Remove
+        # it before writing data or enabling group access with fchmod.
+        if staged.acl is not None:
+            os.removexattr(descriptor, ACL_ACCESS)
+            staged.acl = None
         write_stage(staged, content)
+        if acl is not None:
+            os.setxattr(descriptor, ACL_ACCESS, acl)
+            staged.acl = acl
+            staged.mode = stat.S_IMODE(os.fstat(descriptor).st_mode)
         os.fchmod(descriptor, mode)
         staged.mode = mode
-        staged.acl = access_acl(descriptor)
-        if staged.acl != acl:
-            if acl is None:
-                os.removexattr(descriptor, ACL_ACCESS)
-            else:
-                os.setxattr(descriptor, ACL_ACCESS, acl)
-            staged.acl = acl
         staged.validate()
         tomllib.loads(content.decode('utf-8-sig'))
         os.fsync(descriptor)

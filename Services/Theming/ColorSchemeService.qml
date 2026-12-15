@@ -168,46 +168,65 @@ Singleton {
   function downloadScheme(name, files, selection, complete) {
     const directory = downloadedSchemesDirectory;
     const palette = directory + "/" + name + "/" + name + ".json";
-    _changeSchemeFiles("install", {
-                         "root": directory,
-                         "name": name,
-                         "files": files
-                       }, function (result) {
-                         if (result.success && directory === root.downloadedSchemesDirectory) {
-                           root.loadColorSchemes(function (scan) {
-                             if (scan.success && directory === root.downloadedSchemesDirectory && selection === root.selectionRevision())
-                               root.setPredefinedScheme(palette);
-                           }, false);
-                         }
-                         complete(result);
-                       });
+    const request = {
+      root: directory,
+      name: name,
+      files: files
+    };
+    _changeSchemeFiles("install", request, null, function (outcome) {
+      if (outcome.success && outcome.inventory?.success && directory === root.downloadedSchemesDirectory && selection === root.selectionRevision() && root.schemes.includes(palette))
+        root.setPredefinedScheme(palette);
+      complete(outcome);
+    });
   }
 
   function deleteScheme(name, complete) {
     const directory = downloadedSchemesDirectory;
-    const selection = selectionRevision();
-    const active = _selectedSchemePath || resolveSchemePath(Settings.data.colorSchemes.predefinedScheme);
-    const wasActive = active.startsWith(directory + "/" + name + "/");
     _changeSchemeFiles("delete", {
-                         "root": directory,
-                         "name": name
-                       }, function (result) {
-                         if (result.success && directory === root.downloadedSchemesDirectory) {
-                           root.loadColorSchemes(function (scan) {
-                             if (scan.success && wasActive && directory === root.downloadedSchemesDirectory && selection === root.selectionRevision()) {
-                               const name = Settings.getDefaultValue("colorSchemes.predefinedScheme");
-                               const fallback = root.schemesDirectory + "/" + name + "/" + name + ".json";
-                               root.setPredefinedScheme(fallback);
-                             }
-                           }, false);
-                         }
-                         complete(result);
-                       });
+                         root: directory,
+                         name: name
+                       }, directory + "/" + name + "/", complete);
   }
 
-  function _changeSchemeFiles(action, request, complete) {
+  function _reconcileDeletedScheme(prefix) {
+    const settings = Settings.data.colorSchemes;
+    const active = _selectedSchemePath || resolveSchemePath(settings.predefinedScheme);
+    schemes = schemes.filter(path => !path.startsWith(prefix));
+    if (!active.startsWith(prefix))
+      return;
+    const name = Settings.getDefaultValue("colorSchemes.predefinedScheme");
+    if (settings.useWallpaperColors) {
+      settings.predefinedScheme = name;
+    } else {
+      _selectPredefinedPath(schemesDirectory + "/" + name + "/" + name + ".json");
+    }
+  }
+
+  function _changeSchemeFiles(action, request, deletedPrefix, complete) {
     const helper = Quickshell.shellDir + "/Scripts/python/src/theming/scheme_files.py";
-    OwnedProcess.run(root, ["timeout", "120", "python3", "-B", helper, action], JSON.stringify(request), complete);
+    OwnedProcess.run(root, ["timeout", "120", "python3", "-B", helper, action], JSON.stringify(request), function (result) {
+      // A timeout can occur after publication while the helper retires the
+      // old tree. Read the inventory before settling that uncertain outcome.
+      if (request.root !== root.downloadedSchemesDirectory || (!result.success && result.exitCode !== 124)) {
+        complete(result);
+        return;
+      }
+      if (result.success && deletedPrefix)
+        root._reconcileDeletedScheme(deletedPrefix);
+      function refreshInventory(finished) {
+        root.loadColorSchemes(function (inventory) {
+          if (deletedPrefix && request.root === root.downloadedSchemesDirectory && (inventory.success ? !root.schemes.some(path => path.startsWith(deletedPrefix)) : result.success))
+            root._reconcileDeletedScheme(deletedPrefix);
+          finished(inventory);
+        }, false);
+      }
+      refreshInventory(function (inventory) {
+        complete(Object.assign({}, result, {
+                                 inventory: inventory,
+                                 refreshInventory: refreshInventory
+                               }));
+      });
+    });
   }
 
   function loadColorSchemes(complete, restoreSelection) {
@@ -334,7 +353,9 @@ Singleton {
     const current = Settings.data.colorSchemes.predefinedScheme;
     const path = nameOrPath === current && _selectedSchemePath ? _selectedSchemePath : resolveSchemePath(nameOrPath);
     const exact = nameOrPath && (nameOrPath.includes("/") || schemes.includes(path));
-    _recordSelection(exact ? path : "", current);
+    const selected = exact ? path : "";
+    if (selected !== _selectedSchemePath || current !== _selectedSchemeKey)
+      _recordSelection(selected, current);
     _reloadScheme(path);
   }
 

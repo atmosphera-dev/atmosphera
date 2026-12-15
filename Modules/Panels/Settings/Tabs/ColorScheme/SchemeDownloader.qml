@@ -47,6 +47,8 @@ Popup {
   property bool downloading: false
   property bool hasInitialData: false // Track if we've loaded data at least once
   property string downloadError: ""
+  property string inventoryError: ""
+  property var inventoryRetry: null
   property string downloadingScheme: ""
   property int _downloadSelection: 0
   property real lastApiFetchTime: 0 // Track when we last fetched from API to prevent rapid calls
@@ -492,17 +494,20 @@ Popup {
         finish(completeTree);
     }
     for (const item of items) {
-      if (item.type === "file") {
+      if (!item || typeof item.path !== "string" || !item.path) {
+        settle(false);
+      } else if (item.type === "file" && typeof item.download_url === "string" && item.download_url) {
         allFiles.push({
                         "path": item.path,
                         "url": item.download_url
                       });
         settle(true);
-      } else if (item.type === "dir") {
+      } else if (item.type === "dir" && typeof item.url === "string" && item.url) {
         const xhr = new XMLHttpRequest();
         xhr.onreadystatechange = function () {
           if (xhr.readyState !== XMLHttpRequest.DONE)
             return;
+          xhr.onreadystatechange = null;
           let listing = null;
           if (xhr.status === 200) {
             try {
@@ -516,10 +521,15 @@ Popup {
           else
             settle(false);
         };
-        xhr.open("GET", item.url);
-        xhr.send();
+        try {
+          xhr.open("GET", item.url);
+          xhr.send();
+        } catch (error) {
+          xhr.onreadystatechange = null;
+          settle(false);
+        }
       } else {
-        settle(true);
+        settle(item.type === "symlink" || item.type === "submodule");
       }
     }
   }
@@ -548,16 +558,21 @@ Popup {
     downloadingScheme = "";
     if (result.success) {
       Logger.i("ColorSchemeDownload", "Scheme downloaded successfully:", name);
+      const description = I18n.tr("panels.color-scheme.download-success-description", {
+                                    scheme: name
+                                  });
+      if (showInventoryFeedback(result, description, receipt))
+        return;
       receipt({
                 kind: "notice",
                 title: I18n.tr("panels.color-scheme.download-success-title"),
-                description: I18n.tr("panels.color-scheme.download-success-description", {
-                                       scheme: name
-                                     }),
+                description: description,
                 icon: "settings-color-scheme"
               });
       return;
     }
+    if (showInventoryFeedback(result, "", receipt))
+      return;
     downloadError = result.stderr?.trim() || result.error;
     Logger.e("ColorSchemeDownload", downloadError);
     receipt({
@@ -567,6 +582,36 @@ Popup {
                                      scheme: name
                                    }) + "\n" + downloadError
             });
+  }
+
+  function showInventoryFeedback(result, description, receipt) {
+    const refreshFailed = result.inventory && !result.inventory.success;
+    if (!refreshFailed && result.exitCode !== 124)
+      return false;
+    const outcome = description || I18n.tr("panels.color-scheme.inventory-outcome-unknown");
+    if (refreshFailed) {
+      inventoryError = outcome + "\n" + I18n.tr("panels.color-scheme.inventory-refresh-failed");
+      inventoryRetry = result.refreshInventory;
+    }
+    receipt({
+              kind: "error",
+              title: I18n.tr("panels.color-scheme.download-title"),
+              description: refreshFailed ? inventoryError : outcome
+            });
+    return true;
+  }
+
+  function retryInventory() {
+    downloading = true;
+    inventoryRetry(function (result) {
+      if (!root)
+        return;
+      root.downloading = false;
+      if (result.success) {
+        root.inventoryError = "";
+        root.inventoryRetry = null;
+      }
+    });
   }
 
   function isSchemeInstalled(schemeName) {
@@ -597,19 +642,28 @@ Popup {
     }
 
     const receipt = captureReceipt();
+    downloading = true;
     Logger.i("ColorSchemeDownload", "Deleting scheme:", schemeName);
     ColorSchemeService.deleteScheme(schemeName, function (result) {
+      if (!root)
+        return;
+      root.downloading = false;
       if (result.success) {
         Logger.i("ColorSchemeDownload", "Scheme deleted successfully:", schemeName);
+        const description = I18n.tr("panels.color-scheme.delete-success-description", {
+                                      scheme: schemeName
+                                    });
+        if (root.showInventoryFeedback(result, description, receipt))
+          return;
         receipt({
                   kind: "notice",
                   title: I18n.tr("panels.color-scheme.delete-success-title"),
-                  description: I18n.tr("panels.color-scheme.delete-success-description", {
-                                         scheme: schemeName
-                                       }),
+                  description: description,
                   icon: "settings-color-scheme"
                 });
       } else {
+        if (root.showInventoryFeedback(result, "", receipt))
+          return;
         Logger.e("ColorSchemeDownload", "Delete failed:", result.stderr || result.error);
         receipt({
                   kind: "error",
@@ -680,6 +734,10 @@ Popup {
         tooltipText: I18n.tr("common.refresh")
         enabled: !fetching && !downloading
         onClicked: {
+          if (root.inventoryError) {
+            root.retryInventory();
+            return;
+          }
           // Force refresh by clearing cache timestamp and fetching directly from API
           if (typeof ShellState !== 'undefined' && ShellState.isLoaded) {
             ShellState.setColorSchemesList({
@@ -711,7 +769,7 @@ Popup {
     Rectangle {
       Layout.fillWidth: true
       Layout.preferredHeight: errorText.implicitHeight + Style.marginM
-      visible: downloadError !== ""
+      visible: errorText.text !== ""
       color: AtmoColor.mError
       radius: Style.radiusS
 
@@ -719,7 +777,7 @@ Popup {
         id: errorText
         anchors.fill: parent
         anchors.margins: Style.marginM
-        text: downloadError
+        text: root.inventoryError || root.downloadError
         pointSize: Style.fontSizeS
         color: AtmoColor.mOnError
         wrapMode: Text.WordWrap
@@ -845,7 +903,7 @@ Popup {
 
                 icon: isDownloading ? "" : (isDownloaded ? "trash" : "download")
                 tooltipText: isDownloading ? I18n.tr("panels.color-scheme.download-downloading") : (isDownloaded ? I18n.tr("common.delete") : I18n.tr("common.download"))
-                enabled: !downloading
+                enabled: !downloading && !root.inventoryRetry
                 Layout.alignment: Qt.AlignVCenter
                 visible: !isInstalled || isDownloaded // Show button only if not installed (can download) or if downloaded (can delete)
                 onClicked: isDownloaded ? root.deleteScheme(schemeRow.schemeName) : root.downloadScheme(modelData)

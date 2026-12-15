@@ -761,6 +761,19 @@ class FilePublication(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(self.target.stat().st_mode), 0o640)
         self.assertNotIn('system.posix_acl_access', os.listxattr(self.target))
 
+    def test_inherited_acl_is_removed_before_stage_mode_exposes_content(self):
+        self.target.chmod(0o640)
+        subprocess.run(['setfacl', '-m', 'd:u:65534:r--', self.root], check=True)
+        chmod = os.fchmod
+
+        def inspect_at_chmod(fd, mode):
+            chmod(fd, mode)
+            self.assertNotIn('system.posix_acl_access', os.listxattr(fd))
+
+        with mock.patch.object(owner.os, 'fchmod', side_effect=inspect_at_chmod):
+            self.assertTrue(owner.edit_file(self.target, owner.transform_walker))
+        self.assert_no_staging()
+
     def test_create_race_is_atomic_no_clobber_even_after_preimage_check(self):
         target = self.root / 'new.toml'
         real_link = owner.os.link

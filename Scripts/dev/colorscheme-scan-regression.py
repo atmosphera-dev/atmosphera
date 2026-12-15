@@ -51,10 +51,10 @@ function command() {
         throw new Error("expected exactly one outstanding process, saw " + pending.length);
     return pending[0].command;
 }
-function finish(success, output) {
+function finish(success, output, exitCode) {
     command();
     const request = pending.shift();
-    request.complete({success: success, stdout: output, stderr: "", error: "fixture failure"});
+    request.complete({success: success, exitCode: exitCode, stdout: output, stderr: "", error: "fixture failure"});
 }
 """
 
@@ -66,7 +66,7 @@ import qs.Services.Theming
 import "Helpers/OwnedProcess.js" as Workers
 
 ShellRoot {
-  id: fixture
+  id: root
   readonly property var service: ColorSchemeService
   readonly property string downloaded: service.downloadedSchemesDirectory
   readonly property string bundled: service.schemesDirectory
@@ -80,6 +80,11 @@ ShellRoot {
   readonly property string scenario: Quickshell.env("SCAN_CASE")
   property var calls: []
   property int step: 0
+  property bool downloading: false
+  property string downloadingScheme: ""
+  property string downloadError: ""
+  property string inventoryError: ""
+  property var inventoryRetry: null
 
   function check(condition, message) {
     if (!condition)
@@ -87,8 +92,25 @@ ShellRoot {
   }
 
   function beginScenario() {
+    if (scenario === "inventory-feedback") {
+      checkInventoryFeedback();
+      console.log("SCAN PASS");
+      step = 6;
+      Qt.quit();
+      return;
+    }
+    if (scenario === "listing") {
+      const results = [];
+      inspectListing([null, {type: "file", path: "a.json", download_url: "https://fixture/a"}], results);
+      inspectListing([{type: "file", download_url: "https://fixture/b"}], results);
+      check(results.join(",") === "false,false", "invalid directory entries did not settle once per request");
+      console.log("SCAN PASS");
+      step = 6;
+      Qt.quit();
+      return;
+    }
     if (scenario === "mutations") {
-      fixture.checkMutations();
+      root.checkMutations();
       console.log("SCAN PASS");
       step = 6;
       Qt.quit();
@@ -121,6 +143,29 @@ ShellRoot {
     step = 1;
   }
 
+  function inspectListing(items, results) {
+    getAllFilesRecursive({}, items, [], null, success => results.push(success));
+  }
+
+  function checkInventoryFeedback() {
+    const notices = [];
+    downloading = true;
+    finishDownload("Shared", request => notices.push(request), {
+      success: true,
+      inventory: {success: false},
+      refreshInventory: callback => calls.push(callback)
+    });
+    check(!downloading && notices.length === 1 && notices[0].kind === "error"
+      && notices[0].description.includes("download-success-description")
+      && notices[0].description.includes("inventory-refresh-failed"),
+      "saved download did not explain the failed scan");
+    retryInventory();
+    check(downloading && calls.length === 1 && Workers.pending.length === 0,
+      "refresh did not retry inventory independently");
+    calls[0]({success: true});
+    check(!downloading && !inventoryRetry && !inventoryError, "successful refresh did not clear the error");
+  }
+
   function finishFirstScan(data) {
     check(data.dark.mPrimary === "#112233", "newer selection did not apply while scanning");
     Workers.finish(true, files.join("\\0") + "\\0");
@@ -145,6 +190,8 @@ ShellRoot {
     Workers.finish(true, "");
     Workers.finish(true, [newPath, original, fallback].join("\\0") + "\\0");
     check(service.selectionRevision() === selection, "refreshing the same source invalidated the pending download");
+    Settings.data.colorSchemes.darkMode = false;
+    check(service.selectionRevision() === selection, "dark mode refresh changed the selection receipt");
     const members = [{path: "Shared.json", url: "https://raw.githubusercontent.com/user's%20literal"}];
     service.downloadScheme("Shared", members, selection, result => calls.push(result.success));
     check(Workers.command().join("|").endsWith("scheme_files.py|install"), "install did not run the owned helper");
@@ -153,20 +200,51 @@ ShellRoot {
       "download request did not preserve the literal input");
     service.setPredefinedScheme(fallback);
     Workers.finish(true, "");
+    check(calls.length === 0, "download completed before its inventory refresh");
     Workers.finish(true, "");
     Workers.finish(true, [newPath, original, fallback].join("\\0") + "\\0");
     check(Settings.data.colorSchemes.predefinedScheme === defaultName,
       "download completion overwrote a newer selection");
 
     service.setPredefinedScheme(newPath);
-    service.deleteScheme("Shared", result => calls.push(result.success));
+    service.deleteScheme("Shared", result => calls.push(result.success && !result.inventory.success));
     check(Workers.command().join("|").endsWith("scheme_files.py|delete"), "delete did not run the owned helper");
     check(JSON.parse(Workers.pending[0].input).name === "Shared", "delete did not submit its name as data");
+    service.setPredefinedScheme(newPath);
+    Settings.data.colorSchemes.darkMode = true;
     Workers.finish(true, "");
+    check(!service.schemes.includes(newPath), "confirmed deletion left the old row available");
+    Workers.finish(false, "");
+    check(Settings.data.colorSchemes.predefinedScheme === defaultName
+      && calls.join(",") === "true,true", "failed scan hid a committed deletion or left the deleted source active");
+
+    service.downloadScheme("Shared", members, service.selectionRevision(),
+      result => calls.push(!result.success && result.inventory.success));
+    Workers.finish(false, "", 124);
+    check(calls.length === 2 && Workers.command().includes("mkdir"),
+      "uncertain worker outcome did not request an inventory refresh");
+    Workers.finish(true, "");
+    Workers.finish(true, [newPath, original, fallback].join("\\0") + "\\0");
+    check(service.schemes.includes(newPath) && calls.join(",") === "true,true,true"
+      && Settings.data.colorSchemes.predefinedScheme === defaultName,
+      "timeout did not reconcile inventory or changed the chosen theme");
+
+    service.setPredefinedScheme(newPath);
+    let retry = null;
+    service.deleteScheme("Shared", result => {
+      check(!result.success && !result.inventory.success, "did not report the uncertain delete and failed scan");
+      retry = result.refreshInventory;
+    });
+    Workers.finish(false, "", 124);
+    Workers.finish(false, "");
+    check(service.schemes.includes(newPath) && Settings.data.colorSchemes.predefinedScheme === "Shared",
+      "a failed scan was treated as evidence of deletion");
+    retry(result => check(result.success, "retry did not report the successful scan"));
+    check(Workers.command().includes("mkdir"), "retried the deletion instead of the scan");
     Workers.finish(true, "");
     Workers.finish(true, [original, fallback].join("\\0") + "\\0");
-    check(Settings.data.colorSchemes.predefinedScheme === defaultName
-      && calls.join(",") === "true,true", "delete did not settle or restore the default");
+    check(!service.schemes.includes(newPath) && Settings.data.colorSchemes.predefinedScheme === defaultName,
+      "retry did not reconcile the deletion that committed before timeout");
   }
 
   Timer {
@@ -177,13 +255,13 @@ ShellRoot {
       try {
         const data = service.lastPredefinedSchemeData;
         if (step === 0) {
-          fixture.beginScenario();
+          root.beginScenario();
         } else if (step === 1 && data) {
           check(data.light.mPrimary === "#334455", "wrong explicitly selected source");
           Settings.data.colorSchemes.darkMode = false;
           step = 3;
         } else if (step === 4 && data) {
-          fixture.finishFirstScan(data);
+          root.finishFirstScan(data);
         } else if (step === 2 && Workers.pending.length) {
           check(Workers.command().includes("mkdir"), "second scan ran out of order");
           Workers.finish(false, "");
@@ -194,7 +272,7 @@ ShellRoot {
           stop();
           Qt.quit();
         } else if (step === 5 && !service.scanning) {
-          fixture.checkInventory();
+          root.checkInventory();
           console.log("SCAN PASS");
           stop();
           Qt.quit();
@@ -259,7 +337,13 @@ def create_shell(root, case, default_name):
     else:
         (root / 'Helpers/OwnedProcess.js').write_text(OWNED)
     shell = root / 'shell.qml'
-    shell.write_text('import Quickshell.Io\n' + QML)
+    downloader = (ROOT / 'Modules/Panels/Settings/Tabs/ColorScheme/SchemeDownloader.qml').read_text()
+    start = downloader.index('  function getAllFilesRecursive')
+    listing = downloader[start:downloader.index('  function downloadSchemeFiles', start)]
+    start = downloader.index('  function finishDownload')
+    feedback = downloader[start:downloader.index('  function isSchemeInstalled', start)]
+    shell.write_text('import Quickshell.Io\n' +
+                     QML.replace('ShellRoot {', 'ShellRoot {\n' + listing + feedback, 1))
     palette_text = (ROOT / 'Assets/ColorScheme/Noctalia-default/Noctalia-default.json').read_text()
     for branch, dark, light in (('Assets/ColorScheme', '#112233', '#334455'),
                                 ('profile/colorschemes', '#778899', '#aabbcc')):
@@ -319,6 +403,12 @@ class ColorSchemeScan(unittest.TestCase):
 
     def test_mutation_callbacks_only_apply_current_selection(self):
         self.run_case('mutations')
+
+    def test_malformed_github_listing_settles_once(self):
+        self.run_case('listing')
+
+    def test_saved_download_explains_and_retries_failed_inventory(self):
+        self.run_case('inventory-feedback')
 
 
 if __name__ == '__main__':
