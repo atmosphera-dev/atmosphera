@@ -32,6 +32,14 @@ Scope {
     return _policyBatches[kind]?.ready === true;
   }
 
+  function captureBatch(kind) {
+    return isCurrent(kind) ? _policyBatches[kind].token : null;
+  }
+
+  function ownsBatch(kind, token) {
+    return token != null && captureBatch(kind) === token;
+  }
+
   function _settlePolicy(kind, batch, projected) {
     if (_policyBatches[kind] !== batch)
       return;
@@ -40,7 +48,8 @@ Scope {
       return;
     _policyBatches = Object.assign({}, _policyBatches, {
                                      [kind]: {
-                                       ready: batch.ok
+                                       ready: batch.ok,
+                                       token: batch.token
                                      }
                                    });
     if (!batch.ok)
@@ -51,7 +60,8 @@ Scope {
     const batch = {
       remaining: ids.length,
       ok: true,
-      ready: false
+      ready: false,
+      token: ({})
     };
     _policyBatches = Object.assign({}, _policyBatches, {
                                      [kind]: batch
@@ -106,7 +116,7 @@ Scope {
       ready: true,
       entries: entries(DesktopWidgetRegistry, "desktopWidget")
     };
-    _submitPolicies("bar", ["bar-left", "bar-center", "bar-right"], bar);
+    _submitPolicies("bar", ["bar-left", "bar-center", "bar-right", "screen-left", "screen-center", "screen-right"], bar);
     _submitPolicies("controlCenter", ["shortcuts-left", "shortcuts-right"], shortcuts);
     _submitPolicies("desktop", ["desktop-widgets"], desktop);
   }

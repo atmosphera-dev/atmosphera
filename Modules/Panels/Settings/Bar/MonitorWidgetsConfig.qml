@@ -14,6 +14,7 @@ NBox {
   id: root
 
   property var feedback: null
+  property var widgetPolicies: PluginInstances.widgetPolicies
 
   required property var screen
   readonly property string screenName: screen?.name || ""
@@ -59,6 +60,10 @@ NBox {
   // A first edit carries three fenced copy commands, not display rows in an
   // insertion body. Capture is pure; only a valid complete batch creates widgets.
   function _captureListEditor(path, address, additionalLists) {
+    var publisher = root.widgetPolicies;
+    var batch = publisher ? publisher.captureBatch("bar") : null;
+    if (publisher && !batch)
+      return null;
     var name = root.screenName;
     var inherited = Settings.getBarWidgetsForScreen(name) === Settings.data.bar.widgets;
     var displayed = root._getWidgetsContainer();
@@ -116,7 +121,7 @@ NBox {
         return commands.target(selection, ensure);
       },
       isCurrent: function () {
-        return root.screenName === name && (Settings.getBarWidgetsForScreen(name) === Settings.data.bar.widgets) === (inherited && !copied);
+        return root.widgetPolicies === publisher && (!publisher || publisher.ownsBatch("bar", batch)) && root.screenName === name && (Settings.getBarWidgetsForScreen(name) === Settings.data.bar.widgets) === (inherited && !copied);
       },
       submit: function (edits, callback) {
         if (!handle.isCurrent()) {

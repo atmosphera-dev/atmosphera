@@ -4,29 +4,17 @@ import QtQml
 // Immutable declarations. Registry metadata is supplied to the worker separately.
 QtObject {
   property list<ConfigRecordListPolicy> policies: [
-    ConfigRecordListPolicy {
+    SettingsBarWidgetPolicy {
       policyId: "bar-left"
       path: ["bar", "widgets", "left"]
-      keyField: "id"
-      preservedFields: ["instanceSettings"]
-      pruneUnknown: true
-      normalizeFields: true
     },
-    ConfigRecordListPolicy {
+    SettingsBarWidgetPolicy {
       policyId: "bar-center"
       path: ["bar", "widgets", "center"]
-      keyField: "id"
-      preservedFields: ["instanceSettings"]
-      pruneUnknown: true
-      normalizeFields: true
     },
-    ConfigRecordListPolicy {
+    SettingsBarWidgetPolicy {
       policyId: "bar-right"
       path: ["bar", "widgets", "right"]
-      keyField: "id"
-      preservedFields: ["instanceSettings"]
-      pruneUnknown: true
-      normalizeFields: true
     },
     ConfigRecordListPolicy {
       policyId: "shortcuts-left"
@@ -45,10 +33,9 @@ QtObject {
       path: ["bar", "screenOverrides"]
       keyField: "name"
     },
-    ConfigRecordListPolicy {
+    SettingsBarWidgetPolicy {
       policyId: "screen-left"
       path: ["bar", "screenOverrides"]
-      keyField: "id"
       listPath: [
         {
           each: true
@@ -61,10 +48,9 @@ QtObject {
         }
       ]
     },
-    ConfigRecordListPolicy {
+    SettingsBarWidgetPolicy {
       policyId: "screen-center"
       path: ["bar", "screenOverrides"]
-      keyField: "id"
       listPath: [
         {
           each: true
@@ -77,10 +63,9 @@ QtObject {
         }
       ]
     },
-    ConfigRecordListPolicy {
+    SettingsBarWidgetPolicy {
       policyId: "screen-right"
       path: ["bar", "screenOverrides"]
-      keyField: "id"
       listPath: [
         {
           each: true
