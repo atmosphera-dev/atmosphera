@@ -47,9 +47,13 @@ Uses WCAG relative luminance (not HSL lightness) because HSL lies about
 perceived brightness of blues.
 """
 
+import argparse
 import json
+import os
 import re
+import stat
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -203,10 +207,20 @@ END   = "# <<< atmosphera nano-color-mapper <<<"
 
 
 def strip_previous_block(text):
-    pattern = re.compile(
-        rf'^{re.escape(BEGIN)}.*?{re.escape(END)}\n*', re.DOTALL | re.MULTILINE
-    )
-    return pattern.sub('', text, count=1)
+    """Remove one complete owned block, retaining all bytes outside its lines."""
+    pattern = rf'^(?:{re.escape(BEGIN)}|{re.escape(END)})\r?(?:\n|\Z)'
+    markers = list(re.finditer(pattern, text, re.MULTILINE))
+    if not markers:
+        return text
+    if (len(markers) != 2 or markers[0].group().rstrip('\r\n') != BEGIN
+            or markers[1].group().rstrip('\r\n') != END):
+        raise ValueError("malformed or ambiguous nano-color-mapper markers")
+    return text[:markers[0].start()] + text[markers[1].end():]
+
+
+def merge_color_block(existing, block):
+    """Prepend the block with one owned newline; never consume user whitespace."""
+    return block.rstrip('\n') + '\n' + strip_previous_block(existing)
 
 
 def build_generated_block(palette, settings):
@@ -232,24 +246,93 @@ def build_generated_block(palette, settings):
     for setting, value in settings:
         lines.append(f"set {setting} {value}")
     lines.append(END)
-    return "\n".join(lines) + "\n\n"
+    return "\n".join(lines) + "\n"
 
 
-def main():
-    if len(sys.argv) != 2:
-        print("Usage: nano-color-mapper <nanorc>", file=sys.stderr)
+def file_identity(path):
+    """Capture directory-entry identity and metadata without following a link."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_size,
+            info.st_mtime_ns, info.st_ctime_ns)
+
+
+def capture_preimage(path):
+    """Read the actual destination, retaining the requested symlink's identity."""
+    entry = file_identity(path)
+    destination = path.resolve()
+    identity = file_identity(destination)
+    if identity is not None and not stat.S_ISREG(identity[2]):
+        raise ValueError(f"not a regular nanorc: {destination}")
+    content = destination.read_bytes() if identity is not None else None
+    if (file_identity(path) != entry or path.resolve() != destination
+            or file_identity(destination) != identity):
+        raise ValueError(f"nanorc changed while reading: {path}")
+    return destination, entry, identity, content
+
+
+def publish_color_block(path, block, defaults=None):
+    """Stage, recheck and publish without truncating user data or replacing links.
+
+    The preimage check detects observed edits, not an atomic compare-and-swap
+    with noncooperating writers. Initial publication is atomic no-clobber.
+    """
+    preimage = capture_preimage(path)
+    destination, _, identity, original = preimage
+    if original is None:
+        if defaults is None:
+            raise FileNotFoundError(f"file not found: {path}")
+        source = defaults.read_bytes()
+    else:
+        source = original
+    content = merge_color_block(source.decode('utf-8'), block).encode('utf-8')
+    if content == original:
+        return False
+
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='wb', prefix='.nanorc-',
+                                         dir=destination.parent, delete=False) as staged:
+            temporary = Path(staged.name)
+            staged.write(content)
+            staged.flush()
+            if identity is not None:
+                os.fchmod(staged.fileno(), stat.S_IMODE(identity[2]))
+            os.fsync(staged.fileno())
+        if capture_preimage(path) != preimage:
+            raise ValueError(f"nanorc changed before publication: {path}")
+        if original is None:
+            # Unlike replace(), link() refuses a destination created meanwhile.
+            os.link(temporary, destination)
+        else:
+            os.replace(temporary, destination)
+        return True
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def parse_arguments(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[1])
+    parser.add_argument('nanorc', type=Path)
+    parser.add_argument('--defaults', type=Path,
+                        help='bootstrap seed, read only when nanorc is absent')
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_arguments(argv)
+    try:
+        palette = load_atmosphera_palette()
+        settings = build_color_settings(palette)
+        block = build_generated_block(palette, settings)
+        publish_color_block(args.nanorc.expanduser(), block,
+                            args.defaults.expanduser() if args.defaults else None)
+    except (OSError, UnicodeError, ValueError, RuntimeError) as error:
+        print(f"nano-color-mapper: {error}", file=sys.stderr)
         return 1
-    path = Path(sys.argv[1]).expanduser()
-    if not path.is_file():
-        print(f"nano-color-mapper: file not found: {path}", file=sys.stderr)
-        return 1
-
-    palette = load_atmosphera_palette()
-    settings = build_color_settings(palette)
-    block = build_generated_block(palette, settings)
-
-    existing = strip_previous_block(path.read_text())
-    path.write_text(block + existing)
     return 0
 
 

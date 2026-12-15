@@ -1,7 +1,8 @@
-# nano config — atmosphera template.
+# nano bootstrap defaults - generated atmosphera seed, not the live user config.
 #
-# All UI color settings are prepended by nano-color-mapper (the post_hook)
-# from the current wallpaper palette (~/.config/atmosphera/colors.json).
+# nano-color-mapper (the post_hook) uses this seed only when nanorc is absent.
+# It preserves existing user content and owns only its marked UI color block,
+# derived from the current wallpaper palette (~/.config/atmosphera/colors.json).
 # See Scripts/python/src/theming/nano-color-mapper.py for the design.
 #
 # The line below carries current palette hex values so this template's

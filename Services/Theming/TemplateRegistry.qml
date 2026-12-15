@@ -10,7 +10,7 @@ Singleton {
 
   Component.onCompleted: {
     if (Settings.data.templates.enableUserTheming)
-    writeUserTemplatesToml();
+      writeUserTemplatesToml();
   }
 
   readonly property string templateApplyScript: Quickshell.shellDir + '/Scripts/bash/template-apply.sh'
@@ -447,10 +447,10 @@ Singleton {
       "input": "nano.nanorc",
       "outputs": [
         {
-          "path": "~/.config/nano/nanorc"
+          "path": "~/.config/nano/atmosphera-defaults.nanorc"
         }
       ],
-      "postProcess": () => `python3 ${Quickshell.shellDir}/Scripts/python/src/theming/nano-color-mapper.py ~/.config/nano/nanorc`
+      "postProcess": () => nanoPostProcess(Quickshell.shellDir)
     },
     {
       "id": "mc",
@@ -501,6 +501,12 @@ Singleton {
       });
     }
     return clients;
+  }
+
+  function nanoPostProcess(shellDir) {
+    const helper = shellDir + "/Scripts/python/src/theming/nano-color-mapper.py";
+    const quotedHelper = "'" + helper.replace(/'/g, "'\\''") + "'";
+    return "python3 " + quotedHelper + ' "$HOME/.config/nano/nanorc" --defaults "$HOME/.config/nano/atmosphera-defaults.nanorc"';
   }
 
   // Get resolved theme paths for a code client (returns array of all matching paths)
