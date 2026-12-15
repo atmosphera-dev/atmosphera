@@ -2,10 +2,11 @@
 """Fill missing terminal colors in downloaded schemes.
 
 Exit 0 once the known schemes are complete, updated, or permanently skipped.
-Exit 1 on transient fetch or publication failures so settings can retry.
+Exit 1 on transient discovery, fetch, or publication failures so settings can retry.
 """
 
 from copy import deepcopy
+import errno
 from http.client import HTTPException
 import json
 import os
@@ -121,7 +122,7 @@ def fetch_object(fetch_json, url):
         return fetch_json(url), False
     except (HTTPException, OSError, ValueError) as error:
         if isinstance(error, HTTPError):
-            retry = 500 <= error.code < 600
+            retry = error.code == 429 or 500 <= error.code < 600
             error.close()
         else:
             retry = isinstance(error, (HTTPException, OSError))
@@ -146,8 +147,20 @@ def scheme_url(name, relative_path):
                                    for part in (*segments, name + '.json'))
 
 
+def sync_directory(path):
+    directory = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
 def pending_schemes(directory):
-    for entry in sorted(directory.iterdir()):
+    try:
+        entries = sorted(directory.iterdir())
+    except (FileNotFoundError, NotADirectoryError):
+        return
+    for entry in entries:
         path = entry / f'{entry.name}.json'
         try:
             destination = path.resolve(strict=True)
@@ -156,9 +169,17 @@ def pending_schemes(directory):
                 continue
             original = destination.read_bytes()
             data = json_object(original)
-        except (OSError, ValueError, RuntimeError):
-            # Non-documents and unreadable/malformed local documents are left alone.
+        except (FileNotFoundError, NotADirectoryError, ValueError, RuntimeError):
+            # Missing or malformed documents are intentional skips.
             continue
+        except OSError as error:
+            if error.errno == errno.ELOOP:
+                continue
+            raise
+        if not any(isinstance(data.get(mode), dict) for mode in ('dark', 'light')):
+            continue
+        # Even a complete palette can be a prior replacement whose sync failed.
+        sync_directory(destination.parent)
         if terminal_missing(data):
             yield path, destination, info, original, data
 
@@ -184,6 +205,7 @@ def publish(path, destination, info, original, merged):
             raise OSError('palette changed during migration')
         os.replace(staged, destination)
         staged = None
+        sync_directory(destination.parent)
     finally:
         if staged is not None:
             staged.unlink(missing_ok=True)
@@ -191,13 +213,11 @@ def publish(path, destination, info, original, merged):
 
 def migrate(config_dir, fetch_json=fetch_from_registry):
     directory = Path(config_dir) / 'colorschemes'
-    if not directory.is_dir():
-        return 0
     try:
         pending = list(pending_schemes(directory))
     except OSError as error:
-        print(f'Cannot list local schemes: {error}', file=sys.stderr)
-        return 0
+        print(f'Cannot inspect local schemes: {error}', file=sys.stderr)
+        return 1
     if not pending:
         return 0
 

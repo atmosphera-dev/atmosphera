@@ -7,6 +7,7 @@ import "../Helpers/SettingsDefaults.js" as Defaults
 import "../Helpers/SettingsDraftEditor.js" as DraftEditor
 import "../Helpers/SettingsListCommands.js" as Lists
 import "../Helpers/SettingsPresentation.js" as Presentation
+import "Migrations"
 import qs.Commons
 
 Singleton {
@@ -45,6 +46,14 @@ Singleton {
   signal bindingsEnvironmentRequested(string environment, string captureToken)
   signal bindingsResetRequested(var path)
   signal effectiveSettingsChanged(string section)
+
+  MigrationEffects {
+    id: migrationEffects
+    stateDir: root.stateDir
+    configDir: root.configDir
+    cacheDir: root.cacheDir
+    report: root._reportMigrationEffects
+  }
 
   SettingsStore {
     id: owner
@@ -107,10 +116,7 @@ Singleton {
         root.settingsReloaded();
       }
     }
-    onProjectionEffects: event => {
-      if (!root.readOnly)
-        root._migrationEffects(event.effects);
-    }
+    onProjectionEffects: event => root._migrationEffects(event.effects)
   }
 
   function ensureTrailingSlash(path) {
@@ -430,29 +436,16 @@ Singleton {
   }
 
   function _migrationEffects(effects) {
-    // Only the historical six shell-effect wrappers remain production code.
-    // Their effect execution is not, and never was, a settings save receipt.
-    var actions = {
-      "clear-emoji-usage": 36,
-      "create-legacy-pam": 44,
-      "remove-legacy-pam": 46,
-      "clear-network-stats": 47,
-      "clear-launcher-usage": 49,
-      "migrate-color-schemes": 56
-    };
-    for (var effect of effects) {
-      if (actions[effect.action] !== effect.version) {
-        Logger.e("Settings", "Unknown migration effect");
-        continue;
-      }
-      var component = Qt.createComponent(Qt.resolvedUrl("Migrations/Migration" + effect.version + ".qml"));
-      var migration = component.status === Component.Ready ? component.createObject(root) : null;
-      if (!migration)
-        Logger.e("Settings", "Migration effect unavailable:", effect.version);
-      else {
-        migration.migrate(null, Logger, null);
-        migration.destroy();
-      }
-    }
+    if (!readOnly)
+      migrationEffects.accept(effects);
+  }
+
+  function _reportMigrationEffects(outcome) {
+    if (outcome.status === "retry")
+      Logger.w("Settings", "Migration effects retrying:", outcome.detail);
+    else if (outcome.status === "invalid")
+      Logger.e("Settings", "Migration effects rejected:", outcome.detail);
+    else
+      Logger.d("Settings", "Migration effects completed");
   }
 }
