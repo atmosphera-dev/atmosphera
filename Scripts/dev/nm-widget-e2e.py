@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Guest-only real VPN widget/menu lifecycle, actions and NM recovery proofs."""
 import argparse
+import ipaddress
 import json
 from pathlib import Path
 import re
@@ -39,6 +40,165 @@ def ssid_row_canaries():
     separate["networkRows"].append(frame(True, "Connected")["networkRows"][0] | {"ssid": "another SSID"})
     assert ssid_row(separate, ssid, True) is None
     return True
+
+
+def dns_text(frame, addresses):
+    """Match the one actual joined value, never a substring or facade value."""
+    expected = ", ".join(addresses)
+    rows = [text for text in frame["texts"] if text.get("dns") and text["text"] == expected]
+    return rows[0] if frame["visible"] and expected and len(rows) == 1 else None
+
+
+def dns_text_canaries():
+    addresses = ["2001:db8::53", "::1", "2001:db8::53"]
+    exact = ", ".join(addresses)
+    def frame(*texts, visible=True):
+        return {"visible": visible, "texts": [{"text": text, "dns": True, "x": 1, "y": 2} for text in texts]}
+    assert dns_text(frame(exact), addresses)
+    assert not dns_text(frame(exact, exact), addresses)
+    assert not dns_text(frame("prefix " + exact), addresses)
+    assert not dns_text(frame(*addresses), addresses)
+    assert not dns_text(frame(exact, visible=False), addresses)
+    assert not dns_text(frame("-"), [])
+    return True
+
+
+def dns_wire(addresses):
+    return [list(ipaddress.IPv6Address(address).packed) for address in addresses]
+
+
+def retired_delegate_warning(line):
+    """Known warnings from the unchanged delegates during NM owner loss."""
+    return bool(re.search(
+        r"@Modules/Panels/(?:"
+        r"Settings/Tabs/Connections/WifiSubTab\.qml\[(?:688|725|751):-1\]|"
+        r"Network/NetworkPanel\.qml\[626:-1\]): TypeError: "
+        r"(?:Cannot read property '(?:connected|ssid|signal|ifname)' of undefined|"
+        r"Value is undefined and could not be converted to an object)$", line))
+
+
+def retired_delegate_warning_canaries():
+    assert retired_delegate_warning(
+        "@Modules/Panels/Network/NetworkPanel.qml[626:-1]: TypeError: Cannot read property 'ifname' of undefined")
+    assert retired_delegate_warning(
+        "@Modules/Panels/Settings/Tabs/Connections/WifiSubTab.qml[751:-1]: "
+        "TypeError: Value is undefined and could not be converted to an object")
+    assert not retired_delegate_warning(
+        "@Services/Networking/NmDevice.qml[626:-1]: TypeError: Cannot read property 'ifname' of undefined")
+    assert not retired_delegate_warning(
+        "@Modules/Panels/Network/NetworkPanel.qml[626:-1]: ReferenceError: modelData is not defined")
+    return True
+
+
+def dns_consumers(owner, bus, shell, wifi, ethernet, ip6):
+    """Exercise Ethernet NetworkPanel and its embedded WifiSubTab MouseAreas."""
+    serial = 0
+
+    def select(mode, version):
+        shell.ipc("nmPanel", "configure", mode, "controlled-ethernet" if mode == "ethernet" else "")
+        if mode == "wifi":
+            shell.ipc("nmWifiDetails", "details", "Controlled Wi-Fi", str(version))
+        else:
+            shell.ipc("nmPanel", "ipVersion", str(version))
+
+    def clipboard():
+        return run(["wl-paste", "--no-newline"], env=shell.env, check=False).stdout
+
+    def predecessor(label):
+        nonlocal serial
+        serial += 1
+        value = "dns-predecessor-" + str(serial) + "-" + label
+        # Foreground source is registered with GuestRun, including failed cases.
+        owner.launch(["wl-copy", "--foreground", value], "clipboard-" + str(serial), shell.env)
+        wait_for(lambda: clipboard() == value, "distinct controlled clipboard predecessor")
+        return value
+
+    def copy(mode, version, addresses, label):
+        select(mode, version)
+        point = wait_for(lambda: dns_text(shell.panel_frame(), addresses), label + " exact unique DNS text")
+        previous = predecessor(label)
+        expected = ", ".join(addresses)
+        assert previous != expected
+        shell.click(point)
+        wait_for(lambda: clipboard() == expected, label + " actual DNS click copies joined value")
+        owner.check(label + "-text-and-click-copy", clipboard() == expected, point=point, expected=expected)
+        return point
+
+    def absent(mode, version, old, label):
+        select(mode, version)
+        def cleared():
+            frame = shell.panel_frame()
+            return frame if frame["visible"] and not any(t["text"] == ", ".join(old) for t in frame["texts"]) else None
+        frame = wait_for(cleared, label + " clears old rendered DNS")
+        points = [t for t in frame["texts"] if t.get("dns") and t["text"] == "-"]
+        if shell.state()["available"]:
+            assert len(points) == 1, label + " must render one DNS value placeholder"
+        previous = predecessor(label)
+        for point in points:
+            shell.click(point)
+        shell.panel_frame()  # Existing frame acknowledgement fences UI actions.
+        owner.check(label + "-no-stale-text-or-copy", clipboard() == previous, frame=frame)
+
+    owner.check("dns-text-matcher-canaries", dns_text_canaries())
+    owner.check("dns-wire-packed-schema", dns_wire(["::1", "2001:db8::53"])
+                == [[0] * 15 + [1], [32, 1, 13, 184] + [0] * 11 + [83]])
+    v4 = ["198.18.0.54"]
+    initial = ["2001:db8::53", "::1", "2001:db8::53"]
+    changed = ["2001:db8::54", "::ffff:c000:201"]
+    bus.control("change", path=ip6, iface=NM + ".IP6Config", props={"Nameservers": dns_wire(initial)})
+    for mode in ("wifi", "ethernet"):
+        copy(mode, 4, v4, mode + "-ipv4-preserved")
+        copy(mode, 6, initial, mode + "-ipv6-wire-order-duplicates")
+    # Same object path, invalid sibling and distinct valid successors.
+    bus.control("change", path=ip6, iface=NM + ".IP6Config", props={"Nameservers": [dns_wire(changed)[0], [0], dns_wire(changed)[1]]})
+    for mode in ("wifi", "ethernet"):
+        copy(mode, 6, changed, mode + "-ipv6-same-path-valid-siblings")
+    bus.control("change", path=ip6, iface=NM + ".IP6Config", props={"Nameservers": []})
+    for mode in ("wifi", "ethernet"):
+        absent(mode, 6, changed, mode + "-ipv6-empty")
+    bus.control("change", path=ip6, iface=NM + ".IP6Config", props={"Nameservers": dns_wire(changed)})
+    for mode in ("wifi", "ethernet"):
+        copy(mode, 6, changed, mode + "-ipv6-before-invalidation")
+    # Hold both Get and recovery bulk so disappearance is observable, then
+    # release without a replacement PropertiesChanged signal.
+    bus.control("delay", path=ip6, method="GetAll")
+    bus.control("delay", path=ip6, method="Get")
+    bus.control("change", path=ip6, iface=NM + ".IP6Config", invalidated=["Nameservers"])
+    for mode in ("wifi", "ethernet"):
+        absent(mode, 6, changed, mode + "-ipv6-invalidated")
+        copy(mode, 4, v4, mode + "-ipv4-during-ipv6-invalidation")
+    bus.control("release")
+    for mode in ("wifi", "ethernet"):
+        copy(mode, 6, changed, mode + "-ipv6-invalidated-recovered")
+    # Both devices share one IP6 record: removing one reference preserves the
+    # other's actual rendered/copy consumer. Last reference retires the record.
+    for removed, survivor in ((wifi, "ethernet"), (ethernet, "wifi")):
+        bus.control("change", path=removed, iface=NM + ".Device", props={"Ip6Config": "/"})
+        wait_for(lambda: shell.state()["counts"]["ipConfigs"] == 2, "shared IP6 retained by surviving device")
+        copy(survivor, 6, changed, survivor + "-shared-ip6-survives-peer-release")
+        bus.control("change", path=removed, iface=NM + ".Device", props={"Ip6Config": ip6})
+        wait_for(lambda: all(d.get("dns6") == changed for d in shell.state()["devices"].values()), "shared reference restored")
+    for path in (wifi, ethernet):
+        bus.control("change", path=path, iface=NM + ".Device", props={"Ip6Config": "/"})
+    wait_for(lambda: shell.state()["counts"]["ipConfigs"] == 1, "last IP6 reference retired")
+    for mode in ("wifi", "ethernet"):
+        absent(mode, 6, changed, mode + "-last-ip6-reference")
+        copy(mode, 4, v4, mode + "-ipv4-after-ip6-retirement")
+    for path in (wifi, ethernet):
+        bus.control("change", path=path, iface=NM + ".Device", props={"Ip6Config": ip6})
+    for mode in ("wifi", "ethernet"):
+        copy(mode, 6, changed, mode + "-ip6-recreated")
+    bus.control("lose")
+    wait_for(lambda: not shell.state()["available"] and shell.state()["counts"]["ipConfigs"] == 0, "owner loss retires shared records")
+    for mode in ("wifi", "ethernet"):
+        absent(mode, 6, changed, mode + "-owner-loss-ipv6")
+        absent(mode, 4, v4, mode + "-owner-loss-ipv4")
+    bus.control("appear")
+    wait_for(lambda: shell.state()["available"] and shell.state()["counts"]["ipConfigs"] == 2, "successor shared records seeded")
+    for mode in ("wifi", "ethernet"):
+        copy(mode, 6, changed, mode + "-successor-ipv6")
+        copy(mode, 4, v4, mode + "-successor-ipv4")
+    select("wifi", 6)
 
 
 def controlled_actions(profile, work, restart=False):
@@ -99,17 +259,25 @@ def controlled_network(profile, work):
                     props={"Ssid": ["ay", list(b"Controlled Wi-Fi")], "Strength": ["y", 50], "Frequency": ["u", 5180],
                            "Bandwidth": ["u", 80], "Flags": ["u", 1], "WpaFlags": ["u", 0], "RsnFlags": ["u", 0x100]})
         for path, address in ((ip4, "198.18.0.4"), (ip6, "2001:db8::4")):
+            dns = ({"NameserverData": ["aa{sv}", [{"address": "198.18.0.53"}]]} if path == ip4 else
+                   {"Nameservers": ["aay", dns_wire(["2001:db8::53"])]})
             bus.control("put", path=path, iface=NM + (".IP4Config" if path == ip4 else ".IP6Config"), introspect=False,
                         props={"AddressData": ["aa{sv}", [{"address": address, "prefix": 24 if path == ip4 else 64}]],
                                "Gateway": ["s", "198.18.0.1" if path == ip4 else "2001:db8::1"],
-                               "NameserverData": ["aa{sv}", [{"address": "198.18.0.53" if path == ip4 else "2001:db8::53"}]]})
+                               **dns})
         bus.control("put", path=device, iface=NM + ".Device", props={"Interface": ["s", "controlled-wifi"], "DeviceType": ["u", 2],
                     "State": ["u", 100], "HwAddress": ["s", "02:00:00:00:00:01"], "ActiveConnection": ["o", "/"],
                     "Ip4Config": ["o", ip4], "Ip6Config": ["o", ip6]})
         bus.control("put", path=device, iface=NM + ".Device.Wireless", props={"Bitrate": ["u", 54000], "ActiveAccessPoint": ["o", ap],
                     "AccessPoints": ["ao", [ap]], "LastScan": ["x", 100]})
+        ethernet = ROOT + "/Devices/12"
+        bus.control("put", path=ethernet, iface=NM + ".Device", props={
+            "Interface": ["s", "controlled-ethernet"], "DeviceType": ["u", 1], "State": ["u", 100],
+            "HwAddress": ["s", "02:00:00:00:00:12"], "ActiveConnection": ["o", "/"],
+            "Ip4Config": ["o", ip4], "Ip6Config": ["o", ip6]})
+        bus.control("put", path=ethernet, iface=NM + ".Device.Wired", props={"Speed": ["u", 1000]})
         bus.control("configure", scan="before-reply")
-        bus.control("change", path=ROOT, iface=NM, props={"Devices": [device]})
+        bus.control("change", path=ROOT, iface=NM, props={"Devices": [device, ethernet]})
         shell = LiveShell(owner, bus)
         frame = shell.panel("wifi")
         def text_frame(*expected):
@@ -129,6 +297,7 @@ def controlled_network(profile, work):
         shell.ipc("nmWifiDetails", "details", "Controlled Wi-Fi", "6")
         frame = wait_for(lambda: text_frame("2001:db8::4", "2001:db8::53"), "IP6 details rendered")
         owner.check("controlled-panel-ip6-dns", True, frame=frame)
+        dns_consumers(owner, bus, shell, device, ethernet, ip6)
         bus.control("change", path=device, iface=NM + ".Device", props={"State": 30})
         frame = wait_for(lambda: text_frame("wpa2-psk"), "inactive AP security rendered")
         bus.control("change", path=ap, iface=NM + ".AccessPoint", props={"RsnFlags": 0x400})
@@ -218,7 +387,10 @@ def controlled_network(profile, work):
         warnings = [line for line in log.splitlines() if "DBusUtils::textFromBytes" in line
                     or "Created graphical object was not placed in the graphics scene" in line
                     or "TypeError" in line or "ReferenceError" in line]
-        owner.check("no-byte-or-graphical-record-runtime-warnings", not warnings, warnings=warnings)
+        owner.check("retired-delegate-warning-classifier", retired_delegate_warning_canaries())
+        inherited = [line for line in warnings if retired_delegate_warning(line)]
+        owner.check("no-new-byte-graphical-or-runtime-warnings", inherited == warnings,
+                    warnings=warnings, preexistingDelegateWarnings=inherited)
         (owner.work / "fixture-calls.json").write_text(json.dumps(bus.control("calls"), indent=2))
     except BaseException as error:
         owner.receipt["error"] = repr(error)

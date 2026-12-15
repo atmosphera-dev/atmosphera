@@ -23,6 +23,7 @@ Singleton {
   property var ipConfigs: ({})
   property bool refreshing: false
   property bool refreshPending: false
+  property var _queuedProfileRefresh: null
   property var recordCounts: ({
                                 profiles: 0,
                                 active: 0,
@@ -94,6 +95,7 @@ Singleton {
     if (owner === _owner)
       return;
     epoch++;
+    _queuedProfileRefresh = null;
     _owner = "";
     for (var id of Object.keys(_operations))
       _settle(id, false, "NetworkManager owner changed");
@@ -150,11 +152,23 @@ Singleton {
       id: session
       required property string owner
       required property int generation
+      property bool live: true
       property alias manager: nmManager
       property alias settings: nmSettings
+      property alias readRetry: profileRetry
       function retire() {
+        live = false;
+        profileRetry.cancelPending();
         nmManager.retire();
         nmSettings.retire();
+      }
+      NmReadRetry {
+        id: profileRetry
+        live: session.live
+        onRetryRequested: {
+          if (root._session === session && root.epoch === session.generation && session.live)
+            root._listProfiles();
+        }
       }
       NmDevice.Interface {
         id: nmManager
@@ -292,22 +306,24 @@ Singleton {
     _publish();
   }
   function _listProfiles() {
-    if (!_session || !available)
+    if (!_session || !_session.live || !available)
       return;
-    if (_profilesReading) {
-      refreshPending = true;
+    if (_profilesReading)
       return;
-    }
+    var session = _session;
+    session.readRetry.cancelPending();
     _profilesReading = true;
     refreshing = true;
     var generation = epoch, started = _profileRevision;
-    _session.settings.invoke("ListConnections", [], function (result) {
-      if (generation !== root.epoch)
+    session.settings.invoke("ListConnections", [], function (result) {
+      if (generation !== root.epoch || root._session !== session || !session.live)
         return;
       root._profilesReading = false;
-      if (!result.ok)
+      if (!result.ok) {
         root._error(result.error);
-      else {
+        session.readRetry.schedule();
+      } else {
+        session.readRetry.reset();
         var paths = Array.from(result.value || []);
         for (var path in root._profileEvents)
           if (root._profileEvents[path].revision > started) {
@@ -326,15 +342,44 @@ Singleton {
     });
   }
   function reconcileProfiles() {
-    if (!available)
+    if (!available || !_session || !_session.live)
       return;
-    if (refreshing) {
+    if (_queuedProfileRefresh && _queuedProfileRefresh.session === _session)
+      _queuedProfileRefresh = null;
+    if (_hasActiveProfileReads()) {
       refreshPending = true;
       return;
     }
+    refreshPending = false;
     for (var path in _profiles)
       _profiles[path].reconcile();
     _listProfiles();
+  }
+  function _hasActiveProfileReads() {
+    return _profilesReading || Object.values(_profiles).some(profile => profile.reading);
+  }
+  function _queueProfileRefresh() {
+    if (!_session || !_session.live)
+      return;
+    if (_queuedProfileRefresh && _queuedProfileRefresh.session === _session && _queuedProfileRefresh.epoch === epoch)
+      return;
+    var request = {
+      session: _session,
+      epoch: epoch
+    };
+    _queuedProfileRefresh = request;
+    Qt.callLater(function () {
+      root._dispatchProfileRefresh(request);
+    });
+  }
+  function _dispatchProfileRefresh(request) {
+    // Check identity before dereferencing a possibly destroyed old session.
+    if (_queuedProfileRefresh !== request)
+      return;
+    _queuedProfileRefresh = null;
+    if (_session !== request.session || epoch !== request.epoch || !_session || !_session.live)
+      return;
+    reconcileProfiles();
   }
   function reconcileDevice(path) {
     var device = _devices[path];
@@ -438,12 +483,9 @@ Singleton {
       if (!ipRefs[path])
         _retire(_ips, path);
     var profileSnapshot = {}, activeSnapshot = {}, deviceSnapshot = {}, apSnapshot = {}, ipSnapshot = {};
-    var pendingProfiles = _profilesReading;
     for (path in _profiles) {
       if (_profiles[path].ready)
         profileSnapshot[path] = _snapshot(_profiles[path].facts);
-      if (_profiles[path].reading)
-        pendingProfiles = true;
     }
     for (path in _active)
       activeSnapshot[path] = _snapshot(_active[path].facts);
@@ -471,7 +513,7 @@ Singleton {
                       accessPoints: Object.keys(_aps).length,
                       ipConfigs: Object.keys(_ips).length
                     });
-    refreshing = pendingProfiles;
+    refreshing = _hasActiveProfileReads();
     _updateOperations();
     // Keep removal history only while a device still references it or a
     // request acceptance can race it. Counts return to baseline after cycles.
@@ -488,7 +530,7 @@ Singleton {
     }
     if (!refreshing && refreshPending) {
       refreshPending = false;
-      Qt.callLater(reconcileProfiles);
+      _queueProfileRefresh();
     }
   }
   function _assignLinks(device, property, value) {

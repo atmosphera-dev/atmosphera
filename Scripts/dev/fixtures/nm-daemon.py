@@ -25,9 +25,11 @@ def variant(signature, value):
 
 class Fixture:
     def __init__(self, ready):
-        assert os.environ["DBUS_SYSTEM_BUS_ADDRESS"] == os.environ["DBUS_SESSION_BUS_ADDRESS"]
-        assert os.environ["DBUS_SESSION_BUS_ADDRESS"].startswith("unix:path=/home/tester/Projects/nm-events/")
-        self.address = os.environ["DBUS_SESSION_BUS_ADDRESS"]
+        socket = ready.resolve().parent / "bus"
+        assert Path(os.environ["TMPDIR"]).resolve() == socket.parent / "tmp"
+        assert socket.is_socket() and socket.stat().st_uid == os.getuid(), "owned fixture socket required"
+        self.address = "unix:path=" + str(socket)
+        assert self.address == os.environ["DBUS_SYSTEM_BUS_ADDRESS"] == os.environ["DBUS_SESSION_BUS_ADDRESS"]
         self.control_bus = self.connection()
         self.bus = self.connection()
         self.calls = []

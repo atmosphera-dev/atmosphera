@@ -95,8 +95,10 @@ Services/Networking/NetworkService.qml
 Services/Networking/NmAccessPoint.qml
 Services/Networking/NmActiveConnection.qml
 Services/Networking/NmDevice.qml
+Services/Networking/NmIpAddress.js
 Services/Networking/NmIpConfig.qml
 Services/Networking/NmProfile.qml
+Services/Networking/NmReadRetry.qml
 Services/Networking/NmSsid.js
 Services/Networking/NmState.qml
 Services/Plugins/PluginContract.js
