@@ -7,7 +7,7 @@ query=$2/Quickshell/atmosphera-settings-query
 cd "$source_root"
 
 install -Dm644 Quickshell/atmosphera-settings-query/shell.qml "$query/shell.qml"
-for file in Commons/Settings{Paths,RecordListPolicies,Schema,Sources,Store}.qml \
+for file in Commons/Settings{BarWidgetPolicy,Paths,RecordListPolicies,Schema,Sources,Store}.qml \
     Commons/Migrations/Settings{Diagnostics,Migration}Source.js \
     Helpers/{PluginSourceIdentity,sha256}.js; do
   install -Dm644 "$file" "$query/$file"

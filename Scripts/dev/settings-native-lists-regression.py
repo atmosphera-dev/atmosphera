@@ -59,7 +59,7 @@ def main():
             assert result.returncode == 0 and 'I5_NATIVE_LIST_COMMANDS: '+marker in text, (name, result.returncode, text[-6000:])
             assert not any(x in text for x in ['TypeError:', 'ReferenceError:', 'SyntaxError:', 'I5_NATIVE_LIST_ASSERT:'])
 
-    policies = args.installed/'Commons/SettingsRecordListPolicies.qml'
+    policies = args.installed/'Commons/SettingsBarWidgetPolicy.qml'
     original = policies.read_bytes()
     helper = args.installed/'Helpers/SettingsListCommands.js'
     original_helper = helper.read_bytes()

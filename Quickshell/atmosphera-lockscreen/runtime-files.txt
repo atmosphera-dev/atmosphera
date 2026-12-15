@@ -11,6 +11,7 @@ Commons/Logger.qml
 Commons/Migrations/SettingsDiagnosticsSource.js
 Commons/Migrations/SettingsMigrationSource.js
 Commons/Settings.qml
+Commons/SettingsBarWidgetPolicy.qml
 Commons/SettingsBootstrap.qml
 Commons/SettingsPaths.qml
 Commons/SettingsRecordListPolicies.qml
@@ -94,8 +95,10 @@ Services/Networking/NetworkService.qml
 Services/Networking/NmAccessPoint.qml
 Services/Networking/NmActiveConnection.qml
 Services/Networking/NmDevice.qml
+Services/Networking/NmIpAddress.js
 Services/Networking/NmIpConfig.qml
 Services/Networking/NmProfile.qml
+Services/Networking/NmReadRetry.qml
 Services/Networking/NmSsid.js
 Services/Networking/NmState.qml
 Services/Plugins/PluginContract.js

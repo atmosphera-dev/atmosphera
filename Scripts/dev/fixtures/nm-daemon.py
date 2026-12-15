@@ -25,9 +25,11 @@ def variant(signature, value):
 
 class Fixture:
     def __init__(self, ready):
-        assert os.environ["DBUS_SYSTEM_BUS_ADDRESS"] == os.environ["DBUS_SESSION_BUS_ADDRESS"]
-        assert os.environ["DBUS_SESSION_BUS_ADDRESS"].startswith("unix:path=/home/tester/Projects/nm-events/")
-        self.address = os.environ["DBUS_SESSION_BUS_ADDRESS"]
+        socket = ready.resolve().parent / "bus"
+        assert Path(os.environ["TMPDIR"]).resolve() == socket.parent / "tmp"
+        assert socket.is_socket() and socket.stat().st_uid == os.getuid(), "owned fixture socket required"
+        self.address = "unix:path=" + str(socket)
+        assert self.address == os.environ["DBUS_SYSTEM_BUS_ADDRESS"] == os.environ["DBUS_SESSION_BUS_ADDRESS"]
         self.control_bus = self.connection()
         self.bus = self.connection()
         self.calls = []
@@ -189,7 +191,9 @@ class Fixture:
         return True
 
     def method(self, _bus, sender, path, iface, member, parameters, invocation):
-        self.calls.append(dict(sender=sender, path=path, iface=iface, method=member, monotonic=time.monotonic()))
+        call = dict(sender=sender, owner=_bus.get_unique_name(), path=path, iface=iface, method=member,
+                    monotonic=time.monotonic())
+        self.calls.append(call)
         if member == "AddAndActivateConnection":
             # This daemon accepts synthetic fixture inputs only, never real
             # credentials. Retain the wire-decoded values and variant types so
@@ -209,6 +213,7 @@ class Fixture:
             invocation.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", "Child rejects introspection")
             return
         if (path, member) in self.denied:
+            call["reply"] = "denied"
             invocation.return_dbus_error(NM + ".PermissionDenied", "Permission denied")
             return
         if iface == PROPS:
@@ -269,8 +274,10 @@ class Fixture:
             invocation.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", member)
             return
         if (path, member) in self.delayed:
+            call["reply"] = "held"
             self.held.append((invocation, signature, result))
         else:
+            call["reply"] = "replied"
             invocation.return_value(GLib.Variant(signature, result))
 
 

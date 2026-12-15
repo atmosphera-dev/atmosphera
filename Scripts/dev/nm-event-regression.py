@@ -4,7 +4,6 @@ import argparse
 import json
 import re
 import shutil
-import time
 from pathlib import Path
 
 from nm_test_support import GuestRun, PrivateBus, SOURCE, run, wait_for
@@ -15,13 +14,405 @@ ROOT = "/org/freedesktop/NetworkManager"
 PROFILE = ROOT + "/Settings/1"
 
 
+RETRY_PROBE = """import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.Services.Networking
+
+ShellRoot {
+  IpcHandler {
+    target: "nmRetry"
+    function state(): string {
+      return JSON.stringify({
+        available: NmState.available,
+        epoch: NmState.epoch,
+        error: NmState.errorText,
+        refreshing: NmState.refreshing,
+        profileError: NmState._profiles["/org/freedesktop/NetworkManager/Settings/1"]?.errorText || "",
+        connection: VPNService.connections["fixture-uuid"]?.name || ""
+      });
+    }
+    function stop() { Qt.quit(); }
+  }
+}
+"""
+
+
+def retry_probe(owner, case):
+    """Use only production owners and a native reply, including on the parent."""
+    bus = PrivateBus(owner)
+    list_read = case == "list-retry"
+    path, method = (ROOT + "/Settings", "ListConnections") if list_read else (PROFILE, "GetSettings")
+    bus.control("deny", path=path, method=method)
+    shell = owner.work / "shell"
+    shutil.copytree(SOURCE, shell, ignore=shutil.ignore_patterns(".git", ".envrc"))
+    (shell / "shell.qml").write_text(bootstrap_fixture(RETRY_PROBE))
+    child = owner.launch(["qs", "-p", shell, "--no-color"], "retry-shell", bus.env)
+
+    def ipc(member):
+        return run(["qs", "-p", shell, "ipc", "call", "nmRetry", member], env=bus.env, check=False)
+
+    def observed():
+        result = ipc("state")
+        if result.returncode or not result.stdout.lstrip().startswith("{"):
+            assert child.poll() is None, "retry shell exited; read retry-shell.log"
+            return {}
+        return json.loads(result.stdout)
+
+    def denied(snapshot):
+        field = "error" if list_read else "profileError"
+        return snapshot.get("available") and "Permission denied" in snapshot.get(field, "") \
+            and not snapshot["refreshing"] and not snapshot["connection"]
+
+    before = wait_for(lambda: value if denied(value := observed()) else None, "initial read denial")
+    calls = bus.control("calls")
+    assert any(call["method"] == method and call["path"] == path for call in calls)
+    bus.control("allow", path=path, method=method)
+
+    def recovered():
+        value = observed()
+        return value if value.get("connection") == "Initial" and not value["refreshing"] else None
+
+    after = wait_for(recovered, f"{method} retry reaches VPN facade without a signal")
+    wire = bus.control("calls")
+    owner.check(case + "-recovers-within-owner", after["epoch"] == before["epoch"], state=after)
+    owner.check(case + "-no-command-replay", not any(
+        call["method"] in ("ActivateConnection", "AddAndActivateConnection", "Delete", "Set") for call in wire))
+    if not list_read:
+        owner.check(case + "-no-list-sweep", sum(call["method"] == "ListConnections" for call in wire) == 1)
+    ipc("stop").check_returncode()
+    owner.check(case + "-normal-exit", child.wait(timeout=10) == 0)
+
+
+def replace_once(text, before, after):
+    assert text.count(before) == 1, "focused control seam changed: " + before
+    return text.replace(before, after, 1)
+
+
+def install_read_controls(shell):
+    """Stage fixture-local transport/scheduler seams; retain production logic."""
+    device = shell / "Services/Networking/NmDevice.qml"
+    text = replace_once(device.read_text(), "    id: record\n", """    id: record
+    property var _testReads: null
+    function _testAsyncCall(request) {
+      return _testReads ? _testReads.bulk(request) : SystemBus.asyncCall(request);
+    }
+    function _testGetProperty(name) {
+      return _testReads ? _testReads.property(name) : endpoint.getProperty(name);
+    }
+""")
+    text = replace_once(text, "var reply = SystemBus.asyncCall({", "var reply = record._testAsyncCall({")
+    text = replace_once(text, "var reply = endpoint.getProperty(name);", "var reply = record._testGetProperty(name);")
+    device.write_text(text)
+    ip = shell / "Services/Networking/NmIpConfig.qml"
+    ip.write_text(replace_once(ip.read_text(), "  id: root\n",
+                              "  id: root\n  property alias nmTestTransport: transport\n"))
+    state = shell / "Services/Networking/NmState.qml"
+    text = replace_once(state.read_text(), "  id: root\n", """  id: root
+  property var _testDeferredRefresh: null
+  function _testDeferProfileRefresh(callback) {
+    if (_testDeferredRefresh !== null)
+      _testDeferredRefresh.push(callback);
+    else
+      Qt.callLater(callback);
+  }
+""")
+    text = replace_once(text, "Qt.callLater(function () {\n      root._dispatchProfileRefresh(request);",
+                        "root._testDeferProfileRefresh(function () {\n      root._dispatchProfileRefresh(request);")
+    state.write_text(text)
+
+
+def check_read_controls(owner, controls):
+    retry = controls["retry"]
+    owner.check("focused-retry-first-and-coalesced", retry["first"] == retry["coalesced"]
+                == dict(pending=True, interval=250, nextDelay=500), retry=retry)
+    owner.check("focused-retry-cancel-retains-debt", retry["cancelled"] == dict(pending=False, interval=250, nextDelay=500)
+                and retry["second"] == dict(pending=True, interval=500, nextDelay=1000))
+    owner.check("focused-retry-reset-backoff-preserves-event", retry["backoffOnly"] == dict(pending=True, interval=500, nextDelay=250)
+                and retry["afterPreservedEvent"] == dict(pending=True, interval=250, nextDelay=500))
+    owner.check("focused-retry-full-reset-cancels", retry["reset"] == dict(pending=False, interval=250, nextDelay=250))
+    owner.check("focused-retry-progression-and-cap", retry["delays"] == [250, 500, 1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000])
+    owner.check("focused-retry-pending-cleared-before-emission", retry["events"] == [dict(pending=False, nextDelay=n)
+                for n in [250, 500, 1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000, 30000]])
+    owner.check("focused-retry-retirement-cancels-and-rejects", retry["retired"] == retry["retiredAfterAttempts"]
+                == dict(pending=False, interval=30000, nextDelay=30000))
+    overlap = controls["overlap"]
+    owner.check("focused-overlap-failed-property-owns-debt", overlap["absent"]
+                and overlap["afterFailure"] == dict(pending=True, interval=250, nextDelay=500), overlap=overlap)
+    owner.check("focused-overlap-expiry-coalesces-into-bulk", overlap["expiredDuringBulk"]
+                == dict(pending=False, reading=True, dirtyAgain=True, replies=2))
+    owner.check("focused-overlap-old-bulk-skips-invalidated-value", overlap["afterOldBulk"]
+                == dict(absent=True, reading=True, dirtyAgain=False, replies=3, nextDelay=250))
+    owner.check("focused-overlap-one-followup-recovers", overlap["recovered"]
+                == dict(facts={"Nameservers": [[2]]}, reading=False, pending=False))
+    dns = controls["dns"]
+    expected = ["::", "::1", "::1:2:3:4:5:6", "1:2:3:4:5:6::", "1::2:0:0:3:4",
+                "1:0:2:3:4:5:6:7", "2001:db8:1:2:3:4:5:6", "::ffff:c000:201", "1:0:0:2::3"]
+    owner.check("focused-dns-group-format-and-byte-order", dns["formatted"] == dns["decoded"] == expected, dns=dns)
+    owner.check("focused-dns-admits-native-and-numeric-views", dns["admitted"] == [[0] * 15 + [1]] * 6
+                and dns["typed"] == ["::1"] * 6)
+    owner.check("focused-dns-rejects-malformed-without-coercion", dns["rejected"] == [None] * 20 and dns["invalidText"] == [""] * 20)
+    owner.check("focused-dns-family-order-duplicates-and-invalid-siblings", dns["siblings"] == ["::1", "::", "::1"]
+                and dns["ipv4"] == ["198.18.0.53", "198.18.0.54", "198.18.0.53"] and dns["empty"] == [[]] * 5)
+
+
+def native_read_matrix(owner, bus, ipc, state, until, calls):
+    """Real daemon replies and production owners; no synthetic retry dispatch."""
+    settings_path = ROOT + "/Settings"
+    vpn, wifi = ROOT + "/Settings/80", ROOT + "/Settings/81"
+    device, ip6 = ROOT + "/Devices/80", ROOT + "/IP6Config/80"
+    radio = ROOT + "/Devices/81"
+    key = "6:" + ip6
+
+    def put_profile(path, name, kind, uuid, ssid=None):
+        settings = {"connection": {"uuid": uuid, "id": name, "type": kind}}
+        if ssid is not None:
+            settings["802-11-wireless"] = {"ssid": list(ssid.encode())}
+        bus.control("put", path=path, iface=NM + ".Settings.Connection", settings=settings)
+
+    def fence():
+        ticket = int(ipc("fence").stdout)
+        return until(lambda s: s["fence"] >= ticket, "two-turn backend event fence")
+
+    def accepted_reads(method, path):
+        return [call for call in calls(method, path) if call.get("reply") in ("held", "replied")]
+
+    def held_reads(method, path, owner_name):
+        return [call for call in calls(method, path)
+                if call.get("reply") == "held" and call["owner"] == owner_name]
+
+    def quiet(label):
+        def settled(s):
+            reads = s["reads"]
+            return (not s["refreshing"] and not reads["refreshPending"] and not reads["queued"]
+                    and reads["list"] is not None
+                    and reads["manager"] is not None
+                    and all(not r["pending"] and not r["reading"] and not r.get("dirtyAgain", False)
+                            for r in [reads["list"], reads["manager"], *reads["profiles"].values(), *reads["ips"].values()]))
+        until(settled, label + " has no retry or active read")
+        before = {m: len(calls(m)) for m in ("ListConnections", "GetSettings", "GetAll", "ActivateConnection", "AddAndActivateConnection")}
+        snapshot = fence()
+        after = {m: len(calls(m)) for m in before}
+        owner.check(label + "-pending-false-fenced-no-rescan", settled(snapshot) and before == after,
+                    before=before, after=after, reads=snapshot["reads"])
+
+    put_profile(vpn, "Recovered VPN", "wireguard", "recovery-vpn")
+    put_profile(wifi, "Recovered saved Wi-Fi", "802-11-wireless", "recovery-wifi", "Recovered SSID")
+    bus.control("put", path=ip6, iface=NM + ".IP6Config", introspect=False, props={
+        "AddressData": ["aa{sv}", [{"address": "2001:db8::80", "prefix": 64}]], "Gateway": ["s", "2001:db8::1"],
+        "Nameservers": ["aay", [[32, 1, 13, 184] + [0] * 11 + [83]]]})
+    bus.control("put", path=device, iface=NM + ".Device", props={
+        "Interface": ["s", "native-recovery"], "DeviceType": ["u", 1], "State": ["u", 100],
+        "Ip4Config": ["o", "/"], "Ip6Config": ["o", ip6]})
+    bus.control("put", path=device, iface=NM + ".Device.Wired", props={"Speed": ["u", 1000]})
+    bus.control("put", path=radio, iface=NM + ".Device", props={
+        "Interface": ["s", "recovery-wifi"], "DeviceType": ["u", 2], "State": ["u", 30],
+        "Ip4Config": ["o", "/"], "Ip6Config": ["o", "/"]})
+    bus.control("put", path=radio, iface=NM + ".Device.Wireless", props={
+        "ActiveAccessPoint": ["o", "/"], "AccessPoints": ["ao", []], "LastScan": ["x", 100]})
+    bus.control("change", path=ROOT, iface=NM, props={"Devices": [device, radio], "ActiveConnections": []})
+    bus.control("deny", path=settings_path, method="ListConnections")
+    bus.control("deny", path=vpn, method="GetSettings")
+    bus.control("deny", path=wifi, method="GetSettings")
+    old_epoch = state()["epoch"]
+    bus.control("restart")
+    denied = until(lambda s: s["epoch"] > old_epoch and s["reads"]["list"] is not None
+                   and s["reads"]["list"]["pending"] and not s["refreshing"], "initial list denial owns backoff, not spinner")
+    owner.check("native-list-initial-denial-no-summary", not denied["profiles"], reads=denied["reads"])
+    bus.control("delay", path=settings_path, method="ListConnections")
+    before = len(calls("ListConnections"))
+    bus.control("allow", path=settings_path, method="ListConnections")
+    wait_for(lambda: len(calls("ListConnections")) > before, "unsignalled list retry held")
+    until(lambda s: s["refreshing"] and s["reads"]["list"]["reading"]
+          and not s["reads"]["list"]["pending"], "list retry start publishes refreshing")
+    bus.control("release")
+    until(lambda s: all(s["reads"]["profiles"].get(p, {}).get("pending") for p in (vpn, wifi))
+          and not s["refreshing"], "both summary failures own backoff")
+    list_count = len(calls("ListConnections"))
+    for path in (vpn, wifi):
+        bus.control("delay", path=path, method="GetSettings")
+        bus.control("allow", path=path, method="GetSettings")
+    until(lambda s: all(s["reads"]["profiles"][p]["reading"] for p in (vpn, wifi)) and s["refreshing"],
+          "held unsignalled profile retries publish active reads")
+    bus.control("release")
+    recovered = until(lambda s: "recovery-vpn" in s["vpn"] and s["network"]["profiles"].get("Recovered SSID"),
+                      "unsignalled VPN and saved Wi-Fi recovery reaches facades")
+    owner.check("native-summary-recovery-no-global-enumeration", len(calls("ListConnections")) == list_count,
+                state=recovered)
+    bus.control("configure", activation="success", activationReply="normal")
+    before_new = len(calls("AddAndActivateConnection"))
+    before_saved = len(calls("ActivateConnection"))
+    until(lambda s: s["diagnostics"]["wifiPath"] == radio, "saved activation has a wireless device")
+    ipc("wifiConnect", json.dumps(dict(ssid="Recovered SSID")))
+    wait_for(lambda: len(calls("ActivateConnection")) == before_saved + 1, "saved Wi-Fi selects existing activation")
+    selected = until(lambda s: any(a.get("Connection") == wifi for a in s["active"].values()), "selected saved profile is active")
+    owner.check("native-recovered-wifi-uses-existing-profile", len(calls("AddAndActivateConnection")) == before_new,
+                active=selected["active"])
+    quiet("native-profile-recovery")
+
+    # Updated consumes a waiting summary retry immediately; further updates
+    # during that read coalesce into exactly one current-revision follow-up.
+    bus.control("deny", path=wifi, method="GetSettings")
+    bus.control("signal", path=wifi, iface=NM + ".Settings.Connection", member="Updated")
+    until(lambda s: s["reads"]["profiles"][wifi]["pending"], "Wi-Fi retry debt before Updated")
+    bus.control("delay", path=wifi, method="GetSettings")
+    before = len(accepted_reads("GetSettings", wifi))
+    live_owner = state()["diagnostics"]["owner"]
+    held_before = len(held_reads("GetSettings", wifi, live_owner))
+    bus.control("allow", path=wifi, method="GetSettings")
+    bus.control("signal", path=wifi, iface=NM + ".Settings.Connection", member="Updated")
+    until(lambda s: s["reads"]["profiles"][wifi]["reading"] and not s["reads"]["profiles"][wifi]["pending"],
+          "Updated cancels waiting debt on read start")
+    wait_for(lambda: len(held_reads("GetSettings", wifi, live_owner)) == held_before + 1,
+             "daemon captured profile recovery")
+    for name in ("Recovery burst one", "Recovery burst final"):
+        bus.control("settings", path=wifi, settings={
+            "connection": {"uuid": "recovery-wifi", "id": name, "type": "802-11-wireless"},
+            "802-11-wireless": {"ssid": list(b"Recovered SSID")}})
+    until(lambda s: s["reads"]["profiles"][wifi]["dirtyAgain"], "Updated burst coalesced behind held recovery")
+    bus.control("release")
+    until(lambda s: s["profiles"].get(wifi, {}).get("id") == "Recovery burst final", "current Updated revision wins")
+    owner.check("native-retry-updated-burst-single-followup", len(accepted_reads("GetSettings", wifi)) == before + 2)
+    quiet("native-updated-satisfies-debt")
+
+    # Failure of a later enumeration retains already published summaries.
+    bus.control("deny", path=settings_path, method="ListConnections")
+    ipc("reconcile")
+    retained = until(lambda s: s["reads"]["list"]["pending"] and not s["refreshing"], "later list failure settles")
+    owner.check("native-list-failure-retains-inventory", vpn in retained["profiles"] and wifi in retained["profiles"])
+    bus.control("allow", path=settings_path, method="ListConnections")
+    quiet("native-list-recovery")
+    bus.control("deny", path=settings_path, method="ListConnections")
+    ipc("reconcile")
+    until(lambda s: s["reads"]["list"]["pending"] and not s["refreshing"], "list debt before explicit refresh")
+    bus.control("allow", path=settings_path, method="ListConnections")
+    ipc("reconcile")
+    quiet("native-explicit-refresh-satisfies-debt")
+
+    # The daemon captures GetAll values before holding its reply. Observe the
+    # actual seeded signal synchronously, before any follow-up can hide absence.
+    until(lambda s: s["network"]["ethernet"].get("dns6") == ["2001:db8::53"], "native IPv6 linked DNS")
+    ipc("observeIp", key)
+    bus.control("delay", path=ip6, method="GetAll")
+    before = len(calls("GetAll", ip6))
+    ipc("reconcileDevice", device)
+    wait_for(lambda: len(calls("GetAll", ip6)) == before + 1, "linked IP bulk held")
+    bus.control("deny", path=ip6, method="Get")
+    bus.control("change", path=ip6, iface=NM + ".IP6Config", invalidated=["Nameservers"])
+    until(lambda s: s["reads"]["ips"][key]["reading"]
+          and (s["reads"]["ips"][key]["pending"] or s["reads"]["ips"][key]["dirtyAgain"])
+          and s["network"]["ethernet"].get("dns6") == [],
+          "failed property Get owns debt while older GetAll is held")
+    bus.control("allow", path=ip6, method="Get")
+    bus.control("release")
+    overlap = until(lambda s: s["ipSettlements"] and s["network"]["ethernet"].get("dns6") == ["2001:db8::53"],
+                    "follow-up bulk heals actual DNS without another service signal")
+    first = overlap["ipSettlements"][0]
+    owner.check("native-overlap-old-bulk-skips-invalidated-dns-and-keeps-debt",
+                "Nameservers" not in first["facts"] and (first["read"]["pending"] or first["read"]["dirtyAgain"]),
+                settlements=overlap["ipSettlements"])
+    owner.check("native-overlap-followup-read", len(calls("GetAll", ip6)) >= before + 2)
+    quiet("native-ip-overlap")
+
+    # Current record retirement cancels queued debt. Reuse the exact path
+    # before releasing a previously captured successful reply.
+    bus.control("deny", path=wifi, method="GetSettings")
+    bus.control("signal", path=wifi, iface=NM + ".Settings.Connection", member="Updated")
+    until(lambda s: s["reads"]["profiles"][wifi]["pending"], "summary debt before removal")
+    bus.control("remove", path=wifi)
+    until(lambda s: wifi not in s["reads"]["profiles"], "failed record retired")
+    retired_calls = len(calls("GetSettings", wifi))
+    fence()
+    owner.check("native-removed-summary-debt-no-dispatch", len(calls("GetSettings", wifi)) == retired_calls)
+    bus.control("allow", path=wifi, method="GetSettings")
+    bus.control("delay", path=vpn, method="GetSettings")
+    live_owner = state()["diagnostics"]["owner"]
+    held_before = len(held_reads("GetSettings", vpn, live_owner))
+    bus.control("settings", path=vpn, settings={"connection": {"uuid": "old-held", "id": "Old held", "type": "vpn"}})
+    until(lambda s: s["reads"]["profiles"][vpn]["reading"], "successful old summary held")
+    wait_for(lambda: len(held_reads("GetSettings", vpn, live_owner)) == held_before + 1,
+             "daemon captured old summary")
+    bus.control("remove", path=vpn)
+    until(lambda s: vpn not in s["reads"]["profiles"], "old held record removed")
+    put_profile(vpn, "Reused current", "wireguard", "reused-current")
+    bus.control("signal", path=settings_path, iface=NM + ".Settings", member="NewConnection", signature="(o)", args=[vpn])
+    until(lambda s: s["reads"]["profiles"].get(vpn, {}).get("reading"), "replacement path has its own held read")
+    wait_for(lambda: len(held_reads("GetSettings", vpn, live_owner)) == held_before + 2,
+             "daemon captured replacement summary")
+    bus.control("release")
+    reused = until(lambda s: s["profiles"].get(vpn, {}).get("uuid") == "reused-current", "replacement survives old successful reply")
+    owner.check("native-reused-path-no-old-resurrection", "old-held" not in reused["vpn"])
+    quiet("native-reused-path")
+
+    # Actual owner replacement closes the old connection; it does NOT deliver
+    # an old successful reply. Both list and profile debt die with that owner.
+    for path, method in ((settings_path, "ListConnections"), (vpn, "GetSettings")):
+        bus.control("deny", path=path, method=method)
+    ipc("reconcile")
+    until(lambda s: s["reads"]["list"]["pending"] and s["reads"]["profiles"][vpn]["pending"], "owner has both retry debts")
+    old_epoch = state()["epoch"]
+    bus.control("lose")
+    lost = until(lambda s: not s["available"] and s["reads"]["list"] is None, "native owner retires debts")
+    owner.check("native-owner-loss-clears-retry-owners", not lost["reads"]["profiles"] and not lost["reads"]["ips"])
+    for path, method in ((settings_path, "ListConnections"), (vpn, "GetSettings")):
+        bus.control("allow", path=path, method=method)
+    enumerations = len(calls("ListConnections"))
+    mutations = len(calls("ActivateConnection"))
+    bus.control("appear")
+    until(lambda s: s["epoch"] > old_epoch and s["profiles"].get(vpn, {}).get("uuid") == "reused-current", "successor reseeds reused path")
+    quiet("native-successor")
+    owner.check("native-successor-one-seed-no-command-replay", len(calls("ListConnections")) == enumerations + 1
+                and len(calls("ActivateConnection")) == mutations)
+    live_owner = state()["diagnostics"]["owner"]
+    controlled_reads = ((settings_path, "ListConnections"), (vpn, "GetSettings"))
+    held_before = {method: len(held_reads(method, path, live_owner)) for path, method in controlled_reads}
+    for path, method in controlled_reads:
+        bus.control("delay", path=path, method=method)
+    ipc("reconcile")
+    until(lambda s: s["reads"]["list"]["reading"] and s["reads"]["profiles"][vpn]["reading"], "old owner holds both native reads")
+    wait_for(lambda: all(len(held_reads(method, path, live_owner)) == held_before[method] + 1
+                         for path, method in controlled_reads), "daemon captured both old owner reads")
+    old_epoch = state()["epoch"]
+    bus.control("settings", path=vpn, settings={"connection": {
+        "uuid": "successor-held", "id": "Successor held", "type": "wireguard"}})
+    enumerations = len(calls("ListConnections"))
+    successor_owner = bus.control("restart")
+    until(lambda s: s["epoch"] > old_epoch and s["reads"]["list"] is not None
+          and s["reads"]["list"]["reading"] and not s["profiles"], "new owner holds fresh enumeration")
+    wait_for(lambda: len(held_reads("ListConnections", settings_path, successor_owner)) == 1,
+             "daemon captured successor enumeration")
+    bus.control("release")
+    successor = until(lambda s: s["profiles"].get(vpn, {}).get("uuid") == "successor-held", "new owner reads successor summary")
+    owner.check("native-held-owner-replacement-reseeds-not-old-reply", "reused-current" not in successor["vpn"]
+                and len(calls("ListConnections")) == enumerations + 1, state=successor)
+    quiet("native-held-owner-replacement")
+    bus.control("deny", path=ip6, method="Get")
+    bus.control("deny", path=ip6, method="GetAll")
+    bus.control("change", path=ip6, iface=NM + ".IP6Config", invalidated=["Nameservers"])
+    until(lambda s: s["reads"]["ips"][key]["pending"], "linked IP owns debt before last-reference retirement")
+    bus.control("change", path=device, iface=NM + ".Device", props={"Ip6Config": "/"})
+    until(lambda s: key not in s["reads"]["ips"], "last-reference retirement removes IP retry owner")
+    retired_ip_calls = len(calls("GetAll", ip6))
+    fence()
+    owner.check("native-ip-retirement-no-retry-dispatch", len(calls("GetAll", ip6)) == retired_ip_calls)
+    bus.control("allow", path=ip6, method="Get")
+    bus.control("allow", path=ip6, method="GetAll")
+    bus.control("remove", path=vpn)
+    bus.control("change", path=ROOT, iface=NM, props={"Devices": [], "ActiveConnections": []})
+    until(lambda s: not s["profiles"] and not s["devices"] and not s["ips"], "matrix records retired")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--guest-profile", type=Path, required=True)
     parser.add_argument("--work", type=Path, required=True)
+    parser.add_argument("--case", choices=("full", "list-retry", "profile-retry"), default="full")
     args = parser.parse_args()
     owner = GuestRun(args.guest_profile, args.work)
     try:
+        if args.case != "full":
+            retry_probe(owner, args.case)
+            return
         bus = PrivateBus(owner)
         recovered_device = ROOT + "/Devices/90"
         bus.control("put", path=recovered_device, iface=NM + ".Device",
@@ -35,7 +426,11 @@ def main():
         bus.control("delay", path=ROOT + "/Settings", method="ListConnections")
         shell = owner.work / "shell"
         shutil.copytree(SOURCE, shell, ignore=shutil.ignore_patterns(".git", ".envrc"))
-        (shell / "shell.qml").write_text(bootstrap_fixture((SOURCE / "Scripts/dev/fixtures/nm-backend.qml").read_text()))
+        install_read_controls(shell)
+        fixture = (SOURCE / "Scripts/dev/fixtures/nm-backend.qml").read_text()
+        fixture = replace_once(fixture, "../../../Services/Networking/NmIpAddress.js",
+                               "Services/Networking/NmIpAddress.js")
+        (shell / "shell.qml").write_text(bootstrap_fixture(fixture))
         child = owner.launch(["qs", "-p", shell], "backend-shell", bus.env)
         def ipc(method, *values):
             return run(["qs", "-p", shell, "ipc", "call", "nmBackend", method, *values], env=bus.env)
@@ -56,6 +451,9 @@ def main():
         def calls(member, path=None):
             return [c for c in bus.control("calls") if c["method"] == member and (path is None or c["path"] == path)]
         until(lambda s: s.get("available"), "backend attaches to owner")
+        # Synchronous controlled scheduling of actual functions, independent
+        # of the native private-bus cases below (and never labeled as those).
+        check_read_controls(owner, json.loads(ipc("readControls").stdout))
         wait_for(lambda: calls("ListConnections"), "held initial enumeration", seconds=60)
         bus.control("put", path=second_profile, iface=NM + ".Settings.Connection", settings={"connection": {"uuid": "added-during-seed", "id": "Added", "type": "vpn"}})
         bus.control("signal", path=ROOT + "/Settings", iface=NM + ".Settings", member="NewConnection", signature="(o)", args=[second_profile])
@@ -66,17 +464,13 @@ def main():
         owner.check("initial-profile-reaches-vpn-facade", initial["vpn"]["fixture-uuid"]["name"] == "Initial")
         until(lambda s: bool(s.get("error")), "manager seed error is forwarded")
         wait_for(lambda: len(calls("GetAll", ROOT)) >= 3, "failed interface retries use backoff")
-        retry_times = [call["monotonic"] for call in calls("GetAll", ROOT)[:3]]
-        owner.check("failed-interface-read-exponential-backoff", retry_times[1] - retry_times[0] >= .2
-                    and retry_times[2] - retry_times[1] >= .4, times=retry_times)
         bus.control("allow", path=ROOT, method="GetAll")
         recovered = until(lambda s: s.get("network", {}).get("ethernet", {}).get("ifname") == "recovered-ethernet",
                           "manager seed retries without an owner change or property signal")
         owner.check("manager-seed-failure-recovers-device-consumer", recovered["network"]["ethernet"]["ifname"] == "recovered-ethernet"
                     and len(calls("GetAll", ROOT)) >= 2, state=recovered)
-        before_idle = len(calls("GetAll", ROOT))
-        time.sleep(.8)
-        owner.check("successful-interface-recovery-stops-retries", len(calls("GetAll", ROOT)) == before_idle)
+        owner.check("successful-interface-recovery-stops-retries",
+                    not recovered["reads"]["manager"]["pending"] and recovered["reads"]["manager"]["nextDelay"] == 250)
         bus.control("change", path=ROOT, iface=NM, props={"Devices": []})
         until(lambda s: not s["devices"], "remove recovered seed fixture")
         until(lambda s: second_profile in s["profiles"], "add survives seed reply")
@@ -333,16 +727,30 @@ def main():
         bus.control("release")
         until(lambda s: PROFILE not in s["profiles"], "profile remains removed")
         owner.check("remove-during-getsettings", PROFILE not in state()["profiles"])
+        native_read_matrix(owner, bus, ipc, state, until, calls)
+        until(lambda s: not s["refreshing"], "settled before focused owner scheduling")
+        owner.check("focused-deferred-refresh-accepts-explicit-intent",
+                    ipc("beginDeferredRefreshControl").stdout.strip() == "true")
+        until(lambda s: s["diagnostics"]["deferredRefreshCallbacks"] == 1 and not s["refreshing"],
+              "capture actual old-session deferred refresh after reads settle")
+        owner.check("focused-deferred-refresh-successor-explicit-intent",
+                    ipc("replaceDeferredRefreshOwner").stdout.strip() == "true")
+        until(lambda s: s["diagnostics"]["deferredRefreshCallbacks"] == 2 and not s["refreshing"],
+              "capture actual successor deferred refresh before old dispatch")
+        refresh_control = json.loads(ipc("deferredRefreshControl").stdout)
+        for name in ("coalesced", "revoked", "oldPreservesNew", "oldDoesNotRequestSweep", "activeReadQuery",
+                     "newAdmitted", "explicitConsumesQueue", "explicitStillPending"):
+            owner.check("focused-deferred-refresh-" + name, refresh_control[name], control=refresh_control)
+        until(lambda s: s["available"] and not s["refreshing"], "focused successor refresh settles")
         terminal = [o["id"] for o in state()["operations"] if o["status"] != "accepted"]
         owner.check("all-terminal-callbacks-exactly-once", len(terminal) == len(set(terminal)))
         bus.control("deny", path=ROOT, method="GetAll")
         before = len(calls("GetAll", ROOT))
         ipc("reconcileManager")
         wait_for(lambda: len(calls("GetAll", ROOT)) > before, "failed manager reconciliation")
-        ipc("retireManager")
-        retired_calls = len(calls("GetAll", ROOT))
-        time.sleep(1.1)
-        owner.check("retirement-cancels-interface-retry", len(calls("GetAll", ROOT)) == retired_calls)
+        wait_for(lambda: ipc("retireManager").stdout.strip() == "true", "retire a live manager with an armed retry")
+        retired = state()["reads"]["manager"]
+        owner.check("retirement-cancels-interface-retry", not retired["live"] and not retired["pending"])
         ipc("stop")
         owner.check("normal-backend-exit", child.wait(timeout=10) == 0)
         log = (owner.work / "backend-shell.log").read_text()

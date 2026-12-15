@@ -14,9 +14,15 @@ Scope {
   property bool ready: false
   property string errorText: ""
   property var facts: ({})
+  property alias readRetry: readRetry
   signal changed
   signal removed
   onFactsChanged: changed()
+  NmReadRetry {
+    id: readRetry
+    live: root.live
+    onRetryRequested: root.reconcile()
+  }
   NmDevice.Interface {
     id: transport
     owner: root.owner
@@ -39,7 +45,9 @@ Scope {
       dirtyAgain = true;
       return;
     }
+    readRetry.cancelPending();
     reading = true;
+    changed();
     var started = revision;
     transport.invoke("GetSettings", [], function (result) {
       if (!root || !root.live)
@@ -50,7 +58,9 @@ Scope {
           root.facts = ({});
           root.ready = false;
           root.errorText = result.error;
+          readRetry.schedule();
         } else {
+          readRetry.reset();
           // Never retain the settings reply or secrets. Every profile type is
           // watched: a type/SSID/security edit can change either facade.
           var settings = result.value || {}, connection = settings.connection || {};

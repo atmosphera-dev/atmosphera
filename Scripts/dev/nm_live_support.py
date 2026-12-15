@@ -92,8 +92,10 @@ VPN_PROBE = r'''
     running: root.nmTestCaptured !== root.nmTestRequested
     onTriggered: Qt.callLater(function () {
       var point = root.mapToGlobal(root.width / 2, root.height / 2);
+      var popup = PanelService.getPluginPopupMenuWindow(root.screen);
+      var menu = popup?.popupContentItem?.nmTestSnapshot?.() || {visible: false, rows: []};
       root.nmTestFrame = {sequence: root.nmTestRequested,
-        pill: pill.nmTestSnapshot(), menu: contextMenu.nmTestSnapshot(),
+        pill: pill.nmTestSnapshot(), menu: menu,
         x: point.x, y: point.y, visible: root.visible,
         connecting: VPNService.connecting, disconnecting: VPNService.disconnecting,
         error: VPNService.lastError};
@@ -116,7 +118,8 @@ PANEL_PROBE = r'''
     if (!item.visible || item.opacity === 0) return result;
     if (item.text !== undefined && item.width > 0 && item.height > 0) {
       var point = item.mapToGlobal(item.width / 2, item.height / 2);
-      result.push({text: String(item.text), x: point.x, y: point.y, width: item.width, height: item.height});
+      result.push({text: String(item.text), x: point.x, y: point.y, width: item.width, height: item.height,
+        dns: item.objectName === "nm-test-dns-value"});
     }
     if (item._resolved !== undefined && item.icon !== undefined && item.width > 0 && item.height > 0)
       result.push({text: "", icon: String(item.icon), source: item._resolved?.source || "",
@@ -297,6 +300,8 @@ class LiveShell:
         inject("Modules/Panels/Settings/Tabs/Connections/WifiSubTab.qml", r'''
   function nmTestNetworkRow() { return {ssid: modelData.ssid, connected: modelData.connected}; }
 ''', root_id="networkItem")
+        self.mark_dns_value("Modules/Panels/Network/NetworkPanel.qml", "activeEthernetDetails")
+        self.mark_dns_value("Modules/Panels/Settings/Tabs/Connections/WifiSubTab.qml", "activeWifiDetails")
         nm_path = self.shell / "Services/Networking/NmState.qml"
         text = inject_probe(nm_path.read_text(), "property int nmTestSeeds: 0", root_id="root")
         anchor = "function _listProfiles() {"
@@ -327,6 +332,14 @@ class LiveShell:
         wait_for(ready, "real shell seed and UI", seconds=90)
         self.pointer = None
         wait_for(lambda: self.frame()["pill"]["iconVisible"], "production icon plugin ready", seconds=30)
+
+    def mark_dns_value(self, path, details):
+        """Label the DNS Text in the disposable shell so only its hitbox is tested."""
+        file = self.shell / path
+        text = file.read_text()
+        anchor = f'text: root.ipVersion === 4 ? ((NetworkService.{details}.dns4'
+        assert text.count(anchor) == 1, path
+        file.write_text(text.replace(anchor, 'objectName: "nm-test-dns-value"\n' + anchor))
 
     def ipc(self, target, method, *values):
         result = run(["qs", "ipc", "--pid", self.process.pid, "call", target, method, *values], env=self.env, check=False)
