@@ -27,7 +27,7 @@ def apply_theme(app, path, *, theme_path=ALACRITTY_THEME, palette_file=None):
         transform = partial(transform_starship, generated_source=generated)
     else:
         raise ValueError(f'Unknown TOML application: {app}')
-    return edit_file(path, transform, allow_missing=app != 'walker')
+    return edit_file(path, transform, allow_missing=app != 'walker', allow_bom=app == 'alacritty')
 
 
 def main(argv=None):

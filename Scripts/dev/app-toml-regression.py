@@ -6,10 +6,12 @@ and must run with TMPDIR in the authorized guest's disk-backed workspace.
 """
 
 from pathlib import Path
+from codecs import BOM_UTF8
 from contextlib import redirect_stderr, redirect_stdout
 import errno
 import importlib.util
 import io
+import json
 import os
 import stat
 import subprocess
@@ -699,6 +701,66 @@ class FilePublication(unittest.TestCase):
         self.assertEqual(self.target.read_bytes(), b'theme="concurrent"\n')
         self.assert_no_staging()
 
+    def test_recheck_after_reading_stage_preserves_external_edit(self):
+        expected = b'theme="external save"\n'
+        original_validate = owner.StagedFile.validate
+        validations = 0
+
+        def save_during_validation(staged, name=None):
+            nonlocal validations
+            result = original_validate(staged, name)
+            validations += 1
+            if validations == 2:
+                self.target.write_bytes(expected)
+            return result
+
+        with mock.patch.object(owner.StagedFile, 'validate', new=save_during_validation):
+            with self.assertRaises(owner.PublicationError) as error:
+                owner.edit_file(self.target, owner.transform_walker)
+        self.assertFalse(error.exception.attempted)
+        self.assertEqual(self.target.read_bytes(), expected)
+        self.assert_no_staging()
+
+    def test_partial_write_failure_cleans_owned_prefix(self):
+        real_write = os.write
+        real_fdopen = os.fdopen
+
+        def partial_write(fd, data):
+            if os.fstat(fd).st_size:
+                raise OSError(errno.EFBIG, 'fixture size limit')
+            return real_write(fd, data[:5])
+
+        def mock_buffered_write(fd, mode, **kwargs):
+            stream = real_fdopen(fd, mode, **kwargs)
+            if mode == 'w+b':
+                def fail_after_prefix(content):
+                    partial_write(fd, content)
+                    raise OSError(errno.EFBIG, 'fixture size limit')
+                stream.write = fail_after_prefix
+            return stream
+
+        with mock.patch.object(owner.os, 'write', side_effect=partial_write):
+            with mock.patch.object(owner.os, 'fdopen', side_effect=mock_buffered_write):
+                with self.assertRaises(owner.PublicationError) as error:
+                    owner.edit_file(self.target, owner.transform_walker)
+        self.assertFalse(error.exception.attempted)
+        self.assertEqual(self.target.read_bytes(), self.original)
+        self.assert_no_staging()
+
+    def test_replacement_keeps_access_acl(self):
+        subprocess.run(['setfacl', '-m', 'u:65534:r--', self.target], check=True)
+        expected = os.getxattr(self.target, 'system.posix_acl_access')
+        self.assertTrue(owner.edit_file(self.target, owner.transform_walker))
+        self.assertEqual(os.getxattr(self.target, 'system.posix_acl_access'), expected)
+        self.assert_no_staging()
+
+    def test_replacement_does_not_gain_a_parent_default_acl(self):
+        self.target.chmod(0o640)
+        subprocess.run(['setfacl', '-m', 'd:u:65534:r--', self.root], check=True)
+        self.assertTrue(owner.edit_file(self.target, owner.transform_walker))
+        self.assertEqual(stat.S_IMODE(self.target.stat().st_mode), 0o640)
+        self.assertNotIn('system.posix_acl_access', os.listxattr(self.target))
+
     def test_create_race_is_atomic_no_clobber_even_after_preimage_check(self):
         target = self.root / 'new.toml'
         real_link = owner.os.link
@@ -1086,6 +1148,52 @@ class CommandIntegration(unittest.TestCase):
         self.assertEqual(tomllib.loads(path.read_text())['general']['import'], [theme])
         self.assertIn(self.unrelated, path.read_bytes().decode('utf-8'))
         self.assertFalse((self.root / 'INJECTED').exists())
+
+    def test_hook_alacritty_reuses_absolute_import_before_user_override(self):
+        absolute = self.home / '.config/alacritty/themes/noctalia.toml'
+        source = '[general]\nimport = ' + json.dumps([str(absolute), 'override.toml'], ensure_ascii=False) + '\n'
+        path = self.write_config('alacritty', source)
+        before = path.stat()
+        result = self.run_command('alacritty', hook=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(path.read_text(), source)
+        self.assertEqual(path.stat().st_ino, before.st_ino)
+
+    def test_hook_alacritty_preserves_bom_on_edit_and_noop(self):
+        path = self.write_config('alacritty')
+        path.write_bytes(BOM_UTF8 + b'[general]\nimport = ["themes/noctalia.toml"]\n')
+        result = self.run_command('alacritty', hook=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        content = BOM_UTF8 + f'[general]\nimport = ["{owner.ALACRITTY_THEME}"]\n'.encode()
+        self.assertEqual(path.read_bytes(), content)
+        before = path.stat()
+        again = self.run_command('alacritty', hook=True)
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual((path.stat().st_ino, path.read_bytes()), (before.st_ino, content))
+
+    def test_starship_rejects_directory_syntax_for_regular_files(self):
+        path = self.write_config('starship')
+        target = path.with_name('real.toml')
+        path.rename(target)
+        before = target.read_bytes()
+        for suffix in ('/', '/.'):
+            with self.subTest(suffix=suffix, kind='path'):
+                try:
+                    result = self.run_command('starship',
+                        environment=dict(self.environment, STARSHIP_CONFIG=str(target) + suffix), hook=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(target.read_bytes(), before)
+                finally:
+                    target.write_bytes(before)
+            with self.subTest(suffix=suffix, kind='link'):
+                path.symlink_to(target.name + suffix)
+                try:
+                    result = self.run_command('starship', hook=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(target.read_bytes(), before)
+                finally:
+                    path.unlink()
+                    target.write_bytes(before)
 
     def test_hook_starship_lookup_order_override_and_symlink_preservation(self):
         standard = self.write_config('starship')

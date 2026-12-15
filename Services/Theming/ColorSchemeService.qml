@@ -281,7 +281,11 @@ Singleton {
       settings.predefinedScheme = getBasename(settings.predefinedScheme);
       return;
     }
-    _selectPredefinedPath(path);
+    // Refreshing a source we already own is not another user selection.
+    if (_selectedSchemePath)
+      _reloadScheme(path);
+    else
+      _selectPredefinedPath(path);
   }
 
   function getBasename(path) {

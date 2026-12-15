@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import stat
 import subprocess
 import sys
@@ -136,6 +137,25 @@ class NanoPreservation(unittest.TestCase):
         self.assertEqual(self.target.read_bytes(), self.block.encode() + self.user)
         self.assertEqual(stat.S_IMODE(self.target.stat().st_mode), 0o640)
         self.assert_no_staging()
+
+    def test_render_reconciles_nanorc_even_when_the_seed_is_unchanged(self):
+        config = self.root / 'templates.toml'
+        template = ROOT / 'Assets/Templates/nano.nanorc'
+        helper = THEMING / 'nano-color-mapper.py'
+        hook = shlex.join([sys.executable, '-B', str(helper), str(self.target), '--defaults', str(self.seed)])
+        config.write_text('[templates.nano_0]\n'
+                          f'input_path = {json.dumps(str(template))}\n'
+                          f'output_path = {json.dumps(str(self.seed))}\n'
+                          f'post_hook = {json.dumps(hook)}\n')
+        with mock.patch.dict(os.environ, HOME=str(self.root)):
+            TemplateRenderer({'dark': self.palette}, verbose=False).process_config_file(config)
+            expected = self.target.read_bytes()
+            self.target.unlink()
+            seed_before = self.seed.stat()
+            TemplateRenderer({'dark': self.palette}, verbose=False).process_config_file(config)
+            self.assertTrue(self.target.exists(), 'unchanged seed skipped Nano reconciliation')
+            self.assertEqual(self.target.read_bytes(), expected)
+            self.assertEqual(self.seed.stat().st_mtime_ns, seed_before.st_mtime_ns)
 
     def test_malformed_or_duplicate_markers_never_write(self):
         for malformed in (mapper.BEGIN, mapper.END, mapper.END + '\n' + mapper.BEGIN,

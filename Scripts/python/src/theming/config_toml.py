@@ -6,6 +6,7 @@ spelling) are copied verbatim; tomllib alone decides meaning and validity.
 
 from copy import deepcopy
 from dataclasses import dataclass
+from codecs import BOM_UTF8
 from collections import deque
 import errno
 import json
@@ -371,7 +372,7 @@ class Document:
         candidate = apply_edits(self.source, edits)
         return validate_candidate(candidate, expected)
 
-    def ensure_string_entry(self, path, entry, aliases=()):
+    def ensure_string_entry(self, path, entry, aliases=(), equivalent=None):
         """Normalize/deduplicate only the owned entry; retain all other array text."""
         path = tuple(path)
         current = value_at(self.data, path)
@@ -389,16 +390,18 @@ class Document:
         if len(items) != len(current):
             raise ValueError('String array spans disagree with parsed values')
         for value, (span, comma) in zip(current, items):
-            if value == entry or value in aliases:
+            if value == entry or value in aliases or (equivalent is not None and equivalent(value, entry)):
                 if found:
                     edits.append((span, ''))
                     if comma is not None:
                         edits.append((Span(comma, comma + 1), ''))
                     continue
                 found = True
-                expected_items.append(entry)
-                if value != entry:
+                if value in aliases:
+                    expected_items.append(entry)
                     edits.append((span, encode_value(entry)))
+                else:
+                    expected_items.append(value)
             else:
                 expected_items.append(value)
         if not found:
@@ -497,9 +500,13 @@ def starship_palette(generated_source):
     return palette
 
 
+def equivalent_alacritty_import(left, right):
+    return os.path.expanduser(left) == os.path.expanduser(right)
+
+
 def transform_alacritty(source, theme_path=ALACRITTY_THEME):
     return Document(source).ensure_string_entry(
-        ('general', 'import'), theme_path, ('themes/noctalia.toml',))
+        ('general', 'import'), theme_path, ('themes/noctalia.toml',), equivalent_alacritty_import)
 
 
 def transform_yazi(source):
@@ -537,11 +544,24 @@ class PublicationError(OSError):
 
 @dataclass(frozen=True)
 class CapturedFile:
-    requested: Path
+    requested: str
     destination: Path
     route: tuple
     identity: tuple | None
     content: bytes | None
+    acl: bytes | None
+
+
+ACL_ACCESS = 'system.posix_acl_access'
+
+
+def access_acl(descriptor):
+    try:
+        return os.getxattr(descriptor, ACL_ACCESS)
+    except OSError as error:
+        if error.errno not in (errno.ENODATA, errno.ENOTSUP):
+            raise
+        return None
 
 
 def stat_identity(info):
@@ -556,22 +576,30 @@ def stat_identity(info):
     return identity
 
 
+def route_components(path):
+    # pathlib strips trailing slashes and final "." components, which carry
+    # directory requirements on both requested paths and symlink targets.
+    parts = [part for part in path.split('/') if part]
+    if path.endswith('/'):
+        parts.append('.')
+    return parts
+
+
 def capture_route(path):
     """Capture every traversed parent/link, including intermediate symlink hops."""
-    path = Path(path)
-    if not path.is_absolute():
-        path = Path.cwd() / path
-    pending = deque(path.parts[1:])
-    current = Path(path.anchor)
+    path = os.path.join(os.getcwd(), os.fspath(path))
+    pending = deque(route_components(path))
+    current = Path('/')
     route = [(current, stat_identity(current.lstat()), None)]
     followed = 0
     while pending:
         part = pending.popleft()
-        if part == '..':
+        if part in ('.', '..'):
             # A nonexistent or non-directory component cannot be traversed away.
             if not stat.S_ISDIR(current.lstat().st_mode):
                 raise NotADirectoryError(errno.ENOTDIR, 'Not a directory', str(current))
-            current = current.parent
+            if part == '..':
+                current = current.parent
             continue
         entry = current / part
         try:
@@ -588,12 +616,9 @@ def capture_route(path):
             # Linux pathname resolution itself admits at most 40 symlink hops.
             if followed > 40:
                 raise OSError(errno.ELOOP, 'Too many symbolic links', str(path))
-            target = Path(target)
-            if target.is_absolute():
-                current = Path(target.anchor)
-                pending.extendleft(reversed(target.parts[1:]))
-            else:
-                pending.extendleft(reversed(target.parts))
+            if os.path.isabs(target):
+                current = Path('/')
+            pending.extendleft(reversed(route_components(target)))
         else:
             if pending and not stat.S_ISDIR(info.st_mode):
                 raise NotADirectoryError(errno.ENOTDIR, 'Not a directory', str(entry))
@@ -604,12 +629,11 @@ def capture_route(path):
 
 def capture_file(path, allow_missing=False):
     """Capture exact bytes without accepting unreadable or special files as absent."""
-    requested = Path(path)
-    if not requested.is_absolute():
-        requested = Path.cwd() / requested
+    requested = os.path.join(os.getcwd(), os.fspath(path))
     destination, route = capture_route(requested)
     identity = route[-1][1]
     content = None
+    acl = None
     if identity is None:
         if not allow_missing:
             raise FileNotFoundError(errno.ENOENT, 'TOML file is missing', str(requested))
@@ -621,11 +645,12 @@ def capture_file(path, allow_missing=False):
             if stat_identity(os.fstat(source.fileno())) != identity:
                 raise ValueError(f'TOML file changed while opening: {requested}')
             content = source.read()
+            acl = access_acl(descriptor)
             if stat_identity(os.fstat(source.fileno())) != identity:
                 raise ValueError(f'TOML file changed while reading: {requested}')
     if capture_route(requested) != (destination, route):
         raise ValueError(f'TOML path changed while reading: {requested}')
-    return CapturedFile(requested, destination, route, identity, content)
+    return CapturedFile(requested, destination, route, identity, content, acl)
 
 
 def require_preimage(captured):
@@ -645,7 +670,7 @@ def prepare_parent(captured):
         route[index] = (path, stat_identity(path.lstat()), link)
         # Only our newly created directory is admitted into the captured route.
         captured = CapturedFile(captured.requested, captured.destination,
-                                tuple(route), captured.identity, captured.content)
+                                tuple(route), captured.identity, captured.content, captured.acl)
         require_preimage(captured)
     return captured
 
@@ -670,6 +695,7 @@ class StagedFile:
     identity: tuple
     content: bytes
     mode: int
+    acl: bytes | None
     removed: bool = False
 
     def validate(self, name=None):
@@ -687,9 +713,11 @@ class StagedFile:
                 or stat.S_IMODE(before.st_mode) != self.mode):
             raise ValueError(f'TOML staged identity/mode conflict: {name}')
         content = descriptor_bytes(self.descriptor)
+        acl = access_acl(self.descriptor)
         after = os.fstat(self.descriptor)
         final_entry = os.stat(name, dir_fd=self.directory, follow_symlinks=False)
-        if (content != self.content or stat_identity(before) != stat_identity(after)
+        if (content != self.content or acl != self.acl
+                or stat_identity(before) != stat_identity(after)
                 or stat_identity(after) != stat_identity(final_entry)):
             raise ValueError(f'TOML staged content/identity conflict: {name}')
         return stat_identity(after)
@@ -730,7 +758,17 @@ def release_stage(staged, missing_ok=False):
     return errors
 
 
-def stage_file(directory, content, mode):
+def write_stage(staged, content):
+    offset = 0
+    while offset < len(content):
+        written = os.write(staged.descriptor, memoryview(content)[offset:])
+        if not written:
+            raise OSError(errno.EIO, 'TOML staging write made no progress')
+        offset += written
+        staged.content = content[:offset]
+
+
+def stage_file(directory, content, mode, acl=None):
     """Write and validate an exclusively owned sibling using a pinned directory."""
     while True:
         name = '.atmosphera-toml-' + secrets.token_hex(16)
@@ -743,7 +781,7 @@ def stage_file(directory, content, mode):
     try:
         info = os.fstat(descriptor)
         staged = StagedFile(directory, name, descriptor, (info.st_dev, info.st_ino),
-                            b'', stat.S_IMODE(info.st_mode))
+                            b'', stat.S_IMODE(info.st_mode), access_acl(descriptor))
     except BaseException as error:
         try:
             os.close(descriptor)
@@ -751,14 +789,18 @@ def stage_file(directory, content, mode):
             raise PublicationError(f'{error}; TOML staging descriptor close failed: {close_error}') from error
         raise
     try:
-        with os.fdopen(descriptor, 'w+b', closefd=False) as stream:
-            stream.write(content)
-            stream.flush()
-        staged.content = content
+        write_stage(staged, content)
         os.fchmod(descriptor, mode)
         staged.mode = mode
+        staged.acl = access_acl(descriptor)
+        if staged.acl != acl:
+            if acl is None:
+                os.removexattr(descriptor, ACL_ACCESS)
+            else:
+                os.setxattr(descriptor, ACL_ACCESS, acl)
+            staged.acl = acl
         staged.validate()
-        tomllib.loads(content.decode('utf-8'))
+        tomllib.loads(content.decode('utf-8-sig'))
         os.fsync(descriptor)
         return staged
     except BaseException as error:
@@ -768,7 +810,7 @@ def stage_file(directory, content, mode):
         raise
 
 
-def edit_file(path, transform, *, allow_missing=False):
+def edit_file(path, transform, *, allow_missing=False, allow_bom=False):
     """Transform a captured preimage and publish without truncation or link loss.
 
     Transform must validate its complete semantic delta (the four app transforms
@@ -777,11 +819,13 @@ def edit_file(path, transform, *, allow_missing=False):
     successfully. Errors after the publication attempt explicitly retain uncertainty.
     """
     captured = capture_file(path, allow_missing=allow_missing)
-    source = (captured.content or b'').decode('utf-8')
+    original = captured.content or b''
+    bom = BOM_UTF8 if allow_bom and original.startswith(BOM_UTF8) else b''
+    source = original[len(bom):].decode('utf-8')
     tomllib.loads(source)
     candidate = transform(source)
     tomllib.loads(candidate)
-    content = candidate.encode('utf-8')
+    content = bom + candidate.encode('utf-8')
     if content == captured.content:
         require_preimage(captured)
         return False
@@ -801,11 +845,14 @@ def edit_file(path, transform, *, allow_missing=False):
             raise ValueError('TOML parent changed while opening')
         require_preimage(captured)
         mode = stat.S_IMODE(captured.identity[2]) if captured.identity else 0o600
-        temporary = stage_file(directory, content, mode)
+        temporary = stage_file(directory, content, mode, captured.acl)
+        staged_identity = temporary.validate()
+        # The live file may change while the entire staged document is read.
         require_preimage(captured)
         if stat_identity(captured.destination.parent.lstat()) != parent_identity:
             raise ValueError('TOML parent changed before publication')
-        temporary.validate()
+        if stat_identity(os.stat(temporary.name, dir_fd=directory, follow_symlinks=False)) != staged_identity:
+            raise ValueError('TOML staged identity changed before publication')
         attempted = True
         if captured.content is None:
             # Atomic no-clobber creation, even if another writer won after recheck.

@@ -141,6 +141,10 @@ ShellRoot {
     service.schemes = [newPath, original, fallback];
     service.setPredefinedScheme(original);
     const selection = service.selectionRevision();
+    service.loadColorSchemes();
+    Workers.finish(true, "");
+    Workers.finish(true, [newPath, original, fallback].join("\\0") + "\\0");
+    check(service.selectionRevision() === selection, "refreshing the same source invalidated the pending download");
     const members = [{path: "Shared.json", url: "https://raw.githubusercontent.com/user's%20literal"}];
     service.downloadScheme("Shared", members, selection, result => calls.push(result.success));
     check(Workers.command().join("|").endsWith("scheme_files.py|install"), "install did not run the owned helper");
@@ -196,7 +200,11 @@ ShellRoot {
           Qt.quit();
         } else if (step === 3 && data) {
           // Read the output file as the consumer, after the light palette was saved.
-          const color = colorReader.adapter.mPrimary.toString();
+          colorReader.reload();
+          const text = colorReader.text();
+          if (!text)
+            return;
+          const color = JSON.parse(text).mPrimary.toLowerCase();
           if (color !== "#334455" && color !== "#aabbcc")
             return;
           check(color === "#334455", "dark-mode toggle applied the other same-name source: " + color);
@@ -215,10 +223,9 @@ ShellRoot {
   FileView {
     id: colorReader
     path: service.colorsJsonFilePath
-    watchChanges: true
-    onFileChanged: reload()
+    preload: false
+    blockAllReads: true
     printErrors: false
-    JsonAdapter { property color mPrimary: "#000000" }
   }
 }
 """
@@ -295,7 +302,8 @@ class ColorSchemeScan(unittest.TestCase):
                 run = subprocess.run(['qs', '-p', str(shell), '--no-color'], env=env,
                                      capture_output=True, text=True, timeout=20)
             except subprocess.TimeoutExpired as error:
-                self.fail(f'fixture did not settle: {error.stdout!r}\n{error.stderr!r}')
+                colors = (root / 'profile/colors.json').read_text()
+                self.fail(f'fixture did not settle; saved colors: {colors}\n{error.stdout!r}\n{error.stderr!r}')
             log = run.stdout + run.stderr
             self.assertEqual(run.returncode, 0, log)
             self.assertIn('SCAN PASS', log)
