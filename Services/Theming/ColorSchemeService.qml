@@ -4,11 +4,11 @@ import Qt.labs.folderlistmodel
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/OwnedProcess.js" as OwnedProcess
+import "SchemeSnapshot.js" as SchemeSnapshot
 import qs.Commons
 import qs.Services.Theming
 import qs.Services.UI
-import "../../Helpers/OwnedProcess.js" as OwnedProcess
-import "SchemeSnapshot.js" as SchemeSnapshot
 
 Singleton {
   id: root
@@ -31,6 +31,11 @@ Singleton {
   property int _schemeWriteVersion: 0
   property var _customSaveQueue: []
   property bool _savingCustom: false
+  property var _scanQueue: []
+  property bool _scanActive: false
+  property int _selectionRevision: 0
+  property string _selectedSchemePath: ""
+  property string _selectedSchemeKey: ""
 
   // All scheme consumers share the generator's Python colour math. Serialize
   // legacy derivation, cache by content, and hand out copies so editor changes
@@ -40,7 +45,9 @@ Singleton {
     try {
       prepared = SchemeSnapshot.prepare(data);
     } catch (error) {
-      prepared = {error: String(error)};
+      prepared = {
+        error: String(error)
+      };
     }
     if (prepared.error) {
       Logger.w("ColorScheme", "Scheme rejected:", prepared.error);
@@ -58,7 +65,10 @@ Singleton {
       complete(JSON.parse(JSON.stringify(_normalizedCache[key])));
       return;
     }
-    _normalizationQueue.push({key: key, complete: complete});
+    _normalizationQueue.push({
+                               key: key,
+                               complete: complete
+                             });
     _normalizeNext();
   }
 
@@ -115,6 +125,19 @@ Singleton {
 
   Connections {
     target: Settings.data.colorSchemes
+    function onPredefinedSchemeChanged() {
+      const key = Settings.data.colorSchemes.predefinedScheme;
+      if (key !== root._selectedSchemeKey) {
+        root._selectedSchemeKey = key;
+        root._selectedSchemePath = "";
+        root._selectionRevision++;
+        root._applyVersion++;
+      }
+    }
+    function onUseWallpaperColorsChanged() {
+      root._selectionRevision++;
+      root._applyVersion++;
+    }
     function onDarkModeChanged() {
       Logger.d("ColorScheme", "Detected dark mode change");
       if (!Settings.data.colorSchemes.useWallpaperColors && Settings.data.colorSchemes.predefinedScheme) {
@@ -138,16 +161,73 @@ Singleton {
     loadColorSchemes();
   }
 
-  function loadColorSchemes() {
-    Logger.d("ColorScheme", "Load colorScheme");
+  function loadColorSchemes(complete) {
+    _scanQueue.push({
+                      bundled: schemesDirectory,
+                      downloaded: downloadedSchemesDirectory,
+                      revision: _selectionRevision,
+                      complete: complete
+                    });
+    _scanNext();
+  }
+
+  function _scanNext() {
+    if (_scanActive || !_scanQueue.length)
+      return;
+    const request = _scanQueue.shift();
+    _scanActive = true;
     scanning = true;
-    schemes = [];
-    // Use find command to locate all scheme.json files in both directories
-    // First ensure the downloaded schemes directory exists
-    Quickshell.execDetached(["mkdir", "-p", downloadedSchemesDirectory]);
-    // Find in both preinstalled and downloaded directories
-    findProcess.command = ["find", "-L", schemesDirectory, downloadedSchemesDirectory, "-mindepth", "2", "-name", "*.json", "-type", "f"];
-    findProcess.running = true;
+    OwnedProcess.run(root, ["timeout", "30", "mkdir", "-p", "--", request.downloaded], null, function (result) {
+      if (!result.success) {
+        root._finishScan(request, result);
+        return;
+      }
+      OwnedProcess.run(root, ["timeout", "30", "find", "-L", request.bundled, request.downloaded, "-mindepth", "2", "-name", "*.json", "-type", "f", "-print0"], null, function (found) {
+        root._finishScan(request, found);
+      });
+    });
+  }
+
+  function _scanRank(path, downloaded) {
+    if (getBasename(path).toLowerCase() === "custom")
+      return 0;
+    return path.startsWith(downloaded + "/") ? 1 : 2;
+  }
+
+  function _finishScan(request, result) {
+    try {
+      if (result.success) {
+        const files = result.stdout.split("\0").filter(path => path.length > 0);
+        files.sort((a, b) => _scanRank(a, request.downloaded) - _scanRank(b, request.downloaded) || getBasename(a).toLowerCase().localeCompare(getBasename(b).toLowerCase()));
+        schemes = files;
+        Logger.d("ColorScheme", "Listed", schemes.length, "schemes");
+        if (request.revision === _selectionRevision)
+          _restoreScannedSelection();
+      } else {
+        Logger.e("ColorScheme", "Failed to find color scheme files:", result.stderr || result.error);
+      }
+      if (request.complete)
+        request.complete(result);
+    } finally {
+      _scanActive = false;
+      scanning = _scanQueue.length > 0;
+      Qt.callLater(_scanNext);
+    }
+  }
+
+  function _restoreScannedSelection() {
+    const settings = Settings.data.colorSchemes;
+    if (!settings.predefinedScheme)
+      return;
+    const path = _selectedSchemePath || resolveSchemePath(settings.predefinedScheme);
+    if (!schemes.includes(path))
+      return;
+    if (settings.useWallpaperColors) {
+      // Preserve the old absolute-setting normalization without applying it.
+      settings.predefinedScheme = getBasename(settings.predefinedScheme);
+      return;
+    }
+    _selectPredefinedPath(path);
   }
 
   function getBasename(path) {
@@ -156,7 +236,7 @@ Singleton {
     var chunks = path.split("/");
     // Get the filename without extension
     var filename = chunks[chunks.length - 1];
-    var schemeName = filename.replace(".json", "");
+    var schemeName = filename.replace(/\.json$/, "");
     // Convert back to display names for special cases
     if (schemeName === "Atmosphera-default") {
       return "Atmosphera (default)";
@@ -177,7 +257,7 @@ Singleton {
       return nameOrPath;
     }
     // Handle special cases for bundled schemes
-    var schemeName = nameOrPath.replace(".json", "");
+    var schemeName = nameOrPath.replace(/\.json$/, "");
     if (schemeName === "Atmosphera (default)") {
       schemeName = "Atmosphera-default";
     } else if (schemeName === "Atmosphera (legacy)") {
@@ -187,24 +267,38 @@ Singleton {
     } else if (schemeName === "Rose Pine") {
       schemeName = "Rosepine";
     }
-    // Check preinstalled directory first, then downloaded directory
-    var preinstalledPath = schemesDirectory + "/" + schemeName + "/" + schemeName + ".json";
-    var downloadedPath = downloadedSchemesDirectory + "/" + schemeName + "/" + schemeName + ".json";
-    // Try to find the scheme in the loaded schemes list to determine which directory it's in
-    for (var i = 0; i < schemes.length; i++) {
-      if (schemes[i].indexOf("/" + schemeName + "/") !== -1 || schemes[i].indexOf("/" + schemeName + ".json") !== -1) {
-        return schemes[i];
-      }
-    }
-    // Fallback: prefer preinstalled, then downloaded
-    return preinstalledPath;
+    const basename = getBasename(schemeName);
+    const found = schemes.find(path => getBasename(path) === basename);
+    return found || schemesDirectory + "/" + schemeName + "/" + schemeName + ".json";
   }
 
   function applyScheme(nameOrPath) {
+    const current = Settings.data.colorSchemes.predefinedScheme;
+    const path = nameOrPath === current && _selectedSchemePath ? _selectedSchemePath : resolveSchemePath(nameOrPath);
+    const exact = nameOrPath && (nameOrPath.includes("/") || schemes.includes(path));
+    _recordSelection(exact ? path : "", current);
+    _reloadScheme(path);
+  }
+
+  function _recordSelection(path, key) {
+    _selectedSchemeKey = key;
+    _selectedSchemePath = path;
+    return ++_selectionRevision;
+  }
+
+  function _selectPredefinedPath(path) {
+    const basename = getBasename(path);
+    const revision = _recordSelection(path, basename);
+    Settings.data.colorSchemes.predefinedScheme = basename;
+    if (_selectionRevision !== revision)
+      return false;
+    _reloadScheme(path);
+    return true;
+  }
+
+  function _reloadScheme(filePath) {
     _applyVersion++;
     _schemeWriteVersion = ++_writeVersion;
-    // Force reload by bouncing the path
-    var filePath = resolveSchemePath(nameOrPath);
     schemeReader.path = "";
     schemeReader.path = filePath;
   }
@@ -212,70 +306,15 @@ Singleton {
   function setPredefinedScheme(schemeName) {
     Logger.i("ColorScheme", "Attempting to set predefined scheme to:", schemeName);
 
-    var resolvedPath = resolveSchemePath(schemeName);
-    var basename = getBasename(schemeName);
-
-    // Check if the scheme actually exists in the loaded schemes list
-    var schemeExists = false;
-    for (var i = 0; i < schemes.length; i++) {
-      if (getBasename(schemes[i]) === basename) {
-        schemeExists = true;
-        break;
-      }
-    }
-
-    if (schemeExists) {
-      Settings.data.colorSchemes.predefinedScheme = basename;
-      applyScheme(schemeName);
-      ToastService.showNotice(I18n.tr("panels.color-scheme.title"), basename, "settings-color-scheme");
+    const resolvedPath = resolveSchemePath(schemeName);
+    const basename = getBasename(schemeName);
+    if (schemes.includes(resolvedPath)) {
+      if (_selectPredefinedPath(resolvedPath))
+        ToastService.showNotice(I18n.tr("panels.color-scheme.title"), basename, "settings-color-scheme");
     } else {
       Logger.e("ColorScheme", "Scheme not found:", schemeName);
       ToastService.showError(I18n.tr("panels.color-scheme.title"), `'${basename}' ` + I18n.tr("common.not-found"));
     }
-  }
-
-  Process {
-    id: findProcess
-    running: false
-
-    onExited: function (exitCode) {
-      if (exitCode === 0) {
-        var output = stdout.text.trim();
-        var files = output.split('\n').filter(function (line) {
-          return line.length > 0;
-        });
-        files.sort(function (a, b) {
-          var nameA = getBasename(a).toLowerCase();
-          var nameB = getBasename(b).toLowerCase();
-          if (nameA === "custom")
-            return -1;
-          if (nameB === "custom")
-            return 1;
-          return nameA.localeCompare(nameB);
-        });
-        schemes = files;
-        scanning = false;
-        Logger.d("ColorScheme", "Listed", schemes.length, "schemes");
-        // Normalize stored scheme to basename and re-apply if necessary
-        var stored = Settings.data.colorSchemes.predefinedScheme;
-        if (stored) {
-          var basename = getBasename(stored);
-          if (basename !== stored) {
-            Settings.data.colorSchemes.predefinedScheme = basename;
-          }
-          if (!Settings.data.colorSchemes.useWallpaperColors) {
-            applyScheme(basename);
-          }
-        }
-      } else {
-        Logger.e("ColorScheme", "Failed to find color scheme files");
-        schemes = [];
-        scanning = false;
-      }
-    }
-
-    stdout: StdioCollector {}
-    stderr: StdioCollector {}
   }
 
   // Internal loader to read a scheme file
@@ -324,7 +363,7 @@ Singleton {
     printErrors: false
     onSaved:
 
-    // Logger.i("ColorScheme", "Colors saved")
+      // Logger.i("ColorScheme", "Colors saved")
     {}
     JsonAdapter {
       id: out
@@ -389,7 +428,10 @@ Singleton {
   function saveCustomScheme(schemeData, complete) {
     // Take ownership at submission, including cache hits, and serialize the
     // whole normalize/write/ack transaction so completion order matches disk.
-    _customSaveQueue.push({data: JSON.parse(JSON.stringify(schemeData)), complete: complete});
+    _customSaveQueue.push({
+                            data: JSON.parse(JSON.stringify(schemeData)),
+                            complete: complete
+                          });
     _saveNextCustomScheme();
   }
 
