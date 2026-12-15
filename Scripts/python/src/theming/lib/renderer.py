@@ -1185,7 +1185,11 @@ class TemplateRenderer:
                 # (e.g. wallpaper palette tweak that doesn't affect terminal colors), the hook
                 # never ran and current-theme.conf never appears — while predefined schemes
                 # usually change bytes so hooks always run. Force hooks when that include is missing.
-                force_hooks = name == "kitty" and self._kitty_needs_current_theme_link(out_path)
+                # Nano renders a seed. Its separate, idempotent hook repairs the
+                # live nanorc even when that seed did not need to be rewritten.
+                force_hooks = name.startswith("nano_") or (
+                    name == "kitty" and self._kitty_needs_current_theme_link(out_path)
+                )
                 if not wrote and not force_hooks:
                     continue
 
