@@ -49,7 +49,7 @@ Scope {
       cacheDir: cacheDir,
       effects: attempt
     };
-    const command = ["timeout", "--kill-after=5s", "90s", "python3", "-B", Quickshell.shellDir + "/Scripts/python/src/settings/migration_effects.py"];
+    const command = ["python3", "-B", Quickshell.shellDir + "/Scripts/python/src/settings/migration_effects.py"];
     const child = OwnedProcess.run(root, command, JSON.stringify(request), finished);
     // FailedToStart may settle synchronously before run() returns.
     if (state.active === attempt)

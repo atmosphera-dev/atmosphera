@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Run legacy Settings effects under one durable, state-directory ledger."""
 
+import ctypes
 import errno
 import fcntl
+from functools import partial
 import json
 import os
 from pathlib import Path
+import signal
 import stat
 import subprocess
 import sys
@@ -30,6 +33,7 @@ GENERATED_PAM = (
 )
 LEDGER = "migration-effects.json"
 FILE_FLAGS = os.O_NOFOLLOW | os.O_NONBLOCK
+PR_SET_PDEATHSIG = 1
 
 
 def read_request(request):
@@ -67,6 +71,14 @@ def open_regular(path, flags):
     return os.fdopen(fd, "r+b" if flags & os.O_RDWR else "rb")
 
 
+def sync_directory(path):
+    directory = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
 def read_ledger(state):
     try:
         with open_regular(state / LEDGER, os.O_RDONLY) as stream:
@@ -76,6 +88,8 @@ def read_ledger(state):
     completed = ledger.get("completed") if isinstance(ledger, dict) else None
     if not isinstance(completed, list) or any(not isinstance(effect, str) or not effect for effect in completed):
         raise ValueError("Invalid migration effects ledger")
+    # The previous worker can have replaced the ledger before its sync failed.
+    sync_directory(state)
     return completed
 
 
@@ -89,16 +103,12 @@ def write_ledger(state, completed):
             stream.flush()
             os.fsync(stream.fileno())
             os.replace(temporary, state / LEDGER)
-            directory = os.open(state, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(directory)
-            finally:
-                os.close(directory)
+            sync_directory(state)
         finally:
             temporary.unlink(missing_ok=True)
 
 
-def unlink_regular(name, *, directory=None, expected=None):
+def unlink_regular(name, *, directory, expected=None):
     try:
         before = os.stat(name, dir_fd=directory, follow_symlinks=False)
         if not stat.S_ISREG(before.st_mode):
@@ -116,6 +126,19 @@ def unlink_regular(name, *, directory=None, expected=None):
         pass
 
 
+def clear_cache_file(cache, name):
+    try:
+        directory = os.open(cache, os.O_RDONLY | os.O_DIRECTORY)
+    except FileNotFoundError:
+        return
+    try:
+        unlink_regular(name, directory=directory)
+        # Missing on retry can mean a prior unlink whose sync failed.
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
 def remove_pam(config):
     try:
         parent = os.open(config, os.O_RDONLY | os.O_DIRECTORY)
@@ -125,9 +148,11 @@ def remove_pam(config):
         try:
             pam = os.open("pam", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
         except (FileNotFoundError, NotADirectoryError):
+            os.fsync(parent)
             return
         try:
             unlink_regular("password.conf", directory=pam, expected=GENERATED_PAM)
+            os.fsync(pam)
             try:
                 current = os.stat("pam", dir_fd=parent, follow_symlinks=False)
                 if os.path.samestat(current, os.fstat(pam)):
@@ -135,10 +160,21 @@ def remove_pam(config):
             except OSError as error:
                 if error.errno not in (errno.ENOENT, errno.ENOTEMPTY, errno.EEXIST):
                     raise
+            os.fsync(parent)
         finally:
             os.close(pam)
     finally:
         os.close(parent)
+
+
+def retire_with_parent(parent):
+    # Only the palette child calls this, before exec. Check for the owner
+    # exiting before the kernel could arm delivery of the parent-death signal.
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0) != 0:
+        raise OSError(ctypes.get_errno(), "Could not bind palette child lifetime")
+    if os.getppid() != parent:
+        os._exit(1)
 
 
 def run_effect(version, config, cache):
@@ -149,13 +185,16 @@ def run_effect(version, config, cache):
         case 46:
             remove_pam(config)
         case 47:
-            unlink_regular(cache / "network_stats.json")
+            clear_cache_file(cache, "network_stats.json")
         case 49:
-            unlink_regular(cache / "launcher_app_usage.json")
+            clear_cache_file(cache, "launcher_app_usage.json")
         case 56:
             script = Path(__file__).resolve().parents[1] / "theming/migrate-colorschemes.py"
+            # This single-threaded worker is the direct child Quickshell owns.
+            # Both its normal deadline and hard owner teardown retire the palette.
             subprocess.run([sys.executable, "-B", str(script), str(config)], check=True,
-                           timeout=60, stdout=sys.stderr)
+                           timeout=60, stdout=sys.stderr,
+                           preexec_fn=partial(retire_with_parent, os.getpid()))
 
 
 def apply_effects(state, config, cache, effects, outcomes):
@@ -165,16 +204,22 @@ def apply_effects(state, config, cache, effects, outcomes):
         completed = read_ledger(state)
         for version, effect_id in effects:
             outcome = {"effectId": effect_id, "status": "already-completed"}
-            if effect_id not in completed:
-                try:
-                    run_effect(version, config, cache)
-                    updated = [*completed, effect_id]
-                    write_ledger(state, updated)
-                    completed = updated
-                    outcome["status"] = "completed"
-                except (OSError, subprocess.SubprocessError) as error:
-                    outcome.update(status="retry", error=str(error))
             outcomes.append(outcome)
+            if effect_id in completed:
+                continue
+            try:
+                run_effect(version, config, cache)
+            except (OSError, subprocess.SubprocessError) as error:
+                outcome.update(status="retry", error=str(error))
+                continue
+            updated = [*completed, effect_id]
+            try:
+                write_ledger(state, updated)
+            except OSError as error:
+                outcome.update(status="retry", error=str(error))
+                break
+            completed = updated
+            outcome["status"] = "completed"
     return "retry" if any(row["status"] == "retry" for row in outcomes) else "complete"
 
 
@@ -196,4 +241,5 @@ def main():
 
 
 if __name__ == "__main__":
+    signal.alarm(90)
     sys.exit(main())

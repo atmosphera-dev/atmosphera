@@ -138,14 +138,47 @@ class SchemeMigration(unittest.TestCase):
     def test_transient_network_failures_and_http_5xx_keep_original_bytes(self):
         path = self.write_scheme('Old Theme', LOCAL)
         before = path.read_bytes()
-        for error in (TimeoutError(), URLError('DNS failed'), IncompleteRead(b''), http_error(503)):
+        for error in (TimeoutError(), URLError('DNS failed'), IncompleteRead(b''), http_error(503), http_error(429)):
             with self.subTest(error=error):
                 self.remote = error
                 self.assertNotEqual(self.run_migration(), 0)
                 self.assertEqual(path.read_bytes(), before)
-        self.fetch.side_effect = TimeoutError('registry')
-        self.assertNotEqual(self.run_migration(), 0)
+        for error in (TimeoutError('registry'), http_error(429)):
+            with self.subTest(registry_error=error):
+                self.fetch.side_effect = error
+                self.assertNotEqual(self.run_migration(), 0)
+                self.assertEqual(path.read_bytes(), before)
+
+    def test_local_read_failures_stay_pending(self):
+        path = self.write_scheme('Old Theme', LOCAL)
+        before = path.read_bytes()
+        fault = OSError(errno.EIO, 'fixture read failure')
+        with patch.object(Path, 'iterdir', side_effect=fault):
+            self.assertNotEqual(self.run_migration(), 0)
+        with patch.object(Path, 'read_bytes', side_effect=fault):
+            self.assertNotEqual(self.run_migration(), 0)
+        self.fetch.assert_not_called()
         self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(self.run_migration(), 0)
+
+    def test_failed_directory_sync_is_retried_without_rewriting_palette(self):
+        path = self.write_scheme('Old Theme', LOCAL)
+        fsync = os.fsync
+
+        def sync_after_publish(fd):
+            if Path(os.readlink(f'/proc/self/fd/{fd}')) == path.parent:
+                if not migration.terminal_missing(json.loads(path.read_bytes())):
+                    raise OSError(errno.EIO, 'fixture palette directory sync failure')
+            fsync(fd)
+
+        with patch.object(migration.os, 'fsync', side_effect=sync_after_publish):
+            self.assertNotEqual(self.run_migration(), 0)
+            before = path.stat().st_ino, path.read_bytes()
+            self.fetch.reset_mock()
+            self.assertNotEqual(self.run_migration(), 0)
+        self.assertEqual(self.run_migration(), 0)
+        self.assertEqual((path.stat().st_ino, path.read_bytes()), before)
+        self.fetch.assert_not_called()
 
     def test_publish_follows_links_preserves_mode_and_retries_write_failures(self):
         path = self.write_scheme('Old Theme', LOCAL)

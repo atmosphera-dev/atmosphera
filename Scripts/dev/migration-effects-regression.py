@@ -2,13 +2,19 @@
 """Exercise migration effects through production Settings and its worker."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
+import errno
+import importlib.util
+from io import StringIO
 import json
 import os
 from pathlib import Path
+import select
+import signal
 import subprocess
 from tempfile import TemporaryDirectory
 import time
+from unittest.mock import patch
 
 from workspace_guard import require_disk_backed_paths
 
@@ -357,6 +363,94 @@ def check_shared_ledger(source, directory):
     print("PASS shared ledger: concurrent workers serialized with a read-only config directory")
 
 
+def check_retirement(source, directory, output):
+    env = profile(directory)
+    started = directory / "palette-pid"
+    palette = source / "Scripts/python/src/theming/migrate-colorschemes.py"
+    original = palette.read_bytes()
+    palette.write_text(
+        "import os, signal\n"
+        "from pathlib import Path\n"
+        f"Path({str(started)!r}).write_text(str(os.getpid()))\n"
+        "signal.pause()\n"
+    )
+    guard = None
+    log = output / "retirement.log"
+    try:
+        with cold_start(source, directory, env, log) as process:
+            await_event(process, log, lambda _text: started.exists() and started.stat().st_size > 0)
+            guard = os.pidfd_open(int(started.read_text()))
+        with select.epoll() as waiter:
+            waiter.register(guard, select.EPOLLIN)
+            assert waiter.poll(5), "Palette subprocess remained alive after its Settings owner exited"
+    finally:
+        palette.write_bytes(original)
+        if guard is not None:
+            try:
+                signal.pidfd_send_signal(guard, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            os.close(guard)
+    print("PASS retirement: quitting Settings ended its blocked palette subprocess")
+
+
+def check_durability(source, directory):
+    env = profile(directory)
+    worker_path = source / "Scripts/python/src/settings/migration_effects.py"
+    spec = importlib.util.spec_from_file_location("migration_effects_worker", worker_path)
+    worker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(worker)
+    config, cache, state = (directory / leaf for leaf in ("config", "cache", "state"))
+    request = (state, config, cache)
+    ledger = state / "migration-effects.json"
+    jobs = list(zip((47, 49), EFFECT_IDS[3:5]))
+    network = cache / "network_stats.json"
+    launcher = cache / "launcher_app_usage.json"
+    network.write_text("legacy")
+    launcher.write_text("legacy")
+    real_fsync = os.fsync
+
+    def fault_at(directory, success):
+        def record(fd):
+            target = Path(os.readlink(f"/proc/self/fd/{fd}"))
+            if target == directory:
+                raise OSError(errno.EIO, "fixture directory sync failure")
+            if success is not None:
+                success.append(target)
+            real_fsync(fd)
+        return record
+
+    with patch.object(worker.os, "fsync", side_effect=fault_at(cache, None)):
+        assert worker.apply_effects(*request, jobs[:1], []) == "retry", "effect dir failure was acknowledged"
+    assert not network.exists() and not ledger.exists()
+
+    synced = []
+    with patch.object(worker.os, "fsync", side_effect=fault_at(state, synced)):
+        assert worker.apply_effects(*request, jobs, []) == "retry"
+        assert cache in synced, "retry did not resync an already-absent cache entry"
+        assert json.loads(ledger.read_bytes())["completed"] == EFFECT_IDS[3:4]
+        assert launcher.exists(), "continued after ledger publication failed"
+        payload = {"stateDir": str(state), "configDir": str(config), "cacheDir": str(cache),
+                   "effects": [{"effectId": EFFECT_IDS[3], "version": 47, "action": EFFECTS[47]}]}
+        receipt = StringIO()
+        with patch.object(worker.sys, "stdin", StringIO(json.dumps(payload))), redirect_stdout(receipt):
+            assert worker.main() == 1, "acknowledged an unsynced ledger"
+        assert json.loads(receipt.getvalue())["status"] == "retry"
+    assert launcher.exists()
+    assert run_worker(source, env, (47, 49))["status"] == "complete"
+    assert not launcher.exists() and json.loads(ledger.read_bytes())["completed"] == EFFECT_IDS[3:5]
+
+    pam = config / "pam"
+    pam.mkdir()
+    (pam / "password.conf").write_bytes(PAM)
+    synced.clear()
+    with patch.object(worker.os, "fsync", side_effect=fault_at(None, synced)):
+        assert worker.apply_effects(*request, [(46, EFFECT_IDS[2])], []) == "complete"
+    assert synced.index(pam) < synced.index(config) < len(synced) - 1 and synced[-1] == state
+    assert not pam.exists()
+    print("PASS durability: effect directories settle before ledger acknowledgement and retry")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=Path(__file__).resolve().parents[2])
@@ -374,6 +468,8 @@ def main():
         check_queue(source, work / "queue", args.output)
         check_file_effects(source, work / "worker")
         check_shared_ledger(source, work / "shared")
+        check_retirement(source, work / "retire", args.output)
+        check_durability(source, work / "durability")
 
 
 if __name__ == "__main__":
