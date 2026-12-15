@@ -43,6 +43,7 @@ Item {
   property string widgetId: ""
   property string section: ""
   property int sectionWidgetIndex: -1
+  property int visualWidgetIndex: -1
   property int sectionWidgetsCount: 0
 
   property var widgetMetadata: BarWidgetRegistry.widgetMetadata[widgetId] ?? {}
