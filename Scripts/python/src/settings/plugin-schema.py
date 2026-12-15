@@ -5,10 +5,14 @@ Never infer public fields from user files or defaults. Old finite versions may
 use the host's exact-version overlay; their original files remain user-owned.
 """
 import argparse
+import fcntl
 import importlib.util
 import hashlib
 import json
+import os
 from pathlib import Path
+import stat
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[4]
 spec = importlib.util.spec_from_file_location('settings_schema', Path(__file__).with_name('schema_declarations.py'))
@@ -263,6 +267,64 @@ def compile_store(manifest, overlays, plugin_directory, user_file, config_file, 
     return text+'  ]\n}\n'
 
 
+def publish_runtime_store(cache_root, text):
+    """Publish a complete content-addressed directory before Qt imports it."""
+    try:
+        cache_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    except FileExistsError as error:
+        raise ValueError('schema cache root must be a directory') from error
+    if not stat.S_ISDIR(cache_root.lstat().st_mode):
+        raise ValueError('schema cache root must be a directory')
+
+    expected = text.encode('utf-8')
+    target = cache_root / hashlib.sha256(expected).hexdigest()
+    path = target / 'Store.qml'
+    lock_fd = os.open(cache_root / '.schema.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(lock_fd, 'rb') as lock:
+        if not stat.S_ISREG(os.fstat(lock.fileno()).st_mode):
+            raise ValueError('schema cache lock must be a regular file')
+        fcntl.flock(lock, fcntl.LOCK_EX)
+
+        try:
+            target_mode = target.lstat().st_mode
+        except FileNotFoundError:
+            target_mode = None
+        if target_mode is not None:
+            if not stat.S_ISDIR(target_mode):
+                raise ValueError('immutable schema cache target must be a directory')
+            entries = list(target.iterdir())
+            if entries:
+                if entries != [path] or not stat.S_ISREG(path.lstat().st_mode):
+                    raise ValueError('immutable schema cache contains unexpected entries')
+                if path.read_bytes() == expected:
+                    return path
+
+        stage = Path(tempfile.mkdtemp(prefix='.stage-', dir=cache_root))
+        staged_file = stage / path.name
+        try:
+            fd = os.open(staged_file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            with os.fdopen(fd, 'wb') as stream:
+                stream.write(expected)
+                stream.flush()
+                os.fsync(stream.fileno())
+            if target_mode is not None:
+                # Move only the recognized incomplete cache out of the way.
+                stale = Path(tempfile.mkdtemp(prefix='.stale-', dir=cache_root))
+                try:
+                    os.rename(target, stale)
+                except OSError:
+                    stale.rmdir()
+                    raise
+                (stale / path.name).unlink(missing_ok=True)
+                stale.rmdir()
+            os.rename(stage, target)
+        finally:
+            if stage.is_dir():
+                staged_file.unlink(missing_ok=True)
+                stage.rmdir()
+        return path
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--manifest', type=Path, required=True)
@@ -288,19 +350,7 @@ def main():
                 raise ValueError('runtime store requires absolute declared paths')
             text = compile_store(manifest, overlays, args.plugin_directory, args.user_file,
                                  args.config_file, args.evidence_directory, args.legacy_file)
-            # Qt caches a complete imported directory listing. Keep each
-            # immutable declaration in its own complete directory before its
-            # first import; loading another plugin never mutates that listing.
-            directory = args.runtime_store/hashlib.sha256(text.encode()).hexdigest()
-            directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-            path = directory/'Store.qml'
-            if path.exists():
-                if path.read_text() != text:
-                    raise ValueError('immutable schema cache mismatch')
-            else:
-                with path.open('x') as stream:
-                    stream.write(text)
-                path.chmod(0o600)
+            path = publish_runtime_store(args.runtime_store, text)
             print(json.dumps({'file': str(path)}))
             return
         if not args.output:
