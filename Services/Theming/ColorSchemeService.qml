@@ -198,7 +198,7 @@ Singleton {
     if (settings.useWallpaperColors) {
       settings.predefinedScheme = name;
     } else {
-      _selectPredefinedPath(schemesDirectory + "/" + name + "/" + name + ".json");
+      _selectPredefinedPath(schemesDirectory + "/" + name + "/" + name + ".json", true);
     }
   }
 
@@ -297,14 +297,16 @@ Singleton {
       return;
     if (settings.useWallpaperColors) {
       // Preserve the old absolute-setting normalization without applying it.
-      settings.predefinedScheme = getBasename(settings.predefinedScheme);
+      const normalized = getBasename(settings.predefinedScheme);
+      if (_needsPredefinedSchemeWrite(settings.predefinedScheme, normalized, false))
+        settings.predefinedScheme = normalized;
       return;
     }
     // Refreshing a source we already own is not another user selection.
     if (_selectedSchemePath)
       _reloadScheme(path);
     else
-      _selectPredefinedPath(path);
+      _selectPredefinedPath(path, false);
   }
 
   function getBasename(path) {
@@ -365,10 +367,16 @@ Singleton {
     return ++_selectionRevision;
   }
 
-  function _selectPredefinedPath(path) {
+  function _needsPredefinedSchemeWrite(current, normalized, explicitWrite) {
+    return !!explicitWrite || current !== normalized;
+  }
+
+  function _selectPredefinedPath(path, explicitWrite) {
     const basename = getBasename(path);
     const revision = _recordSelection(path, basename);
-    Settings.data.colorSchemes.predefinedScheme = basename;
+    const settings = Settings.data.colorSchemes;
+    if (_needsPredefinedSchemeWrite(settings.predefinedScheme, basename, explicitWrite))
+      settings.predefinedScheme = basename;
     if (_selectionRevision !== revision)
       return false;
     _reloadScheme(path);
@@ -388,7 +396,7 @@ Singleton {
     const resolvedPath = resolveSchemePath(schemeName);
     const basename = getBasename(schemeName);
     if (schemes.includes(resolvedPath)) {
-      if (_selectPredefinedPath(resolvedPath))
+      if (_selectPredefinedPath(resolvedPath, true))
         ToastService.showNotice(I18n.tr("panels.color-scheme.title"), basename, "settings-color-scheme");
     } else {
       Logger.e("ColorScheme", "Scheme not found:", schemeName);

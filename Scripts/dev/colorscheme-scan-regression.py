@@ -40,6 +40,48 @@ QtObject {
 }
 """
 
+PERSISTENCE_SETTINGS = """
+import ConfigQml 1.0
+import Quickshell
+
+Singleton {
+  id: root
+  readonly property string configDir: Quickshell.shellDir + "/profile/"
+  readonly property alias store: owner
+  readonly property var data: owner.values
+
+  function getDefaultValue(path) {
+    if (path === "colorSchemes.predefinedScheme")
+      return Quickshell.env("SCAN_DEFAULT");
+    return undefined;
+  }
+
+  SettingsSources {
+    id: routes
+    settingsFile: root.configDir + "settings.json"
+    overridesDirectory: root.configDir + "settings"
+  }
+
+  ConfigStore {
+    id: owner
+    autoSave: false
+    evidenceDirectory: root.configDir + "evidence"
+    schema: SettingsSchema {
+      homeDirectory: "/inert/home"
+      defaultFont: "Test Sans"
+      fixedFont: "Test Mono"
+    }
+    sources: routes.sources
+    onStatusChanged: {
+      if (status === ConfigStore.Error) {
+        console.error("SCAN FAIL: settings initialization: " + error);
+        Qt.exit(1);
+      }
+    }
+  }
+}
+"""
+
 OWNED = """
 .pragma library
 var pending = [];
@@ -92,6 +134,17 @@ ShellRoot {
   }
 
   function beginScenario() {
+    if (scenario === "write-policy") {
+      checkWritePolicy();
+      console.log("SCAN PASS");
+      Qt.quit();
+      return;
+    }
+    if (scenario.startsWith("persistence-")) {
+      if (Settings.store.ready)
+        checkPersistence();
+      return;
+    }
     if (scenario === "inventory-feedback") {
       checkInventoryFeedback();
       console.log("SCAN PASS");
@@ -143,6 +196,41 @@ ShellRoot {
     step = 1;
   }
 
+  function checkWritePolicy() {
+    check(!service._needsPredefinedSchemeWrite(defaultName, defaultName, false),
+      "restoring an unchanged name requests a write");
+    check(service._needsPredefinedSchemeWrite(fallback, defaultName, false),
+      "normalizing a legacy path must request a write");
+    check(service._needsPredefinedSchemeWrite(defaultName, defaultName, true),
+      "an explicit selection must request a write even when the name matches");
+  }
+
+  function checkPersistence() {
+    step = 6;
+    const legacy = scenario === "persistence-legacy";
+    const explicit = scenario === "persistence-explicit";
+    check(Settings.data.colorSchemes.predefinedScheme === (legacy ? fallback : defaultName),
+      "fixture did not load the expected initial setting");
+    check(Settings.data.colorSchemes.useWallpaperColors === (Quickshell.env("SCAN_WALLPAPER_COLORS") === "1"),
+      "fixture did not load the expected wallpaper mode");
+    service.loadColorSchemes(undefined, !explicit);
+    Workers.finish(true, "");
+    Workers.finish(true, fallback + "\\0");
+    check(service.schemes.includes(fallback), "scan did not discover the expected palette");
+    if (explicit)
+      service.setPredefinedScheme(defaultName);
+    // Wait for the settings worker to settle before inspecting its output file.
+    Settings.store.save(result => {
+      if (result.status !== "saved" && result.status !== "nothing_to_save") {
+        console.error("SCAN FAIL: settings save returned " + JSON.stringify(result));
+        Qt.exit(1);
+        return;
+      }
+      console.log("SCAN PASS");
+      Qt.quit();
+    });
+  }
+
   function inspectListing(items, results) {
     getAllFilesRecursive({}, items, [], null, success => results.push(success));
   }
@@ -172,6 +260,12 @@ ShellRoot {
     check(service.scanning, "scanning cleared while a request was queued");
     checkInventory();
     step = 2;
+  }
+
+  function readSavedPrimary() {
+    colorReader.reload();
+    const text = colorReader.text();
+    return text ? JSON.parse(text).mPrimary.toLowerCase() : "";
   }
 
   function checkInventory() {
@@ -258,6 +352,9 @@ ShellRoot {
           root.beginScenario();
         } else if (step === 1 && data) {
           check(data.light.mPrimary === "#334455", "wrong explicitly selected source");
+          // Wait for the chosen dark palette to reach disk before changing mode.
+          if (root.readSavedPrimary() !== "#112233")
+            return;
           Settings.data.colorSchemes.darkMode = false;
           step = 3;
         } else if (step === 4 && data) {
@@ -278,11 +375,7 @@ ShellRoot {
           Qt.quit();
         } else if (step === 3 && data) {
           // Read the output file as the consumer, after the light palette was saved.
-          colorReader.reload();
-          const text = colorReader.text();
-          if (!text)
-            return;
-          const color = JSON.parse(text).mPrimary.toLowerCase();
+          const color = root.readSavedPrimary();
           if (color !== "#334455" && color !== "#aabbcc")
             return;
           check(color === "#334455", "dark-mode toggle applied the other same-name source: " + color);
@@ -321,15 +414,25 @@ def create_shell(root, case, default_name):
     singleton(theming, 'ColorSchemeService',
               (THEMING / 'ColorSchemeService.qml').read_text().removeprefix('pragma Singleton\n'))
     shutil.copy2(THEMING / 'SchemeSnapshot.js', theming)
-    singleton(root / 'Commons', 'Settings', SETTINGS)
+    commons = root / 'Commons'
+    if case.startswith('persistence-'):
+        singleton(commons, 'Settings', PERSISTENCE_SETTINGS)
+        with (commons / 'qmldir').open('a') as module:
+            for name in ('SettingsSchema', 'SettingsSources'):
+                shutil.copy2(ROOT / 'Commons' / f'{name}.qml', commons)
+                module.write(f'{name} 1.0 {name}.qml\n')
+    else:
+        singleton(commons, 'Settings', SETTINGS)
     singleton(root / 'Commons', 'Logger', 'import QtQuick\nQtObject {'
               'function i(a,b,c) {} function d(a,b,c) {} '
               'function e(a,b,c,d) {} function w(a,b,c) {} }')
     singleton(root / 'Commons', 'I18n', 'import QtQuick\nQtObject { function tr(s) { return s } }')
     singleton(root / 'Services/UI', 'ToastService', 'import QtQuick\nQtObject {'
               'function showNotice(a,b,c,d) {} function showError(a,b) {} }')
-    for name in ('AppThemeService', 'TemplateProcessor'):
-        singleton(theming, name, 'import QtQuick\nQtObject {}')
+    singleton(theming, 'AppThemeService', 'import QtQuick\nQtObject {'
+              'function generateFromPredefinedScheme(scheme) {} }')
+    singleton(theming, 'TemplateProcessor', 'import QtQuick\nQtObject {'
+              'function isTemplateEnabled(name) { return true } }')
     (root / 'Helpers').mkdir()
     if case == 'real':
         for name in ('OwnedProcess.js', 'OwnedProcessChild.qml'):
@@ -370,7 +473,7 @@ def create_shell(root, case, default_name):
 
 
 class ColorSchemeScan(unittest.TestCase):
-    def run_case(self, case):
+    def run_case(self, case, wallpaper_colors=False):
         require_disk_backed_paths(os.environ.get('TMPDIR', ''))
         with TemporaryDirectory(dir=os.environ['TMPDIR']) as temp:
             root = Path(temp)
@@ -378,10 +481,20 @@ class ColorSchemeScan(unittest.TestCase):
                 (root / name).mkdir(mode=0o700)
             default_name = json.loads((ROOT / 'Configs/defaults.json').read_text())['colorSchemes']['predefinedScheme']
             shell = create_shell(root, case, default_name)
+            if case.startswith('persistence-'):
+                settings = {}
+                if not wallpaper_colors:
+                    settings['useWallpaperColors'] = False
+                if case == 'persistence-legacy':
+                    path = root / 'Assets/ColorScheme' / default_name / f'{default_name}.json'
+                    settings['predefinedScheme'] = str(path)
+                if settings:
+                    (root / 'profile/settings.json').write_text(json.dumps({'colorSchemes': settings}))
             env = dict(os.environ, QT_QPA_PLATFORM='offscreen', HOME=str(root / 'home'),
                        XDG_RUNTIME_DIR=str(root / 'runtime'), XDG_CACHE_HOME=str(root / 'cache'),
                        XDG_STATE_HOME=str(root / 'state'), XDG_DATA_HOME=str(root / 'data'),
-                       SCAN_CASE=case, SCAN_DEFAULT=default_name)
+                       SCAN_CASE=case, SCAN_DEFAULT=default_name,
+                       SCAN_WALLPAPER_COLORS=str(int(wallpaper_colors)))
             try:
                 run = subprocess.run(['qs', '-p', str(shell), '--no-color'], env=env,
                                      capture_output=True, text=True, timeout=20)
@@ -391,6 +504,27 @@ class ColorSchemeScan(unittest.TestCase):
             log = run.stdout + run.stderr
             self.assertEqual(run.returncode, 0, log)
             self.assertIn('SCAN PASS', log)
+            if case.startswith('persistence-'):
+                override = root / 'profile/settings/colorSchemes.json'
+                if case == 'persistence-default':
+                    self.assertFalse(override.exists(), 'startup created a colorSchemes.json override')
+                else:
+                    self.assertTrue(override.is_file(), f'{case} did not write a colorSchemes.json override')
+                    self.assertEqual(json.loads(override.read_text()), {'predefinedScheme': default_name})
+
+    def test_predefined_scheme_write_policy(self):
+        self.run_case('write-policy')
+
+    def test_startup_does_not_author_default_predefined_scheme(self):
+        for wallpaper_colors in (False, True):
+            with self.subTest(wallpaper_colors=wallpaper_colors):
+                self.run_case('persistence-default', wallpaper_colors)
+
+    def test_startup_persists_legacy_path_normalization(self):
+        self.run_case('persistence-legacy', wallpaper_colors=True)
+
+    def test_explicit_same_name_selection_persists(self):
+        self.run_case('persistence-explicit')
 
     def test_same_name_selection_survives_dark_mode_change(self):
         self.run_case('selection')
