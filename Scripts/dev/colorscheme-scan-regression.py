@@ -20,6 +20,11 @@ import QtQuick
 import Quickshell
 QtObject {
   property string configDir: Quickshell.shellDir + "/profile/"
+  function getDefaultValue(path) {
+    if (path === "colorSchemes.predefinedScheme")
+      return Quickshell.env("SCAN_DEFAULT");
+    return undefined;
+  }
   property QtObject data: QtObject {
     property QtObject colorSchemes: QtObject {
       property bool darkMode: true
@@ -39,9 +44,7 @@ OWNED = """
 .pragma library
 var pending = [];
 function run(parent, command, input, complete) {
-    if (input !== null)
-        throw new Error("scan sent an unexpected stdin payload");
-    pending.push({command: command, complete: complete});
+    pending.push({command: command, input: input, complete: complete});
 }
 function command() {
     if (pending.length !== 1)
@@ -71,6 +74,8 @@ ShellRoot {
   readonly property string original: bundled + "/Shared/Shared.json"
   readonly property string custom: downloaded + "/Custom/Custom.json"
   readonly property string newline: downloaded + "/Theme\\nName/Theme\\nName.json"
+  readonly property string defaultName: Settings.getDefaultValue("colorSchemes.predefinedScheme")
+  readonly property string fallback: bundled + "/" + defaultName + "/" + defaultName + ".json"
   readonly property var files: [original, newPath, newline, custom]
   readonly property string scenario: Quickshell.env("SCAN_CASE")
   property var calls: []
@@ -82,6 +87,13 @@ ShellRoot {
   }
 
   function beginScenario() {
+    if (scenario === "mutations") {
+      fixture.checkMutations();
+      console.log("SCAN PASS");
+      step = 6;
+      Qt.quit();
+      return;
+    }
     if (scenario === "real") {
       service.loadColorSchemes();
       step = 5;
@@ -92,6 +104,7 @@ ShellRoot {
       service.loadColorSchemes(result => calls.push(result.success));
       service.loadColorSchemes(result => calls.push(result.success));
       check(service.scanning, "scan did not enter running state");
+      check(Workers.pending[0].input === null, "scan sent an unexpected stdin payload");
       check(Workers.command().slice(-4).join("|") === "mkdir|-p|--|" + downloaded,
         "first stage was not mkdir for downloaded schemes");
       Workers.finish(true, "");
@@ -118,7 +131,38 @@ ShellRoot {
 
   function checkInventory() {
     check(service.schemes[0] === custom && service.schemes[1] === newPath
-      && service.schemes.includes(newline), "incorrect result ordering or filename parsing");
+      && service.schemes.includes(newline)
+      && !service.schemes.some(path => path.includes(".atmosphera-scheme-stage-"))
+      && !service.schemes.includes(downloaded + "/loose.json"),
+      "incorrect result ordering, staging visibility or filename parsing");
+  }
+
+  function checkMutations() {
+    service.schemes = [newPath, original, fallback];
+    service.setPredefinedScheme(original);
+    const selection = service.selectionRevision();
+    const members = [{path: "Shared.json", url: "https://raw.githubusercontent.com/user's%20literal"}];
+    service.downloadScheme("Shared", members, selection, result => calls.push(result.success));
+    check(Workers.command().join("|").endsWith("scheme_files.py|install"), "install did not run the owned helper");
+    const request = JSON.parse(Workers.pending[0].input);
+    check(request.root === downloaded && request.name === "Shared" && request.files[0].url === members[0].url,
+      "download request did not preserve the literal input");
+    service.setPredefinedScheme(fallback);
+    Workers.finish(true, "");
+    Workers.finish(true, "");
+    Workers.finish(true, [newPath, original, fallback].join("\\0") + "\\0");
+    check(Settings.data.colorSchemes.predefinedScheme === defaultName,
+      "download completion overwrote a newer selection");
+
+    service.setPredefinedScheme(newPath);
+    service.deleteScheme("Shared", result => calls.push(result.success));
+    check(Workers.command().join("|").endsWith("scheme_files.py|delete"), "delete did not run the owned helper");
+    check(JSON.parse(Workers.pending[0].input).name === "Shared", "delete did not submit its name as data");
+    Workers.finish(true, "");
+    Workers.finish(true, "");
+    Workers.finish(true, [original, fallback].join("\\0") + "\\0");
+    check(Settings.data.colorSchemes.predefinedScheme === defaultName
+      && calls.join(",") === "true,true", "delete did not settle or restore the default");
   }
 
   Timer {
@@ -187,7 +231,7 @@ def singleton(directory, name, qml):
     (directory / f'{name}.qml').write_text('pragma Singleton\n' + qml)
 
 
-def create_shell(root, case):
+def create_shell(root, case, default_name):
     theming = root / 'Services/Theming'
     singleton(theming, 'ColorSchemeService',
               (THEMING / 'ColorSchemeService.qml').read_text().removeprefix('pragma Singleton\n'))
@@ -222,6 +266,14 @@ def create_shell(root, case):
         path = root / 'profile/colorschemes' / name / f'{name}.json'
         path.parent.mkdir()
         path.write_text(palette_text)
+    if case == 'real':
+        path = root / 'profile/colorschemes/.atmosphera-scheme-stage-fixture/ready/Private.json'
+        path.parent.mkdir(parents=True)
+        path.write_text(palette_text)
+        (root / 'profile/colorschemes/loose.json').write_text(palette_text)
+    fallback = root / 'Assets/ColorScheme' / default_name / f'{default_name}.json'
+    fallback.parent.mkdir()
+    shutil.copy2(ROOT / 'Assets/ColorScheme' / default_name / fallback.name, fallback)
     (root / 'profile/colors.json').write_text('{"mPrimary": "#000000"}')
     return shell
 
@@ -233,11 +285,12 @@ class ColorSchemeScan(unittest.TestCase):
             root = Path(temp)
             for name in ('home', 'cache', 'runtime', 'state', 'data'):
                 (root / name).mkdir(mode=0o700)
-            shell = create_shell(root, case)
+            default_name = json.loads((ROOT / 'Configs/defaults.json').read_text())['colorSchemes']['predefinedScheme']
+            shell = create_shell(root, case, default_name)
             env = dict(os.environ, QT_QPA_PLATFORM='offscreen', HOME=str(root / 'home'),
                        XDG_RUNTIME_DIR=str(root / 'runtime'), XDG_CACHE_HOME=str(root / 'cache'),
                        XDG_STATE_HOME=str(root / 'state'), XDG_DATA_HOME=str(root / 'data'),
-                       SCAN_CASE=case)
+                       SCAN_CASE=case, SCAN_DEFAULT=default_name)
             try:
                 run = subprocess.run(['qs', '-p', str(shell), '--no-color'], env=env,
                                      capture_output=True, text=True, timeout=20)
@@ -255,6 +308,9 @@ class ColorSchemeScan(unittest.TestCase):
 
     def test_real_scan_preserves_filename_with_newline(self):
         self.run_case('real')
+
+    def test_mutation_callbacks_only_apply_current_selection(self):
+        self.run_case('mutations')
 
 
 if __name__ == '__main__':

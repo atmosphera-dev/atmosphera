@@ -48,8 +48,7 @@ Popup {
   property bool hasInitialData: false // Track if we've loaded data at least once
   property string downloadError: ""
   property string downloadingScheme: ""
-  property string pendingApplyScheme: "" // Scheme name to apply after reload
-  property string lastStderrOutput: "" // Store stderr from download process
+  property int _downloadSelection: 0
   property real lastApiFetchTime: 0 // Track when we last fetched from API to prevent rapid calls
   property int minApiFetchInterval: 60 // Minimum seconds between API fetches (1 minute)
 
@@ -316,6 +315,7 @@ Popup {
 
     const receipt = captureReceipt();
     downloading = true;
+    _downloadSelection = ColorSchemeService.selectionRevision();
     downloadingScheme = scheme.name;
     downloadError = "";
 
@@ -395,7 +395,7 @@ Popup {
         if (xhr.status === 200) {
           try {
             var response = JSON.parse(xhr.responseText);
-            if (response.tree && Array.isArray(response.tree)) {
+            if (Array.isArray(response.tree) && !response.truncated) {
               // Filter files that belong to this scheme
               var files = [];
               for (var i = 0; i < response.tree.length; i++) {
@@ -403,12 +403,11 @@ Popup {
                 if (item.type === "blob" && item.path.startsWith(scheme.path + "/")) {
                   files.push({
                                "path": item.path,
-                               "url": "https://raw.githubusercontent.com/noctalia-dev/noctalia-colorschemes/" + branch + "/" + item.path,
-                               "name": item.path.split("/").pop()
+                               "url": "https://raw.githubusercontent.com/noctalia-dev/noctalia-colorschemes/" + branch.split("/").map(encodeURIComponent).join("/") + "/" + item.path.split("/").map(encodeURIComponent).join("/")
                              });
                 }
               }
-              downloadSchemeFiles(scheme.name, files, receipt);
+              downloadSchemeFiles(scheme, files, receipt);
             } else {
               // Fallback to direct method
               getSchemeFilesDirect(scheme, receipt);
@@ -471,189 +470,103 @@ Popup {
   }
 
   function getAllFilesRecursive(scheme, items, allFiles, receipt, callback) {
-    if (!callback) {
-      callback = function () {
-        downloadSchemeFiles(scheme.name, allFiles, receipt);
-      };
-    }
-
-    if (items.length === 0) {
-      callback();
+    const finish = callback || function (success) {
+      if (success) {
+        root.downloadSchemeFiles(scheme, allFiles, receipt);
+      } else {
+        root.finishDownload(scheme.name, receipt, {
+                              success: false,
+                              error: I18n.tr("panels.color-scheme.download-error-invalid-response")
+                            });
+      }
+    };
+    if (!items.length) {
+      finish(true);
       return;
     }
-
-    var pending = 0;
-    var completed = 0;
-
-    function checkComplete() {
-      completed++;
-      if (completed === items.length && pending === 0) {
-        callback();
-      }
+    let remaining = items.length;
+    let completeTree = true;
+    function settle(success) {
+      completeTree = completeTree && success;
+      if (--remaining === 0)
+        finish(completeTree);
     }
-
-    for (var i = 0; i < items.length; i++) {
-      var item = items[i];
+    for (const item of items) {
       if (item.type === "file") {
         allFiles.push({
                         "path": item.path,
-                        "url": item.download_url,
-                        "name": item.name
+                        "url": item.download_url
                       });
-        checkComplete();
+        settle(true);
       } else if (item.type === "dir") {
-        pending++;
-        var xhr = new XMLHttpRequest();
-        xhr.onreadystatechange = function (dirItem) {
-          return function () {
-            if (xhr.readyState === XMLHttpRequest.DONE) {
-              pending--;
-              if (xhr.status === 200) {
-                try {
-                  var dirResponse = JSON.parse(xhr.responseText);
-                  if (Array.isArray(dirResponse)) {
-                    getAllFilesRecursive(scheme, dirResponse, allFiles, receipt, function () {
-                      checkComplete();
-                    });
-                  } else {
-                    checkComplete();
-                  }
-                } catch (e) {
-                  Logger.e("ColorSchemeDownload", "Failed to parse directory response:", e);
-                  checkComplete();
-                }
-              } else {
-                checkComplete();
-              }
+        const xhr = new XMLHttpRequest();
+        xhr.onreadystatechange = function () {
+          if (xhr.readyState !== XMLHttpRequest.DONE)
+            return;
+          let listing = null;
+          if (xhr.status === 200) {
+            try {
+              listing = JSON.parse(xhr.responseText);
+            } catch (error) {
+              Logger.e("ColorSchemeDownload", "Failed to parse directory response:", error);
             }
-          };
-        }(item);
+          }
+          if (Array.isArray(listing))
+            root.getAllFilesRecursive(scheme, listing, allFiles, receipt, settle);
+          else
+            settle(false);
+        };
         xhr.open("GET", item.url);
         xhr.send();
       } else {
-        checkComplete();
+        settle(true);
       }
     }
   }
 
-  function downloadSchemeFiles(schemeName, files, receipt) {
-    if (files.length === 0) {
-      downloadError = I18n.tr("panels.color-scheme.download-error-no-files");
-      downloading = false;
-      downloadingScheme = "";
-      Logger.e("ColorSchemeDownload", downloadError);
+  function downloadSchemeFiles(scheme, files, receipt) {
+    const prefix = scheme.path + "/";
+    if (!files.length || files.some(file => !file.path.startsWith(prefix))) {
+      finishDownload(scheme.name, receipt, {
+                       success: false,
+                       error: I18n.tr("panels.color-scheme.download-error-no-files")
+                     });
       return;
     }
-
-    var targetDir = ColorSchemeService.downloadedSchemesDirectory + "/" + schemeName;
-    var downloadScript = "mkdir -p '" + targetDir + "'\n";
-
-    // Build download script for all files
-    for (var i = 0; i < files.length; i++) {
-      var file = files[i];
-      var filePath = file.path;
-      // Remove scheme name and leading / from path
-      var relativePath = filePath;
-      if (filePath.startsWith(schemeName + "/")) {
-        relativePath = filePath.substring(schemeName.length + 1);
-      } else if (filePath.startsWith("/" + schemeName + "/")) {
-        relativePath = filePath.substring(schemeName.length + 2);
-      }
-      var localPath = targetDir + "/" + relativePath;
-      var localDir = localPath.substring(0, localPath.lastIndexOf('/'));
-
-      downloadScript += "mkdir -p '" + localDir + "'\n";
-      var rawUrl = file.url || file.download_url;
-      if (rawUrl) {
-        var downloadUrl = encodeURI(rawUrl);
-        downloadScript += "curl -L -s -o '" + localPath + "' '" + downloadUrl + "' || wget -q -O '" + localPath + "' '" + downloadUrl + "'\n";
-      }
-    }
-
-    Logger.d("ColorSchemeDownload", "Downloading", files.length, "files for scheme", schemeName);
-
-    // Execute download script
-    var stderrOutput = "";
-    var downloadProcess = Qt.createQmlObject(`
-                                             import QtQuick
-                                             import Quickshell.Io
-                                             import qs.Commons
-                                             Process {
-                                             id: downloadProcess
-                                             command: ["sh", "-c", ` + JSON.stringify(downloadScript) + `]
-                                             stderr: StdioCollector {
-                                               onStreamFinished: {
-                                                 if (text && text.trim()) {
-                                                   Logger.e("ColorSchemeDownload", "Download stderr:", text);
-                                                   root.lastStderrOutput = text.trim();
-                                                 }
-                                               }
-                                             }
-                                             }
-                                             `, root, "DownloadProcess_" + schemeName);
-
-    downloadProcess.exited.connect(function (exitCode) {
-      if (exitCode === 0) {
-        Logger.i("ColorSchemeDownload", "Scheme downloaded successfully:", schemeName);
-        receipt({
-                  kind: "notice",
-                  title: I18n.tr("panels.color-scheme.download-success-title"),
-                  description: I18n.tr("panels.color-scheme.download-success-description", {
-                                         scheme: schemeName
-                                       }),
-                  icon: "settings-color-scheme"
-                });
-        // Set pending scheme to apply after reload
-        pendingApplyScheme = schemeName;
-        // Reload color schemes
-        ColorSchemeService.loadColorSchemes();
-        downloading = false;
-        downloadingScheme = "";
-      } else {
-        var errorDetails = "Exit code: " + exitCode;
-        if (root.lastStderrOutput) {
-          errorDetails += " - " + root.lastStderrOutput;
-        }
-        downloadError = I18n.tr("panels.color-scheme.download-error-download-failed", {
-                                  "code": exitCode
-                                }) + "\n" + errorDetails;
-        Logger.e("ColorSchemeDownload", downloadError);
-        receipt({
-                  kind: "error",
-                  title: I18n.tr("panels.color-scheme.download-error-title"),
-                  description: I18n.tr("panels.color-scheme.download-error-description", {
-                                         scheme: schemeName
-                                       }) + "\n" + errorDetails
-                });
-        // Clean up the partially downloaded directory on failure
-        var cleanupScript = "rm -rf '" + targetDir + "'";
-        var cleanupProcess = Qt.createQmlObject(`
-                                                 import QtQuick
-                                                 import Quickshell.Io
-                                                 Process {
-                                                 id: cleanupProcess
-                                                 command: ["sh", "-c", ` + JSON.stringify(cleanupScript) + `]
-                                                 }
-                                                 `, root, "CleanupProcess_" + schemeName);
-
-        cleanupProcess.exited.connect(function (cleanupExitCode) {
-          if (cleanupExitCode === 0) {
-            Logger.d("ColorSchemeDownload", "Partially downloaded scheme directory cleaned up:", targetDir);
-          } else {
-            Logger.w("ColorSchemeDownload", "Failed to clean up partially downloaded scheme directory:", targetDir);
-          }
-          downloading = false;
-          downloadingScheme = "";
-          cleanupProcess.destroy();
-        });
-
-        cleanupProcess.running = true;
-      }
-      root.lastStderrOutput = "";
-      downloadProcess.destroy();
+    const members = files.map(file => ({
+      path: file.path.slice(prefix.length),
+      url: file.url
+    }));
+    ColorSchemeService.downloadScheme(scheme.name, members, _downloadSelection, function (result) {
+      if (root)
+        root.finishDownload(scheme.name, receipt, result);
     });
+  }
 
-    downloadProcess.running = true;
+  function finishDownload(name, receipt, result) {
+    downloading = false;
+    downloadingScheme = "";
+    if (result.success) {
+      Logger.i("ColorSchemeDownload", "Scheme downloaded successfully:", name);
+      receipt({
+                kind: "notice",
+                title: I18n.tr("panels.color-scheme.download-success-title"),
+                description: I18n.tr("panels.color-scheme.download-success-description", {
+                                       scheme: name
+                                     }),
+                icon: "settings-color-scheme"
+              });
+      return;
+    }
+    downloadError = result.stderr?.trim() || result.error;
+    Logger.e("ColorSchemeDownload", downloadError);
+    receipt({
+              kind: "error",
+              title: I18n.tr("panels.color-scheme.download-error-title"),
+              description: I18n.tr("panels.color-scheme.download-error-description", {
+                                     scheme: name
+                                   }) + "\n" + downloadError
+            });
   }
 
   function isSchemeInstalled(schemeName) {
@@ -685,27 +598,8 @@ Popup {
 
     const receipt = captureReceipt();
     Logger.i("ColorSchemeDownload", "Deleting scheme:", schemeName);
-
-    // Check if the deleted scheme is the currently active one
-    var currentScheme = Settings.data.colorSchemes.predefinedScheme || "";
-    var deletedSchemeDisplayName = ColorSchemeService.getBasename(schemeName);
-    var needsReset = (currentScheme === deletedSchemeDisplayName);
-
-    // Only allow deleting downloaded schemes, not preinstalled ones
-    var targetDir = ColorSchemeService.downloadedSchemesDirectory + "/" + schemeName;
-    var deleteScript = "rm -rf '" + targetDir + "'";
-
-    var deleteProcess = Qt.createQmlObject(`
-                                           import QtQuick
-                                           import Quickshell.Io
-                                           Process {
-                                           id: deleteProcess
-                                           command: ["sh", "-c", ` + JSON.stringify(deleteScript) + `]
-                                           }
-                                           `, root, "DeleteProcess_" + schemeName);
-
-    deleteProcess.exited.connect(function (exitCode) {
-      if (exitCode === 0) {
+    ColorSchemeService.deleteScheme(schemeName, function (result) {
+      if (result.success) {
         Logger.i("ColorSchemeDownload", "Scheme deleted successfully:", schemeName);
         receipt({
                   kind: "notice",
@@ -715,20 +609,8 @@ Popup {
                                        }),
                   icon: "settings-color-scheme"
                 });
-
-        // If the deleted scheme was the active one, reset to default BEFORE reloading
-        if (needsReset) {
-          Logger.i("ColorSchemeDownload", "Deleted scheme was active, resetting to Noctalia (default)");
-          // Clear the setting immediately so ColorSchemeService won't try to apply the deleted scheme
-          Settings.data.colorSchemes.predefinedScheme = "Atmosphera (default)";
-          // Apply the default scheme immediately
-          ColorSchemeService.setPredefinedScheme("Atmosphera (default)");
-        }
-
-        // Reload color schemes
-        ColorSchemeService.loadColorSchemes();
       } else {
-        Logger.e("ColorSchemeDownload", "Delete failed with exit code:", exitCode);
+        Logger.e("ColorSchemeDownload", "Delete failed:", result.stderr || result.error);
         receipt({
                   kind: "error",
                   title: I18n.tr("panels.color-scheme.delete-error-title"),
@@ -737,39 +619,7 @@ Popup {
                                        })
                 });
       }
-      deleteProcess.destroy();
     });
-
-    deleteProcess.running = true;
-  }
-
-  Connections {
-    target: ColorSchemeService
-    function onScanningChanged() {
-      // When scanning completes and we have a pending scheme, apply it
-      if (!ColorSchemeService.scanning && pendingApplyScheme !== "") {
-        var schemeToApply = pendingApplyScheme;
-        pendingApplyScheme = ""; // Clear pending before applying
-
-        // Wait a tiny bit to ensure schemes array is updated
-        applyTimer.schemeName = schemeToApply;
-        applyTimer.restart();
-      }
-    }
-  }
-
-  Timer {
-    id: applyTimer
-    property string schemeName: ""
-    interval: 100 // Small delay to ensure schemes array is populated
-    onTriggered: {
-      if (schemeName !== "") {
-        Logger.i("ColorSchemeDownload", "Auto-applying downloaded scheme:", schemeName);
-        // Use setPredefinedScheme which will apply and set it as the current scheme
-        ColorSchemeService.setPredefinedScheme(schemeName);
-        schemeName = "";
-      }
-    }
   }
 
   onOpened: {

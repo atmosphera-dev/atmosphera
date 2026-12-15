@@ -161,11 +161,61 @@ Singleton {
     loadColorSchemes();
   }
 
-  function loadColorSchemes(complete) {
+  function selectionRevision() {
+    return _selectionRevision;
+  }
+
+  function downloadScheme(name, files, selection, complete) {
+    const directory = downloadedSchemesDirectory;
+    const palette = directory + "/" + name + "/" + name + ".json";
+    _changeSchemeFiles("install", {
+                         "root": directory,
+                         "name": name,
+                         "files": files
+                       }, function (result) {
+                         if (result.success && directory === root.downloadedSchemesDirectory) {
+                           root.loadColorSchemes(function (scan) {
+                             if (scan.success && directory === root.downloadedSchemesDirectory && selection === root.selectionRevision())
+                               root.setPredefinedScheme(palette);
+                           }, false);
+                         }
+                         complete(result);
+                       });
+  }
+
+  function deleteScheme(name, complete) {
+    const directory = downloadedSchemesDirectory;
+    const selection = selectionRevision();
+    const active = _selectedSchemePath || resolveSchemePath(Settings.data.colorSchemes.predefinedScheme);
+    const wasActive = active.startsWith(directory + "/" + name + "/");
+    _changeSchemeFiles("delete", {
+                         "root": directory,
+                         "name": name
+                       }, function (result) {
+                         if (result.success && directory === root.downloadedSchemesDirectory) {
+                           root.loadColorSchemes(function (scan) {
+                             if (scan.success && wasActive && directory === root.downloadedSchemesDirectory && selection === root.selectionRevision()) {
+                               const name = Settings.getDefaultValue("colorSchemes.predefinedScheme");
+                               const fallback = root.schemesDirectory + "/" + name + "/" + name + ".json";
+                               root.setPredefinedScheme(fallback);
+                             }
+                           }, false);
+                         }
+                         complete(result);
+                       });
+  }
+
+  function _changeSchemeFiles(action, request, complete) {
+    const helper = Quickshell.shellDir + "/Scripts/python/src/theming/scheme_files.py";
+    OwnedProcess.run(root, ["timeout", "120", "python3", "-B", helper, action], JSON.stringify(request), complete);
+  }
+
+  function loadColorSchemes(complete, restoreSelection) {
     _scanQueue.push({
                       bundled: schemesDirectory,
                       downloaded: downloadedSchemesDirectory,
                       revision: _selectionRevision,
+                      restore: restoreSelection !== false,
                       complete: complete
                     });
     _scanNext();
@@ -182,7 +232,8 @@ Singleton {
         root._finishScan(request, result);
         return;
       }
-      OwnedProcess.run(root, ["timeout", "30", "find", "-L", request.bundled, request.downloaded, "-mindepth", "2", "-name", "*.json", "-type", "f", "-print0"], null, function (found) {
+      // Private install and retirement directories are never inventory entries.
+      OwnedProcess.run(root, ["timeout", "30", "find", "-L", request.bundled, request.downloaded, "-mindepth", "1", "-name", ".atmosphera-scheme-stage-*", "-prune", "-o", "-name", "*.json", "-type", "f", "-print0"], null, function (found) {
         root._finishScan(request, found);
       });
     });
@@ -197,11 +248,14 @@ Singleton {
   function _finishScan(request, result) {
     try {
       if (result.success) {
-        const files = result.stdout.split("\0").filter(path => path.length > 0);
+        const files = result.stdout.split("\0").filter(path => {
+          const directory = path.startsWith(request.downloaded + "/") ? request.downloaded : request.bundled;
+          return path.startsWith(directory + "/") && path.slice(directory.length + 1).includes("/");
+        });
         files.sort((a, b) => _scanRank(a, request.downloaded) - _scanRank(b, request.downloaded) || getBasename(a).toLowerCase().localeCompare(getBasename(b).toLowerCase()));
         schemes = files;
         Logger.d("ColorScheme", "Listed", schemes.length, "schemes");
-        if (request.revision === _selectionRevision)
+        if (request.restore && request.revision === _selectionRevision)
           _restoreScannedSelection();
       } else {
         Logger.e("ColorScheme", "Failed to find color scheme files:", result.stderr || result.error);
