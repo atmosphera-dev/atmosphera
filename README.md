@@ -102,9 +102,9 @@ cd aur-atmosphera && makepkg -si
 > migration; the compositor IPC modules are on the AUR as `qt6-niriqml` and
 > `qt6-mangowcqml`.
 
-### Manual install (from source, no AUR helper)
+### Manual install (from source)
 
-For installing the git `main` branch without an AUR helper.
+For installing the git `main` branch without installing the Atmosphera AUR package.
 
 **1. Install runtime dependencies**
 
@@ -112,11 +112,12 @@ For installing the git `main` branch without an AUR helper.
 # from the official repos
 sudo pacman -S --needed quickshell qt6-base qt6-declarative qt6-multimedia \
   brightnessctl mpv python python-dbus python-gobject \
-  wlr-randr cliphist wlsunset udisks2
+  wlr-randr wl-clipboard glib2 git cliphist wlsunset udisks2
 
 # QML helper libs from the AUR (or build from source)
 yay -S --needed 'qt6-imvqml>=0.1.10' && pacman -T 'qt6-imvqml>=0.1.10' &&
-  yay -S --needed qt6-dbusqml 'qt6-configqml>=0.5.5' qt6-xdgiconqml-git 'qt6-niriqml>=0.3.0' qt6-mangowcqml
+  yay -S --needed 'qt6-dbusqml>=1.1.0' 'qt6-configqml>=0.5.5' qt6-pipewirespectrum \
+    qt6-xdgiconqml-git 'qt6-niriqml>=0.3.0' qt6-mangowcqml
 ```
 
 For video wallpaper playback, install `qt6-mpvqml` (at least 0.3.0) from the AUR when
@@ -168,6 +169,11 @@ cd ..
 
 **4. Install the shell**
 
+Before the first launch, assemble the required named locker configurations and
+settings query using the maintained installers below. The `atmosphera-lockscreen`
+and `atmosphera-emergency-lock` configurations are siblings of `atmosphera` under
+`/etc/xdg/quickshell`; the query lives inside the installed `atmosphera` tree.
+
 ```bash
 git clone https://github.com/atmosphera-dev/atmosphera.git
 cd atmosphera
@@ -175,13 +181,20 @@ cd atmosphera
 # shell tree (plain QML — no build step)
 sudo install -dm755 /etc/xdg/quickshell/atmosphera
 sudo cp -r ./* /etc/xdg/quickshell/atmosphera/
-sudo rm -rf /etc/xdg/quickshell/atmosphera/dev /etc/xdg/quickshell/atmosphera/tmp
+sudo rm -rf /etc/xdg/quickshell/atmosphera/dev \
+  /etc/xdg/quickshell/atmosphera/Scripts/dev /etc/xdg/quickshell/atmosphera/tmp
+
+# required runtime assembly, run from this source checkout
+sudo bash Scripts/bash/install-locker-configs "$PWD" /etc/xdg/quickshell
+sudo bash Scripts/bash/install-settings-query "$PWD" /etc/xdg/quickshell/atmosphera
 
 # dispatcher + integration units
 sudo install -Dm755 Scripts/bash/atmosphera /usr/local/bin/atmosphera
 sudo ln -sf atmosphera /usr/local/bin/atmosphera-session
 sudo ln -sf atmosphera /usr/local/bin/atmosphera-settings
 sudo ln -sf atmosphera /usr/local/bin/atmosphera-lock
+sudo install -Dm644 Portals/atmosphera.portal /usr/share/xdg-desktop-portal/portals/atmosphera.portal
+sudo install -Dm644 Portals/niri-portals.conf /etc/xdg/xdg-desktop-portal/niri-portals.conf
 sudo install -Dm644 Scripts/systemd/atmosphera-keyd-reload.service /usr/lib/systemd/system/atmosphera-keyd-reload.service
 sudo install -Dm644 Scripts/systemd/xremap-atmosphera.service /usr/lib/systemd/user/xremap-atmosphera.service
 sudo install -Dm644 Scripts/systemd/atmosphera-fcitx5.service /usr/lib/systemd/user/atmosphera-fcitx5.service
@@ -189,6 +202,12 @@ sudo install -Dm644 Scripts/systemd/atmosphera-session-helpers.service /usr/lib/
 sudo install -Dm644 Scripts/systemd/app-org.fcitx.Fcitx5@autostart.service.d/50-atmosphera.conf /usr/lib/systemd/user/app-org.fcitx.Fcitx5@autostart.service.d/50-atmosphera.conf
 sudo install -Dm644 Scripts/udev/80-atmosphera-uinput.rules /usr/lib/udev/rules.d/80-atmosphera-uinput.rules
 sudo install -Dm644 Scripts/polkit/atmosphera-keyd.rules /usr/share/polkit-1/rules.d/atmosphera-keyd.rules
+sudo install -Dm755 Scripts/python/hw-controller.py /usr/lib/atmosphera/hw-controller
+sudo install -Dm644 Scripts/systemd/app.atmosphera.HwController.service /usr/lib/systemd/system/app.atmosphera.HwController.service
+sudo install -Dm644 Scripts/dbus/app.atmosphera.HwController.service /usr/share/dbus-1/system-services/app.atmosphera.HwController.service
+sudo install -Dm644 Scripts/dbus/app.atmosphera.HwController.conf /etc/dbus-1/system.d/app.atmosphera.HwController.conf
+sudo install -Dm644 Scripts/polkit/app.atmosphera.hwcontroller.policy /usr/share/polkit-1/actions/app.atmosphera.hwcontroller.policy
+sudo install -Dm644 Scripts/systemd/atmosphera.service /usr/lib/systemd/user/atmosphera.service
 systemctl --user daemon-reload
 ```
 
