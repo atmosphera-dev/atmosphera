@@ -44,7 +44,9 @@ Singleton {
   // The shell-shipped source's location (read-only distribution payload at
   // builtin/plugins/). Its identity is hashed from this path exactly like
   // any other source — no special-cased constant.
-  readonly property string builtinSourceUrl: SourceIdentity.builtinUrl(Quickshell.shellDir)
+  readonly property string _systemShellDir: SourceIdentity.systemShellDir(Quickshell.shellDir, Quickshell.env("ATMOSPHERA_SYSTEM_SHELL_DIR"))
+  readonly property string _builtinPluginsDir: SourceIdentity.builtinPath(root._systemShellDir)
+  readonly property string builtinSourceUrl: SourceIdentity.builtinUrl(root._systemShellDir)
 
   // Registry version as read from plugins.json at load (before any save
   // bumps it) — drives one-time content migrations
@@ -347,7 +349,7 @@ Singleton {
       // payload path (…/Plugins) can never load — rewrite it to the
       // current payload path. Plugin-state sourceUrls are NOT touched
       // (the v3 migration intentionally keys off the legacy hash).
-      var legacyBuiltinUrl = "file://" + Quickshell.shellDir + "/Plugins";
+      var legacyBuiltinUrl = "file://" + root._systemShellDir + "/Plugins";
       for (var j = 0; j < root.pluginSources.length; j++) {
         var bsrc = root.pluginSources[j];
         if (bsrc.url === legacyBuiltinUrl) {
@@ -414,7 +416,7 @@ Singleton {
     // NOTE: this is intentionally the LEGACY pre-move payload path — the v3
     // migration matches keys hashed from the old URL. Do not "fix" it to
     // builtinSourceUrl.
-    var builtinUrl = "file://" + Quickshell.shellDir + "/Plugins";
+    var builtinUrl = "file://" + root._systemShellDir + "/Plugins";
     var cmds = [];
     var statesChanged = false;
 
@@ -432,7 +434,7 @@ Singleton {
         statesChanged = true;
       } else if (key.endsWith(":atmosphera-icons")) {
         Logger.i("PluginRegistry", "v3 migration: refreshing atmosphera-icons from package");
-        var src = Quickshell.shellDir + "/builtin/plugins/atmosphera-icons";
+        var src = root._builtinPluginsDir + "/atmosphera-icons";
         var srcEsc = src.replace(/'/g, "'\\''");
         cmds.push("rm -rf '" + dirEsc + "' && mkdir -p '" + dirEsc + "' && cp -r '" + srcEsc + "/.' '" + dirEsc + "/'");
       }
@@ -533,7 +535,7 @@ Singleton {
                                    settings: values,
                                    seedLocalDisk: !Object.prototype.hasOwnProperty.call(root.pluginStates, localKey)
                                  });
-    root._runInstallStore(["migrate-wallpapers", key, Quickshell.shellPath("builtin/plugins"), Settings.cacheDir + "wallpapers.json"].concat(plan.replace), function retargeted(receipt, error) {
+    root._runInstallStore(["migrate-wallpapers", key, root._builtinPluginsDir, Settings.cacheDir + "wallpapers.json"].concat(plan.replace), function retargeted(receipt, error) {
       if (error) {
         done();
         return;
@@ -595,7 +597,7 @@ Singleton {
       done();
       return;
     }
-    var shellPlugins = Quickshell.shellDir + "/builtin/plugins";
+    var shellPlugins = root._builtinPluginsDir;
     root.runProcess("ListShippedPlugins", ["sh", "-c", 'find "$1" -mindepth 2 -maxdepth 2 -name manifest.json -type f 2>/dev/null; true', "sh", shellPlugins], function (exitCode, shippedText) {
       var shippedIds = [];
       var paths = shippedText.trim() ? shippedText.trim().split("\n") : [];
@@ -713,7 +715,7 @@ Singleton {
   function _moveV5Files(plan, done) {
     var pd = root.pluginsDir;
     var sd = Settings.configDir + "settings/plugins";
-    var shipped = Quickshell.shellDir + "/builtin/plugins";
+    var shipped = root._builtinPluginsDir;
     var s = "set -e\n";
     for (var r = 0; r < plan.rekeys.length; r++) {
       var rk = plan.rekeys[r];
@@ -1083,7 +1085,7 @@ Singleton {
 
       // Discover bundled plugins by scanning Plugins/ for manifests — no
       // hardcoded list; each plugin declares itself and its default state.
-      var pluginsRoot = Quickshell.shellDir + "/builtin/plugins";
+      var pluginsRoot = root._builtinPluginsDir;
       var scanProc = Qt.createQmlObject(`
         import QtQuick
         import Quickshell.Io
@@ -1299,7 +1301,7 @@ Singleton {
     const preserved = new Set(root._preservedWallpaperPacks.concat(plan ? plan.replace.concat(plan.preserve) : []));
     const preservedKeys = [...preserved].map(key => "--preserve=" + key);
     const retiredKeys = Object.keys(root.pluginStates).filter(key => root.pluginStates[key].retiredWallpaperPack === true).map(key => "--retired=" + key);
-    root._runInstallStore([root._initialPluginScan ? "bootstrap" : "scan", Quickshell.shellPath("builtin/plugins")].concat(builtinKeys, preservedKeys, retiredKeys), function (rows, error) {
+    root._runInstallStore([root._initialPluginScan ? "bootstrap" : "scan", root._builtinPluginsDir].concat(builtinKeys, preservedKeys, retiredKeys), function (rows, error) {
       const current = !error && generation === root._scanGeneration;
       if (current) {
         root._initialPluginScan = false;

@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../Helpers/PluginSourceIdentity.js" as SourceIdentity
 import qs.Commons
 import qs.Services.UI
 
@@ -32,6 +33,7 @@ Singleton {
   readonly property int noctaliaCompatMajor: 4
 
   property string currentVersion: fallbackVersion
+  property string systemVersion: ""
   readonly property string currentReleaseVersion: releaseVersion(currentVersion)
   // True once versionDetectProcess read VERSION. While false, currentVersion is fallbackVersion, built from
   // baseVersion ("0.1.0") — NOT a real version. Compatibility gates must not
@@ -43,6 +45,13 @@ Singleton {
   // The update check only makes sense for packaged installs — dev checkouts
   // manage their own git state and would false-positive when ahead of origin.
   property bool versionFromPackage: false
+
+  FileView {
+    path: SourceIdentity.systemShellDir(Quickshell.shellDir, Quickshell.env("ATMOSPHERA_SYSTEM_SHELL_DIR")) + "/VERSION"
+    printErrors: false
+    onLoaded: root.systemVersion = text().trim()
+    onLoadFailed: root.systemVersion = ""
+  }
 
   // Classify a version string as a -git/dev build (drives the update-check
   // channel: commit-hash comparison for git builds, release tags otherwise)
