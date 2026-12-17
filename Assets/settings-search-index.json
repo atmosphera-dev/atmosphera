@@ -3,7 +3,7 @@
     "labelKey": "panels.about.changelog-on-startup",
     "descriptionKey": "panels.about.changelog-on-startup-desc",
     "widget": "NToggle",
-    "tab": 22,
+    "tab": 23,
     "tabLabel": "panels.about.title",
     "subTab": 0,
     "subTabLabel": "common.info"
@@ -906,6 +906,14 @@
     "widget": "NToggle",
     "tab": 6,
     "tabLabel": "panels.desktop-widgets.title",
+    "subTab": null
+  },
+  {
+    "labelKey": "panels.developer.mode",
+    "descriptionKey": "panels.developer.description",
+    "widget": "NToggle",
+    "tab": 22,
+    "tabLabel": "panels.developer.title",
     "subTab": null
   },
   {

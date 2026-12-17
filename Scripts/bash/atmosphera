@@ -38,18 +38,20 @@ INVOKED_NAME="${0##*/}"
 
 # --- helper: forward to Quickshell as the atmosphera shell ---
 run_shell() {
-  local pid
-  pid=$(shell_owner_prepare) || exit 1
-  if [ -n "$pid" ]; then
-    echo "Atmosphera is already running (PID $pid)."
-    exit 0
-  fi
+  local arg pid
   for arg in "$@"; do
     case "$arg" in
-      -p|--path|-c|--config|--path=*|--config=*) exec qs -n "$@" ;;
+      -p|--path|-c|--config|--path=*|--config=*)
+        pid=$(shell_owner_prepare) || exit 1
+        if [ -n "$pid" ]; then
+          echo "Atmosphera is already running (PID $pid)."
+          exit 0
+        fi
+        exec qs -n "$@"
+        ;;
     esac
   done
-  exec qs -n -c atmosphera "$@"
+  exec "$SELF_DIR/atmosphera-launch" "$@"
 }
 
 # --- helper: simple exec-style handlers ---
@@ -102,6 +104,7 @@ case "$SUBCMD" in
     echo "  plugin <name> <method>        Trigger bar plugin"
     echo "  lock [action]                 Lock screen"
     echo "  session <subcmd>              Shell version switcher"
+    echo "  dev <subcmd>                  Manage Developer Mode and shell overrides"
     echo "  settings [tab]                Open settings panel"
     echo "  alert <msg>                   Show alert dialog"
     echo "  confirm <q>                   Show confirm dialog"
@@ -201,6 +204,10 @@ case "$SUBCMD" in
 
   session)
     exec_handler "$SELF_DIR/atmosphera-session" "$@"
+    ;;
+
+  dev)
+    exec_handler "$SELF_DIR/atmosphera-dev" "$@"
     ;;
 
   settings)

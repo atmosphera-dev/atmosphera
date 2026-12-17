@@ -94,6 +94,7 @@ SmartPanel {
     System,
     UserInterface,
     Wallpaper,
+    Developer,
     Compositor
   }
 

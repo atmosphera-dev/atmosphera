@@ -53,8 +53,15 @@ ShellRoot {
       rollbackCheck.running = true;
       return;
     }
+    if (phase === "save-rejected") {
+      check(!success && error.includes("fixture-write-failed"), "failed save was acknowledged: " + error);
+      check(rows[1].enabled && enabled.join(",") === "luch-picker.kdl", "failed save changed the enabled selection");
+      check(Receipt.regenerations === 1 && Receipt.loads === 4, "failed save did not restore the previous handoff");
+      rollbackCheck.running = true;
+      return;
+    }
     check(phase === "disable" && success && enabled.length === 0 && !rows[1].enabled, "could not disable");
-    check(Receipt.loads === 3 && Receipt.regenerations === 2, "disable did not refresh bindings");
+    check(Receipt.loads === 5 && Receipt.regenerations === 2, "disable did not refresh bindings");
     console.log("NIRI_SNIPPETS_SERVICE: PASS");
     Qt.quit();
   }
@@ -64,8 +71,9 @@ ShellRoot {
     command: ["grep", "-Fq", "luch-picker.kdl", NiriSessionInit.sessionConfig]
     onExited: (code, status) => {
       root.check(code === 0 && status === 0, "IPC refusal left the candidate wrapper on disk");
-      root.phase = "disable";
       Receipt.refuse = false;
+      Receipt.failSave = root.phase === "ipc-rejected";
+      root.phase = Receipt.failSave ? "save-rejected" : "disable";
       NiriSnippetsService.reset(root.receive);
     }
   }
@@ -102,6 +110,21 @@ SETTINGS = '''readonly property var data: ({
   compositor: { niri: niri }, bindings: { environment: "none" }
 })
 property QtObject values: QtObject { id: niri; property var enabledSnippets: [] }
+function createEditor(path) {
+  return {
+    apply: function (selection, complete) {
+      Qt.callLater(function () {
+        if (Receipt.failSave) {
+          complete({status: "failed", error: {code: "fixture-write-failed"}});
+          return;
+        }
+        niri.enabledSnippets = selection;
+        complete({status: "saved"});
+      });
+    },
+    discard: function () {}
+  };
+}
 '''
 
 BRIDGE = '''import QtQuick
@@ -148,7 +171,10 @@ class ServiceTest(unittest.TestCase):
 
             singleton('Commons/Settings.qml', SETTINGS)
             singleton('Commons/Logger.qml', 'function w(category, message) {}')
-            singleton('Commons/Receipt.qml', 'property int loads: 0\nproperty int regenerations: 0\nproperty bool refuse: false')
+            singleton('Commons/Receipt.qml', '''property int loads: 0
+property int regenerations: 0
+property bool refuse: false
+property bool failSave: false''')
             singleton('Services/Keyboard/InputMethodBinds.qml', 'function regenerate() { Receipt.regenerations += 1; }')
             write('Services/Compositor/NiriSessionIpc.qml', BRIDGE)
             write('shell.qml', SHELL)

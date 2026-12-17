@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -euo pipefail
+SELF_DIR="$(dirname "$(readlink -f "$0")")"
+exec python3 -B "$SELF_DIR/../python/devmode.py" "$@"

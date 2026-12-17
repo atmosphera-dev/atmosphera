@@ -18,7 +18,6 @@ SHELL_DIR="$(dirname "$(dirname "$(dirname "$SCRIPT_PATH")")")"
 ATMOSPHERA_KDL_SRC="${SHELL_DIR}/Configs/niri/atmosphera.kdl"
 ATMOSPHERA_I18N_SRC="${SHELL_DIR}/Configs/niri/atmosphera-i18n.kdl"
 SESSION_HELPER="${SHELL_DIR}/Scripts/python/src/niri/session-config.py"
-SNIPPETS_HELPER="${SHELL_DIR}/Scripts/python/src/niri/snippets.py"
 
 mkdir -p "$NIRI_DIR"
 
@@ -45,61 +44,20 @@ PY
     install -m 0644 "$ATMOSPHERA_I18N_SRC" "${NIRI_DIR}/atmosphera-i18n.kdl"
   fi
 fi
-# Bindings environment (same source as atmosphera-bindings-apply):
-# per-panel settings/bindings.json first, legacy settings.json as fallback
-SECTION_FILE="${CONFIG_HOME}/atmosphera/settings/bindings.json"
-env_val=$(python3 -B - "$SECTION_FILE" "$SETTINGS_FILE" <<'PY'
-import json
-import sys
-
-for path in sys.argv[1:]:
-    try:
-        with open(path) as f:
-            d = json.load(f)
-        env = d.get('environment') if path.endswith('bindings.json') else d.get('bindings', {}).get('environment')
-        if isinstance(env, str) and env:
-            print(env)
-            break
-    except Exception:
-        continue
-else:
-    print('none')
-PY
-)
-
 SYSTEMD_ROUTE=$(python3 -B "$SESSION_HELPER" --detect-systemd-route)
 GENERATION_ROUTE=no
 if [ "$SYSTEMD_ROUTE" = yes ]; then
   GENERATION_ROUTE=enroll
 fi
-snippet_args=()
-while IFS= read -r -d '' snippet_id; do
-  snippet_args+=("--enabled-snippet=$snippet_id")
-done < <(python3 -B "$SNIPPETS_HELPER" --configured "$CONFIG_HOME")
 python3 -B "$SESSION_HELPER" --directory "$NIRI_DIR" --baseline "$ATMOSPHERA_KDL_SRC" \
-  --environment "$env_val" --systemd-route "$GENERATION_ROUTE" "${snippet_args[@]}"
+  --systemd-route "$GENERATION_ROUTE" --setup "$CONFIG_HOME" --skip-invalid-snippets
 echo "Installed: ${NIRI_DIR}/atmosphera.kdl"
 echo "Composed: ${SESSION_FILE}"
 
 if [ "$SYSTEMD_ROUTE" = yes ]; then
   echo "Systemd route: shell supervised via niri.service -> atmosphera.service"
 else
-  # Drop a stale wants link from a previous systemd-route setup, if any.
-  if [ "$(systemctl --user show -p LoadState --value atmosphera.service 2>/dev/null || true)" != "not-found" ]; then
-    systemctl --user disable atmosphera.service >/dev/null 2>&1 || true
-  fi
   echo "Spawn route: shell started by niri's spawn-at-startup"
-fi
-
-# Activate on the running niri, if any
-if [ -n "${NIRI_SOCKET:-}" ] && command -v niri >/dev/null 2>&1; then
-  if niri msg action load-config-file --path "$SESSION_FILE" 2>/dev/null; then
-    echo "Activated session config on the running niri."
-  else
-    echo "Note: could not activate on the running niri (will apply on next shell start)."
-  fi
-else
-  echo "niri not running — session config applies when the shell next starts under niri."
 fi
 
 if [ "$SYSTEMD_ROUTE" = yes ]; then
@@ -107,6 +65,6 @@ if [ "$SYSTEMD_ROUTE" = yes ]; then
   echo "atmosphera.service). No niri config changes needed."
 else
   echo "Boot note: ensure your niri startup launches the shell, e.g."
-  echo '  spawn-at-startup "qs" "-n" "-c" "atmosphera"'
+  echo '  spawn-at-startup "atmosphera"'
   echo "in your own config.kdl (atmosphera never modifies it)."
 fi

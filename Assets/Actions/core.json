@@ -22,6 +22,7 @@
         {"value": "lockscreen", "label": "Lock screen"},
         {"value": "controlcenter", "label": "Control center"},
         {"value": "desktopwidgets", "label": "Desktop widgets"},
+        {"value": "developer", "label": "Developer"},
         {"value": "osd", "label": "OSD"},
         {"value": "display", "label": "Display"},
         {"value": "dock", "label": "Dock"},

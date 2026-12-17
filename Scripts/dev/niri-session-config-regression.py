@@ -50,9 +50,26 @@ class SessionConfig(unittest.TestCase):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         keep = b'// A comment\r\nspawn-at-startup "other"\r\n'
-        spawn = b'spawn-at-startup "qs" "-n" "-c" "atmosphera"\r\n'
-        self.assertEqual(module.render_baseline(keep + spawn, False), keep + spawn)
-        self.assertEqual(module.render_baseline(keep + spawn, True), keep)
+        legacy_spawn = b'spawn-at-startup "qs" "-n" "-c" "atmosphera"\r\n'
+        launcher_spawn = b'spawn-at-startup "atmosphera"\r\n'
+        baseline = keep + legacy_spawn + launcher_spawn
+        self.assertEqual(module.render_baseline(baseline, False), baseline)
+        self.assertEqual(module.render_baseline(baseline, True), keep)
+
+    def test_installed_baseline_keeps_launcher_only_for_spawn_route(self):
+        self.mock_systemd()
+        self.base.write_text('prefer-no-csd\n')
+        template = (SOURCE / 'Configs/niri/atmosphera.kdl').read_bytes()
+        spawn = b'spawn-at-startup "atmosphera"\n'
+        self.assertIn(spawn, template)
+        self.baseline_source.write_bytes(template)
+
+        self.assert_ok(self.generate())
+        self.assertEqual(self.baseline.read_bytes(), template)
+        self.wants_link.touch()
+        self.assert_ok(self.generate())
+        self.assertEqual(self.baseline.read_bytes(), template.replace(spawn, b''))
+        self.assert_valid()
 
     def test_refreshes_linked_baseline_from_installed_source(self):
         # The old baseline is deliberately invalid: validation must substitute
@@ -77,7 +94,8 @@ class SessionConfig(unittest.TestCase):
 case "$2 $3" in
   "is-active niri.service") printf '%s\\n' "$MOCK_NIRI_STATE" ;;
   "show -p") printf '%s\\n' "$MOCK_SHELL_STATE" ;;
-  "show atmosphera.service") printf 'LoadState=%s\\n' "$MOCK_SHELL_STATE" ;;
+  "show atmosphera.service")
+    printf 'LoadState=%s\\nFragmentPath=%s\\n' "$MOCK_SHELL_STATE" "$MOCK_SHELL_FILE" ;;
   "show niri.service")
     printf 'ActiveState=%s\\n' "$MOCK_NIRI_STATE"
     if [ -f "$MOCK_WANTS_LINK" ]; then printf 'Wants=atmosphera.service\\n'; fi ;;
@@ -90,11 +108,30 @@ case "$2 $3" in
 esac
 ''')
         systemctl.chmod(0o700)
+        busctl = tools / 'busctl'
+        busctl.write_text('''#!/bin/sh
+if [ "$MOCK_RUNTIME_ONLY" = yes ]; then
+  printf '{"data":["%s"]}\\n' "$XDG_RUNTIME_DIR"
+else
+  printf '{"data":["%s"]}\\n' "$MOCK_UNIT_PATH"
+fi
+''')
+        busctl.chmod(0o700)
+        unit_path = self.home / 'units'
+        runtime_unit_path = Path(self.env['XDG_RUNTIME_DIR'])
+        shell = unit_path / 'atmosphera.service'
+        for directory in (unit_path, runtime_unit_path):
+            for unit, kind in (('niri.service', 'wants'), ('graphical-session.target', 'requires')):
+                dependencies = directory / f'{unit}.{kind}'
+                dependencies.mkdir(parents=True)
+                (dependencies / shell.name).symlink_to(shell)
+        shell.write_text('[Service]\nExecStart=/usr/bin/true\n')
         self.env['PATH'] = str(tools) + os.pathsep + self.env['PATH']
         self.wants_link = self.home / 'wants-atmosphera'
         self.env.update(MOCK_NIRI_STATE='active', MOCK_SHELL_STATE='loaded',
                         MOCK_WANTS_LINK=str(self.wants_link), MOCK_GRAPHICAL_REQUIRES='',
-                        MOCK_ADD_WANTS='no', MOCK_BASELINE=str(self.baseline))
+                        MOCK_ADD_WANTS='no', MOCK_BASELINE=str(self.baseline),
+                        MOCK_SHELL_FILE=str(shell), MOCK_UNIT_PATH=str(unit_path))
 
     def test_auto_systemd_route_requires_enrollment(self):
         self.mock_systemd()
@@ -198,21 +235,106 @@ esac
                 self.assertIn(message, result.stderr)
                 self.assertEqual((self.baseline.read_bytes(), self.wrapper.read_bytes()), previous)
 
-    def test_setup_reads_legacy_and_prefers_shard_empty_array(self):
+    def test_setup_reads_legacy_and_prefers_shards(self):
         self.base.write_text('prefer-no-csd\n')
         snippet = self.snippets / 'luch picker.kdl'
         snippet.write_text('prefer-no-csd\n')
         settings = self.snippets.parent
+        macos = self.niri / 'atmosphera-shortcuts-macos.kdl'
+        macos.touch()
         (settings / 'settings.json').write_text(json.dumps({
             'compositor': {'niri': {'enabledSnippets': [snippet.name]}},
+            'bindings': {'environment': 'macos'},
         }))
         self.assert_ok(self.setup())
         self.assertIn(f'include "{snippet}"', self.wrapper.read_text())
+        self.assertIn(macos.name, self.wrapper.read_text())
         (settings / 'settings').mkdir()
         (settings / 'settings/compositor.json').write_text('{"niri":{"enabledSnippets":[]}}')
+        (settings / 'settings/bindings.json').write_text('{"environment":"none"}')
         self.assert_ok(self.setup())
         self.assertNotIn(snippet.name, self.wrapper.read_text())
+        self.assertNotIn(macos.name, self.wrapper.read_text())
         self.assert_valid()
+
+    def test_link_to_shipped_template_becomes_a_private_copy(self):
+        self.mock_systemd()
+        self.wants_link.touch()
+        self.base.write_text('include "atmosphera.kdl"\n')
+        spawn = b'spawn-at-startup "atmosphera"\n'
+        self.baseline_source.write_bytes(spawn)
+        self.baseline.symlink_to(self.baseline_source)
+        self.assert_ok(self.generate())
+        self.assertEqual(self.baseline_source.read_bytes(), spawn)
+        self.assertFalse(self.baseline.is_symlink())
+        self.assertEqual(self.baseline.read_bytes(), b'')
+        self.assert_valid()
+
+    def test_runtime_only_enrollment_retains_the_fallback(self):
+        self.mock_systemd()
+        self.env['MOCK_RUNTIME_ONLY'] = 'yes'
+        self.wants_link.touch()
+        self.base.write_text('prefer-no-csd\n')
+        spawn = b'spawn-at-startup "atmosphera"\n'
+        self.baseline_source.write_bytes(spawn)
+        self.assert_ok(self.generate())
+        self.assertEqual(self.baseline.read_bytes(), spawn)
+
+    def test_invalid_saved_snippet_does_not_block_ordinary_generation(self):
+        self.base.write_text('prefer-no-csd\n')
+        (self.snippets / 'bad.kdl').write_text('not-a-niri-option {}\n')
+        valid = self.snippets / 'good.kdl'
+        valid.write_text('prefer-no-csd\n')
+        result = self.generate('--skip-invalid-snippets', '--enabled-snippet=bad.kdl',
+                               '--enabled-snippet=good.kdl')
+        self.assert_ok(result)
+        self.assertIn('bad.kdl', result.stderr)
+        self.assertIn(str(valid), self.wrapper.read_text())
+        self.assertNotIn('bad.kdl', self.wrapper.read_text())
+        self.assert_valid()
+        before = self.wrapper.read_bytes()
+        result = self.generate('--skip-invalid-snippets', '--enabled-snippet=bad.kdl',
+                               '--required-snippet=bad.kdl')
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertIn('bad.kdl', result.stderr)
+        self.assertEqual(self.wrapper.read_bytes(), before)
+        self.base.write_text('not-a-niri-option {}\n')
+        result = self.generate('--skip-invalid-snippets', '--enabled-snippet=bad.kdl')
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.wrapper.read_bytes(), before)
+
+    def test_handoff_blocks_setup_and_only_restores_its_own_publication(self):
+        self.base.write_text('prefer-no-csd\n')
+        self.assert_ok(self.generate())
+        previous = self.wrapper.read_bytes()
+        snippet = self.snippets / 'candidate.kdl'
+        snippet.write_text('prefer-no-csd\n')
+        helper = SOURCE / 'Scripts/python/src/niri/session-config.py'
+        for external_edit in (False, True):
+            with self.subTest(external_edit=external_edit):
+                with subprocess.Popen(['python3', '-B', str(helper), '--directory', str(self.niri),
+                                       '--baseline', str(self.baseline_source), '--handoff',
+                                       '--enabled-snippet=candidate.kdl'],
+                                      env=self.env, cwd=self.home, text=True, stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE) as pending:
+                    try:
+                        self.assertEqual(json.loads(pending.stdout.readline())['event'], 'published')
+                        self.assertIn(str(snippet), self.wrapper.read_text())
+                        raced = self.setup()
+                        self.assertNotEqual(raced.returncode, 0)
+                        self.assertIn('Another Atmosphera operation', raced.stderr)
+                        if external_edit:
+                            self.wrapper.write_bytes(b'// Newer external publication\n')
+                        output, error = pending.communicate('rollback\n', timeout=10)
+                        if external_edit:
+                            self.assertIn('changed', output + error)
+                            self.assertEqual(self.wrapper.read_bytes(), b'// Newer external publication\n')
+                        else:
+                            self.assertEqual(self.wrapper.read_bytes(), previous)
+                    finally:
+                        if pending.poll() is None:
+                            pending.kill()
+                            pending.wait()
 
     def test_first_install_and_rerun(self):
         self.base.write_text('hotkey-overlay { skip-at-startup; }\n')
@@ -334,11 +456,8 @@ esac
         self.base.write_text('prefer-no-csd\n')
         self.assert_ok(self.setup())
         previous = self.wrapper.read_bytes()
-        baseline = self.niri / 'atmosphera.kdl'
-        baseline.write_text('include "atmosphera-i18n.kdl"\nprefer-no-csd\n')
-        helper = SOURCE / 'Scripts/python/src/niri/session-config.py'
-        result = self.command('python3', '-B', str(helper), '--directory', str(self.niri),
-                              '--baseline', str(baseline), '--exclude-i18n')
+        self.baseline_source.write_text('include "atmosphera-i18n.kdl"\nprefer-no-csd\n')
+        result = self.generate('--exclude-i18n')
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('still includes atmosphera-i18n.kdl', result.stderr)
         self.assertEqual(self.wrapper.read_bytes(), previous)

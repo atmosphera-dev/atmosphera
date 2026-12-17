@@ -30,7 +30,8 @@ class SessionQmlTests(unittest.TestCase):
         self.sandbox = Path(work.name)
         for name in ('Commons/SettingsPaths.qml', 'Services/Session/SessionHelpers.qml', 'Services/Compositor/NiriSessionInit.qml',
                      'Services/Compositor/NiriIpcStatus.qml', 'Services/Keyboard/InputMethodBinds.qml',
-                     'Helpers/OwnedProcess.js', 'Helpers/OwnedProcessChild.qml', 'Helpers/CompositorEnvironment.js',
+                     'Helpers/OwnedProcess.js', 'Helpers/OwnedProcessChild.qml', 'Helpers/OwnedProcessStream.qml',
+                     'Helpers/CompositorEnvironment.js',
                      'Scripts/python/src/niri', 'Scripts/python/src/session/helper_session.py',
                      'Configs/niri/atmosphera.kdl'):
             source = ROOT / name

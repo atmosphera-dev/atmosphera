@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/PluginSourceIdentity.js" as SourceIdentity
 import qs.Commons
 import qs.Services.Locker
 
@@ -25,7 +26,7 @@ Singleton {
 
   Process {
     id: inhibitor
-    command: ["python3", "-B", Quickshell.shellDir + "/Scripts/python/locker-sleep-inhibitor.py"]
+    command: ["python3", "-B", SourceIdentity.systemShellDir(Quickshell.shellDir, Quickshell.env("ATMOSPHERA_SYSTEM_SHELL_DIR")) + "/Scripts/python/locker-sleep-inhibitor.py"]
     running: root.enabled
     stdinEnabled: true
     stdout: SplitParser {

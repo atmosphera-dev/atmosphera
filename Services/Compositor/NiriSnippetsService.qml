@@ -9,7 +9,7 @@ import qs.Services.Keyboard
 Singleton {
   id: root
 
-  readonly property var entries: root.mergeEntries(root._discovered, Settings.data.compositor.niri.enabledSnippets, root._pendingId, root._errors)
+  readonly property var entries: root.mergeEntries(root._discovered, Settings.data.compositor.niri.enabledSnippets, root._pendingId, Object.assign(Object.create(null), NiriSessionInit.skippedSnippets, root._errors))
   readonly property bool busy: root._pendingId !== ""
   readonly property string userDirectory: NiriSessionInit.xdgConfigHome + "/atmosphera/niri.d"
 
@@ -132,17 +132,28 @@ Singleton {
       complete(true, "");
       return;
     }
-    root._apply(snippetId, root.nextEnabledSnippets(current, snippetId, enabled), complete);
+    root._apply(snippetId, root.nextEnabledSnippets(current, snippetId, enabled), enabled ? snippetId : "", complete);
   }
 
-  function _apply(requestId, candidate, complete) {
+  function _apply(requestId, candidate, requiredSnippet, complete) {
+    const editor = Settings.createEditor("compositor.niri.enabledSnippets");
+    if (!editor) {
+      const error = "Could not open the saved niri snippet selection";
+      root._recordError(requestId, error);
+      complete(false, error);
+      return;
+    }
     root._recordError(requestId, "");
     root._pendingId = requestId;
-    NiriSessionInit.applySnippets(candidate, function (success, error) {
-      if (success) {
-        Settings.data.compositor.niri.enabledSnippets = candidate;
+    NiriSessionInit.applySnippets(candidate, requiredSnippet, function (settle) {
+      editor.apply(candidate, function (result) {
+        const durable = result?.status === "saved" || result?.status === "nothing_to_save";
+        settle(durable ? "" : "Could not save the niri snippet selection: " + (result?.error?.code || "settings save failed"));
+      });
+    }, function (success, error) {
+      editor.discard();
+      if (success)
         InputMethodBinds.regenerate();
-      }
       root._recordError(requestId, error);
       root._pendingId = "";
       complete(success, error);
@@ -154,7 +165,7 @@ Singleton {
       complete(false, "Niri snippets are unavailable or busy");
       return;
     }
-    root._apply(".reset", [], complete);
+    root._apply(".reset", [], "", complete);
   }
 
   Timer {
