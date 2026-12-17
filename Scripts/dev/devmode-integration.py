@@ -166,6 +166,21 @@ def configure_environment(root, lower):
     return env
 
 
+@contextmanager
+def matching_manager_profile(env):
+    # The controller checks the manager's defaults before restarting its shell.
+    keys = ("XDG_DATA_HOME", "XDG_RUNTIME_DIR", "ATMOSPHERA_SYSTEM_SHELL_DIR", "ATMOSPHERA_STATE_DIR")
+    previous = dict(assignment.split("=", 1) for assignment in shlex.split(userctl("show-environment")))
+    userctl("set-environment", *(f"{key}={env[key]}" for key in keys))
+    try:
+        yield
+    finally:
+        if restore := [f"{key}={previous[key]}" for key in keys if key in previous]:
+            userctl("set-environment", *restore)
+        if unset := [key for key in keys if key not in previous]:
+            userctl("unset-environment", *unset)
+
+
 class Integration:
     def __init__(self, root):
         self.root = root
@@ -184,14 +199,15 @@ class Integration:
         self.deleted = "Configs/niri/atmosphera-i18n.kdl"
         self.added = "devmode-example.txt"
         self.original = (self.lower / self.modified).read_text()
+        self.runtime_units = Path(f"/run/user/{os.getuid()}/systemd/user")
         self.nested = "Configs/devmode-opacity-probe"
         run("sudo", "-n", "install", "-d", self.lower / self.nested / "branch/deeper",
             self.lower / self.nested / "empty")
         for relative in ("branch/deeper/inherited", "branch/deeper/unrelated", "empty/hidden"):
             run("sudo", "-n", "tee", self.lower / self.nested / relative, input_text=f"{relative}\n")
 
-    def remove_unit_link(self, runtime_units, location):
-        link = runtime_units / location.name
+    def remove_unit_link(self, location):
+        link = self.runtime_units / location.name
         if link.is_symlink() and link.resolve() == location:
             link.unlink()
 
@@ -228,7 +244,6 @@ class Integration:
         units.mkdir()
         environment = units / "environment"
         environment.write_text("".join(f"{key}={json.dumps(value)}\n" for key, value in self.env.items()))
-        runtime_units = Path(f"/run/user/{os.getuid()}/systemd/user")
         linked = []
         started_session = False
         since = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -272,7 +287,7 @@ class Integration:
                 attempt("stop integration session", lambda: userctl("stop", SESSION))
             attempt("collect service journal", lambda: self.collect_service_journal(since))
             for location in linked:
-                attempt(f"remove {location.name} link", lambda: self.remove_unit_link(runtime_units, location))
+                attempt(f"remove {location.name} link", lambda: self.remove_unit_link(location))
             attempt("reload user manager", lambda: userctl("daemon-reload"))
             attempt("verify idle bus", self.assert_idle_bus)
             if failures and primary_failure is None:
@@ -346,8 +361,17 @@ class Integration:
         identity = self.baseline_identity()
         require(identity["localDiskSource"].endswith(":local-disk") and identity["builtinSourceUrl"],
                 identity)
-        pid = self.enable_from_system()
-        info = self.mounted()
+        # A manual install can have the shell unit but lack the static mount unit.
+        mount_unit = self.root / "units" / MOUNT
+        self.remove_unit_link(mount_unit)
+        userctl("daemon-reload")
+        try:
+            require(userctl("show", "-p", "LoadState", "--value", MOUNT) == "not-found",
+                    "The static mount unit is still loaded")
+            pid = self.enable_from_system()
+            info = self.mounted()
+        finally:
+            userctl("link", "--runtime", mount_unit)
         require(info["unit"].startswith("atmosphera-devmode-mount-")
                 and info["lowerDir"] == str(self.lower) and info["mergedDir"] == str(self.merged), info)
         print(f"  Isolated paths mounted by {info['unit']}", flush=True)
@@ -457,7 +481,9 @@ class Integration:
         self.enable_from_system()
         require((self.merged / self.added).is_file() and not (self.merged / self.deleted).exists(),
                 "Re-enabling did not restore the override view")
-        before = self.mounted()["generation"]
+        info = self.mounted()
+        require(info["unit"] == MOUNT, "A loaded static mount unit was not reused")
+        before = info["generation"]
         with self.lower_edit("VERSION", "0.0.0-test-upstream\n"):
             require(self.status()["upstreamVersionChanged"], "Missing mounted-version drift")
             self.dev("on")
@@ -664,7 +690,7 @@ def main():
     require(root.parent == SOURCE.parent, "Use a fresh sibling workspace next to the exact archive")
     root.mkdir(mode=0o700)
     fixture = Integration(root)
-    with fixture.services():
+    with fixture.services(), matching_manager_profile(fixture.env):
         for index, scenario in enumerate((
             fixture.scenario_enable, fixture.scenario_copy_up, fixture.scenario_live_reload,
             fixture.scenario_safe_mode, fixture.scenario_busy_mode, fixture.scenario_off_on,

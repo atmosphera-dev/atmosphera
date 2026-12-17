@@ -391,8 +391,12 @@ def require_overlay_supported(lower_dir):
         raise RuntimeError(reason)
 
 
-def systemctl(*args):
-    return subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True, timeout=30)
+def systemctl(*args, timeout=30):
+    return subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True, timeout=timeout)
+
+
+def unit_load_state(unit):
+    return systemctl("show", "-p", "LoadState", "--value", "--", unit).stdout.strip()
 
 
 def systemd_available():
@@ -525,6 +529,22 @@ def ready_mount(paths, lower):
         return True
 
 
+def stop_starting_mount(paths, unit, process):
+    if unit:
+        stopped = systemctl("stop", unit)
+        # A failed transient worker may already have been collected.
+        if stopped.returncode and unit_load_state(unit) != "not-found":
+            raise RuntimeError(stopped.stderr.strip() or f"Could not stop {unit}.")
+    elif process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
+    cleanup_stale_mount(paths)
+
+
 def ensure_mount_active(paths, lower, manager):
     if ready_mount(paths, lower):
         return
@@ -532,7 +552,7 @@ def ensure_mount_active(paths, lower, manager):
     process = None
     unit = ""
     log = paths.runtime_dir / "mount.log"
-    if manager and systemd_matches_paths(paths, lower):
+    if manager and systemd_matches_paths(paths, lower) and unit_load_state(MOUNT_UNIT) == "loaded":
         unit = MOUNT_UNIT
         started = systemctl("start", unit)
         if started.returncode:
@@ -546,14 +566,20 @@ def ensure_mount_active(paths, lower, manager):
                 [sys.executable, "-B", MOUNT_HELPER], env={**os.environ, **mount_environment(paths, lower)},
                 start_new_session=True, stdin=subprocess.DEVNULL, stdout=stream, stderr=stream)
     deadline = time.monotonic() + 10
-    while time.monotonic() < deadline:
-        if ready_mount(paths, lower):
-            return
-        if process is not None and process.poll() not in (None, 0):
-            break
-        if unit and systemctl("is-failed", "--quiet", unit).returncode == 0:
-            break
-        time.sleep(0.1)
+    ready = False
+    try:
+        while time.monotonic() < deadline:
+            ready = ready_mount(paths, lower)
+            if ready:
+                return
+            if process is not None and process.poll() not in (None, 0):
+                break
+            if unit and systemctl("is-failed", "--quiet", unit).returncode == 0:
+                break
+            time.sleep(0.1)
+    finally:
+        if not ready:
+            stop_starting_mount(paths, unit, process)
     if unit:
         journal = subprocess.run(["journalctl", "--user", "-u", unit, "-n", "8",
                                   "--no-pager", "-o", "cat"], capture_output=True, text=True, timeout=5)
@@ -581,9 +607,13 @@ def stop_mount_best_effort(paths, manager):
         # Missing unit means a record from before the mount routes diverged.
         unit = info.get("unit", MOUNT_UNIT) if manager else ""
         deadline = time.monotonic() + 5
-        while time.monotonic() < deadline:
+        while (remaining := deadline - time.monotonic()) > 0:
             if unit:
-                state = systemctl("show", "-p", "ActiveState", "--value", "--", unit)
+                try:
+                    state = systemctl("show", "-p", "ActiveState", "--value", "--", unit,
+                                      timeout=max(1.0, remaining))
+                except subprocess.TimeoutExpired:
+                    return False, False, f"Timed out checking whether {unit} stopped after unmount."
                 if state.stdout.strip() not in {"inactive", "failed"}:
                     time.sleep(0.1)
                     continue

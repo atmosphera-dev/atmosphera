@@ -2,6 +2,7 @@
 """Unit checks for DevMode paths, override bookkeeping and startup decisions."""
 
 import errno
+import json
 import os
 from pathlib import Path
 import signal
@@ -143,20 +144,66 @@ class OverlayTests(Fixture):
             f"XDG_RUNTIME_DIR='{self.paths.runtime_dir.parents[1]}'",
         ))
         with patch.object(overlay, "systemctl") as control:
-            control.return_value.returncode = 0
-            control.return_value.stdout = manager_environment
+            def show_property(*args, **_kwargs):
+                stdout = {
+                    ("show-environment",): manager_environment,
+                    ("show", "-p", "LoadState", "--value", "--", overlay.MOUNT_UNIT): "loaded\n",
+                }.get(args, "")
+                return Mock(returncode=0, stdout=stdout)
+
+            control.side_effect = show_property
             self.assertTrue(overlay.systemd_matches_paths(self.paths, self.lower))
             with patch.object(overlay, "require_overlay_supported"), \
                  patch.object(overlay, "ready_mount", side_effect=[False, True]):
                 overlay.ensure_mount_active(self.paths, self.lower, True)
             control.assert_called_with("start", overlay.MOUNT_UNIT)
-            control.return_value.stdout = manager_environment.replace("XDG_DATA_HOME=", "OTHER=")
+            manager_environment = manager_environment.replace("XDG_DATA_HOME=", "OTHER=")
             self.assertFalse(overlay.systemd_matches_paths(self.paths, self.lower))
             with patch.object(overlay, "require_overlay_supported"), \
                  patch.object(overlay, "ready_mount", side_effect=[False, True]), \
                  patch.object(overlay, "start_transient_mount") as transient:
                 overlay.ensure_mount_active(self.paths, self.lower, True)
             transient.assert_called_once_with(self.paths, self.lower)
+
+    def test_missing_static_mount_unit_uses_transient_mount(self):
+        with patch.object(overlay, "require_overlay_supported"), \
+             patch.object(overlay, "ready_mount", side_effect=[False, True]), \
+             patch.object(overlay, "systemd_matches_paths", return_value=True), \
+             patch.object(overlay, "systemctl", return_value=Mock(returncode=0, stdout="not-found\n")) as control, \
+             patch.object(overlay, "start_transient_mount") as transient:
+            overlay.ensure_mount_active(self.paths, self.lower, True)
+        transient.assert_called_once_with(self.paths, self.lower)
+        control.assert_called_once_with("show", "-p", "LoadState", "--value", "--", overlay.MOUNT_UNIT)
+
+    def test_readiness_timeout_stops_started_mount_worker(self):
+        for route in ("direct", "static", "transient"):
+            with self.subTest(route=route), \
+                 patch.object(overlay, "require_overlay_supported"), \
+                 patch.object(overlay, "ready_mount", return_value=False), \
+                 patch.object(overlay, "systemd_matches_paths", return_value=route == "static"), \
+                 patch.object(overlay, "systemctl", return_value=Mock(returncode=0, stdout="loaded\n")) as control, \
+                 patch.object(overlay, "start_transient_mount", return_value="transient.service"), \
+                 patch.object(overlay.subprocess, "Popen") as process, \
+                 patch.object(overlay.subprocess, "run", return_value=Mock(stdout="mount log")), \
+                 patch.object(overlay.time, "monotonic", side_effect=[0, 10]):
+                process.return_value.poll.return_value = None
+                with self.assertRaisesRegex(RuntimeError, "overlay did not become ready"):
+                    overlay.ensure_mount_active(self.paths, self.lower, route != "direct")
+                if route == "direct":
+                    process.return_value.terminate.assert_called_once()
+                    process.return_value.wait.assert_called_once()
+                    control.assert_not_called()
+                else:
+                    unit = overlay.MOUNT_UNIT if route == "static" else "transient.service"
+                    control.assert_any_call("stop", unit)
+
+    def test_teardown_passes_remaining_time_to_unit_query(self):
+        unit = overlay.MOUNT_UNIT
+        state.save_mount_info(self.paths, {"unit": unit})
+        with patch.object(overlay, "systemctl", return_value=Mock(stdout="inactive\n")) as control, \
+             patch.object(overlay.time, "monotonic", return_value=0):
+            self.assertEqual(overlay.stop_mount_best_effort(self.paths, True), (True, False, ""))
+        control.assert_called_once_with("show", "-p", "ActiveState", "--value", "--", unit, timeout=5)
 
     def test_prune_preserves_mode_and_xattr_overrides(self):
         for name in ("mode-only", "xattr-only", "inherited-xattr", "identical"):
@@ -310,10 +357,10 @@ class ControllerTests(Fixture):
 
                 self.lifecycle.launch_shell.side_effect = observe_start
                 if result[0]:
-                    controller.turn_off(self.paths, True)
+                    controller.turn_off(self.paths, self.lower, True)
                 else:
                     with self.assertRaisesRegex(RuntimeError, "could not be unmounted"):
-                        controller.turn_off(self.paths, True)
+                        controller.turn_off(self.paths, self.lower, True)
                 self.assertEqual(self.lifecycle.mock_calls, [
                     call.stop_shell(self.paths, True), call.stop_mount_best_effort(self.paths, True),
                     call.launch_shell(self.paths, True),
@@ -348,6 +395,49 @@ class ControllerTests(Fixture):
 
 
 class DirectControllerTests(Fixture):
+    def test_active_service_owns_only_the_matching_profile(self):
+        with patch.object(controller, "systemctl", return_value=Mock(returncode=0)) as control, \
+             patch.object(controller, "systemd_matches_paths", return_value=False) as matches:
+            self.assertFalse(controller.service_owns_launch(False, self.paths, self.lower))
+            control.assert_not_called()
+            self.assertFalse(controller.service_owns_launch(True, self.paths, self.lower))
+            matches.assert_called_once_with(self.paths, self.lower)
+            matches.return_value = True
+            self.assertTrue(controller.service_owns_launch(True, self.paths, self.lower))
+            control.return_value.returncode = 3
+            matches.reset_mock()
+            self.assertFalse(controller.service_owns_launch(True, self.paths, self.lower))
+            matches.assert_not_called()
+
+    def test_systemd_detach_keeps_literal_filenames_off_execstart(self):
+        for filename in ("${HOME}.qml", "%i.qml"):
+            with self.subTest(filename=filename), patch.object(controller.subprocess, "run") as run:
+                argv = ["reset", "--", filename]
+                controller.detach_operation(self.paths, argv, True)
+                command = list(map(os.fspath, run.call_args.args[0]))
+                prefix = "--setenv=ATMOSPHERA_DEVMODE_ARGS="
+                self.assertNotIn(filename, command)
+                self.assertEqual(command[-1], "--from-env")
+                payload, = (arg[len(prefix):] for arg in command if arg.startswith(prefix))
+                self.assertEqual(json.loads(payload), argv)
+                with patch.dict(os.environ, {"ATMOSPHERA_DEVMODE_ARGS": payload}), \
+                     patch.object(controller, "apply_command", return_value=0) as apply:
+                    self.assertEqual(controller.main(["--from-env"]), 0)
+                    self.assertEqual(apply.call_args.args[2].file, filename)
+                    self.assertNotIn("ATMOSPHERA_DEVMODE_ARGS", os.environ)
+
+    def test_first_detached_action_creates_watchable_state_before_dispatch(self):
+        records = []
+
+        def observe_dispatch(*_args, **_kwargs):
+            records.append(json.loads(self.paths.safemode_file.read_text()))
+
+        with patch.object(controller.subprocess, "run", side_effect=observe_dispatch):
+            controller.detach_operation(self.paths, ["on"], True)
+            state.save_safemode(self.paths, {"active": True, "lastActionError": "keep"})
+            controller.detach_operation(self.paths, ["off"], True)
+        self.assertEqual(records, [state.SAFEMODE_DEFAULTS, {"active": True, "lastActionError": "keep"}])
+
     def test_detached_option_preserves_positional_flag_name(self):
         argv = ["--detached", "reset", "--", "--detached"]
         with patch.object(controller, "systemd_available", return_value=False), \
