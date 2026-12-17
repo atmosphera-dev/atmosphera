@@ -145,7 +145,7 @@ stdenvNoCC.mkDerivation {
     install -Dm644 Scripts/systemd/atmosphera.service $out/share/systemd/user/atmosphera.service
     substituteInPlace $out/share/systemd/user/atmosphera.service \
       --replace-fail '/usr/bin/env python3 -B /etc/xdg/quickshell/atmosphera/Scripts/python/src/session/session-helpers.py publish-profile' "${sessionHelperCommand} publish-profile --quickshell $out/libexec/atmosphera-settings-query" \
-      --replace-fail '/usr/bin/qs -n -c atmosphera' "$out/bin/atmosphera"
+      --replace-fail '/etc/xdg/quickshell/atmosphera/Scripts/bash/atmosphera-launch' "$out/bin/atmosphera"
 
     # NixOS systemd.packages links units (including drop-ins) from etc/systemd.
     # Keep the real files there so lndir can link them, with XDG data aliases

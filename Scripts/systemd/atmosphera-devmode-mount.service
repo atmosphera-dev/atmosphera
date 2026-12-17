@@ -1,0 +1,10 @@
+[Unit]
+Description=Atmosphera DevMode overlay mount (fuse-overlayfs)
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/env python3 -B /etc/xdg/quickshell/atmosphera/Scripts/python/devmode-mount.py
+ExecStopPost=-/usr/bin/env python3 -B /etc/xdg/quickshell/atmosphera/Scripts/python/devmode-mount.py --cleanup
+TimeoutStopSec=5
+SyslogIdentifier=atmosphera-devmode-mount

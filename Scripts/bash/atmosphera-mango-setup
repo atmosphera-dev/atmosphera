@@ -25,7 +25,7 @@ mkdir -p "$MANGO_DIR"
 # --- Install the drop-in (baseline fragment + startup line) ---
 DROPIN="${MANGO_DIR}/atmosphera.conf"
 install -m 0644 "$FRAG_SRC" "$DROPIN"
-printf '\n# Startup: exec-once only — mango re-runs plain exec= on every\n# config reload, which would respawn the shell each time.\nexec-once=qs -n -c atmosphera\n' >> "$DROPIN"
+printf '\n# Startup: exec-once only — mango re-runs plain exec= on every\n# config reload, which would respawn the shell each time.\nexec-once=atmosphera\n' >> "$DROPIN"
 echo "Installed: ${DROPIN}"
 
 # --- Generated input-method binds: the drop-in sources them, so they must exist ---

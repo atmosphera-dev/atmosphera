@@ -47,7 +47,7 @@ if [ "$SYSTEMD_ROUTE" = true ]; then
   STARTUP_COMMAND=$START_MANAGED_SESSION
   STARTUP_ROUTE=systemd
 else
-  STARTUP_COMMAND='qs -n -c atmosphera'
+  STARTUP_COMMAND='atmosphera'
   STARTUP_ROUTE=spawn
 fi
 
@@ -133,7 +133,7 @@ if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
       && echo "Activated: hyprland-session.target started (shell comes up supervised)." \
       || echo "Note: could not start hyprland-session.target now (applies on next login)."
   else
-    echo "Hyprland is running — the shell starts on next login, or run: qs -n -c atmosphera"
+    echo "Hyprland is running — the shell starts on next login, or run: atmosphera"
   fi
 else
   echo "Hyprland not running — wiring applies on next session start."

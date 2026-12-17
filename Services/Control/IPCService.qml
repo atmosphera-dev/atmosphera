@@ -110,6 +110,14 @@ Singleton {
     }
   }
 
+  IpcHandler {
+    target: "dev"
+
+    function reload() {
+      Quickshell.reload(false);
+    }
+  }
+
   // Settings IPC helpers (outside IpcHandler to avoid QVariant IPC warnings)
   readonly property var _settingsTabMap: ({
                                             "about": SettingsPanel.Tab.About,
