@@ -1,14 +1,14 @@
 { lib, stdenv, cmake, ninja, qt6, fetchFromGitHub, configqmlSrc ? fetchFromGitHub {
     owner = "alexindigo";
     repo = "configqml";
-    # Published release source: 09dfa03ff3c1af0ee655b1be97d7585b97c95477.
-    rev = "v0.5.5";
-    hash = "sha256-NQSFMsfQM26n8iPXjZY1oksV8CdR2WKxKFHST/T9HxA=";
+    # Published release source: a08ce3a2428310945f4b894e5e57e8591b3eb9b6.
+    rev = "v0.5.7";
+    hash = "sha256-8ZCIMgOlAm2DuvZ+I5Wgm2/sWblcMqMRug4JUmld9qg=";
   }
 }:
 stdenv.mkDerivation {
   pname = "qt6-configqml";
-  version = "0.5.5";
+  version = "0.5.7";
   # Avoid callPackage auto-injecting nixpkgs.src instead of this pinned source.
   src = configqmlSrc;
   nativeBuildInputs = [ cmake ninja qt6.wrapQtAppsHook ];
