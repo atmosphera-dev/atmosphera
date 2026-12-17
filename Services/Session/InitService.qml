@@ -21,6 +21,7 @@ Singleton {
     }
     _initialized = true;
     Logger.d("InitService", "Session init");
+    NiriSnippetsService.init();
     SessionHelpers.init();
     // Install ownership/hold before any existing startup side effect. The
     // owner retains this initialization operation if any stage fails.

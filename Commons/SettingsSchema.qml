@@ -20,6 +20,8 @@ ConfigSchema {
                                         "[\"brightness\"]": ["backlightDeviceMappings", "brightnessStep", "enableDdcSupport", "enforceMinimum"],
                                         "[\"calendar\"]": ["cards"],
                                         "[\"colorSchemes\"]": ["darkMode", "generationMethod", "manualSunrise", "manualSunset", "monitorForColors", "predefinedScheme", "schedulingMode", "syncGsettings", "useWallpaperColors"],
+                                        "[\"compositor\",\"niri\"]": ["enabledSnippets"],
+                                        "[\"compositor\"]": ["niri"],
                                         "[\"controlCenter\",\"shortcuts\"]": ["left", "right"],
                                         "[\"controlCenter\"]": ["cards", "diskPath", "position", "shortcuts"],
                                         "[\"desktopContextMenu\"]": ["enabled", "items"],
@@ -68,11 +70,11 @@ ConfigSchema {
                                         "[\"wallpaper\"]": ["automationEnabled", "carousel", "directory", "enableMultiMonitorDirectories", "enabled", "favorites", "fillColor", "fillMode", "hideWallpaperFilenames", "linkLightAndDarkWallpapers", "monitorDirectories", "overviewBlur", "overviewEnabled", "overviewTint", "panelPosition", "parallax", "randomIntervalSec",
                                           "retiredPlugins", "setWallpaperOnAllMonitors", "showHiddenFiles", "skipStartupTransition", "solidColor", "sortOrder", "source", "transitionDuration", "transitionType", "useOriginalImages", "useSolidColor", "viewMode", "wallhavenApiKey", "wallhavenCategories", "wallhavenOrder", "wallhavenPurity", "wallhavenQuery",
                                           "wallhavenRatios", "wallhavenResolutionHeight", "wallhavenResolutionMode", "wallhavenResolutionWidth", "wallhavenSorting", "wallpaperChangeMode", "workspaceMode"],
-                                        "[]": ["appLauncher", "atmospheraPerformance", "audio", "bar", "bindings", "brightness", "calendar", "colorSchemes", "controlCenter", "desktopContextMenu", "desktopWidgets", "dock", "general", "hardwareHealth", "hooks", "icons", "idle", "inputMethod", "location", "network", "nightLight", "notifications", "osd", "plugins", "sessionMenu",
-                                          "settingsVersion", "systemMonitor", "templates", "ui", "wallpaper"]
+                                        "[]": ["appLauncher", "atmospheraPerformance", "audio", "bar", "bindings", "brightness", "calendar", "colorSchemes", "compositor", "controlCenter", "desktopContextMenu", "desktopWidgets", "dock", "general", "hardwareHealth", "hooks", "icons", "idle", "inputMethod", "location", "network", "nightLight", "notifications",
+                                          "osd", "plugins", "sessionMenu", "settingsVersion", "systemMonitor", "templates", "ui", "wallpaper"]
                                       })
-  readonly property var sourceIds: ["legacy", "appLauncher", "atmospheraPerformance", "audio", "bar", "bindings", "brightness", "calendar", "colorSchemes", "controlCenter", "desktopContextMenu", "desktopWidgets", "dock", "general", "hardwareHealth", "hooks", "icons", "idle", "inputMethod", "location", "network", "nightLight", "notifications", "osd", "plugins", "sessionMenu",
-    "systemMonitor", "templates", "ui", "wallpaper"]
+  readonly property var sourceIds: ["legacy", "appLauncher", "atmospheraPerformance", "audio", "bar", "bindings", "brightness", "calendar", "colorSchemes", "compositor", "controlCenter", "desktopContextMenu", "desktopWidgets", "dock", "general", "hardwareHealth", "hooks", "icons", "idle", "inputMethod", "location", "network", "nightLight", "notifications",
+    "osd", "plugins", "sessionMenu", "systemMonitor", "templates", "ui", "wallpaper"]
   readonly property var valuePaths: [["appLauncher", "autoPasteClipboard"], ["appLauncher", "clipboardWatchImageCommand"], ["appLauncher", "clipboardWatchTextCommand"], ["appLauncher", "clipboardWrapText"], ["appLauncher", "customLaunchPrefix"], ["appLauncher", "customLaunchPrefixEnabled"], ["appLauncher", "density"], ["appLauncher", "enableClipPreview"],
     ["appLauncher", "enableClipboardChips"], ["appLauncher", "enableClipboardHistory"], ["appLauncher", "enableClipboardSmartIcons"], ["appLauncher", "enableSessionSearch"], ["appLauncher", "enableSettingsSearch"], ["appLauncher", "enableWindowsSearch"], ["appLauncher", "iconMode"], ["appLauncher", "ignoreMouseInput"], ["appLauncher", "overviewLayer"], ["appLauncher",
                                                                                                                                                                                                                                                                                                                                                                     "pinnedApps"],
@@ -88,7 +90,8 @@ ConfigSchema {
                                                                                                                                                                                                                                                                                                                                            "brightnessStep"],
     ["brightness", "enableDdcSupport"], ["brightness", "enforceMinimum"], ["calendar", "cards"], ["colorSchemes", "darkMode"], ["colorSchemes", "generationMethod"], ["colorSchemes", "manualSunrise"], ["colorSchemes", "manualSunset"], ["colorSchemes", "monitorForColors"], ["colorSchemes", "predefinedScheme"], ["colorSchemes", "schedulingMode"], ["colorSchemes",
                                                                                                                                                                                                                                                                                                                                                            "syncGsettings"],
-    ["colorSchemes", "useWallpaperColors"], ["controlCenter", "cards"], ["controlCenter", "diskPath"], ["controlCenter", "position"], ["controlCenter", "shortcuts", "left"], ["controlCenter", "shortcuts", "right"], ["desktopContextMenu", "enabled"], ["desktopContextMenu", "items"], ["desktopWidgets", "enabled"], ["desktopWidgets", "gridSnap"],
+    ["colorSchemes", "useWallpaperColors"], ["compositor", "niri", "enabledSnippets"], ["controlCenter", "cards"], ["controlCenter", "diskPath"], ["controlCenter", "position"], ["controlCenter", "shortcuts", "left"], ["controlCenter", "shortcuts", "right"], ["desktopContextMenu", "enabled"], ["desktopContextMenu", "items"], ["desktopWidgets", "enabled"], ["desktopWidgets",
+                                                                                                                                                                                                                                                                                                                                                                      "gridSnap"],
     ["desktopWidgets", "gridSnapScale"], ["desktopWidgets", "iconBlendStrength"], ["desktopWidgets", "iconHueAdjustment"], ["desktopWidgets", "monitorWidgets"], ["desktopWidgets", "overviewEnabled"], ["desktopWidgets", "widgetContentPadding"], ["dock", "animationSpeed"], ["dock", "backgroundOpacity"], ["dock", "colorizeIcons"], ["dock", "deadOpacity"], ["dock",
                                                                                                                                                                                                                                                                                                                                                                     "displayMode"],
     ["dock", "dockType"], ["dock", "enabled"], ["dock", "floatingRatio"], ["dock", "groupApps"], ["dock", "groupClickAction"], ["dock", "groupContextMenuMode"], ["dock", "groupIndicatorStyle"], ["dock", "inactiveIndicators"], ["dock", "indicatorColor"], ["dock", "indicatorOpacity"], ["dock", "indicatorThickness"], ["dock", "launcherIcon"], ["dock",
@@ -5674,6 +5677,21 @@ ConfigSchema {
       key: "useWallpaperColors"
       valueType: ConfigValue.Boolean
       defaultValue: true
+    }
+  }
+
+  ConfigGroup {
+    key: "compositor"
+    ConfigGroup {
+      key: "niri"
+      ConfigValue {
+        key: "enabledSnippets"
+        valueType: ConfigValue.List
+        defaultValue: []
+        ConfigValue {
+          valueType: ConfigValue.String
+        }
+      }
     }
   }
 

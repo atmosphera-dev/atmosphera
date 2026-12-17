@@ -127,6 +127,19 @@ QtObject {
     },
     JsonFileSource {
       layerId: "user"
+      sourceId: "compositor"
+      prefix: ["compositor"]
+      path: root.overridesDirectory + "/compositor.json"
+      writable: !root.readOnly
+      optional: true
+      watchMode: root.readOnlySnapshot ? JsonFileSource.StartupSnapshot : JsonFileSource.Live
+      unknownData: JsonFileSource.Preserve
+      conflictPolicy: root.readOnlySnapshot ? JsonFileSource.PathIntent : JsonFileSource.StrictPendingRebase
+      startupErrorPolicy: root.readOnlySnapshot ? JsonFileSource.FailReady : JsonFileSource.SkipProjectionRetainError
+      deleteWhenEmpty: !root.readOnly
+    },
+    JsonFileSource {
+      layerId: "user"
       sourceId: "controlCenter"
       prefix: ["controlCenter"]
       path: root.overridesDirectory + "/controlCenter.json"

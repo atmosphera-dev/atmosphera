@@ -322,7 +322,7 @@ def main():
     write_json(config/'settings.json', defaults)
     legacy = (config/'settings.json').read_bytes()
     sections = [k for k, v in defaults.items() if isinstance(v, dict)]
-    assert len(sections) == 29
+    assert len(sections) == (source/'Commons/SettingsSources.qml').read_text().count('JsonFileSource.StrictPendingRebase')
     for section in sections:
         write_json(config/'settings'/f'{section}.json', {})
     (config/'plugins.json').write_text('{"version":5,"sources":[],"states":{}}\n')
