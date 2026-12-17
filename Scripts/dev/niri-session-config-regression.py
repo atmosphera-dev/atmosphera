@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Exercise the CLI transaction with real niri and a private Arch guest profile."""
 import argparse
+import importlib.util
+import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import unittest
 
 
@@ -14,7 +17,13 @@ class SessionConfig(unittest.TestCase):
         self.niri.mkdir(parents=True)
         self.base = self.niri / 'config.kdl'
         self.wrapper = self.niri / 'atmosphera-session.kdl'
+        self.baseline = self.niri / 'atmosphera.kdl'
+        self.baseline_source = self.home / 'installed.kdl'
+        self.baseline_source.write_text('prefer-no-csd\n')
+        self.snippets = self.niri.parent / 'atmosphera/niri.d'
+        self.snippets.mkdir(parents=True)
         self.env = os.environ | {'HOME': str(self.home), 'XDG_CONFIG_HOME': str(self.niri.parent),
+                                 'XDG_DATA_DIRS': str(self.home / 'data'),
                                  'XDG_RUNTIME_DIR': str(self.home / 'no-desktop')}
         for key in ('NIRI_SOCKET', 'NIRI_CONFIG', 'DBUS_SESSION_BUS_ADDRESS', 'WAYLAND_DISPLAY'):
             self.env.pop(key, None)
@@ -30,6 +39,127 @@ class SessionConfig(unittest.TestCase):
 
     def assert_valid(self):
         self.assert_ok(self.command('niri', 'validate', '--config', str(self.wrapper)))
+
+    def generate(self, *args):
+        helper = SOURCE / 'Scripts/python/src/niri/session-config.py'
+        return self.command('python3', '-B', str(helper), '--directory', str(self.niri),
+                            '--baseline', str(self.baseline_source), *args)
+
+    def test_render_baseline_preserves_unrelated_nodes_and_line_endings(self):
+        spec = importlib.util.spec_from_file_location('session_config', SOURCE / 'Scripts/python/src/niri/session-config.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        keep = b'// A comment\r\nspawn-at-startup "other"\r\n'
+        spawn = b'spawn-at-startup "qs" "-n" "-c" "atmosphera"\r\n'
+        self.assertEqual(module.render_baseline(keep + spawn, False), keep + spawn)
+        self.assertEqual(module.render_baseline(keep + spawn, True), keep)
+
+    def test_refreshes_linked_baseline_from_installed_source(self):
+        # The old baseline is deliberately invalid: validation must substitute
+        # the candidate even under an existing user include of a linked file.
+        self.base.write_text('include \\\n "optional"=false r"atmosphera.kdl"\ninclude "unrelated.kdl"\n')
+        (self.niri / 'unrelated.kdl').write_text('hotkey-overlay { skip-at-startup; }\n')
+        referent = self.home / 'managed.kdl'
+        referent.write_text('unknown-old-rules\n')
+        self.baseline.symlink_to(referent)
+        self.assert_ok(self.generate())
+        self.baseline_source.write_text('hotkey-overlay { skip-at-startup; }\n')
+        self.assert_ok(self.generate())
+        self.assertTrue(self.baseline.is_symlink())
+        self.assertEqual(referent.read_bytes(), self.baseline_source.read_bytes())
+        self.assert_valid()
+
+    def test_explicit_systemd_route_strips_only_managed_spawn(self):
+        self.base.write_text('prefer-no-csd\n')
+        spawn = b'spawn-at-startup "qs" "-n" "-c" "atmosphera"\n'
+        self.baseline_source.write_bytes(spawn)
+        self.assert_ok(self.generate('--systemd-route=yes'))
+        self.assertEqual(self.baseline.read_bytes(), b'')
+        self.assert_ok(self.generate('--systemd-route=no'))
+        self.assertEqual(self.baseline.read_bytes(), spawn)
+
+    def test_auto_systemd_route_requires_both_units(self):
+        self.base.write_text('prefer-no-csd\n')
+        spawn = b'spawn-at-startup "qs" "-n" "-c" "atmosphera"\n'
+        self.baseline_source.write_bytes(spawn)
+        tools = self.home / 'bin'
+        tools.mkdir()
+        systemctl = tools / 'systemctl'
+        systemctl.write_text('''#!/bin/sh
+case "$2 $3" in
+  "is-active niri.service") printf '%s\\n' "$MOCK_NIRI_STATE" ;;
+  "show -p") printf '%s\\n' "$MOCK_SHELL_STATE" ;;
+  *) exit 2 ;;
+esac
+''')
+        systemctl.chmod(0o700)
+        self.env['PATH'] = str(tools) + os.pathsep + self.env['PATH']
+        for niri, shell, expected in (('active', 'loaded', b''), ('inactive', 'loaded', spawn),
+                                       ('active', 'not-found', spawn)):
+            with self.subTest(niri=niri, shell=shell):
+                self.env.update(MOCK_NIRI_STATE=niri, MOCK_SHELL_STATE=shell)
+                self.assert_ok(self.generate())
+                self.assertEqual(self.baseline.read_bytes(), expected)
+
+    def test_invalid_baseline_retains_both_live_files(self):
+        self.base.write_text('prefer-no-csd\n')
+        self.assert_ok(self.generate())
+        previous = self.baseline.read_bytes(), self.wrapper.read_bytes()
+        self.baseline_source.write_text('nonexistent-baseline-option\n')
+        result = self.generate()
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('Niri validation failed', result.stderr)
+        self.assertEqual((self.baseline.read_bytes(), self.wrapper.read_bytes()), previous)
+
+    def test_valid_enabled_snippet_order_and_missing_id(self):
+        self.base.write_text('prefer-no-csd\n')
+        a = self.snippets / 'a.kdl'
+        luch = self.snippets / 'luch-picker.kdl'
+        a.write_text('prefer-no-csd\n')
+        luch.write_text('layer-rule { match namespace="^luch-picker$"; background-effect { blur true; }; }\n')
+        (self.niri / 'atmosphera-i18n.kdl').touch()
+        (self.niri / 'atmosphera-shortcuts-macos.kdl').touch()
+        self.assert_ok(self.generate('--environment', 'macos', '--enabled-snippet', luch.name,
+                                     '--enabled-snippet', a.name, '--enabled-snippet', 'uninstalled.kdl'))
+        self.assert_valid()
+        self.assertEqual(self.wrapper.read_text().splitlines()[2:], [
+            'include "config.kdl"', 'include "atmosphera.kdl"', f'include "{a}"', f'include "{luch}"',
+            'include "atmosphera-i18n.kdl"', 'include "atmosphera-input.kdl"',
+            'include "atmosphera-shortcuts-macos.kdl"',
+        ])
+
+    def test_invalid_and_recursive_snippets_cannot_replace_previous(self):
+        self.base.write_text('prefer-no-csd\n')
+        self.assert_ok(self.generate())
+        previous = self.baseline.read_bytes(), self.wrapper.read_bytes()
+        self.baseline_source.write_text('hotkey-overlay { skip-at-startup; }\n')
+        bad = self.snippets / 'broken-test.kdl'
+        for code, message in (
+            ('not-a-niri-option {}\n', 'not-a-niri-option'),
+            (f'include "{self.wrapper}" optional=true\n', 'An include points back'),
+        ):
+            with self.subTest(code=code):
+                bad.write_text(code)
+                result = self.generate('--enabled-snippet', bad.name)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertEqual((self.baseline.read_bytes(), self.wrapper.read_bytes()), previous)
+
+    def test_setup_reads_legacy_and_prefers_shard_empty_array(self):
+        self.base.write_text('prefer-no-csd\n')
+        snippet = self.snippets / 'luch picker.kdl'
+        snippet.write_text('prefer-no-csd\n')
+        settings = self.snippets.parent
+        (settings / 'settings.json').write_text(json.dumps({
+            'compositor': {'niri': {'enabledSnippets': [snippet.name]}},
+        }))
+        self.assert_ok(self.setup())
+        self.assertIn(f'include "{snippet}"', self.wrapper.read_text())
+        (settings / 'settings').mkdir()
+        (settings / 'settings/compositor.json').write_text('{"niri":{"enabledSnippets":[]}}')
+        self.assert_ok(self.setup())
+        self.assertNotIn(snippet.name, self.wrapper.read_text())
+        self.assert_valid()
 
     def test_first_install_and_rerun(self):
         self.base.write_text('hotkey-overlay { skip-at-startup; }\n')
@@ -167,6 +297,7 @@ if __name__ == '__main__':
     parser.add_argument('--work', required=True, type=Path)
     args = parser.parse_args()
     SOURCE = args.source.resolve()
+    sys.path.insert(0, str(SOURCE / 'Scripts/python/src/niri'))
     WORK = args.work.resolve()
     WORK.mkdir(mode=0o700)
     unittest.main(argv=[__file__], verbosity=2)

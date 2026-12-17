@@ -10,8 +10,14 @@ ESCAPE = re.compile(r'\\(?:u\{([0-9a-fA-F]+)\}|.)', re.DOTALL)
 
 def parse_niri_include(tokens, strict_properties=True):
     """Read the path and optional flag from a tokenized niri include node."""
+    index, optional = niri_include_path_index(tokens, strict_properties)
+    return Path(json.loads(tokens[index])), optional
+
+
+def niri_include_path_index(tokens, strict_properties=True):
+    """Identify the live path token, including when properties precede it."""
     index = 0
-    path = None
+    path_index = None
     optional = False
     while index < len(tokens):
         disabled = tokens[index] == '/-'
@@ -36,12 +42,12 @@ def parse_niri_include(tokens, strict_properties=True):
             elif strict_properties:
                 raise ValueError(f'unknown include property: {name}')
         elif not disabled:
-            if path is not None or not token.startswith('"'):
+            if path_index is not None or not token.startswith('"'):
                 raise ValueError('expected one string include path')
-            path = Path(json.loads(token))
-    if path is None:
+            path_index = index - 1
+    if path_index is None:
         raise ValueError('missing include path')
-    return path, optional
+    return path_index, optional
 
 
 def quoted_value(token):
@@ -54,7 +60,7 @@ def quoted_value(token):
     return ESCAPE.sub(decode, token[1:-1])
 
 
-def kdl_nodes(text):
+def kdl_nodes(text, *, argument_spans=False):
     """Preserve strings, comments, /- and line numbers; fail on unknown syntax."""
     tokens = []
     i, line = 0, 1
@@ -82,8 +88,8 @@ def kdl_nodes(text):
                     line += text[i] == '\n'
                     i += 1
         elif text.startswith('/-', i):
-            tokens.append(('/-', line))
             i += 2
+            tokens.append(('/-', line, start, i))
         elif c == '\\' and re.match(r'\\[ \t]*(?://[^\n]*)?\n', text[i:]):
             m = re.match(r'\\[ \t]*(?://[^\n]*)?\n', text[i:])
             i += len(m[0])
@@ -96,8 +102,8 @@ def kdl_nodes(text):
             if end < 0:
                 raise ValueError('unterminated raw string')
             token = text[content:end]
-            tokens.append((json.dumps(token), line))
             i = end + len(ending)
+            tokens.append((json.dumps(token), line, start, i))
             line += token.count('\n')
         elif c == '"':
             i += 1
@@ -111,28 +117,28 @@ def kdl_nodes(text):
                     i += 1
             token = text[start:i]
             decoded = quoted_value(token)
-            tokens.append((json.dumps(decoded), line))
+            tokens.append((json.dumps(decoded), line, start, i))
             line += token.count('\n')
         elif match := NEWLINE.match(text, i):
-            tokens.append(('\n', line))
-            line += 1
             i = match.end()
+            tokens.append(('\n', line, start, i))
+            line += 1
         elif c in '{};=':
-            tokens.append((c, line))
             i += 1
+            tokens.append((c, line, start, i))
         elif c.isspace():
             i += 1
         else:
             while i < len(text) and not text[i].isspace() and text[i] not in '{};="':
                 i += 1
-            tokens.append((text[start:i], line))
+            tokens.append((text[start:i], line, start, i))
         if i == start:
             raise ValueError('unsupported token')
 
     def parse(index, nested=False):
         nodes = []
         while index < len(tokens):
-            name, number = tokens[index]
+            name, number, _, _ = tokens[index]
             index += 1
             if name in (';', '\n'):
                 continue
@@ -142,7 +148,7 @@ def kdl_nodes(text):
                 return nodes, index
             disabled = name == '/-'
             if disabled:
-                name, number = tokens[index]
+                name, number, _, _ = tokens[index]
                 index += 1
             if name.startswith(('r#', '#', '"""')):
                 raise ValueError('unsupported raw string')
@@ -150,14 +156,14 @@ def kdl_nodes(text):
                 name = json.loads(name)
             args, children = [], []
             while index < len(tokens):
-                t, _ = tokens[index]
+                t, _, start, end = tokens[index]
                 if t in (';', '\n', '}'):
                     break
                 index += 1
                 if t == '{':
                     children, index = parse(index, True)
                     break
-                args.append(t)
+                args.append((t, start, end) if argument_spans else t)
             if not disabled:
                 nodes.append((name, args, children, number))
         if nested:
