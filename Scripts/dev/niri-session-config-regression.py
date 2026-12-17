@@ -69,19 +69,7 @@ class SessionConfig(unittest.TestCase):
         self.assertEqual(referent.read_bytes(), self.baseline_source.read_bytes())
         self.assert_valid()
 
-    def test_explicit_systemd_route_strips_only_managed_spawn(self):
-        self.base.write_text('prefer-no-csd\n')
-        spawn = b'spawn-at-startup "qs" "-n" "-c" "atmosphera"\n'
-        self.baseline_source.write_bytes(spawn)
-        self.assert_ok(self.generate('--systemd-route=yes'))
-        self.assertEqual(self.baseline.read_bytes(), b'')
-        self.assert_ok(self.generate('--systemd-route=no'))
-        self.assertEqual(self.baseline.read_bytes(), spawn)
-
-    def test_auto_systemd_route_requires_both_units(self):
-        self.base.write_text('prefer-no-csd\n')
-        spawn = b'spawn-at-startup "qs" "-n" "-c" "atmosphera"\n'
-        self.baseline_source.write_bytes(spawn)
+    def mock_systemd(self):
         tools = self.home / 'bin'
         tools.mkdir()
         systemctl = tools / 'systemctl'
@@ -89,17 +77,82 @@ class SessionConfig(unittest.TestCase):
 case "$2 $3" in
   "is-active niri.service") printf '%s\\n' "$MOCK_NIRI_STATE" ;;
   "show -p") printf '%s\\n' "$MOCK_SHELL_STATE" ;;
+  "show atmosphera.service") printf 'LoadState=%s\\n' "$MOCK_SHELL_STATE" ;;
+  "show niri.service")
+    printf 'ActiveState=%s\\n' "$MOCK_NIRI_STATE"
+    if [ -f "$MOCK_WANTS_LINK" ]; then printf 'Wants=atmosphera.service\\n'; fi ;;
+  "show graphical-session.target") printf 'Requires=%s\\n' "$MOCK_GRAPHICAL_REQUIRES" ;;
+  "add-wants niri.service")
+    if [ "$MOCK_ADD_WANTS" != yes ]; then exit 1; fi
+    grep -Fqx 'spawn-at-startup "qs" "-n" "-c" "atmosphera"' "$MOCK_BASELINE" || exit 1
+    : > "$MOCK_WANTS_LINK" ;;
   *) exit 2 ;;
 esac
 ''')
         systemctl.chmod(0o700)
         self.env['PATH'] = str(tools) + os.pathsep + self.env['PATH']
-        for niri, shell, expected in (('active', 'loaded', b''), ('inactive', 'loaded', spawn),
-                                       ('active', 'not-found', spawn)):
-            with self.subTest(niri=niri, shell=shell):
-                self.env.update(MOCK_NIRI_STATE=niri, MOCK_SHELL_STATE=shell)
+        self.wants_link = self.home / 'wants-atmosphera'
+        self.env.update(MOCK_NIRI_STATE='active', MOCK_SHELL_STATE='loaded',
+                        MOCK_WANTS_LINK=str(self.wants_link), MOCK_GRAPHICAL_REQUIRES='',
+                        MOCK_ADD_WANTS='no', MOCK_BASELINE=str(self.baseline))
+
+    def test_auto_systemd_route_requires_enrollment(self):
+        self.mock_systemd()
+        self.base.write_text('prefer-no-csd\n')
+        spawn = b'spawn-at-startup "qs" "-n" "-c" "atmosphera"\n'
+        self.baseline_source.write_bytes(spawn)
+        for state, shell, enrolled, target, expected in (
+                ('active', 'loaded', False, '', spawn),
+                ('active', 'loaded', True, '', b''),
+                ('active', 'loaded', False, 'atmosphera.service', b''),
+                ('inactive', 'loaded', True, '', spawn),
+                ('active', 'not-found', True, '', spawn)):
+            with self.subTest(state=state, shell=shell, enrolled=enrolled, target=target):
+                self.env.update(MOCK_NIRI_STATE=state, MOCK_SHELL_STATE=shell,
+                                MOCK_GRAPHICAL_REQUIRES=target)
+                if enrolled:
+                    self.wants_link.touch()
+                else:
+                    self.wants_link.unlink(missing_ok=True)
                 self.assert_ok(self.generate())
                 self.assertEqual(self.baseline.read_bytes(), expected)
+
+    def test_explicit_systemd_route_cannot_bypass_enrollment(self):
+        self.mock_systemd()
+        self.base.write_text('prefer-no-csd\n')
+        spawn = b'spawn-at-startup "qs" "-n" "-c" "atmosphera"\n'
+        self.baseline_source.write_bytes(spawn)
+        self.assert_ok(self.generate('--systemd-route=no'))
+        previous = self.baseline.read_bytes(), self.wrapper.read_bytes()
+        result = self.generate('--systemd-route=yes')
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.baseline.read_bytes(), self.wrapper.read_bytes()), previous)
+        self.wants_link.touch()
+        self.assert_ok(self.generate('--systemd-route=yes'))
+        self.assertEqual(self.baseline.read_bytes(), b'')
+        self.assert_ok(self.generate('--systemd-route=no'))
+        self.assertEqual(self.baseline.read_bytes(), spawn)
+
+    def test_setup_enrolls_systemd_before_removing_spawn(self):
+        self.mock_systemd()
+        self.base.write_text('prefer-no-csd\n')
+        spawn = b'spawn-at-startup "qs" "-n" "-c" "atmosphera"\n'
+        self.baseline_source.write_bytes(spawn)
+        self.assert_ok(self.generate('--systemd-route=no'))
+        previous = self.baseline.read_bytes(), self.wrapper.read_bytes()
+        result = self.setup()
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.baseline.read_bytes(), self.wrapper.read_bytes()), previous)
+        self.env['MOCK_ADD_WANTS'] = 'yes'
+        self.base.write_text('not-a-niri-option {}\n')
+        self.assertIn('Niri validation failed', self.setup().stderr)
+        self.assertFalse(self.wants_link.exists())
+        self.assertEqual((self.baseline.read_bytes(), self.wrapper.read_bytes()), previous)
+        self.base.write_text('prefer-no-csd\n')
+        self.assert_ok(self.setup())
+        self.assertTrue(self.wants_link.exists())
+        self.assertNotIn(spawn, self.baseline.read_bytes())
+        self.assert_valid()
 
     def test_invalid_baseline_retains_both_live_files(self):
         self.base.write_text('prefer-no-csd\n')

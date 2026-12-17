@@ -14,6 +14,7 @@ import tempfile
 
 LIFETIME = 'atmosphera-session-helpers.service'
 TARGET = 'graphical-session.target'
+SHELL = 'atmosphera.service'
 COMPOSITORS = {'niri', 'mango', 'Hyprland'}
 SESSION_ENV = frozenset({
     'XDG_CONFIG_HOME', 'XDG_CONFIG_DIRS', 'XDG_DATA_HOME', 'XDG_DATA_DIRS',
@@ -79,6 +80,16 @@ def call(*argv):
 def systemd_properties(unit, *properties):
     output = call('systemctl', '--user', 'show', unit, *(f'--property={key}' for key in properties))
     return dict(line.split('=', 1) for line in output.splitlines() if '=' in line)
+
+
+def systemd_enrolls_shell():
+    if systemd_properties(SHELL, 'LoadState').get('LoadState') != 'loaded':
+        return False
+    for unit in ('niri.service', TARGET):
+        requirements = systemd_properties(unit, 'Wants', 'Requires')
+        if any(SHELL in value.split() for value in requirements.values()):
+            return True
+    return False
 
 
 def proc_identity(pid):

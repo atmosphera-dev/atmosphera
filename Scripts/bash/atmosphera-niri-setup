@@ -68,17 +68,20 @@ PY
 )
 
 SYSTEMD_ROUTE=$(python3 -B "$SESSION_HELPER" --detect-systemd-route)
+GENERATION_ROUTE=no
+if [ "$SYSTEMD_ROUTE" = yes ]; then
+  GENERATION_ROUTE=enroll
+fi
 snippet_args=()
 while IFS= read -r -d '' snippet_id; do
   snippet_args+=("--enabled-snippet=$snippet_id")
 done < <(python3 -B "$SNIPPETS_HELPER" --configured "$CONFIG_HOME")
 python3 -B "$SESSION_HELPER" --directory "$NIRI_DIR" --baseline "$ATMOSPHERA_KDL_SRC" \
-  --environment "$env_val" --systemd-route "$SYSTEMD_ROUTE" "${snippet_args[@]}"
+  --environment "$env_val" --systemd-route "$GENERATION_ROUTE" "${snippet_args[@]}"
 echo "Installed: ${NIRI_DIR}/atmosphera.kdl"
 echo "Composed: ${SESSION_FILE}"
 
 if [ "$SYSTEMD_ROUTE" = yes ]; then
-  systemctl --user add-wants niri.service atmosphera.service
   echo "Systemd route: shell supervised via niri.service -> atmosphera.service"
 else
   # Drop a stale wants link from a previous systemd-route setup, if any.
