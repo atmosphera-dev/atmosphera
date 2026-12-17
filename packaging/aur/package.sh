@@ -52,4 +52,6 @@ package() {
   # Supervised shell as a systemd user service (DMS pattern); activated per
   # compositor via `atmosphera setup <wm>` (add-wants), never force-enabled.
   install -Dm644 Scripts/systemd/atmosphera.service "$pkgdir/usr/lib/systemd/user/atmosphera.service"
+  install -Dm644 Scripts/systemd/atmosphera-devmode-mount.service "$pkgdir/usr/lib/systemd/user/atmosphera-devmode-mount.service"
+  chmod 755 "$pkgdir/etc/xdg/quickshell/atmosphera/Scripts/bash/"{atmosphera-launch,atmosphera-dev}
 }

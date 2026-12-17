@@ -10,7 +10,7 @@ import "Migrations/SettingsMigrationSource.js" as MigrationSource
 ConfigStore {
   id: root
   readonly property var inputPaths: mainSchema.valuePaths
-  readonly property string localDiskSource: SourceIdentity.sourceHash(SourceIdentity.builtinUrl(Quickshell.shellDir)) + ":local-disk"
+  readonly property string localDiskSource: SourceIdentity.sourceHash(SourceIdentity.builtinUrl(SourceIdentity.systemShellDir(Quickshell.shellDir, Quickshell.env("ATMOSPHERA_SYSTEM_SHELL_DIR")))) + ":local-disk"
   required property string legacyFile
   required property string overridesDirectory
   required property string evidencePath

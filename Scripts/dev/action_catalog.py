@@ -250,10 +250,12 @@ def read_icons(shell):
 def check_core(shell):
     shell = Path(shell)
     lexer, handlers = load_lexer(shell), {}
-    for path in sorted((shell / "Services").rglob("*.qml")):
-        if "Plugins" not in path.relative_to(shell / "Services").parts:
-            for target, functions in ipc_handlers(path, lexer).items():
-                handlers.setdefault(target, {}).update(functions)
+    # Core panels can own their IPC handlers alongside the shared services.
+    for directory in (shell / "Services", shell / "Modules"):
+        for path in sorted(directory.rglob("*.qml")):
+            if "Plugins" not in path.relative_to(directory).parts:
+                for target, functions in ipc_handlers(path, lexer).items():
+                    handlers.setdefault(target, {}).update(functions)
     return action_checks(read_core(shell), "core", read_icons(shell), handlers)
 
 

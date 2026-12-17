@@ -49,6 +49,9 @@ launch() {
 
   echo "Launching: $target"
   shell_owner_stop
+  if [ "$target" = "${SHELLS[atmosphera]}" ]; then
+    exec "$SELF_DIR/atmosphera-launch"
+  fi
   exec "$QS_BIN" -n -p "$target" -d
 }
 

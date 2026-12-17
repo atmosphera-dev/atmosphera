@@ -47,6 +47,8 @@ import qs.Services.Theming
 import qs.Services.UI
 
 ShellRoot {
+  Component.onCompleted: Quickshell.watchFiles = DevModeService.active
+
   Loader {
     active: ShellRegistration.elected
     sourceComponent: Item {
@@ -82,11 +84,12 @@ ShellRoot {
         target: Quickshell
         function onReloadCompleted() {
           Quickshell.inhibitReloadPopup();
+          DevModeService.clearReloadError();
         }
-        function onReloadFailed() {
-          if (!Settings?.isDebug) {
-            Quickshell.inhibitReloadPopup();
-          }
+        function onReloadFailed(errorString) {
+          Quickshell.inhibitReloadPopup();
+          if (DevModeService.active || Settings?.isDebug)
+            DevModeService.recordReloadFailure(errorString);
         }
       }
 
@@ -127,6 +130,7 @@ ShellRoot {
               NotificationRulesService.init();
               ShellRegistration.startPortals();
               Version.init();
+              DevModeService.init();
               CustomButtonIPCService.init();
               IPCService.init(screenDetector);
               ShellRegistration.markIpcReady();

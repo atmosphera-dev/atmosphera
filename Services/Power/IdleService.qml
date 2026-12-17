@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
+import "../../Helpers/PluginSourceIdentity.js" as SourceIdentity
 import qs.Commons
 import qs.Services.Compositor
 import qs.Services.UI
@@ -62,7 +63,8 @@ Singleton {
     _protocolChecked = true;
     // Quickshell silently falls back to inhibitor-aware notifications on v1.
     // Do not enable automatic stages unless input-only notification is real.
-    OwnedProcess.run(root, ["timeout", "5", "python3", "-B", Quickshell.shellDir + "/Scripts/python/idle-input-protocol.py"], null, function (result) {
+    const systemDir = SourceIdentity.systemShellDir(Quickshell.shellDir, Quickshell.env("ATMOSPHERA_SYSTEM_SHELL_DIR"));
+    OwnedProcess.run(root, ["timeout", "5", "python3", "-B", systemDir + "/Scripts/python/idle-input-protocol.py"], null, function (result) {
       root._inputProtocolReady = result.success;
       if (result.success)
         root._applyTimeouts();

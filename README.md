@@ -209,6 +209,7 @@ sudo install -Dm644 Scripts/dbus/app.atmosphera.HwController.service /usr/share/
 sudo install -Dm644 Scripts/dbus/app.atmosphera.HwController.conf /etc/dbus-1/system.d/app.atmosphera.HwController.conf
 sudo install -Dm644 Scripts/polkit/app.atmosphera.hwcontroller.policy /usr/share/polkit-1/actions/app.atmosphera.hwcontroller.policy
 sudo install -Dm644 Scripts/systemd/atmosphera.service /usr/lib/systemd/user/atmosphera.service
+sudo install -Dm644 Scripts/systemd/atmosphera-devmode-mount.service /usr/lib/systemd/user/atmosphera-devmode-mount.service
 systemctl --user daemon-reload
 ```
 

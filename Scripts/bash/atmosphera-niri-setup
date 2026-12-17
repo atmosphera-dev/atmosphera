@@ -64,7 +64,7 @@ if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/d
 fi
 
 if [ "$SYSTEMD_ROUTE" = true ]; then
-  sed -i '/^spawn-at-startup "qs" "-n" "-c" "atmosphera"$/d' "${NIRI_DIR}/atmosphera.kdl"
+  sed -i '/^spawn-at-startup "qs" "-n" "-c" "atmosphera"$/d; /^spawn-at-startup "atmosphera"$/d' "${NIRI_DIR}/atmosphera.kdl"
   systemctl --user add-wants niri.service atmosphera.service
   echo "Systemd route: shell supervised via niri.service -> atmosphera.service"
 else
@@ -114,6 +114,6 @@ if [ "$SYSTEMD_ROUTE" = true ]; then
   echo "atmosphera.service). No niri config changes needed."
 else
   echo "Boot note: ensure your niri startup launches the shell, e.g."
-  echo '  spawn-at-startup "qs" "-n" "-c" "atmosphera"'
+  echo '  spawn-at-startup "atmosphera"'
   echo "in your own config.kdl (atmosphera never modifies it)."
 fi

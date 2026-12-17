@@ -34,7 +34,10 @@ def niri_shell_spawn(content):
         if name != 'spawn-at-startup' or not all(arg.startswith('"') for arg in args):
             continue
         command, *options = (json.loads(arg) for arg in args) if args else ('',)
-        if Path(command).name in {'qs', 'quickshell'} and options in [
+        executable = Path(command).name
+        if executable in {'atmosphera', 'atmosphera-launch'} and options in ([], ['run'], ['shell']):
+            return True
+        if executable in {'qs', 'quickshell'} and options in [
                 ['-n', '-c', 'atmosphera'], ['-c', 'atmosphera']]:
             return True
     return False

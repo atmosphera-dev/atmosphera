@@ -5,6 +5,7 @@ After=graphical-session.target
 # The shell can request helpers before signalling D-Bus readiness. Do not
 # let Hyprland's target wait for it when setup adds a Wants link.
 After=hyprland-session.target
+After=atmosphera-devmode-mount.service
 Requisite=graphical-session.target
 StartLimitIntervalSec=60
 StartLimitBurst=5
@@ -14,7 +15,7 @@ StartLimitBurst=5
 # shell elects/registers itself on D-Bus independently.
 Type=exec
 ExecStartPre=-/usr/bin/env python3 -B /etc/xdg/quickshell/atmosphera/Scripts/python/src/session/session-helpers.py publish-profile
-ExecStart=/usr/bin/qs -n -c atmosphera
+ExecStart=/etc/xdg/quickshell/atmosphera/Scripts/bash/atmosphera-launch
 Restart=on-failure
 RestartSec=2
 TimeoutStopSec=10

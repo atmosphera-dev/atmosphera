@@ -10,6 +10,7 @@ import qs.Modules.Panels.Settings.Tabs.Bar
 import qs.Modules.Panels.Settings.Tabs.ColorScheme
 import qs.Modules.Panels.Settings.Tabs.Connections
 import qs.Modules.Panels.Settings.Tabs.ControlCenter
+import qs.Modules.Panels.Settings.Tabs.Developer
 import qs.Modules.Panels.Settings.Tabs.Display
 import qs.Modules.Panels.Settings.Tabs.Dock
 import qs.Modules.Panels.Settings.Tabs.Hooks
@@ -507,6 +508,10 @@ Item {
     HooksTab {}
   }
   Component {
+    id: developerTab
+    DeveloperTab {}
+  }
+  Component {
     id: idleTab
     IdleTab {}
   }
@@ -684,6 +689,12 @@ Item {
             "label": "panels.hooks.title",
             "source": hooksTab,
             "icon": Icon.settingsHooks
+          },
+          {
+            "id": SettingsPanel.Tab.Developer,
+            "label": "panels.developer.title",
+            "source": developerTab,
+            "icon": "code"
           },
           {
             "id": SettingsPanel.Tab.About,

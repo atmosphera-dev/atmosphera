@@ -7,6 +7,7 @@ import "../../Helpers/LockerEvents.js" as Events
 import "../../Helpers/LockerLifecycle.js" as Lifecycle
 import "../../Helpers/LockerSettingsInput.js" as SettingsInput
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
+import "../../Helpers/PluginSourceIdentity.js" as SourceIdentity
 import qs.Commons
 import qs.Services.Control
 import qs.Services.Locker
@@ -27,7 +28,7 @@ Singleton {
                                    units: _view?.units || {},
                                    error: _error
                                  })
-  readonly property string adapterPath: Quickshell.shellDir + "/Scripts/python/locker-unit.py"
+  readonly property string adapterPath: SourceIdentity.systemShellDir(Quickshell.shellDir, Quickshell.env("ATMOSPHERA_SYSTEM_SHELL_DIR")) + "/Scripts/python/locker-unit.py"
   property string _session: ""
   property string _state: "unlocked"
   property string _holder: ""

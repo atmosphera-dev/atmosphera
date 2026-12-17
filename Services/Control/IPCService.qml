@@ -110,6 +110,14 @@ Singleton {
     }
   }
 
+  IpcHandler {
+    target: "dev"
+
+    function reload() {
+      Quickshell.reload(false);
+    }
+  }
+
   // Settings IPC helpers (outside IpcHandler to avoid QVariant IPC warnings)
   readonly property var _settingsTabMap: ({
                                             "about": SettingsPanel.Tab.About,
@@ -119,6 +127,7 @@ Singleton {
                                             "lockscreen": SettingsPanel.Tab.LockScreen,
                                             "controlcenter": SettingsPanel.Tab.ControlCenter,
                                             "desktopwidgets": SettingsPanel.Tab.DesktopWidgets,
+                                            "developer": SettingsPanel.Tab.Developer,
                                             "osd": SettingsPanel.Tab.OSD,
                                             "display": SettingsPanel.Tab.Display,
                                             "dock": SettingsPanel.Tab.Dock,

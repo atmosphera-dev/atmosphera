@@ -93,7 +93,8 @@ SmartPanel {
     SessionMenu,
     System,
     UserInterface,
-    Wallpaper
+    Wallpaper,
+    Developer
   }
 
   property int requestedTab: SettingsPanel.Tab.General

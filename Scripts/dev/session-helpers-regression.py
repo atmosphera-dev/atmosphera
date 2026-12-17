@@ -270,7 +270,7 @@ esac'''),
                     if not vendor:
                         self.assertFalse(calls.exists())
                         self.assertFalse((root / 'calls.wants').exists())
-                        self.assertEqual(commands, ['qs -n -c atmosphera'])
+                        self.assertEqual(commands, ['atmosphera'])
                         continue
                     expected = ['import', 'start hyprland-session.target'] if imported else ['import']
                     self.assertEqual((root / 'calls.wants').read_text().strip(), 'hyprland-session.target')
@@ -566,6 +566,12 @@ class AutostartTests(unittest.TestCase):
 
     def test_boot_config_must_actually_start_the_named_shell(self):
         self.assertTrue(niri_shell_spawn('spawn-at-startup "/usr/bin/qs" "-n" "-c" "atmosphera"\n'))
+        for text in ('spawn-at-startup "quickshell" "-c" "atmosphera"',
+                     'spawn-at-startup "atmosphera"',
+                     'spawn-at-startup "atmosphera" "run"',
+                     'spawn-at-startup "/usr/local/bin/atmosphera-launch" "shell"'):
+            with self.subTest(text=text):
+                self.assertTrue(niri_shell_spawn(text))
         for text in ('// spawn-at-startup "qs" "-c" "atmosphera"',
                      '/-spawn-at-startup "qs" "-c" "atmosphera"',
                      'spawn-at-startup "qs" "-c" "another-shell"',
