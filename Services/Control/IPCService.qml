@@ -121,6 +121,7 @@ Singleton {
                                             "desktopwidgets": SettingsPanel.Tab.DesktopWidgets,
                                             "osd": SettingsPanel.Tab.OSD,
                                             "display": SettingsPanel.Tab.Display,
+                                            "compositor": SettingsPanel.Tab.Compositor,
                                             "dock": SettingsPanel.Tab.Dock,
                                             "general": SettingsPanel.Tab.General,
                                             "hooks": SettingsPanel.Tab.Hooks,
