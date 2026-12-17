@@ -20,6 +20,7 @@ class DevModePaths:
     safemode_file: Path
     runtime_dir: Path
     mount_file: Path
+    supervisor_file: Path
     lock_file: Path
     op_lock_file: Path
 
@@ -31,12 +32,14 @@ def absolute_path(value):
 
 def xdg_data_home(env=None):
     env = os.environ if env is None else env
-    return absolute_path(env.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    home = Path(env["HOME"]) if env.get("HOME") else Path.home()
+    return absolute_path(env.get("XDG_DATA_HOME") or home / ".local/share")
 
 
 def xdg_state_home(env=None):
     env = os.environ if env is None else env
-    return absolute_path(env.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+    home = Path(env["HOME"]) if env.get("HOME") else Path.home()
+    return absolute_path(env.get("XDG_STATE_HOME") or home / ".local/state")
 
 
 def xdg_runtime_dir(env=None):
@@ -53,7 +56,7 @@ def devmode_paths(env=None):
     runtime = runtime_base / "atmosphera/devmode" if runtime_base else state / "runtime"
     return DevModePaths(root, root / "upper", root / "work", root / "merged",
                         state, state / "intent.json", state / "safemode.json",
-                        runtime, runtime / "mount.json", runtime / "lock",
+                        runtime, runtime / "mount.json", runtime / "supervisor.json", runtime / "lock",
                         runtime / "op.lock")
 
 

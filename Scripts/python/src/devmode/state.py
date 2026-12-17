@@ -13,7 +13,7 @@ INTENT_DEFAULTS = {
 }
 SAFEMODE_DEFAULTS = {
     "active": False, "reason": "", "errorText": "", "timestamp": "",
-    "unconfirmedStarts": 0, "mountBusy": False, "lastReloadError": "",
+    "unconfirmedStarts": 0, "mountBusy": False, "lastReloadError": "", "lastActionError": "",
 }
 
 
@@ -80,6 +80,18 @@ def save_mount_info(paths, info):
 
 def clear_mount_info(paths):
     paths.mount_file.unlink(missing_ok=True)
+
+
+def load_supervisor(paths):
+    return read_json_or_default(paths.supervisor_file, {"pid": 0, "processStart": ""})
+
+
+def save_supervisor(paths, identity):
+    atomic_write_json(paths.supervisor_file, identity)
+
+
+def clear_supervisor(paths):
+    paths.supervisor_file.unlink(missing_ok=True)
 
 
 def file_sha256(path):

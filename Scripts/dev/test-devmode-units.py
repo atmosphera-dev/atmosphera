@@ -4,6 +4,7 @@
 import errno
 import os
 from pathlib import Path
+import signal
 import tempfile
 import unittest
 from unittest.mock import Mock, call, patch
@@ -38,8 +39,11 @@ class PathTests(Fixture):
         self.assertEqual(self.paths.upper, self.root / "data/atmosphera/devmode/upper")
         self.assertEqual(self.paths.lock_file, self.root / "runtime/atmosphera/devmode/lock")
         self.assertEqual(self.paths.op_lock_file, self.paths.lock_file.with_name("op.lock"))
+        self.assertEqual(self.paths.supervisor_file, self.paths.runtime_dir / "supervisor.json")
         self.assertEqual(paths.devmode_paths({"XDG_STATE_HOME": str(self.root)}).runtime_dir,
                          self.root / "atmosphera/devmode/runtime")
+        self.assertEqual(paths.devmode_paths({"HOME": str(self.root)}).root,
+                         self.root / ".local/share/atmosphera/devmode")
 
     def test_system_resolution_does_not_canonicalize_installed_alias(self):
         prefix = self.root / "alias"
@@ -131,6 +135,42 @@ class OverlayTests(Fixture):
             self.assertEqual(overlay.unmount_merged(self.paths.merged),
                              (False, True, "fusermount3: Device or resource busy"))
 
+    def test_managed_mount_uses_the_callers_resolved_paths(self):
+        manager_environment = "\n".join((
+            f"ATMOSPHERA_SYSTEM_SHELL_DIR='{self.lower}'",
+            f"ATMOSPHERA_STATE_DIR='{self.paths.state_dir.parent}'",
+            f"XDG_DATA_HOME='{self.paths.root.parents[1]}'",
+            f"XDG_RUNTIME_DIR='{self.paths.runtime_dir.parents[1]}'",
+        ))
+        with patch.object(overlay, "systemctl") as control:
+            control.return_value.returncode = 0
+            control.return_value.stdout = manager_environment
+            self.assertTrue(overlay.systemd_matches_paths(self.paths, self.lower))
+            with patch.object(overlay, "require_overlay_supported"), \
+                 patch.object(overlay, "ready_mount", side_effect=[False, True]):
+                overlay.ensure_mount_active(self.paths, self.lower, True)
+            control.assert_called_with("start", overlay.MOUNT_UNIT)
+            control.return_value.stdout = manager_environment.replace("XDG_DATA_HOME=", "OTHER=")
+            self.assertFalse(overlay.systemd_matches_paths(self.paths, self.lower))
+            with patch.object(overlay, "require_overlay_supported"), \
+                 patch.object(overlay, "ready_mount", side_effect=[False, True]), \
+                 patch.object(overlay, "start_transient_mount") as transient:
+                overlay.ensure_mount_active(self.paths, self.lower, True)
+            transient.assert_called_once_with(self.paths, self.lower)
+
+    def test_prune_preserves_mode_and_xattr_overrides(self):
+        for name in ("mode-only", "xattr-only", "inherited-xattr", "identical"):
+            (self.lower / name).write_text("same\n")
+            (self.upper / name).write_text("same\n")
+        (self.upper / "mode-only").chmod(0o600)
+        (self.lower / "mode-only").chmod(0o644)
+        os.setxattr(self.upper / "xattr-only", "user.example", b"local")
+        os.setxattr(self.lower / "inherited-xattr", "user.example", b"upstream")
+        os.setxattr(self.upper / "identical", "user.fuseoverlayfs.example", b"internal")
+        self.assertEqual(overlay.prune_identical_copy_ups(self.upper, self.lower), ["identical"])
+        self.assertEqual({path.name for path in self.upper.iterdir()},
+                         {"mode-only", "xattr-only", "inherited-xattr"})
+
     def test_override_classification_baselines_and_diff(self):
         (self.upper / "shell.qml").write_text("after\n")
         (self.lower / "deleted.qml").write_text("gone\n")
@@ -199,6 +239,43 @@ class OverlayTests(Fixture):
         self.assertEqual(list(self.upper.iterdir()) + list(self.paths.work.iterdir()), [])
         self.assertTrue((self.lower / "shell.qml").exists())
 
+    def test_reset_recurses_through_nested_nonopaque_directories(self):
+        for root in (self.upper, self.lower):
+            (root / "outer/branch/deeper").mkdir(parents=True)
+            (root / "outer/empty").mkdir()
+        (self.upper / "outer" / overlay.OPAQUE_MARKER).touch()
+        target = "outer/branch/deeper/file"
+        (self.lower / target).write_text("original")
+        (self.upper / target).write_text("edited")
+        sibling = self.lower / "outer/empty/sibling"
+        nested = self.lower / "outer/branch/deeper/unrelated"
+        for hidden in (sibling, nested):
+            with self.subTest(hidden=hidden):
+                hidden.touch()
+                with self.assertRaisesRegex(ValueError, "atmosphera dev reset outer"):
+                    overlay.reset_upper_path(self.upper, self.lower, target)
+                self.assertEqual((self.upper / target).read_text(), "edited")
+                hidden.unlink()
+        sibling.touch()
+        (self.upper / "outer/empty" / overlay.OPAQUE_MARKER).touch()
+        nested.touch()
+        (self.upper / "outer/branch/deeper/.wh.unrelated").touch()
+        overlay.reset_upper_path(self.upper, self.lower, target)
+        self.assertFalse(overlay.is_opaque_dir(self.upper / "outer"))
+        self.assertTrue(overlay.is_opaque_dir(self.upper / "outer/empty"))
+        self.assertTrue((self.upper / "outer/branch/deeper/.wh.unrelated").exists())
+
+    def test_fallback_whiteout_on_ancestor_refuses_descendant_reset(self):
+        (self.lower / "parent").mkdir()
+        (self.lower / "parent/file").touch()
+        marker = self.upper / ".wh.parent"
+        marker.touch()
+        with self.assertRaisesRegex(ValueError, "atmosphera dev reset parent"):
+            overlay.reset_upper_path(self.upper, self.lower, "parent/file")
+        self.assertTrue(marker.exists())
+        overlay.reset_upper_path(self.upper, self.lower, "parent")
+        self.assertFalse(marker.exists())
+
 
 class ControllerTests(Fixture):
     def setUp(self):
@@ -238,7 +315,7 @@ class ControllerTests(Fixture):
                     with self.assertRaisesRegex(RuntimeError, "could not be unmounted"):
                         controller.turn_off(self.paths, True)
                 self.assertEqual(self.lifecycle.mock_calls, [
-                    call.stop_shell(True), call.stop_mount_best_effort(self.paths, True),
+                    call.stop_shell(self.paths, True), call.stop_mount_best_effort(self.paths, True),
                     call.launch_shell(self.paths, True),
                 ])
 
@@ -247,7 +324,7 @@ class ControllerTests(Fixture):
         with self.existing_mount(), patch.object(controller, "require_overlay_supported"):
             controller.turn_on(self.paths, self.lower, True)
         self.assertEqual(self.lifecycle.mock_calls, [
-            call.stop_shell(True), call.stop_mount_best_effort(self.paths, True),
+            call.stop_shell(self.paths, True), call.stop_mount_best_effort(self.paths, True),
             call.ensure_mount_active(self.paths, self.lower, True), call.launch_shell(self.paths, True),
         ])
 
@@ -258,7 +335,7 @@ class ControllerTests(Fixture):
                 controller.turn_on(self.paths, self.lower, True)
         self.assertTrue(state.load_intent(self.paths)["enabled"])
         self.assertEqual(self.lifecycle.mock_calls, [
-            call.stop_shell(True), call.stop_mount_best_effort(self.paths, True),
+            call.stop_shell(self.paths, True), call.stop_mount_best_effort(self.paths, True),
             call.launch_shell(self.paths, True),
         ])
 
@@ -270,7 +347,47 @@ class ControllerTests(Fixture):
         self.assertEqual(self.lifecycle.mock_calls, [call.ensure_mount_active(self.paths, self.lower, True)])
 
 
-class LauncherTests(unittest.TestCase):
+class DirectControllerTests(Fixture):
+    def test_detached_option_preserves_positional_flag_name(self):
+        argv = ["--detached", "reset", "--", "--detached"]
+        with patch.object(controller, "systemd_available", return_value=False), \
+             patch.object(controller, "detach_operation") as detach:
+            self.assertEqual(controller.apply_command(self.paths, self.lower, parse_args(argv), argv), 0)
+        detach.assert_called_once_with(self.paths, ["reset", "--", "--detached"], False)
+
+    def test_stop_signals_pinned_supervisor_before_owner_fallback(self):
+        state.save_supervisor(self.paths, {"pid": 123, "processStart": "42"})
+        events = Mock()
+        process = events.pin.return_value
+        process.fd = 23
+        process.exited.return_value = True
+        with patch.object(controller.shell_owner, "Process", events.pin), \
+             patch.object(controller.signal, "pidfd_send_signal", events.signal), \
+             patch.object(controller.subprocess, "run", events.run):
+            controller.stop_shell(self.paths, False)
+        self.assertEqual(events.mock_calls[:4], [
+            call.pin(123, "42"), call.signal(23, signal.SIGTERM),
+            call.pin().exited(60), call.pin().close(),
+        ])
+        self.assertEqual(events.mock_calls[4][0], "run")
+
+    def test_mutation_error_is_persisted_then_dismissed(self):
+        reset = ["reset", "../invalid"]
+        with patch.object(controller, "systemd_available", return_value=False), \
+             patch.object(controller, "reset_overrides",
+                          side_effect=RuntimeError("Invalid override path")):
+            with self.assertRaisesRegex(RuntimeError, "Invalid override path"):
+                controller.apply_command(self.paths, self.lower, parse_args(reset), reset)
+            self.assertEqual(state.load_safemode(self.paths)["lastActionError"],
+                             "Invalid override path")
+            state.save_safemode(self.paths, {**state.load_safemode(self.paths), "active": True})
+            dismiss = ["dismiss-action-error"]
+            controller.apply_command(self.paths, self.lower, parse_args(dismiss), dismiss)
+        self.assertEqual(state.load_safemode(self.paths)["lastActionError"], "")
+        self.assertTrue(state.load_safemode(self.paths)["active"])
+
+
+class LauncherTests(Fixture):
     def test_startup_outcomes(self):
         outcome = launcher.Outcome
         for evidence, expected in (
@@ -278,6 +395,7 @@ class LauncherTests(unittest.TestCase):
             ({}, outcome.WAIT),
             ({"elected": True}, outcome.WAIT),
             ({"election_expired": True}, outcome.ELECTION_TIMEOUT),
+            ({"election_expired": True, "competing_owner": True}, outcome.COMPETING_OWNER),
             ({"elected": True, "initialization_expired": True}, outcome.INITIALIZATION_HUNG),
             ({"exit_code": 255}, outcome.FAILED_START),
             ({"exit_code": 0}, outcome.CLEAN_EXIT),
@@ -289,6 +407,60 @@ class LauncherTests(unittest.TestCase):
         ):
             with self.subTest(evidence=evidence):
                 self.assertEqual(launcher.classify_startup_outcome(**evidence), expected)
+
+    def test_live_supervisor_leaves_unconfirmed_count_alone(self):
+        state.save_intent(self.paths, {"enabled": True})
+        state.save_safemode(self.paths, {"unconfirmedStarts": 1})
+        identity = {"pid": os.getpid(), "processStart": controller.shell_owner.start_time(os.getpid())}
+        state.save_supervisor(self.paths, identity)
+        with patch.object(launcher, "ensure_mount_active") as mount, \
+             patch.object(launcher.subprocess, "run") as prepare:
+            self.assertEqual(launcher.start_devmode(self.paths, self.lower, [], False,
+                                                   launcher.Supervisor()), 0)
+        mount.assert_not_called()
+        prepare.assert_not_called()
+        self.assertEqual(state.load_safemode(self.paths)["unconfirmedStarts"], 1)
+        self.assertEqual(state.load_supervisor(self.paths), identity)
+
+    def test_election_deadline_starts_safe_mode_only_when_the_bus_name_is_free(self):
+        for owner, expected in ((None, None), ((":1.20", 123), 1),
+                                (controller.shell_owner.OwnerLookupError("bus unavailable"), 1)):
+            with self.subTest(owner=owner):
+                state.save_intent(self.paths, {"enabled": True})
+                state.save_safemode(self.paths, state.SAFEMODE_DEFAULTS)
+                supervisor = Mock(stop_signal=None)
+                supervisor.spawn.return_value = supervisor.child
+                supervisor.child.poll.return_value = None
+                output = Mock()
+                output.finish.return_value = ""
+                lookup = (dict(side_effect=owner) if isinstance(owner, Exception)
+                          else dict(return_value=owner))
+                with patch.object(launcher, "Supervisor", return_value=supervisor), \
+                     patch.object(launcher.signal, "signal"), \
+                     patch.object(launcher, "resolve_system_shell_dir", return_value=self.lower), \
+                     patch.object(launcher, "devmode_paths", return_value=self.paths), \
+                     patch.object(launcher, "systemd_available", return_value=False), \
+                     patch.object(launcher, "prepare_shell", return_value=None), \
+                     patch.object(launcher, "ensure_mount_active"), \
+                     patch.object(launcher, "ChildOutput", return_value=output), \
+                     patch.object(launcher, "ELECTION_TIMEOUT", 0), \
+                     patch.object(launcher.shell_owner, "owner", **lookup), \
+                     patch.object(launcher.os, "execvpe") as exec_shell, \
+                     patch.object(launcher, "stop_mount_best_effort", return_value=(True, False, "")):
+                    result = launcher.launch_managed_shell([])
+                self.assertEqual(result, expected or 0)
+                supervisor.terminate.assert_called_once()
+                self.assertFalse(self.paths.supervisor_file.exists())
+                record = state.load_safemode(self.paths)
+                self.assertEqual(record["unconfirmedStarts"], 0)
+                self.assertEqual(record["active"], expected is None)
+                self.assertEqual(state.load_intent(self.paths)["enabled"], expected is not None)
+                if expected is None:
+                    self.assertEqual(record["reason"], "election-timeout")
+                    self.assertEqual(exec_shell.call_args.args[:2],
+                                     ("qs", ["qs", "-n", "-p", str(self.lower / "shell.qml")]))
+                else:
+                    exec_shell.assert_not_called()
 
     def test_startup_error_summary_is_plain_and_prioritizes_qml(self):
         tail = b"Some output\n\x1b[31mERROR: Failed to load configuration\x1b[0m\n @shell.qml[2:49]: Syntax error\n"

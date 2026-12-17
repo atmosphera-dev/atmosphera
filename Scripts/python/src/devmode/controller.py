@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import signal
 import subprocess
 import sys
 import time
@@ -17,13 +18,15 @@ from .overlay import (check_reset_path, classify_upper_entries, ensure_mount_act
                       unified_diff_for_overrides, validate_mount_paths)
 from .paths import (SOURCE_DIR, check_lower_writable_for_overlay, devmode_paths, read_version_file,
                     resolve_system_shell_dir)
-from .state import load_intent, load_mount_info, load_safemode, save_intent, save_safemode, transaction
+from .state import (load_intent, load_mount_info, load_safemode, load_supervisor, save_intent,
+                    save_safemode, transaction)
 
 
 SHELL_UNIT = "atmosphera.service"
 CLI = SOURCE_DIR / "Scripts/bash/atmosphera"
 LAUNCHER = CLI.with_name("atmosphera-launch")
 SHELL_OWNER = CLI.with_name("shell-owner.py")
+ACTION_ERRORS = (OSError, RuntimeError, ValueError, subprocess.SubprocessError)
 
 
 def load_shell_owner():
@@ -73,7 +76,7 @@ def collect_status(paths, lower):
                 nixUnsupportedReason=nix_reason, lowerDir=str(lower), mergedDir=str(paths.merged),
                 upperDir=str(paths.upper), systemVersion=version, mountVersion=mount_version,
                 upstreamVersionChanged=bool(mounted and mount_version and version != mount_version),
-                safemode=safemode,
+                safemode=safemode, safemodePath=str(paths.safemode_file) if paths.state_dir.is_dir() else "",
                 overrides=classify_upper_entries(paths.upper, lower, intent["fileBaselines"]))
 
 
@@ -118,10 +121,36 @@ def service_owns_launch(manager):
     return manager and systemctl("is-active", "--quiet", SHELL_UNIT).returncode == 0
 
 
-def stop_shell(use_service):
+def pin_supervisor(paths):
+    identity = load_supervisor(paths)
+    if identity["pid"] > 0 and identity["processStart"]:
+        try:
+            return shell_owner.Process(identity["pid"], identity["processStart"])
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            pass
+    return None
+
+
+def stop_supervisor(paths):
+    process = pin_supervisor(paths)
+    if process is None:
+        return
+    try:
+        try:
+            signal.pidfd_send_signal(process.fd, signal.SIGTERM)
+        except ProcessLookupError:
+            return
+        if not process.exited(60):
+            raise RuntimeError("The DevMode startup supervisor did not stop.")
+    finally:
+        process.close()
+
+
+def stop_shell(paths, use_service):
     if use_service:
         checked_systemctl("stop", SHELL_UNIT)
     else:
+        stop_supervisor(paths)
         subprocess.run([sys.executable, "-B", SHELL_OWNER, "stop"], check=True, timeout=60)
 
 
@@ -152,7 +181,7 @@ def turn_on(paths, lower, manager):
     shell_stopped = False
     try:
         if remount:
-            stop_shell(use_service)
+            stop_shell(paths, use_service)
             shell_stopped = True
             ok, busy, error = stop_mount_best_effort(paths, manager)
             record_mount_busy(paths, busy)
@@ -173,7 +202,7 @@ def turn_on(paths, lower, manager):
             raise
 
         if not shell_stopped:
-            stop_shell(use_service)
+            stop_shell(paths, use_service)
             shell_stopped = True
         # After the old process has stopped it cannot restore its unconfirmed count.
         with transaction(paths.lock_file):
@@ -188,7 +217,7 @@ def turn_off(paths, manager):
     with transaction(paths.lock_file):
         save_intent(paths, {**load_intent(paths), "enabled": False})
     use_service = service_owns_launch(manager)
-    stop_shell(use_service)
+    stop_shell(paths, use_service)
     try:
         ok, busy, error = stop_mount_best_effort(paths, manager)
         record_mount_busy(paths, busy)
@@ -204,9 +233,12 @@ def reset_overrides(paths, lower, manager, target):
         check_reset_path(paths.upper, lower, target)
     use_service = service_owns_launch(manager)
     enabled = load_intent(paths)["enabled"]
-    was_running = use_service or running_shell()["pid"] is not None
+    supervisor = pin_supervisor(paths)
+    if supervisor is not None:
+        supervisor.close()
+    was_running = use_service or supervisor is not None or running_shell()["pid"] is not None
     if was_running:
-        stop_shell(use_service)
+        stop_shell(paths, use_service)
     try:
         ok, busy, error = stop_mount_best_effort(paths, manager)
         record_mount_busy(paths, busy)
@@ -229,16 +261,20 @@ def reset_overrides(paths, lower, manager, target):
 
 
 def detach_operation(paths, argv, manager):
+    # Allow Settings to watch the state directory even on the first action.
+    paths.state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     name = f"atmosphera-devmode-op-{time.time_ns()}"
     command = [sys.executable, "-B", SOURCE_DIR / "Scripts/python/devmode.py", *argv]
     if manager:
         # Transient units inherit the user manager's environment, not the shell's
         # profile or the package wrapper's PATH.
-        variables = ("PATH", "QML_IMPORT_PATH", "LD_LIBRARY_PATH", "XDG_CONFIG_HOME", "XDG_CONFIG_DIRS",
-                     "XDG_DATA_HOME", "XDG_DATA_DIRS", "XDG_CACHE_HOME", "XDG_STATE_HOME",
-                     "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "WAYLAND_DISPLAY", "NIRI_SOCKET",
-                     "HYPRLAND_INSTANCE_SIGNATURE", "ATMOSPHERA_SYSTEM_SHELL_DIR", "ATMOSPHERA_STATE_DIR")
+        variables = ("HOME", "PATH", "QML_IMPORT_PATH", "LD_LIBRARY_PATH", "XDG_CONFIG_HOME",
+                     "XDG_DATA_DIRS", "XDG_CACHE_HOME", "DBUS_SESSION_BUS_ADDRESS", "WAYLAND_DISPLAY",
+                     "NIRI_SOCKET", "HYPRLAND_INSTANCE_SIGNATURE")
+        path_overrides = ("XDG_CONFIG_DIRS", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR",
+                          "ATMOSPHERA_SYSTEM_SHELL_DIR", "ATMOSPHERA_STATE_DIR")
         environment = [f"--setenv={key}={os.environ[key]}" for key in variables if key in os.environ]
+        environment.extend(f"--setenv={key}={os.environ.get(key, '')}" for key in path_overrides)
         subprocess.run(["systemd-run", "--user", "--quiet", "--collect", f"--unit={name}",
                         *environment, *command], check=True, timeout=30)
     else:
@@ -252,7 +288,7 @@ def parse_args(argv):
     parser = argparse.ArgumentParser(prog="atmosphera dev", description=__doc__)
     parser.add_argument("--detached", action="store_true")
     commands = parser.add_subparsers(dest="command", required=True)
-    for command in ("on", "off", "reload", "retry", "dismiss-safemode"):
+    for command in ("on", "off", "reload", "retry", "dismiss-safemode", "dismiss-action-error"):
         commands.add_parser(command)
     status = commands.add_parser("status")
     status.add_argument("--json", action="store_true")
@@ -265,7 +301,38 @@ def parse_args(argv):
     return parser.parse_args(argv)
 
 
+def strip_detached_flag(argv):
+    first_argument = next((index for index, arg in enumerate(argv)
+                           if arg == "--" or not arg.startswith("-")), len(argv))
+    # argparse also accepts unambiguous abbreviations of the global option.
+    return [arg for arg in argv[:first_argument]
+            if not (arg.startswith("--") and "--detached".startswith(arg))] + argv[first_argument:]
+
+
+def record_action_error(paths, error):
+    with transaction(paths.lock_file):
+        record = load_safemode(paths)
+        save_safemode(paths, {**record, "lastActionError": error})
+
+
+def mutate(paths, lower, args):
+    if lower is None and args.command in ("on", "retry", "reset"):
+        lower = resolve_system_shell_dir(fallback_script_dir=SOURCE_DIR)
+    manager = systemd_available()
+    if args.command in ("on", "retry"):
+        turn_on(paths, lower, manager)
+    elif args.command == "off":
+        turn_off(paths, manager)
+    elif args.command == "reset":
+        reset_overrides(paths, lower, manager, args.file)
+    elif args.command == "dismiss-safemode":
+        with transaction(paths.lock_file):
+            save_safemode(paths, {**load_safemode(paths), "active": False})
+
+
 def apply_command(paths, lower, args, argv):
+    if lower is None and args.command in ("status", "diff"):
+        lower = resolve_system_shell_dir(fallback_script_dir=SOURCE_DIR)
     if args.command == "status":
         status = collect_status(paths, lower)
         print(json.dumps(status, indent=2) if args.json else format_status(status))
@@ -276,20 +343,18 @@ def apply_command(paths, lower, args, argv):
     if args.command == "reload":
         return subprocess.run([CLI, "ipc", "dev", "reload"], timeout=10).returncode
 
-    manager = systemd_available()
     if args.detached:
-        detach_operation(paths, [arg for arg in argv if arg != "--detached"], manager)
+        detach_operation(paths, strip_detached_flag(argv), systemd_available())
         return 0
     with transaction(paths.op_lock_file):
-        if args.command in ("on", "retry"):
-            turn_on(paths, lower, manager)
-        elif args.command == "off":
-            turn_off(paths, manager)
-        elif args.command == "reset":
-            reset_overrides(paths, lower, manager, args.file)
-        else:
-            with transaction(paths.lock_file):
-                save_safemode(paths, {**load_safemode(paths), "active": False})
+        record_action_error(paths, "")
+        if args.command != "dismiss-action-error":
+            try:
+                mutate(paths, lower, args)
+            except ACTION_ERRORS as error:
+                record_action_error(paths, str(error))
+                raise
+            record_action_error(paths, "")
     return 0
 
 
@@ -297,8 +362,7 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     args = parse_args(argv)
     try:
-        lower = resolve_system_shell_dir(fallback_script_dir=SOURCE_DIR)
-        return apply_command(devmode_paths(), lower, args, argv)
-    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        return apply_command(devmode_paths(), None, args, argv)
+    except ACTION_ERRORS as error:
         print(f"atmosphera dev: {error}", file=sys.stderr)
         return 1

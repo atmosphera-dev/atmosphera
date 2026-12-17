@@ -28,6 +28,7 @@ Singleton {
   readonly property bool upstreamVersionChanged: _status?.upstreamVersionChanged === true
   readonly property var overrides: _status?.overrides ?? []
   readonly property string lastReloadError: _lastReloadError
+  readonly property string lastActionError: _status?.safemode?.lastActionError ?? ""
   readonly property bool busy: statusProcess.running || actionProcess.running
   readonly property bool statusLoaded: _status !== null
 
@@ -36,13 +37,16 @@ Singleton {
   property var _reloadFailure: null
   property string _lastReloadError: ""
   property bool _showStartupNotice: true
+  property bool _refreshPending: false
 
   function init() {
     refreshStatus();
   }
 
   function refreshStatus() {
-    if (!statusProcess.running)
+    if (statusProcess.running)
+      _refreshPending = true;
+    else
       statusProcess.running = true;
   }
 
@@ -107,9 +111,23 @@ Singleton {
     runAction(["dismiss-safemode"]);
   }
 
+  function clearActionError() {
+    runAction(["dismiss-action-error"]);
+  }
+
   function openMergedFolder() {
     if (mergedDir)
       Quickshell.execDetached(["xdg-open", mergedDir]);
+  }
+
+  // The detached worker can finish after dispatch exits or after a shell restart.
+  FileView {
+    path: root._status?.safemodePath ?? ""
+    watchChanges: true
+    preload: true
+    printErrors: false
+    onLoaded: root.refreshStatus()
+    onFileChanged: root.refreshStatus()
   }
 
   Process {
@@ -122,6 +140,10 @@ Singleton {
         root.applyStatus(stdout.text);
       else
         Logger.w("DevMode", "Controller status failed:", stderr.text.trim());
+      if (root._refreshPending) {
+        root._refreshPending = false;
+        Qt.callLater(root.refreshStatus);
+      }
     }
   }
 

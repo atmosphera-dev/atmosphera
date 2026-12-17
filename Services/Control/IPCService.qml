@@ -128,7 +128,6 @@ Singleton {
                                             "controlcenter": SettingsPanel.Tab.ControlCenter,
                                             "desktopwidgets": SettingsPanel.Tab.DesktopWidgets,
                                             "developer": SettingsPanel.Tab.Developer,
-                                            "dev": SettingsPanel.Tab.Developer,
                                             "osd": SettingsPanel.Tab.OSD,
                                             "display": SettingsPanel.Tab.Display,
                                             "dock": SettingsPanel.Tab.Dock,

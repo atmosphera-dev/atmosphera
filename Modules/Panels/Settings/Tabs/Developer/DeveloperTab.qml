@@ -118,6 +118,26 @@ ColumnLayout {
   }
 
   Card {
+    visible: DevModeService.lastActionError !== ""
+    border.color: AtmoColor.mError
+
+    Notice {
+      icon: "alert-triangle"
+      label: I18n.tr("panels.developer.action-failed")
+    }
+
+    ErrorDetails {
+      text: DevModeService.lastActionError
+    }
+
+    Action {
+      text: I18n.tr("panels.developer.dismiss")
+      enabled: root.canAct
+      onClicked: DevModeService.clearActionError()
+    }
+  }
+
+  Card {
     visible: DevModeService.lastReloadError !== ""
     border.color: AtmoColor.mError
 
@@ -163,7 +183,7 @@ ColumnLayout {
       label: I18n.tr("panels.developer.mode")
       description: I18n.tr("panels.developer.description")
       checked: DevModeService.enabled
-      enabled: root.canAct && root.supported
+      enabled: root.canAct && (DevModeService.enabled || root.supported)
 
       onToggled: checked => {
         if (checked)

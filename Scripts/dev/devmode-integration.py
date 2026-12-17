@@ -15,6 +15,7 @@ from pathlib import Path
 import shlex
 import shutil
 import subprocess
+import sys
 import time
 
 
@@ -183,6 +184,37 @@ class Integration:
         self.deleted = "Configs/niri/atmosphera-i18n.kdl"
         self.added = "devmode-example.txt"
         self.original = (self.lower / self.modified).read_text()
+        self.nested = "Configs/devmode-opacity-probe"
+        run("sudo", "-n", "install", "-d", self.lower / self.nested / "branch/deeper",
+            self.lower / self.nested / "empty")
+        for relative in ("branch/deeper/inherited", "branch/deeper/unrelated", "empty/hidden"):
+            run("sudo", "-n", "tee", self.lower / self.nested / relative, input_text=f"{relative}\n")
+
+    def remove_unit_link(self, runtime_units, location):
+        link = runtime_units / location.name
+        if link.is_symlink() and link.resolve() == location:
+            link.unlink()
+
+    def stop_transient_mount(self):
+        if self.mount_json.is_file():
+            unit = json.loads(self.mount_json.read_text()).get("unit", "")
+            if unit.startswith("atmosphera-devmode-mount-") and unit.endswith(".service"):
+                if userctl("show", "-p", "LoadState", "--value", unit) != "not-found":
+                    userctl("stop", unit)
+
+    def collect_service_journal(self, since):
+        journal = run("journalctl", "--user", "--since", since, "-u", SHELL, "-u", MOUNT,
+                      "-u", "atmosphera-devmode-mount-*", "-u", "atmosphera-devmode-op-*",
+                      "--no-pager", "-o", "short-precise", check=False)
+        (self.root / "service-journal.log").write_text(journal.stdout + journal.stderr)
+
+    def unmount_overlay(self):
+        if self.merged.is_mount():
+            run("fusermount3", "-u", self.merged)
+
+    def assert_idle_bus(self):
+        require(bus("call", *DBUS, "NameHasOwner", "s", BUS_NAME) == "b false",
+                "The integration shell still owns the bus name")
 
     @contextmanager
     def services(self):
@@ -219,24 +251,32 @@ class Integration:
                          lambda: userctl("is-active", "graphical-session.target", check=False) == "active")
             yield
         finally:
+            primary_failure = sys.exc_info()[1]
+            failures = []
+
+            def attempt(description, operation):
+                try:
+                    operation()
+                except Exception as error:
+                    error.add_note(description)
+                    failures.append(error)
+                    print(f"Cleanup ({description}): {error}", file=sys.stderr, flush=True)
+
             if any(location.name == SHELL for location in linked):
-                userctl("stop", SHELL)
-            if self.merged.is_mount():
-                run("fusermount3", "-u", self.merged)
+                attempt("stop shell", lambda: userctl("stop", SHELL))
+            attempt("unmount overlay", self.unmount_overlay)
+            attempt("stop transient overlay unit", self.stop_transient_mount)
             if any(location.name == MOUNT for location in linked):
-                userctl("stop", MOUNT)
+                attempt("stop static overlay unit", lambda: userctl("stop", MOUNT))
             if started_session:
-                userctl("stop", SESSION)
-            journal = run("journalctl", "--user", "--since", since, "-u", SHELL, "-u", MOUNT,
-                          "-u", "atmosphera-devmode-op-*", "--no-pager", "-o", "short-precise", check=False)
-            (self.root / "service-journal.log").write_text(journal.stdout + journal.stderr)
+                attempt("stop integration session", lambda: userctl("stop", SESSION))
+            attempt("collect service journal", lambda: self.collect_service_journal(since))
             for location in linked:
-                link = runtime_units / location.name
-                if link.is_symlink() and link.resolve() == location:
-                    link.unlink()
-            userctl("daemon-reload")
-            require(bus("call", *DBUS, "NameHasOwner", "s", BUS_NAME) == "b false",
-                    "The integration shell still owns the bus name")
+                attempt(f"remove {location.name} link", lambda: self.remove_unit_link(runtime_units, location))
+            attempt("reload user manager", lambda: userctl("daemon-reload"))
+            attempt("verify idle bus", self.assert_idle_bus)
+            if failures and primary_failure is None:
+                raise ExceptionGroup("DevMode integration cleanup failed", failures)
 
     def command(self, *args, check=True):
         return run(self.cli, *args, env={**os.environ, **self.env}, check=check)
@@ -261,7 +301,7 @@ class Integration:
         status = self.status()
         require(status["enabled"] and status["mounted"] and not status["disconnected"], status)
         info = json.loads(self.mount_json.read_text())
-        require(int(userctl("show", "-p", "MainPID", "--value", MOUNT)) == info["pid"], info)
+        require(int(userctl("show", "-p", "MainPID", "--value", info["unit"])) == info["pid"], info)
         output = run("findmnt", "-n", "-o", "FSTYPE", "--mountpoint", self.merged).stdout.strip()
         require(output == "fuse.fuse-overlayfs", f"Unexpected mount type: {output}")
         return info
@@ -307,6 +347,10 @@ class Integration:
         require(identity["localDiskSource"].endswith(":local-disk") and identity["builtinSourceUrl"],
                 identity)
         pid = self.enable_from_system()
+        info = self.mounted()
+        require(info["unit"].startswith("atmosphera-devmode-mount-")
+                and info["lowerDir"] == str(self.lower) and info["mergedDir"] == str(self.merged), info)
+        print(f"  Isolated paths mounted by {info['unit']}", flush=True)
         shell = self.merged / "shell.qml"
         original = shell.read_text()
         (self.merged / "DevModeReloadProbe.qml").write_text(RELOAD_PROBE)
@@ -447,10 +491,42 @@ class Integration:
         self.wait_shell(True)
         require((self.merged / unrelated).read_bytes() == (self.lower / unrelated).read_bytes(),
                 "Resetting the opaque directory did not restore unrelated lower entries")
+        self.check_nested_opacity()
         self.dev("reset", "--all")
         self.wait_shell(True)
         require(not list(self.upper.iterdir()) and not self.status()["overrides"], "Reset all left upper entries")
         require((self.merged / self.modified).read_text() == self.original, "Reset did not restore lower bytes")
+
+    def check_nested_opacity(self):
+        target = f"{self.nested}/branch/deeper/inherited"
+        hidden = (f"{self.nested}/branch/deeper/unrelated", f"{self.nested}/empty/hidden")
+        # FUSE marks each recreated directory opaque. Seed the upper layer
+        # while unmounted to test inherited entries beneath non-opaque dirs.
+        self.dev("off")
+        self.wait_shell(False)
+        require(not self.merged.is_mount(), "Cannot seed the upper layer while mounted")
+        (self.upper / target).parent.mkdir(parents=True)
+        (self.upper / self.nested / "empty").mkdir()
+        os.setxattr(self.upper / self.nested, "user.fuseoverlayfs.opaque", b"y")
+        (self.upper / self.nested / ".wh..wh..opq").touch(mode=0o700)
+        (self.upper / target).write_text("local edit\n")
+        self.enable_from_system()
+        kinds = {item["path"]: item["kind"] for item in self.status()["overrides"]
+                 if item["path"].startswith(self.nested)}
+        require(kinds == {self.nested: "opaque-dir", target: "modified"}, kinds)
+        require(all(not (self.merged / path).exists() for path in hidden), hidden)
+        pid = ready_owner(self.merged / "shell.qml")
+        refused = self.dev("reset", target, check=False)
+        require(refused.returncode and f"atmosphera dev reset {self.nested}" in refused.stderr, refused)
+        require((self.merged / target).read_text() == "local edit\n"
+                and all(not (self.merged / path).exists() for path in hidden)
+                and ready_owner(self.merged / "shell.qml") == pid,
+                "Refused nested reset changed the active FUSE view")
+        self.dev("reset", self.nested)
+        self.wait_shell(True)
+        require(all((self.merged / path).read_bytes() == (self.lower / path).read_bytes()
+                    for path in (target, *hidden)), "Resetting the whole folder did not restore the nested lower view")
+        print("  Nested FUSE opacity: single-file reset refused; folder reset restored all lower paths", flush=True)
 
     def scenario_guards(self):
         self.dev("off")
@@ -474,7 +550,7 @@ class Integration:
         require(ready_owner(self.lower / "shell.qml") == pid, "A guard replaced the running shell")
         pid = self.enable_from_system()
         duplicate = run(self.launcher, env={**os.environ, **self.env})
-        require(f"already running (PID {pid})" in duplicate.stdout, duplicate)
+        require("already running or starting in DevMode" in duplicate.stdout, duplicate)
         status = self.status()
         require(not status["safemode"]["active"] and status["enabled"]
                 and ready_owner(self.merged / "shell.qml") == pid, status)
@@ -505,15 +581,17 @@ class Integration:
         try:
             run("niri", "msg", "output", name, "mode", "1920x1080@60.000", env=session_env)
             wait_for("1920x1080@60.000 output mode", lambda: niri_mode(session_env, name))
-            # Exercise both aliases. Switching through General proves that
-            # the second alias actually selects the Developer tab again.
-            self.command("ipc", "settings", "openTab", "dev")
             expected = {"Developer Mode", "Open folder", "Reload shell", "Reset all"}
-            wait_for("Developer tab via dev alias", lambda: expected <= accessible_labels(pid))
             self.command("ipc", "settings", "openTab", "general")
-            wait_for("Settings switched away from Developer", lambda: "Open folder" not in accessible_labels(pid))
+            wait_for("General tab", lambda: "Open folder" not in accessible_labels(pid))
             self.command("ipc", "settings", "openTab", "developer")
             wait_for("Developer controls with overridden files", lambda: expected <= accessible_labels(pid))
+            require("Dismiss" not in accessible_labels(pid), "Unexpected error banner before the action")
+            self.dev("--detached", "reset", "--", "../<b>invalid</b>")
+            wait_for("dismissible action error in Developer Settings",
+                     lambda: "Dismiss" in accessible_labels(pid))
+            require("../<b>invalid</b>" in self.status()["safemode"]["lastActionError"],
+                    "Detached reset did not persist its error details")
             image = self.root / "devmode-settings-tab.png"
             frame = settled_frame(session_env, name)
             header = frame[:24]
@@ -522,6 +600,9 @@ class Integration:
                     "The full capture was not 1920x1080")
             image.write_bytes(frame)
             print(f"  Screenshot: {image}", flush=True)
+            self.dev("dismiss-action-error")
+            wait_for("dismissed action error in Developer Settings", lambda: (
+                expected <= accessible_labels(pid) and "Dismiss" not in accessible_labels(pid)))
         finally:
             run("niri", "msg", "output", name, "mode", previous_mode, env=session_env)
 

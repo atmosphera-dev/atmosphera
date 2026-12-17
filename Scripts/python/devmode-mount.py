@@ -13,13 +13,14 @@ from src.devmode.paths import devmode_paths
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cleanup", action="store_true")
+    parser.add_argument("--unit", default="")
     args = parser.parse_args()
     try:
         paths = devmode_paths()
         if args.cleanup:
             cleanup_stale_mount(paths)
         else:
-            command = prepare_mount(paths)
+            command = prepare_mount(paths, args.unit)
             if command is not None:
                 os.execvp(command[0], command)
     except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:

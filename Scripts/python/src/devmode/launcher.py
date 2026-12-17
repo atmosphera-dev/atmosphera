@@ -11,10 +11,11 @@ import sys
 from threading import Event, Lock, Thread
 import time
 
-from .controller import SHELL_OWNER, owner_property, shell_owner
+from .controller import SHELL_OWNER, owner_property, pin_supervisor, shell_owner
 from .overlay import ensure_mount_active, stop_mount_best_effort, systemd_available
 from .paths import SOURCE_DIR, devmode_paths, resolve_system_shell_dir
-from .state import load_intent, load_safemode, save_intent, save_safemode, transaction
+from .state import (clear_supervisor, load_intent, load_safemode, save_intent, save_safemode,
+                    save_supervisor, transaction)
 
 
 LOG_LIMIT = 64 * 1024
@@ -29,6 +30,7 @@ class Outcome(Enum):
     DUPLICATE = auto()
     INTENTIONAL_STOP = auto()
     INFRASTRUCTURE_ERROR = auto()
+    COMPETING_OWNER = auto()
     ELECTION_TIMEOUT = auto()
     CLEAN_EXIT = auto()
     FAILED_START = auto()
@@ -38,7 +40,8 @@ class Outcome(Enum):
 
 def classify_startup_outcome(*, duplicate=False, intentional=False, bus_available=True,
                              unconfirmed_starts=0, exit_code=None, elected=False,
-                             election_expired=False, initialization_expired=False, stable=False):
+                             election_expired=False, initialization_expired=False, stable=False,
+                             competing_owner=False):
     if intentional:
         return Outcome.INTENTIONAL_STOP
     if duplicate:
@@ -47,6 +50,8 @@ def classify_startup_outcome(*, duplicate=False, intentional=False, bus_availabl
         return Outcome.INFRASTRUCTURE_ERROR
     if unconfirmed_starts >= 2:
         return Outcome.CRASH_LOOP
+    if competing_owner and (election_expired or exit_code is not None):
+        return Outcome.COMPETING_OWNER
     if exit_code is not None:
         return Outcome.FAILED_START if exit_code else Outcome.CLEAN_EXIT
     if stable:
@@ -174,6 +179,7 @@ def observe_startup(supervisor, config_file):
             election_deadline = now + ELECTION_TIMEOUT
         outcome = classify_startup_outcome(
             intentional=supervisor.stop_signal is not None, elected=elected is not None,
+            competing_owner=current is not None and current[1] != child.pid,
             exit_code=child.poll(), election_expired=now >= election_deadline,
             initialization_expired=stable_since is None and initialized_at is not None
             and now >= initialized_at + INITIALIZATION_TIMEOUT,
@@ -187,12 +193,11 @@ def stop_for_infrastructure(supervisor, paths, outcome):
     supervisor.terminate()
     with transaction(paths.lock_file):
         record = load_safemode(paths)
-        if outcome is not Outcome.ELECTION_TIMEOUT:
-            save_safemode(paths, {**record, "unconfirmedStarts": max(0, record["unconfirmedStarts"] - 1)})
+        save_safemode(paths, {**record, "unconfirmedStarts": max(0, record["unconfirmedStarts"] - 1)})
     if outcome is Outcome.INTENTIONAL_STOP or outcome is Outcome.CLEAN_EXIT:
         return 0
-    if outcome is Outcome.ELECTION_TIMEOUT:
-        log("The DevMode shell did not acquire its D-Bus name before the election deadline.")
+    if outcome is Outcome.COMPETING_OWNER:
+        log("Another shell owns the session D-Bus name. DevMode intent was preserved.")
     else:
         log("The session D-Bus is unavailable. DevMode intent was preserved.")
     return 1
@@ -223,7 +228,7 @@ def exec_system_shell(lower, extra_args):
                shell_environment(lower, False))
 
 
-def start_devmode(paths, lower, extra_args, manager, supervisor):
+def supervise_startup(paths, lower, extra_args, manager, supervisor):
     with transaction(paths.lock_file):
         record = load_safemode(paths)
     if classify_startup_outcome(unconfirmed_starts=record["unconfirmedStarts"]) is Outcome.CRASH_LOOP:
@@ -253,11 +258,13 @@ def start_devmode(paths, lower, extra_args, manager, supervisor):
                 save_safemode(paths, {**record, "unconfirmedStarts": 0, "active": False, "errorText": ""})
             status = child.wait()
             return 0 if supervisor.stop_signal is not None else status if status >= 0 else 128 - status
-        if outcome in {Outcome.INITIALIZATION_HUNG, Outcome.FAILED_START}:
+        if outcome in {Outcome.INITIALIZATION_HUNG, Outcome.ELECTION_TIMEOUT, Outcome.FAILED_START}:
             status = supervisor.terminate()
             summary = output.finish()
             if outcome is Outcome.INITIALIZATION_HUNG:
                 return "initialization-timeout", summary or "The elected shell never reported IpcReady."
+            if outcome is Outcome.ELECTION_TIMEOUT:
+                return "election-timeout", summary or "The shell did not acquire its D-Bus name."
             return "startup-failed", summary or f"Quickshell exited with status {status} before readiness."
         return stop_for_infrastructure(supervisor, paths, outcome)
     finally:
@@ -266,10 +273,7 @@ def start_devmode(paths, lower, extra_args, manager, supervisor):
         child.stderr.close()
 
 
-def launch_managed_shell(extra_args):
-    supervisor = Supervisor()
-    for signum in (signal.SIGTERM, signal.SIGINT):
-        signal.signal(signum, supervisor.signal)
+def prepare_shell(supervisor):
     prepare = subprocess.run([sys.executable, "-B", SHELL_OWNER, "prepare"],
                              stdout=subprocess.PIPE, text=True, timeout=60)
     if supervisor.stop_signal is not None:
@@ -280,18 +284,50 @@ def launch_managed_shell(extra_args):
     if classify_startup_outcome(duplicate=bool(prepare.stdout.strip())) is Outcome.DUPLICATE:
         print(f"Atmosphera is already running (PID {prepare.stdout.strip()}).")
         return 0
+    return None
+
+
+def start_devmode(paths, lower, extra_args, manager, supervisor):
+    with transaction(paths.lock_file):
+        existing = pin_supervisor(paths)
+        if existing is not None:
+            existing.close()
+            print("Atmosphera is already running or starting in DevMode.")
+            return 0
+        if not load_intent(paths)["enabled"]:
+            return None
+        pid = os.getpid()
+        save_supervisor(paths, {"pid": pid, "processStart": shell_owner.start_time(pid)})
+    try:
+        prepared = prepare_shell(supervisor)
+        if prepared is not None:
+            return prepared
+        result = supervise_startup(paths, lower, extra_args, manager, supervisor)
+        if supervisor.stop_signal is not None:
+            return 0
+        if isinstance(result, tuple):
+            reason, error = result
+            enter_safe_mode(paths, reason, error, manager)
+            return None
+        return result
+    finally:
+        with transaction(paths.lock_file):
+            clear_supervisor(paths)
+
+
+def launch_managed_shell(extra_args):
+    supervisor = Supervisor()
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(signum, supervisor.signal)
     lower = resolve_system_shell_dir(fallback_script_dir=SOURCE_DIR)
     paths = devmode_paths()
     if load_intent(paths)["enabled"]:
         manager = systemd_available()
         result = start_devmode(paths, lower, extra_args, manager, supervisor)
-        if supervisor.stop_signal is not None:
-            return 0
-        if isinstance(result, int):
-            return result
-        if result is not None:
-            reason, error = result
-            enter_safe_mode(paths, reason, error, manager)
+    else:
+        result = prepare_shell(supervisor)
+    if result is not None:
+        return result
     if supervisor.stop_signal is None:
         exec_system_shell(lower, extra_args)
     return 0

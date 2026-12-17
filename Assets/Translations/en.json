@@ -1185,6 +1185,7 @@
       "retry": "Retry DevMode",
       "dismiss": "Dismiss",
       "mount-busy": "The overlay is still mounted. Close editors and terminals using the merged folder before retrying.",
+      "action-failed": "Developer Mode action failed",
       "reload-failed": "Shell reload failed",
       "reload-description": "The last working configuration is still running.",
       "upstream-title": "The system shell was updated",

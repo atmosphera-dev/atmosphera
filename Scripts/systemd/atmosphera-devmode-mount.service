@@ -4,7 +4,7 @@ PartOf=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/env python3 -B /etc/xdg/quickshell/atmosphera/Scripts/python/devmode-mount.py
+ExecStart=/usr/bin/env python3 -B /etc/xdg/quickshell/atmosphera/Scripts/python/devmode-mount.py --unit %n
 ExecStopPost=-/usr/bin/env python3 -B /etc/xdg/quickshell/atmosphera/Scripts/python/devmode-mount.py --cleanup
 TimeoutStopSec=5
 SyslogIdentifier=atmosphera-devmode-mount

@@ -7,6 +7,7 @@ import errno
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -14,13 +15,15 @@ import sys
 import time
 import uuid
 
-from .paths import SOURCE_DIR, check_lower_writable_for_overlay, read_version_file, resolve_system_shell_dir
+from .paths import (SOURCE_DIR, check_lower_writable_for_overlay, devmode_paths, read_version_file,
+                    resolve_system_shell_dir)
 from .state import (clear_mount_info, file_sha256, load_intent, load_mount_info, save_intent,
                     save_mount_info, transaction)
 
 
 OVERLAY_TYPE = "fuse.fuse-overlayfs"
 MOUNT_UNIT = "atmosphera-devmode-mount.service"
+MOUNT_HELPER = SOURCE_DIR / "Scripts/python/devmode-mount.py"
 OPAQUE_MARKER = ".wh..wh..opq"
 OPAQUE_XATTR = "user.fuseoverlayfs.opaque"
 WHITEOUT_PREFIX = ".wh."
@@ -171,6 +174,19 @@ def opaque_ancestors(upper_dir, lower_dir, relative):
             yield parent
 
 
+def copy_up_metadata_matches(upper, lower):
+    if stat.S_IMODE(upper.lstat().st_mode) != stat.S_IMODE(lower.lstat().st_mode):
+        return False
+    upper_attrs = {name for name in os.listxattr(upper, follow_symlinks=False)
+                   if not name.startswith("user.fuseoverlayfs.")}
+    lower_attrs = {name for name in os.listxattr(lower, follow_symlinks=False)
+                   if not name.startswith("user.fuseoverlayfs.")}
+    if upper_attrs != lower_attrs or any(name.startswith("user.") for name in upper_attrs):
+        return False
+    return all(os.getxattr(upper, name, follow_symlinks=False)
+               == os.getxattr(lower, name, follow_symlinks=False) for name in upper_attrs)
+
+
 def prune_identical_copy_ups(upper_dir, lower_dir):
     pruned = []
     for entry in classify_upper_entries(upper_dir, lower_dir):
@@ -181,7 +197,7 @@ def prune_identical_copy_ups(upper_dir, lower_dir):
         if (upper.is_symlink() or lower.is_symlink() or not lower.is_file()
                 or next(opaque_ancestors(upper_dir, lower_dir, relative), None) is not None):
             continue
-        if file_sha256(upper) == file_sha256(lower):
+        if copy_up_metadata_matches(upper, lower) and file_sha256(upper) == file_sha256(lower):
             upper.unlink()
             prune_empty_parents(upper.parent, upper_dir)
             pruned.append(entry["path"])
@@ -264,24 +280,43 @@ def prune_empty_parents(directory, upper_dir):
         directory = directory.parent
 
 
+def fallback_whiteout(path):
+    marker = path.with_name(WHITEOUT_PREFIX + path.name)
+    return not marker.is_symlink() and marker.is_file()
+
+
 def exposes_unrelated_entries(upper_dir, lower_dir, ancestor, relative):
-    directory, *descendants = relative.relative_to(ancestor).parts
-    if any(entry.name != directory and not os.path.lexists(upper_dir / ancestor / entry.name)
-           and not os.path.lexists(upper_dir / ancestor / (WHITEOUT_PREFIX + entry.name))
-           for entry in (lower_dir / ancestor).iterdir()):
-        return True
-    child = ancestor / directory
-    # A missing upper directory would expose its entire lower subtree.
-    if descendants and not (upper_dir / child).is_dir():
-        lower_child = lower_dir / child
-        return exposes_unrelated_entries(upper_dir, lower_dir, child, relative) if lower_child.is_dir() else False
+    for lower in (lower_dir / ancestor).iterdir():
+        child = ancestor / lower.name
+        upper = upper_dir / child
+        if child == relative or fallback_whiteout(upper):
+            continue
+        try:
+            upper_mode = upper.lstat().st_mode
+        except FileNotFoundError:
+            upper_mode = None
+        if upper_mode is not None:
+            # Only two real directories merge. Files, symlinks, whiteouts,
+            # and deeper opaque directories continue to shadow the lower entry.
+            if not stat.S_ISDIR(upper_mode) or is_opaque_dir(upper):
+                continue
+        elif not relative.is_relative_to(child):
+            return True
+        # Descend through merged directories, including empty upper ones and
+        # missing upper directories on the path to the requested entry.
+        if stat.S_ISDIR(lower.lstat().st_mode) and exposes_unrelated_entries(
+                upper_dir, lower_dir, child, relative):
+            return True
     return False
 
 
 def check_reset_path(upper_dir, lower_dir, rel_path):
     relative = validate_relative_path(rel_path)
-    for parent in (Path("."), *reversed(relative.parents)):
+    for parent in reversed(relative.parents):
         path = upper_dir / parent
+        if parent != Path(".") and fallback_whiteout(path) and os.path.lexists(lower_dir / parent):
+            raise ValueError(f"{relative} is hidden by a whiteout; use "
+                             f"'atmosphera dev reset {parent}' to restore that directory.")
         if path.is_symlink() or (path.exists() and not path.is_dir()):
             raise ValueError(f"Override parent is not a directory: {parent}")
     opacity_to_remove = []
@@ -364,6 +399,46 @@ def systemd_available():
     return shutil.which("systemctl") is not None and systemctl("show-environment").returncode == 0
 
 
+def systemd_matches_paths(paths, lower):
+    result = systemctl("show-environment")
+    if result.returncode:
+        return False
+    try:
+        # systemctl renders assignments using shell quoting.
+        env = dict(assignment.split("=", 1) for assignment in shlex.split(result.stdout))
+        path_keys = ("HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR",
+                     "ATMOSPHERA_SYSTEM_SHELL_DIR", "ATMOSPHERA_STATE_DIR")
+        path_values = [env.get(key, "") for key in path_keys] + env.get("XDG_CONFIG_DIRS", "").split(":")
+        if any(value and not Path(value).is_absolute() for value in path_values):
+            return False  # A unit does not resolve relative paths in the caller's working directory.
+        return (devmode_paths(env) == paths
+                and resolve_system_shell_dir(env, fallback_script_dir=SOURCE_DIR) == lower)
+    except (ValueError, RuntimeError):
+        return False
+
+
+def mount_environment(paths, lower):
+    runtime = "" if paths.runtime_dir == paths.state_dir / "runtime" else str(paths.runtime_dir.parents[1])
+    return dict(ATMOSPHERA_SYSTEM_SHELL_DIR=str(lower),
+                ATMOSPHERA_STATE_DIR=str(paths.state_dir.parent),
+                XDG_DATA_HOME=str(paths.root.parents[1]), XDG_RUNTIME_DIR=runtime)
+
+
+def start_transient_mount(paths, lower):
+    unit = f"atmosphera-devmode-mount-{uuid.uuid4().hex}.service"
+    env = mount_environment(paths, lower)
+    if "PATH" in os.environ:
+        env["PATH"] = os.environ["PATH"]
+    assignments = [f"--setenv={key}={value}" for key, value in env.items()]
+    result = subprocess.run(["systemd-run", "--user", "--quiet", "--collect", f"--unit={unit}",
+                             "--property=PartOf=graphical-session.target", "--property=TimeoutStopSec=5",
+                             *assignments, sys.executable, "-B", MOUNT_HELPER, "--unit", unit],
+                            capture_output=True, text=True, timeout=30)
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip() or f"Could not start {unit}.")
+    return unit
+
+
 def mount_process_start(pid):
     if type(pid) is not int or pid < 1:
         return None
@@ -379,7 +454,7 @@ def mount_process_alive(info):
     return start is not None and start == info.get("processStart")
 
 
-def prepare_mount(paths):
+def prepare_mount(paths, unit=""):
     """Prepare the data once; the caller execs the daemon on the same PID."""
     lower = resolve_system_shell_dir(fallback_script_dir=SOURCE_DIR)
     require_overlay_supported(lower)
@@ -411,7 +486,7 @@ def prepare_mount(paths):
                       fileBaselines=sync_file_baselines(paths.upper, lower, intent["fileBaselines"]))
         save_intent(paths, intent)
         pid = os.getpid()
-        save_mount_info(paths, dict(generation=uuid.uuid4().hex, pid=pid,
+        save_mount_info(paths, dict(generation=uuid.uuid4().hex, pid=pid, unit=unit,
                                     processStart=mount_process_start(pid), lowerDir=str(lower),
                                     mergedDir=str(paths.merged), mountPoint=str(mount_point(paths.merged)),
                                     mountedAt=datetime.now(timezone.utc).isoformat(), systemVersion=version))
@@ -455,15 +530,20 @@ def ensure_mount_active(paths, lower, manager):
         return
     require_overlay_supported(lower)
     process = None
+    unit = ""
     log = paths.runtime_dir / "mount.log"
-    if manager:
-        started = systemctl("start", MOUNT_UNIT)
+    if manager and systemd_matches_paths(paths, lower):
+        unit = MOUNT_UNIT
+        started = systemctl("start", unit)
         if started.returncode:
-            raise RuntimeError(started.stderr.strip() or f"Could not start {MOUNT_UNIT}.")
+            raise RuntimeError(started.stderr.strip() or f"Could not start {unit}.")
+    elif manager:
+        unit = start_transient_mount(paths, lower)
     else:
+        paths.runtime_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         with log.open("wb") as stream:
             process = subprocess.Popen(
-                [sys.executable, "-B", SOURCE_DIR / "Scripts/python/devmode-mount.py"],
+                [sys.executable, "-B", MOUNT_HELPER], env={**os.environ, **mount_environment(paths, lower)},
                 start_new_session=True, stdin=subprocess.DEVNULL, stdout=stream, stderr=stream)
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
@@ -471,11 +551,11 @@ def ensure_mount_active(paths, lower, manager):
             return
         if process is not None and process.poll() not in (None, 0):
             break
-        if manager and systemctl("is-failed", "--quiet", MOUNT_UNIT).returncode == 0:
+        if unit and systemctl("is-failed", "--quiet", unit).returncode == 0:
             break
         time.sleep(0.1)
-    if manager:
-        journal = subprocess.run(["journalctl", "--user", "-u", MOUNT_UNIT, "-n", "8",
+    if unit:
+        journal = subprocess.run(["journalctl", "--user", "-u", unit, "-n", "8",
                                   "--no-pager", "-o", "cat"], capture_output=True, text=True, timeout=5)
         details = journal.stdout.strip()
     else:
@@ -497,15 +577,21 @@ def stop_mount_best_effort(paths, manager):
                 return ok, busy, error
         elif mount_process_alive(info):
             return False, False, "DevMode mount is still starting."
-    if manager and info:
+    if info:
+        # Missing unit means a record from before the mount routes diverged.
+        unit = info.get("unit", MOUNT_UNIT) if manager else ""
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
-            state = systemctl("show", "-p", "ActiveState", "--value", MOUNT_UNIT)
-            if state.stdout.strip() in {"inactive", "failed"}:
+            if unit:
+                state = systemctl("show", "-p", "ActiveState", "--value", "--", unit)
+                if state.stdout.strip() not in {"inactive", "failed"}:
+                    time.sleep(0.1)
+                    continue
+            if not mount_process_alive(info):
                 break
             time.sleep(0.1)
         else:
-            return False, False, f"{MOUNT_UNIT} did not stop after unmount."
+            return False, False, f"{unit or 'The DevMode mount worker'} did not stop after unmount."
     with transaction(paths.lock_file):
         if info.get("generation") == load_mount_info(paths).get("generation"):
             clear_mount_info(paths)
