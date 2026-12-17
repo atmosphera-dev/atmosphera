@@ -3,7 +3,7 @@
     "labelKey": "panels.about.changelog-on-startup",
     "descriptionKey": "panels.about.changelog-on-startup-desc",
     "widget": "NToggle",
-    "tab": 22,
+    "tab": 23,
     "tabLabel": "panels.about.title",
     "subTab": 0,
     "subTabLabel": "common.info"
@@ -627,10 +627,21 @@
     "subTabLabel": "common.templates"
   },
   {
+    "labelKey": "panels.compositor.folders-label",
+    "descriptionKey": "panels.compositor.folders-description",
+    "widget": "NLabel",
+    "tab": 16,
+    "tabLabel": "panels.compositor.title",
+    "subTab": null,
+    "visibleWhen": [
+      "CompositorService.isNiri"
+    ]
+  },
+  {
     "labelKey": "common.bluetooth",
     "descriptionKey": null,
     "widget": "NToggle",
-    "tab": 16,
+    "tab": 17,
     "tabLabel": "panels.connections.title",
     "subTab": 1,
     "subTabLabel": "common.bluetooth"
@@ -639,7 +650,7 @@
     "labelKey": "bluetooth.panel.connected-devices",
     "descriptionKey": null,
     "widget": "NLabel",
-    "tab": 16,
+    "tab": 17,
     "tabLabel": "panels.connections.title",
     "subTab": 1,
     "subTabLabel": "common.bluetooth"
@@ -648,7 +659,7 @@
     "labelKey": "bluetooth.panel.paired-devices",
     "descriptionKey": null,
     "widget": "NLabel",
-    "tab": 16,
+    "tab": 17,
     "tabLabel": "panels.connections.title",
     "subTab": 1,
     "subTabLabel": "common.bluetooth"
@@ -657,7 +668,7 @@
     "labelKey": "bluetooth.panel.available-devices",
     "descriptionKey": null,
     "widget": "NLabel",
-    "tab": 16,
+    "tab": 17,
     "tabLabel": "panels.connections.title",
     "subTab": 1,
     "subTabLabel": "common.bluetooth"
@@ -666,7 +677,7 @@
     "labelKey": "panels.connections.bluetooth-auto-connect-label",
     "descriptionKey": "panels.connections.bluetooth-auto-connect-description",
     "widget": "NToggle",
-    "tab": 16,
+    "tab": 17,
     "tabLabel": "panels.connections.title",
     "subTab": 1,
     "subTabLabel": "common.bluetooth"
@@ -675,7 +686,7 @@
     "labelKey": "panels.connections.hide-unnamed-devices-label",
     "descriptionKey": "panels.connections.hide-unnamed-devices-description",
     "widget": "NToggle",
-    "tab": 16,
+    "tab": 17,
     "tabLabel": "panels.connections.title",
     "subTab": 1,
     "subTabLabel": "common.bluetooth"
@@ -684,7 +695,7 @@
     "labelKey": "panels.connections.disable-discoverability-label",
     "descriptionKey": "panels.connections.disable-discoverability-description",
     "widget": "NToggle",
-    "tab": 16,
+    "tab": 17,
     "tabLabel": "panels.connections.title",
     "subTab": 1,
     "subTabLabel": "common.bluetooth"
@@ -693,7 +704,7 @@
     "labelKey": "panels.connections.bluetooth-rssi-polling-label",
     "descriptionKey": "panels.connections.bluetooth-rssi-polling-description",
     "widget": "NToggle",
-    "tab": 16,
+    "tab": 17,
     "tabLabel": "panels.connections.title",
     "subTab": 1,
     "subTabLabel": "common.bluetooth"
@@ -702,7 +713,7 @@
     "labelKey": "common.auto-connect",
     "descriptionKey": null,
     "widget": "NCheckbox",
-    "tab": 16,
+    "tab": 17,
     "tabLabel": "panels.connections.title",
     "subTab": 1,
     "subTabLabel": "common.bluetooth",
@@ -714,7 +725,7 @@
     "labelKey": "common.wifi",
     "descriptionKey": null,
     "widget": "NToggle",
-    "tab": 16,
+    "tab": 17,
     "tabLabel": "panels.connections.title",
     "subTab": 0,
     "subTabLabel": "common.wifi"
@@ -723,7 +734,7 @@
     "labelKey": "common.connected",
     "descriptionKey": null,
     "widget": "NLabel",
-    "tab": 16,
+    "tab": 17,
     "tabLabel": "panels.connections.title",
     "subTab": 0,
     "subTabLabel": "common.wifi"
@@ -732,7 +743,7 @@
     "labelKey": "wifi.panel.known-networks",
     "descriptionKey": null,
     "widget": "NLabel",
-    "tab": 16,
+    "tab": 17,
     "tabLabel": "panels.connections.title",
     "subTab": 0,
     "subTabLabel": "common.wifi"
@@ -741,7 +752,7 @@
     "labelKey": "wifi.panel.available-networks",
     "descriptionKey": null,
     "widget": "NLabel",
-    "tab": 16,
+    "tab": 17,
     "tabLabel": "panels.connections.title",
     "subTab": 0,
     "subTabLabel": "common.wifi"
@@ -750,7 +761,7 @@
     "labelKey": "toast.airplane-mode.title",
     "descriptionKey": "toast.airplane-mode.description",
     "widget": "NToggle",
-    "tab": 16,
+    "tab": 17,
     "tabLabel": "panels.connections.title",
     "subTab": 0,
     "subTabLabel": "common.wifi"
@@ -759,7 +770,7 @@
     "labelKey": "wifi.panel.network-name-ssid",
     "descriptionKey": null,
     "widget": "NTextInput",
-    "tab": 16,
+    "tab": 17,
     "tabLabel": "panels.connections.title",
     "subTab": 0,
     "subTabLabel": "common.wifi",
@@ -771,7 +782,7 @@
     "labelKey": "wifi.enterprise.eap-method",
     "descriptionKey": null,
     "widget": "NComboBox",
-    "tab": 16,
+    "tab": 17,
     "tabLabel": "panels.connections.title",
     "subTab": 0,
     "subTabLabel": "common.wifi",
@@ -783,7 +794,7 @@
     "labelKey": "wifi.enterprise.phase2-auth",
     "descriptionKey": null,
     "widget": "NComboBox",
-    "tab": 16,
+    "tab": 17,
     "tabLabel": "panels.connections.title",
     "subTab": 0,
     "subTabLabel": "common.wifi",
@@ -795,7 +806,7 @@
     "labelKey": "wifi.enterprise.anonymous-identity",
     "descriptionKey": null,
     "widget": "NTextInput",
-    "tab": 16,
+    "tab": 17,
     "tabLabel": "panels.connections.title",
     "subTab": 0,
     "subTabLabel": "common.wifi",
@@ -807,7 +818,7 @@
     "labelKey": "wifi.enterprise.ca-cert",
     "descriptionKey": null,
     "widget": "NTextInput",
-    "tab": 16,
+    "tab": 17,
     "tabLabel": "panels.connections.title",
     "subTab": 0,
     "subTabLabel": "common.wifi",
@@ -819,7 +830,7 @@
     "labelKey": "wifi.enterprise.username",
     "descriptionKey": null,
     "widget": "NTextInput",
-    "tab": 16,
+    "tab": 17,
     "tabLabel": "panels.connections.title",
     "subTab": 0,
     "subTabLabel": "common.wifi",
@@ -831,7 +842,7 @@
     "labelKey": "common.password",
     "descriptionKey": null,
     "widget": "NTextInput",
-    "tab": 16,
+    "tab": 17,
     "tabLabel": "panels.connections.title",
     "subTab": 0,
     "subTabLabel": "common.wifi",
@@ -843,7 +854,7 @@
     "labelKey": "wifi.panel.show-password",
     "descriptionKey": null,
     "widget": "NCheckbox",
-    "tab": 16,
+    "tab": 17,
     "tabLabel": "panels.connections.title",
     "subTab": 0,
     "subTabLabel": "common.wifi",
@@ -855,7 +866,7 @@
     "labelKey": "wifi.panel.hidden-network",
     "descriptionKey": null,
     "widget": "NCheckbox",
-    "tab": 16,
+    "tab": 17,
     "tabLabel": "panels.connections.title",
     "subTab": 0,
     "subTabLabel": "common.wifi",
@@ -901,7 +912,7 @@
     "labelKey": "panels.developer.mode",
     "descriptionKey": "panels.developer.description",
     "widget": "NToggle",
-    "tab": 21,
+    "tab": 22,
     "tabLabel": "panels.developer.title",
     "subTab": null
   },
@@ -1410,7 +1421,7 @@
     "labelKey": "panels.hooks.session-label",
     "descriptionKey": "panels.hooks.session-description",
     "widget": "HookRow",
-    "tab": 20,
+    "tab": 21,
     "tabLabel": "panels.hooks.title",
     "subTab": 3,
     "subTabLabel": "panels.hooks.deprecated-title"
@@ -1419,7 +1430,7 @@
     "labelKey": "panels.hooks.wallpaper-changed-label",
     "descriptionKey": "panels.hooks.wallpaper-changed-description",
     "widget": "HookRow",
-    "tab": 20,
+    "tab": 21,
     "tabLabel": "panels.hooks.title",
     "subTab": 3,
     "subTabLabel": "panels.hooks.deprecated-title"
@@ -1428,7 +1439,7 @@
     "labelKey": "panels.hooks.theme-changed-label",
     "descriptionKey": "panels.hooks.theme-changed-description",
     "widget": "HookRow",
-    "tab": 20,
+    "tab": 21,
     "tabLabel": "panels.hooks.title",
     "subTab": 3,
     "subTabLabel": "panels.hooks.deprecated-title"
@@ -1437,7 +1448,7 @@
     "labelKey": "panels.hooks.screen-lock-label",
     "descriptionKey": "panels.hooks.screen-lock-description",
     "widget": "HookRow",
-    "tab": 20,
+    "tab": 21,
     "tabLabel": "panels.hooks.title",
     "subTab": 3,
     "subTabLabel": "panels.hooks.deprecated-title"
@@ -1446,7 +1457,7 @@
     "labelKey": "panels.hooks.screen-unlock-label",
     "descriptionKey": "panels.hooks.screen-unlock-description",
     "widget": "HookRow",
-    "tab": 20,
+    "tab": 21,
     "tabLabel": "panels.hooks.title",
     "subTab": 3,
     "subTabLabel": "panels.hooks.deprecated-title"
@@ -1455,7 +1466,7 @@
     "labelKey": "panels.hooks.performance-mode-enabled-label",
     "descriptionKey": "panels.hooks.performance-mode-enabled-description",
     "widget": "HookRow",
-    "tab": 20,
+    "tab": 21,
     "tabLabel": "panels.hooks.title",
     "subTab": 3,
     "subTabLabel": "panels.hooks.deprecated-title"
@@ -1464,7 +1475,7 @@
     "labelKey": "panels.hooks.performance-mode-disabled-label",
     "descriptionKey": "panels.hooks.performance-mode-disabled-description",
     "widget": "HookRow",
-    "tab": 20,
+    "tab": 21,
     "tabLabel": "panels.hooks.title",
     "subTab": 3,
     "subTabLabel": "panels.hooks.deprecated-title"
@@ -1473,7 +1484,7 @@
     "labelKey": "panels.hooks.atmosphera-started-label",
     "descriptionKey": "panels.hooks.atmosphera-started-description",
     "widget": "HookRow",
-    "tab": 20,
+    "tab": 21,
     "tabLabel": "panels.hooks.title",
     "subTab": 3,
     "subTabLabel": "panels.hooks.deprecated-title"
@@ -1482,7 +1493,7 @@
     "labelKey": "panels.hooks.color-generation-label",
     "descriptionKey": "panels.hooks.color-generation-description",
     "widget": "HookRow",
-    "tab": 20,
+    "tab": 21,
     "tabLabel": "panels.hooks.title",
     "subTab": 3,
     "subTabLabel": "panels.hooks.deprecated-title"
@@ -1491,7 +1502,7 @@
     "labelKey": "panels.hooks.desktop-left-click-label",
     "descriptionKey": "panels.hooks.desktop-left-click-description",
     "widget": "HookRow",
-    "tab": 20,
+    "tab": 21,
     "tabLabel": "panels.hooks.title",
     "subTab": 3,
     "subTabLabel": "panels.hooks.deprecated-title"
@@ -1500,7 +1511,7 @@
     "labelKey": "panels.hooks.desktop-right-click-label",
     "descriptionKey": "panels.hooks.desktop-right-click-description",
     "widget": "HookRow",
-    "tab": 20,
+    "tab": 21,
     "tabLabel": "panels.hooks.title",
     "subTab": 3,
     "subTabLabel": "panels.hooks.deprecated-title"
@@ -1509,7 +1520,7 @@
     "labelKey": "panels.hooks.desktop-middle-click-label",
     "descriptionKey": "panels.hooks.desktop-middle-click-description",
     "widget": "HookRow",
-    "tab": 20,
+    "tab": 21,
     "tabLabel": "panels.hooks.title",
     "subTab": 3,
     "subTabLabel": "panels.hooks.deprecated-title"
@@ -1518,7 +1529,7 @@
     "labelKey": "panels.hooks.screenoff-label",
     "descriptionKey": "panels.hooks.screenoff-description",
     "widget": "HookRow",
-    "tab": 20,
+    "tab": 21,
     "tabLabel": "panels.hooks.title",
     "subTab": 3,
     "subTabLabel": "panels.hooks.deprecated-title"
@@ -1527,7 +1538,7 @@
     "labelKey": "panels.hooks.lock-label",
     "descriptionKey": "panels.hooks.lock-description",
     "widget": "HookRow",
-    "tab": 20,
+    "tab": 21,
     "tabLabel": "panels.hooks.title",
     "subTab": 3,
     "subTabLabel": "panels.hooks.deprecated-title"
@@ -1536,7 +1547,7 @@
     "labelKey": "panels.hooks.suspend-label",
     "descriptionKey": "panels.hooks.suspend-description",
     "widget": "HookRow",
-    "tab": 20,
+    "tab": 21,
     "tabLabel": "panels.hooks.title",
     "subTab": 3,
     "subTabLabel": "panels.hooks.deprecated-title"
@@ -1545,7 +1556,7 @@
     "labelKey": "panels.hooks.system-hooks-enable-label",
     "descriptionKey": "panels.hooks.system-hooks-enable-description",
     "widget": "NToggle",
-    "tab": 20,
+    "tab": 21,
     "tabLabel": "panels.hooks.title",
     "subTab": 0,
     "subTabLabel": "common.general"
@@ -1554,7 +1565,7 @@
     "labelKey": "panels.hooks.info-parameters-label",
     "descriptionKey": "panels.hooks.info-parameters-description",
     "widget": "NLabel",
-    "tab": 20,
+    "tab": 21,
     "tabLabel": "panels.hooks.title",
     "subTab": 0,
     "subTabLabel": "common.general"
@@ -2265,7 +2276,7 @@
     "labelKey": "panels.plugins.available-no-plugins-label",
     "descriptionKey": "panels.plugins.available-no-plugins-description",
     "widget": "NLabel",
-    "tab": 19,
+    "tab": 20,
     "tabLabel": "panels.plugins.title",
     "subTab": 1,
     "subTabLabel": "common.available"
@@ -2274,7 +2285,7 @@
     "labelKey": "panels.plugins.auto-update",
     "descriptionKey": "panels.plugins.auto-update-description",
     "widget": "NToggle",
-    "tab": 19,
+    "tab": 20,
     "tabLabel": "panels.plugins.title",
     "subTab": 0,
     "subTabLabel": "common.installed"
@@ -2283,7 +2294,7 @@
     "labelKey": "panels.plugins.notify-updates",
     "descriptionKey": "panels.plugins.notify-updates-description",
     "widget": "NToggle",
-    "tab": 19,
+    "tab": 20,
     "tabLabel": "panels.plugins.title",
     "subTab": 0,
     "subTabLabel": "common.installed"
@@ -2292,7 +2303,7 @@
     "labelKey": "panels.plugins.installed-no-plugins-label",
     "descriptionKey": "panels.plugins.installed-no-plugins-description",
     "widget": "NLabel",
-    "tab": 19,
+    "tab": 20,
     "tabLabel": "panels.plugins.title",
     "subTab": 0,
     "subTabLabel": "common.installed"
@@ -2301,7 +2312,7 @@
     "labelKey": "panels.plugins.sources-add-dialog-name",
     "descriptionKey": null,
     "widget": "NTextInput",
-    "tab": 19,
+    "tab": 20,
     "tabLabel": "panels.plugins.title",
     "subTab": 2,
     "subTabLabel": "common.sources"
@@ -2310,7 +2321,7 @@
     "labelKey": "panels.plugins.sources-add-dialog-url",
     "descriptionKey": null,
     "widget": "NTextInput",
-    "tab": 19,
+    "tab": 20,
     "tabLabel": "panels.plugins.title",
     "subTab": 2,
     "subTabLabel": "common.sources"
@@ -2319,7 +2330,7 @@
     "labelKey": "panels.location.date-time-use-analog-label",
     "descriptionKey": "panels.location.date-time-use-analog-description",
     "widget": "NToggle",
-    "tab": 17,
+    "tab": 18,
     "tabLabel": "panels.region.title",
     "subTab": 2,
     "subTabLabel": "common.calendar-panel"
@@ -2328,7 +2339,7 @@
     "labelKey": "panels.location.date-time-week-numbers-label",
     "descriptionKey": "panels.location.date-time-week-numbers-description",
     "widget": "NToggle",
-    "tab": 17,
+    "tab": 18,
     "tabLabel": "panels.region.title",
     "subTab": 2,
     "subTabLabel": "common.calendar-panel"
@@ -2337,7 +2348,7 @@
     "labelKey": "panels.location.date-time-show-events-label",
     "descriptionKey": "panels.location.date-time-show-events-description",
     "widget": "NToggle",
-    "tab": 17,
+    "tab": 18,
     "tabLabel": "panels.region.title",
     "subTab": 2,
     "subTabLabel": "common.calendar-panel"
@@ -2346,7 +2357,7 @@
     "labelKey": "panels.location.date-time-12hour-format-label",
     "descriptionKey": "panels.location.date-time-12hour-format-description",
     "widget": "NToggle",
-    "tab": 17,
+    "tab": 18,
     "tabLabel": "panels.region.title",
     "subTab": 1,
     "subTabLabel": "common.date"
@@ -2355,7 +2366,7 @@
     "labelKey": "panels.location.date-time-first-day-of-week-label",
     "descriptionKey": "panels.location.date-time-first-day-of-week-description",
     "widget": "NComboBox",
-    "tab": 17,
+    "tab": 18,
     "tabLabel": "panels.region.title",
     "subTab": 1,
     "subTabLabel": "common.date"
@@ -2364,7 +2375,7 @@
     "labelKey": "panels.general.language-select-label",
     "descriptionKey": "panels.general.language-select-description",
     "widget": "NComboBox",
-    "tab": 17,
+    "tab": 18,
     "tabLabel": "panels.region.title",
     "subTab": 0,
     "subTabLabel": "common.location"
@@ -2373,7 +2384,7 @@
     "labelKey": "panels.location.auto-locate-label",
     "descriptionKey": "panels.location.auto-locate-description",
     "widget": "NToggle",
-    "tab": 17,
+    "tab": 18,
     "tabLabel": "panels.region.title",
     "subTab": 0,
     "subTabLabel": "common.location"
@@ -2382,7 +2393,7 @@
     "labelKey": "panels.location.location-search-label",
     "descriptionKey": "panels.location.location-search-description",
     "widget": "NTextInput",
-    "tab": 17,
+    "tab": 18,
     "tabLabel": "panels.region.title",
     "subTab": 0,
     "subTabLabel": "common.location",
@@ -2394,7 +2405,7 @@
     "labelKey": "panels.location.weather-enabled-label",
     "descriptionKey": "panels.location.weather-enabled-description",
     "widget": "NToggle",
-    "tab": 17,
+    "tab": 18,
     "tabLabel": "panels.region.title",
     "subTab": 0,
     "subTabLabel": "common.location"
@@ -2403,7 +2414,7 @@
     "labelKey": "panels.location.weather-fahrenheit-label",
     "descriptionKey": "panels.location.weather-fahrenheit-description",
     "widget": "NToggle",
-    "tab": 17,
+    "tab": 18,
     "tabLabel": "panels.region.title",
     "subTab": 0,
     "subTabLabel": "common.location"
@@ -2412,7 +2423,7 @@
     "labelKey": "panels.location.weather-show-effects-label",
     "descriptionKey": "panels.location.weather-show-effects-description",
     "widget": "NToggle",
-    "tab": 17,
+    "tab": 18,
     "tabLabel": "panels.region.title",
     "subTab": 0,
     "subTabLabel": "common.location"
@@ -2421,7 +2432,7 @@
     "labelKey": "panels.location.weather-talia-mascot-always-label",
     "descriptionKey": "panels.location.weather-talia-mascot-always-description",
     "widget": "NToggle",
-    "tab": 17,
+    "tab": 18,
     "tabLabel": "panels.region.title",
     "subTab": 0,
     "subTabLabel": "common.location"
@@ -2430,7 +2441,7 @@
     "labelKey": "panels.location.weather-hide-city-label",
     "descriptionKey": "panels.location.weather-hide-city-description",
     "widget": "NToggle",
-    "tab": 17,
+    "tab": 18,
     "tabLabel": "panels.region.title",
     "subTab": 0,
     "subTabLabel": "common.location"
@@ -2439,7 +2450,7 @@
     "labelKey": "panels.location.weather-hide-timezone-label",
     "descriptionKey": "panels.location.weather-hide-timezone-description",
     "widget": "NToggle",
-    "tab": 17,
+    "tab": 18,
     "tabLabel": "panels.region.title",
     "subTab": 0,
     "subTabLabel": "common.location"
@@ -2511,7 +2522,7 @@
     "labelKey": "panels.system-monitor.enable-dgpu-monitoring-label",
     "descriptionKey": "panels.system-monitor.enable-dgpu-monitoring-description",
     "widget": "NToggle",
-    "tab": 18,
+    "tab": 19,
     "tabLabel": "panels.system.title",
     "subTab": 0,
     "subTabLabel": "system-monitor.title"
@@ -2520,7 +2531,7 @@
     "labelKey": "panels.system-monitor.use-custom-highlight-colors-label",
     "descriptionKey": "panels.system-monitor.use-custom-highlight-colors-description",
     "widget": "NToggle",
-    "tab": 18,
+    "tab": 19,
     "tabLabel": "panels.system.title",
     "subTab": 0,
     "subTabLabel": "system-monitor.title"
@@ -2529,7 +2540,7 @@
     "labelKey": "panels.system-monitor.external-monitor-label",
     "descriptionKey": "panels.system-monitor.external-monitor-description",
     "widget": "NTextInput",
-    "tab": 18,
+    "tab": 19,
     "tabLabel": "panels.system.title",
     "subTab": 0,
     "subTabLabel": "system-monitor.title"
@@ -2538,7 +2549,7 @@
     "labelKey": "panels.hardware-health.thermal-warnings-label",
     "descriptionKey": "panels.hardware-health.thermal-warnings-description",
     "widget": "NToggle",
-    "tab": 18,
+    "tab": 19,
     "tabLabel": "panels.system.title",
     "subTab": 3,
     "subTabLabel": "panels.hardware-health.title"
@@ -2547,7 +2558,7 @@
     "labelKey": "panels.hardware-health.unclean-notice-label",
     "descriptionKey": "panels.hardware-health.unclean-notice-description",
     "widget": "NToggle",
-    "tab": 18,
+    "tab": 19,
     "tabLabel": "panels.system.title",
     "subTab": 3,
     "subTabLabel": "panels.hardware-health.title"
@@ -2556,7 +2567,7 @@
     "labelKey": "panels.hardware-health.history-log-label",
     "descriptionKey": "panels.hardware-health.history-log-description",
     "widget": "NToggle",
-    "tab": 18,
+    "tab": 19,
     "tabLabel": "panels.system.title",
     "subTab": 3,
     "subTabLabel": "panels.hardware-health.title"
@@ -2565,7 +2576,7 @@
     "labelKey": "panels.hardware-health.power-profile-label",
     "descriptionKey": "panels.hardware-health.power-profile-description",
     "widget": "NComboBox",
-    "tab": 18,
+    "tab": 19,
     "tabLabel": "panels.system.title",
     "subTab": 3,
     "subTabLabel": "panels.hardware-health.title"
@@ -2574,7 +2585,7 @@
     "labelKey": "panels.hardware-health.turbo-label",
     "descriptionKey": null,
     "widget": "NToggle",
-    "tab": 18,
+    "tab": 19,
     "tabLabel": "panels.system.title",
     "subTab": 3,
     "subTabLabel": "panels.hardware-health.title"
@@ -2583,7 +2594,7 @@
     "labelKey": "panels.system.atmosphera-performance-disable-wallpaper-label",
     "descriptionKey": "panels.system.atmosphera-performance-disable-wallpaper-description",
     "widget": "NToggle",
-    "tab": 18,
+    "tab": 19,
     "tabLabel": "panels.system.title",
     "subTab": 2,
     "subTabLabel": "common.performance"
@@ -2592,7 +2603,7 @@
     "labelKey": "panels.system.atmosphera-performance-disable-desktop-widgets-label",
     "descriptionKey": "panels.system.atmosphera-performance-disable-desktop-widgets-description",
     "widget": "NToggle",
-    "tab": 18,
+    "tab": 19,
     "tabLabel": "panels.system.title",
     "subTab": 2,
     "subTabLabel": "common.performance"

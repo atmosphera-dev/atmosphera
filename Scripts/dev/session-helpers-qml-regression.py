@@ -30,8 +30,10 @@ class SessionQmlTests(unittest.TestCase):
         self.sandbox = Path(work.name)
         for name in ('Commons/SettingsPaths.qml', 'Services/Session/SessionHelpers.qml', 'Services/Compositor/NiriSessionInit.qml',
                      'Services/Compositor/NiriIpcStatus.qml', 'Services/Keyboard/InputMethodBinds.qml',
-                     'Helpers/OwnedProcess.js', 'Helpers/OwnedProcessChild.qml', 'Helpers/CompositorEnvironment.js',
-                     'Scripts/python/src/niri', 'Configs/niri/atmosphera.kdl'):
+                     'Helpers/OwnedProcess.js', 'Helpers/OwnedProcessChild.qml', 'Helpers/OwnedProcessStream.qml',
+                     'Helpers/CompositorEnvironment.js',
+                     'Scripts/python/src/niri', 'Scripts/python/src/session/helper_session.py',
+                     'Configs/niri/atmosphera.kdl'):
             source = ROOT / name
             if name == 'Helpers/CompositorEnvironment.js' and not source.is_file():
                 continue  # Also run this regression against the pre-fix tree.

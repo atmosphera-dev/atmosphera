@@ -5,14 +5,13 @@ from pathlib import Path
 import subprocess
 
 from helper_fcitx import niri_config, kdl_nodes
-from helper_session import (TARGET, ProfileUnavailable, Request, request_path, route_for,
-                            session_profile, systemd_properties)
+from helper_session import (ProfileUnavailable, Request, request_path, route_for,
+                            session_profile, systemd_enrolls_shell)
 import ctypes
 import select
 import time
 
 
-SHELL = 'atmosphera.service'
 SETTINGS_QUERY = Path(__file__).resolve().parents[4] / 'Quickshell/atmosphera-settings-query/shell.qml'
 PROFILE_MARKER = 'ATMOSPHERA_HELPER_PROFILE:'
 
@@ -51,16 +50,6 @@ def boot_enrolls_shell(compositor):
     includes = {}
     niri_config.scan_includes(boot, home / 'niri/.atmosphera-input-conflict-scan', includes)
     return any(content is not None and niri_shell_spawn(content.decode('utf-8')) for content in includes.values())
-
-
-def systemd_enrolls_shell():
-    if systemd_properties(SHELL, 'LoadState').get('LoadState') != 'loaded':
-        return False
-    for unit in ('niri.service', TARGET):
-        requirements = systemd_properties(unit, 'Wants', 'Requires')
-        if any(SHELL in value.split() for value in requirements.values()):
-            return True
-    return False
 
 
 def settings_manage_fcitx(quickshell, profile):

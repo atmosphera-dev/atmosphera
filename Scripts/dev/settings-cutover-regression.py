@@ -35,7 +35,8 @@ def main():
     sources = args.installed/'Commons/SettingsSources.qml'
     original_sources = sources.read_bytes()
     assert original_sources == (args.source/'Commons/SettingsSources.qml').read_bytes()
-    assert original_sources.count(b'JsonFileSource.StrictPendingRebase') == 29
+    defaults = json.loads((args.source/'Configs/defaults.json').read_text())
+    assert original_sources.count(b'JsonFileSource.StrictPendingRebase') == len(defaults) - 1
     probe = args.installed/'i5-pending-rebase.qml'
     with probe.open('xb') as stream:
         stream.write((args.source/'Scripts/dev/fixtures/settings-pending-rebase.qml').read_bytes())

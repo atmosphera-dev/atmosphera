@@ -1,8 +1,8 @@
 {
   "format": 1,
   "inputs": {
-    "Configs/defaults.json": "2165eff4b2b71784464d046778994a024d6adf11e5288d1cf7e4b865026c0380",
-    "Configs/settings-schema-overlay.json": "52661c73012359d06d69cbf4ccca2b2425f8afd08e2582dcc4e05978f4dc2264"
+    "Configs/defaults.json": "414a2624575e21fcc4dbf54f4f0950212f63a0766993b9b5b388c1eca595d9ea",
+    "Configs/settings-schema-overlay.json": "b517187a5f52c2aac66e9b8942000dbd88423ed385f5b968997cd4da680c1c5c"
   },
   "paths": [
     {
@@ -4770,6 +4770,30 @@
         "useWallpaperColors"
       ],
       "type": "Boolean"
+    },
+    {
+      "path": [
+        "compositor"
+      ],
+      "type": "Group"
+    },
+    {
+      "path": [
+        "compositor",
+        "niri"
+      ],
+      "type": "Group"
+    },
+    {
+      "element": {
+        "type": "String"
+      },
+      "path": [
+        "compositor",
+        "niri",
+        "enabledSnippets"
+      ],
+      "type": "List"
     },
     {
       "path": [
@@ -9713,6 +9737,7 @@
     "brightness",
     "calendar",
     "colorSchemes",
+    "compositor",
     "controlCenter",
     "desktopContextMenu",
     "desktopWidgets",

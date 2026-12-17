@@ -1006,6 +1006,19 @@
       "wallpaper-monitor-source-description": "Select which monitor to use for extracting wallpaper colors.",
       "wallpaper-monitor-source-label": "Color generation source"
     },
+    "compositor": {
+      "empty": "No niri config snippets found.",
+      "folders-description": "Add .kdl files to /usr/share/atmosphera/niri.d/ or ~/.config/atmosphera/niri.d/.",
+      "folders-label": "Snippet folders",
+      "open-user-folder": "Open User Folder",
+      "reset-error": "Could not reset niri config snippets",
+      "snippets-description": "Snippets are off by default. Niri checks them before applying changes.",
+      "snippets-title": "Niri Config Snippets",
+      "system-source": "System",
+      "title": "Compositor",
+      "user-override": "User (overrides system)",
+      "user-source": "User"
+    },
     "connections": {
       "authentication-required": "Authentication required",
       "bluetooth-auto-connect-description": "Automatically connect to trusted paired devices when Bluetooth is enabled.",

@@ -8,6 +8,7 @@ import qs.Modules.Panels.Settings.Tabs.About
 import qs.Modules.Panels.Settings.Tabs.Audio
 import qs.Modules.Panels.Settings.Tabs.Bar
 import qs.Modules.Panels.Settings.Tabs.ColorScheme
+import qs.Modules.Panels.Settings.Tabs.Compositor
 import qs.Modules.Panels.Settings.Tabs.Connections
 import qs.Modules.Panels.Settings.Tabs.ControlCenter
 import qs.Modules.Panels.Settings.Tabs.Developer
@@ -65,6 +66,7 @@ Item {
                                          [SettingsPanel.Tab.Idle]: "idle",
                                          [SettingsPanel.Tab.Audio]: "audio",
                                          [SettingsPanel.Tab.System]: "systemMonitor",
+                                         [SettingsPanel.Tab.Compositor]: "compositor",
                                          [SettingsPanel.Tab.Hooks]: "hooks"
                                        })
   readonly property string currentTabResetKey: {
@@ -129,13 +131,15 @@ Item {
     let items = [];
     for (let j = 0; j < SettingsSearchService.searchIndex.length; j++) {
       const entry = SettingsSearchService.searchIndex[j];
-      if (!SettingsSearchService.isEntryVisible(entry))
+      // The generated index includes tabs unavailable on this compositor.
+      const tabIndex = root.tabsModel.findIndex(tab => tab.label === entry.tabLabel);
+      if (tabIndex < 0 || !SettingsSearchService.isEntryVisible(entry))
         continue;
       items.push({
                    "labelKey": entry.labelKey,
                    "descriptionKey": entry.descriptionKey,
                    "widget": entry.widget,
-                   "tab": entry.tab,
+                   "tab": tabIndex,
                    "tabLabel": entry.tabLabel,
                    "subTab": entry.subTab,
                    "subTabLabel": entry.subTabLabel || null,
@@ -472,6 +476,10 @@ Item {
     }
   }
   Component {
+    id: compositorTab
+    CompositorTab {}
+  }
+  Component {
     id: osdTab
     OsdTab {}
   }
@@ -661,6 +669,13 @@ Item {
             "icon": Icon.settingsDisplay
           },
           {
+            "id": SettingsPanel.Tab.Compositor,
+            "label": "panels.compositor.title",
+            "source": compositorTab,
+            "icon": "stack-2",
+            "available": CompositorService.isNiri
+          },
+          {
             "id": SettingsPanel.Tab.Connections,
             "label": "panels.connections.title",
             "source": connectionsTab,
@@ -704,7 +719,18 @@ Item {
           }
         ];
 
-    root.tabsModel = newTabs;
+    root.tabsModel = newTabs.filter(tab => tab.available !== false);
+  }
+
+  function resetCurrentTab() {
+    if (root.currentTabResetKey === "compositor") {
+      NiriSnippetsService.reset(function (success, error) {
+        if (!success)
+          ToastService.showError(I18n.tr("panels.compositor.reset-error"), error);
+      });
+    } else {
+      Settings.resetSection(root.currentTabResetKey);
+    }
   }
 
   function selectTabById(tabId) {
@@ -1284,10 +1310,11 @@ Item {
             AtmoIconButton {
               tooltipApi: root.feedback
               visible: root.currentTabResetKey !== ""
+              enabled: root.currentTabResetKey !== "compositor" || !NiriSnippetsService.busy
               icon: "restore"
               tooltipText: I18n.tr("common.reset-to-default")
               Layout.alignment: Qt.AlignVCenter
-              onClicked: Settings.resetSection(root.currentTabResetKey)
+              onClicked: root.resetCurrentTab()
             }
 
             AtmoIconButton {

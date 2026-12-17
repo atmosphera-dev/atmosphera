@@ -131,8 +131,57 @@ binds {
         self.assertFalse(result['unknown'])
         self.assertIn('raw-source', result['owners']['Alt+space'])
 
+    def test_parse_niri_include(self):
+        for text, path, optional in (
+            ('include "plain.kdl"', 'plain.kdl', False),
+            ('include optional=true "plain.kdl"', 'plain.kdl', True),
+            ('include "optional"=true r#"raw.kdl"#', 'raw.kdl', True),
+            ('include /-"ignored.kdl" /-"optional"=true "plain.kdl" optional=false', 'plain.kdl', False),
+            ('include "contains=sign.kdl"', 'contains=sign.kdl', False),
+        ):
+            with self.subTest(text=text):
+                _, args, _, _ = M.kdl_nodes(text)[0]
+                self.assertEqual(M.parse_niri_include(args), (Path(path), optional))
+        for text in ('include optional=true', 'include 5', 'include "a" "b"', 'include "a" optional="true"',
+                     'include "a" optional=1', 'include "a" optional=', 'include "a" /-'):
+            with self.subTest(text=text):
+                _, args, _, _ = M.kdl_nodes(text)[0]
+                with self.assertRaises(ValueError):
+                    M.parse_niri_include(args)
+        _, args, _, _ = M.kdl_nodes('include "a" future="value"')[0]
+        with self.assertRaises(ValueError):
+            M.parse_niri_include(args)
+        self.assertEqual(M.parse_niri_include(args, strict_properties=False), (Path('a'), False))
+
+    def test_niri_missing_optional_include_is_complete_and_watched(self):
+        target = str(self.dir / 'not-yet' / 'nested' / 'absent.kdl')
+        result = self.niri('include optional=true "not-yet/nested/absent.kdl"\n')
+        self.assertFalse(result['unknown'])
+        self.assertIn(target, result['watch']['files'])
+        self.assertIn(str(self.dir), result['watch']['dirs'])
+
+    def test_niri_reads_existing_optional_include(self):
+        self.file('opt.kdl', 'binds { Alt+Space { spawn "optional-source"; }; }\n')
+        result = self.niri('include "optional"=true "opt.kdl"\n')
+        self.assertFalse(result['unknown'])
+        self.assertIn('optional-source', result['owners']['Alt+space'])
+
+    def test_niri_unreadable_optional_include_is_unknown(self):
+        target = self.file('private.kdl', 'prefer-no-csd\n')
+        target.chmod(0)
+        try:
+            result = self.niri('include "private.kdl" optional=true\n')
+        finally:
+            target.chmod(0o600)
+        self.assertIn('cannot read', result['unknown'])
+
     def test_niri_missing_recursive_and_invalid_are_unknown(self):
-        for text in ('include optional=true "absent.kdl"\n', 'include "config.kdl"\n', 'binds {', 'binds {}\nbinds {}\n'):
+        self.file('invalid.kdl', 'binds {')
+        (self.dir / 'directory.kdl').mkdir()
+        for text in ('include "absent.kdl"', 'include "absent.kdl" optional=false',
+                     'include "config.kdl"', 'include "config.kdl" optional=true',
+                     'include "invalid.kdl" optional=true', 'include "directory.kdl" optional=true',
+                     'include "absent.kdl" typo=true', 'binds {', 'binds {}\nbinds {}\n'):
             with self.subTest(text=text):
                 self.assertTrue(self.niri(text)['unknown'])
 
@@ -257,7 +306,7 @@ if __name__ == '__main__':
     ap.add_argument('--output', type=Path, required=True)
     a = ap.parse_args()
     assert os.getuid() != 0 and Path.home() == Path('/home/tester'), 'run in the assigned guest as tester'
-    assert Path(os.environ['TMPDIR']).is_relative_to(Path('/home/tester/Projects/atmosphera-cc'))
+    assert Path(os.environ['TMPDIR']).resolve().is_relative_to(Path('/home/tester/Projects'))
     OUT = a.output.resolve()
     assert not OUT.exists(), OUT
     OUT.mkdir()

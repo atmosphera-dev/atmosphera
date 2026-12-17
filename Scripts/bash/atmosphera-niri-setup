@@ -7,20 +7,20 @@ set -euo pipefail
 # config plus atmosphera layers, then switches the running niri to it.
 # Never modifies the user's config.kdl.
 
-NIRI_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/niri"
+CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+NIRI_DIR="${CONFIG_HOME}/niri"
 SESSION_FILE="${NIRI_DIR}/atmosphera-session.kdl"
-SETTINGS_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/atmosphera/settings.json"
+SETTINGS_FILE="${CONFIG_HOME}/atmosphera/settings.json"
 
 # Resolve shell dir (install tree or dev checkout): Scripts/bash/<this>
 SCRIPT_PATH="$(readlink -f "$0")"
 SHELL_DIR="$(dirname "$(dirname "$(dirname "$SCRIPT_PATH")")")"
 ATMOSPHERA_KDL_SRC="${SHELL_DIR}/Configs/niri/atmosphera.kdl"
 ATMOSPHERA_I18N_SRC="${SHELL_DIR}/Configs/niri/atmosphera-i18n.kdl"
+SESSION_HELPER="${SHELL_DIR}/Scripts/python/src/niri/session-config.py"
 
 mkdir -p "$NIRI_DIR"
 
-# Refresh the baseline layer (user explicitly invoked setup)
-install -m 0644 "$ATMOSPHERA_KDL_SRC" "${NIRI_DIR}/atmosphera.kdl"
 # A subsequent shell start may migrate and retire the legacy i18n layer.
 # Do not resurrect it on a rerun or overwrite a user's existing copy.
 if [ ! -e "$SESSION_FILE" ] && [ ! -e "${NIRI_DIR}/atmosphera-i18n.kdl" ] && [ ! -L "${NIRI_DIR}/atmosphera-i18n.kdl" ]; then
@@ -44,72 +44,23 @@ PY
     install -m 0644 "$ATMOSPHERA_I18N_SRC" "${NIRI_DIR}/atmosphera-i18n.kdl"
   fi
 fi
-echo "Installed: ${NIRI_DIR}/atmosphera.kdl"
-
-# --- Startup route: systemd unit vs compositor spawn ---
-# Systemd route (DMS pattern): the shell runs as a supervised user service
-# wanted by niri.service; the compositor spawn line is dropped from the
-# layer. Non-systemd sessions keep the spawn line (baseline behavior).
-SYSTEMD_ROUTE=false
-if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
-  # Probe for a systemd-driven session, not just installed unit files:
-  # niri.service must be active (i.e. the running session was started
-  # through it). A merely-installed-but-inactive niri.service (tty-spawned
-  # niri) must NOT select the systemd route — the wants link would never
-  # fire and the shell would never start.
-  if [ "$(systemctl --user is-active niri.service 2>/dev/null)" = "active" ] \
-     && [ "$(systemctl --user show -p LoadState --value atmosphera.service 2>/dev/null)" != "not-found" ]; then
-    SYSTEMD_ROUTE=true
-  fi
+SYSTEMD_ROUTE=$(python3 -B "$SESSION_HELPER" --detect-systemd-route)
+GENERATION_ROUTE=no
+if [ "$SYSTEMD_ROUTE" = yes ]; then
+  GENERATION_ROUTE=enroll
 fi
+python3 -B "$SESSION_HELPER" --directory "$NIRI_DIR" --baseline "$ATMOSPHERA_KDL_SRC" \
+  --systemd-route "$GENERATION_ROUTE" --setup "$CONFIG_HOME" --skip-invalid-snippets
+echo "Installed: ${NIRI_DIR}/atmosphera.kdl"
+echo "Composed: ${SESSION_FILE}"
 
-if [ "$SYSTEMD_ROUTE" = true ]; then
-  sed -i '/^spawn-at-startup "qs" "-n" "-c" "atmosphera"$/d; /^spawn-at-startup "atmosphera"$/d' "${NIRI_DIR}/atmosphera.kdl"
-  systemctl --user add-wants niri.service atmosphera.service
+if [ "$SYSTEMD_ROUTE" = yes ]; then
   echo "Systemd route: shell supervised via niri.service -> atmosphera.service"
 else
-  # Drop a stale wants link from a previous systemd-route setup, if any
-  if [ "$(systemctl --user show -p LoadState --value atmosphera.service 2>/dev/null || true)" != "not-found" ]; then
-    systemctl --user disable atmosphera.service >/dev/null 2>&1 || true
-  fi
   echo "Spawn route: shell started by niri's spawn-at-startup"
 fi
 
-# Bindings environment (same source as atmosphera-bindings-apply):
-# per-panel settings/bindings.json first, legacy settings.json as fallback
-SECTION_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/atmosphera/settings/bindings.json"
-env_val=$(python3 -c "
-import json
-for path in ('$SECTION_FILE', '$SETTINGS_FILE'):
-    try:
-        with open(path) as f:
-            d = json.load(f)
-        env = d.get('environment') if path.endswith('bindings.json') else d.get('bindings', {}).get('environment')
-        if isinstance(env, str) and env:
-            print(env)
-            break
-    except Exception:
-        continue
-else:
-    print('none')
-")
-
-python3 -B "$SHELL_DIR/Scripts/python/src/niri/session-config.py" \
-  --directory "$NIRI_DIR" --baseline "$ATMOSPHERA_KDL_SRC" --environment "$env_val"
-echo "Composed: ${SESSION_FILE}"
-
-# Activate on the running niri, if any
-if [ -n "${NIRI_SOCKET:-}" ] && command -v niri >/dev/null 2>&1; then
-  if niri msg action load-config-file --path "$SESSION_FILE" 2>/dev/null; then
-    echo "Activated session config on the running niri."
-  else
-    echo "Note: could not activate on the running niri (will apply on next shell start)."
-  fi
-else
-  echo "niri not running — session config applies when the shell next starts under niri."
-fi
-
-if [ "$SYSTEMD_ROUTE" = true ]; then
+if [ "$SYSTEMD_ROUTE" = yes ]; then
   echo "Boot note: the shell starts via systemd (niri.service wants"
   echo "atmosphera.service). No niri config changes needed."
 else

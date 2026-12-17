@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from path_watch import nearest_directory, path_stamp
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'niri'))
-from kdl_nodes import kdl_nodes
+from kdl_nodes import kdl_nodes, parse_niri_include
 
 MODS = {'super': 'Super', 'mod4': 'Super', 'win': 'Super', 'logo': 'Super',
         'mod': 'Super', 'ctrl': 'Ctrl', 'control': 'Ctrl', 'ctl': 'Ctrl',
@@ -123,20 +123,21 @@ class Inventory:
                 self.observe_directory(nearest_directory(candidate))
                 self.observe_directory(candidate, glob_parent=True)
 
-    def read(self, path):
+    def read(self, path, optional=False):
         path = self.observe_file(path)
-        if path in self.generated and not path.exists():
-            return path, ''
         if path in self.stack or len(self.stack) >= 64:
             self.problem(f'recursive include: {path}')
             return path, None
+        if path in self.generated and not path.exists() and not optional:
+            return path, ''
         try:
             text = path.read_text()
             self.files[str(path)] = text
             return path, text
         except (OSError, UnicodeError) as error:
             self.files[str(path)] = None
-            self.problem(f'cannot read {path}: {error.strerror if isinstance(error, OSError) else error}')
+            if not (optional and isinstance(error, FileNotFoundError)):
+                self.problem(f'cannot read {path}: {error.strerror if isinstance(error, OSError) else error}')
             return path, None
 
     def add(self, path, line, mods, key, action, dispatcher='', arg='', flags=''):
@@ -220,8 +221,8 @@ class Inventory:
         finally:
             self.stack.pop()
 
-    def niri(self, path):
-        path, text = self.read(path)
+    def niri(self, path, optional=False):
+        path, text = self.read(path, optional)
         if text is None:
             return
         self.stack.append(path)
@@ -231,12 +232,12 @@ class Inventory:
                 self.problem(f'duplicate binds block at {path}')
             for name, args, children, line in nodes:
                 if name == 'include':
-                    filenames = [t for t in args if t.startswith('"')]
-                    if len(filenames) != 1:
+                    try:
+                        target, optional_include = parse_niri_include(args)
+                    except ValueError:
                         self.problem(f'unparsed include at {path}:{line}')
                         continue
-                    target = Path(json.loads(filenames[0])).expanduser()
-                    self.niri(target if target.is_absolute() else path.parent / target)
+                    self.niri(path.parent / target.expanduser(), optional_include)
                 elif name == 'binds':
                     for key, props, actions, bind_line in children:
                         if path in self.generated:

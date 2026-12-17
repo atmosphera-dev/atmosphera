@@ -94,7 +94,8 @@ SmartPanel {
     System,
     UserInterface,
     Wallpaper,
-    Developer
+    Developer,
+    Compositor
   }
 
   property int requestedTab: SettingsPanel.Tab.General

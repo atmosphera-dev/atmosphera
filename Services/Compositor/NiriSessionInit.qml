@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
+import qs.Commons
 import qs.Services.Compositor
 
 Singleton {
@@ -12,9 +13,11 @@ Singleton {
   readonly property string sessionConfig: root.niriDir + "/atmosphera-session.kdl"
   readonly property string baselineSource: Quickshell.shellDir + "/Configs/niri/atmosphera.kdl"
   readonly property string activeConfig: root._activeConfig
+  readonly property var skippedSnippets: root._skippedSnippets
   // A new generation can use exactly the same path as the previous one.
   signal configAccepted
   property string _activeConfig: ""
+  property var _skippedSnippets: ({})
   property bool _busy: false
   property var _pendingLoader: null
   readonly property var _bridge: ipcLoader.status === Loader.Ready ? ipcLoader.item : null
@@ -24,6 +27,21 @@ Singleton {
   }
 
   function regenerate(environment, complete) {
+    root._regenerate(environment, root._savedSnippets(), complete);
+  }
+
+  function _savedSnippets() {
+    return Settings.data.compositor?.niri?.enabledSnippets ?? [];
+  }
+
+  function applySnippets(snippets, requiredSnippet, persist, complete) {
+    const environment = String(Settings.data.bindings.environment || "none");
+    root._regenerate(environment, snippets, function (success, error, applicable) {
+      complete(applicable && success, applicable ? error : "Niri session is unavailable");
+    }, requiredSnippet, persist);
+  }
+
+  function _regenerate(environment, snippets, complete, requiredSnippet, afterAccepted) {
     if (!NiriIpcStatus.isNiriSession) {
       if (typeof complete === "function")
         complete(true, "", false);
@@ -35,11 +53,11 @@ Singleton {
       return;
     }
     root._busy = true;
-    root._generate(environment, false, function (success, error) {
+    root._generate(environment, snippets, false, function (success, error) {
       root._busy = false;
       if (typeof complete === "function")
         complete(success, error, true);
-    });
+    }, requiredSnippet, afterAccepted);
   }
 
   // Hold the generation slot across the file operation and any rollback.
@@ -55,25 +73,22 @@ Singleton {
       root._busy = false;
       complete(error);
     }
-    root._generate(environment, true, function (success, error) {
-      if (!success) {
-        finish("session without the legacy include was not applied: " + error);
-        return;
-      }
-      remove(function (removeError) {
-        if (!removeError) {
-          finish("");
-          return;
-        }
-        root._generate(environment, false, function (restored, restoreError) {
-          finish(restored ? removeError : removeError + "; could not restore the legacy include: " + restoreError);
-        });
-      });
+    let removing = false;
+    root._generate(environment, root._savedSnippets(), true, function (success, error) {
+      finish(success ? "" : removing ? error : "session without the legacy include was not applied: " + error);
+    }, "", function (settle) {
+      removing = true;
+      remove(settle);
     });
   }
 
-  function _generate(environment, excludeI18n, complete) {
+  function _generate(environment, snippets, excludeI18n, complete, requiredSnippet, afterAccepted) {
     var terminal = false;
+    let worker = null;
+    let accepted = false;
+    let committed = false;
+    let problem = "";
+    let skipped = {};
     function finish(success, error) {
       if (terminal)
         return;
@@ -81,41 +96,80 @@ Singleton {
       root._pendingLoader = null;
       if (success) {
         root._activeConfig = root.sessionConfig;
+        root._skippedSnippets = skipped;
         root.configAccepted();
       }
       complete(success, error || "");
     }
-    ipcLoader.active = true;
-    if (ipcLoader.status === Loader.Error || (root._bridge && !root._bridge.stateApiAvailable)) {
-      NiriIpcStatus.reportUnavailable();
-      finish(false, "niriqml 0.3.0 or newer required for configuration handoff");
-      return;
+    function settle(error) {
+      if (terminal)
+        return;
+      problem = error || "";
+      committed = !problem;
+      worker.write(committed ? "commit\n" : "rollback\n");
     }
-    function handoff() {
-      if (root._bridge && root._bridge.stateApiAvailable) {
-        root._bridge.activate(root.sessionConfig, finish);
-      } else if (ipcLoader.status === Loader.Error || ipcLoader.status === Loader.Ready) {
-        NiriIpcStatus.reportUnavailable();
-        finish(false, "niriqml 0.3.0 or newer required for configuration handoff");
-      } else {
-        root._pendingLoader = handoff;
+    function restoreActivatedConfig(report) {
+      if (!accepted || !report.hasWrapper) {
+        worker.write("done\n");
+        return;
+      }
+      root._bridge.activate(root.sessionConfig, function (restored, error) {
+        if (terminal)
+          return;
+        if (!restored)
+          problem += "; could not reactivate the prior config: " + error;
+        worker.write("done\n");
+      });
+    }
+    function receive(line) {
+      const report = JSON.parse(line);
+      if (report.event === "error") {
+        problem = problem ? problem + "; " + report.message : report.message;
+      } else if (report.event === "restored") {
+        restoreActivatedConfig(report);
+      } else if (report.event === "published") {
+        skipped = report.skipped;
+        root._bridge.activate(root.sessionConfig, function (success, error) {
+          if (terminal)
+            return;
+          accepted = success;
+          if (!success)
+            settle(error || "Niri refused the configuration handoff");
+          else if (typeof afterAccepted === "function")
+            afterAccepted(settle);
+          else
+            settle("");
+        });
       }
     }
-    try {
-      const peer = root._bridge && root._bridge.peerPid > 0 ? String(root._bridge.peerPid) : "-1";
-      const command = ["python3", "-B", Quickshell.shellDir + "/Scripts/python/src/niri/session-config.py", "--directory", root.niriDir, "--baseline", root.baselineSource, "--peer-pid", peer, "--environment", environment];
-      if (excludeI18n)
-        command.push("--exclude-i18n");
-      OwnedProcess.run(root, command, null, function (generated) {
-        if (!generated.success) {
-          finish(false, generated.stderr.trim() || "Niri session generation failed: " + generated.error);
-          return;
-        }
-        handoff();
-      });
-    } catch (error) {
-      finish(false, "Session preparation failed");
+    function start() {
+      root._pendingLoader = null;
+      if (!root._bridge || !root._bridge.stateApiAvailable) {
+        NiriIpcStatus.reportUnavailable();
+        finish(false, "niriqml 0.3.0 or newer required for configuration handoff");
+        return;
+      }
+      try {
+        const peer = root._bridge.peerPid > 0 ? String(root._bridge.peerPid) : "-1";
+        const command = ["python3", "-B", Quickshell.shellDir + "/Scripts/python/src/niri/session-config.py", "--directory", root.niriDir, "--baseline", root.baselineSource, "--peer-pid", peer, "--environment", environment, "--handoff", "--skip-invalid-snippets"];
+        for (const snippet of snippets)
+          command.push("--enabled-snippet=" + snippet);
+        if (requiredSnippet)
+          command.push("--required-snippet=" + requiredSnippet);
+        if (excludeI18n)
+          command.push("--exclude-i18n");
+        worker = OwnedProcess.open(root, command, receive, function (error) {
+          finish(committed && !error && !problem, problem || error);
+        });
+      } catch (error) {
+        finish(false, "Session preparation failed: " + error);
+      }
     }
+    ipcLoader.active = true;
+    if (ipcLoader.status === Loader.Ready || ipcLoader.status === Loader.Error)
+      start();
+    else
+      root._pendingLoader = start;
   }
 
   Loader {

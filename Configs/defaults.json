@@ -159,6 +159,11 @@
   "bindings": {
     "environment": "none"
   },
+  "compositor": {
+    "niri": {
+      "enabledSnippets": []
+    }
+  },
   "inputMethod": {
     "switches": [],
     "nextKeys": [],
