@@ -1,10 +1,47 @@
 """Read KDL node structure for niri include and binding discovery."""
 import json
+from pathlib import Path
 import re
 
 NEWLINE = re.compile(r'\r\n|[\n\r\f\u0085\u2028\u2029]')
 RAW = re.compile(r'(?:r\#*|\#+)"')
 ESCAPE = re.compile(r'\\(?:u\{([0-9a-fA-F]+)\}|.)', re.DOTALL)
+
+
+def parse_niri_include(tokens, strict_properties=True):
+    """Read the path and optional flag from a tokenized niri include node."""
+    index = 0
+    path = None
+    optional = False
+    while index < len(tokens):
+        disabled = tokens[index] == '/-'
+        if disabled:
+            index += 1
+        if index == len(tokens) or tokens[index] in ('/-', '='):
+            raise ValueError('malformed include argument')
+        token = tokens[index]
+        index += 1
+        if index < len(tokens) and tokens[index] == '=':
+            if index + 1 == len(tokens) or tokens[index + 1] in ('/-', '='):
+                raise ValueError('missing include property value')
+            value = tokens[index + 1]
+            index += 2
+            if disabled:
+                continue
+            name = json.loads(token) if token.startswith('"') else token
+            if name == 'optional':
+                if value not in ('true', 'false'):
+                    raise ValueError('include optional must be a boolean')
+                optional = value == 'true'
+            elif strict_properties:
+                raise ValueError(f'unknown include property: {name}')
+        elif not disabled:
+            if path is not None or not token.startswith('"'):
+                raise ValueError('expected one string include path')
+            path = Path(json.loads(token))
+    if path is None:
+        raise ValueError('missing include path')
+    return path, optional
 
 
 def quoted_value(token):
