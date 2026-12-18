@@ -1,5 +1,114 @@
 # Changelog
 
+## [0.15.6] - 2026-12-18
+
+### 2026-12-17
+
+**Fixes**
+
+Niri keeps its shell startup entry until Atmosphera confirms that the systemd
+user service is enrolled. Developer Mode preserves detached launch arguments
+and checks mount ownership during cleanup. The Nix build uses ConfigQml 0.5.7
+with Qt 6.12.1.
+
+- Confirm systemd enrollment before removing the Niri startup entry (`e91386c61`)
+- Update the Nix ConfigQml pin for Qt 6.12.1 (`5d2bb2ae7`)
+- Preserve detached launch arguments and overlay mount ownership (`d5d5d5493`)
+
+**Packaging**
+
+The Nix flake updates its locked nixpkgs revision. Nix installs pick up that
+revision without any changes to their configuration.
+
+- Update the locked nixpkgs revision (`86f2b7717`)
+
+### 2026-12-16
+
+**Fixes**
+
+Developer Mode preserves its overlay and startup state during recovery.
+Input-method binding discovery skips absent Niri includes marked `optional=true`.
+
+- Preserve overlay and startup state during Developer Mode recovery (`6b177084d`)
+- Honor optional Niri includes when reading input-method bindings (`20db8919c`)
+
+**Features**
+
+The new Developer tab and `atmosphera-dev` CLI let developers work on a
+copy-on-write overlay while keeping the installed shell separate. For Niri
+users, Atmosphera refreshes the managed baseline and discovers KDL drop-ins in
+`~/.config/atmosphera/niri.d/`. The new Compositor tab lists them disabled by
+default and validates the combined configuration before saving a change.
+
+- Add the Developer tab and its VM integration suite (`bb188a954`)
+- Isolate installed-shell identity and route live reload through Developer Mode (`f495e368d`)
+- Add the overlay mount service, launcher and developer CLI (`86e3b06a4`)
+- Add the Compositor tab for Niri snippets (`d86d164bb`)
+- Store enabled Niri snippets and validate configuration changes (`22c8b961c`)
+- Refresh the managed Niri baseline and compose snippet drop-ins (`531c11207`)
+
+**Packaging**
+
+The Nix flake refreshes its locked inputs. This changes the revisions used
+by Nix builds.
+
+- Update flake inputs (`dfbd48a2b`)
+
+### 2026-12-15
+
+**Fixes**
+
+A clean startup no longer writes `colorSchemes.json` just because the shell
+scans for color schemes. Settings migration retries preserve the work already
+recorded and keep an in-flight migration process under its existing owner.
+
+- Leave `colorSchemes.json` absent on a clean startup (`45b1761f8`)
+- Preserve migration state and child process ownership during retries (`594fb87dd`)
+
+**Packaging**
+
+The Nix flake refreshes its locked inputs. Nix builds resolve those inputs
+to the updated revisions.
+
+- Update flake inputs (`e620a6988`)
+
+### 2026-12-14
+
+**Fixes**
+
+Theme updates preserve custom Nano and TOML configuration, including Alacritty,
+Walker, Yazi and Starship settings, and retain user palette fields during
+migration. Color scheme scans run in order and installs and deletes use atomic
+file operations, so overlapping requests no longer overwrite newer results.
+Settings migrations record completed side effects and leave malformed keybind
+rows intact; bar widgets use consistent global and monitor rules and keep
+their original position when the displayed list is filtered. Plugin settings
+schemas publish as complete cache files, NetworkManager reads recover after
+transient failures and decode IPv6 DNS addresses, and Niri keeps its portal routing.
+
+- Use the original widget index when a bar list is filtered (`9fc0d1149`)
+- Record completed migration side effects in a durable ledger (`3dbad7caa`)
+- Settle color scheme updates and protect TOML staging (`79b30ddf1`)
+- Preserve Niri portal routing (`cd711e8bd`)
+- Reconcile staged theme updates safely (`40d261365`)
+- Install and delete color scheme files atomically (`35c4cdc5f`)
+- Retry NetworkManager reads and decode IPv6 nameservers (`b13525aa0`)
+- Publish plugin schema cache files atomically (`938670671`)
+- Share bar widget settings rules across global and monitor views (`14550c5c1`)
+- Serialize color scheme scans and keep results tied to their selections (`6572f9ed5`)
+- Preserve malformed rows during keybind migration (`17522e407`)
+- Preserve custom palette fields when migrating color schemes (`01ca54e87`)
+- Preserve TOML documents when applying application themes (`8bb3dfb47`)
+- Limit Nano theme changes to the managed color block (`3fd7f827e`)
+
+**Docs**
+
+The manual installation guide now explains how to assemble the runtime files
+and set up the required desktop integrations. Manual installs can follow the
+same runtime layout as packaged installs.
+
+- Document the runtime layout and required integrations (`5c3ac9a98`)
+
 ## [0.15.5] - 2026-12-14
 
 ### 2026-12-14
