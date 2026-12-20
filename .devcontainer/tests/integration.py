@@ -150,7 +150,7 @@ def leg_preflight(ctx):
 
     ver = sh([ctx.engine, "--version"]).stdout.decode().strip()
     ctx.versions["engine"] = ver
-    if ctx.engine == "podman" and not ver.startswith("podman version"):
+    if ctx.engine == "podman" and not ver.startswith(("podman version ", "podman-remote version ")):
         record("preflight", "FAIL", f"unexpected podman version output: {ver}")
         return False
     if ctx.engine == "docker" and not ver.startswith("Docker version"):

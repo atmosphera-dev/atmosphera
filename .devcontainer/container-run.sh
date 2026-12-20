@@ -57,7 +57,7 @@ fi
 VERSION_OUT="$("$ENGINE_EXE" --version 2>&1)" \
     || fail "'$ENGINE_EXE --version' failed; the selected engine is not usable."
 case "$VERSION_OUT" in
-    "podman version "*) ENGINE_KIND=podman ;;
+    "podman version "*|"podman-remote version "*) ENGINE_KIND=podman ;;
     "Docker version "*) ENGINE_KIND=docker ;;
     *) fail "unsupported engine implementation: '$ENGINE_EXE --version' reported '$VERSION_OUT' (expected Podman or Docker)." ;;
 esac

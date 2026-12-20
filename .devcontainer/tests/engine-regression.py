@@ -44,6 +44,7 @@ case "$cmd" in
   --version)
     case "@KIND@" in
       podman) echo "podman version ${MOCK_VERSION:-6.1.3}" ;;
+      podman-remote) echo "podman-remote version 6.1.4" ;;
       docker) echo "Docker version ${MOCK_VERSION:-28.3.3}, build deadbeef" ;;
       *) echo "${MOCK_VERSION_OUT:-mystery implementation 1.0}" ;;
     esac
@@ -240,6 +241,16 @@ def case_podman_masquerading_as_docker(source, out):
     expect("podman_masquerading_as_docker",
            p.returncode == 0 and has_keep_id
            and "backend=podman" in p.stderr and "docker" in p.stderr,
+           p.stderr.strip())
+
+
+def case_podman_remote_wrapper(source, out):
+    sb = Sandbox(out / "podman_remote_wrapper", {"podman": "podman-remote"})
+    p = run_launcher(source, sb)
+    runs = sb.run_invocations()
+    expect("podman_remote_wrapper",
+           p.returncode == 0 and "backend=podman" in p.stderr and len(runs) == 1
+           and "--userns=keep-id:uid=1000,gid=1000" in runs[0]["args"],
            p.stderr.strip())
 
 
@@ -511,6 +522,7 @@ CASES = [
     case_auto_docker_when_no_podman,
     case_no_engines,
     case_podman_masquerading_as_docker,
+    case_podman_remote_wrapper,
     case_broken_preferred_no_retry,
     case_unsupported_implementation,
     case_podman_requires_rootless,
