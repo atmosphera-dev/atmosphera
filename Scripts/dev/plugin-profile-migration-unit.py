@@ -118,7 +118,7 @@ def expected_cases(hashes):
                 f"{cur}:launcher": {"enabled": True, "sourceUrl": BUILTIN},
                 f"{reg}:pomodoro": {"enabled": False, "sourceUrl": REGISTRY},
             },
-            "sources": [BUILTIN_SOURCE, REGISTRY_SOURCE],
+            "sources": [BUILTIN_SOURCE, dict(REGISTRY_SOURCE, enabled=False)],
             **empty,
         },
         # Second run on the user-shaped output: states and sources are unchanged;

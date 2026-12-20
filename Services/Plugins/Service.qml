@@ -1126,6 +1126,12 @@ Singleton {
             // Track pending plugin loads for init completion
             property int _pendingPluginLoads: 0
 
+            function _canRecoverMissingPlugin(sourceUrl) {
+              // Local payloads can be restored from disk. A remote source must
+              // still be enabled; a saved plugin state is not source consent.
+              return !!sourceUrl && (sourceUrl.startsWith("file://") || Registry.isSourceEnabled(sourceUrl));
+            }
+
             function init() {
               if (root.initialized) {
                 Logger.d("PluginService", "Already initialized, skipping");
@@ -1151,8 +1157,12 @@ Singleton {
                 if (manifest) {
                   pluginsToLoad.push(enabledIds[i]);
                 } else {
+                  const sourceUrl = Registry.getPluginSourceUrl(enabledIds[i]);
+                  if (!root._canRecoverMissingPlugin(sourceUrl)) {
+                    Logger.w("PluginService", "Plugin", enabledIds[i], "is missing and has no enabled remote or local source");
+                    continue;
+                  }
                   Logger.w("PluginService", "Plugin", enabledIds[i], "is enabled but not found on disk - install");
-                  var sourceUrl = Registry.getPluginSourceUrl(enabledIds[i]);
                   root.installPlugin({
                                        id: enabledIds[i],
                                        source: {
@@ -1204,7 +1214,7 @@ Singleton {
                 Logger.i("PluginService", "All plugins loaded");
                 root.allPluginsLoaded();
 
-                // Fetch available plugins from all sources
+                // Fetch available plugins from enabled sources.
                 root._isStartupCheck = true;
                 refreshAvailablePlugins();
               }

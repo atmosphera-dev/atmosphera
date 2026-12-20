@@ -7,7 +7,7 @@
       "url": "file://<shellDir>/Plugins"
     },
     {
-      "enabled": true,
+      "enabled": false,
       "name": "Atmosphera Plugins",
       "url": "https://github.com/atmosphera-dev/atmosphera-plugins"
     }
