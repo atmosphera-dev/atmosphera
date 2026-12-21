@@ -14,7 +14,7 @@ import qs.Services.UI
 //   crit - warnOffsetC, sustained polls, hysteresis re-arm, rate-limited,
 //   per-sensor "mute 1h" action). THERMTRIP gives no second chance; the
 //   warning is the only userspace lever. The shell warns — it never acts.
-// - Shell-owned thermal history: fsync'd 30s line log at
+// - Shell-owned thermal history: per-file fdatasync'd 30s line log at
 //   ~/.cache/atmosphera/thermal-history.log (user-space, no privileges),
 //   self-trimming. Powers the long-range curve in the system stats panel.
 // - Unclean-shutdown notice: reads /run/atmosphera/last-shutdown-unclean
@@ -91,12 +91,12 @@ Singleton {
     var label = sensor.label || sensor.chip;
     Logger.w("HardwareHealth", "Thermal warning:", label, sensor.temp + "°C", "(crit", sensor.crit + "°C)");
     ToastService.showWarning(I18n.tr("toast.hardware.thermal-title"), I18n.tr("toast.hardware.thermal-warning", {
-                                                                                  "sensor": label,
-                                                                                  "temp": sensor.temp,
-                                                                                  "crit": sensor.crit
-                                                                                }), 8000, I18n.tr("toast.hardware.mute-1h"), function () {
-      root._mute(sensor.id);
-    });
+                                                                                "sensor": label,
+                                                                                "temp": sensor.temp,
+                                                                                "crit": sensor.crit
+                                                                              }), 8000, I18n.tr("toast.hardware.mute-1h"), function () {
+                                                                                root._mute(sensor.id);
+                                                                              });
   }
 
   function _mute(sensorId) {
@@ -108,23 +108,16 @@ Singleton {
   }
 
   // -------------------------------------------------------
-  // Shell-owned thermal history log (fsync'd, self-trimming)
+  // Shell-owned thermal history log (per-file fdatasync, self-trimming)
 
   readonly property string _logPath: Settings.cacheDir + "thermal-history.log"
+  readonly property string _loggerScript: Quickshell.shellDir + "/Scripts/python/src/hardware/thermal-history-logger.py"
 
   Process {
-    id: logShell
-    command: ["sh"]
+    id: logProcess
+    command: ["python3", "-B", root._loggerScript, root._logPath]
     stdinEnabled: true
     running: false
-
-    onRunningChanged: {
-      if (running) {
-        // Write the read-loop program: append each stdin line, fsync,
-        // self-trim to ~4 MB every 100 lines.
-        logShell.write('f="' + root._logPath + '"; n=0\n' + 'while IFS= read -r line; do\n' + '  printf \'%s\\n\' "$line" >> "$f"\n' + '  sync -f "$f" 2>/dev/null || sync\n' + '  n=$((n+1)); if [ $((n % 100)) -eq 0 ]; then\n' + '    sz=$(stat -c %s "$f" 2>/dev/null || echo 0)\n' + '    [ "$sz" -gt 5242880 ] && { tail -c 4194304 "$f" > "$f.tmp" && mv "$f.tmp" "$f"; }\n' + '  fi\n' + 'done\n');
-      }
-    }
   }
 
   Timer {
@@ -151,16 +144,16 @@ Singleton {
 
   function _syncLogger() {
     var want = Settings.data.hardwareHealth.enableHistoryLog && SystemStatService.sensors.length > 0;
-    if (want && !logShell.running) {
-      logShell.running = true;
-    } else if (!want && logShell.running) {
-      logShell.running = false;
+    if (want && !logProcess.running) {
+      logProcess.running = true;
+    } else if (!want && logProcess.running) {
+      logProcess.running = false;
     }
     historyTimer.running = want;
   }
 
   function _writeHistoryLine() {
-    if (!logShell.running) {
+    if (!logProcess.running) {
       return;
     }
     var pkg = SystemStatService.cpuTemp;
@@ -170,7 +163,7 @@ Singleton {
     var bat = BatteryService.batteryReady ? Math.round(BatteryService.batteryPercentage) : "";
     var ac = BatteryService.batteryReady ? (BatteryService.batteryPluggedIn ? 1 : 0) : "";
     var line = new Date().toISOString() + " pkg=" + pkg + " hottest=" + hottest + " fan=" + fan + " load=" + load + " ac=" + ac + " bat=" + bat;
-    logShell.write(line + "\n");
+    logProcess.write(line + "\n");
   }
 
   // -------------------------------------------------------
