@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.15.7] - 2026-12-21
+
+### 2026-12-21
+
+**Fixes**
+
+Thermal history logging now uses a persistent Python writer that calls per-file
+`fdatasync` on `thermal-history.log` instead of invoking `sync -f` (`syncfs`),
+eliminating periodic whole-filesystem writeback stalls and per-interval shell
+forks while keeping atomic self-trimming. The devcontainer launcher also
+recognizes Podman Remote clients alongside local Podman.
+
+- Use per-file `fdatasync` for thermal history logging (`922025f79`)
+- Recognize Podman Remote in the devcontainer launcher (`e78ae1e69`)
+
 ## [0.15.6] - 2026-12-18
 
 ### 2026-12-17
