@@ -112,7 +112,7 @@ For installing the git `main` branch without installing the Atmosphera AUR packa
 # from the official repos
 sudo pacman -S --needed quickshell qt6-base qt6-declarative qt6-multimedia \
   brightnessctl mpv python python-dbus python-gobject \
-  wlr-randr wl-clipboard glib2 git cliphist wlsunset udisks2
+  wlr-randr wl-clipboard glib2 git cliphist wlsunset udisks2 fuse-overlayfs
 
 # QML helper libs from the AUR (or build from source)
 yay -S --needed 'qt6-imvqml>=0.1.10' && pacman -T 'qt6-imvqml>=0.1.10' &&
