@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.15.8] - 2026-12-22
+
+### 2026-12-22
+
+**Packaging**
+
+The Arch packages now install `fuse-overlayfs` as a required dependency.
+Developer Mode's copy-on-write overlay is available on fresh installs and
+upgrades without installing the dependency separately.
+
+- Make fuse-overlayfs a required dependency (`481419b4a`)
+
 ## [0.15.7] - 2026-12-21
 
 ### 2026-12-21
