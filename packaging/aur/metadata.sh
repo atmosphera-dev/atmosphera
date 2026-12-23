@@ -15,6 +15,7 @@ depends=(
   'wl-clipboard'
   'glib2'
   'udisks2'
+  'fuse-overlayfs'
   'git'
 )
 optdepends=(
@@ -35,6 +36,5 @@ optdepends=(
   'python-dateutil: recurring monthly/yearly calendar events'
   'qt6-webengine: PDF previews in the file chooser'
   'syntax-highlighting: syntax colors in the QML Playground editor'
-  'fuse-overlayfs: Developer Mode copy-on-write shell overrides'
 )
 provides=('atmosphera' 'xdg-desktop-portal-impl')
