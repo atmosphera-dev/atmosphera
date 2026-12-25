@@ -12,6 +12,8 @@ import json
 import os
 from pathlib import Path
 import re
+import resource
+import stat
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -91,6 +93,7 @@ class GtkThemeImport(unittest.TestCase):
     def test_existing_import_is_left_alone(self):
         for statement in (IMPORT, "@import 'atmosphera.css';", '@import url(atmosphera.css) ;',
                           '@import /* colors */ "./atmosphera.css";',
+                          '@IMPORT URL("atmosphera.css");', '@import Url(atmosphera.css);',
                           f'@import url("{self.colors}");', f'@import url("{self.colors.as_uri()}");'):
             with self.subTest(statement=statement):
                 css = f'window {{ color: red; }}\n{statement}\nbutton {{ color: blue; }}'
@@ -120,6 +123,7 @@ class GtkThemeImport(unittest.TestCase):
     def test_old_import_becomes_the_new_one(self):
         self.assert_result(f'{OLD_IMPORT}\nlabel {{ }}\n', f'{IMPORT}\nlabel {{ }}\n')
         self.assert_result(f'\ufeff{OLD_IMPORT}\n', f'\ufeff{IMPORT}\n')
+        self.assert_result('@import URL("noctalia.css");\n', f'{IMPORT}\n')
         self.assert_result(f"a {{ }}\n@import 'noctalia.css';\nb {{ }}\n", f'a {{ }}\n{IMPORT}\nb {{ }}\n')
 
     def test_old_import_does_not_stay_beside_the_new_one(self):
@@ -146,6 +150,76 @@ class GtkThemeImport(unittest.TestCase):
         self.assertTrue(self.ensure())
         self.assertTrue(self.css.is_symlink())
         self.assertEqual(source.read_text(), f'{IMPORT}\n')
+
+    def test_linked_css_that_is_read_only_becomes_a_local_file(self):
+        source = self.home / 'store.css'
+        source.write_text(f'{OLD_IMPORT}\nlabel {{ }}\n')
+        source.chmod(0o444)
+        self.css.symlink_to(source)
+        self.assertTrue(self.ensure())
+        self.assertFalse(self.css.is_symlink())
+        self.assertEqual(self.css.read_text(), f'{IMPORT}\nlabel {{ }}\n')
+        self.assertEqual(stat.S_IMODE(self.css.stat().st_mode), 0o644)
+        self.assertEqual(source.read_text(), f'{OLD_IMPORT}\nlabel {{ }}\n')
+
+    def test_protected_css_is_left_alone(self):
+        self.css.write_text(f'{OLD_IMPORT}\n')
+        self.css.chmod(0o444)
+        self.assertFalse(self.ensure())
+        self.assertEqual(self.css.read_text(), f'{OLD_IMPORT}\n')
+        self.assertEqual(stat.S_IMODE(self.css.stat().st_mode), 0o444)
+
+    def test_permissions_are_kept(self):
+        self.css.write_text(f'{OLD_IMPORT}\n')
+        self.css.chmod(0o640)
+        self.assertTrue(self.ensure())
+        self.assertEqual(stat.S_IMODE(self.css.stat().st_mode), 0o640)
+
+    def refresh_with_a_full_disk(self):
+        """Run the hook where no file may grow past 16 bytes."""
+        env = dict(os.environ, HOME=str(self.home), PATH=str(self.home / 'no-programs'), PYTHONDONTWRITEBYTECODE='1')
+        env.pop('XDG_CONFIG_HOME', None)
+        return subprocess.run([sys.executable, str(THEMING / 'gtk-refresh.py'), 'dark'], env=env, timeout=60,
+                              capture_output=True, text=True,
+                              preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (16, 16)))
+
+    def test_failed_write_keeps_the_users_css(self):
+        css = f'{OLD_IMPORT}\nlabel {{ color: red; }}\n'
+        source = self.home / 'store.css'
+        source.write_text(css)
+        for name, prepare in (('file', lambda: self.css.write_text(css)),
+                              ('link', lambda: self.css.symlink_to(source)),
+                              ('read-only link', lambda: (source.chmod(0o444), self.css.symlink_to(source)))):
+            with self.subTest(name=name):
+                self.css.unlink(missing_ok=True)
+                prepare()
+                run = self.refresh_with_a_full_disk()
+                self.assertNotEqual(run.returncode, 0)
+                self.assertEqual(self.css.read_text(), css)
+                self.assertEqual(self.css.is_symlink(), name != 'file')
+                self.assertEqual({path.name for path in self.folder.iterdir()}, {'atmosphera.css', 'gtk.css'})
+                self.assertIn('GTK4 gtk.css left unchanged', run.stderr)
+
+    def test_replace_file(self):
+        path = self.folder / 'new'
+        gtk_refresh.replace_file(path, b'one', 0o600)
+        gtk_refresh.replace_file(path, b'two', 0o640)
+        self.assertEqual((path.read_bytes(), stat.S_IMODE(path.stat().st_mode)), (b'two', 0o640))
+        path.unlink()
+        path.mkdir()
+        with self.assertRaises(OSError):
+            gtk_refresh.replace_file(path, b'three', 0o600)
+        self.assertEqual({entry.name for entry in self.folder.iterdir()}, {'atmosphera.css', 'new'})
+
+    def test_many_comments_in_another_import(self):
+        # Splitting these comments in every possible way would never finish.
+        script = ('import importlib.util, pathlib, sys; '
+                  'spec = importlib.util.spec_from_file_location("g", sys.argv[1]); '
+                  'g = importlib.util.module_from_spec(spec); spec.loader.exec_module(g); '
+                  'print(g.css_imports("@import " + "/*x*/" * 60 + "\'mine.css\' screen;"))')
+        run = subprocess.run([sys.executable, '-B', '-c', script, str(THEMING / 'gtk-refresh.py')],
+                             capture_output=True, text=True, timeout=30)
+        self.assertEqual(run.stdout.strip(), '[]', run.stderr)
 
     def test_missing_colors_change_nothing(self):
         self.colors.unlink()

@@ -3,8 +3,10 @@
 import asyncio
 import os
 import re
+import stat
 import sys
 import shutil
+import tempfile
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -48,20 +50,21 @@ OLD_GTK_COLORS_FILE = "noctalia.css"
 GTK_IMPORT = f'@import url("{GTK_COLORS_FILE}");'
 
 # Comments, quoted strings and unquoted url() arguments are single pieces, so
-# nothing inside them is mistaken for a statement.
+# nothing inside them is mistaken for a statement. GTK ignores the case of keywords.
 CSS_PIECE = re.compile(
     r"""(?P<space>[\s\ufeff]+|/\*.*?\*/)
       | (?P<text>"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|url\(\s*[^\s"'()]+\s*\))
       | (?P<unclosed>/\*|["'])
       | (?P<mark>[{};])
       | (?P<other>\\.|.)""",
-    re.DOTALL | re.VERBOSE,
+    re.DOTALL | re.VERBOSE | re.IGNORECASE,
 )
-CSS_GAP = r"(?:\s|/\*.*?\*/)*"
+# A comment here can only end at its first "*/", so a failed match is not retried in other splits.
+CSS_GAP = r"(?:\s|/\*(?:[^*]|\*(?!/))*\*/)*"
 CSS_QUOTED = r"""(?:"([^"]*)"|'([^']*)')"""
 CSS_IMPORT = re.compile(
     rf"""@import{CSS_GAP}(?:{CSS_QUOTED}|url\(\s*(?:{CSS_QUOTED}|([^\s"'()]+))\s*\)){CSS_GAP};""",
-    re.DOTALL,
+    re.IGNORECASE,
 )
 
 
@@ -129,6 +132,21 @@ def import_gtk_colors(css: str, gtk_dir: Path) -> str:
     return (css + gap if css else "") + GTK_IMPORT + newline
 
 
+def replace_file(path: Path, data: bytes, mode: int):
+    """Put a complete new file at path, or leave what is there if that fails."""
+    descriptor, name = tempfile.mkstemp(prefix=f".{path.name}-", dir=path.parent)
+    staged = Path(name)
+    try:
+        with os.fdopen(descriptor, "wb") as file:
+            file.write(data)
+            file.flush()
+            os.fchmod(file.fileno(), mode)
+            os.fsync(file.fileno())
+        os.replace(staged, path)
+    finally:
+        staged.unlink(missing_ok=True)
+
+
 def ensure_gtk_css_import(gtk_css: Path, colors_file: Path, label: str) -> bool:
     """
     Make gtk.css import the generated colors, keeping the user's own CSS.
@@ -149,16 +167,21 @@ def ensure_gtk_css_import(gtk_css: Path, colors_file: Path, label: str) -> bool:
         if new_content == content:
             return True
         # Need to modify — handle symlinks carefully
-        target = gtk_css
-        if gtk_css.is_symlink():
-            resolved = gtk_css.resolve()
-            if os.access(resolved, os.W_OK):
-                # Writable symlink (e.g. dotfiles): edit the target directly
-                target = resolved
-            else:
-                # Read-only symlink (e.g. NixOS): convert to local file
-                gtk_css.unlink()
-        target.write_bytes(new_content.encode("utf-8", "surrogateescape"))
+        target = gtk_css.resolve()
+        mode = stat.S_IMODE(target.stat().st_mode)
+        if not os.access(target, os.W_OK):
+            if not gtk_css.is_symlink():
+                print(f"Error: {label} gtk.css left unchanged: {gtk_css} is read-only", file=sys.stderr)
+                return False
+            # Read-only symlink (e.g. NixOS): the link itself becomes a local file
+            target = gtk_css
+            mode |= stat.S_IWUSR
+        # Otherwise a symlink (e.g. dotfiles) stays, and the file it names is replaced
+        try:
+            replace_file(target, new_content.encode("utf-8", "surrogateescape"), mode)
+        except OSError as error:
+            print(f"Error: {label} gtk.css left unchanged: {error}", file=sys.stderr)
+            return False
         print(f"Added {label} {colors_file.name} import to gtk.css")
     else:
         gtk_css.write_text(GTK_IMPORT + "\n")
