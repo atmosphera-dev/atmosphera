@@ -427,9 +427,9 @@ def content_digest(observed):
 class ManagedFile:
     """One generated file: where it is, what was there and what replaces it."""
 
-    def __init__(self, locate, previous, content, default_mode, kept=False):
-        self.locate = locate  # The path can be a link that someone points elsewhere.
-        self.path = locate()
+    def __init__(self, path, locate, previous, content, default_mode, kept=False):
+        self.path = path  # The file that was inspected; nothing else may be written.
+        self.locate = locate  # Tells whether someone has pointed the link elsewhere since.
         self.previous = previous
         self.content = content
         self.default_mode = default_mode
@@ -798,9 +798,9 @@ def generate_locked(args, destination, target):
             raise ConfigError(f'The managed baseline changed during validation: {baseline}')
         validate_publication_inputs(seen, target, baseline_target)
         publication = Publication(
-            ManagedFile(lambda: managed_baseline(baseline, args.baseline), previous_baseline, rendered_baseline, 0o644,
-                        kept=keep_baseline),
-            ManagedFile(lambda: wrapper_target(destination), previous, rendered, 0o600))
+            ManagedFile(baseline_target, lambda: managed_baseline(baseline, args.baseline), previous_baseline,
+                        rendered_baseline, 0o644, kept=keep_baseline),
+            ManagedFile(target, lambda: wrapper_target(destination), previous, rendered, 0o600))
         try:
             publication.publish()
             for snippet_id, reason in skipped.items():

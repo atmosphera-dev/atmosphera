@@ -659,6 +659,41 @@ fi
         self.assertEqual(first.read_bytes(), previous)
         self.assertEqual(second.read_text(), '// Second\n')
 
+    def test_link_retargeted_after_validation_is_not_followed(self):
+        driver = """
+import argparse, importlib.util, os, sys
+from pathlib import Path
+helper, directory, baseline, link, other = sys.argv[1:]
+sys.path.insert(0, os.path.dirname(helper))
+spec = importlib.util.spec_from_file_location('session_config', helper)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+validate = module.validate_publication_inputs
+def validate_then_retarget(*args):
+    validate(*args)
+    os.unlink(link)
+    os.symlink(other, link)
+module.validate_publication_inputs = validate_then_retarget
+module.generate(argparse.Namespace(
+    directory=Path(directory), baseline=Path(baseline), peer_pid=-1, environment='none', exclude_i18n=False,
+    enabled_snippet=['candidate.kdl'], saved_snippet=[], required_snippet=None, skip_invalid_snippets=False,
+    recover=None, handoff=False, setup=False, systemd_route='no'))
+"""
+        self.base.write_text('prefer-no-csd\n')
+        self.candidate()
+        helper = str(SOURCE / 'Scripts/python/src/niri/session-config.py')
+        for file in (self.baseline, self.wrapper):
+            with self.subTest(file=file.name):
+                inspected, other = self.home / f'inspected-{file.name}', self.home / f'other-{file.name}'
+                inspected.write_text('// Inspected\n')
+                other.write_text('// Edited by the user\n')
+                file.unlink(missing_ok=True)
+                file.symlink_to(inspected)
+                result = self.command('python3', '-B', '-c', driver, helper, str(self.niri),
+                                      str(self.baseline_source), str(file), str(other))
+                self.assertEqual(file.readlink(), other, result.stdout + result.stderr)
+                self.assertEqual(other.read_text(), '// Edited by the user\n')
+
     def test_recovery_replaces_only_the_lost_publication(self):
         self.base.write_text('prefer-no-csd\n')
         (self.snippets / 'saved.kdl').write_text('prefer-no-csd\n')
