@@ -257,6 +257,40 @@ fi
         self.assertNotIn(macos.name, self.wrapper.read_text())
         self.assert_valid()
 
+    def test_setup_follows_the_shell_settings_overrides(self):
+        self.base.write_text('prefer-no-csd\n')
+        for name in ('default.kdl', 'custom.kdl', 'legacy.kdl'):
+            (self.snippets / name).write_text('prefer-no-csd\n')
+        macos = self.niri / 'atmosphera-shortcuts-macos.kdl'
+        macos.touch()
+
+        def selection(name, environment):
+            return {'compositor': {'niri': {'enabledSnippets': [name]}}, 'bindings': {'environment': environment},
+                    'inputMethod': {'legacyI18nChecked': True}}
+
+        (self.snippets.parent / 'settings.json').write_text(json.dumps(selection('default.kdl', 'none')))
+        custom = self.home / "it's custom"
+        (custom / 'settings').mkdir(parents=True)
+        for section, values in selection('custom.kdl', 'macos').items():
+            (custom / f'settings/{section}.json').write_text(json.dumps(values))
+        legacy = self.home / 'legacy.json'
+        legacy.write_text(json.dumps(selection('legacy.kdl', 'macos')))
+        for overrides, expected, has_macos in (
+                ({}, 'default.kdl', False),
+                ({'ATMOSPHERA_CONFIG_DIR': str(custom)}, 'custom.kdl', True),
+                ({'ATMOSPHERA_SETTINGS_FILE': str(legacy)}, 'legacy.kdl', True)):
+            with self.subTest(overrides=overrides):
+                self.env.update(overrides)
+                self.wrapper.unlink(missing_ok=True)
+                self.assert_ok(self.setup())
+                wrapper = self.wrapper.read_text()
+                self.assertEqual([name for name in ('default.kdl', 'custom.kdl', 'legacy.kdl') if name in wrapper], [expected])
+                self.assertEqual(macos.name in wrapper, has_macos)
+                self.assertFalse((self.niri / 'atmosphera-i18n.kdl').exists())
+                self.assert_valid()
+                for key in overrides:
+                    del self.env[key]
+
     def test_link_to_shipped_template_becomes_a_private_copy(self):
         self.mock_systemd()
         self.wants_link.touch()

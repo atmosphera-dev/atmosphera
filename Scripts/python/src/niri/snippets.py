@@ -6,6 +6,9 @@ import os
 from pathlib import Path
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from settings_profile import saved_sections, settings_profile
+
 
 def snippet_directories(xdg_config_home=None, xdg_data_dirs=None):
     config = Path(xdg_config_home or os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config')
@@ -70,17 +73,12 @@ def resolve_enabled_snippets(enabled_ids, discovered):
                 missing=sorted(requested - available.keys()))
 
 
-def configured_snippets(config_home):
-    config = config_home / 'atmosphera'
-    for path in (config / 'settings/compositor.json', config / 'settings.json'):
-        try:
-            data = json.loads(path.read_text(encoding='utf-8'))
-            compositor = data if path.name == 'compositor.json' else data.get('compositor', {})
-            values = compositor.get('niri', {}).get('enabledSnippets')
-        except (OSError, ValueError, AttributeError):
-            continue
-        if isinstance(values, list) and all(is_snippet_id(value) for value in values):
-            return values
+def configured_snippets(profile):
+    for values in saved_sections(profile, 'compositor'):
+        niri = values.get('niri')
+        enabled = niri.get('enabledSnippets') if isinstance(niri, dict) else None
+        if isinstance(enabled, list) and all(is_snippet_id(value) for value in enabled):
+            return enabled
     return []
 
 
@@ -88,12 +86,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     command = parser.add_mutually_exclusive_group(required=True)
     command.add_argument('--list', action='store_true')
-    command.add_argument('--configured', type=Path, metavar='CONFIG_HOME')
+    command.add_argument('--configured', action='store_true')
     args = parser.parse_args()
     if args.list:
         print(json.dumps(discover_snippets()))
     else:
-        for snippet_id in configured_snippets(args.configured):
+        for snippet_id in configured_snippets(settings_profile()):
             sys.stdout.buffer.write(os.fsencode(snippet_id) + b'\0')
 
 

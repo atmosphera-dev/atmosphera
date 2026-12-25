@@ -18,6 +18,9 @@ import tempfile
 from kdl_nodes import kdl_nodes, niri_include_path_index
 from snippets import configured_snippets, discover_snippets, resolve_enabled_snippets
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from settings_profile import configured_environment, settings_profile
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'session'))
 from helper_session import SHELL, TARGET, call, systemd_enrolls_shell, systemd_properties
 
@@ -521,20 +524,6 @@ def disable_systemd_route():
         pass  # The compositor spawn is already published.
 
 
-def configured_environment(config_home):
-    config = config_home / 'atmosphera'
-    for path in (config / 'settings/bindings.json', config / 'settings.json'):
-        try:
-            values = json.loads(path.read_text(encoding='utf-8'))
-            bindings = values if path.name == 'bindings.json' else values.get('bindings', {})
-            environment = bindings.get('environment')
-        except (OSError, ValueError, AttributeError):
-            continue
-        if isinstance(environment, str) and environment:
-            return environment
-    return 'none'
-
-
 def generate_locked(args, destination, target):
     directory = destination.parent
     previous = observed_file(target)
@@ -556,10 +545,11 @@ def generate_locked(args, destination, target):
     strip_spawn = is_systemd_route() if args.systemd_route == 'auto' else args.systemd_route in ('yes', 'enroll')
     rendered_baseline = render_baseline(args.baseline.read_bytes(), strip_spawn)
     enabled = args.enabled_snippet
-    if args.setup is not None:
-        enabled = configured_snippets(args.setup)
-        args.environment = configured_environment(args.setup)
-    active = resolve_enabled_snippets(enabled, discover_snippets(args.setup))['active']
+    if args.setup:
+        profile = settings_profile()
+        enabled = configured_snippets(profile)
+        args.environment = configured_environment(profile) or 'none'
+    active = resolve_enabled_snippets(enabled, discover_snippets())['active']
     seed(directory / 'atmosphera-input.kdl', b'')
 
     def validate(snippets):
@@ -588,7 +578,7 @@ def generate_locked(args, destination, target):
         print(f'Skipped niri snippet {snippet_id}: {reason}', file=sys.stderr)
     if args.handoff:
         settle_handoff(args, destination, target, baseline, baseline_target, previous, previous_baseline, skipped)
-    elif args.setup is not None:
+    elif args.setup:
         if not strip_spawn:
             disable_systemd_route()
         activate_setup(destination)
@@ -621,7 +611,7 @@ if __name__ == '__main__':
     parser.add_argument('--required-snippet')
     operation = parser.add_mutually_exclusive_group()
     operation.add_argument('--handoff', action='store_true')
-    operation.add_argument('--setup', type=Path, metavar='CONFIG_HOME')
+    operation.add_argument('--setup', action='store_true', help='use the saved settings, then activate the result')
     parser.add_argument('--systemd-route', choices=('auto', 'yes', 'no', 'enroll'), default='auto')
     parser.add_argument('--detect-systemd-route', action='store_true')
     args = parser.parse_args()

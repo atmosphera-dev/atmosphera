@@ -151,7 +151,7 @@ class ServiceTest(unittest.TestCase):
                 'Services/Compositor/NiriSnippetsService.qml', 'Services/Compositor/NiriSessionInit.qml',
                 'Services/Compositor/NiriIpcStatus.qml', 'Helpers/OwnedProcess.js', 'Helpers/OwnedProcessChild.qml',
                 'Helpers/OwnedProcessStream.qml', 'Helpers/CompositorEnvironment.js',
-                'Scripts/python/src/niri', 'Scripts/python/src/path_watch.py',
+                'Scripts/python/src/niri', 'Scripts/python/src/path_watch.py', 'Scripts/python/src/settings_profile.py',
                 'Scripts/python/src/session/helper_session.py', 'Configs/niri/atmosphera.kdl',
             ):
                 source = SOURCE / path
