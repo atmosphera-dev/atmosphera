@@ -5,6 +5,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import "../../Helpers/SensorReadings.js" as SensorReadings
+import "../../Helpers/SystemStatValues.js" as StatValues
 import qs.Commons
 import qs.Services.UI
 
@@ -1202,36 +1203,11 @@ Singleton {
   // Calculate CPU usage from /proc/stat
 
   function calculateLineUsage(line) {
-    const parts = line.split(/\s+/);
-    const stats = {
-      "user": parseInt(parts[1]) || 0,
-      "nice": parseInt(parts[2]) || 0,
-      "system": parseInt(parts[3]) || 0,
-      "idle": parseInt(parts[4]) || 0,
-      "iowait": parseInt(parts[5]) || 0,
-      "irq": parseInt(parts[6]) || 0,
-      "softirq": parseInt(parts[7]) || 0,
-      "steal": parseInt(parts[8]) || 0,
-      "guest": parseInt(parts[9]) || 0,
-      "guestNice": parseInt(parts[10]) || 0
-    };
-    return stats;
+    return StatValues.parseCpuLine(line);
   }
 
   function computeUsage(prev, curr) {
-    if (!prev || !curr)
-      return -1;
-    const currTotalIdle = curr.idle + curr.iowait;
-    const currTotal = Object.values(curr).reduce((sum, val) => sum + val, 0);
-    const prevTotalIdle = prev.idle + prev.iowait;
-    const prevTotal = Object.values(prev).reduce((sum, val) => sum + val, 0);
-
-    const diffTotal = currTotal - prevTotal;
-    const diffIdle = currTotalIdle - prevTotalIdle;
-    if (diffTotal > 0) {
-      return (((diffTotal - diffIdle) / diffTotal) * 100).toFixed(1);
-    }
-    return -1;
+    return StatValues.cpuUsage(prev, curr);
   }
 
   function calculateCpuUsage(text) {
@@ -1391,22 +1367,7 @@ Singleton {
   // -------------------------------------------------------
   // Compact speed formatter for vertical bar display
   function formatCompactSpeed(bytesPerSecond) {
-    if (!bytesPerSecond || bytesPerSecond <= 0)
-      return "0";
-    const units = ["", "K", "M", "G"];
-    let value = bytesPerSecond;
-    let unitIndex = 0;
-    while (value >= 1000 && unitIndex < units.length - 1) {
-      value = value / 1000.0;
-      unitIndex++;
-    }
-    // Promote at ~100 of current unit (e.g., 100k -> ~0.1M shown as 0.1M or 0M if rounded)
-    if (unitIndex < units.length - 1 && value >= 100) {
-      value = value / 1000.0;
-      unitIndex++;
-    }
-    const display = Math.round(value).toString();
-    return display + units[unitIndex];
+    return StatValues.compactSpeed(bytesPerSecond);
   }
 
   // -------------------------------------------------------
