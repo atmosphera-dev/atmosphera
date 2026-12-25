@@ -74,7 +74,7 @@ App (Firefox)               xdg-desktop-portal            Our backend
 | --- | --- | --- |
 | `Read` | `(ss) -> v` | deprecated; the impl wraps **once** — the daemon adds the second variant layer itself for the deprecated frontend `Read` |
 | `ReadOne` | `(ss) -> v` | single variant layer, relayed verbatim by the daemon |
-| `ReadAll` | `(as) -> a{sa{sv}}` | all namespaces/keys |
+| `ReadAll` | `(as) -> a{sa{sv}}` | every key of the namespaces asked for: exact, `org.freedesktop.*`, or all with no filter |
 | `SettingChanged` (signal) | `(ssv)` | emitted live on theme changes (same single wrap) |
 
 Namespace `org.freedesktop.appearance`, keys:
