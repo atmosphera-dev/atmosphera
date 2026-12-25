@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+"""The real LocationService against a local server that answers when a test says so."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import threading
+import unittest
+from urllib.parse import parse_qs, urlsplit
+
+from service_fixture import ROOT, probe, service_fixture, singleton
+
+
+SERVICE = 'Services/Location/LocationService.qml'
+HOSTS = {'https://nominatim.openstreetmap.org': 'geocode', 'https://api.open-meteo.com': 'forecast',
+         'https://ip-api.com': 'address'}
+SETTINGS = '''property string cacheDir: "%s/"
+property QtObject data: QtObject {
+  property QtObject location: QtObject {
+    property string name: "%s"
+    property bool autoLocate: false
+    property bool weatherEnabled: %s
+    property bool weatherTaliaMascotAlways: false
+  }
+  property QtObject colorSchemes: QtObject { property string schedulingMode: "off" }
+}'''
+PROBE = probe('''
+    function name(name: string): void { Settings.data.location.name = name; }
+    function weather(shown: bool): void { Settings.data.location.weatherEnabled = shown; }
+    function schedule(mode: string): void { Settings.data.colorSchemes.schedulingMode = mode; }
+    function locate(): void { LocationService.geolocateAndApply(); }
+    function update(): void { LocationService.update(); }
+    function state(): string {
+      return JSON.stringify({
+        "configured": Settings.data.location.name,
+        "ready": LocationService.coordinatesReady,
+        "latitude": LocationService.coordinatesReady ? LocationService.stableLatitude : "",
+        "temperature": LocationService.data.weather ? LocationService.data.weather.current_weather.temperature : null,
+        "days": LocationService.data.weather ? LocationService.data.weather.daily.time.length : 0,
+        "busy": LocationService.busy
+      });
+    }
+''', 'import qs.Commons\nimport qs.Services.Location')
+
+
+def forecast(latitude, temperature):
+    return {'latitude': latitude, 'longitude': 10,
+            'current_weather': {'temperature': temperature, 'windspeed': 1, 'weathercode': 0, 'is_day': 1},
+            'daily': {'time': ['2026-12-25'], 'weathercode': [0], 'temperature_2m_max': [1],
+                      'temperature_2m_min': [0], 'sunrise': ['2026-12-25T08:00'], 'sunset': ['2026-12-25T16:00']}}
+
+
+def geocoded(latitude):
+    return [{'lat': str(latitude), 'lon': '10'}]
+
+
+class Pending:
+    def __init__(self, url):
+        parts = urlsplit(url)
+        self.kind = parts.path.split('/')[1]
+        self.query = {key: value[0] for key, value in parse_qs(parts.query).items()}
+        self.taken = False
+        self.released, self.finished = threading.Event(), threading.Event()
+
+    def answer(self, body, status=200):
+        self.status, self.body = status, json.dumps(body).encode()
+        self.released.set()
+        if not self.finished.wait(20):
+            raise AssertionError(f'the {self.kind} answer was not sent')
+
+
+class Services(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self):
+        self.requests = []
+        super().__init__(('127.0.0.1', 0), Handler)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        pending = Pending(self.path)
+        self.server.requests.append(pending)
+        pending.released.wait()
+        try:
+            self.send_response(pending.status)
+            self.end_headers()
+            self.wfile.write(pending.body)
+        except OSError:
+            pass  # The shell gave this request up.
+        finally:
+            pending.finished.set()
+
+    def log_message(self, *args):
+        pass
+
+
+class Location(unittest.TestCase):
+    def started(self, name='', weather=True, cache=None, change=lambda source: source):
+        self.server = Services()
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        context = service_fixture('location')
+        self.fixture = fixture = context.__enter__()
+        self.addCleanup(context.__exit__, None, None, None)
+        source = (ROOT / SERVICE).read_text()
+        for host, kind in HOSTS.items():
+            self.assertEqual(source.count(host), 1)
+            source = source.replace(host, f'http://127.0.0.1:{self.server.server_port}/{kind}')
+        fixture.write(SERVICE, change(source))
+        fixture.write('Commons/Settings.qml', singleton(SETTINGS % (fixture.work, name, str(weather).lower())))
+        fixture.write('Commons/Time.qml', singleton('property double timestamp: 1000\nproperty date now: new Date()'))
+        self.cache = Path(fixture.work / 'location.json')
+        if cache:
+            self.cache.write_text(json.dumps(cache))
+        fixture.start(PROBE)
+        fixture.state()
+
+    def request(self, kind, **query):
+        def find():
+            for pending in self.server.requests:
+                if not pending.taken and pending.kind == kind and query.items() <= pending.query.items():
+                    pending.taken = True
+                    return pending
+        return self.fixture.wait(find, f'a {kind} request with {query}')
+
+    def shown(self, what, **expected):
+        def matches():
+            state = self.fixture.state()
+            return state if expected.items() <= state.items() else None
+        return self.fixture.wait(matches, f'{what}: {expected}')
+
+    def settle(self, name, latitude, temperature):
+        self.fixture.call('name', name)
+        self.request('geocode', q=name).answer(geocoded(latitude))
+        self.request('forecast').answer(forecast(latitude, temperature))
+        self.shown(name, ready=True, latitude=str(latitude), temperature=temperature, busy=False)
+
+    def test_a_late_forecast_does_not_come_back_under_another_name(self):
+        self.started()
+        self.fixture.call('name', 'Alpha')
+        self.request('geocode', q='Alpha').answer(geocoded(11))
+        late = self.request('forecast')
+        self.fixture.call('name', 'Beta')
+        self.assertFalse(self.fixture.state()['ready'], 'the coordinates of Alpha are not those of Beta')
+        late.answer(forecast(11, 1))
+        beta = self.request('geocode', q='Beta')
+        state = self.fixture.state()
+        self.assertFalse(state['ready'])
+        self.assertIsNone(state['temperature'])
+        beta.answer(geocoded(22))
+        self.request('forecast', latitude='22').answer(forecast(22, 2))
+        self.shown('Beta', ready=True, latitude='22', temperature=2)
+        self.fixture.wait(lambda: self.cache.exists() and json.loads(self.cache.read_text())['weather'], 'the saved cache')
+        saved = json.loads(self.cache.read_text())
+        self.assertEqual((saved['name'], saved['latitude']), ('Beta', '22'))
+
+    def test_going_back_to_the_known_place_restores_it(self):
+        self.started()
+        self.settle('Alpha', 11, 1)
+        self.fixture.call('name', 'Beta')
+        late = self.request('geocode', q='Beta')
+        state = self.fixture.state()
+        self.assertFalse(state['ready'])
+        self.assertIsNone(state['temperature'], 'the weather of Alpha is not shown for Beta')
+        self.fixture.call('name', 'Alpha')
+        self.shown('Alpha again', ready=True, latitude='11', temperature=1, busy=False)
+        late.answer(geocoded(22))
+        self.fixture.call('update')
+        self.shown('still Alpha', configured='Alpha', ready=True, latitude='11', temperature=1, busy=False)
+        self.assertEqual([pending.kind for pending in self.server.requests], ['geocode', 'forecast', 'geocode'])
+
+    def test_a_late_address_does_not_replace_a_newer_choice(self):
+        self.started()
+        self.fixture.call('locate')
+        late = self.request('address')
+        self.fixture.call('name', 'Beta')
+        beta = self.request('geocode', q='Beta')
+        late.answer({'status': 'success', 'lat': 33, 'lon': 10, 'city': 'Gamma', 'country': 'G'})
+        beta.answer(geocoded(22))
+        self.request('forecast', latitude='22').answer(forecast(22, 2))
+        self.shown('Beta', configured='Beta', ready=True, latitude='22', temperature=2)
+
+    def test_locating_sets_the_place_and_its_forecast(self):
+        self.started()
+        self.settle('Alpha', 11, 1)
+        self.fixture.call('locate')
+        self.request('address').answer({'status': 'success', 'lat': 33, 'lon': 10, 'city': 'Gamma', 'country': 'G'})
+        self.shown('Gamma', configured='Gamma', ready=True, latitude='33', temperature=None)
+        self.request('forecast', latitude='33').answer(forecast(33, 3))
+        self.shown('its forecast', configured='Gamma', ready=True, temperature=3, busy=False)
+        self.assertEqual([pending.kind for pending in self.server.requests],
+                         ['geocode', 'forecast', 'address', 'forecast'], 'the found place is not looked up again')
+
+    def test_a_cached_position_is_ready_without_a_forecast(self):
+        self.started('Alpha', weather=False, cache={'name': 'Alpha', 'latitude': '11', 'longitude': '10',
+                                                    'weatherLastFetch': 0, 'weather': None})
+        self.shown('the cached position', ready=True, latitude='11', temperature=None)
+        self.assertEqual(self.server.requests, [])
+
+    def test_a_cached_forecast_is_read_back(self):
+        self.started('Alpha', cache={'name': 'Alpha', 'latitude': '11', 'longitude': '10',
+                                     'weatherLastFetch': 900, 'weather': forecast(11, 1)})
+        self.shown('the cached forecast', ready=True, latitude='11', temperature=1, days=1)
+        self.assertEqual(self.server.requests, [])
+
+    def test_an_unusable_answer_is_not_shown_and_is_asked_again(self):
+        self.started()
+        self.fixture.call('name', 'Alpha')
+        self.request('geocode').answer(geocoded(11))
+        self.request('forecast').answer({'latitude': 11, 'longitude': 10})
+        self.shown('no forecast', ready=True, latitude='11', temperature=None, busy=False)
+        self.fixture.call('update')
+        self.request('forecast').answer(forecast(11, 1))
+        self.shown('the usable forecast', temperature=1)
+
+    def test_a_silent_connection_is_given_up(self):
+        # Only the length of the wait is changed.
+        self.started(change=lambda source: source.replace('id: requestDeadline\n    interval: 30 * 1000',
+                                                          'id: requestDeadline\n    interval: 500'))
+        self.fixture.call('name', 'Alpha')
+        self.request('geocode').answer(geocoded(11))
+        self.request('forecast')
+        self.shown('the request was given up', ready=True, temperature=None, busy=False)
+        self.fixture.call('update')
+        self.request('forecast').answer(forecast(11, 1))
+        self.shown('the next answer', temperature=1)
+
+
+if __name__ == '__main__':
+    unittest.main()

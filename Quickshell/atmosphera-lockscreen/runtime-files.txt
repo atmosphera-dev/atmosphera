@@ -30,6 +30,7 @@ Helpers/I18nState.js
 Helpers/ImageBytes.js
 Helpers/ImageTextSources.js
 Helpers/ImageTypes.js
+Helpers/LocationData.js
 Helpers/LocationRetry.js
 Helpers/LockerEvents.js
 Helpers/LockerLifecycle.js

@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/LocationData.js" as Data
 import "../../Helpers/LocationRetry.js" as Retry
 import qs.Commons
 
@@ -12,19 +13,33 @@ Singleton {
 
   property string locationFile: Quickshell.env("ATMOSPHERA_WEATHER_FILE") || (Settings.cacheDir + "location.json")
   property int weatherUpdateFrequency: 30 * 60
-  property bool isFetchingWeather: false
-  readonly property string _geocodeKey: JSON.stringify([Settings.data.location.name, Settings.data.location.autoLocate])
-  property var _geocodeRetry: Retry.initial()
-  property var _geocodeRequest: null
-  readonly property bool busy: isFetchingWeather || _geocodeRequest !== null
 
-  on_GeocodeKeyChanged: {
-    const previous = _geocodeRequest;
-    _geocodeRequest = null;
-    previous?.xhr?.abort();
+  // The place last looked up, with its forecast. Always replaced as a whole.
+  property var _place: null
+  property bool _cacheRead: false
+  // The request in flight. Only its own answer is used.
+  property var _request: null
+  readonly property bool busy: _request !== null
+  property var _geocodeRetry: Retry.initial()
+
+  readonly property bool _forecastWanted: Settings.data.location.weatherEnabled
+  readonly property string _locationWanted: JSON.stringify([Settings.data.location.name, Settings.data.location.autoLocate])
+
+  on_LocationWantedChanged: {
+    retireRequest();
     _geocodeRetry = Retry.initial();
+    publish();
     Qt.callLater(update);
   }
+
+  on_ForecastWantedChanged: {
+    if (_forecastWanted)
+      Qt.callLater(update);
+    else if (_request?.kind === "forecast")
+      retireRequest();
+  }
+
+  Component.onDestruction: retireRequest()
 
   // Talia weather
   readonly property int taliaMascotWeatherMonth: 3
@@ -37,16 +52,26 @@ Singleton {
 
   readonly property bool taliaWeatherMascotActive: taliaWeatherMascotDayActive || Settings.data.location.weatherTaliaMascotAlways
 
-  readonly property alias data: adapter
+  readonly property alias data: shown
 
   // True when the user has set a location name or enabled auto-locate
   readonly property bool locationConfigured: Settings.data.location.name !== "" || Settings.data.location.autoLocate
 
-  // Stable UI properties - only updated when location is successfully geocoded
+  // True while the coordinates below belong to the configured location
   property bool coordinatesReady: false
   property string stableLatitude: ""
   property string stableLongitude: ""
   property string stableName: ""
+
+  // What is known about the configured location, empty while it is being looked up
+  QtObject {
+    id: shown
+    property string latitude: ""
+    property string longitude: ""
+    property string name: ""
+    property int weatherLastFetch: 0
+    property var weather: null
+  }
 
   FileView {
     id: locationFileView
@@ -55,21 +80,12 @@ Singleton {
     onAdapterUpdated: saveTimer.start()
     onLoaded: {
       Logger.d("Location", "Loaded cached data");
-      if (adapter.latitude !== "" && adapter.longitude !== "" && adapter.weatherLastFetch > 0) {
-        root.stableLatitude = adapter.latitude;
-        root.stableLongitude = adapter.longitude;
-        root.stableName = adapter.name;
-        root.coordinatesReady = true;
-        Logger.i("Location", "Coordinates ready");
-      }
-      update();
+      root.cacheSettled(Data.cachedPlace(cache));
     }
-    onLoadFailed: function (error) {
-      update();
-    }
+    onLoadFailed: root.cacheSettled(null)
 
     JsonAdapter {
-      id: adapter
+      id: cache
       property string latitude: ""
       property string longitude: ""
       property string name: ""
@@ -98,15 +114,21 @@ Singleton {
     onTriggered: root.geolocateAndApply()
   }
 
-  // Update timer runs when weather is enabled or location-based scheduling is active
   Timer {
     id: updateTimer
     interval: 20 * 1000
-    running: Settings.data.location.weatherEnabled || Settings.data.colorSchemes.schedulingMode == "location"
+    running: root._forecastWanted || Settings.data.colorSchemes.schedulingMode === "location"
     repeat: true
     onTriggered: {
       update();
     }
+  }
+
+  // A connection that dies silently would otherwise block every later request.
+  Timer {
+    id: requestDeadline
+    interval: 30 * 1000
+    onTriggered: root.finishRequest(root._request, null)
   }
 
   Timer {
@@ -120,244 +142,151 @@ Singleton {
     Logger.i("Location", "Service started");
   }
 
-  function resetWeather() {
-    Logger.i("Location", "Resetting location and weather data");
-
-    root.coordinatesReady = false;
-    root.stableLatitude = "";
-    root.stableLongitude = "";
-    root.stableName = "";
-
-    adapter.latitude = "";
-    adapter.longitude = "";
-    adapter.name = "";
-    adapter.weatherLastFetch = 0;
-    adapter.weather = null;
-    isFetchingWeather = false;
+  function cacheSettled(place) {
+    _cacheRead = true;
+    // An answer that arrived first is newer than the cache.
+    if (!_place) {
+      _place = place;
+      publish();
+    }
     update();
   }
 
-  // Main update function - geocodes location if needed, then fetches weather if enabled
-  function update() {
-    updateLocation();
-
-    if (Settings.data.location.weatherEnabled) {
-      updateWeatherData();
-    }
+  function accept(place) {
+    _place = place;
+    publish();
+    cache.name = place.name;
+    cache.latitude = place.latitude;
+    cache.longitude = place.longitude;
+    cache.weather = place.weather;
+    cache.weatherLastFetch = place.fetchedAt;
   }
 
-  // Runs independently of weather toggle
-  function updateLocation() {
-    const locationName = Settings.data.location.name;
-    const locationChanged = adapter.name !== locationName;
-    const needsGeocoding = (adapter.latitude === "") || (adapter.longitude === "") || locationChanged;
+  function placeKnown() {
+    return _place !== null && _place.name === Settings.data.location.name;
+  }
 
-    if (!locationName || !needsGeocoding || !Retry.allowed(_geocodeRetry, Time.timestamp)) {
-      return;
-    }
-
-    if (busy) {
-      return;
-    }
-
-    const request = {
-      key: _geocodeKey,
-      retry: _geocodeRetry
-    };
-    _geocodeRequest = request;
-
-    if (locationChanged) {
+  // Shows the known place while it is the configured one, so nothing is ever shown
+  // under another name and going back to that place needs no request. Readiness
+  // changes last on the way up and first on the way down.
+  function publish() {
+    const place = placeKnown() ? _place : null;
+    if (!place)
       root.coordinatesReady = false;
-      Logger.d("Location", "Location changed from", adapter.name, "to", Settings.data.location.name);
-    }
 
-    request.xhr = geocodeLocation(locationName, function (latitude, longitude, name, country) {
-      if (!finishGeocode(request))
-        return;
-      _geocodeRetry = Retry.initial();
-      adapter.name = locationName;
-      adapter.latitude = latitude.toString();
-      adapter.longitude = longitude.toString();
-      root.stableLatitude = adapter.latitude;
-      root.stableLongitude = adapter.longitude;
-      root.stableName = `${name}, ${country}`;
+    shown.name = place?.name ?? "";
+    shown.latitude = place?.latitude ?? "";
+    shown.longitude = place?.longitude ?? "";
+    shown.weatherLastFetch = place?.fetchedAt ?? 0;
+    const weather = place?.weather ?? null;
+    if (shown.weather !== weather)
+      shown.weather = weather;
+
+    if (place) {
+      root.stableLatitude = place.latitude;
+      root.stableLongitude = place.longitude;
+      root.stableName = place.label;
       root.coordinatesReady = true;
-
-      Logger.i("Location", `Geocoded ${locationName}: ${root.stableLatitude}, ${root.stableLongitude}`);
-
-      if (locationChanged) {
-        adapter.weatherLastFetch = 0;
-        updateWeatherData();
-      }
-    }, function (message, status) {
-      if (finishGeocode(request)) {
-        _geocodeRetry = Retry.failed(request.retry, status, Time.timestamp);
-        Logger.w("Location", message);
-      }
-    });
+    }
   }
 
-  function finishGeocode(request) {
-    if (_geocodeRequest !== request)
-      return false;
-    _geocodeRequest = null;
-    if (request.key === _geocodeKey && request.retry === _geocodeRetry)
-      return true;
-    Qt.callLater(update);
-    return false;
+  // Looks up the configured location, then its forecast if something needs it
+  function update() {
+    if (!_cacheRead || busy)
+      return;
+    if (!placeKnown())
+      geocode(Settings.data.location.name);
+    else if (_forecastWanted && Data.forecastDue(_place, Time.timestamp, weatherUpdateFrequency))
+      fetchForecast(_place);
   }
 
-  // Fetch weather data if enabled and coordinates are available
-  function updateWeatherData() {
-    if (!Settings.data.location.weatherEnabled) {
-      return;
-    }
+  // Sends a request in place of the one in flight. `read` turns the reply into a
+  // place, or null when it is unusable. `done` gets that place and the HTTP status.
+  function sendRequest(kind, url, read, done) {
+    retireRequest();
+    const request = {
+      kind: kind,
+      read: read,
+      done: done,
+      xhr: new XMLHttpRequest()
+    };
+    _request = request;
+    requestDeadline.restart();
+    Logger.d("Location", "Requesting", kind);
+    request.xhr.onreadystatechange = function () {
+      if (request.xhr.readyState === XMLHttpRequest.DONE)
+        root.finishRequest(request, request.xhr);
+    };
+    request.xhr.open("GET", url);
+    request.xhr.send();
+  }
 
-    if (busy) {
-      return;
-    }
+  function retireRequest() {
+    const request = _request;
+    // Aborting reports the request as done, which must find it retired.
+    _request = null;
+    requestDeadline.stop();
+    request?.xhr.abort();
+  }
 
-    if (adapter.latitude === "" || adapter.longitude === "") {
-      Logger.w("Location", "Cannot fetch weather without coordinates");
+  // Without a response the request ran out of time.
+  function finishRequest(request, response) {
+    if (!request || _request !== request)
       return;
-    }
-    const needsWeatherUpdate = (adapter.weatherLastFetch === "") || (adapter.weather === null) || (Time.timestamp >= adapter.weatherLastFetch + weatherUpdateFrequency);
+    const status = response?.status ?? 0;
+    const place = status === 200 ? readReply(request, response.responseText) : null;
+    retireRequest();
+    if (!place)
+      Logger.w("Location", `No usable ${request.kind} answer, status ${status}`);
+    request.done(place, status);
+  }
 
-    if (needsWeatherUpdate) {
-      isFetchingWeather = true;
-      fetchWeatherData(adapter.latitude, adapter.longitude, errorCallback);
+  function readReply(request, text) {
+    try {
+      return request.read(JSON.parse(text));
+    } catch (e) {
+      Logger.w("Location", `Failed to parse ${request.kind} data: ${e}`);
+      return null;
     }
   }
 
   // Query geocoding API to convert location name to coordinates
-  function geocodeLocation(locationName, callback, errorCallback) {
-    if (locationName === "") {
-      errorCallback("No location name", 0);
+  function geocode(name) {
+    if (!name || !Retry.allowed(_geocodeRetry, Time.timestamp))
       return;
-    }
-
-    Logger.d("Location", "Geocoding location name");
-    var geoUrl = "https://nominatim.openstreetmap.org/search?format=json&limit=1&q=" + encodeURIComponent(locationName);
-    var xhr = new XMLHttpRequest();
-    xhr.onreadystatechange = function () {
-      if (xhr.readyState === XMLHttpRequest.DONE) {
-        if (xhr.status === 200) {
-          try {
-            var geoData = JSON.parse(xhr.responseText);
-            if (geoData.length > 0 && geoData[0].lat != null) {
-              callback(geoData[0].lat, geoData[0].lon, locationName, "");
-            } else {
-              errorCallback("Could not resolve location name", xhr.status);
-            }
-          } catch (e) {
-            errorCallback("Failed to parse geocoding data: " + e, xhr.status);
-          }
-        } else {
-          errorCallback(`Geocoding error: ${xhr.status} ${xhr.responseText}`, xhr.status);
-        }
+    const url = "https://nominatim.openstreetmap.org/search?format=json&limit=1&q=" + encodeURIComponent(name);
+    sendRequest("geocode", url, reply => Data.geocodedPlace(name, reply), (place, status) => {
+      if (!place) {
+        _geocodeRetry = Retry.failed(_geocodeRetry, status, Time.timestamp);
+        return;
       }
-    };
-    xhr.open("GET", geoUrl);
-    xhr.send();
-    return xhr;
+      _geocodeRetry = Retry.initial();
+      accept(place);
+      update();
+    });
   }
 
   // Fetch weather data from Open-Meteo API
-  function fetchWeatherData(latitude, longitude, errorCallback) {
-    Logger.d("Location", "Fetching weather from api.open-meteo.com");
-    var url = "https://api.open-meteo.com/v1/forecast?latitude=" + latitude + "&longitude=" + longitude + "&current_weather=true&current=relativehumidity_2m,surface_pressure,is_day&daily=temperature_2m_max,temperature_2m_min,weathercode,sunset,sunrise&timezone=auto";
-    var xhr = new XMLHttpRequest();
-    xhr.onreadystatechange = function () {
-      if (xhr.readyState === XMLHttpRequest.DONE) {
-        if (xhr.status === 200) {
-          try {
-            var weatherData = JSON.parse(xhr.responseText);
-            //console.log(JSON.stringify(weatherData))
-
-            // Save core data
-            data.weather = weatherData;
-            data.weatherLastFetch = Time.timestamp;
-
-            // Update stable display values only when complete and successful
-            root.stableLatitude = data.latitude = weatherData.latitude.toString();
-            root.stableLongitude = data.longitude = weatherData.longitude.toString();
-            root.coordinatesReady = true;
-
-            isFetchingWeather = false;
-            Logger.d("Location", "Cached weather to disk - stable coordinates updated");
-          } catch (e) {
-            errorCallback("Location", "Failed to parse weather data");
-          }
-        } else {
-          errorCallback("Location", `Weather error: ${xhr.status} ${xhr.responseText}`);
-        }
-      }
-    };
-    xhr.open("GET", url);
-    xhr.send();
+  function fetchForecast(place) {
+    const url = "https://api.open-meteo.com/v1/forecast?latitude=" + place.latitude + "&longitude=" + place.longitude + "&current_weather=true&current=relativehumidity_2m,surface_pressure,is_day&daily=temperature_2m_max,temperature_2m_min,weathercode,sunset,sunrise&timezone=auto";
+    sendRequest("forecast", url, reply => Data.forecastPlace(place, reply, Time.timestamp), found => {
+      if (found)
+        accept(found);
+    });
   }
 
-  // Geolocate via IP address using ip-api.com (free, no key required)
-  function geolocate(callback, errorCallback) {
-    Logger.d("Location", "Geolocating via IP");
-    var url = "https://ip-api.com/json/";
-    var xhr = new XMLHttpRequest();
-    xhr.onreadystatechange = function () {
-      if (xhr.readyState === XMLHttpRequest.DONE) {
-        if (xhr.status === 200) {
-          try {
-            var data = JSON.parse(xhr.responseText);
-            if (data.lat != null && data.status !== "fail") {
-              callback(data.lat, data.lon, data.city, data.country);
-            } else {
-              errorCallback("Location", "Geolocate: no coordinates returned");
-            }
-          } catch (e) {
-            errorCallback("Location", "Failed to parse geolocate data: " + e);
-          }
-        } else {
-          errorCallback("Location", `Geolocate error: ${xhr.status} ${xhr.responseText}`);
-        }
-      }
-    };
-    xhr.open("GET", url);
-    xhr.send();
-  }
-
-  // Geolocate via IP and apply the result as the current location
+  // Geolocate via IP address using ip-api.com (free, no key required) and make the
+  // result the configured location
   function geolocateAndApply() {
-    if (busy) {
-      Logger.w("Location", "Geolocate skipped, fetch already in progress");
+    if (_request?.kind === "address")
       return;
-    }
-    geolocate(function (lat, lng, city, country) {
-      Logger.i("Location", "Geolocated to", city + ",", country + ":", lat + "," + lng);
-
-      const locationChanged = adapter.name !== city;
-      Settings.data.location.name = city;
-      adapter.name = city;
-      adapter.latitude = lat.toString();
-      adapter.longitude = lng.toString();
-      root.stableLatitude = adapter.latitude;
-      root.stableLongitude = adapter.longitude;
-      root.stableName = `${city}, ${country}`;
-      root.coordinatesReady = true;
-
-      if (locationChanged) {
-        adapter.weatherLastFetch = 0;
-        adapter.weather = null;
+    sendRequest("address", "https://ip-api.com/json/", reply => Data.locatedPlace(_place, reply), place => {
+      if (place) {
+        accept(place);
+        Settings.data.location.name = place.name;
       }
-
-      if (Settings.data.location.weatherEnabled) {
-        updateWeatherData();
-      }
-    }, errorCallback);
-  }
-
-  // --------------------------------
-  function errorCallback(module, message) {
-    Logger.w(module, message);
-    isFetchingWeather = false;
+      update();
+    });
   }
 
   // --------------------------------
