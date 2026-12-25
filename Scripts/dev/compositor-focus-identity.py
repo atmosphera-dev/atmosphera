@@ -22,6 +22,35 @@ import traceback
 from launcher_workspace import ROOT
 
 
+def normalize_window_id(value):
+    """niri's integer or the shell's decimal string as one text; None stays None."""
+    if value is None:
+        return None
+    if type(value) is str and value.isascii() and value.isdecimal():
+        value = int(value)
+    if type(value) is not int or not 0 <= value < 2 ** 64:
+        raise ValueError(f'not a window id: {value!r}')
+    return str(value)
+
+
+def focus_checks(windows, shell):
+    """Compare niri's windows, by id, with every shell view of the focus."""
+    focused = [w for w in windows.values() if w['is_focused']]
+    assert len(focused) <= 1, focused
+    expected = focused[0] if focused else None
+    expected_id = normalize_window_id(expected['id']) if expected else None
+    flagged = [normalize_window_id(r['id']) for r in shell['rows'] if r['isFocused']]
+    checks = dict(
+        rows_match_native=sorted(normalize_window_id(r['id']) for r in shell['rows']) == sorted(map(normalize_window_id, windows)),
+        get_focused_window=normalize_window_id((shell['focused'] or {}).get('id')) == expected_id,
+        title=shell['title'] == (expected['title'] if expected else ''),
+        one_flagged_row=flagged == ([expected_id] if expected else []))
+    # Absent only on sources predating the id owner; such a run cannot pass.
+    if shell['focusedWindowId'] != 'absent':
+        checks['focused_window_id'] = normalize_window_id(shell['focusedWindowId']) == expected_id
+    return expected, checks
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--label', required=True)
@@ -79,19 +108,8 @@ def main():
 
         def agreement():
             windows = native()
-            focused = [w for w in windows.values() if w['is_focused']]
-            assert len(focused) <= 1, focused
-            expected = focused[0] if focused else None
             shell = json.loads(keys.ipc('focusIdentity'))
-            flagged = [r['id'] for r in shell['rows'] if r['isFocused']]
-            checks = dict(
-                rows_match_native=sorted(r['id'] for r in shell['rows']) == sorted(windows),
-                get_focused_window=(shell['focused'] or {}).get('id') == (expected['id'] if expected else None),
-                title=shell['title'] == (expected['title'] if expected else ''),
-                one_flagged_row=flagged == ([expected['id']] if expected else []))
-            # Absent only on sources predating the id owner; such a run cannot pass.
-            if shell['focusedWindowId'] != 'absent':
-                checks['focused_window_id'] = shell['focusedWindowId'] == (expected['id'] if expected else None)
+            expected, checks = focus_checks(windows, shell)
             return dict(native_focused=expected and dict(id=expected['id'], title=expected['title']),
                         shell=shell, checks=checks, agrees=all(checks.values()))
 

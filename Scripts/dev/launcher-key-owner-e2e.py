@@ -177,6 +177,29 @@ def require(condition, details):
     assert condition, json.dumps(details, ensure_ascii=False)
 
 
+# What the version 62 migration does with a saved Remove binding: only the old
+# default moves. These rows are history and don't change with the schema.
+REMOVE_MIGRATIONS = ((['Del'], ['Shift+Del']), (['Ctrl+D'], ['Ctrl+D']), ([], []),
+                     (['Del', 'Ctrl+D'], ['Del', 'Ctrl+D']), (['Shift+Del'], ['Shift+Del']))
+
+
+def migration_problems(result):
+    """What is wrong with the probe's migrationCases() answer, as short texts."""
+    problems = []
+    observed = [(row['before'], row['after']) for row in result['rows']]
+    if observed != list(REMOVE_MIGRATIONS):
+        problems.append('Remove binding migration')
+    if not all(row['pass'] is True for row in result['rows']):
+        problems.append('second migration changed the binding again')
+    if result['ready'] is not True:
+        problems.append('settings are not loaded')
+    if type(result['declaredVersion']) is not int or result['version'] != result['declaredVersion']:
+        problems.append('settings are not on the version the shell declares')
+    if result['remove'] != ['Shift+Del']:
+        problems.append('live Remove binding')
+    return problems
+
+
 def prepare_input_baseline():
     """Establish ASCII input on the focused consumer, not a stale remote IC."""
     try:
@@ -479,8 +502,8 @@ def main():
             if not args.red:
                 def migration():
                     result = json.loads(ipc('migrationCases'))
-                    require(all(row['pass'] for row in result['rows']), result)
-                    require(result['version'] == 62 and result['remove'] == ['Shift+Del'], result)
+                    problems = migration_problems(result)
+                    require(not problems, dict(problems=problems, result=result))
                     return result
                 case('remove-migration-default-custom-empty-idempotent', migration)
 
