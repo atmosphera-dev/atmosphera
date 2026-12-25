@@ -174,7 +174,7 @@ SmartPanel {
                       spacing: Style.marginS
 
                       AtmoIcon {
-                        visible: MediaService.currentPlayer && MediaService.currentPlayer.identity === modelData.identity
+                        visible: MediaService.isCurrentPlayer(modelData)
                         icon: Icon.check
                         color: itemMouse.containsMouse ? AtmoColor.mOnPrimary : AtmoColor.mPrimary
                         pointSize: Style.fontSizeS
@@ -195,7 +195,7 @@ SmartPanel {
                       hoverEnabled: true
                       cursorShape: Qt.PointingHandCursor
                       onClicked: {
-                        MediaService.currentPlayer = modelData;
+                        MediaService.selectPlayer(modelData);
                         playerContextMenu.close();
                       }
                     }
@@ -369,9 +369,6 @@ SmartPanel {
               Layout.fillWidth: true
               Layout.preferredHeight: progressColumn.implicitHeight
 
-              property real localSeekRatio: -1
-              property real lastSentSeekRatio: -1
-              property real seekEpsilon: 0.01
               property real progressRatio: {
                 if (!MediaService.currentPlayer || MediaService.trackLength <= 0)
                   return 0;
@@ -381,19 +378,16 @@ SmartPanel {
                 return Math.max(0, Math.min(1, r));
               }
 
-              Timer {
-                id: seekDebounce
-                interval: 75
-                repeat: false
-                onTriggered: {
-                  if (MediaService.isSeeking && progressWrapper.localSeekRatio >= 0) {
-                    const next = Math.max(0, Math.min(1, progressWrapper.localSeekRatio));
-                    if (progressWrapper.lastSentSeekRatio < 0 || Math.abs(next - progressWrapper.lastSentSeekRatio) >= progressWrapper.seekEpsilon) {
-                      MediaService.seekByRatio(next);
-                      progressWrapper.lastSentSeekRatio = next;
-                    }
-                  }
-                }
+              SeekInput {
+                id: seekInput
+                playbackRatio: progressWrapper.progressRatio
+                activeSeek: MediaService.activeSeek
+                available: progressWrapper.visible
+                begin: () => MediaService.beginSeek()
+                send: (seek, ratio) => MediaService.moveSeek(seek, ratio)
+                end: (seek, ratio) => MediaService.endSeek(seek, ratio)
+                cancel: seek => MediaService.cancelSeek(seek)
+                seekOnce: ratio => MediaService.seekByRatio(ratio)
               }
 
               ColumnLayout {
@@ -417,26 +411,10 @@ SmartPanel {
                     enabled: MediaService.trackLength > 0 && MediaService.canSeek
                     heightRatio: 0.4
 
-                    value: (!MediaService.isSeeking) ? progressWrapper.progressRatio : (progressWrapper.localSeekRatio >= 0 ? progressWrapper.localSeekRatio : 0)
+                    value: seekInput.displayValue()
 
-                    onMoved: {
-                      progressWrapper.localSeekRatio = value;
-                      seekDebounce.restart();
-                    }
-                    onPressedChanged: {
-                      if (pressed) {
-                        MediaService.isSeeking = true;
-                        progressWrapper.localSeekRatio = value;
-                        MediaService.seekByRatio(value);
-                        progressWrapper.lastSentSeekRatio = value;
-                      } else {
-                        seekDebounce.stop();
-                        MediaService.seekByRatio(value);
-                        MediaService.isSeeking = false;
-                        progressWrapper.localSeekRatio = -1;
-                        progressWrapper.lastSentSeekRatio = -1;
-                      }
-                    }
+                    onMoved: seekInput.move(value)
+                    onPressedChanged: seekInput.setPressed(pressed, value)
                   }
                 }
 

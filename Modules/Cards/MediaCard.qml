@@ -167,7 +167,8 @@ NBox {
     radius: Style.radiusM
     color: "transparent"
 
-    property var currentPlayer: MediaService.getAvailablePlayers()[MediaService.selectedPlayerIndex]
+    // The players on offer in the open menu, by row.
+    property var offeredPlayers: []
 
     RowLayout {
       anchors.fill: parent
@@ -180,7 +181,7 @@ NBox {
       }
 
       NText {
-        text: playerSelectorButton.currentPlayer ? playerSelectorButton.currentPlayer.identity : ""
+        text: MediaService.playerIdentity
         pointSize: Style.fontSizeXS
         color: AtmoColor.mOnSurfaceVariant
         Layout.fillWidth: true
@@ -204,6 +205,7 @@ NBox {
                            "visible": true
                          });
         }
+        playerSelectorButton.offeredPlayers = players;
         playerContextMenu.model = menuItems;
         playerContextMenu.openAtItem(playerSelectorButton, playerSelectorButton.width - playerContextMenu.width, playerSelectorButton.height);
       }
@@ -216,10 +218,7 @@ NBox {
       verticalPolicy: ScrollBar.AlwaysOff
 
       onTriggered: function (action) {
-        var index = parseInt(action);
-        if (!isNaN(index)) {
-          MediaService.switchToPlayer(index);
-        }
+        MediaService.selectPlayer(playerSelectorButton.offeredPlayers[parseInt(action)]);
       }
     }
   }
@@ -318,9 +317,6 @@ NBox {
             Layout.fillWidth: true
             height: Style.baseWidgetSize * 0.5
 
-            property real localSeekRatio: -1
-            property real lastSentSeekRatio: -1
-            property real seekEpsilon: 0.01
             property real progressRatio: {
               if (!MediaService.currentPlayer || MediaService.trackLength <= 0)
                 return 0;
@@ -329,21 +325,17 @@ NBox {
                 return 0;
               return Math.max(0, Math.min(1, r));
             }
-            property real effectiveRatio: (MediaService.isSeeking && localSeekRatio >= 0) ? Math.max(0, Math.min(1, localSeekRatio)) : progressRatio
 
-            Timer {
-              id: seekDebounce
-              interval: 75
-              repeat: false
-              onTriggered: {
-                if (MediaService.isSeeking && progressWrapper.localSeekRatio >= 0) {
-                  const next = Math.max(0, Math.min(1, progressWrapper.localSeekRatio));
-                  if (progressWrapper.lastSentSeekRatio < 0 || Math.abs(next - progressWrapper.lastSentSeekRatio) >= progressWrapper.seekEpsilon) {
-                    MediaService.seekByRatio(next);
-                    progressWrapper.lastSentSeekRatio = next;
-                  }
-                }
-              }
+            SeekInput {
+              id: seekInput
+              playbackRatio: progressWrapper.progressRatio
+              activeSeek: MediaService.activeSeek
+              available: progressWrapper.visible
+              begin: () => MediaService.beginSeek()
+              send: (seek, ratio) => MediaService.moveSeek(seek, ratio)
+              end: (seek, ratio) => MediaService.endSeek(seek, ratio)
+              cancel: seek => MediaService.cancelSeek(seek)
+              seekOnce: ratio => MediaService.seekByRatio(ratio)
             }
 
             NSlider {
@@ -355,32 +347,10 @@ NBox {
               snapAlways: false
               enabled: MediaService.trackLength > 0 && MediaService.canSeek
               heightRatio: 0.6
+              value: seekInput.displayValue()
 
-              onMoved: {
-                progressWrapper.localSeekRatio = value;
-                seekDebounce.restart();
-              }
-              onPressedChanged: {
-                if (pressed) {
-                  MediaService.isSeeking = true;
-                  progressWrapper.localSeekRatio = value;
-                  MediaService.seekByRatio(value);
-                  progressWrapper.lastSentSeekRatio = value;
-                } else {
-                  seekDebounce.stop();
-                  MediaService.seekByRatio(value);
-                  MediaService.isSeeking = false;
-                  progressWrapper.localSeekRatio = -1;
-                  progressWrapper.lastSentSeekRatio = -1;
-                }
-              }
-            }
-
-            Binding {
-              target: progressSlider
-              property: "value"
-              value: progressWrapper.progressRatio
-              when: !MediaService.isSeeking
+              onMoved: seekInput.move(value)
+              onPressedChanged: seekInput.setPressed(pressed, value)
             }
           }
 
