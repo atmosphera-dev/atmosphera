@@ -58,26 +58,34 @@ Variants {
           generation = root.activationGeneration;
       }
       onTriggered: {
-        if (generation === root.activationGeneration && root.notificationModel.count > 0)
+        if (generation === root.activationGeneration && root.notificationModel?.count > 0)
           root.activate();
       }
     }
 
+    // Follows the model's present state, so a host created while notifications
+    // are already showing does not wait for the next one.
+    function reconcileActivation() {
+      activationGeneration++;
+      if (notificationModel?.count > 0) {
+        if (!shouldBeActive)
+          activationTimer.restart();
+        return;
+      }
+      activationTimer.stop();
+      if (shouldBeActive) {
+        delayTimer.restart();
+        shouldBeActive = false;
+      }
+    }
+
+    Component.onCompleted: reconcileActivation()
+    onNotificationModelChanged: reconcileActivation()
+
     Connections {
       target: notificationModel
       function onCountChanged() {
-        root.activationGeneration++;
-        if (notificationModel.count > 0) {
-          if (!root.shouldBeActive) {
-            activationTimer.restart();
-          }
-        } else {
-          activationTimer.stop();
-          if (root.shouldBeActive) {
-            delayTimer.restart();
-            root.shouldBeActive = false;
-          }
-        }
+        root.reconcileActivation();
       }
     }
 
