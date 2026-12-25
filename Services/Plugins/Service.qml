@@ -1023,7 +1023,7 @@ Singleton {
                 if (!synchronous && !accepted && request?.refused)
                   request.refused();
               }
-              detector.withCurrentScreen(detected, true);
+              detector.withCurrentScreen(detected, true, () => detected(null));
               synchronous = false;
               return accepted;
             }
