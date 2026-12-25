@@ -138,6 +138,10 @@ CONTROL = probe('''
     }
     function press(pressed: bool): void { control.press(pressed); }
     function edit(value: real): void { control.edit(value); }
+    function stepTwice(change: real): void {
+      control.step(change);
+      control.step(change);
+    }
     function editThenMap(value: real, device: string): void {
       control.edit(value);
       map(device);
@@ -328,6 +332,17 @@ while :; do sleep 0.02; done
         fixture.call('edit', 0.25)
         self.shows(fixture, 0.25)
         fixture.wait(lambda: self.level(fixture) == '25', 'the edit on the device')
+
+    def test_control_steps_add_up_and_stay_in_range(self):
+        fixture = self.control(40)
+        self.shows(fixture, 0.4)
+        fixture.call('stepTwice', 0.05)
+        fixture.wait(lambda: self.level(fixture) == '50', 'both steps on the device')
+        self.assertEqual(len(fixture.lines('writes')), 1)
+        fixture.call('stepTwice', -0.4)
+        fixture.wait(lambda: self.level(fixture) == '0', 'the lowest value on the device')
+        fixture.call('stepTwice', 0.8)
+        fixture.wait(lambda: self.level(fixture) == '100', 'the highest value on the device')
 
     def test_control_edit_does_not_follow_a_device_change(self):
         fixture = self.control(40)

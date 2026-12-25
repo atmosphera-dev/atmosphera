@@ -702,16 +702,11 @@ Item {
     }
   }
 
-  // Register IPC button in onLoaded (called by BarWidgetLoader after properties are set).
-  // Component.onCompleted is too early — widgetSettings depends on section/index/screen
-  // which are set by BarWidgetLoader.onLoaded after the component is created.
+  // Called by BarWidgetLoader once the widget has its place in the bar. Its IPC name
+  // depends on that place and can change later, so the service reads it when needed.
   function onLoaded() {
-    if (ipcIdentifier && ipcIdentifier.trim() !== "")
-      CustomButtonIPCService.registerButton(root);
+    CustomButtonIPCService.registerButton(root);
   }
 
-  Component.onDestruction: {
-    if (ipcIdentifier && ipcIdentifier.trim() !== "")
-      CustomButtonIPCService.unregisterButton(root);
-  }
+  Component.onDestruction: CustomButtonIPCService.unregisterButton(root)
 }
