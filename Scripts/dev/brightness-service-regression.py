@@ -132,6 +132,27 @@ UNITS = probe('''
     }
 ''', 'import "Helpers/BrightnessBackend.js" as Backend\nimport "Helpers/BrightnessIntent.js" as Intent')
 
+CONTROL = probe('''
+    function map(device: string): void {
+      Settings.data.brightness.backlightDeviceMappings = [{"output": "TEST-1", "device": device}];
+    }
+    function press(pressed: bool): void { control.press(pressed); }
+    function edit(value: real): void { control.edit(value); }
+    function editThenMap(value: real, device: string): void {
+      control.edit(value);
+      map(device);
+    }
+    function refresh(): void { control.monitor.refreshBrightnessFromSystem(); }
+    function state(): string {
+      return JSON.stringify({"shown": control.value, "brightness": control.monitor.brightness, "available": control.available});
+    }
+''', 'import "Helpers"\nimport qs.Commons\nimport qs.Services.Hardware', '''
+  BrightnessControl {
+    id: control
+    monitor: BrightnessService.monitors[0] ?? null
+  }
+''')
+
 
 class BrightnessService(unittest.TestCase):
     def fixture(self):
@@ -266,6 +287,57 @@ while :; do sleep 0.02; done
             shutil.rmtree(fixture.work / 'backlight' / device)
         fixture.call('refresh')
         fixture.wait(lambda: not fixture.state()['available'] or fixture.state()['device'].startswith('/sys/'), 'the control goes away')
+
+    def control(self, level):
+        fixture = self.fixture()
+        (fixture.work / 'backlight/panel/brightness').write_text(f'{level}\n')
+        fixture.start(CONTROL)
+        fixture.call('map', fixture.work / 'backlight/panel')
+        fixture.wait(lambda: fixture.state()['available'], 'the control')
+        return fixture
+
+    def shows(self, fixture, level):
+        fixture.wait(lambda: abs(fixture.state()['shown'] - level) < 0.001, f'the control shows {level}')
+
+    def test_control_shows_the_first_reading_and_zero(self):
+        fixture = self.control(65)
+        self.shows(fixture, 0.65)
+        fixture.call('map', fixture.work / 'backlight/second')
+        self.shows(fixture, 0.3)
+        (fixture.work / 'backlight/second/brightness').write_text('0\n')
+        fixture.call('refresh')
+        self.shows(fixture, 0)
+        self.assertEqual(fixture.lines('writes'), [], 'showing a reading writes nothing')
+
+    def test_control_starts_at_zero(self):
+        fixture = self.control(0)
+        self.shows(fixture, 0)
+        self.assertEqual(fixture.lines('writes'), [])
+
+    def test_control_press_writes_nothing_and_an_edit_reaches_the_device(self):
+        fixture = self.control(40)
+        self.shows(fixture, 0.4)
+        fixture.call('press', True)
+        (fixture.work / 'backlight/panel/brightness').write_text('70\n')
+        fixture.call('refresh')
+        fixture.wait(lambda: abs(fixture.state()['brightness'] - 0.7) < 0.001, 'the reading made while pressed')
+        self.assertAlmostEqual(fixture.state()['shown'], 0.4)
+        fixture.call('press', False)
+        self.shows(fixture, 0.7)
+        self.assertEqual(fixture.lines('writes'), [])
+        fixture.call('edit', 0.25)
+        self.shows(fixture, 0.25)
+        fixture.wait(lambda: self.level(fixture) == '25', 'the edit on the device')
+
+    def test_control_edit_does_not_follow_a_device_change(self):
+        fixture = self.control(40)
+        self.shows(fixture, 0.4)
+        fixture.call('editThenMap', 0.9, fixture.work / 'backlight/second')
+        self.shows(fixture, 0.3)
+        fixture.call('edit', 0.5)
+        fixture.wait(lambda: self.level(fixture, 'second') == '50', 'a new edit on the new device')
+        self.assertEqual(len(fixture.lines('writes')), 1)
+        self.assertEqual(self.level(fixture), '40')
 
 
 if __name__ == '__main__':
