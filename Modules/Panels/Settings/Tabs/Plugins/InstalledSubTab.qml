@@ -195,10 +195,10 @@ ColumnLayout {
 
             AtmoIconButtonHot {
               icon: Icon.bug
-              hot: Service.isPluginHotReloadEnabled(modelData.id)
-              tooltipText: Service.isPluginHotReloadEnabled(modelData.id) ? I18n.tr("panels.plugins.development-disable") : I18n.tr("panels.plugins.development-enable")
+              hot: Service.isPluginHotReloadEnabled(modelData.compositeKey)
+              tooltipText: Service.isPluginHotReloadEnabled(modelData.compositeKey) ? I18n.tr("panels.plugins.development-disable") : I18n.tr("panels.plugins.development-enable")
               baseSize: Style.baseWidgetSize * 0.7
-              onClicked: Service.togglePluginHotReload(modelData.id)
+              onClicked: Service.togglePluginHotReload(modelData.compositeKey)
               visible: Settings.isDebug && !modelData.unsupported
             }
 
