@@ -48,6 +48,21 @@ ShellRoot {
     same("asks consent", ["confirm", "authorize", "service", "display", "pin"].map(kind => Pairing.asksConsent(prompt(kind))), [true, true, true, false, false]);
   }
 
+  function checkDevices() {
+    const records = {
+      A: true
+    };
+    same("added", Pairing.withDevice(records, "B", true), {
+           A: true,
+           B: true
+         });
+    same("removed", Pairing.withDevice(records, "A", false), {});
+    same("the given records stay", records, {
+           A: true
+         });
+    same("nothing to change", [["A", true], ["B", false], ["", true]].map(change => Pairing.withDevice(records, ...change) === records), [true, true, true]);
+  }
+
   function checkPlacement() {
     same("whole item in view", Viewport.centeredInView(100, 400, 0, 400), 150);
     same("scrolled to the end", Viewport.centeredInView(100, 1000, 600, 400), 750);
@@ -67,6 +82,7 @@ ShellRoot {
       checkParsing();
       checkAttempts();
       checkAnswers();
+      checkDevices();
       checkPlacement();
       checkServices();
       console.info("BLUETOOTH_PAIRING_UNITS: PASS");

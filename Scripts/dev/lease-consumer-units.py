@@ -123,8 +123,8 @@ def bluetooth(work, source, events=False):
               rssi.replace('import DBus 1.0\n', '').replace('import QtQuick\n', 'import QtQuick\nimport "../../Mocks"\n'))
         mock_bluez_bus(work)
         write(work, 'bluetooth_devices.json', json.dumps({'autoConnectSettings': {
-            f'01:00:00:00:00:{index:02d}': {'autoConnect': True} for index in range(2, 6)
-        }}))
+            f'01:00:00:00:00:{index:02d}': {'autoConnect': True} for index in range(2, 7)
+        }, 'consentWithheld': {'01:00:00:00:00:06': True}}))
     else:
         write(work, 'Services/Networking/BluetoothRssi.qml', '''import QtQuick
 QtObject {

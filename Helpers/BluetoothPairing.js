@@ -74,6 +74,18 @@ function asksConsent(prompt) {
   return ["confirm", "authorize", "service"].includes(prompt?.kind);
 }
 
+// The records with this device added or removed, or the same object if nothing changes.
+function withDevice(records, key, listed) {
+  if (!key || !!records[key] === listed)
+    return records;
+  const next = Object.assign({}, records);
+  if (listed)
+    next[key] = true;
+  else
+    delete next[key];
+  return next;
+}
+
 // The stdin line that answers the prompt, or "" when this ID cannot be answered.
 function answerLine(prompt, id, accept, value) {
   if (!prompt || prompt.id !== id || !(takesCode(prompt) || asksConsent(prompt)))

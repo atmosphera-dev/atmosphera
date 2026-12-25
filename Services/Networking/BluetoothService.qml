@@ -57,6 +57,7 @@ Singleton {
   property int _pairingAttempt: 0 // The attempt the user wants, 0 for none
   property int _pairingProcessAttempt: 0 // The attempt the helper was last started for
   property string _pairingDeviceName: ""
+  property string _pairingDeviceKey: ""
   property var _pairingCommand: []
   property list<QtObject> _scanViews: []
   property bool _pairingSuspended: false
@@ -75,10 +76,14 @@ Singleton {
     id: cacheFileView
     path: root.cacheFile
     printErrors: false
+    // An unfinished write would put its older data back when the next one starts.
+    blockWrites: true
 
     JsonAdapter {
       id: cacheAdapter
       property var autoConnectSettings: ({})
+      // Devices the user has not allowed. Auto-connect leaves them alone until the user starts again.
+      property var consentWithheld: ({})
     }
   }
 
@@ -470,9 +475,24 @@ Singleton {
       return;
     pairingProcess.write(line);
     root.pairingPrompt = null;
+    setConsentWithheld(root._pairingDeviceKey, !accept);
+  }
+
+  // BlueZ can finish pairing before the user refuses, so the refusal has to outlive the attempt.
+  function setConsentWithheld(key, withheld) {
+    const devices = BluetoothPairing.withDevice(cacheAdapter.consentWithheld ?? {}, key, withheld);
+    if (devices === cacheAdapter.consentWithheld)
+      return;
+    cacheAdapter.consentWithheld = devices;
+    cacheFileView.writeAdapter();
+  }
+
+  function isConsentWithheld(device) {
+    return !!cacheAdapter.consentWithheld?.[deviceKey(device)];
   }
 
   function cancelPairing() {
+    setConsentWithheld(root._pairingDeviceKey, true);
     root._pairingAttempt = 0;
     root.pairingPrompt = null;
     pairingProcess.running = false;
@@ -504,8 +524,11 @@ Singleton {
     }
     const previous = root.pairingPrompt;
     root.pairingPrompt = BluetoothPairing.nextPrompt(previous, line, root._pairingProcessAttempt, root._pairingAttempt, root._pairingDeviceName);
-    if (root.pairingPrompt && root.pairingPrompt.id !== previous?.id)
-      Logger.i("Bluetooth", "Pairing prompt:", root.pairingPrompt.kind);
+    if (!root.pairingPrompt || root.pairingPrompt.id === previous?.id)
+      return;
+    Logger.i("Bluetooth", "Pairing prompt:", root.pairingPrompt.kind);
+    if (BluetoothPairing.asksConsent(root.pairingPrompt))
+      setConsentWithheld(root._pairingDeviceKey, true);
   }
 
   // Pair using bluetoothctl which registers its own BlueZ agent internally.
@@ -524,6 +547,8 @@ Singleton {
     root.pairingPrompt = null;
     root._pairingAttempt = ++root._pairingSerial;
     root._pairingDeviceName = device.name || device.deviceName || addr;
+    root._pairingDeviceKey = deviceKey(device);
+    setConsentWithheld(root._pairingDeviceKey, false);
 
     const pairWait = Math.max(5, Number(root.pairWaitSeconds) | 0);
     const attempts = Math.max(1, Number(root.connectAttempts) | 0);
@@ -607,7 +632,7 @@ Singleton {
   }
 
   function canAutoConnect(device) {
-    return !!device?.dbusPath && device.paired && !device.connected && !device.blocked && !device.pairing && root.getDeviceAutoConnect(device);
+    return !!device?.dbusPath && device.paired && !device.connected && !device.blocked && !device.pairing && root.getDeviceAutoConnect(device) && !root.isConsentWithheld(device);
   }
 
   function attemptAutoConnect() {
@@ -652,6 +677,8 @@ Singleton {
     if (!device) {
       return;
     }
+    if (!attempt)
+      setConsentWithheld(deviceKey(device), false);
     try {
       device.trusted = true;
       if (attempt) {
