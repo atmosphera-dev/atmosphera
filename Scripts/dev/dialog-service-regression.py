@@ -5,7 +5,8 @@ import json
 import os
 import subprocess
 
-from qml_tree import TreeTest, main
+from qml_probe import bootstrap_fixture
+from qml_tree import REPORT, TreeTest, main
 
 IMPORTS = "import qs.Commons\nimport qs.Services.UI"
 
@@ -36,7 +37,9 @@ UNITS = r'''
     check("plain JSON", read(JSON.stringify(fields)), fields);
     check("no fields", read("[]"), []);
     check("only the known texts are kept", read([{label: "a", default: "b", extra: 1}]), [{label: "a", default: "b"}]);
-    for (const value of ["", "text", "{", "{}", "null", "[null]", "[[]]", '[{"label":"a"}]', '[{"label":1,"default":""}]', undefined, null, 4])
+    check("a missing default is empty", read('[{"label":"a"},{"label":"b","default":null},{"label":"c","default":"d"}]'),
+          [{label: "a", default: ""}, {label: "b", default: ""}, {label: "c", default: "d"}]);
+    for (const value of ["", "text", "{", "{}", "null", "[null]", "[[]]", '[{"default":"a"}]', '[{"label":1,"default":""}]', '[{"label":"a","default":1}]', undefined, null, 4])
       check("not fields: " + JSON.stringify(value), read(value), null);
     check("reply in field order", DialogFields.reply([{label: "a"}, {label: "same"}, {label: "same"}, {label: ""}], ["1", "x y", "", "z"]),
           "a 1 same x y same -  z");
@@ -110,6 +113,66 @@ PANEL = r'''
   }
 '''
 
+# The real IPC service and dialog. Each request makes the call a script makes, and reads its reply.
+DIRECT = r'''import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.Commons
+import qs.Modules.Dialog
+import qs.Services.Control
+
+ShellRoot {
+  id: root
+''' + REPORT + r'''
+  property var requests: [
+    ["a missing default is an empty field", [{label: "a"}, {label: "b", default: null}, {label: "c", default: "kept"}],
+     ["", "", "kept"], "a typed b - c kept"],
+    ["a row without a label is refused", [{label: "a"}, {default: "b"}], null, ""]
+  ]
+  property var shown: null
+  function collect(item, test, found) {
+    if (test(item))
+      found.push(item);
+    for (const child of item.children || [])
+      collect(child, test, found);
+    return found;
+  }
+  DialogPanel { id: dialog; screen: Quickshell.screens[0] }
+  Component.onCompleted: Qt.callLater(() => { IPCService.init(null); next(); })
+  function next() {
+    if (requests.length === 0)
+      return finish();
+    shown = null;
+    caller.command = ["sh", "-c", 'mkfifo "$TREE/reply"; cat "$TREE/reply" & timeout 10 qs ipc --pid "$1" call dialog survey Title "$2" "$TREE/reply" 2>&1 || { echo "exit $?"; kill $!; }; wait; rm "$TREE/reply"',
+                      "script", String(Quickshell.processId), Qt.btoa(JSON.stringify(requests[0][1]))];
+    caller.running = true;
+  }
+  // Answers a dialog once its fields are there, as a user would.
+  Timer {
+    interval: 20
+    repeat: true
+    running: true
+    onTriggered: {
+      const inputs = dialog.visible && !shown ? collect(dialog.contentItem, item => item.inputItem !== undefined, []).slice(1) : [];
+      if (inputs.length === 0)
+        return;
+      shown = inputs.map(input => input.text);
+      inputs[0].text = "typed";
+      collect(dialog.contentItem, item => item.text === "OK", [])[0].clicked();
+    }
+  }
+  Process {
+    id: caller
+    stdout: StdioCollector { id: reply }
+    onExited: {
+      const [name, , fields, answer] = requests.shift();
+      check(name, [shown, reply.text], [fields, answer]);
+      next();
+    }
+  }
+}
+'''
+
 # Runs the shipped command against a stand-in shell that reports what it received.
 ARGUMENTS = ["plain", "value", "quote\"s 'n \\ $(id)", "tab\there", "lines\nand\r\n", "ends with newline\n", "empty", "-",
              "\u00e9\U0001f600", "- ", "plain", ""]
@@ -151,6 +214,12 @@ class DialogServiceTest(TreeTest):
         tree.product("Helpers/DialogFields.js")
         tree.shell('import "Helpers/DialogFields.js" as DialogFields', UNITS)
         self.assertShellPasses(tree)
+
+    def test_direct_ipc_request(self):
+        tree = self.tree()
+        tree.product_shell()
+        tree.write("shell.qml", bootstrap_fixture(DIRECT))
+        self.assertShellPasses(tree, seconds=90, session=True)
 
     def test_fields_with_the_same_label_keep_their_own_values(self):
         tree = self.service()

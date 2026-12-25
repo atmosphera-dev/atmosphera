@@ -1,15 +1,18 @@
 .pragma library
 
 // Survey fields as the dialog shows them: [{label, default}], in order. Empty
-// texts, repeated labels and an empty list are all valid.
+// texts, repeated labels and an empty list are all valid. A missing default is empty.
 function admit(rows) {
     if (!Array.isArray(rows))
         return null;
     const fields = [];
     for (const row of rows) {
-        if (row === null || typeof row !== "object" || typeof row.label !== "string" || typeof row.default !== "string")
+        if (row === null || typeof row !== "object" || typeof row.label !== "string")
             return null;
-        fields.push({ label: row.label, default: row.default });
+        const initial = row.default ?? "";
+        if (typeof initial !== "string")
+            return null;
+        fields.push({ label: row.label, default: initial });
     }
     return fields;
 }

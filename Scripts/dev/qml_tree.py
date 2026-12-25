@@ -48,6 +48,11 @@ class Tree:
             elif source.is_file():
                 shutil.copyfile(source, target)
 
+    def product_shell(self):
+        """Copy everything a shell with the real services needs."""
+        self.product("Commons", "Helpers", "Modules", "Services", "Widgets", "Assets", "Configs", "Shaders", "Bindings", "Portals",
+                     "Scripts/python", "Scripts/bash", "VERSION", "CHANGELOG.md")
+
     def write(self, path, text):
         target = self.root / path
         target.parent.mkdir(parents=True, exist_ok=True)

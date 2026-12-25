@@ -153,8 +153,7 @@ class LauncherPreviewTest(TreeTest):
 
     def test_preview_follows_the_selected_result(self):
         tree = self.tree()
-        tree.product("Commons", "Helpers", "Modules", "Services", "Widgets", "Assets", "Configs", "Shaders", "Bindings", "Portals",
-                     "Scripts/python", "Scripts/bash", "VERSION", "CHANGELOG.md")
+        tree.product_shell()
         for kind in "AB":
             tree.write(f"Preview{kind}.qml", 'import QtQuick\nItem { property string kind: "%s"; property int changes: 0; '
                        "property var currentItem: null; onCurrentItemChanged: changes++ }" % kind)
