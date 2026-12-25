@@ -68,11 +68,15 @@ QtObject {
       Logger.w("AudioService", "wpctl did not change the default " + label + " (" + field + "):", result.error);
       // A newer value for the same device replaces this one.
       if (WpctlVolume.valueFor(_queue, work.node) === undefined) {
-        const next = WpctlVolume.recovery(work.value, outcome);
+        const next = WpctlVolume.recovery(work, outcome);
         if (next.throughPipeWire)
           _writeToNode(work);
         if (next.again)
-          _queue = _queue.concat([work]);
+          _queue = _queue.concat([Object.assign({}, work, {
+                                                  retry: true
+                                                })]);
+        else if (work.value === true && outcome === "unknown")
+          Logger.w("AudioService", "Gave up muting the " + label + " device with wpctl");
       }
     }
     root.ending(work, outcome === "confirmed");

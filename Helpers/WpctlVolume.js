@@ -3,6 +3,7 @@
 // Rules for changing a device with wpctl. Mute and volume are written apart, so
 // each has a queue of its own. Work is {node, id, value}: one absolute value and
 // the device it was made for; node and id are null while PipeWire names no default.
+// `retry` is true for a mute that is sent a second time.
 // `works` is the running work, if any, and then the waiting ones, oldest first.
 
 // A new queue in which this work replaces what waits for the same device. A mute
@@ -15,9 +16,10 @@ function enqueue(queue, work) {
     return queue.map(waiting => waiting.node === work.node ? work : waiting);
 }
 
-// The work to send next: the newest mute, else what waits longest.
+// The work to send next: the newest mute, else what waits longest. A retry has no
+// priority: it would keep other devices waiting for one that doesn't answer.
 function nextWork(queue) {
-    return queue.find(work => work.value === true) ?? queue[0] ?? null;
+    return queue.find(work => work.value === true && !work.retry) ?? queue[0] ?? null;
 }
 
 // The newest value on its way to a device, or undefined.
@@ -43,12 +45,13 @@ function outcome(result) {
 
 // How to go on after a command: write the value through PipeWire, send it again.
 // An unmute that may have arrived is never written twice: it could undo a mute
-// made elsewhere since. A mute is sent until it is known to have arrived.
-function recovery(value, outcome) {
+// made elsewhere since. A mute is sent once more, unless it was made without a
+// known device: the default may be another one by now.
+function recovery(work, outcome) {
     const unknown = outcome === "unknown";
     return {
-        "throughPipeWire": outcome === "failed" || (unknown && value !== false),
-        "again": unknown && value === true
+        "throughPipeWire": outcome === "failed" || (unknown && work.value !== false),
+        "again": unknown && work.value === true && work.id !== null && !work.retry
     };
 }
 

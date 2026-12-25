@@ -447,6 +447,27 @@ class AudioWrites(unittest.TestCase):
         self.wait_for(lambda: self.calls().count(f'set-mute {first} 1') == 2, 'the first one is confirmed')
         self.assertTrue(self.muted(first))
 
+    def test_a_mute_that_is_always_stalled_lets_another_input_through(self):
+        first, second = self.devices[2], self.node('audio-test-second-source')
+        self.set_outside('set-mute', second, 1)
+        self.hold('set-mute 1')
+        self.assertEqual(self.call('muteInput', 'true'), 'true')
+        self.wait_for(lambda: (self.root / 'write-held').exists(), 'first mute stalled')
+        self.set_default(second)
+        self.wait_for(lambda: self.state()['source'] == second and self.state()['inputMuted'], 'second input is the default')
+        self.assertEqual(self.call('muteInput', 'false'), 'true')
+        self.wait_for(lambda: not self.muted(second), 'the unmute of the second input arrived')
+        self.wait_for(lambda: 'Gave up muting the input device' in (self.root / 'qs.log').read_text(), 'first mute given up')
+        # This one is sent after everything that still waits.
+        self.assertEqual(self.call('muteInput', 'false'), 'true')
+        self.wait_for(lambda: self.calls().count(f'set-mute {second} 0') == 2, 'another unmute sent')
+        sent = [line for line in self.calls().splitlines() if line.startswith('set-mute') and int(line.split()[1]) in (first, second)]
+        mute, unmute = f'set-mute {first} 1', f'set-mute {second} 0'
+        self.assertEqual(sent, [mute, unmute, mute, unmute])
+        self.assertTrue(self.muted(first), 'the mute arrived through PipeWire')
+        self.set_default(first)
+        self.wait_for(lambda: (state := self.state())['source'] == first and state['inputMuted'], 'and it is shown')
+
     def test_a_held_volume_write_delays_neither_mute_nor_unmute(self):
         source = self.devices[2]
         self.hold('set-volume')

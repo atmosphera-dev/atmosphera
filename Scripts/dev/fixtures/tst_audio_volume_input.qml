@@ -135,6 +135,20 @@ Item {
       compare(WpctlVolume.enqueue(queue, work("A", true)), [work("A", true), work("C", true), work("B", true)]);
     }
 
+    function retry(node) {
+      return Object.assign(work(node, true), {
+                             retry: true
+                           });
+    }
+
+    function test_a_retried_mute_has_no_priority() {
+      compare(WpctlVolume.nextWork([work("B", false), retry("A")]), work("B", false));
+      compare(WpctlVolume.nextWork([retry("A"), work("B", false)]), retry("A"));
+      compare(WpctlVolume.nextWork([retry("A"), work("B", true)]), work("B", true));
+      // A new mute of the same device is not a retry.
+      compare(WpctlVolume.nextWork(WpctlVolume.enqueue([work("B", false), retry("A")], work("A", true))), work("A", true));
+    }
+
     function test_outcome_of_a_command() {
       function ended(code, status) {
         return WpctlVolume.outcome({
@@ -151,17 +165,19 @@ Item {
       compare(WpctlVolume.outcome({}), "unknown");
     }
 
-    function test_only_an_unmute_with_unknown_outcome_is_given_up() {
-      function next(value, outcome) {
-        const result = WpctlVolume.recovery(value, outcome);
+    function test_only_a_mute_of_a_known_device_is_sent_again_and_once() {
+      function next(work, outcome) {
+        const result = WpctlVolume.recovery(work, outcome);
         return [result.throughPipeWire, result.again];
       }
-      compare(next(false, "unknown"), [false, false]);
-      compare(next(true, "unknown"), [true, true]);
-      compare(next(0.4, "unknown"), [true, false]);
+      compare(next(work("A", false), "unknown"), [false, false]);
+      compare(next(work("A", true), "unknown"), [true, true]);
+      compare(next(retry("A"), "unknown"), [true, false]);
+      compare(next(work(null, true), "unknown")[1], false);
+      compare(next(work("A", 0.4), "unknown"), [true, false]);
       for (const value of [false, true, 0.4]) {
-        compare(next(value, "failed"), [true, false]);
-        compare(next(value, "confirmed"), [false, false]);
+        compare(next(work("A", value), "failed"), [true, false]);
+        compare(next(work("A", value), "confirmed"), [false, false]);
       }
     }
 
