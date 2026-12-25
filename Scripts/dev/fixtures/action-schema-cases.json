@@ -7,6 +7,8 @@
     {"name": "compositor", "origin": "core", "patch": {"group": "Compositor", "compositor": "niri", "command": "niri msg action toggle-overview"}, "valid": true},
     {"name": "required-program", "origin": "core", "patch": {"group": "Toggles", "requiresProgram": "wlsunset"}, "valid": true},
     {"name": "unknown-required-program", "origin": "core", "patch": {"group": "Toggles", "requiresProgram": "other"}, "valid": false},
+    {"name": "inherited-required-program", "origin": "core", "patch": {"group": "Toggles", "requiresProgram": "constructor"}, "valid": false},
+    {"name": "listed-required-program", "origin": "core", "patch": {"group": "Toggles", "requiresProgram": ["wlsunset"]}, "valid": false},
     {"name": "plugin-required-program", "origin": "plugin", "patch": {"requiresProgram": "wlsunset"}, "valid": false},
     {"name": "not-object", "origin": "plugin", "action": null, "valid": false},
     {"name": "unknown-key", "origin": "plugin", "patch": {"typo": true}, "valid": false},

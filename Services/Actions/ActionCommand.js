@@ -7,8 +7,9 @@ var ID = /^[a-z][a-z0-9-]*$/;
 var ARG_NAME = /^[a-z][A-Za-z0-9]*$/;
 var GROUPS = ["Panels", "Launcher", "Session", "Toggles", "Compositor"];
 var COMPOSITORS = ["niri", "hyprland", "sway", "mango"];
-// Programs an action can depend on. ProgramCheckerService looks for each of them.
-var PROGRAMS = ["wlsunset"];
+// Programs an action can depend on, each with the ProgramCheckerService property
+// that says whether it was found.
+var PROGRAMS = {wlsunset: "wlsunsetAvailable"};
 
 function owns(object, key) {
     return Object.prototype.hasOwnProperty.call(object, key);
@@ -81,7 +82,7 @@ function validate(action, origin) {
             return fail("invalid required plugin id");
         if (owns(action, "compositor") && COMPOSITORS.indexOf(action.compositor) < 0)
             return fail("unknown compositor");
-        if (owns(action, "requiresProgram") && PROGRAMS.indexOf(action.requiresProgram) < 0)
+        if (owns(action, "requiresProgram") && (typeof action.requiresProgram !== "string" || !owns(PROGRAMS, action.requiresProgram)))
             return fail("unknown required program");
     }
     if (owns(action, "arguments") && !Array.isArray(action.arguments))

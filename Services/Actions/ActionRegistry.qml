@@ -18,7 +18,7 @@ Singleton {
   property bool _coreLoaded: false
   property var _coreActions: []
   // The programs that were found, of those that an action can depend on.
-  readonly property var _programs: ActionCommand.PROGRAMS.filter(program => ProgramCheckerService[program + "Available"])
+  readonly property var _programs: Object.keys(ActionCommand.PROGRAMS).filter(program => ProgramCheckerService[ActionCommand.PROGRAMS[program]])
   readonly property string _compositor: CompositorService.isNiri ? "niri" : CompositorService.isHyprland ? "hyprland" : CompositorService.isSway ? "sway" : CompositorService.isMango ? "mango" : ""
 
   function match(command) {

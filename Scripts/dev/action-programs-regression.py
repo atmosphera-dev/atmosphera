@@ -18,6 +18,8 @@ ShellRoot {
   // What the stand-in for "command -v wlsunset" sees at each round of checks.
   readonly property var rounds: [["missing", "rm -f"], ["installed", "touch"], ["removed", "rm -f"]]
   property int round: -1
+  // The checks of this round are under way. Those of the shell's start end without a verdict.
+  property bool asked: false
   function neighbors() {
     const keys = ActionRegistry.actions.map(action => action.key);
     const start = keys.indexOf("core/dark-mode");
@@ -25,7 +27,7 @@ ShellRoot {
   }
   function next() {
     if (++round === rounds.length) {
-      check("every program is looked for", ActionCommand.PROGRAMS.filter(program => ProgramCheckerService[program + "Available"] === undefined), []);
+      check("every program is looked for", Object.values(ActionCommand.PROGRAMS).filter(name => ProgramCheckerService[name] === undefined), []);
       return finish();
     }
     change.command = ["sh", "-c", rounds[round][1] + ' "$TREE/wlsunset"'];
@@ -33,13 +35,17 @@ ShellRoot {
   }
   Process {
     id: change
-    onExited: ProgramCheckerService.checkAllPrograms()
+    onExited: {
+      root.asked = true;
+      ProgramCheckerService.checkAllPrograms();
+    }
   }
   Connections {
     target: ProgramCheckerService
     function onChecksCompleted() {
-      if (root.round < 0)
+      if (!root.asked)
         return;
+      root.asked = false;
       const there = root.rounds[root.round][0] === "installed";
       check(root.rounds[root.round][0], [neighbors()[1], ActionRegistry.match(root.command) !== null],
             [there ? "core/night-light" : "core/desktop-widgets", there]);
