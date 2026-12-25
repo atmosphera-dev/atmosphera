@@ -62,9 +62,13 @@ Singleton {
                                                                                    }), "preferences-system-power");
     } else {
       Logger.w("LockScreenRegistry", "Lock screen plugin '" + configured + "' not installed; using the built-in lock screen");
-      ToastService.showWarning(I18n.tr("toast.lockscreen-plugin-missing"), I18n.tr("toast.lockscreen-plugin-missing-desc", {
-                                                                                     "id": bare
-                                                                                   }), "preferences-system-power");
+      ToastService.showWarningRequest({
+                                        "title": I18n.tr("toast.lockscreen-plugin-missing"),
+                                        "description": I18n.tr("toast.lockscreen-plugin-missing-desc", {
+                                                                 "id": bare
+                                                               }),
+                                        "durationMs": 5000
+                                      });
     }
   }
 }

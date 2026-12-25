@@ -122,7 +122,10 @@ Singleton {
           } else {
             lastError = (result.error || "NetworkManager operation failed").split("\n")[0].trim();
             Logger.w("VPN", "Operation failed:", lastError);
-            ToastService.showWarning(name, lastError);
+            ToastService.showWarningRequest({
+                                              title: name,
+                                              description: lastError
+                                            });
           }
         }
         function toggle(uuid) {
