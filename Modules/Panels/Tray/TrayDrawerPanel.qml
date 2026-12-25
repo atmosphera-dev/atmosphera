@@ -201,7 +201,7 @@ SmartPanel {
               }
             }
 
-            layer.enabled: panelContent.widgetSettings.colorizeIcons !== false
+            layer.enabled: panelContent.policy.colorizeIcons
             layer.effect: ShaderEffect {
               property color targetColor: Settings.data.colorSchemes.darkMode ? AtmoColor.mOnSurface : AtmoColor.mSurfaceVariant
               property real colorizeMode: 1.0

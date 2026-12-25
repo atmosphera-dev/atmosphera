@@ -89,6 +89,11 @@
         expected: [["a", "b"], ["here-1", "here-2"]]
       },
       {
+        name: "with no icon coloring saved, the shell fills in no and the icons keep their colors",
+        actual: () => [Settings.getBarWidgetsForScreen(surfaceScreen.name).left[0].colorizeIcons, _find(taskbar(), item => item.fallbackName !== undefined)?.layer.enabled],
+        expected: [false, false]
+      },
+      {
         name: "showing pinned apps adds them without a window event",
         act: () => save("left", {
                           showPinnedApps: true

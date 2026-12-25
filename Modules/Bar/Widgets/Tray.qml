@@ -319,7 +319,7 @@ Item {
             return icon;
           }
           // NImageIcon owns both image readiness and the unavailable badge.
-          layer.enabled: widgetSettings.colorizeIcons !== false
+          layer.enabled: root.policy.colorizeIcons
           layer.effect: ShaderEffect {
             property color targetColor: Settings.data.colorSchemes.darkMode ? root.pluginApi.theme.mOnSurface : root.pluginApi.theme.mSurfaceVariant
             property real colorizeMode: 1.0

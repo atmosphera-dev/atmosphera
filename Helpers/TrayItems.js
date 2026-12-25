@@ -28,7 +28,8 @@ function policy(settings, metadata) {
     blacklist: settings?.blacklist || metadata?.blacklist || [],
     pinned: settings?.pinned || metadata?.pinned || [],
     drawerEnabled: settings?.drawerEnabled ?? metadata?.drawerEnabled ?? true,
-    hidePassive: settings?.hidePassive ?? true
+    hidePassive: settings?.hidePassive ?? metadata?.hidePassive ?? true,
+    colorizeIcons: settings?.colorizeIcons ?? metadata?.colorizeIcons ?? false
   };
 }
 

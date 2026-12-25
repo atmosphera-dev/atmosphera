@@ -5,6 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
+import "../../../../../Helpers/WidgetSettingValue.js" as WidgetSettingValue
 import qs.Commons
 import qs.Portals
 import qs.Services.Plugins
@@ -35,7 +36,7 @@ ColumnLayout {
   // Display
   property bool valueShowLabel: widgetData?.showLabel === true
   property bool valueSingleClick: widgetData?.singleClick !== false
-  property bool valueShowBg: widgetData?.showBackground !== false
+  property bool valueShowBg: WidgetSettingValue.value(widgetData, widgetMetadata, "showBackground") === true
   property bool valueRounded: widgetData?.roundedCorners !== false
 
   // Appearance
