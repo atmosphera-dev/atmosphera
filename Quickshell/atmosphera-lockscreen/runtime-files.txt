@@ -26,6 +26,7 @@ Helpers/BluetoothUtils.js
 Helpers/BusLease.qml
 Helpers/ColorsConvert.js
 Helpers/CompositorEnvironment.js
+Helpers/HostLogo.js
 Helpers/I18nState.js
 Helpers/ImageBytes.js
 Helpers/ImageTextSources.js
