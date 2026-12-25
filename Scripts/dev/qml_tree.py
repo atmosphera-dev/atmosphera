@@ -16,6 +16,8 @@ import unittest
 
 ERRORS = re.compile(r"ReferenceError|TypeError|SyntaxError|Cannot assign|Binding loop|is not a type"
                     r"|Failed to load configuration|is not installed")
+# They win over HOME and the XDG paths, so a caller's own must not reach a test.
+PROFILE_OVERRIDES = ("ATMOSPHERA_CONFIG_DIR", "ATMOSPHERA_CACHE_DIR", "ATMOSPHERA_STATE_DIR", "ATMOSPHERA_SETTINGS_FILE")
 REPORT = """
   property int failures: 0
   function check(name, actual, expected) {
@@ -75,7 +77,8 @@ class Tree:
         """session: use the guest's Wayland session, for product files that need its panel windows."""
         root = self.root
         display = Path(os.environ["XDG_RUNTIME_DIR"], os.environ["WAYLAND_DISPLAY"]) if session else None
-        env = os.environ | dict(
+        inherited = {name: value for name, value in os.environ.items() if name not in PROFILE_OVERRIDES}
+        env = inherited | dict(
             PATH=f"{root / 'bin'}:{os.environ['PATH']}", QT_QPA_PLATFORM="offscreen", HOME=str(root / "home"),
             XDG_CONFIG_HOME=str(root / "config"), XDG_CACHE_HOME=str(root / "cache"), XDG_DATA_HOME=str(root / "data"),
             XDG_STATE_HOME=str(root / "state"), XDG_RUNTIME_DIR=str(root / "r"), TMPDIR=str(root / "tmp"),
