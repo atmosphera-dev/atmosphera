@@ -92,6 +92,10 @@ Singleton {
     command: ["python3", "-B", root._loggerScript, root._logPath]
     stdinEnabled: true
     running: false
+    onExited: {
+      if (historyTimer.running)
+        Logger.w("HardwareHealth", "Thermal history logger exited, restarting at the next line");
+    }
   }
 
   Timer {
@@ -127,9 +131,9 @@ Singleton {
   }
 
   function _writeHistoryLine() {
-    if (!logProcess.running) {
-      return;
-    }
+    // Also starts a logger that exited. The first line waits in its input.
+    if (!logProcess.running)
+      logProcess.running = true;
     var pkg = SystemStatService.cpuTemp;
     var hottest = SystemStatService.hottestCoreTemp || pkg;
     var fan = SystemStatService.fanRpm;

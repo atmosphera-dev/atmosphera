@@ -1,5 +1,24 @@
 .pragma library
 
+// Answers each "poll" line on stdin. $1 is the number of temperature files that
+// follow; the remaining arguments are fan files. An unreadable file answers empty.
+const POLL_PROGRAM = `temps=$1
+shift
+while IFS= read -r line; do
+  [ "$line" = poll ] || continue
+  i=0
+  for f in "$@"; do
+    if [ "$i" -lt "$temps" ]; then name=T$i; else name=F$((i - temps)); fi
+    printf '%s=%s\\n' "$name" "$(cat "$f" 2>/dev/null)"
+    i=$((i + 1))
+  done
+  echo @@HW_END@@
+done`;
+
+function pollCommand(sensors, fans) {
+    return ["sh", "-c", POLL_PROGRAM, "sh", String(sensors.length)].concat(sensors.map(row => row.tempPath), fans.map(row => row.rpmPath));
+}
+
 // Merges one complete poll into the sensor lists. `readings` has a row for
 // every temperature sensor, whether its value changed or not. A row is valid
 // only if this poll read it; the lists keep the last value for display.
@@ -36,4 +55,9 @@ function fastestFan(fans) {
 function hottestCore(sensors) {
     return sensors.filter(row => row.chip === "coretemp" && row.label.indexOf("Core") === 0)
         .reduce((hottest, row) => Math.max(hottest, row.temp), 0);
+}
+
+// What is known about the sensors when nobody reads them.
+function unavailable(sensors) {
+    return sensors.map(row => Object.assign({}, row, {valid: false}));
 }

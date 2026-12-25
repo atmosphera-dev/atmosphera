@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Sensor polls and thermal warnings, from sensor files to the notice."""
 import json
+import os
+from pathlib import Path
+import signal
 import unittest
 
 from service_fixture import probe
@@ -14,11 +17,14 @@ PROBE = probe('''
       SystemStatService.registerComponent("fixture");
     }
     function warnings(enabled: bool): void { Settings.data.hardwareHealth.thermalWarnings = enabled; }
+    function log(enabled: bool): void { Settings.data.hardwareHealth.enableHistoryLog = enabled; }
+    function line(): void { HardwareHealthService._writeHistoryLine(); }
     function state(): string {
       return JSON.stringify({
         "polls": probe.polls,
         "values": probe.values,
         "warnings": ToastService.warnings.length,
+        "fan": SystemStatService.fanRpm,
         "sensors": SystemStatService.sensors
       });
     }
@@ -51,6 +57,8 @@ UNITS = probe('''
       const partial = Readings.merge(first.sensors, first.fans, "T0=\\nT1=12x\\nF0=1200");
       same("unreadable rows are not valid", partial.readings.map(row => row.valid), [false, false]);
       same("the display keeps the last value", partial.sensors.map(row => row.temp), [71, -3]);
+      same("nothing is known without a worker", Readings.unavailable(first.sensors).map(row => [row.temp, row.valid]), [[71, false], [-3, false]]);
+      same("files stay separate arguments", Readings.pollCommand([{"tempPath": "/a b"}], [{"rpmPath": "/c;d"}]).slice(3), ["sh", "1", "/a b", "/c;d"]);
 
       const options = {"offset": 10, "sustained": 3, "hysteresis": 10, "rateLimit": 1000, "now": 5000};
       const row = (id, temp, valid = true) => ({"id": id, "crit": 100, "temp": temp, "valid": valid});
@@ -107,6 +115,37 @@ class ThermalSensors(unittest.TestCase):
         fixture.wait(lambda: fixture.state()['polls'] > polls, 'one more poll')
         state = fixture.state()
         self.assertEqual((state['warnings'], state['values']), (1, values))
+
+    def stop_children(self, fixture, name):
+        """Kill the shell's own workers of one kind, and wait until they are gone."""
+        parent = fixture.child.pid
+        children = Path(f'/proc/{parent}/task/{parent}/children').read_text().split()
+        workers = [pid for pid in children if Path(f'/proc/{pid}/comm').read_text().strip().startswith(name)]
+        self.assertTrue(workers, f'no {name} worker')
+        for pid in workers:
+            os.kill(int(pid), signal.SIGKILL)
+        fixture.wait(lambda: not any(Path(f'/proc/{pid}').exists() for pid in workers), 'the workers are gone')
+
+    def test_restarted_sensor_worker_reads_again(self):
+        fixture = system_stats(self)
+        path = sensor_file(fixture, 'temp1', 40000)
+        fan = sensor_file(fixture, 'fan1', 900)
+        self.begin(fixture, self.row(path), f'F|nvme|fan1||{fan}')
+        fixture.wait(lambda: fixture.state()['sensors'][0]['temp'] == 40 and fixture.state()['fan'] == 900, 'the first readings')
+        self.stop_children(fixture, 'sh')
+        sensor_file(fixture, 'temp1', 55000)
+        fixture.wait(lambda: fixture.state()['sensors'][0]['temp'] == 55, 'a reading from the restarted worker')
+
+    def test_restarted_logger_writes_again(self):
+        fixture = system_stats(self)
+        path = sensor_file(fixture, 'temp1', 40000)
+        self.begin(fixture, self.row(path))
+        fixture.call('log', True)
+        fixture.call('line')
+        fixture.wait(lambda: len(fixture.lines('cache/thermal-history.log')) == 1, 'the first line')
+        self.stop_children(fixture, 'python')
+        fixture.call('line')
+        fixture.wait(lambda: len(fixture.lines('cache/thermal-history.log')) == 2, 'a line from the restarted logger')
 
 
 if __name__ == '__main__':

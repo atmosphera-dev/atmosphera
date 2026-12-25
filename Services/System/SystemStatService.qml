@@ -450,9 +450,10 @@ Singleton {
     running: root.shouldRun && (root.sensors.length > 0 || root.fans.length > 0)
     triggeredOnStart: true
     onTriggered: {
-      if (hwShell.running) {
-        hwShell.write("poll\n");
-      }
+      // Starts the worker too, for the first poll and after it has exited.
+      if (!hwShell.running)
+        hwShell.running = true;
+      hwShell.write("poll\n");
     }
   }
 
@@ -584,20 +585,18 @@ Singleton {
     }
   }
 
-  // Persistent poll shell for the inventory (same pattern as dfShell)
+  // Persistent poll shell. The inventory sets its command, which holds the whole
+  // program and the files to read, so every start is a complete worker.
   Process {
     id: hwShell
-    command: ["sh"]
     stdinEnabled: true
     running: false
 
-    onRunningChanged: {
-      if (!running && root.shouldRun && (root.sensors.length > 0 || root.fans.length > 0)) {
-        Logger.w("SystemStat", "hwmon shell exited unexpectedly, restarting");
-        Qt.callLater(() => {
-          hwShell.running = true;
-        });
+    onExited: {
+      if (root.shouldRun) {
+        Logger.w("SystemStat", "hwmon shell exited unexpectedly, restarting at the next poll");
       }
+      root.sensorsSampled(SensorReadings.unavailable(root.sensors));
     }
 
     stdout: SplitParser {
@@ -609,8 +608,6 @@ Singleton {
   function _parseHwmonInventory(text) {
     var sensors = [];
     var fans = [];
-    var tempPaths = [];
-    var fanPaths = [];
     var lines = text.trim().split("\n");
     for (var i = 0; i < lines.length; i++) {
       var parts = lines[i].split("|");
@@ -624,7 +621,6 @@ Singleton {
                        "crit": parts[5] !== "" ? Math.round(parseInt(parts[5]) / 1000) : 0,
                        "max": parts[6] !== "" ? Math.round(parseInt(parts[6]) / 1000) : 0
                      });
-        tempPaths.push(parts[4]);
       } else if (parts[0] === "F" && parts.length >= 5) {
         fans.push({
                     "chip": parts[1],
@@ -632,26 +628,14 @@ Singleton {
                     "rpmPath": parts[4],
                     "rpm": 0
                   });
-        fanPaths.push(parts[4]);
       }
     }
     root.sensors = sensors;
     root.fans = fans;
     root._recomputeTempCrit();
+    hwShell.running = false;
+    hwShell.command = SensorReadings.pollCommand(sensors, fans);
     Logger.i("SystemStat", "hwmon inventory: " + sensors.length + " temp sensors, " + fans.length + " fans");
-    if (sensors.length > 0 || fans.length > 0) {
-      root._startHwShell(tempPaths, fanPaths);
-    }
-  }
-
-  // Write the read-loop program (with baked-in paths) to the persistent shell
-  function _startHwShell(tempPaths, fanPaths) {
-    var loop = 'while IFS= read -r line; do case "$line" in poll) ';
-    loop += 'i=0; for f in ' + tempPaths.join(' ') + '; do printf "T%d=%s\\n" "$i" "$(cat "$f" 2>/dev/null)"; i=$((i+1)); done; ';
-    loop += 'i=0; for f in ' + fanPaths.join(' ') + '; do printf "F%d=%s\\n" "$i" "$(cat "$f" 2>/dev/null)"; i=$((i+1)); done; ';
-    loop += 'echo @@HW_END@@;; esac; done\n';
-    hwShell.running = true;
-    hwShell.write(loop);
   }
 
   function _parseHwmonPoll(data) {
