@@ -1,16 +1,45 @@
 #!/usr/bin/env python3
-"""Exercise the actual desktop assertion against authored event/pixel receipts."""
+"""Exercise the actual desktop acknowledgment decision against authored event/pixel receipts."""
 import argparse
-import copy
 import importlib.util
 import json
 from pathlib import Path
-import subprocess
-from types import SimpleNamespace
-from unittest.mock import patch
 
 from guest_profile import activate_profile, profile_argument
 from image_decoding_fixtures import COLORS, colored_png
+
+SOLID = (18, 52, 86, 255)
+# What the desktop acknowledged, and the capture color taken at that moment.
+PICTURES = (('/fixtures/frame-1.png', COLORS[1]), ('/fixtures/frame-2.png', COLORS[2]), ('/fixtures/frame-0.png', COLORS[0]),
+            ('/fixtures/Motion.webp', COLORS[0]), ('solid://#123456', SOLID))
+
+
+def receipts(folder, *, path=None, visible=True, transitioning=False, color=None, captured=True, count=len(PICTURES)):
+    """Events and captures of one run, with one property of the last picture changed."""
+    events = []
+    for index, (picture, shown) in enumerate(PICTURES[:count]):
+        last = index == count - 1
+        events.append(dict(path=path if last and path else picture, visible=visible if last else True,
+                           transitioning=transitioning if last else False))
+        if captured or not last:
+            (folder / ('ack-' + str(index) + '.png')).write_bytes(colored_png(color if last and color else shown))
+    return events
+
+
+# id, changed property, whether the desktop may count as presented
+CASES = (
+    ('valid', {}, True),
+    ('invisible-with-valid-pixels', dict(visible=False), False),
+    ('unknown-without-captures', dict(path='/fixtures/unknown-source', captured=False), False),
+    ('known-without-captures', dict(captured=False), False),
+    ('transitioning', dict(transitioning=True), False),
+    ('unknown-with-valid-pixels', dict(path='/fixtures/unknown-source'), False),
+    ('unlisted-frame', dict(path='/fixtures/frame-9.png'), False),
+    ('cut-off-frame-name', dict(path='/fixtures/frame-'), False),
+    ('another-solid-color', dict(path='solid://#654321'), False),
+    ('wrong-pixels', dict(color=COLORS[0]), False),
+    ('too-few-pictures', dict(count=len(PICTURES) - 1), False),
+)
 
 
 def main():
@@ -24,59 +53,18 @@ def main():
     spec = importlib.util.spec_from_file_location('image_regression', Path(__file__).with_name('image-decoding-regression.py'))
     regression = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(regression)
-    transitions = ('none', 'fade', 'wipe', 'disc', 'stripes', 'pixelate', 'honeycomb')
-    sample = dict(effective=dict(overviewBlur=0, overviewTint=0, transitionDuration=200),
-                  snapshots=[dict(name=n, result=dict(format='png', frames=1), reason='test unavailable')
-                             for n in ('valid', 'newest', 'invalid', 'solid-invalid')],
-                  completions=[dict(path='/fixtures/frame-0.png', visible=True, transitioning=False) for _ in range(9)],
-                  interests=0, requests=0, workerRunning=False)
     rows = []
-    for variant in ('valid', 'invisible-with-valid-pixels', 'unknown-without-captures', 'known-without-captures', 'transitioning'):
-        output = args.output / variant
-        output.mkdir()
-        result = copy.deepcopy(sample)
-        for endpoint in ('desktop', 'overview'):
-            for name in ('valid', 'invalid', 'newest'):
-                (output / (name + '-' + endpoint + '.png')).write_bytes(colored_png(COLORS[0]))
-            for index, name in enumerate(transitions):
-                (output / (name + '-' + endpoint + '.png')).write_bytes(colored_png(COLORS[index % 2 + 1]))
-            for name in ('solid', 'solid-invalid'):
-                (output / (name + '-' + endpoint + '.png')).write_bytes(colored_png((18, 52, 86, 255)))
-        if variant not in ('unknown-without-captures', 'known-without-captures'):
-            for index in range(9):
-                (output / ('ack-' + str(index) + '.png')).write_bytes(colored_png(COLORS[0]))
-        for event in result['completions']:
-            if variant == 'invisible-with-valid-pixels':
-                event['visible'] = False
-            if variant == 'unknown-without-captures':
-                event['path'] = '/fixtures/unknown-source'
-            if variant == 'transitioning':
-                event['transitioning'] = True
-        checks = []
-
-        def check(name, condition, detail, red=False):
-            checks.append(dict(id=name, passed=bool(condition)))
-            if not condition:
-                raise AssertionError(name)
-
-        run = SimpleNamespace(command=lambda *a: subprocess.CompletedProcess([], 0), check=check,
-                              work=output, out=output, commands=[],
-                              args=SimpleNamespace(qt_webp='present', source=Path('/source'), baseline_source=None),
-                              qt=lambda *a: (result, output))
-        try:
-            with patch.object(regression, 'create_fixtures', return_value={}):
-                regression.Run.desktop_wallpaper(run)
-        except AssertionError as error:
-            rejected = str(error)
-        else:
-            rejected = None
-        expected = None if variant == 'valid' else 'desktop-wallpaper-acknowledgment-after-presented-ready'
-        passed = rejected == expected
-        rows.append(dict(id=variant, passed=passed, rejection=rejected, expected=expected, checks=checks))
-        print('CASE ' + variant + ': ' + ('PASS' if passed else 'FAIL'), flush=True)
+    for name, changes, expected in CASES:
+        folder = args.output / name
+        folder.mkdir()
+        pictures = regression.acknowledged_pictures(receipts(folder, **changes), folder)
+        accepted = regression.acknowledged_after_presented(pictures, len(PICTURES))
+        rows.append(dict(id=name, passed=accepted is expected, accepted=accepted, expected=expected, pictures=pictures))
+        print('CASE ' + name + ': ' + ('PASS' if accepted is expected else 'FAIL'), flush=True)
     profile.verify()
-    (args.output / 'result.json').write_text(json.dumps(dict(passed=all(r['passed'] for r in rows), cases=rows), indent=2) + '\n')
-    return 0 if all(r['passed'] for r in rows) else 1
+    passed = all(row['passed'] for row in rows)
+    (args.output / 'result.json').write_text(json.dumps(dict(passed=passed, cases=rows), indent=2) + '\n')
+    return 0 if passed else 1
 
 
 if __name__ == '__main__':

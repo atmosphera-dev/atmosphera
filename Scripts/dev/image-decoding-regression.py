@@ -49,6 +49,34 @@ def desktop_wallpaper_variant(case, source, baseline_source):
     return source, False, False
 
 
+def expected_picture_color(path):
+    """The center color the desktop shows for a picture it acknowledged, or None."""
+    if path.startswith('solid:') and path.endswith('#123456'):
+        return [18, 52, 86, 255]
+    name = Path(path).name
+    if name == 'Motion.webp':
+        return list(COLORS[0])
+    frame = re.fullmatch(r'frame-([0-9])\.png', name)
+    return list(COLORS[int(frame[1])]) if frame and int(frame[1]) < len(COLORS) else None
+
+
+def acknowledged_pictures(completions, captures):
+    """Each acknowledged picture beside the capture taken when it was acknowledged."""
+    rows = []
+    for index, event in enumerate(completions):
+        capture = captures / ('ack-' + str(index) + '.png')
+        observed = pixel(capture) if capture.is_file() else None
+        rows.append(dict(event=event, observed=observed, expected=expected_picture_color(event['path']), captured=capture.is_file()))
+    return rows
+
+
+def acknowledged_after_presented(rows, minimum):
+    """Every picture was on screen, finished and in its own color when acknowledged."""
+    return len(rows) >= minimum and all(
+        row['expected'] is not None and row['captured'] and row['event'].get('visible') is True
+        and row['observed'] == row['expected'] and row['event'].get('transitioning') is False for row in rows)
+
+
 def peer_closed(connection):
     """Observe the held HTTP client, independent of handler scheduling."""
     try:
@@ -939,17 +967,9 @@ class Run:
         self.check(prefix+'-explicit-static-representation', all(row['result'].get('frames') == 3
                    and row['result'].get('format') == 'webp' for row in result['snapshots'] if row['name'] in ('valid','newest')),
                    [row for row in result['snapshots'] if row['name'] in ('valid','newest')])
-        checks = []
-        for index, row in enumerate(result['completions']):
-            name = Path(row['path']).name
-            expected = ([18,52,86,255] if row['path'].startswith('solid:') else list(COLORS[0]) if name == 'Motion.webp'
-                        else list(COLORS[int(name[6])]) if name.startswith('frame-') else None)
-            capture = output/('ack-'+str(index)+'.png')
-            observed = pixel(capture) if capture.is_file() else None
-            checks.append(dict(event=row, observed=observed, expected=expected, captured=capture.is_file()))
-        self.check(prefix+'-acknowledgment-after-presented-ready', len(checks) >= len(transitions) + 3
-                    and all(row['expected'] is not None and row['captured'] and row['event'].get('visible') is True
-                            and row['observed'] == row['expected'] and not row['event']['transitioning'] for row in checks), checks)
+        pictures = acknowledged_pictures(result['completions'], output)
+        self.check(prefix+'-acknowledgment-after-presented-ready',
+                   acknowledged_after_presented(pictures, len(transitions) + 3), pictures)
         self.check(prefix+'-failure-reason', all(row['reason'] for row in result['snapshots']
                    if row['name'] in ('invalid','solid-invalid')), result['snapshots'])
         self.check(prefix+'-only-requested-pictures-acknowledged-in-order', result['completionsInOrder'], result['completions'])
