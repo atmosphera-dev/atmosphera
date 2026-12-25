@@ -12,6 +12,7 @@ from pathlib import Path
 import select
 import signal
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import time
 from unittest.mock import patch
@@ -89,7 +90,7 @@ ShellRoot {
     const cappedDelay = state.delay;
     attempt = Effects.begin(state);
     Effects.settle(state, attempt, transient);
-    expect(cappedDelay > firstDelay && state.delay === cappedDelay, "bounded backoff");
+    expect(cappedDelay === 300000 && state.delay === cappedDelay && firstDelay === 1000, "bounded backoff");
     expect(Effects.settle(state, Effects.begin(state), invalid).status === "invalid", "permanent result");
     expect(state.delay === 0 && Effects.begin(state) === null, "permanent failure retried");
     Effects.enqueue(state, [first]);
@@ -112,6 +113,42 @@ ShellRoot {
   }
   Component.onCompleted: Qt.callLater(runQueueChecks)
 }
+"""
+
+# workerLimit is set by name, so that a tree without a limit runs into the test's own.
+HUNG_PROBE = """\
+import QtQuick
+import Quickshell
+import "Commons/Migrations"
+
+ShellRoot {
+  MigrationEffects {
+    id: migration
+    stateDir: Quickshell.env("ATMOSPHERA_STATE_DIR")
+    configDir: Quickshell.env("ATMOSPHERA_CONFIG_DIR")
+    cacheDir: Quickshell.env("ATMOSPHERA_CACHE_DIR")
+    report: outcome => {
+      console.log("MIGRATION_OUTCOME " + outcome.status + " " + outcome.detail);
+      if (outcome.status === "complete")
+        Qt.quit();
+    }
+  }
+  Component.onCompleted: {
+    if (migration.workerLimit !== undefined)
+      migration.workerLimit = 5000;
+    migration.accept([{effectId: "settings-migration-47", version: 47, action: "clear-network-stats"}]);
+  }
+}
+"""
+
+# The first interpreter never gets to run the worker's code.
+HANGING_PYTHON = """\
+#!/bin/sh
+if [ ! -e "$MIGRATION_HUNG" ]; then
+  echo $$ > "$MIGRATION_HUNG"
+  exec sleep 600
+fi
+exec "$MIGRATION_PYTHON" "$@"
 """
 
 EFFECTS = {
@@ -230,7 +267,7 @@ def check_retry(source, directory, output):
     authored = b'{"dark":{"mPrimary":"#abcdef"}}'
     scheme.write_bytes(authored)
     fixture = Path(env["ATMOSPHERA_COLORSCHEME_MIGRATION_FIXTURE"])
-    write_fixture(fixture, {REGISTRY: {"status": 503}})
+    write_fixture(fixture, {REGISTRY: {"body": "<html>maintenance</html>"}})
     network = cache / "network_stats.json"
     network.write_text("legacy")
     ledger = state / "migration-effects.json"
@@ -253,7 +290,7 @@ def check_retry(source, directory, output):
         merged = json.loads(scheme.read_bytes())
         assert merged["dark"]["mPrimary"] == "#abcdef"
         assert merged["dark"]["terminal"]["foreground"] == "#ffffff"
-    print("PASS transient 503: real Settings owner retried without replaying completed effects")
+    print("PASS broken reply: real Settings owner retried without replaying completed effects")
 
 
 def check_queue(source, directory, output):
@@ -270,6 +307,39 @@ def check_queue(source, directory, output):
     finally:
         probe.unlink()
     print("PASS queue units: deduplication, ownership, retry, capped backoff, and retirement")
+
+
+def check_hung_start(source, directory, output):
+    env = profile(directory)
+    network = directory / "cache/network_stats.json"
+    network.write_text("legacy")
+    hung = directory / "hung"
+    python = directory / "bin/python3"
+    python.parent.mkdir()
+    python.write_text(HANGING_PYTHON)
+    python.chmod(0o755)
+    env.update(PATH=f"{python.parent}:{env['PATH']}", MIGRATION_HUNG=str(hung),
+               MIGRATION_PYTHON=sys.executable, QT_QPA_PLATFORM="offscreen")
+    probe = source / "migration-hung-probe.qml"
+    with probe.open("x") as stream:
+        stream.write(HUNG_PROBE)
+    log = output / "hung.log"
+    try:
+        with log.open("w") as stream:
+            result = subprocess.run(["dbus-run-session", "--", "timeout", "--kill-after=2", "30",
+                                     "qs", "--no-color", "-p", str(probe)],
+                                    env=env, stdout=stream, stderr=subprocess.STDOUT, timeout=40)
+    finally:
+        probe.unlink()
+    outcomes = [line.split("MIGRATION_OUTCOME ")[1].split()[0] for line in log.read_text().splitlines()
+                if "MIGRATION_OUTCOME " in line]
+    left = Path("/proc", hung.read_text().strip()).exists()
+    if left:
+        os.kill(int(hung.read_text()), signal.SIGKILL)
+    assert result.returncode == 0 and outcomes[0] == "retry" and outcomes[-1] == "complete", (outcomes, log.read_text())
+    assert not left, "The hung worker was left running"
+    assert not network.exists()
+    print("PASS hung start: a worker that never ran was ended and its effect repeated")
 
 
 def run_worker(source, env, versions, expected=0):
@@ -394,12 +464,62 @@ def check_retirement(source, directory, output):
     print("PASS retirement: quitting Settings ended its blocked palette subprocess")
 
 
-def check_durability(source, directory):
-    env = profile(directory)
+def load_worker(source):
     worker_path = source / "Scripts/python/src/settings/migration_effects.py"
     spec = importlib.util.spec_from_file_location("migration_effects_worker", worker_path)
     worker = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(worker)
+    return worker
+
+
+def check_new_state_folder(source, directory):
+    profile(directory)
+    worker = load_worker(source)
+    network = directory / "cache/network_stats.json"
+    network.write_text("legacy")
+    base = directory / "xdg-state"
+    state = base / "new/deeper"
+    ledger = state / "migration-effects.json"
+    request = (state, directory / "config", directory / "cache", [(47, EFFECT_IDS[3])])
+    real_fsync = os.fsync
+    synced = []
+
+    def record(fd):
+        target = Path(os.readlink(f"/proc/self/fd/{fd}"))
+        if target == base and fail:
+            raise OSError(errno.EIO, "fixture directory sync failure")
+        synced.append(target)
+        real_fsync(fd)
+
+    with patch.object(worker.os, "fsync", side_effect=record):
+        fail = True
+        try:
+            status = worker.apply_effects(*request, [])
+        except OSError:
+            status = "retry"
+        assert status == "retry" and network.exists() and not ledger.exists(), "went on in a folder that can be lost"
+        fail = False
+        synced.clear()
+        assert worker.apply_effects(*request, []) == "complete"
+        assert {base, base / "new"} <= set(synced[:synced.index(directory / "cache")]), synced
+        assert not network.exists() and json.loads(ledger.read_bytes())["completed"] == EFFECT_IDS[3:4]
+        synced.clear()
+        network.write_text("new network usage")
+        assert worker.apply_effects(*request, []) == "complete"
+        assert network.read_text() == "new network usage" and base not in synced
+    shut = directory / "shut"
+    (shut / "inner").mkdir(parents=True)
+    shut.chmod(0o300)
+    try:
+        worker.persist_new_folders(shut / "inner")
+    finally:
+        shut.chmod(0o700)
+    print("PASS new state folder: its entries are synced before the first effect, and once")
+
+
+def check_durability(source, directory):
+    env = profile(directory)
+    worker = load_worker(source)
     config, cache, state = (directory / leaf for leaf in ("config", "cache", "state"))
     request = (state, config, cache)
     ledger = state / "migration-effects.json"
@@ -466,6 +586,8 @@ def main():
         check_cold_starts(source, work / "cold", args.output)
         check_retry(source, work / "retry", args.output)
         check_queue(source, work / "queue", args.output)
+        check_hung_start(source, work / "hung", args.output)
+        check_new_state_folder(source, work / "folder")
         check_file_effects(source, work / "worker")
         check_shared_ledger(source, work / "shared")
         check_retirement(source, work / "retire", args.output)

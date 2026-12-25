@@ -3,7 +3,9 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import "../../Helpers/PortalPaths.js" as PortalPaths
+import "../../Helpers" as Helpers
 import qs.Commons
 
 Singleton {
@@ -17,7 +19,7 @@ Singleton {
   readonly property var recentFiles: _recentFiles
   readonly property var recentFolders: _recentFolders
   readonly property var xdgFolders: _xdgFolders
-  readonly property bool loading: _scanning || scan.running || _refreshPending || editing
+  readonly property bool loading: _scanning || _refreshPending || editing
   property var _places: []
   property var _favorites: []
   property var _recentFiles: []
@@ -28,7 +30,6 @@ Singleton {
   property int _editRevision: 0
   property var _xdgFolders: ({})
   property bool _initialized: false
-  property int _watchRetryDelay: 250
   readonly property string _configDir: Quickshell.env("XDG_CONFIG_HOME") || home + "/.config"
   readonly property string _dataDir: Quickshell.env("XDG_DATA_HOME") || home + "/.local/share"
   readonly property var _inputs: [_configDir + "/user-dirs.dirs", _configDir + "/gtk-3.0/bookmarks", _dataDir + "/recently-used.xbel"]
@@ -107,19 +108,50 @@ print(json.dumps({'places': places + favorites, 'favorites': favorites, 'recent'
 `
 
   function refresh() {
-    if (!_scanning && !scan.running) {
-      _scanning = true;
-      scan.editRevision = _editRevision;
-      scan.running = true;
-    } else
+    if (_scanning) {
       _refreshPending = true;
+      return;
+    }
+    _scanning = true;
+    scanRetry.stop();
+    const editRevision = _editRevision;
+    const command = ["timeout", "5", "python3", "-c", _scanCode, JSON.stringify(FileChooserMemory.recentEntries)].concat(_inputs);
+    OwnedProcess.run(root, command, null, result => root._scanFinished(result, editRevision));
+  }
+
+  function _scanFinished(result, editRevision) {
+    try {
+      if (!result.success)
+        throw new Error("places scan failed");
+      var data = JSON.parse(result.stdout);
+      root._places = data.places;
+      root._favorites = data.favorites;
+      root._recentFiles = data.recent;
+      root._recentFolders = data.recentFolders;
+      root._xdgFolders = data.xdg;
+      scanRetry.reset();
+    } catch (e) {
+      Logger.w("FilePlaces", "Invalid places response");
+      if (root._editing)
+        root.errorText = I18n.tr("widgets.file-picker.bookmark-error");
+      // The watch reports a change once, so its scan is repeated until one is published.
+      scanRetry.schedule(60000);
+    } finally {
+      // Completion belongs to the published filesystem snapshot, not the
+      // worker's running edge. An older in-flight scan cannot finish an edit.
+      if (editRevision === root._editRevision && !bookmarkEdit.running)
+        root._editing = false;
+      root._scanning = false;
+      if (root._refreshPending) {
+        root._refreshPending = false;
+        Qt.callLater(root.refresh);
+      }
+      root.refreshed();
+    }
   }
 
   function init() {
-    if (!root._initialized) {
-      root._initialized = true;
-      placesWatcher.running = true;
-    }
+    root._initialized = true;
   }
 
   Component.onCompleted: root.init()
@@ -133,7 +165,7 @@ print(json.dumps({'places': places + favorites, 'favorites': favorites, 'recent'
       return;
     }
     if (event === "ready") {
-      root._watchRetryDelay = 250;
+      placesWatcher.confirmWorking();
       root.refresh();
     } else if (event === "changed") {
       placesDebounce.restart();
@@ -197,22 +229,17 @@ print(json.dumps({'places': places + favorites, 'favorites': favorites, 'recent'
     }
   }
 
-  Process {
+  Helpers.WatchProcess {
     id: placesWatcher
+    wanted: root._initialized
     command: ["python3", "-B", PortalPaths.uriToPath(Qt.resolvedUrl("../../Scripts/python/src/path_watch.py").toString()).path].concat(root._inputs)
-    stdinEnabled: true
     stdout: SplitParser {
       onRead: line => root._onWatchEvent(line)
     }
     stderr: SplitParser {
       onRead: line => Logger.w("FilePlaces", line)
     }
-    onExited: {
-      root.refresh();
-      watchRetry.interval = root._watchRetryDelay;
-      root._watchRetryDelay = Math.min(root._watchRetryDelay * 2, 8000);
-      watchRetry.restart();
-    }
+    onStopped: root.refresh()
   }
 
   Timer {
@@ -221,44 +248,8 @@ print(json.dumps({'places': places + favorites, 'favorites': favorites, 'recent'
     onTriggered: root.refresh()
   }
 
-  Timer {
-    id: watchRetry
-    onTriggered: placesWatcher.running = true
-  }
-
-  Process {
-    id: scan
-    property int editRevision: 0
-    command: ["timeout", "5", "python3", "-c", root._scanCode, JSON.stringify(FileChooserMemory.recentEntries)].concat(root._inputs)
-    stdout: StdioCollector {
-      id: output
-    }
-    onExited: function (code) {
-      try {
-        if (code !== 0)
-          throw new Error("places scan failed");
-        var data = JSON.parse(output.text);
-        root._places = data.places;
-        root._favorites = data.favorites;
-        root._recentFiles = data.recent;
-        root._recentFolders = data.recentFolders;
-        root._xdgFolders = data.xdg;
-      } catch (e) {
-        Logger.w("FilePlaces", "Invalid places response");
-        if (root._editing)
-          root.errorText = I18n.tr("widgets.file-picker.bookmark-error");
-      } finally {
-        // Completion belongs to the published filesystem snapshot, not the
-        // worker's running edge. An older in-flight scan cannot finish an edit.
-        if (editRevision === root._editRevision && !bookmarkEdit.running)
-          root._editing = false;
-        root._scanning = false;
-        if (root._refreshPending) {
-          root._refreshPending = false;
-          Qt.callLater(root.refresh);
-        }
-        root.refreshed();
-      }
-    }
+  Helpers.RetryTimer {
+    id: scanRetry
+    onTriggered: root.refresh()
   }
 }

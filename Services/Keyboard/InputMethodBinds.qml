@@ -5,6 +5,7 @@ import Quickshell
 import Quickshell.Io
 import "../../Helpers/InputBindReceipts.js" as BindReceipts
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
+import "../../Helpers" as Helpers
 import qs.Commons
 import qs.Services.Compositor
 import qs.Services.UI
@@ -46,8 +47,6 @@ Singleton {
   property bool _initialized: false
   readonly property bool _watchEnabled: root._initialized && (CompositorService.isNiri || CompositorService.isHyprland || CompositorService.isMango)
   property bool _watchReady: false
-  property int _watchRetryDelay: 250
-  property int _retryDelay: 250
 
   // Legacy atmosphera-i18n.kdl (see checkLegacy): as first shipped, without the raw launch, and without key repeat.
   readonly property string i18nFile: root.niriDir + "/atmosphera-i18n.kdl"
@@ -83,12 +82,8 @@ Singleton {
 
   // Runs the generation again later, although nothing it reads has changed. limit: the longest wait, in ms.
   function _retryGeneration(limit) {
-    if (root._initialized) {
-      var waits = BindReceipts.retryWaits(root._retryDelay, limit);
-      generationRetry.interval = waits.now;
-      root._retryDelay = waits.next;
-      generationRetry.restart();
-    }
+    if (root._initialized)
+      generationRetry.schedule(limit);
   }
 
   // Ends the publication part of a run: "" once files and compositor are current.
@@ -98,8 +93,7 @@ Singleton {
         Logger.w("InputMethodBinds", problem);
       root._retryGeneration(60000);
     } else {
-      generationRetry.stop();
-      root._retryDelay = 250;
+      generationRetry.reset();
     }
     root._publicationProblem = problem;
   }
@@ -854,21 +848,15 @@ Singleton {
       root._watchReady = true;
       root.schedule();
     } else if (message.event === "watching") {
-      root._watchRetryDelay = 250;
+      bindWatcher.confirmWorking();
     } else if (message.event === "changed") {
       root.schedule();
     }
   }
 
-  on_WatchEnabledChanged: {
-    watchRetry.stop();
-    bindWatcher.stdinEnabled = root._watchEnabled;
-    if (root._watchEnabled)
-      bindWatcher.running = true;
-  }
-
-  Process {
+  Helpers.WatchProcess {
     id: bindWatcher
+    wanted: root._watchEnabled
     command: ["python3", "-B", Quickshell.shellDir + "/Scripts/python/src/inputmethod/watch-binds.py"].concat(CompositorService.isHyprland ? ["--hypr"] : [])
     stdout: SplitParser {
       onRead: line => root._watchEvent(line)
@@ -876,23 +864,10 @@ Singleton {
     stderr: SplitParser {
       onRead: line => Logger.w("InputMethodBinds", line)
     }
-    onExited: {
-      root._watchReady = false;
-      if (root._watchEnabled) {
-        watchRetry.interval = root._watchRetryDelay;
-        root._watchRetryDelay = Math.min(root._watchRetryDelay * 2, 8000);
-        watchRetry.restart();
-      }
-    }
+    onStopped: root._watchReady = false
   }
 
-  Timer {
-    id: watchRetry
-    onTriggered: if (root._watchEnabled)
-                   bindWatcher.running = true
-  }
-
-  Timer {
+  Helpers.RetryTimer {
     id: generationRetry
     onTriggered: root.regenerate()
   }

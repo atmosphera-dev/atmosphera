@@ -38,10 +38,11 @@ def resolve_db_path(environment, version_output=""):
 
 
 def cliphist_version():
+    """The options cliphist works with, its config file included. It prints them to stderr."""
     try:
         result = subprocess.run(["cliphist", "version"], capture_output=True,
                                 text=True, timeout=5, check=False)
-        return result.stdout if result.returncode == 0 else ""
+        return f"{result.stdout}\n{result.stderr}" if result.returncode == 0 else ""
     except (OSError, subprocess.TimeoutExpired):
         return ""
 

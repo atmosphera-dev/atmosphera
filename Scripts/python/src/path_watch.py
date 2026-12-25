@@ -54,14 +54,16 @@ def add_edges(edges, path, mask):
         path, mask = path.parent, CHILDREN | IN_ATTRIB
 
 
-def symlink_hops(path):
-    """Include intermediate links whose replacement changes the resolved path."""
+def resolution_entries(path):
+    """The entries whose replacement changes where the path leads: each link, and
+    each folder that a ".." leaves again, since a link in its place has another parent."""
     current = Path(path.anchor)
     parts = deque(path.parts[1:])
     count = 0
     while parts:
         part = parts.popleft()
         if part == '..':
+            yield current
             current = current.parent
             continue
         entry = current / part
@@ -87,13 +89,13 @@ def directory_edges(targets):
     for file in targets['files']:
         literal = Path(file).absolute()
         # Before Python 3.13, Path.resolve() refuses link loops.
-        for path in (literal, *symlink_hops(literal), Path(os.path.realpath(literal))):
+        for path in (literal, *resolution_entries(literal), Path(os.path.realpath(literal))):
             add_edges(edges, path, FILE_CHANGE)
     for directory, state in targets['dirs'].items():
         if state['glob']:
             literal = Path(directory).absolute()
-            for hop in symlink_hops(literal):
-                add_edges(edges, hop, CHILDREN | IN_ATTRIB)
+            for entry in resolution_entries(literal):
+                add_edges(edges, entry, CHILDREN | IN_ATTRIB)
             for path in (literal, literal.resolve()):
                 add_edges(edges, path, CHILDREN)
                 edges.setdefault(path, {})[''] = CHILDREN

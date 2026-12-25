@@ -2,7 +2,9 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
+import "../../Helpers" as Helpers
 import qs.Commons
 import qs.Services.Keyboard
 
@@ -19,15 +21,12 @@ Singleton {
   property var _discovered: []
   property string _pendingId: ""
   property var _errors: Object.create(null)
-  property var _watcher: null
-  property int _retryInterval: 250
 
   function init() {
     if (root._active || !NiriIpcStatus.isNiriSession)
       return;
     root._active = true;
     root.refresh();
-    root._openWatcher();
   }
 
   function mergeEntries(discovered, enabled, pendingId, errors) {
@@ -57,6 +56,7 @@ Singleton {
       return;
     }
     root._listing = true;
+    listRetry.stop();
     const command = ["python3", "-B", Quickshell.shellDir + "/Scripts/python/src/niri/snippets.py", "--list"];
     OwnedProcess.run(root, command, null, root._listingFinished);
   }
@@ -68,22 +68,15 @@ Singleton {
       if (!result.success)
         throw new Error(result.stderr.trim() || result.error);
       root._discovered = JSON.parse(result.stdout);
+      listRetry.reset();
     } catch (error) {
       Logger.w("NiriSnippets", "Could not discover snippets: " + error);
+      listRetry.schedule(60000);
     }
     root._listing = false;
     if (root._refreshQueued) {
       root._refreshQueued = false;
       root.refresh();
-    }
-  }
-
-  function _openWatcher() {
-    const command = ["python3", "-Bu", Quickshell.shellDir + "/Scripts/python/src/niri/watch-snippets.py"];
-    try {
-      root._watcher = OwnedProcess.open(root, command, root._watchEvent, root._watcherExited);
-    } catch (error) {
-      root._watcherExited(String(error));
     }
   }
 
@@ -93,23 +86,12 @@ Singleton {
     try {
       const event = JSON.parse(line).event;
       if (event === "ready" || event === "changed") {
-        root._retryInterval = 250;
+        watcher.confirmWorking();
         root.refresh();
       }
     } catch (error) {
       Logger.w("NiriSnippets", "Invalid snippet watcher event: " + error);
     }
-  }
-
-  function _watcherExited(error) {
-    root._watcher = null;
-    if (!root._active)
-      return;
-    if (error)
-      Logger.w("NiriSnippets", error);
-    retry.interval = root._retryInterval;
-    root._retryInterval = Math.min(root._retryInterval * 2, 8000);
-    retry.restart();
   }
 
   function _recordError(snippetId, error) {
@@ -168,16 +150,22 @@ Singleton {
     root._apply(".reset", [], "", complete);
   }
 
-  Timer {
-    id: retry
-    repeat: false
-    onTriggered: root._openWatcher()
+  Helpers.WatchProcess {
+    id: watcher
+    wanted: root._active
+    command: ["python3", "-Bu", Quickshell.shellDir + "/Scripts/python/src/niri/watch-snippets.py"]
+    stdout: SplitParser {
+      onRead: line => root._watchEvent(line)
+    }
+    stderr: SplitParser {
+      onRead: line => Logger.w("NiriSnippets", line)
+    }
   }
 
-  Component.onDestruction: {
-    root._active = false;
-    retry.stop();
-    if (root._watcher)
-      root._watcher.stdinEnabled = false;
+  Helpers.RetryTimer {
+    id: listRetry
+    onTriggered: root.refresh()
   }
+
+  Component.onDestruction: root._active = false
 }

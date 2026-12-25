@@ -149,6 +149,50 @@ class SchemeMigration(unittest.TestCase):
                 self.assertNotEqual(self.run_migration(), 0)
                 self.assertEqual(path.read_bytes(), before)
 
+    def test_broken_replies_stay_pending(self):
+        path = self.write_scheme('Old Theme', LOCAL)
+        before = path.read_bytes()
+        fixture = self.config / 'fetch.json'
+        good = {migration.REGISTRY_URL: {'json': REGISTRY}, SCHEME_URL: {'json': REMOTE}}
+        self.fetch.side_effect = lambda url: migration.fetch_from_fixture(fixture, url)
+        for url in good:
+            for body in ('', '<html>maintenance</html>', '{"dark": {', '[]', '{"dark": NaN}'):
+                with self.subTest(url=url, body=body):
+                    fixture.write_text(json.dumps(good | {url: {'body': body}}))
+                    self.assertEqual(self.run_migration(), 1)
+                    self.assertEqual(path.read_bytes(), before)
+        for themes in ({}, {'themes': None}, {'message': 'try later'}):
+            with self.subTest(registry=themes):
+                fixture.write_text(json.dumps(good | {migration.REGISTRY_URL: {'json': themes}}))
+                self.assertEqual(self.run_migration(), 1)
+                self.assertEqual(path.read_bytes(), before)
+        fixture.write_text(json.dumps(good))
+        self.assertEqual(self.run_migration(), 0)
+        self.assertEqual(json.loads(path.read_bytes()), migration.merge_terminal(LOCAL, REMOTE))
+
+    def test_answers_that_settle_a_scheme(self):
+        path = self.write_scheme('Old Theme', LOCAL)
+        before = path.read_bytes()
+        self.remote = {'mPrimary': '#123456'}
+        self.assertEqual(self.run_migration(), 0)
+        self.registry = {'themes': []}
+        self.assertEqual(self.run_migration(), 0)
+        self.fetch.side_effect = ValueError('expected the registry HTTPS origin')
+        self.assertEqual(self.run_migration(), 0)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_a_broken_body_is_told_from_a_refused_address(self):
+        def answer(body, address):
+            response = BytesIO(body)
+            response.geturl = lambda: address
+            return response
+
+        with patch.object(migration.urllib.request, 'build_opener') as build:
+            build.return_value.open.return_value = answer(b'\xff<html>', migration.REGISTRY_URL)
+            self.assertEqual(migration.fetch_object(migration.fetch_from_registry, migration.REGISTRY_URL), (None, True))
+            build.return_value.open.return_value = answer(b'{}', 'https://example.org/file')
+            self.assertEqual(migration.fetch_object(migration.fetch_from_registry, migration.REGISTRY_URL), (None, False))
+
     def test_local_read_failures_stay_pending(self):
         path = self.write_scheme('Old Theme', LOCAL)
         before = path.read_bytes()

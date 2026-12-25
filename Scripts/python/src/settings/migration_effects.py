@@ -79,11 +79,28 @@ def sync_directory(path):
         os.close(directory)
 
 
+def persist_new_folders(folder):
+    """Sync the entries of folders that may be new, up to one that somebody else owns."""
+    folder = folder.resolve()
+    while folder != folder.parent:
+        info, above = folder.stat(), folder.parent.stat()
+        # A mount point is not a folder that was just made.
+        if info.st_uid != os.geteuid() or info.st_dev != above.st_dev:
+            return
+        try:
+            sync_directory(folder.parent)
+        except PermissionError:
+            return
+        folder = folder.parent
+
+
 def read_ledger(state):
     try:
         with open_regular(state / LEDGER, os.O_RDONLY) as stream:
             ledger = json.load(stream)
     except FileNotFoundError:
+        # A power loss could take a new state folder, and the first ledger with it.
+        persist_new_folders(state)
         return []
     completed = ledger.get("completed") if isinstance(ledger, dict) else None
     if not isinstance(completed, list) or any(not isinstance(effect, str) or not effect for effect in completed):

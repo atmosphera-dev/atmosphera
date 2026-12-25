@@ -93,6 +93,17 @@ def check_registry_origin(url):
         raise ValueError('expected the registry HTTPS origin')
 
 
+class BrokenReply(Exception):
+    """The server's answer isn't the document asked for; the next one can be."""
+
+
+def reply_object(raw):
+    try:
+        return json_object(raw)
+    except ValueError as error:
+        raise BrokenReply(f'broken reply: {error}') from error
+
+
 class RegistryRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         check_registry_origin(newurl)
@@ -103,7 +114,7 @@ def fetch_from_registry(url):
     check_registry_origin(url)
     with urllib.request.build_opener(RegistryRedirect()).open(url, timeout=15) as response:
         check_registry_origin(response.geturl())
-        return json_object(response.read())
+        return reply_object(response.read())
 
 
 def fetch_from_fixture(path, url):
@@ -111,6 +122,8 @@ def fetch_from_fixture(path, url):
     row = json_object(Path(path).read_bytes()).get(url, {})
     if 'status' in row:
         raise HTTPError(url, row['status'], 'fixture', {}, None)
+    if 'body' in row:
+        return reply_object(row['body'])
     if isinstance(row.get('json'), dict):
         return row['json']
     raise ValueError(f'missing fixture response for {url}')
@@ -120,20 +133,21 @@ def fetch_object(fetch_json, url):
     """Return (data, failed_transiently), classifying HTTP before socket I/O."""
     try:
         return fetch_json(url), False
-    except (HTTPException, OSError, ValueError) as error:
+    except (BrokenReply, HTTPException, OSError, ValueError) as error:
         if isinstance(error, HTTPError):
             retry = error.code == 429 or 500 <= error.code < 600
             error.close()
         else:
-            retry = isinstance(error, (HTTPException, OSError))
+            retry = isinstance(error, (BrokenReply, HTTPException, OSError))
         print(f'Could not fetch {url}: {error}', file=sys.stderr)
         return None, retry
 
 
 def registry_paths(registry):
+    """Where each scheme is, or None when this isn't a registry."""
     themes = registry.get('themes')
     if not isinstance(themes, list):
-        return {}
+        return None
     return {row['name']: row['path'] for row in themes
             if isinstance(row, dict) and isinstance(row.get('name'), str)
             and isinstance(row.get('path'), str)}
@@ -225,6 +239,9 @@ def migrate(config_dir, fetch_json=fetch_from_registry):
     if registry is None:
         return int(retry)
     paths = registry_paths(registry)
+    if paths is None:
+        print('Broken registry: it has no list of themes', file=sys.stderr)
+        return 1
     for path, destination, info, original, local in pending:
         name = path.parent.name
         url = scheme_url(name, paths[name]) if name in paths else None
