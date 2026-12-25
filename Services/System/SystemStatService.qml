@@ -4,6 +4,7 @@ import Qt.labs.folderlistmodel
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/SensorReadings.js" as SensorReadings
 import qs.Commons
 import qs.Services.UI
 
@@ -269,6 +270,8 @@ Singleton {
 
   // Extended hwmon inventory for hardware-health (thermal early-warning,
   // fan visibility). One-shot probe at startup; values update via hwShell.
+  // Emitted for every complete poll, also when no value changed.
+  signal sensorsSampled(var readings)
   property var sensors: []        // [{id, chip, label, tempPath, temp, crit, max}] — temps in °C, crit/max 0 = unknown
   property var fans: []           // [{chip, label, rpmPath, rpm}]
   property int fanRpm: 0          // max across fans (0 = none)
@@ -652,59 +655,14 @@ Singleton {
   }
 
   function _parseHwmonPoll(data) {
-    var lines = data.trim().split("\n");
-    var sensors = root.sensors.slice();
-    var fans = root.fans.slice();
-    var dirty = false;
-    for (var i = 0; i < lines.length; i++) {
-      var eq = lines[i].indexOf("=");
-      if (eq < 1) {
-        continue;
-      }
-      var kind = lines[i].charAt(0);
-      var idx = parseInt(lines[i].substring(1, eq));
-      var val = lines[i].substring(eq + 1);
-      if (isNaN(idx) || val === "") {
-        continue;
-      }
-      if (kind === "T" && idx < sensors.length) {
-        var t = Math.round(parseInt(val) / 1000);
-        if (sensors[idx].temp !== t) {
-          sensors[idx] = Object.assign({}, sensors[idx], {
-                                         "temp": t
-                                       });
-          dirty = true;
-        }
-      } else if (kind === "F" && idx < fans.length) {
-        var r = parseInt(val);
-        if (fans[idx].rpm !== r) {
-          fans[idx] = Object.assign({}, fans[idx], {
-                                      "rpm": r
-                                    });
-          dirty = true;
-        }
-      }
+    const poll = SensorReadings.merge(root.sensors, root.fans, data);
+    if (poll.changed) {
+      root.sensors = poll.sensors;
+      root.fans = poll.fans;
+      root.fanRpm = SensorReadings.fastestFan(poll.fans);
+      root.hottestCoreTemp = SensorReadings.hottestCore(poll.sensors);
     }
-    if (!dirty) {
-      return;
-    }
-    root.sensors = sensors;
-    root.fans = fans;
-    var maxRpm = 0;
-    for (var j = 0; j < fans.length; j++) {
-      if (fans[j].rpm > maxRpm) {
-        maxRpm = fans[j].rpm;
-      }
-    }
-    root.fanRpm = maxRpm;
-    var hottest = 0;
-    for (var k = 0; k < sensors.length; k++) {
-      var s = sensors[k];
-      if (s.chip === "coretemp" && s.label.indexOf("Core") === 0 && s.temp > hottest) {
-        hottest = s.temp;
-      }
-    }
-    root.hottestCoreTemp = hottest;
+    root.sensorsSampled(poll.readings);
   }
 
   // Package crit from coretemp (prefer the "Package id N" sensor, else max)
