@@ -7,7 +7,7 @@ from session_ownership_support import arguments, finish, run_case
 
 
 FILES = ('Services/Power/PowerProfileService.qml', 'Services/Power/PowerProfileProvider.qml', 'Helpers/PowerProfileChoices.js',
-         'Services/Networking/NmDevice.qml', 'Services/Networking/NmReadRetry.qml')
+         'Helpers/DBusInterfaceRecord.qml', 'Helpers/DBusReadRetry.qml')
 STUBS = {
     'Commons/I18n.qml': 'pragma Singleton\nimport QtQuick\nQtObject { function tr(key, values) { return values?.profile ?? key; } }\n',
     'Services/UI/ToastService.qml': 'pragma Singleton\nimport QtQuick\nQtObject {\n'
@@ -56,6 +56,53 @@ ShellRoot {
           sequence.equal("nowhere to go", [Choices.step([1], 1, 1), Choices.step([], -1, 1), Choices.step([0, 1], -1, 1), Choices.step([0, 1], 2, 1)], [-1, -1, -1, -1]);
           sequence.equal("names round trip and unknown ones do not", [Choices.KNOWN.every(p => Choices.fromWire(Choices.toWire(p.value)) === p.value && Choices.fromKey(Choices.toKey(p.value)) === p.value),
                                                                     Choices.fromWire("turbo"), Choices.fromKey("turbo"), Choices.toWire(-1), Choices.toKey(7)], [true, -1, -1, "", ""]);
+        }
+      }
+    ]
+  }
+}
+'''
+RECORD_UNITS = r'''
+import QtQuick
+import Quickshell
+import "Helpers" as Helpers
+
+ShellRoot {
+  id: root
+  property var results: []
+  Helpers.DBusInterfaceRecord {
+    id: plain
+    owner: "app.atmosphera.Nobody"
+    path: "/"
+    iface: "app.atmosphera.Plain"
+    fields: ["Level"]
+    autoSeed: false
+  }
+  Helpers.DBusInterfaceRecord {
+    id: custom
+    owner: "app.atmosphera.Nobody"
+    path: "/"
+    iface: "app.atmosphera.Custom"
+    fields: ["Level"]
+    autoSeed: false
+    label: "Fixture"
+    normalize: (name, value) => name + "=" + value
+  }
+  Sequence {
+    id: sequence
+    steps: [
+      {
+        name: "shared interface record",
+        then: () => {
+          for (const record of [plain, custom])
+            record.apply({Level: 3, Other: 4});
+          sequence.equal("keeps its own fields, normalized by the user of the record", [plain.facts, custom.facts], [{Level: 3}, {Level: "Level=3"}]);
+          for (const record of [plain, custom]) {
+            record.retire();
+            record.invoke("Anything", [], result => root.results.push(result.error));
+          }
+          sequence.equal("a retired record names its peer and keeps nothing", [root.results, plain.facts, custom.facts],
+                         [["app.atmosphera.Plain owner unavailable", "Fixture owner unavailable"], {}, {}]);
         }
       }
     ]
@@ -184,4 +231,5 @@ if __name__ == '__main__':
     if not bus.main({'power-profiles': drive}):
         source = arguments(__doc__)
         finish([run_case('power-profile-choices', source, FILES, STUBS, UNITS),
+                run_case('interface-record', source, FILES, STUBS, RECORD_UNITS),
                 bus.run_driver('power-profiles', source, FILES, STUBS, ENTRY, __file__)])

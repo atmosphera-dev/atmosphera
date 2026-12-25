@@ -7,6 +7,8 @@ import re
 ADAPTERS = {"NmState.qml", "NmDevice.qml", "NmProfile.qml", "NmActiveConnection.qml", "NmAccessPoint.qml", "NmIpConfig.qml"}
 FACADES = {"NetworkService.qml", "VPNService.qml"}
 NETWORK = Path("Services/Networking")
+# The one transport both the network backend and other services build on.
+RECORD = Path("Helpers/DBusInterfaceRecord.qml")
 
 
 def violations(sources):
@@ -18,18 +20,21 @@ def violations(sources):
         # controlled transports and are checked by their separate runtime suite.
         if "org.freedesktop.NetworkManager" in text and not adapter:
             errors.append((str(path), "NM transport outside named backend adapters"))
-        if facade and re.search(r"\bimport\s+DBus\b|\bDBus\s*\{|\.(?:asyncCall|getProperty|setProperty|call)\s*\(", text):
+        if facade and re.search(r"\bimport\s+DBus\b|\bDBus(?:InterfaceRecord)?\s*\{|\.(?:asyncCall|getProperty|setProperty|call)\s*\(", text):
             errors.append((str(path), "facade constructs/uses D-Bus transport"))
         if adapter:
             if re.search(r"\b(?:Item|Loader)\s*\{", text):
                 errors.append((str(path), "graphical object in non-visual NM backend"))
             if re.search(r"\b(?:profile|active|device|ap|ip)Factory\.createObject\s*\(", text):
                 errors.append((str(path), "record construction bypasses shared ensure boundary"))
-            proxy_count = len(re.findall(r"\bDBus\s*\{", text))
-            if proxy_count > (1 if path.name == "NmDevice.qml" else 0):
+            if re.search(r"\bDBus\s*\{", text):
                 errors.append((str(path), "duplicate transport factory outside retained interface"))
             if path.name in ADAPTERS - {"NmDevice.qml", "NmState.qml"} and len(re.findall(r"\bNmDevice\.Interface\s*\{", text)) != 1:
                 errors.append((str(path), "record must own exactly one retained interface"))
+            if len(re.findall(r"\bDBusInterfaceRecord\s*\{", text)) != (path.name == "NmDevice.qml"):
+                errors.append((str(path), "shared record is used only through NmDevice.Interface"))
+        if path == RECORD and len(re.findall(r"\bDBus\s*\{", text)) != 1:
+            errors.append((str(path), "shared record must hold exactly one proxy"))
         if re.search(r"\._(?:refreshCore|refreshDetails|readIpConfig|readApDetails)\s*\(", text):
             errors.append((str(path), "private device refresh access"))
         if (adapter or facade) and re.search(r"\brepeat\s*:\s*true\b", text):
@@ -43,7 +48,9 @@ def violations(sources):
 
 def canaries():
     safe = {NETWORK / "VPNService.qml": "pragma Singleton\nSingleton { function refresh() { NmState.reconcileProfiles(); } }",
-            NETWORK / "NmDevice.qml": 'Scope { DBus { service: "org.freedesktop.NetworkManager" } }'}
+            NETWORK / "NmDevice.qml": 'Scope { component Interface: Helpers.DBusInterfaceRecord { iface: "org.freedesktop.NetworkManager" } }',
+            RECORD: "Scope { DBus {} }",
+            Path("Services/Power/PowerProfileProvider.qml"): "Scope { Helpers.DBusInterfaceRecord {} }"}
     assert not violations(safe), "positive ownership canary"
     cases = [
         (Path("Modules/Bad.qml"), 'DBus { service: "org.freedesktop.NetworkManager" }', "NM transport outside"),
@@ -51,8 +58,13 @@ def canaries():
         (NETWORK / "NetworkService.qml", "Singleton { function refresh() { device._refreshCore(); } }", "private device refresh"),
         (NETWORK / "NmState.qml", "Singleton { Timer { repeat: true; onTriggered: refresh() } }", "repeating NM timer"),
         (NETWORK / "NmProfile.qml", "Item { property var profileReadComponent: null }", "legacy polling"),
+        (NETWORK / "NetworkService.qml", "Singleton { Helpers.DBusInterfaceRecord {} }", "facade constructs"),
         (NETWORK / "NmDevice.qml", "Item { DBus {} DBus {} }", "duplicate transport factory"),
+        (NETWORK / "NmDevice.qml", "Scope { DBusInterfaceRecord {} DBus {} }", "duplicate transport factory"),
+        (NETWORK / "NmProfile.qml", "Scope { NmDevice.Interface {} Helpers.DBusInterfaceRecord {} }", "only through NmDevice.Interface"),
+        (RECORD, "Scope { DBus {} DBus {} }", "exactly one proxy"),
         (Path("Modules/Bad.qml"), "NmDevice {}", "device transport constructed"),
+        (Path("Services/Power/PowerProfileProvider.qml"), "Scope { NmDevice.Interface {} }", "device transport constructed"),
         (NETWORK / "NmState.qml", "Singleton { Component { Item {} } }", "graphical object"),
         (NETWORK / "NmDevice.qml", "Scope { Loader {} }", "graphical object"),
         (NETWORK / "NmState.qml", "Singleton { function make() { ipFactory.createObject(parent); } }", "bypasses shared ensure"),
@@ -71,6 +83,7 @@ def main():
                if ".git" not in path.parts and "Scripts" not in path.relative_to(args.root).parts}
     for name in ADAPTERS | FACADES:
         assert NETWORK / name in sources, f"missing backend/facade: {name}"
+    assert RECORD in sources, f"missing shared record: {RECORD}"
     count = canaries()
     errors = violations(sources)
     for path, reason in errors:

@@ -5,6 +5,7 @@ import DBus 1.0
 import DBus 1.0 as DBusQML
 import QtQuick
 import Quickshell
+import "../../Helpers" as Helpers
 import qs.Commons
 
 // The only NetworkManager inventory/command owner. Facades receive replacement
@@ -162,7 +163,7 @@ Singleton {
         nmManager.retire();
         nmSettings.retire();
       }
-      NmReadRetry {
+      Helpers.DBusReadRetry {
         id: profileRetry
         live: session.live
         onRetryRequested: {

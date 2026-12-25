@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
+import "../../Helpers" as Helpers
 import "NmSsid.js" as Ssid
 
 Scope {
@@ -18,7 +19,7 @@ Scope {
   signal changed
   signal removed
   onFactsChanged: changed()
-  NmReadRetry {
+  Helpers.DBusReadRetry {
     id: readRetry
     live: root.live
     onRetryRequested: root.reconcile()

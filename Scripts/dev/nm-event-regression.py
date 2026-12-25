@@ -91,19 +91,19 @@ def replace_once(text, before, after):
 
 def install_read_controls(shell):
     """Stage fixture-local transport/scheduler seams; retain production logic."""
-    device = shell / "Services/Networking/NmDevice.qml"
-    text = replace_once(device.read_text(), "    id: record\n", """    id: record
-    property var _testReads: null
-    function _testAsyncCall(request) {
-      return _testReads ? _testReads.bulk(request) : SystemBus.asyncCall(request);
-    }
-    function _testGetProperty(name) {
-      return _testReads ? _testReads.property(name) : endpoint.getProperty(name);
-    }
+    record = shell / "Helpers/DBusInterfaceRecord.qml"
+    text = replace_once(record.read_text(), "  id: record\n", """  id: record
+  property var _testReads: null
+  function _testAsyncCall(request) {
+    return _testReads ? _testReads.bulk(request) : SystemBus.asyncCall(request);
+  }
+  function _testGetProperty(name) {
+    return _testReads ? _testReads.property(name) : endpoint.getProperty(name);
+  }
 """)
     text = replace_once(text, "var reply = SystemBus.asyncCall({", "var reply = record._testAsyncCall({")
     text = replace_once(text, "var reply = endpoint.getProperty(name);", "var reply = record._testGetProperty(name);")
-    device.write_text(text)
+    record.write_text(text)
     ip = shell / "Services/Networking/NmIpConfig.qml"
     ip.write_text(replace_once(ip.read_text(), "  id: root\n",
                               "  id: root\n  property alias nmTestTransport: transport\n"))

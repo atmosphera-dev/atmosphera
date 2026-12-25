@@ -28,6 +28,8 @@ Helpers/BluetoothUtils.js
 Helpers/BusLease.qml
 Helpers/ColorsConvert.js
 Helpers/CompositorEnvironment.js
+Helpers/DBusInterfaceRecord.qml
+Helpers/DBusReadRetry.qml
 Helpers/DemandLease.qml
 Helpers/DemandRegistry.js
 Helpers/DemoLockSelection.js
@@ -124,7 +126,6 @@ Services/Networking/NmDevice.qml
 Services/Networking/NmIpAddress.js
 Services/Networking/NmIpConfig.qml
 Services/Networking/NmProfile.qml
-Services/Networking/NmReadRetry.qml
 Services/Networking/NmSsid.js
 Services/Networking/NmState.qml
 Services/Plugins/InstalledPluginReader.qml
