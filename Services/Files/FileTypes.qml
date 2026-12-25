@@ -1,10 +1,13 @@
 pragma Singleton
 
+import QtCore as Core
 import QtQuick
 import Quickshell
 import Quickshell.Io
 import "../../Helpers/ImageTypes.js" as ImageTypes
+import "../../Helpers/PortalPaths.js" as PortalPaths
 import "FileIconColors.js" as IconColors
+import "FileMimeData.js" as MimeData
 import "FileSaveNames.js" as SaveNames
 import qs.Commons
 
@@ -13,9 +16,10 @@ Singleton {
 
   // The shared MIME database supplies name matching, including application/*
   // types. Preview support is deliberately narrower than file filtering.
-  property var _mimeGlobs: []
-  property var _mimeAliases: ({})
-  property var _mimeParents: ({})
+  // Every table of every data folder is replaced together.
+  property var _mime: MimeData.merge([])
+  property var _mimeLoad: null
+  readonly property bool mimeLoading: _mimeLoad !== null
   signal filtersChanged
 
   // Role ownership is independent of classification, drawing and tone generation.
@@ -146,67 +150,66 @@ Singleton {
     return IconColors.palette(role, Math.max(0, types.indexOf(descriptor.type)), types.length);
   }
 
-  FileView {
-    id: mimeView
-    path: "/usr/share/mime/globs2"
-    printErrors: false
-    onLoaded: {
-      var entries = [];
-      for (var line of text().split("\n")) {
-        if (!line || line[0] === "#")
-          continue;
-        var fields = line.split(":");
-        if (fields.length >= 3)
-          entries.push({
-                         mime: fields[1],
-                         pattern: fields[2],
-                         sensitive: fields[3] === "cs"
-                       });
-      }
-      root._mimeGlobs = entries;
-      root.filtersChanged();
+  // The data folders of this installation, which are not always under /usr.
+  function mimeFolders() {
+    var folders = [];
+    for (var url of Array.from(Core.StandardPaths.standardLocations(Core.StandardPaths.GenericDataLocation))) {
+      var folder = PortalPaths.qmlUrlToPath(String(url));
+      if (folder.ok && !folders.includes(folder.path))
+        folders.push(folder.path);
+    }
+    return folders;
+  }
+
+  function loadMime() {
+    var folders = mimeFolders();
+    var load = {
+      pending: folders.length * MimeData.tables.length,
+      roots: []
+    };
+    _mimeLoad = load;
+    for (var folder of folders) {
+      var tables = {};
+      load.roots.push(tables);
+      for (var table of MimeData.tables)
+        _readMime(load, tables, table, folder + "/mime/" + table);
     }
   }
 
-  FileView {
-    path: "/usr/share/mime/aliases"
-    printErrors: false
-    onLoaded: {
-      var aliases = {};
-      for (var line of text().split("\n")) {
-        var pair = line.trim().split(/\s+/);
-        if (pair.length === 2 && !line.startsWith("#"))
-          aliases[pair[0]] = pair[1];
-      }
-      root._mimeAliases = aliases;
-      root.filtersChanged();
-    }
+  // load stays in this closure: an object handed over as an initial property
+  // arrives as a copy, and every file would count down its own.
+  function _readMime(load, tables, table, path) {
+    var file = mimeFile.createObject(root, {
+                                       path: path
+                                     });
+    file.settled.connect(text => {
+      tables[table] = text;
+      file.destroy();
+      root._mimeRead(load);
+    });
   }
 
-  FileView {
-    path: "/usr/share/mime/subclasses"
-    printErrors: false
-    onLoaded: {
-      var parents = {};
-      for (var line of text().split("\n")) {
-        var pair = line.trim().split(/\s+/);
-        if (pair.length === 2 && !line.startsWith("#"))
-          parents[pair[0]] = (parents[pair[0]] || []).concat([pair[1]]);
-      }
-      root._mimeParents = parents;
-      root.filtersChanged();
-    }
+  function _mimeRead(load) {
+    if (--load.pending > 0 || load !== _mimeLoad)
+      return;
+    var next = MimeData.merge(load.roots);
+    if (next.globs.length > 0)
+      _mime = next;
+    else
+      Logger.w("FileTypes", "No shared MIME data was found");
+    _mimeLoad = null;
+    filtersChanged();
   }
 
-  function _matchesMime(actual, requested, seen) {
-    actual = _mimeAliases[actual] || actual;
-    requested = _mimeAliases[requested] || requested;
-    if (matchesGlob(actual, requested, true))
-      return true;
-    if (seen.includes(actual))
-      return false;
-    var visited = seen.concat([actual]);
-    return (_mimeParents[actual] || []).some(parent => _matchesMime(parent, requested, visited));
+  Component.onCompleted: loadMime()
+  Component {
+    id: mimeFile
+    FileView {
+      signal settled(string text)
+      printErrors: false
+      onLoaded: settled(text())
+      onLoadFailed: settled("")
+    }
   }
 
   function extension(name) {
@@ -247,28 +250,7 @@ Singleton {
   }
 
   function matchesGlob(name, pattern, sensitive) {
-    // Shell-style patterns, including bracket expressions; never execute a
-    // caller's pattern as a regular expression.
-    var expression = "^";
-    for (var i = 0; i < pattern.length; i++) {
-      var ch = pattern[i];
-      if (ch === "*")
-        expression += ".*";
-      else if (ch === "?")
-        expression += ".";
-      else if (ch === "[" && pattern.indexOf("]", i + 1) > i + 1) {
-        var end = pattern.indexOf("]", i + 1);
-        var range = pattern.slice(i + 1, end);
-        expression += "[" + (range[0] === "!" ? "^" + range.slice(1) : range) + "]";
-        i = end;
-      } else
-        expression += ch.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
-    }
-    try {
-      return new RegExp(expression + "$", sensitive ? "" : "i").test(name);
-    } catch (e) {
-      return false;
-    }
+    return MimeData.matchesGlob(name, pattern, sensitive);
   }
 
   function matchesFilter(name, filter) {
@@ -278,8 +260,8 @@ Singleton {
       if (rule[0] === 0 && matchesGlob(name, rule[1], true))
         return true;
       if (rule[0] === 1) {
-        for (var entry of _mimeGlobs) {
-          if (_matchesMime(entry.mime, rule[1], []) && matchesGlob(name, entry.pattern, entry.sensitive))
+        for (var entry of _mime.globs) {
+          if (MimeData.matchesMime(_mime, entry.mime, rule[1], []) && matchesGlob(name, entry.pattern, entry.sensitive))
             return true;
         }
       }
@@ -288,7 +270,7 @@ Singleton {
   }
 
   function saveSuffixes(filter) {
-    return SaveNames.suffixes(filter, _mimeGlobs, _mimeAliases);
+    return SaveNames.suffixes(filter, _mime.globs, _mime.aliases);
   }
 
   function formatSize(bytes, locale) {

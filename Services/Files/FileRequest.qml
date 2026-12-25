@@ -44,6 +44,8 @@ Scope {
   readonly property string preferredSuffix: saveSuffixes.length ? saveSuffixes[0] : ""
   property bool _namePolicyReady: false
   property var _previousNameFilter: null
+  // The filter a name was typed for, while a type change waits for MIME data.
+  property var _typeChange: null
   property bool _saveNameEdited: false
   readonly property string saveFilterStem: {
     var name = Paths.leaf(saveName), dot = name.lastIndexOf(".");
@@ -324,6 +326,7 @@ Scope {
   function _invalidateName() {
     ++_nameGeneration;
     _nameChecking = false;
+    _typeChange = null;
     _invalidate();
   }
   onSaveNameChanged: {
@@ -355,15 +358,33 @@ Scope {
     }
   }
   onCurrentFilterChanged: {
-    var previous = FileTypes.saveSuffixes(_previousNameFilter);
+    var previous = _typeChange ? _typeChange.previous : _previousNameFilter;
     _previousNameFilter = currentFilter;
     _invalidateName();
     if (_namePolicyReady && method === "save" && autoExtension && _validName(Paths.leaf(saveName))) {
-      var leaf = Paths.leaf(saveName);
-      var changed = saveName.slice(0, saveName.length - leaf.length) + SaveNames.changeType(leaf, previous, FileTypes.saveSuffixes(currentFilter));
-      if (changed !== saveName)
-        _prepareName(changed, false);
+      _typeChange = {
+        previous: previous
+      };
+      _changeType();
     }
+  }
+  Connections {
+    target: FileTypes
+    function onFiltersChanged() {
+      root._changeType();
+    }
+  }
+  // Both suffix lists come from one MIME snapshot. Anything that invalidates
+  // the name while that is loading also drops the pending change.
+  function _changeType() {
+    if (_settled || !_typeChange || FileTypes.mimeLoading)
+      return;
+    var previous = FileTypes.saveSuffixes(_typeChange.previous);
+    _typeChange = null;
+    var leaf = Paths.leaf(saveName);
+    var changed = saveName.slice(0, saveName.length - leaf.length) + SaveNames.changeType(leaf, previous, FileTypes.saveSuffixes(currentFilter));
+    if (changed !== saveName)
+      _prepareName(changed, false);
   }
   onAutoExtensionChanged: _invalidateName()
   onChoiceValuesChanged: _invalidateName()

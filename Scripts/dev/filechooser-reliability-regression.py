@@ -924,6 +924,92 @@ class Pdf(ReliabilityCase):
         self.chooser.wait('root.window.previewRenderer.previewState', 'ready')
 
 
+class Mime(ReliabilityCase):
+    """Type filters use the installation's own data folders (rows 141 and 143)."""
+
+    def data_folder(self, name, globs, aliases='', subclasses=''):
+        folder = self.chooser.base / name
+        (folder / 'mime').mkdir(parents=True, exist_ok=True)
+        for table, text in (('globs2', globs), ('aliases', aliases), ('subclasses', subclasses)):
+            (folder / 'mime' / table).write_text(text)
+        return folder
+
+    def start(self, *folders):
+        """The shell itself still needs the system data folders, so the types
+        used here exist nowhere else."""
+        system = os.environ.get('XDG_DATA_DIRS') or '/usr/local/share:/usr/share'
+        self.chooser.env['XDG_DATA_DIRS'] = ':'.join([*map(str, folders), system])
+        self.chooser.start_shell()
+
+    def matches(self, name, mime):
+        return self.chooser.run(f'FileTypes.matchesFilter({json.dumps(name)}, ["", [[1, {json.dumps(mime)}]]])')
+
+    def wait_match(self, name, mime):
+        self.chooser.wait(f'FileTypes.matchesFilter({json.dumps(name)}, ["", [[1, {json.dumps(mime)}]]])')
+
+    def test_filters_and_suffixes_come_from_every_data_folder(self):
+        first = self.data_folder('first %41 data', '50:x-test/one:*.tone\n', 'x-test/old x-test/one\n')
+        second = self.data_folder('second', '# comment\n50:x-test/one:*.tonetwo\n50:x-test/child:*.tchild\nbroken\n',
+                                  'x-test/old x-test/other\n', 'x-test/child x-test/one\n')
+        self.start(first, second)
+        self.wait_match('a.tone', 'x-test/old')
+        for name, mime, expected in (('a.tonetwo', 'x-test/one', True), ('a.tchild', 'x-test/one', True),
+                                     ('a.tone', 'x-test/child', False), ('a.png', 'image/png', True)):
+            self.assertEqual(self.matches(name, mime), expected, (name, mime))
+        folder = self.folder('typed', 'a.tone', 'b.txt', 'line\nbreak.tone')
+        filters = [['Test', [[1, 'x-test/one']]]]
+        self.chooser.open('save', current_folder=folder, current_name='report', filters=filters)
+        self.chooser.ready()
+        self.assertEqual(sorted(self.chooser.run('root.names(root.request.browser)')), ['a.tone', 'line\nbreak.tone'])
+        self.chooser.run('root.request.accept()')
+        self.chooser.wait('root.replies.length', 1)
+        self.assertEqual(self.chooser.run('root.replies[0][1].uris'), [Path(folder, 'report.tone').as_uri()])
+
+    def test_a_type_change_waits_for_the_data(self):
+        first = self.data_folder('first', '50:x-test/one:*.tone\n50:x-test/two:*.ttwo\n')
+        self.start(first)
+        self.wait_match('a.tone', 'x-test/one')
+        folder = self.folder('typed')
+        filters = [['One', [[1, 'x-test/one']]], ['Two', [[1, 'x-test/two']]]]
+        self.chooser.open('save', current_folder=folder, current_name='report.tone', filters=filters)
+        self.chooser.ready()
+        # One expression: no file can be read before the filter changes.
+        self.chooser.run('FileTypes.loadMime(), root.request.currentFilter = root.request.options.filters[1], null')
+        self.chooser.wait('root.request.saveName', 'report.ttwo')
+        self.chooser.run('FileTypes.loadMime(), root.request.currentFilter = root.request.options.filters[0], '
+                         'root.request.editSaveName("typed.ttwo"), null')
+        self.chooser.wait('FileTypes.mimeLoading', False)
+        self.assertEqual(self.chooser.run('root.request.saveName'), 'typed.ttwo')
+
+    def test_wildcards_cover_line_breaks(self):
+        self.start()
+        names = ['line\nbreak.txt', 'carriage\rreturn.txt', 'separator\u2028.txt', 'paragraph\u2029.txt']
+        folder = self.folder('names', *names, 'line\nbreak.png')
+        self.chooser.open(current_folder=folder, filters=[['Text', [[0, '*.txt']]]])
+        self.chooser.ready()
+        self.assertEqual(sorted(self.chooser.run('root.names(root.request.browser)')), sorted(names))
+        for name, pattern, sensitive, expected in (
+                ('a\nb', 'a?b', True, True), ('a.txt\n', '*.txt', True, False), ('\na.txt', 'a.txt', True, False),
+                ('a\nb', 'a[!x]b', True, True), ('photo1.png', 'photo[0-9].png', True, True), ('A.TXT', '*.txt', True, False),
+                ('A.TXT', '*.txt', False, True), ('a+b(c).txt', 'a+b(c).*', True, True), ('aXtxt', 'a.txt', True, False),
+                ('a', '[z-a]', True, False)):
+            with self.subTest(name=name, pattern=pattern):
+                self.assertEqual(self.pure('FileMimeData.js', f'Lib.matchesGlob({json.dumps(name)}, {json.dumps(pattern)}, '
+                                                              f'{json.dumps(sensitive)})'), expected)
+
+    def test_merging_data_folders(self):
+        self.start()
+        roots = [{'globs2': '50:x/a:*.a\n50:x/a:__NOGLOBS__\n50:x/c:*.C:cs\nbad\n', 'aliases': 'constructor x/a\nx/old x/a\n'},
+                 {'globs2': '50:x/a:*.lower\n50:x/b:*.b\n50:x/c:*.C:cs\n', 'aliases': 'x/old x/b\n', 'subclasses': 'x/b x/a\nx/b x/a\n'},
+                 {'subclasses': 'x/b x/z\n'}]
+        merged = self.pure('FileMimeData.js', f'Lib.merge({json.dumps(roots)})')
+        self.assertEqual(merged, {
+            'globs': [{'mime': 'x/a', 'pattern': '*.a', 'sensitive': False}, {'mime': 'x/c', 'pattern': '*.C', 'sensitive': True},
+                      {'mime': 'x/b', 'pattern': '*.b', 'sensitive': False}],
+            'aliases': {'constructor': 'x/a', 'x/old': 'x/a'}, 'parents': {'x/b': ['x/a', 'x/z']}})
+        self.assertEqual(self.pure('FileMimeData.js', 'Lib.merge([])'), {'globs': [], 'aliases': {}, 'parents': {}})
+
+
 if __name__ == '__main__':
     for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(number, end_live_sessions)
