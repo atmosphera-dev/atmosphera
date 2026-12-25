@@ -170,6 +170,7 @@ SmartPanel {
     Component {
       id: brightnessCard
       BrightnessCard {
+        screen: root.screen
         tooltipApi: root.panelFeedback
       }
     }

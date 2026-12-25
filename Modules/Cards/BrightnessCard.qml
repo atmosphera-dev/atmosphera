@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
+import "../../Helpers" as Helpers
 import qs.Commons
 import qs.Services.Hardware
 import qs.Widgets
@@ -13,55 +14,14 @@ NBox {
   Layout.fillWidth: true
   clip: true
 
-  // Get the primary monitor (first screen)
-  readonly property var brightnessMonitor: {
-    if (Quickshell.screens.length > 0) {
-      return BrightnessService.getMonitorForScreen(Quickshell.screens[0]);
-    }
-    return null;
-  }
+  // The output this card is on
+  required property ShellScreen screen
+  readonly property var brightnessMonitor: screen ? BrightnessService.getMonitorForScreen(screen) : null
 
-  property real localBrightness: 0
-  property bool localBrightnessChanging: false
-
-  Component.onCompleted: {
-    if (brightnessMonitor) {
-      localBrightness = brightnessMonitor.brightness || 0;
-    }
-  }
-
-  // Update local brightness when monitor changes
-  Connections {
-    target: BrightnessService
-    function onMonitorBrightnessChanged(monitor, newBrightness) {
-      if (monitor === brightnessMonitor && !localBrightnessChanging) {
-        localBrightness = newBrightness;
-      }
-    }
-  }
-
-  // Update local brightness when monitor's brightness property changes
-  Connections {
-    target: brightnessMonitor
-    ignoreUnknownSignals: true
-    function onBrightnessUpdated() {
-      if (brightnessMonitor && !localBrightnessChanging) {
-        localBrightness = brightnessMonitor.brightness || 0;
-      }
-    }
-  }
-
-  // Timer to debounce brightness changes - only runs when user is changing slider
-  Timer {
-    id: debounceTimer
+  readonly property Helpers.BrightnessControl brightnessControl: Helpers.BrightnessControl {
+    monitor: root.brightnessMonitor
     interval: 100
-    running: false
-    repeat: false
-    onTriggered: {
-      if (brightnessMonitor && Math.abs(localBrightness - brightnessMonitor.brightness) > 0.009) {
-        brightnessMonitor.setBrightness(localBrightness);
-      }
-    }
+    threshold: 0.009
   }
 
   RowLayout {
@@ -108,7 +68,7 @@ NBox {
         }
 
         NText {
-          text: brightnessMonitor ? Math.round(localBrightness * 100) + "%" : "N/A"
+          text: brightnessMonitor ? Math.round(brightnessControl.value * 100) + "%" : "N/A"
           pointSize: Style.fontSizeXS
           color: AtmoColor.mOnSurfaceVariant
           opacity: brightnessMonitor && brightnessMonitor.brightnessControlAvailable ? 1.0 : 0.5
@@ -122,15 +82,12 @@ NBox {
         Layout.fillWidth: true
         from: 0
         to: 1
-        value: localBrightness
+        value: brightnessControl.value
         stepSize: 0.01
         heightRatio: 0.5
-        onMoved: {
-          localBrightness = value;
-          debounceTimer.restart();
-        }
-        onPressedChanged: localBrightnessChanging = pressed
-        tooltipText: `${Math.round(localBrightness * 100)}%`
+        onMoved: brightnessControl.edit(value)
+        onPressedChanged: brightnessControl.press(pressed)
+        tooltipText: `${Math.round(brightnessControl.value * 100)}%`
         tooltipDirection: "bottom"
 
         // MouseArea to handle wheel events when hovering over the slider
@@ -144,10 +101,7 @@ NBox {
             if (brightnessSlider.enabled && brightnessMonitor && brightnessMonitor.brightnessControlAvailable) {
               const delta = wheel.angleDelta.y || wheel.angleDelta.x;
               const step = Settings.data.brightness.brightnessStep / 100.0; // Convert percentage to 0-1 range
-              const increment = delta > 0 ? step : -step;
-              const newValue = Math.max(0, Math.min(1, localBrightness + increment));
-              localBrightness = newValue;
-              debounceTimer.restart();
+              brightnessControl.step(delta > 0 ? step : -step);
             }
           }
         }
