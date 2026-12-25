@@ -4,6 +4,7 @@ import Qt.labs.folderlistmodel
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/DemandRegistry.js" as DemandRegistry
 import "../../Helpers/DiskUsageSnapshot.js" as DiskUsage
 import "../../Helpers/SensorReadings.js" as SensorReadings
 import "../../Helpers/SystemStatValues.js" as StatValues
@@ -13,23 +14,49 @@ import qs.Services.UI
 Singleton {
   id: root
 
-  // Component registration - only poll when something needs system stat data
+  // Demand of one consumer, given back with the receipt this returns. Consumers
+  // use SystemStatDemand, which does both. The kinds are:
+  //   views    everything, for something the user can see
+  //   sensors  hwmon temperatures and fans, for the thermal warnings
+  //   history  what the thermal history records: those, CPU temperature and load
+  // Only views wait while the session is covered; the others go on without them.
+  function acquireDemand(label, kind = "views") {
+    const receipt = root._demand[kind].acquire(label);
+    Logger.d("SystemStat", "Component registered:", label, "- total:", root._viewCount, "views");
+    return receipt;
+  }
+
+  function releaseDemand(receipt): bool {
+    const released = Object.values(root._demand).some(demand => demand.release(receipt));
+    if (released)
+      Logger.d("SystemStat", "Component unregistered:", receipt.label, "- total:", root._viewCount, "views");
+    return released;
+  }
+
+  // For plugins: register a component by a name that no other instance uses.
+  // Everyone using a name shares it.
   function registerComponent(componentId) {
-    root._registered[componentId] = true;
-    root._registered = Object.assign({}, root._registered);
-    Logger.d("SystemStat", "Component registered:", componentId, "- total:", root._registeredCount);
+    root._demand.views.registerName(componentId);
+    Logger.d("SystemStat", "Component registered:", componentId, "- total:", root._viewCount, "views");
   }
 
   function unregisterComponent(componentId) {
-    delete root._registered[componentId];
-    root._registered = Object.assign({}, root._registered);
-    Logger.d("SystemStat", "Component unregistered:", componentId, "- total:", root._registeredCount);
+    root._demand.views.unregisterName(componentId);
+    Logger.d("SystemStat", "Component unregistered:", componentId, "- total:", root._viewCount, "views");
   }
 
-  property var _registered: ({})
-  readonly property int _registeredCount: Object.keys(_registered).length
+  readonly property var _demand: ({
+                                    views: DemandRegistry.create(count => root._viewCount = count),
+                                    sensors: DemandRegistry.create(count => root._sensorCount = count),
+                                    history: DemandRegistry.create(count => root._historyCount = count)
+                                  })
+  property int _viewCount: 0
+  property int _sensorCount: 0
+  property int _historyCount: 0
   readonly property bool _lockScreenActive: PanelService.lockScreen?.active ?? false
-  readonly property bool shouldRun: _registeredCount > 0 && !_lockScreenActive
+  readonly property bool shouldRun: _viewCount > 0 && !_lockScreenActive
+  readonly property bool shouldReadHistory: shouldRun || _historyCount > 0
+  readonly property bool shouldReadSensors: shouldReadHistory || _sensorCount > 0
 
   // Polling intervals (hardcoded to sensible values per stat type)
   readonly property int cpuUsageIntervalMs: 1000
@@ -39,6 +66,7 @@ Singleton {
   readonly property int loadAvgIntervalMs: 10000
   readonly property int diskIntervalMs: 30000
   readonly property int gpuIntervalMs: 5000
+  readonly property int sensorIntervalMs: 5000
 
   // Public values
   property real cpuUsage: 0
@@ -262,7 +290,10 @@ Singleton {
   // Extended hwmon inventory for hardware-health (thermal early-warning,
   // fan visibility). One-shot probe at startup; values update via hwShell.
   // Emitted for every complete poll, also when no value changed.
-  signal sensorsSampled(var readings)
+  signal sensorsSampled(var readings, var fanReadings)
+  // Emitted for every read. A temperature of 0 means that it failed.
+  signal cpuTempSampled(real celsius)
+  signal loadSampled(real load1)
   property var sensors: []        // [{id, device, chip, label, tempPath, temp, crit, max}] — temps in °C, crit/max 0 = unknown
   property var fans: []           // [{chip, label, rpmPath, rpm}]
   property int fanRpm: 0          // max across fans (0 = none)
@@ -345,17 +376,25 @@ Singleton {
   }
 
   // --------------------------------------------
-  // Timer for CPU usage and temperature
+  // Timer for CPU usage
   Timer {
     id: cpuTimer
     interval: root.cpuUsageIntervalMs
     repeat: true
     running: root.shouldRun
     triggeredOnStart: true
-    onTriggered: {
-      cpuStatFile.reload();
-      updateCpuTemperature();
-    }
+    onTriggered: cpuStatFile.reload()
+  }
+
+  // Timer for CPU temperature. Its graph moves with the CPU usage; the thermal
+  // history alone doesn't need it more often than the other sensors.
+  Timer {
+    id: cpuTempTimer
+    interval: root.shouldRun ? root.cpuUsageIntervalMs : root.sensorIntervalMs
+    repeat: true
+    running: root.shouldReadHistory
+    triggeredOnStart: true
+    onTriggered: updateCpuTemperature()
   }
 
   // Timer for CPU frequency (slower — /proc/cpuinfo is large and freq changes infrequently)
@@ -373,7 +412,7 @@ Singleton {
     id: loadAvgTimer
     interval: root.loadAvgIntervalMs
     repeat: true
-    running: root.shouldRun
+    running: root.shouldReadHistory
     triggeredOnStart: true
     onTriggered: loadAvgFile.reload()
   }
@@ -424,9 +463,9 @@ Singleton {
   // Timer for extended hwmon sensors (health inventory poll)
   Timer {
     id: hwmonTimer
-    interval: 5000
+    interval: root.sensorIntervalMs
     repeat: true
-    running: root.shouldRun && (root.sensors.length > 0 || root.fans.length > 0)
+    running: root.shouldReadSensors && (root.sensors.length > 0 || root.fans.length > 0)
     triggeredOnStart: true
     onTriggered: {
       // Starts the worker too, for the first poll and after it has exited.
@@ -541,10 +580,10 @@ Singleton {
     running: false
 
     onExited: {
-      if (root.shouldRun) {
+      if (hwmonTimer.running) {
         Logger.w("SystemStat", "hwmon shell exited unexpectedly, restarting at the next poll");
       }
-      root.sensorsSampled(SensorReadings.unavailable(root.sensors));
+      root.sensorsSampled(SensorReadings.unavailable(root.sensors), SensorReadings.unavailable(root.fans));
     }
 
     stdout: SplitParser {
@@ -573,7 +612,7 @@ Singleton {
       root.fanRpm = SensorReadings.fastestFan(poll.fans);
       root.hottestCoreTemp = SensorReadings.hottestCore(poll.sensors);
     }
-    root.sensorsSampled(poll.readings);
+    root.sensorsSampled(poll.readings, poll.fanReadings);
   }
 
   // Package crit from coretemp (prefer the "Package id N" sensor, else max)
@@ -714,8 +753,7 @@ Singleton {
         });
       } else {
         // For AMD sensors (k10temp and zenpower), directly set the temperature
-        root.cpuTemp = Math.round(parseInt(data) / 1000.0);
-        root.pushCpuTempHistory();
+        root.useCpuTemp(Math.round(parseInt(data) / 1000.0));
       }
     }
     onLoadFailed: function (error) {
@@ -844,12 +882,8 @@ Singleton {
 
   function readNextCpuThermalZone() {
     if (cpuThermalZoneReader.currentZoneIndex >= root.cpuThermalZonePaths.length) {
-      if (cpuThermalZoneReader.collectedTemps.length > 0) {
-        root.cpuTemp = Math.round(Math.max(...cpuThermalZoneReader.collectedTemps));
-      } else {
-        root.cpuTemp = 0;
-      }
-      root.pushCpuTempHistory();
+      const temps = cpuThermalZoneReader.collectedTemps;
+      root.useCpuTemp(temps.length > 0 ? Math.round(Math.max(...temps)) : 0);
       return;
     }
     cpuThermalZoneReader.path = root.cpuThermalZonePaths[cpuThermalZoneReader.currentZoneIndex];
@@ -1093,6 +1127,7 @@ Singleton {
       root.loadAvg1 = parseFloat(parts[0]);
       root.loadAvg5 = parseFloat(parts[1]);
       root.loadAvg15 = parseFloat(parts[2]);
+      root.loadSampled(root.loadAvg1);
     }
   }
 
@@ -1401,6 +1436,16 @@ Singleton {
   }
 
   // -------------------------------------------------------
+  // One finished read of the CPU temperature. The graph has one point per second,
+  // so the slower reads for the thermal history don't belong in it.
+  function useCpuTemp(celsius) {
+    root.cpuTemp = celsius;
+    root.cpuTempSampled(celsius);
+    if (root.shouldRun)
+      root.pushCpuTempHistory();
+  }
+
+  // -------------------------------------------------------
   // Function to check next Intel temperature sensor
   function checkNextIntelTemp() {
     if (root.intelTempFilesChecked >= root.intelTempMaxFiles) {
@@ -1410,13 +1455,11 @@ Singleton {
         for (var i = 0; i < root.intelTempValues.length; i++) {
           sum += root.intelTempValues[i];
         }
-        root.cpuTemp = Math.round(sum / root.intelTempValues.length);
-        root.pushCpuTempHistory();
+        root.useCpuTemp(Math.round(sum / root.intelTempValues.length));
         //Logger.i("SystemStat", `Averaged ${root.intelTempValues.length} CPU thermal sensors: ${root.cpuTemp}°C`)
       } else {
         Logger.w("SystemStat", "No temperature sensors found for coretemp");
-        root.cpuTemp = 0;
-        root.pushCpuTempHistory();
+        root.useCpuTemp(0);
       }
       return;
     }

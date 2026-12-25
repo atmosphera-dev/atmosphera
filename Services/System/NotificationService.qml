@@ -5,6 +5,8 @@ import QtQuick.Window
 import Quickshell
 import Quickshell.Services.Notifications
 import Quickshell.Wayland
+import "../../Helpers/NotificationActions.js" as NotificationActions
+import "../../Helpers/NotificationIntents.js" as NotificationIntents
 import "../../Helpers/PortalPaths.js" as PortalPaths
 import "../../Helpers/sha256.js" as Checksum
 import qs.Commons
@@ -46,6 +48,8 @@ Singleton {
   property var popupState: ({})
   property var quickshellIdToInternalId: ({})
   property int admissionSerial: 0
+  // Accepted history removals waiting for their row's exit animation, by ID.
+  property var pendingRemovals: ({})
 
   // Rate limiting for notification sounds (minimum 100ms between sounds)
   property var lastSoundTime: 0
@@ -117,6 +121,14 @@ Singleton {
       function onHintsChanged() {
         root.updateNotificationFromObject(targetDataId);
       }
+    }
+  }
+
+  Component {
+    id: historyRemovalComponent
+    Timer {
+      required property string notificationId
+      onTriggered: root.finishHistoryRemoval(this)
     }
   }
 
@@ -197,8 +209,11 @@ Singleton {
       data: data,
       historyData: data,
       notification: notification,
+      nativeId: quickshellId,
       watcher: null,
-      cachedActions: [],
+      invoking: false,
+      keepPopupOnClose: false,
+      closedWhileKept: false,
       popupWanted: popup,
       historyWanted: history,
       imageRequests: [],
@@ -218,17 +233,7 @@ Singleton {
                                                                 targetNotification: notification,
                                                                 targetDataId: data.id
                                                               });
-    cacheActions(entry);
-    entry.onClosed = function () {
-      // The native object is destroyed after this signal. History and its
-      // capture keep their own lifetime, never a dangling native reference.
-      entry.notification = null;
-      entry.cachedActions = [];
-      entry.watcher?.destroy();
-      entry.watcher = null;
-      delete quickshellIdToInternalId[quickshellId];
-      dismissPopup(data.id);
-    };
+    entry.onClosed = () => nativeClosed(entry, notification);
     notification.closed.connect(entry.onClosed);
     notification.tracked = true;
     queueImage(entry);
@@ -242,6 +247,28 @@ Singleton {
     }
     if (popup && ruleAction !== "mute")
       playNotificationSound(data.urgency, data.appName);
+  }
+
+  // The native object is destroyed after its closed signal. History and its
+  // capture keep their own lifetime, never a dangling native reference.
+  function retireNative(entry, notification) {
+    if (!notification || entry.notification !== notification)
+      return false;
+    entry.notification = null;
+    entry.watcher?.destroy();
+    entry.watcher = null;
+    if (quickshellIdToInternalId[entry.nativeId] === entry.data.id)
+      delete quickshellIdToInternalId[entry.nativeId];
+    return true;
+  }
+
+  function nativeClosed(entry, notification) {
+    if (!retireNative(entry, notification))
+      return;
+    if (entry.keepPopupOnClose)
+      entry.closedWhileKept = true;
+    else
+      dismissPopup(entry.data.id);
   }
 
   function playNotificationSound(urgency, appName) {
@@ -360,11 +387,11 @@ Singleton {
       const previousHistory = entry.historyData;
       entry.historyData = Object.assign({}, data);
       keepSnapshot(entry.historyData, previousHistory);
+      withdrawReplacedRemoval(internalId, previousHistory, entry.historyData);
     }
     keepSnapshot(data, retained);
     entry.metadata.urgency = data.urgency;
     entry.metadata.duration = calculateDuration(data);
-    cacheActions(entry);
     if (rule === "hide" || root.doNotDisturb || PowerProfileService.atmospheraPerformanceMode)
       dismissPopup(internalId);
     if (popupState[internalId] !== entry)
@@ -390,13 +417,6 @@ Singleton {
       return;
     for (const key of ["cachedImage", "imageState", "imageRevision", "imageFormat", "imageRepresentation", "imageContentSha256"])
       data[key] = previous[key];
-  }
-
-  function cacheActions(entry) {
-    entry.cachedActions = (entry.notification?.actions || []).map(action => ({
-      identifier: action.identifier,
-      actionObject: action
-    }));
   }
 
   function publishEntry(entry, imageOnly = false) {
@@ -885,7 +905,8 @@ Singleton {
   }
 
     function updateLastSeenTs() {
-    root.lastSeenTs = Time.timestamp * 1000;
+    // The clock admission uses; Time.timestamp is a once-per-second sample.
+    root.lastSeenTs = Date.now();
     saveState();
   }
 
@@ -1085,116 +1106,61 @@ Singleton {
     popupModel.clear();
   }
 
+    // A successful action may close the notification synchronously. The caller
+    // animates its popup away, so only that dismissal waits; the native side is
+    // always retired by the close itself.
     function invokeActionAndSuppressClose(id, actionId) {
-    const notifData = popupState[id];
-    const notification = notifData?.notification;
-    const onClosed = notifData?.onClosed;
-    let restoreClosedHandler = false;
-
-    if (notification && onClosed) {
+    const entry = popupState[id];
+    if (!entry || entry.invoking)
+    return false;
+    entry.keepPopupOnClose = true;
+    let invoked = false;
     try {
-    // A successful action may synchronously close the notification. Disconnect
-    // our close handler first so the popup is only dismissed by the action path.
-    notification.closed.disconnect(onClosed);
-    restoreClosedHandler = true;
-  } catch (e) {}
+    invoked = invokeAction(id, actionId);
+  } finally {
+    entry.keepPopupOnClose = false;
+    const closed = entry.closedWhileKept;
+    entry.closedWhileKept = false;
+    if (closed && !invoked && popupState[id] === entry)
+    dismissPopup(id);
   }
-
-    const invoked = invokeAction(id, actionId);
-
-    if (!invoked && restoreClosedHandler && notification && onClosed) {
-    try {
-    // If invoking the action failed, restore normal close handling for this popup.
-    notification.closed.connect(onClosed);
-  } catch (e) {}
-  }
-
     return invoked;
   }
 
     function invokeAction(id, actionId) {
-    let invoked = false;
-    const notifData = popupState[id];
-
-    if (notifData && notifData.notification) {
-    const actionsToUse = (notifData.notification.actions && notifData.notification.actions.length > 0) ? notifData.notification.actions : (notifData.cachedActions || []);
-
-    if (actionsToUse && actionsToUse.length > 0) {
-    for (const item of actionsToUse) {
-    const itemId = item.identifier;
-    const actionObj = item.actionObject ? item.actionObject : item;
-
-    if (itemId === actionId) {
-    if (actionObj.invoke) {
-    try {
-    actionObj.invoke();
-    invoked = true;
-  } catch (e) {
-    Logger.w("NotificationService", "invoke() failed, trying manual fallback: " + e);
-    if (manualInvoke(notifData.metadata.originalId, itemId)) {
-    invoked = true;
-  }
-  }
-  } else {
-    if (manualInvoke(notifData.metadata.originalId, itemId)) {
-    invoked = true;
-  }
-  }
-    break;
-  }
-  }
-  }
-
-    if (!invoked && notifData.metadata.originalId) {
-    Logger.w("NotificationService", "Action objects exhausted, trying manual invoke for id=" + id + " action=" + actionId);
-    invoked = manualInvoke(notifData.metadata.originalId, actionId);
-  }
-  } else if (!notifData) {
-    Logger.w("NotificationService", "No active notification data for id=" + id + ", searching history for manual invoke");
-    for (var i = 0; i < historyModel.count; i++) {
-    if (historyModel.get(i).id === id) {
-    const histEntry = historyModel.get(i);
-    if (histEntry.originalId) {
-    invoked = manualInvoke(histEntry.originalId, actionId);
-  }
-    break;
-  }
-  }
-  }
-
-    if (!invoked) {
-    Logger.w("NotificationService", "Failed to invoke action '" + actionId + "' for notification " + id);
+    const entry = popupState[id];
+    if (!issueAction(entry, actionId)) {
+    Logger.w("NotificationService", "Could not deliver action '" + actionId + "' for notification " + id + ": its sender no longer offers it");
     return false;
   }
 
     // Clear actions at the owner as well as in the published rows.
-    if (notifData) {
-    notifData.data.actionsJson = "[]";
-    notifData.historyData.actionsJson = "[]";
-    notifData.cachedActions = [];
-  }
+    entry.data.actionsJson = "[]";
+    entry.historyData.actionsJson = "[]";
     updateModel(popupModel, id, "actionsJson", "[]");
     updateModel(historyModel, id, "actionsJson", "[]");
     saveHistory();
-
     return true;
   }
 
-    function manualInvoke(originalId, actionId) {
-    if (!originalId) {
+    // Clients accept ActionInvoked only from the notification server, so the
+    // live native action is the one delivery route. A record whose producer or
+    // server is gone keeps its row and reports failure.
+    function issueAction(entry, actionId) {
+    if (!entry?.notification || entry.invoking)
     return false;
-  }
-
+    const action = NotificationActions.currentAction(entry.notification, actionId);
+    if (!action)
+    return false;
+    entry.invoking = true;
     try {
-    // Construct the signal emission using dbus-send
-    // dbus-send --session --type=signal /org/freedesktop/Notifications org.freedesktop.Notifications.ActionInvoked uint32:ID string:"KEY"
-    const args = ["dbus-send", "--session", "--type=signal", "/org/freedesktop/Notifications", "org.freedesktop.Notifications.ActionInvoked", "uint32:" + originalId, "string:" + actionId];
-
-    Quickshell.execDetached(args);
+    action.invoke();
     return true;
   } catch (e) {
-    Logger.e("NotificationService", "Manual invoke failed: " + e);
+    Logger.w("NotificationService", "Action failed: " + e);
     return false;
+  } finally {
+    entry.invoking = false;
   }
   }
 
@@ -1221,7 +1187,59 @@ Singleton {
     return false;
   }
 
+    function hasHistory(id) {
+    if (popupState[id]?.historyWanted)
+    return true;
+    for (var i = 0; i < historyModel.count; i++) {
+    if (historyModel.get(i).id === id)
+    return true;
+  }
+    return false;
+  }
+
+    // The service owns an accepted removal, so filtering, closing or destroying
+    // the row that asked for it cannot take it back.
+    function requestHistoryRemoval(id, delayMs) {
+    if (pendingRemovals[id])
+    return true;
+    if (!hasHistory(id))
+    return false;
+    if (!(delayMs > 0))
+    return removeFromHistory(id);
+    const removal = historyRemovalComponent.createObject(root, {
+    notificationId: id,
+    interval: delayMs
+  });
+    pendingRemovals[id] = removal;
+    removal.start();
+    return true;
+  }
+
+    function settleHistoryRemoval(id) {
+    const removal = pendingRemovals[id];
+    if (!removal)
+    return;
+    delete pendingRemovals[id];
+    removal.stop();
+    removal.destroy();
+  }
+
+    // A removal was accepted for the content its row showed. A replacement
+    // under the same ID is a newer notification that nobody dismissed.
+    function withdrawReplacedRemoval(id, previous, current) {
+    if (!pendingRemovals[id] || NotificationIntents.sameContent(previous, current))
+    return;
+    settleHistoryRemoval(id);
+    historyRemovalWithdrawn(id);
+  }
+
+    function finishHistoryRemoval(removal) {
+    if (pendingRemovals[removal.notificationId] === removal)
+    removeFromHistory(removal.notificationId);
+  }
+
     function removeFromHistory(notificationId) {
+    settleHistoryRemoval(notificationId);
     const entry = popupState[notificationId];
     const pending = !!entry?.historyWanted;
     if (entry)
@@ -1258,6 +1276,8 @@ Singleton {
     // committed history still holds its bytes until this clear is saved.
     if (!historyLoaded)
     historyClearedBeforeLoad = true;
+    for (const id in pendingRemovals)
+    settleHistoryRemoval(id);
     for (const id in popupState) {
     popupState[id].historyWanted = false;
     releaseUnusedImages(popupState[id]);
@@ -1289,6 +1309,7 @@ Singleton {
 
     // Signals
     signal animateAndRemove(string notificationId)
+    signal historyRemovalWithdrawn(string notificationId)
 
     onDoNotDisturbChanged: {
     ToastService.showNotice(doNotDisturb ? I18n.tr("toast.do-not-disturb.enabled") : I18n.tr("toast.do-not-disturb.disabled"), doNotDisturb ? I18n.tr("toast.do-not-disturb.enabled-desc") : I18n.tr("toast.do-not-disturb.disabled-desc"), doNotDisturb ? "bell-off" : "bell");

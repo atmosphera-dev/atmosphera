@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sensor polls and thermal warnings, from sensor files to the notice."""
+"""Sensor polls, thermal warnings and the thermal history, from sensor files to the notice and the log."""
 import json
 import os
 from pathlib import Path
@@ -14,7 +14,17 @@ PROBE = probe('''
     function begin(inventory: string): void {
       HardwareHealthService.init();
       SystemStatService._parseHwmonInventory(inventory);
-      SystemStatService.registerComponent("fixture");
+    }
+    function display(shown: bool): void {
+      if (shown)
+        SystemStatService.registerComponent("fixture");
+      else
+        SystemStatService.unregisterComponent("fixture");
+    }
+    function cover(covered: bool): void { PanelService.lockScreen = {"active": covered}; }
+    function cpu(directory: string): void {
+      SystemStatService.cpuTempSensorName = "k10temp";
+      SystemStatService.cpuTempHwmonPath = directory;
     }
     function warnings(enabled: bool): void { Settings.data.hardwareHealth.thermalWarnings = enabled; }
     function log(enabled: bool): void { Settings.data.hardwareHealth.enableHistoryLog = enabled; }
@@ -25,6 +35,9 @@ PROBE = probe('''
         "values": probe.values,
         "warnings": ToastService.warnings.length,
         "fan": SystemStatService.fanRpm,
+        "cpuTemp": SystemStatService.cpuTemp,
+        "graphs": [SystemStatService.cpuHistory, SystemStatService.cpuTempHistory, SystemStatService.memHistory],
+        "reads": [SystemStatService.shouldRun, SystemStatService.shouldReadHistory, SystemStatService.shouldReadSensors],
         "sensors": SystemStatService.sensors
       });
     }
@@ -63,6 +76,11 @@ UNITS = probe('''
       same("labels", [found.sensors[0].label, found.sensors[1].label, found.fans[0].label], ["Composite", "a|b", "cpu"]);
       same("paths", [found.sensors[1].tempPath, found.fans[0].rpmPath], ["/h2/temp1_input", "/h3/fan1_input"]);
       same("nothing is known without a worker", Readings.unavailable(first.sensors).map(row => [row.temp, row.valid]), [[71, false], [-3, false]]);
+      same("fans have readings of their own", [first.fanReadings, partial.fanReadings, Readings.merge(first.sensors, first.fans, "T0=1").fanReadings].map(rows => rows.map(row => [row.rpm, row.valid])), [[[1200, true]], [[1200, true]], [[1200, false]]]);
+      const core = (temp, valid) => ({"chip": "coretemp", "label": "Core 0", "temp": temp, "valid": valid});
+      same("the hottest core that was read", [[core(60, true), core(90, false)], [core(90, false)], []].map(Readings.hottestReading), [60, null, null]);
+      const fan = (rpm, valid) => ({"rpm": rpm, "valid": valid});
+      same("the fastest fan that was read", [[fan(900, true), fan(2000, false)], [fan(0, true)], [fan(900, false)], []].map(Readings.fastestReading), [900, 0, null, 0]);
       same("files stay separate arguments", Readings.pollCommand([{"tempPath": "/a b"}], [{"rpmPath": "/c;d"}]).slice(3), ["sh", "1", "/a b", "/c;d"]);
 
       const options = {"offset": 10, "sustained": 3, "hysteresis": 10, "rateLimit": 1000, "now": 5000};
@@ -88,9 +106,18 @@ UNITS = probe('''
       same("muted", poll([row("a", 92)], 5500), []);
       same("no longer muted", poll([row("a", 92)], 6000), ["a"]);
       same("a pause ends the run and keeps the rest", Thermal.interrupted(state).a, {"strikes": 0, "active": true, "mutedUntil": 6000, "lastWarnedAt": 6000});
+
+      const time = new Date(Date.UTC(2026, 11, 25));
+      const written = (seen, battery) => History.line(time, seen, battery).replace("2026-12-25T00:00:00.000Z ", "");
+      const all = History.withLoad(History.withSensors(History.withCpu(History.nothing(), 50), 61, 900), 0.25);
+      same("a full line", written(all, {"percentage": 79.6, "pluggedIn": true}), "pkg=50 hottest=61 fan=900 load=0.25 ac=1 bat=80");
+      same("what was not read is empty", written(History.nothing(), null), "pkg= hottest= fan= load= ac= bat=");
+      same("a failed read is not zero degrees", [0, NaN].map(value => written(History.withCpu(all, value), null)), ["pkg= hottest=61 fan=900 load=0.25 ac= bat=", "pkg= hottest=61 fan=900 load=0.25 ac= bat="]);
+      same("an unreadable load is empty, an idle one is not", [NaN, 0].map(value => History.withLoad(all, value).load), [null, 0]);
+      same("without cores the CPU is the hottest", written(History.withSensors(all, null, null), null), "pkg=50 hottest=50 fan= load=0.25 ac= bat=");
       return JSON.stringify(failures);
     }
-''', 'import "Helpers/SensorReadings.js" as Readings\nimport "Helpers/ThermalWarnings.js" as Thermal')
+''', 'import "Helpers/SensorReadings.js" as Readings\nimport "Helpers/ThermalHistory.js" as History\nimport "Helpers/ThermalWarnings.js" as Thermal')
 
 
 class ThermalSensors(unittest.TestCase):
@@ -99,12 +126,29 @@ class ThermalSensors(unittest.TestCase):
         fixture.start(UNITS)
         self.assertEqual(json.loads(fixture.call('run')), [])
 
-    def begin(self, fixture, *rows):
+    def begin(self, fixture, *rows, shown=True):
         fixture.start(PROBE)
         fixture.state()
-        # The service reads the machine's own sensors once; ours come after that.
+        # The service looks for the machine's own sensors once; ours come after that.
         fixture.wait(lambda: 'hwmon inventory' in fixture.log.read_text(), 'the first inventory')
+        fixture.wait(lambda: any(end in fixture.log.read_text() for end in ('CPU thermal', 'No supported temperature sensor')),
+                     'the end of the search for a CPU sensor')
         fixture.call('begin', '\n'.join(rows))
+        if shown:
+            fixture.call('display', True)
+
+    def polled(self, fixture, times=2):
+        """Wait until the sensors were read again."""
+        seen = fixture.state()['polls']
+        fixture.wait(lambda: fixture.state()['polls'] >= seen + times, 'more sensor polls')
+
+    def written(self, fixture):
+        """The fields of one new history line, as the log file has them."""
+        before = len(fixture.lines('cache/thermal-history.log'))
+        fixture.call('line')
+        fixture.wait(lambda: len(fixture.lines('cache/thermal-history.log')) == before + 1, 'a new history line')
+        fields = fixture.lines('cache/thermal-history.log')[-1].split()[1:]
+        return dict(field.split('=', 1) for field in fields)
 
     def row(self, path, device='/sys/devices/nvme0', crit=100000):
         return f'T|{device}|nvme|temp1|{crit}||{path}|Composite'
@@ -151,6 +195,68 @@ class ThermalSensors(unittest.TestCase):
         self.stop_children(fixture, 'python')
         fixture.call('line')
         fixture.wait(lambda: len(fixture.lines('cache/thermal-history.log')) == 2, 'a line from the restarted logger')
+
+    def test_warnings_need_nothing_on_screen(self):
+        for covered in (False, True):
+            with self.subTest(covered=covered):
+                fixture = system_stats(self)
+                path = sensor_file(fixture, 'temp1', 95000)
+                self.begin(fixture, self.row(path), shown=False)
+                fixture.call('cover', covered)
+                if covered:
+                    fixture.call('display', True)
+                graphs = fixture.state()['graphs']
+                fixture.wait(lambda: fixture.state()['warnings'] == 1, 'the warning')
+                state = fixture.state()
+                self.assertEqual((state['reads'], state['graphs']), ([False, False, True], graphs), 'only the sensors are read')
+
+    def test_nothing_is_read_for_nobody(self):
+        fixture = system_stats(self)
+        self.begin(fixture, self.row(sensor_file(fixture, 'temp1', 40000)))
+        self.polled(fixture)
+        fixture.call('display', False)
+        self.assertEqual(fixture.state()['reads'], [False, False, True], 'the warnings are still on')
+        fixture.call('warnings', False)
+        self.assertEqual(fixture.state()['reads'], [False, False, False])
+        fixture.call('log', True)
+        self.assertEqual(fixture.state()['reads'], [False, True, True])
+        fixture.call('log', False)
+        self.assertEqual(fixture.state()['reads'], [False, False, False])
+
+    def test_history_records_what_it_read(self):
+        fixture = system_stats(self)
+        core = sensor_file(fixture, 'core', 61000)
+        fan = sensor_file(fixture, 'fan1', 900)
+        cpu = sensor_file(fixture, 'cpu/temp1_input', 50000)
+        self.begin(fixture, f'T|/sys/devices/cpu|coretemp|temp2|100000||{core}|Core 0', f'F|/sys/devices/fan|fan|fan1|{fan}|', shown=False)
+        fixture.call('warnings', False)
+        fixture.call('cover', True)
+        fixture.call('cpu', cpu.parent)
+        graphs = fixture.state()['graphs']
+        fixture.call('log', True)
+        fixture.wait(lambda: fixture.state()['cpuTemp'] == 50, 'the CPU temperature')
+        self.polled(fixture)
+        line = self.written(fixture)
+        self.assertEqual((line['pkg'], line['hottest'], line['fan']), ('50', '61', '900'))
+        self.assertGreaterEqual(float(line['load']), 0)
+
+        sensor_file(fixture, 'core', 72000)
+        fan.unlink()
+        sensor_file(fixture, 'cpu/temp1_input', 58000)
+        fixture.wait(lambda: fixture.state()['cpuTemp'] == 58 and fixture.state()['sensors'][0]['temp'] == 72, 'the new values')
+        self.polled(fixture)
+        line = self.written(fixture)
+        self.assertEqual((line['pkg'], line['hottest'], line['fan']), ('58', '72', ''), 'the fan could not be read')
+        self.assertEqual(fixture.state()['fan'], 900, 'the display keeps the last value')
+        self.assertEqual(fixture.state()['graphs'], graphs, 'the graphs are for what is on screen')
+
+        # Without the history nothing reads any more, so a value can only be an old one.
+        # The logger goes first: one that is told to stop can take a line with it.
+        self.stop_children(fixture, 'python')
+        fixture.call('log', False)
+        self.written(fixture)
+        line = self.written(fixture)
+        self.assertEqual((line['pkg'], line['hottest'], line['fan'], line['load']), ('', '', '', ''))
 
     def test_two_drives_warn_separately(self):
         fixture = system_stats(self)

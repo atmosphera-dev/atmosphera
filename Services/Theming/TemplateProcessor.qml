@@ -641,7 +641,10 @@ Singleton {
           const errorLines = text.split("\n").filter(l => l.includes("Template error:"));
           const errors = errorLines.slice(0, 3).join("\n") + (errorLines.length > 3 ? `\n... (+${errorLines.length - 3} more)` : "");
           Logger.w("TemplateProcessor", errors);
-          ToastService.showWarning(I18n.tr("toast.theming-processor-failed.title"), errors);
+          ToastService.showWarningRequest({
+                                            title: I18n.tr("toast.theming-processor-failed.title"),
+                                            description: errors
+                                          });
         }
       }
     }

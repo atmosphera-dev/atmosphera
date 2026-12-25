@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Wayland
+import "../../Helpers/ViewportGeometry.js" as ViewportGeometry
 import qs.Commons
 import qs.Services.UI
 
@@ -283,6 +284,7 @@ Item {
 
       Toast {
         id: toastItem
+        availableWidth: ViewportGeometry.availableExtent(panel.screen?.width, panel.barOffsetLeft + (panel.isLeft ? Style.marginM : 0), panel.barOffsetRight + (panel.isRight ? Style.marginM : 0), panel.isCentered)
         onHidden: root.onToastHidden()
       }
     }

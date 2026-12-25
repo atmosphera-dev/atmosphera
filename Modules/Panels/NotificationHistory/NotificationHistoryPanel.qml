@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import Quickshell
 import Quickshell.Services.Notifications
 import Quickshell.Wayland
+import "../../../Helpers/NotificationDates.js" as NotificationDates
 import qs.Commons
 import qs.Modules.MainScreen
 import qs.Modules.Panels.Settings
@@ -255,7 +256,11 @@ SmartPanel {
 
     // State (lazy-loaded with panelContent)
     property var rangeCounts: [0, 0, 0, 0]
-    property var lastKnownDate: null  // Track the current date to detect day changes
+    // One day context for counts, rows and the empty state. The key changes
+    // only at midnight, while Time.now changes every second.
+    readonly property string todayKey: NotificationDates.dayKey(Time.now)
+    readonly property var dayContext: NotificationDates.dayContext(todayKey)
+    onDayContextChanged: recalcRangeCounts()
 
     // UI state (lazy-loaded with panelContent)
     // 0 = All, 1 = Today, 2 = Yesterday, 3 = Earlier
@@ -277,29 +282,8 @@ SmartPanel {
     }
 
     // Helper functions (lazy-loaded with panelContent)
-    function dateOnly(d) {
-      return new Date(d.getFullYear(), d.getMonth(), d.getDate());
-    }
-
-    function getDateKey(d) {
-      // Returns a string key for the date (YYYY-MM-DD) for comparison
-      var date = dateOnly(d);
-      return date.getFullYear() + "-" + date.getMonth() + "-" + date.getDate();
-    }
-
     function rangeForTimestamp(ts) {
-      var dt = new Date(ts);
-      var today = dateOnly(new Date());
-      var thatDay = dateOnly(dt);
-
-      var diffMs = today - thatDay;
-      var diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
-
-      if (diffDays === 0)
-        return 0;
-      if (diffDays === 1)
-        return 1;
-      return 2;
+      return NotificationDates.rangeFor(ts, dayContext);
     }
 
     function recalcRangeCounts() {
@@ -335,44 +319,18 @@ SmartPanel {
     }
 
     function hasNotificationsInCurrentRange() {
-      var m = NotificationService.historyModel;
-      if (!m || m.count === 0) {
-        return false;
-      }
-      for (var i = 0; i < m.count; ++i) {
-        var item = m.get(i);
-        if (item && isInCurrentRange(item.timestamp))
-          return true;
-      }
-      return false;
+      return countForRange(currentRange) > 0;
     }
 
-    Component.onCompleted: {
-      recalcRangeCounts();
-      // Initialize lastKnownDate
-      lastKnownDate = getDateKey(new Date());
-    }
+    Component.onCompleted: recalcRangeCounts()
 
     Connections {
       target: NotificationService.historyModel
       function onCountChanged() {
         panelContent.recalcRangeCounts();
       }
-    }
-
-    // Timer to check for day changes at midnight
-    Timer {
-      id: dayChangeTimer
-      interval: 60000  // Check every minute
-      repeat: true
-      running: true  // Always runs when panelContent exists (panel is open)
-      onTriggered: {
-        var currentDateKey = panelContent.getDateKey(new Date());
-        if (panelContent.lastKnownDate !== null && panelContent.lastKnownDate !== currentDateKey) {
-          // Day has changed, recalculate counts
-          panelContent.recalcRangeCounts();
-        }
-        panelContent.lastKnownDate = currentDateKey;
+      function onDataChanged() {
+        panelContent.recalcRangeCounts();
       }
     }
 
@@ -647,21 +605,13 @@ SmartPanel {
                       isRemoving = true;
                       isSwiping = false;
 
-                      if (Settings.data.general.animationDisabled) {
-                        NotificationService.removeFromHistory(notificationId);
+                      const animated = !Settings.data.general.animationDisabled;
+                      NotificationService.requestHistoryRemoval(notificationId, animated ? removeAnimationDuration : 0);
+                      if (!animated)
                         return;
-                      }
 
                       swipeOffset = swipeOffset >= 0 ? width + Style.marginL : -width - Style.marginL;
                       opacity = 0;
-                      removeTimer.restart();
-                    }
-
-                    Timer {
-                      id: removeTimer
-                      interval: notificationDelegate.removeAnimationDuration
-                      repeat: false
-                      onTriggered: NotificationService.removeFromHistory(notificationId)
                     }
 
                     Behavior on swipeOffset {
@@ -827,17 +777,25 @@ SmartPanel {
                       }
                     }
 
-                    onVisibleChanged: {
-                      if (!visible) {
-                        notificationDelegate.isSwiping = false;
-                        notificationDelegate.swipeOffset = 0;
-                        notificationDelegate.opacity = 1;
-                        notificationDelegate.isRemoving = false;
-                        removeTimer.stop();
-                      }
+                    function restoreRow() {
+                      notificationDelegate.isSwiping = false;
+                      notificationDelegate.swipeOffset = 0;
+                      notificationDelegate.opacity = 1;
+                      notificationDelegate.isRemoving = false;
                     }
 
-                    Component.onDestruction: removeTimer.stop()
+                    onVisibleChanged: {
+                      if (!visible)
+                        restoreRow();
+                    }
+
+                    Connections {
+                      target: NotificationService
+                      function onHistoryRemovalWithdrawn(id) {
+                        if (id === notificationDelegate.notificationId)
+                          notificationDelegate.restoreRow();
+                      }
+                    }
 
                     Column {
                       id: contentColumn
