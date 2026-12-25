@@ -161,9 +161,9 @@ def main():
         # unlock or alter the managed client's private authentication fence.
         path = root / 'Services/Locker/LockerService.qml'
         text = path.read_text()
-        assert text.count('      sessionUnlocked();') == 1
+        assert text.count('onUnlocked: root.sessionUnlocked()') == 1
         assert text.count('  id: root\n') == 1
-        text = text.replace('      sessionUnlocked();', '      delayedUnlockObservation.restart();')
+        text = text.replace('onUnlocked: root.sessionUnlocked()', 'onUnlocked: delayedUnlockObservation.restart()')
         text = text.replace('  id: root\n', '  id: root\n  Timer { id: delayedUnlockObservation; interval: 10000; onTriggered: root.sessionUnlocked(); }\n')
         path.write_text(text)
         (work / 'sleep-observe-session').write_text(sid)

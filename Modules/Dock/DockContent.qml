@@ -777,8 +777,7 @@ Item {
                     if (nextToplevel && nextToplevel.activate) {
                       nextToplevel.activate();
                     }
-                    state[appKey] = (nextIndex + 1) % runningToplevels.length;
-                    dockRoot.groupCycleIndices = Object.assign({}, state);
+                    dockRoot.setGroupCycle(appKey, (nextIndex + 1) % runningToplevels.length);
                   }
                 }
               }

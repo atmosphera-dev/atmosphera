@@ -9,6 +9,23 @@ systemd invocation/cgroup identities. `LockerService` observes the independent
 Locker1 service and compositor-originated session state; it does not spawn a
 second locker. The in-shell lock screen is a presentation-only preview.
 
+The rest of the shell asks `LockObservationService` whether the session is
+locked: the portal, `state all`, the input method and hot corners. It reports
+`locked` for the owner's confirmed lock on any compositor, or for a niri
+LockedHint of the session the owner found behind this display. It reports `unlocked` only when
+that hint says so and the owner has no lock under way, and `unknown` otherwise,
+for example with a standalone locker on a compositor without the hint. `active`
+is true only for `locked`, so a false value is not proof of an unlocked session.
+The portal, input method and hot corners use `held`, which stays true when the
+evidence of a lock is lost. It ends with an observed unlock or with the session.
+The preview is reported separately (`lockScreenPreviewActive`). The service only
+reads: owner recovery, sleep and authentication never use it.
+
+`LogindLockObservation` attaches to one session object of one logind process.
+A lost bus, logind restart, removed session, invalidated or malformed value
+makes the hint unknown until a new read succeeds. Only a true value followed by
+a false one from the same attachment reaches the owner as `sessionUnlocked`.
+
 Only successful PAM in the actual holder may request protocol unlock. Cancelling
 a candidate, retiring an emergency holder for takeover, losing a protocol request
 or restarting the main shell must not send `unlock_and_destroy`. No password or

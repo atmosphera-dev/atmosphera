@@ -3,15 +3,37 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Services.UPower
+import "../../Helpers/PowerProfileChoices.js" as Choices
 import qs.Commons
 import qs.Services.UI
 
 Singleton {
   id: root
 
+  // Kept for its side effect of starting the daemon. It reports neither
+  // readiness nor the profiles on offer, and changes before the daemon does.
   readonly property var powerProfiles: PowerProfiles
-  readonly property bool available: powerProfiles && powerProfiles.hasPerformanceProfile
-  property int profile: powerProfiles ? powerProfiles.profile : PowerProfile.Balanced
+  readonly property bool available: provider.ready
+  // PowerProfile values in slowest to fastest order.
+  property var supportedProfiles: []
+  // What the daemon reports, or -1 while that is unknown.
+  property int profile: -1
+
+  PowerProfileProvider {
+    id: provider
+    onSnapshotChanged: {
+      // Replaced only when the choices differ, so controls keep their state.
+      if (String(snapshot.choices) !== String(root.supportedProfiles))
+        root.supportedProfiles = snapshot.choices;
+      root.profile = snapshot.active;
+    }
+    onSwitched: {
+      const profileName = root.getName();
+      ToastService.showNotice(I18n.tr("toast.power-profile.profile-name", {
+                                        "profile": profileName
+                                      }), I18n.tr("toast.power-profile.changed"), profileName.toLowerCase().replace(" ", ""));
+    }
+  }
 
   // Not a power profile but a volatile property to quickly disable shadows, animations, etc..
   property bool atmospheraPerformanceMode: false
@@ -56,58 +78,31 @@ Singleton {
     Logger.d("PowerProfileService", "Service started");
   }
 
-  function setProfile(p) {
-    if (!available)
-      return;
-    try {
-      powerProfiles.profile = p;
-    } catch (e) {
-      Logger.e("PowerProfileService", "Failed to set profile:", e);
-    }
+  // True when the request was accepted; done({ok, error}) follows the daemon.
+  function setProfile(p, done) {
+    const accepted = provider.request(p, done);
+    if (!accepted)
+      Logger.w("PowerProfileService", "Profile not available:", p);
+    return accepted;
+  }
+
+  function cycle(offset) {
+    const next = Choices.step(supportedProfiles, provider.target(), offset);
+    return next !== Choices.UNKNOWN && setProfile(next);
   }
 
   function cycleProfile() {
-    if (!available)
-      return;
-    const current = powerProfiles.profile;
-    if (current === PowerProfile.Performance)
-      setProfile(PowerProfile.PowerSaver);
-    else if (current === PowerProfile.Balanced)
-      setProfile(PowerProfile.Performance);
-    else if (current === PowerProfile.PowerSaver)
-      setProfile(PowerProfile.Balanced);
+    return cycle(1);
   }
 
   function cycleProfileReverse() {
-    if (!available)
-      return;
-    const current = powerProfiles.profile;
-    if (current === PowerProfile.Performance)
-      setProfile(PowerProfile.Balanced);
-    else if (current === PowerProfile.Balanced)
-      setProfile(PowerProfile.PowerSaver);
-    else if (current === PowerProfile.PowerSaver)
-      setProfile(PowerProfile.Performance);
+    return cycle(-1);
   }
 
   function isDefault() {
     if (!available)
       return true;
     return (profile === PowerProfile.Balanced);
-  }
-
-  Connections {
-    target: powerProfiles
-    function onProfileChanged() {
-      root.profile = powerProfiles.profile;
-      // Only show toast if we have a valid profile name (not "Unknown")
-      const profileName = root.getName();
-      if (profileName !== "Unknown") {
-        ToastService.showNotice(I18n.tr("toast.power-profile.profile-name", {
-                                          "profile": profileName
-                                        }), I18n.tr("toast.power-profile.changed"), profileName.toLowerCase().replace(" ", ""));
-      }
-    }
   }
 
   // Performance Mode

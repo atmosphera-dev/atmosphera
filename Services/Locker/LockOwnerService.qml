@@ -372,7 +372,7 @@ Singleton {
       }
       _contractFacts = null;
     }
-    var observed = LockerService.contractObservations[d.contractRequestId]?.[d.contractOwner];
+    var observed = LockerService.contractObservation(d.contractRequestId, d.contractOwner);
     if (observed && d.contractOwner && d.contractVersion >= 2) {
       var pending = observed.secured && !d.contractSecured ? "secured" : observed.unlocked && d.contractSecured && !d.contractUnlocked ? "unlocked" : "";
       if (pending !== "" && _contractRejected !== d.contractRequestId + ":" + observed.owner + ":" + pending) {
@@ -439,7 +439,7 @@ Singleton {
   }
 
   function pendingContractUnlock(d) {
-    var observed = LockerService.contractObservations[d.contractRequestId]?.[d.contractOwner];
+    var observed = LockerService.contractObservation(d.contractRequestId, d.contractOwner);
     // Secure history may come from the descriptor: a restarted shell can
     // receive the accepted owner's Unlocked without having seen Secured.
     return d.snapshot.adapter === "contract" && !d.contractUnlocked && ((observed?.unlocked && (observed.secured || d.contractSecured === true)) || (_contractFacts?.generation === d.generation && _contractFacts.events.indexOf("unlocked") !== -1));
