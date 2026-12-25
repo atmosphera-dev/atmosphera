@@ -94,6 +94,65 @@ PREVIEW = SHELL + r'''
 '''
 
 
+RETIRE = SHELL + r'''
+  readonly property string action: Quickshell.env("ACTION")
+  function retire() {
+    if (action === "delete")
+      ClipboardService.deleteById("2");
+    else if (action === "wipe")
+      ClipboardService.wipeAll();
+    else
+      Settings.data.appLauncher.enableClipboardHistory = false;
+  }
+  steps: [
+    [() => ids().length === 2, () => { hold("hold-2"); }],
+    [() => !holder.running, () => {
+      ClipboardService.decode("2", answer("text"));
+      ClipboardService.decodeToDataUrl("2", "image/png", answer("image"));
+      ClipboardService.decodeToDataUrl("2", "image/png", answer("image again"));
+    }],
+    [() => files.count("started", "2") === 2, () => { retire(); }],
+    [() => Object.keys(root.answers).length === 3, () => {
+      check("waiting callers are told", [answers.text, answers.image, answers["image again"]], ["", "", ""]);
+      remove("hold-2");
+    }],
+    [() => files.count("ended", "2") === 2, () => late.start()],
+    [() => late.fired && (action === "disable" || !ids().includes("2")), () => {
+      check("late text is dropped", ClipboardService.getContent("2"), null);
+      check("late image is dropped", ClipboardService.getImageData("2") || null, null);
+      check("remaining entries", ids(), action === "delete" ? ["1"] : []);
+      if (action === "disable")
+        return finish();
+      ClipboardService.decodeToDataUrl("1", "image/png", answer("next"));
+    }],
+    // The image queue goes on after a dropped job.
+    [() => root.answers.next !== undefined, () => {
+      check("the next image decodes", answers.next !== "", action === "delete");
+      finish();
+    }]
+  ]
+  Timer { id: late; property bool fired: false; interval: 300; onTriggered: fired = true }
+'''
+
+STALE_LIST = SHELL + r'''
+  property var published: []
+  Connections {
+    target: ClipboardService
+    function onListCompleted() { root.published.push(root.ids().join(",")); }
+  }
+  steps: [
+    [() => ids().length === 2, () => { hold("hold-list"); }],
+    [() => !holder.running, () => { published = []; ClipboardService.list(100); }],
+    [() => files.count("started", "list") === 1, () => ClipboardService.deleteById("2")],
+    [() => ClipboardService.revision > 0, () => remove("hold-list")],
+    [() => published.length > 0 && !ClipboardService.loading, () => {
+      check("a list from before the delete is not shown", published, ["1"]);
+      finish();
+    }]
+  ]
+'''
+
+
 class ClipboardHistoryTest(TreeTest):
     def service(self, entries):
         tree = self.tree()
@@ -134,6 +193,18 @@ class ClipboardHistoryTest(TreeTest):
     def test_preview_reads_its_own_entry(self):
         tree = self.service({"1": "older entry in full", "2": "newer entry in full"})
         tree.shell(IMPORTS, PREVIEW)
+        self.assertShellPasses(tree)
+
+    def test_late_decodes_are_dropped(self):
+        for action in ("delete", "wipe", "disable"):
+            with self.subTest(action):
+                tree = self.service({"1": "first", "2": "second"})
+                tree.shell(IMPORTS, RETIRE)
+                self.assertShellPasses(tree, ACTION=action)
+
+    def test_a_list_from_before_a_delete_is_dropped(self):
+        tree = self.service({"1": "first", "2": "second"})
+        tree.shell(IMPORTS, STALE_LIST)
         self.assertShellPasses(tree)
 
 

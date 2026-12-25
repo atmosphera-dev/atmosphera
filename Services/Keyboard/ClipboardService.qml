@@ -24,6 +24,7 @@ Singleton {
   property bool autoWatch: true
   property bool watchersStarted: false
   property int _pendingListWidth: 0
+  property int _listRevision: 0 // revision when the running list started
 
   // Decoded thumbnails by id. imageDecoded(id) announces each one, so a
   // decode only touches the rows of that item.
@@ -100,6 +101,8 @@ Singleton {
       listProc.running = false;
       loading = false;
       items = [];
+      revision++;
+      retireHistory();
     }
   }
 
@@ -144,6 +147,11 @@ Singleton {
     onExited: exitCode => {
       if (!root.active)
         return;
+      // Entries were deleted, wiped or disabled since this list started.
+      if (root._listRevision !== root.revision) {
+        Qt.callLater(root.list);
+        return;
+      }
       const out = String(stdout.text);
       const lines = out.split('\n').filter(l => l.length > 0);
       // cliphist list default format: "<id> <preview>" or "<id>\t<preview>"
@@ -244,8 +252,10 @@ Singleton {
 
   Process {
     id: deleteProc
+    property string entryId: ""
     stdout: StdioCollector {}
     onExited: exitCode => {
+      root.retireEntry(entryId);
       revision++;
       Qt.callLater(() => list());
     }
@@ -255,6 +265,7 @@ Singleton {
     id: wipeProc
     command: ["cliphist", "wipe"]
     onExited: {
+      root.retireHistory();
       root.revision++;
       root.list();
     }
@@ -371,6 +382,7 @@ Singleton {
     if (!active || listProc.running || !_pendingListWidth)
       return;
     loading = true;
+    _listRevision = revision;
     listProc.command = ["cliphist", "list", "-preview-width", String(_pendingListWidth)];
     _pendingListWidth = 0;
     listProc.running = true;
@@ -524,12 +536,8 @@ Singleton {
       return;
     }
     const idStr = String(id).trim();
-    // Remove from caches
-    delete root.contentCache[idStr];
-    delete root.imageDataById[idStr];
-    const orderIdx = root._imageDataInsertOrder.indexOf(idStr);
-    if (orderIdx !== -1)
-      root._imageDataInsertOrder.splice(orderIdx, 1);
+    retireEntry(idStr);
+    deleteProc.entryId = idStr;
     deleteProc.command = ["sh", "-c", `echo ${idStr} | cliphist delete`];
     deleteProc.running = true;
   }
@@ -538,12 +546,46 @@ Singleton {
     if (!root.cliphistAvailable) {
       return;
     }
-    // Clear caches
-    root.contentCache = {};
-    root.imageDataById = {};
-    root._imageDataInsertOrder = [];
+    retireHistory();
 
     wipeProc.running = true;
+  }
+
+  // Forget one entry. Its running or queued decodes answer "" now, and what they
+  // still produce is dropped: finishTextDecode and finishImageDecode only accept
+  // the job that is current.
+  function retireEntry(id): void {
+    const key = String(id);
+    delete root.contentCache[key];
+    delete root.imageDataById[key];
+    const orderIdx = root._imageDataInsertOrder.indexOf(key);
+    if (orderIdx !== -1)
+      root._imageDataInsertOrder.splice(orderIdx, 1);
+
+    let callbacks = [];
+    const textJob = root._textDecodes[key];
+    if (textJob) {
+      delete root._textDecodes[key];
+      callbacks = callbacks.concat(textJob.cbs);
+    }
+    if (root._b64CurrentId === key) {
+      callbacks = callbacks.concat(root._b64CurrentCbs);
+      root._b64CurrentCbs = [];
+      root._b64CurrentMime = "";
+      root._b64CurrentId = "";
+    }
+    for (const job of root._b64Queue.filter(job => job.id === key))
+      callbacks = callbacks.concat(job.cbs);
+    root._b64Queue = root._b64Queue.filter(job => job.id !== key);
+    settleCallbacks(callbacks, "");
+  }
+
+  function retireHistory(): void {
+    const ids = Object.keys(root.contentCache).concat(Object.keys(root.imageDataById), Object.keys(root._textDecodes), root._b64Queue.map(job => job.id));
+    if (root._b64CurrentId !== "")
+      ids.push(root._b64CurrentId);
+    for (const id of ids)
+      retireEntry(id);
   }
 
   // Parse image metadata from cliphist preview string
