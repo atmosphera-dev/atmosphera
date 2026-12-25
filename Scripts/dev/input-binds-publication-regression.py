@@ -13,8 +13,6 @@ UNITS = r'''
     check("only the changed file is due", Receipts.pending(both, [a, {path: "/b", content: "3"}]), [{path: "/b", content: "3"}]);
     const during = Receipts.forget(both, [{path: "/b", content: "3"}]);
     check("a failed write leaves its file unknown", [during, Receipts.pending(during, [a, b])], [{"/a": "1"}, [b]]);
-    check("waits grow to their limit", [Receipts.retryWaits(250, 8000), Receipts.retryWaits(8000, 8000)], [{now: 250, next: 500}, {now: 8000, next: 8000}]);
-    check("a shorter limit bounds the next wait", Receipts.retryWaits(60000, 8000), {now: 8000, next: 8000});
     check("earlier facts are not changed", both, {"/a": "1", "/b": "2"});
     finish();
   }

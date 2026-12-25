@@ -4,6 +4,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
+import "../../Helpers" as Helpers
 import qs.Commons
 import qs.Services.UI
 
@@ -90,13 +91,10 @@ Singleton {
   onActiveChanged: {
     if (root.active) {
       startWatchers();
-      watchDatabase.running = true;
       list();
     } else {
       stopWatchers();
       databaseDebounce.stop();
-      databaseRetry.stop();
-      watchDatabase.running = false;
       _pendingListWidth = 0;
       listProc.running = false;
       loading = false;
@@ -106,38 +104,29 @@ Singleton {
     }
   }
 
-  Process {
+  Helpers.WatchProcess {
     id: watchDatabase
+    wanted: root.active
     command: ["python3", "-B", Quickshell.shellDir + "/Scripts/python/src/clipboard/watch-cliphist.py"]
-    stdinEnabled: true
     stdout: SplitParser {
       onRead: line => root.onDatabaseEvent(line)
     }
     stderr: SplitParser {
       onRead: line => Logger.w("Clipboard", line)
     }
-    onExited: {
-      if (root.active)
-        databaseRetry.restart();
-    }
   }
 
   function onDatabaseEvent(line): void {
-    if (active && line === "changed")
+    if (active && line === "changed") {
+      watchDatabase.confirmWorking();
       databaseDebounce.restart();
+    }
   }
 
   Timer {
     id: databaseDebounce
     interval: 150
     onTriggered: root.list()
-  }
-
-  Timer {
-    id: databaseRetry
-    interval: 1000
-    onTriggered: if (root.active)
-                   watchDatabase.running = true
   }
 
   // Internal process objects

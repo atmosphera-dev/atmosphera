@@ -4,6 +4,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import "../../Helpers/PortalPaths.js" as PortalPaths
+import "../../Helpers" as Helpers
 import qs.Commons
 
 Singleton {
@@ -28,7 +29,6 @@ Singleton {
   property int _editRevision: 0
   property var _xdgFolders: ({})
   property bool _initialized: false
-  property int _watchRetryDelay: 250
   readonly property string _configDir: Quickshell.env("XDG_CONFIG_HOME") || home + "/.config"
   readonly property string _dataDir: Quickshell.env("XDG_DATA_HOME") || home + "/.local/share"
   readonly property var _inputs: [_configDir + "/user-dirs.dirs", _configDir + "/gtk-3.0/bookmarks", _dataDir + "/recently-used.xbel"]
@@ -116,10 +116,7 @@ print(json.dumps({'places': places + favorites, 'favorites': favorites, 'recent'
   }
 
   function init() {
-    if (!root._initialized) {
-      root._initialized = true;
-      placesWatcher.running = true;
-    }
+    root._initialized = true;
   }
 
   Component.onCompleted: root.init()
@@ -133,7 +130,7 @@ print(json.dumps({'places': places + favorites, 'favorites': favorites, 'recent'
       return;
     }
     if (event === "ready") {
-      root._watchRetryDelay = 250;
+      placesWatcher.confirmWorking();
       root.refresh();
     } else if (event === "changed") {
       placesDebounce.restart();
@@ -197,33 +194,23 @@ print(json.dumps({'places': places + favorites, 'favorites': favorites, 'recent'
     }
   }
 
-  Process {
+  Helpers.WatchProcess {
     id: placesWatcher
+    wanted: root._initialized
     command: ["python3", "-B", PortalPaths.uriToPath(Qt.resolvedUrl("../../Scripts/python/src/path_watch.py").toString()).path].concat(root._inputs)
-    stdinEnabled: true
     stdout: SplitParser {
       onRead: line => root._onWatchEvent(line)
     }
     stderr: SplitParser {
       onRead: line => Logger.w("FilePlaces", line)
     }
-    onExited: {
-      root.refresh();
-      watchRetry.interval = root._watchRetryDelay;
-      root._watchRetryDelay = Math.min(root._watchRetryDelay * 2, 8000);
-      watchRetry.restart();
-    }
+    onStopped: root.refresh()
   }
 
   Timer {
     id: placesDebounce
     interval: 150
     onTriggered: root.refresh()
-  }
-
-  Timer {
-    id: watchRetry
-    onTriggered: placesWatcher.running = true
   }
 
   Process {
