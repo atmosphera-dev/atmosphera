@@ -6,6 +6,7 @@ import Quickshell
 import Quickshell.Services.Notifications
 import Quickshell.Wayland
 import "../../Helpers/NotificationActions.js" as NotificationActions
+import "../../Helpers/NotificationIntents.js" as NotificationIntents
 import "../../Helpers/PortalPaths.js" as PortalPaths
 import "../../Helpers/sha256.js" as Checksum
 import qs.Commons
@@ -47,6 +48,8 @@ Singleton {
   property var popupState: ({})
   property var quickshellIdToInternalId: ({})
   property int admissionSerial: 0
+  // Accepted history removals waiting for their row's exit animation, by ID.
+  property var pendingRemovals: ({})
 
   // Rate limiting for notification sounds (minimum 100ms between sounds)
   property var lastSoundTime: 0
@@ -118,6 +121,14 @@ Singleton {
       function onHintsChanged() {
         root.updateNotificationFromObject(targetDataId);
       }
+    }
+  }
+
+  Component {
+    id: historyRemovalComponent
+    Timer {
+      required property string notificationId
+      onTriggered: root.finishHistoryRemoval(this)
     }
   }
 
@@ -376,6 +387,7 @@ Singleton {
       const previousHistory = entry.historyData;
       entry.historyData = Object.assign({}, data);
       keepSnapshot(entry.historyData, previousHistory);
+      withdrawReplacedRemoval(internalId, previousHistory, entry.historyData);
     }
     keepSnapshot(data, retained);
     entry.metadata.urgency = data.urgency;
@@ -893,7 +905,8 @@ Singleton {
   }
 
     function updateLastSeenTs() {
-    root.lastSeenTs = Time.timestamp * 1000;
+    // The clock admission uses; Time.timestamp is a once-per-second sample.
+    root.lastSeenTs = Date.now();
     saveState();
   }
 
@@ -1174,7 +1187,59 @@ Singleton {
     return false;
   }
 
+    function hasHistory(id) {
+    if (popupState[id]?.historyWanted)
+    return true;
+    for (var i = 0; i < historyModel.count; i++) {
+    if (historyModel.get(i).id === id)
+    return true;
+  }
+    return false;
+  }
+
+    // The service owns an accepted removal, so filtering, closing or destroying
+    // the row that asked for it cannot take it back.
+    function requestHistoryRemoval(id, delayMs) {
+    if (pendingRemovals[id])
+    return true;
+    if (!hasHistory(id))
+    return false;
+    if (!(delayMs > 0))
+    return removeFromHistory(id);
+    const removal = historyRemovalComponent.createObject(root, {
+    notificationId: id,
+    interval: delayMs
+  });
+    pendingRemovals[id] = removal;
+    removal.start();
+    return true;
+  }
+
+    function settleHistoryRemoval(id) {
+    const removal = pendingRemovals[id];
+    if (!removal)
+    return;
+    delete pendingRemovals[id];
+    removal.stop();
+    removal.destroy();
+  }
+
+    // A removal was accepted for the content its row showed. A replacement
+    // under the same ID is a newer notification that nobody dismissed.
+    function withdrawReplacedRemoval(id, previous, current) {
+    if (!pendingRemovals[id] || NotificationIntents.sameContent(previous, current))
+    return;
+    settleHistoryRemoval(id);
+    historyRemovalWithdrawn(id);
+  }
+
+    function finishHistoryRemoval(removal) {
+    if (pendingRemovals[removal.notificationId] === removal)
+    removeFromHistory(removal.notificationId);
+  }
+
     function removeFromHistory(notificationId) {
+    settleHistoryRemoval(notificationId);
     const entry = popupState[notificationId];
     const pending = !!entry?.historyWanted;
     if (entry)
@@ -1211,6 +1276,8 @@ Singleton {
     // committed history still holds its bytes until this clear is saved.
     if (!historyLoaded)
     historyClearedBeforeLoad = true;
+    for (const id in pendingRemovals)
+    settleHistoryRemoval(id);
     for (const id in popupState) {
     popupState[id].historyWanted = false;
     releaseUnusedImages(popupState[id]);
@@ -1242,6 +1309,7 @@ Singleton {
 
     // Signals
     signal animateAndRemove(string notificationId)
+    signal historyRemovalWithdrawn(string notificationId)
 
     onDoNotDisturbChanged: {
     ToastService.showNotice(doNotDisturb ? I18n.tr("toast.do-not-disturb.enabled") : I18n.tr("toast.do-not-disturb.disabled"), doNotDisturb ? I18n.tr("toast.do-not-disturb.enabled-desc") : I18n.tr("toast.do-not-disturb.disabled-desc"), doNotDisturb ? "bell-off" : "bell");
