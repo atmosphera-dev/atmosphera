@@ -3,6 +3,8 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/BrightnessIntent.js" as Intent
+import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import qs.Commons
 
 Singleton {
@@ -98,7 +100,7 @@ Singleton {
   function setMappedBacklightDevice(outputName, devicePath): void {
     var normalizedOutput = String(outputName || "").trim();
     if (normalizedOutput === "")
-    return;
+      return;
 
     var normalizedDevicePath = normalizeBacklightDevicePath(devicePath);
     var mappings = Settings.data.brightness.backlightDeviceMappings || [];
@@ -108,12 +110,12 @@ Singleton {
     for (var i = 0; i < mappings.length; i++) {
       var mapping = mappings[i];
       if (!mapping || typeof mapping !== "object")
-      continue;
+        continue;
 
       var mappingOutput = String(mapping.output || "").trim();
       var mappingDevice = normalizeBacklightDevicePath(mapping.device || "");
       if (mappingOutput === "" || mappingDevice === "")
-      continue;
+        continue;
 
       if (mappingOutput === normalizedOutput) {
         if (!replaced && normalizedDevicePath !== "") {
@@ -143,7 +145,7 @@ Singleton {
 
   function scanBacklightDevices(): void {
     if (!scanBacklightProc.running)
-    scanBacklightProc.running = true;
+      scanBacklightProc.running = true;
   }
 
   reloadableId: "brightness"
@@ -219,7 +221,7 @@ Singleton {
         for (var i = 0; i < lines.length; i++) {
           var path = root.normalizeBacklightDevicePath(lines[i]);
           if (path === "" || seen[path])
-          continue;
+            continue;
           seen[path] = true;
           found.push(path);
         }
@@ -271,24 +273,24 @@ Singleton {
     // Check if brightness control is available for this monitor
     readonly property bool brightnessControlAvailable: {
       if (isAppleDisplay)
-      return true;
+        return true;
       if (isDdc)
-      return true;
+        return true;
       // For internal displays, check if we have a brightness path
       return brightnessPath !== "";
     }
 
     property real brightness
     property real lastBrightness: 0
-    property real queuedBrightness: NaN
-    property bool commandRunning: false
+    readonly property var intent: Intent.create()
+    // Why the last command failed; empty after one that worked.
+    property string commandError: ""
 
     // For internal displays - store the backlight device path
     property string backlightDevice: ""
     property string brightnessPath: ""
     property string maxBrightnessPath: ""
     property int maxBrightness: 100
-    property bool ignoreNextChange: false
     property bool initInProgress: false
 
     // Signal for brightness changes
@@ -341,20 +343,6 @@ Singleton {
             root.monitorBrightnessChanged(monitor, monitor.brightness);
             Logger.d("Brightness", "Refreshed brightness from system:", monitor.modelData.name, monitor.brightness);
           }
-        }
-      }
-    }
-
-    readonly property Process setBrightnessProc: Process {
-      stdout: StdioCollector {}
-      onExited: (exitCode) => {
-        monitor.commandRunning = false;
-        // If there's a queued brightness change, process it now
-        if (!isNaN(monitor.queuedBrightness)) {
-          Qt.callLater(() => {
-            monitor.setBrightness(monitor.queuedBrightness);
-            monitor.queuedBrightness = NaN;
-          });
         }
       }
     }
@@ -444,7 +432,7 @@ Singleton {
           monitor.initInProgress = false;
         }
       }
-      onExited: (exitCode) => {
+      onExited: exitCode => {
         monitor.initInProgress = false;
       }
     }
@@ -454,77 +442,78 @@ Singleton {
     // Timer for debouncing rapid changes
     readonly property Timer timer: Timer {
       interval: monitor.isDdc ? 250 : 33
-      onTriggered: {
-        if (!isNaN(monitor.queuedBrightness)) {
-          monitor.setBrightness(monitor.queuedBrightness);
-          monitor.queuedBrightness = NaN;
-        }
-      }
+      onTriggered: monitor.sendDebounced()
+    }
+
+    function clampBrightness(value: real): real {
+      return Intent.clamp(value, Settings.data.brightness.enforceMinimum && isDdc ? 0.01 : 0);
     }
 
     function setBrightnessDebounced(value: real): void {
-      monitor.queuedBrightness = value;
+      Intent.request(intent, clampBrightness(value), false);
       timer.start();
     }
 
     function increaseBrightness(): void {
-      const value = !isNaN(monitor.queuedBrightness) ? monitor.queuedBrightness : monitor.brightness;
-      setBrightnessDebounced(value + stepSize);
+      setBrightnessDebounced(Intent.latest(intent, brightness) + stepSize);
     }
 
     function decreaseBrightness(): void {
-      const value = !isNaN(monitor.queuedBrightness) ? monitor.queuedBrightness : monitor.brightness;
-      setBrightnessDebounced(value - stepSize);
+      setBrightnessDebounced(Intent.latest(intent, brightness) - stepSize);
     }
 
     function setBrightness(value: real): void {
-      var min = Settings.data.brightness.enforceMinimum && isDdc ? 0.01 : 0;
-      value = Math.max(min, Math.min(1, value));
-      var rounded = Math.round(value * 100);
+      timer.stop();
+      Intent.request(intent, clampBrightness(value), true);
+      publishRequested();
+      sendLatest();
+    }
 
-      // Always update internal value and trigger UI feedback immediately
-      monitor.brightness = value;
-      monitor.brightnessUpdated(value);
+    function sendDebounced(): void {
+      if (!intent.pending)
+        return;
+      Intent.markReady(intent);
+      publishRequested();
+      sendLatest();
+    }
+
+    // Show the requested value at once; the command follows.
+    function publishRequested(): void {
+      monitor.brightness = intent.pending.value;
+      monitor.brightnessUpdated(monitor.brightness);
       root.monitorBrightnessChanged(monitor, monitor.brightness);
+    }
 
-      if (timer.running) {
-        monitor.queuedBrightness = value;
+    function writeCommand(value: real): var {
+      const percent = Math.round(value * 100);
+      if (isAppleDisplay)
+        return ["asdbctl", "set", String(percent)];
+      if (isDdc)
+        return busNum === "" ? null : ["ddcutil", "-b", busNum, "--noverify", "--async", "--enable-dynamic-sleep", "--sleep-multiplier=0.05", "setvcp", "10", String(Math.round(value * monitor.maxBrightness))];
+      const device = root.getBacklightDeviceName(monitor.backlightDevice);
+      return ["brightnessctl"].concat(device !== "" ? ["-d", device] : [], ["s", percent + "%"], Settings.data.brightness.enforceMinimum ? ["-n"] : []);
+    }
+
+    function sendLatest(): void {
+      const write = Intent.takeReadyWrite(intent);
+      if (!write)
+        return;
+      const command = writeCommand(write.value);
+      if (!command) {
+        settleWrite(write, "No brightness control for this display");
         return;
       }
+      OwnedProcess.run(monitor, command, null, result => settleWrite(write, result.error));
+    }
 
-      // If a command is already running, queue this value
-      if (monitor.commandRunning) {
-        monitor.queuedBrightness = value;
+    // Every way a command can end comes here, so none can block the next one.
+    function settleWrite(write, error): void {
+      if (!Intent.settleWrite(intent, write))
         return;
-      }
-
-      // Execute the brightness change command
-      if (isAppleDisplay) {
-        monitor.commandRunning = true;
-        monitor.ignoreNextChange = true;
-        setBrightnessProc.command = ["asdbctl", "set", rounded];
-        setBrightnessProc.running = true;
-      } else if (isDdc && busNum !== "") {
-        monitor.commandRunning = true;
-        monitor.ignoreNextChange = true;
-        var ddcValue = Math.round(value * monitor.maxBrightness);
-        var ddcBus = busNum;
-        Qt.callLater(() => {
-          setBrightnessProc.command = ["ddcutil", "-b", ddcBus, "--noverify", "--async", "--enable-dynamic-sleep", "--sleep-multiplier=0.05", "setvcp", "10", ddcValue];
-          setBrightnessProc.running = true;
-        });
-      } else if (!isDdc) {
-        monitor.commandRunning = true;
-        monitor.ignoreNextChange = true;
-        var setMin = Settings.data.brightness.enforceMinimum ? "-n" : "";
-        var backlightDeviceName = root.getBacklightDeviceName(monitor.backlightDevice);
-        if (backlightDeviceName !== "") {
-          setBrightnessProc.command = ["brightnessctl", "-d", backlightDeviceName, "s", rounded + "%", setMin];
-        } else {
-          setBrightnessProc.command = ["brightnessctl", "s", rounded + "%", setMin];
-        }
-        setBrightnessProc.running = true;
-      }
+      commandError = error;
+      if (error)
+        Logger.w("Brightness", "Could not set brightness for", monitor.modelData.name + ":", error);
+      sendLatest();
     }
 
     function initBrightness(): void {

@@ -1,0 +1,157 @@
+"""Run real service singletons in a disposable shell with controlled programs.
+
+Services and Helpers are copied unchanged. Only their imports (settings, logging,
+notices) and the programs on PATH are stand-ins. Needs TMPDIR inside the assigned VM.
+"""
+import contextlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+
+
+ROOT = Path(__file__).resolve().parents[2]
+COMMONS = {
+    'Logger': '''function d(...args) { console.info("LOG", ...args); }
+                 function i(...args) { console.info("LOG", ...args); }
+                 function w(...args) { console.info("LOG", ...args); }
+                 function e(...args) { console.info("LOG", ...args); }''',
+    'I18n': 'function tr(key, args) { return key; }',
+}
+
+
+def singleton(body, imports='import QtQuick'):
+    return f'pragma Singleton\n{imports}\nQtObject {{\n{body}\n}}\n'
+
+
+def argument(value):
+    """One value as `qs ipc call` reads it from its command line."""
+    if isinstance(value, bool):
+        return 'true' if value else 'false'
+    text = str(value)
+    # Text in brackets would be split into several arguments. JSON allows the space.
+    return f' {text}' if text.startswith('[') and text.endswith(']') else text
+
+
+class ServiceFixture:
+    def __init__(self, work):
+        self.work = work
+        self.shell = work / 'shell'
+        self.bin = work / 'bin'
+        self.runtime = work / 'run'
+        for path in (self.shell, self.bin):
+            path.mkdir()
+        self.runtime.mkdir(mode=0o700)
+        shutil.copytree(ROOT / 'Helpers', self.shell / 'Helpers')
+        for name, body in COMMONS.items():
+            self.write(f'Commons/{name}.qml', singleton(body))
+        self.log = work / 'shell.log'
+        self.screens = work / 'screens.json'
+        self.screens.write_text(json.dumps({'synchronousWindowSystemEvents': False, 'windowFrameMargins': True, 'screens': [
+            {'name': 'TEST-1', 'x': 0, 'y': 0, 'width': 800, 'height': 600,
+             'logicalDpi': 96, 'logicalBaseDpi': 96, 'dpr': 1}]}))
+        self.child = None
+
+    def write(self, name, text):
+        path = self.shell / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def copy(self, *names):
+        for name in names:
+            path = self.shell / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / name, path)
+
+    def program(self, name, script):
+        """Replace the file in one step, so a starting child never sees half of it."""
+        staged = self.bin / f'.{name}'
+        staged.write_text(script)
+        staged.chmod(0o755)
+        staged.replace(self.bin / name)
+
+    def environment(self):
+        env = dict(os.environ, HOME=str(self.work), XDG_RUNTIME_DIR=str(self.runtime), WORK=str(self.work),
+                   XDG_CACHE_HOME=str(self.work / 'cache'), PATH=f'{self.bin}:{os.environ["PATH"]}',
+                   QT_QPA_PLATFORM=f'offscreen:configfile={self.screens}')
+        for name in ('WAYLAND_DISPLAY', 'DISPLAY', 'NIRI_SOCKET'):
+            env.pop(name, None)
+        return env
+
+    def start(self, probe):
+        """`probe` is the body of an IpcHandler; its functions answer call()."""
+        self.write('shell.qml', probe)
+        with self.log.open('wb') as log:
+            self.child = subprocess.Popen(['qs', '--no-color', '-p', str(self.shell)], env=self.environment(),
+                                          stdout=log, stderr=subprocess.STDOUT)
+        self.wait(lambda: self.request('ping').returncode == 0, 'fixture shell answers')
+
+    def request(self, member, *arguments):
+        return subprocess.run(['qs', '-p', str(self.shell), 'ipc', 'call', 'fixture', member, *map(argument, arguments)],
+                              env=self.environment(), text=True, capture_output=True, timeout=20)
+
+    def call(self, member, *arguments):
+        result = self.request(member, *arguments)
+        if result.returncode:
+            raise AssertionError(f'{member}: {result.stderr or result.stdout}\n{self.output()}')
+        return result.stdout.strip()
+
+    def state(self):
+        return json.loads(self.call('state'))
+
+    def wait(self, observe, what):
+        """Wait for an outcome. The limit only ends a run that will never get there."""
+        deadline = time.monotonic() + 40
+        while time.monotonic() < deadline:
+            value = observe()
+            if value:
+                return value
+            if self.child and self.child.poll() is not None:
+                raise AssertionError(f'fixture shell exited while waiting for: {what}\n{self.output()}')
+            time.sleep(0.05)
+        raise AssertionError(f'never observed: {what}\n{self.output()}')
+
+    def output(self):
+        return self.log.read_text(errors='replace')[-6000:] if self.log.exists() else ''
+
+    def lines(self, name):
+        path = self.work / name
+        return path.read_text().splitlines() if path.exists() else []
+
+    def stop(self):
+        if self.child and self.child.poll() is None:
+            self.child.terminate()
+            try:
+                self.child.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.child.kill()
+                self.child.wait(timeout=10)
+
+
+@contextlib.contextmanager
+def service_fixture(name):
+    with tempfile.TemporaryDirectory(prefix=f'{name}-', dir=os.environ['TMPDIR']) as scratch:
+        fixture = ServiceFixture(Path(scratch))
+        try:
+            yield fixture
+        finally:
+            fixture.stop()
+
+
+def probe(functions, imports=''):
+    return f'''import QtQuick
+import Quickshell
+import Quickshell.Io
+{imports}
+ShellRoot {{
+  id: probe
+  IpcHandler {{
+    target: "fixture"
+    function ping(): string {{ return "pong"; }}
+{functions}
+  }}
+}}
+'''
