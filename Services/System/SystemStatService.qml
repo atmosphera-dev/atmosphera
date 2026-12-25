@@ -9,6 +9,7 @@ import "../../Helpers/DiskUsageSnapshot.js" as DiskUsage
 import "../../Helpers/SensorReadings.js" as SensorReadings
 import "../../Helpers/SystemStatValues.js" as StatValues
 import qs.Commons
+import qs.Services.Locker
 import qs.Services.UI
 
 Singleton {
@@ -53,8 +54,11 @@ Singleton {
   property int _viewCount: 0
   property int _sensorCount: 0
   property int _historyCount: 0
-  readonly property bool _lockScreenActive: PanelService.lockScreen?.active ?? false
-  readonly property bool shouldRun: _viewCount > 0 && !_lockScreenActive
+  // A lock hides every view, whoever holds it, and so does the preview. Only a
+  // lock that is seen right now counts: `held` outlives lost evidence, and a view
+  // must not stand still for good because an unlock was missed.
+  readonly property bool _covered: LockObservationService.active || (PanelService.lockScreen?.active ?? false)
+  readonly property bool shouldRun: _viewCount > 0 && !_covered
   readonly property bool shouldReadHistory: shouldRun || _historyCount > 0
   readonly property bool shouldReadSensors: shouldReadHistory || _sensorCount > 0
 

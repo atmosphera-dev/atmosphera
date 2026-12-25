@@ -50,7 +50,10 @@ Singleton {
 
   readonly property var _demand: DemandRegistry.create(count => root._registeredCount = count)
   property int _registeredCount: 0
-  property bool _shouldRun: _registeredCount > 0
+  // Set by the shell while a lock hides its views. The locker is a process of its
+  // own and never sets it.
+  property bool paused: false
+  property bool _shouldRun: _registeredCount > 0 && !paused
 
   property var values: []
   property bool isIdle: true

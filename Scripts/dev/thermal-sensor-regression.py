@@ -21,7 +21,12 @@ PROBE = probe('''
       else
         SystemStatService.unregisterComponent("fixture");
     }
-    function cover(covered: bool): void { PanelService.lockScreen = {"active": covered}; }
+    function cover(by: string): void {
+      PanelService.lockScreen = {"active": by === "preview"};
+      LockOwnerService.secure = by === "own lock";
+      LockOwnerService.state = by === "own lock" ? "engaged" : "unlocked";
+      LockerService.lockedHint = by === "lost evidence" ? null : by === "other lock";
+    }
     function cpu(directory: string): void {
       SystemStatService.cpuTempSensorName = "k10temp";
       SystemStatService.cpuTempHwmonPath = directory;
@@ -45,7 +50,7 @@ PROBE = probe('''
         "sensors": SystemStatService.sensors
       });
     }
-''', 'import qs.Commons\nimport qs.Services.Hardware\nimport qs.Services.System\nimport qs.Services.UI', '''
+''', 'import qs.Commons\nimport qs.Services.Hardware\nimport qs.Services.Locker\nimport qs.Services.System\nimport qs.Services.UI', '''
   property int polls: 0
   property int values: 0
   Connections {
@@ -234,18 +239,42 @@ class ThermalSensors(unittest.TestCase):
         self.assertEqual(len(self.workers(fixture, 'python')), 1)
 
     def test_warnings_need_nothing_on_screen(self):
-        for covered in (False, True):
-            with self.subTest(covered=covered):
+        for cover in ('nothing', 'preview', 'own lock', 'other lock'):
+            with self.subTest(cover=cover):
                 fixture = system_stats(self)
                 path = sensor_file(fixture, 'temp1', 95000)
                 self.begin(fixture, self.row(path), shown=False)
-                fixture.call('cover', covered)
-                if covered:
+                fixture.call('cover', cover)
+                if cover != 'nothing':
                     fixture.call('display', True)
                 graphs = fixture.state()['graphs']
                 fixture.wait(lambda: fixture.state()['warnings'] == 1, 'the warning')
                 state = fixture.state()
                 self.assertEqual((state['reads'], state['graphs']), ([False, False, True], graphs), 'only the sensors are read')
+
+    def goes_on(self, fixture, what):
+        self.assertEqual(fixture.state()['reads'], [True, True, True], what)
+        graphs = fixture.state()['graphs']
+        fixture.wait(lambda: fixture.state()['graphs'] != graphs, f'new values {what}')
+
+    def test_a_lock_pauses_what_is_on_screen(self):
+        fixture = system_stats(self)
+        self.begin(fixture, self.row(sensor_file(fixture, 'temp1', 40000)))
+        for cover in ('preview', 'own lock', 'other lock'):
+            fixture.call('cover', cover)
+            self.assertEqual(fixture.state()['reads'], [False, False, True], cover)
+            self.polled(fixture, times=1)
+            fixture.call('cover', 'nothing')
+            self.goes_on(fixture, f'after the {cover}')
+
+    def test_a_lock_nobody_sees_any_more_pauses_nothing(self):
+        fixture = system_stats(self)
+        self.begin(fixture, self.row(sensor_file(fixture, 'temp1', 40000)))
+        fixture.call('cover', 'other lock')
+        self.assertEqual(fixture.state()['reads'], [False, False, True], 'locked')
+        # The unlock may have happened meanwhile, so what is visible has to go on.
+        fixture.call('cover', 'lost evidence')
+        self.goes_on(fixture, 'without evidence')
 
     def test_nothing_is_read_for_nobody(self):
         fixture = system_stats(self)
@@ -267,7 +296,7 @@ class ThermalSensors(unittest.TestCase):
         cpu = sensor_file(fixture, 'cpu/temp1_input', 50000)
         self.begin(fixture, f'T|/sys/devices/cpu|coretemp|temp2|100000||{core}|Core 0', f'F|/sys/devices/fan|fan|fan1|{fan}|', shown=False)
         fixture.call('warnings', False)
-        fixture.call('cover', True)
+        fixture.call('cover', 'own lock')
         fixture.call('cpu', cpu.parent)
         graphs = fixture.state()['graphs']
         fixture.call('log', True)
