@@ -14,7 +14,6 @@ import qs.Commons
 import qs.Modules.LockScreen
 import qs.Services.Keyboard
 import qs.Services.Locker
-import qs.Services.Media
 import qs.Services.Plugins
 import qs.Services.Theming
 import qs.Services.UI
@@ -25,8 +24,6 @@ ShellRoot {
   property bool _settingsReady: false
   property bool _i18nReady: false
   property var _uiComponent: null
-  // The spectrum runs for the lock UI only, and only as long as the lock does.
-  readonly property bool wantsSpectrum: _settingsReady && !client.terminal && Settings.data.general.enableLockScreenMediaControls && !Settings.data.general.compactLockScreen && Settings.data.audio.visualizerType !== "" && Settings.data.audio.visualizerType !== "none"
   readonly property bool ready: _settingsReady && _i18nReady && lockContext.pamReady && _uiComponent !== null
   property bool _defaultUi: true
   readonly property LockContext authContext: lockContext
@@ -45,6 +42,14 @@ ShellRoot {
     id: demoApi
     readonly property string pluginId: "demo-custom-lockscreen"
     readonly property var theme: pluginTheme.theme
+    readonly property var pluginSettings: demoSettings.values
+  }
+
+  DemoLockSettings {
+    id: demoSettings
+    configDir: Settings.configDir
+    evidenceDirectory: Settings.cacheDir + "plugin-settings-conflicts"
+    onSettledChanged: Qt.callLater(root.prepareUi)
   }
 
   LockWallpaper {
@@ -84,6 +89,10 @@ ShellRoot {
   function prepareUi() {
     if (!_settingsReady || !_i18nReady || _uiComponent !== null)
       return;
+    // The demo's settings say what it may show, so they come before it.
+    demoSettings.select(Settings.data.general.lockScreenPlugin);
+    if (!demoSettings.settled)
+      return;
     const builtinPath = Quickshell.shellDir + "/Modules/LockScreen/BuiltInLockScreen.qml";
     const selectedPath = _lockUiSource();
     var component = Qt.createComponent(selectedPath);
@@ -98,11 +107,6 @@ ShellRoot {
       _uiComponent = component;
     } else
       Logger.e("LockScreen", "Lock UI unavailable:", component.errorString());
-  }
-
-  SpectrumDemand {
-    label: "lockscreen"
-    needed: root.wantsSpectrum
   }
 
   on_SettingsReadyChanged: prepareUi()
@@ -196,14 +200,20 @@ ShellRoot {
 
   // Which bundled UI to render. lockScreenPlugin selects: "default" (or
   // empty) → BuiltInLockScreen; "demo-custom-lockscreen" (bare or
-  // composite-keyed) → the bundled plugin view. Anything else falls back
-  // to the built-in UI (third-party plugin lock screens are out of scope
-  // for the bundled locker, plan A.4).
+  // composite-keyed) → the bundled plugin view, once its settings are known.
+  // Anything else falls back to the built-in UI (third-party plugin lock
+  // screens are out of scope for the bundled locker, plan A.4).
   function _lockUiSource() {
-    var id = (Settings.data.general.lockScreenPlugin || "default").replace(/^[a-f0-9]{6}:/, "");
-    if (id === "demo-custom-lockscreen")
+    if (demoSettings.ready)
       return Quickshell.shellDir + "/builtin/plugins/demo-custom-lockscreen/LockScreenView.qml";
+    if (demoSettings.key !== "")
+      Logger.w("LockScreen", "No settings for the demo lock screen, using the built-in one:", demoSettings.error);
     return Quickshell.shellDir + "/Modules/LockScreen/BuiltInLockScreen.qml";
+  }
+
+  // What the selected lock UI is created with.
+  function uiProperties(context) {
+    return _defaultUi ? context : entryProperties.initialProperties("lockScreen", demoApi, context, entryProperties.contextNames("lockScreen"));
   }
 
   function _buildLockScreenApi() {
@@ -264,7 +274,7 @@ ShellRoot {
                 }),
                 lockScreenApi: root._buildLockScreenApi()
               };
-              const props = root._defaultUi ? context : entryProperties.initialProperties("lockScreen", demoApi, context, entryProperties.contextNames("lockScreen"));
+              const props = root.uiProperties(context);
               if (root._defaultUi)
                 props.passwordInput = passwordInput;
               var inst = root._uiComponent.createObject(uiWrapper, props) as Item;

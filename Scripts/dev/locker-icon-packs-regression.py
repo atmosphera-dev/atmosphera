@@ -86,7 +86,7 @@ class Profile:
 class Locker:
     """One run of the installed locker UI, up to the point where it would lock."""
 
-    def __init__(self, configs, profile, name):
+    def __init__(self, configs, profile, name, **environment):
         work = profile.work / name
         runtime = work / 'r'
         runtime.mkdir(parents=True, mode=0o700)
@@ -98,6 +98,7 @@ class Locker:
                    XDG_STATE_HOME=str(home / '.local/state'), XDG_RUNTIME_DIR=str(runtime), QT_QPA_PLATFORM='offscreen',
                    ATMOSPHERA_PAM_SERVICE='icon-packs-unused', ICON_PACKS_REPORTS=str(self.reports),
                    ATMOSPHERA_LOCK_ADAPTER=str(FIXTURES / 'locker-icon-packs-adapter.py'))
+        env.update(environment)
         with self.log.open('w') as log:
             self.process = subprocess.Popen(['qs', '--no-color', '-n', '-p', str(configs / 'atmosphera-lockscreen/icon-packs.qml')],
                                             env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)

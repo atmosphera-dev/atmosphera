@@ -6,6 +6,7 @@ import Quickshell
 import Quickshell.Services.Notifications
 import Quickshell.Wayland
 import "../../Helpers/NotificationActions.js" as NotificationActions
+import "../../Helpers/NotificationIntents.js" as NotificationIntents
 import "../../Helpers/PortalPaths.js" as PortalPaths
 import "../../Helpers/sha256.js" as Checksum
 import qs.Commons
@@ -386,6 +387,7 @@ Singleton {
       const previousHistory = entry.historyData;
       entry.historyData = Object.assign({}, data);
       keepSnapshot(entry.historyData, previousHistory);
+      withdrawReplacedRemoval(internalId, previousHistory, entry.historyData);
     }
     keepSnapshot(data, retained);
     entry.metadata.urgency = data.urgency;
@@ -1222,6 +1224,15 @@ Singleton {
     removal.destroy();
   }
 
+    // A removal was accepted for the content its row showed. A replacement
+    // under the same ID is a newer notification that nobody dismissed.
+    function withdrawReplacedRemoval(id, previous, current) {
+    if (!pendingRemovals[id] || NotificationIntents.sameContent(previous, current))
+    return;
+    settleHistoryRemoval(id);
+    historyRemovalWithdrawn(id);
+  }
+
     function finishHistoryRemoval(removal) {
     if (pendingRemovals[removal.notificationId] === removal)
     removeFromHistory(removal.notificationId);
@@ -1298,6 +1309,7 @@ Singleton {
 
     // Signals
     signal animateAndRemove(string notificationId)
+    signal historyRemovalWithdrawn(string notificationId)
 
     onDoNotDisturbChanged: {
     ToastService.showNotice(doNotDisturb ? I18n.tr("toast.do-not-disturb.enabled") : I18n.tr("toast.do-not-disturb.disabled"), doNotDisturb ? I18n.tr("toast.do-not-disturb.enabled-desc") : I18n.tr("toast.do-not-disturb.disabled-desc"), doNotDisturb ? "bell-off" : "bell");

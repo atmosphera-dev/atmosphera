@@ -68,9 +68,26 @@ Item {
     expectText("70%", "new hover uses current battery state");
   }
 
+  // Each row: hide when missing, hide when idle, missing, charged, shown.
+  function checkVisibility() {
+    const device = BatteryService.internal;
+    for (const [hideIfNotDetected, hideIfIdle, missing, charged, shown] of [
+           [false, true, false, true, false], [false, true, false, false, true], [false, true, true, false, true],
+           [true, false, false, true, true], [true, false, true, false, false], [true, true, false, true, false],
+           [false, false, false, true, true]]) {
+      BatteryService.internal = missing ? null : device;
+      BatteryService.charged = charged;
+      widget.widgetSettings = {hideIfNotDetected, hideIfIdle};
+      if (widget.visible !== shown || widget.opacity !== (shown ? 1 : 0))
+        throw new Error(`visibility ${[hideIfNotDetected, hideIfIdle, missing, charged]}: expected ${shown}`);
+    }
+    BatteryService.internal = device;
+  }
+
   function runTest() {
     try {
       checkTooltipEvents();
+      checkVisibility();
       console.info("PASS battery tooltip events");
       Qt.quit();
     } catch (error) {
@@ -92,7 +109,7 @@ class BatteryTooltipEventsTest(unittest.TestCase):
     def singleton(self, root, name, body):
         self.write(root, name, f'pragma Singleton\nimport QtQuick\nQtObject {{\n{body}\n}}')
 
-    def test_tooltip_follows_internal_and_bluetooth_battery_changes(self):
+    def test_tooltip_and_visibility_follow_battery_changes(self):
         with tempfile.TemporaryDirectory(prefix='battery-') as directory:
             root = Path(directory)
             self.singleton(root, 'Commons/BarWidgetRegistry.qml', '''
@@ -110,7 +127,8 @@ function isDeviceReady(device) { return !!device; }
 function isDevicePresent(device) { return !!device; }
 function getPercentage(device) { return device.percentage; }
 function isCharging(device) { return false; }
-function isCharged(device) { return false; }
+property bool charged: false
+function isCharged(device) { return charged; }
 function isPluggedIn(device) { return false; }
 function isUnderpowered(device) { return false; }
 function isLowBattery(device) { return false; }
@@ -169,6 +187,9 @@ Item {
             widget = (ROOT / 'Modules/Bar/Widgets/Battery.qml').read_text()
             self.write(root, 'Modules/Bar/Widgets/Battery.qml',
                        widget.replace('import qs.Services.Networking\n', '').replace('MouseArea {', 'FixtureHover {'))
+            helper = ROOT / 'Helpers/BatteryVisibility.js'
+            if helper.exists():
+                self.write(root, 'Helpers/BatteryVisibility.js', helper.read_text())
             self.write(root, 'shell.qml', SHELL)
             result = subprocess.run(['qs', '--no-color', '-p', str(root / 'shell.qml')],
                                     env=dict(os.environ, QT_QPA_PLATFORM='offscreen'),

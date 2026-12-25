@@ -195,7 +195,8 @@ def main():
     (shell / 'Services/Control/HooksService.qml').write_text('pragma Singleton\nimport QtQuick\nQtObject {}\n')
     (shell / 'Services/Locker/LockerService.qml').write_text('pragma Singleton\nimport QtQuick\nQtObject { '
         'property bool contractAvailable: true; property string contractOwner: ":1.10"; '
-        'property var contractObservations: ({}); property var reply: null; property int queries: 0; signal sessionUnlocked; '
+        'property var contractObservations: ({}); '
+        'function contractObservation(request, owner) { return contractObservations[request]?.[owner] || null; } property var reply: null; property int queries: 0; signal sessionUnlocked; '
         'property bool sessionObserved: false; property int observes: 0; '
         'function queryContract(id, complete) { queries++; reply = complete; } function observeSession(id) { observes++; } }\n')
     (shell / 'shell.qml').write_text(ROOT)

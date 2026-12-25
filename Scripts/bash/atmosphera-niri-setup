@@ -48,12 +48,6 @@ echo "Installed: ${NIRI_DIR}/atmosphera.kdl"
 echo "Composed: ${SESSION_FILE}"
 
 if [ "$SYSTEMD_ROUTE" = yes ]; then
-  echo "Systemd route: shell supervised via niri.service -> atmosphera.service"
-else
-  echo "Spawn route: shell started by niri's spawn-at-startup"
-fi
-
-if [ "$SYSTEMD_ROUTE" = yes ]; then
   echo "Boot note: the shell starts via systemd (niri.service wants"
   echo "atmosphera.service). No niri config changes needed."
 else

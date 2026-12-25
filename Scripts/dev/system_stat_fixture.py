@@ -27,8 +27,9 @@ def system_stats(test):
     context = service_fixture('system-stats')
     fixture = context.__enter__()
     test.addCleanup(context.__exit__, None, None, None)
-    if (ROOT / 'Services/System/DiskUsageSampler.qml').exists():
-        fixture.copy('Services/System/DiskUsageSampler.qml')
+    for name in ('DiskUsageSampler', 'SystemStatDemand'):
+        if (ROOT / f'Services/System/{name}.qml').exists():
+            fixture.copy(f'Services/System/{name}.qml')
     fixture.copy('Services/System/SystemStatService.qml', 'Services/Hardware/HardwareHealthService.qml',
                  'Scripts/python/src/hardware/thermal-history-logger.py')
     fixture.write('Commons/Settings.qml', singleton(SETTINGS, 'import QtQuick\nimport Quickshell'))

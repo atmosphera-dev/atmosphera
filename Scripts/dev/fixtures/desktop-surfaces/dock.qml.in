@@ -1,0 +1,145 @@
+  Loader {
+    id: surfaceDock
+    active: Settings.isLoaded
+    sourceComponent: Dock {}
+  }
+  DockMenu {
+    id: surfacePinMenu
+  }
+  Component {
+    id: surfaceWindow
+    QtObject {
+      property string appId
+      property string title: appId
+      property var screens: []
+      signal closed
+      function activate() {
+      }
+      function close() {
+      }
+    }
+  }
+  QtObject {
+    id: surfaceOtherScreen
+    readonly property string name: "elsewhere"
+  }
+  property var surfaceBrowser: null
+
+  function floatingDock() {
+    return surfaceDock.item?.item?.instances?.[0] ?? null;
+  }
+
+  function attachedDock() {
+    return PanelService.getPanel("staticDockPanel", surfaceScreen, false);
+  }
+
+  function dockWindowShown() {
+    return Array.from(floatingDock().data).some(child => child?.item?.slideDistance !== undefined && child.item.visible);
+  }
+
+  // What each dock offers: the floating one, then the attached one.
+  function dockRows() {
+    return [floatingDock(), attachedDock()].map(dock => Array.from(dock.dockApps).map(row => [row.type, row.appId, Array.from(row.toplevels).length]));
+  }
+
+  function openWindows(...appIds) {
+    FixtureToplevels.toplevels.values = appIds.map(appId => surfaceWindow.createObject(shellRoot, {
+                                                                                         appId: appId,
+                                                                                         screens: [surfaceScreen]
+                                                                                       }));
+    return FixtureToplevels.toplevels.values[0];
+  }
+
+  function surfacesReady() {
+    return !!floatingDock() && !!attachedDock() && !!DesktopEntries.byId("zen-browser-bin");
+  }
+
+  function surfaceSteps() {
+    const pin = "zen-browser-bin", launcher = [["pinned", pin, 0]], running = [["pinned-running", pin, 1]];
+    const pins = () => Array.from(Settings.data.dock.pinnedApps);
+    return [
+      {
+        name: "no rows and no launcher leave the floating dock closed",
+        actual: dockWindowShown,
+        expected: false
+      },
+      {
+        name: "an enabled launcher opens the floating dock without any row",
+        act: () => Settings.data.dock.showLauncherIcon = true,
+        actual: dockWindowShown,
+        expected: true
+      },
+      {
+        name: "a pin whose window is on another output keeps its launcher in both docks",
+        act: () => {
+          Settings.data.dock.showLauncherIcon = false;
+          surfaceBrowser = openWindows("zen");
+          surfaceBrowser.screens = [surfaceOtherScreen];
+          Settings.data.dock.pinnedApps = [pin];
+        },
+        actual: dockRows,
+        expected: [launcher, launcher]
+      },
+      {
+        name: "the window moving here reaches both docks",
+        act: () => surfaceBrowser.screens = [surfaceScreen],
+        actual: dockRows,
+        expected: [running, running]
+      },
+      {
+        name: "the window moving away leaves the launcher in both docks",
+        act: () => surfaceBrowser.screens = [surfaceOtherScreen],
+        actual: dockRows,
+        expected: [launcher, launcher]
+      },
+      {
+        name: "the menu offers Unpin for the pinned app's alias",
+        actual: () => surfacePinMenu.isAppPinned("zen"),
+        expected: true
+      },
+      {
+        name: "Unpin on the alias removes the pin",
+        act: () => surfacePinMenu.toggleAppPin("zen"),
+        actual: () => [pins(), surfacePinMenu.isAppPinned("zen")],
+        expected: [[], false]
+      },
+      {
+        name: "Pin on the alias stores the desktop file name",
+        act: () => surfacePinMenu.toggleAppPin("zen"),
+        actual: () => [pins(), surfacePinMenu.isAppPinned("zen")],
+        expected: [[pin], true]
+      },
+      {
+        name: "separate windows of an unpinned app stay separate",
+        act: () => {
+          Settings.data.dock.pinnedApps = [];
+          openWindows("app", "app");
+        },
+        actual: dockRows,
+        expected: [[["running", "app", 1], ["running", "app", 1]], [["running", "app", 1], ["running", "app", 1]]]
+      },
+      {
+        name: "grouping puts them in one row",
+        act: () => Settings.data.dock.groupApps = true,
+        actual: dockRows,
+        expected: [[["running", "app", 2]], [["running", "app", 2]]]
+      },
+      {
+        name: "each dock keeps its own place in the group until the group is gone",
+        act: () => floatingDock().setGroupCycle("app", 1),
+        actual: () => [floatingDock().groupCycleIndices, attachedDock().groupCycleIndices],
+        expected: [
+          {
+            app: 1
+          },
+          {}
+        ]
+      },
+      {
+        name: "closing the group forgets it",
+        act: () => openWindows("other"),
+        actual: () => floatingDock().groupCycleIndices,
+        expected: {}
+      }
+    ];
+  }

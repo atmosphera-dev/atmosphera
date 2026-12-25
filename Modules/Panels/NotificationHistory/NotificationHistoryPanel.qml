@@ -777,12 +777,23 @@ SmartPanel {
                       }
                     }
 
+                    function restoreRow() {
+                      notificationDelegate.isSwiping = false;
+                      notificationDelegate.swipeOffset = 0;
+                      notificationDelegate.opacity = 1;
+                      notificationDelegate.isRemoving = false;
+                    }
+
                     onVisibleChanged: {
-                      if (!visible) {
-                        notificationDelegate.isSwiping = false;
-                        notificationDelegate.swipeOffset = 0;
-                        notificationDelegate.opacity = 1;
-                        notificationDelegate.isRemoving = false;
+                      if (!visible)
+                        restoreRow();
+                    }
+
+                    Connections {
+                      target: NotificationService
+                      function onHistoryRemovalWithdrawn(id) {
+                        if (id === notificationDelegate.notificationId)
+                          notificationDelegate.restoreRow();
                       }
                     }
 

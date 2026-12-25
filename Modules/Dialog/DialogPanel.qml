@@ -102,7 +102,7 @@ PanelWindow {
   function writeReply(text) {
     if (!replyPath)
       return;
-    Quickshell.execDetached(["sh", "-c", "printf '%s' \"$1\" > \"$2\"", "dialog-reply", text, replyPath]);
+    DialogService.sendReply(replyPath, text);
     replyPath = "";
   }
 

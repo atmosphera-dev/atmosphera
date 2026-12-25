@@ -66,6 +66,26 @@ ShellRoot {
                                                                                                 }], ["removal of a swiped row that was filtered away", () => !probe.history("filtered"), () => {
                                                                                                   probe.check(probe.history("direct") && probe.history("kept") && probe.history("later"), "no other row is removed");
                                                                                                   root.content.currentRange = 1;
+                                                                                                }], ["a swiped row", () => root.delegateFor("later")?.visible, () => {
+                                                                                                  // The swipe joins this request, so its replacement arrives in time.
+                                                                                                  NotificationService.requestHistoryRemoval(probe.history("later").id, 5000);
+                                                                                                  root.swipe("later");
+                                                                                                  probe.send({
+                                                                                                               do: "notify",
+                                                                                                               summary: "newer",
+                                                                                                               replaces: probe.nativeId("later")
+                                                                                                             });
+                                                                                                  probe.send({
+                                                                                                               do: "notify",
+                                                                                                               summary: "marker"
+                                                                                                             });
+                                                                                                }], ["its replacement", () => probe.history("newer") && probe.history("marker"), () => {
+                                                                                                  // Asked for last, with the same delay: once it is gone, the swiped row's turn has passed.
+                                                                                                  NotificationService.requestHistoryRemoval(probe.history("marker").id, 5000);
+                                                                                                }], ["the end of both delays", () => !probe.history("marker"), () => {
+                                                                                                  probe.check(!!probe.history("newer"), "a replacement outlives the swipe of what it replaced");
+                                                                                                  const row = root.delegateFor("newer");
+                                                                                                  probe.check(row?.height > 0 && row.opacity === 1 && row.swipeOffset === 0, "the replacement is shown in its row");
                                                                                                 }], ["rows of today", () => root.delegateFor("direct")?.visible, () => {
                                                                                                   const id = probe.history("direct").id;
                                                                                                   root.swipe("direct");

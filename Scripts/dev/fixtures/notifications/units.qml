@@ -38,6 +38,47 @@ ShellRoot {
     equal([Intents.isUnread(1, undefined), Intents.isUnread(new Date(NaN), 0), Intents.isUnread(undefined, 0)], [true, false, false], "a missing mark or instant");
   }
 
+  function testSameContent() {
+    const row = {
+      summary: "Copying",
+      body: "1 of 2",
+      appName: "Files",
+      urgency: 1,
+      iconName: "folder",
+      originalImage: "",
+      actionsJson: "[]"
+    };
+    const changed = fields => Intents.sameContent(row, Object.assign({}, row, fields));
+    equal([changed({}), changed({
+                                  progress: 0.5,
+                                  cachedImage: "/a.png",
+                                  imageState: "ready"
+                                })], [true, true], "display state does not make a newer notification");
+    equal([
+            {
+              summary: "Copied"
+            },
+            {
+              body: "2 of 2"
+            },
+            {
+              appName: "Other"
+            },
+            {
+              urgency: 2
+            },
+            {
+              iconName: "check"
+            },
+            {
+              originalImage: "/b.png"
+            },
+            {
+              actionsJson: "[1]"
+            }
+          ].map(changed), [false, false, false, false, false, false, false], "each field the sender changes does");
+  }
+
   function testRules() {
     const good = {
       pattern: "mail",
@@ -145,6 +186,7 @@ ShellRoot {
     try {
     testCurrentAction();
     testUnread();
+    testSameContent();
     testDates();
     testRules();
     testRuleIdentity();
