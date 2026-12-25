@@ -15,6 +15,7 @@ import time
 from xml.sax.saxutils import escape
 
 from fixture_profile import without_shell_overrides
+from fixture_resources import FixtureResources, settle_child, stop_service
 from qml_probe import inject_probe, probe_owner_path
 from plugin_core_probe import store_diagnostic
 from workspace_guard import check_execution_paths
@@ -273,18 +274,9 @@ class Probe:
                 log = cleanup.enter_context((self.work / log_name).open("w"))
                 proc = subprocess.Popen(argv, env=dict(self.env, **(extra_env or {})), stdout=log if stdout is None else stdout, stderr=log, text=True)
 
-                def stop():
-                    if proc.poll() is None:
-                        proc.terminate()
-                        try:
-                            proc.wait(timeout=5)
-                        except subprocess.TimeoutExpired:
-                            proc.kill()
-                            proc.wait(timeout=5)
-                    if proc.stdout:
-                        proc.stdout.close()
-
-                cleanup.callback(stop)
+                if proc.stdout:
+                    cleanup.callback(proc.stdout.close)
+                cleanup.callback(stop_service, log_name.removesuffix(".log"), proc)
                 return proc
 
             daemon = launch(["dbus-daemon", "--nofork", f"--config-file={bus_conf}", "--print-address=1"],
@@ -314,12 +306,9 @@ class Probe:
                     time.sleep(0.2)
                 else:
                     raise RuntimeError("private portal frontend did not acquire its name")
-            try:
+            with FixtureResources() as resources:
+                resources.defer(settle_child, name + " shell", self.proc, request=lambda: self.action("quit"))
                 yield
-            finally:
-                if self.proc.poll() is None:
-                    self.action("quit")
-                    self.proc.wait(timeout=10)
 
     def versions(self, *expected):
         actual = sorted(path.name for path in self.install.iterdir() if (path / "manifest.json").is_file())

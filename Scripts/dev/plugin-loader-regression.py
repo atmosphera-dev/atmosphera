@@ -108,6 +108,7 @@ import time
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from fixture_resources import end_process_group
 from guest_profile import activate_profile, profile_argument
 from plugin_core_probe import LEGACY_LOADER_ROOT
 from plugin_construction_fixture import observe_entry
@@ -348,6 +349,14 @@ def shell_command(path, env, watchdog):
 """)
     return ["timeout", "--kill-after=5s", str(watchdog), "dbus-run-session",
             "--config-file=" + str(config), "--", "qs", "-n", "-p", str(path)]
+
+
+def end_shell(name, proc, failures):
+    """Stop a case's shell. A bad ending is one more failure of the case; its log is still checked."""
+    try:
+        end_process_group(name, proc)
+    except RuntimeError as error:
+        failures.append(str(error))
 
 
 def case_core(source, output, runtime, failures):
@@ -694,13 +703,7 @@ def case_sites(source, output, runtime, failures, profile_path):
                 wait_for(lambda t, pid=pid: fx_completed(t, "settings", [pid]), 30)
                 time.sleep(2)
     finally:
-        if proc.poll() is None:
-            os.killpg(proc.pid, signal.SIGTERM)
-            try:
-                proc.wait(20)
-            except subprocess.TimeoutExpired:
-                os.killpg(proc.pid, signal.SIGKILL)
-                proc.wait()
+        end_shell("sites shell", proc, failures)
         logf.close()
 
     log = log_text()
@@ -934,13 +937,7 @@ def case_instances(source, output, runtime, failures):
                      and saved_entries()[1].get("instanceSettings", {}).get("counter") == 1, 90)
             time.sleep(3)
     finally:
-        if proc.poll() is None:
-            os.killpg(proc.pid, signal.SIGTERM)
-            try:
-                proc.wait(20)
-            except subprocess.TimeoutExpired:
-                os.killpg(proc.pid, signal.SIGKILL)
-                proc.wait()
+        end_shell("instances shell", proc, failures)
         logf.close()
 
     log = log_text()
@@ -1205,22 +1202,6 @@ def state_main_starts(text):
             if r.get("id") == STATE_FIXTURE and r.get("entry") == "main" and r.get("phase") == "completed"]
 
 
-def stop_group(proc, seconds=20):
-    """End the shell and everything it started. The first process ends before the shell does,
-    and the next start is refused while the old shell still runs."""
-    for sent in (signal.SIGTERM, signal.SIGKILL):
-        end = time.time() + seconds
-        try:
-            os.killpg(proc.pid, sent)
-            while time.time() < end:
-                proc.poll()
-                os.killpg(proc.pid, 0)
-                time.sleep(.1)
-        except ProcessLookupError:
-            break
-    proc.wait()
-
-
 def run_state_shell(shell_qml, profile_dir, state_dir, niri_sock, log_path, ready):
     """Start the shell with the case's state dir; stop it once ready(log) holds."""
     env = qs_env(profile_dir, niri_sock)
@@ -1229,7 +1210,7 @@ def run_state_shell(shell_qml, profile_dir, state_dir, niri_sock, log_path, read
     proc = subprocess.Popen(
         shell_command(shell_qml, env, STATE_WATCHDOG),
         cwd=profile_dir, env=env, stdout=logf, stderr=subprocess.STDOUT, start_new_session=True)
-    reached = False
+    reached, failures = False, []
     try:
         end = time.time() + STATE_WATCHDOG - 30
         while time.time() < end:
@@ -1241,9 +1222,10 @@ def run_state_shell(shell_qml, profile_dir, state_dir, niri_sock, log_path, read
             time.sleep(1)
         time.sleep(2)  # the last state write is a detached process; let it land
     finally:
-        stop_group(proc)
+        end_shell("state shell", proc, failures)
         logf.close()
-    return {"reached": reached, "shell_exit": proc.returncode, "log": log_path.read_text(errors="replace")}
+    return {"reached": reached, "shell_exit": proc.returncode, "failures": failures,
+            "log": log_path.read_text(errors="replace")}
 
 
 def case_state(source, output, runtime, failures):
@@ -1260,6 +1242,7 @@ def case_state(source, output, runtime, failures):
     def expect_runs(name, n, run, corrupt=False):
         log = run["log"]
         pairs = state_bar_pairs(log)
+        failures.extend(f"{name}: {failure}" for failure in run["failures"])
         if not run["reached"]:
             failures.append(f"{name}: shell did not reach starts {n} with the state file on disk")
         if pairs != {(0, n), (1, n)}:

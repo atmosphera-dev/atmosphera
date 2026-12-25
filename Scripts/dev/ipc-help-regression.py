@@ -34,6 +34,8 @@ import sys
 import time
 from pathlib import Path
 
+from fixture_resources import run_probe
+
 SCRIPT_DIR = Path(__file__).resolve().parent
 PROBE_SRC = SCRIPT_DIR / "fixtures" / "i18n-help-probe.qml"
 PROBE_NAME = "i18n-help-probe.qml"
@@ -91,7 +93,7 @@ def case_source(source, failures, notes):
         failures.append("no translation file carries the key — fixture drift?")
 
 
-def _run_probe(source, output, language):
+def _run_probe(source, output, language, failures):
     case_dir = output / f"i18n-{language or 'en'}"
     if case_dir.exists():
         shutil.rmtree(case_dir)
@@ -118,10 +120,12 @@ def _run_probe(source, output, language):
         "ATMOSPHERA_DEBUG": "0",
         "PROBE_EXPECT_LANG": language or "",
     })
-    proc = subprocess.run(["dbus-run-session", "--", "qs", "-p", str(shell_dir / PROBE_NAME)],
-                          env=env, capture_output=True, text=True, timeout=90)
-    log = proc.stdout + proc.stderr
-    (case_dir / "run.log").write_text(log)
+    log, failure = run_probe(f"I18n probe ({language or 'en'})",
+                             ["dbus-run-session", "--", "qs", "-p", str(shell_dir / PROBE_NAME)],
+                             case_dir / "run.log", env=env, timeout=90)
+    if failure:
+        failures.append(failure)
+    failures.extend(line for line in log.splitlines() if "I18NHELP|FAIL|" in line)
     text = None
     lang_seen = None
     for line in log.splitlines():
@@ -139,7 +143,7 @@ def case_vm_i18n(source, output, failures):
         if shutil.which(tool) is None:
             raise Blocked(f"missing tool: {tool}")
     for lang, label in (("", "en"), ("de", "de")):
-        text, lang_seen = _run_probe(source, output, lang)
+        text, lang_seen = _run_probe(source, output, lang, failures)
         if text is None:
             failures.append(f"I18n consumer ({label}) never reported (see i18n-*/run.log)")
             continue

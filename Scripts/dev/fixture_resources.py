@@ -1,5 +1,7 @@
 """Lexical ownership for regression-driver resources and teardown evidence."""
 from functools import partial
+import os
+import signal
 import subprocess
 import threading
 import time
@@ -9,12 +11,35 @@ from pathlib import Path
 from guest_profile import protect_owned_process
 
 
+def child_failure(name, returncode, *, timed_out=False):
+    """What went wrong with the end of a child that ends by itself, or None after status 0."""
+    if timed_out:
+        return f'{name} did not end in time (exit status {returncode})'
+    if returncode != 0:
+        return f'{name} ended with exit status {returncode}'
+    return None
+
+
 def require_success(name, returncode, *, timed_out=False):
     """Raise unless a child that ends by itself did so with status 0."""
-    if timed_out:
-        raise RuntimeError(f'{name} did not end in time (exit status {returncode})')
-    if returncode != 0:
-        raise RuntimeError(f'{name} ended with exit status {returncode}')
+    failure = child_failure(name, returncode, timed_out=timed_out)
+    if failure:
+        raise RuntimeError(failure)
+
+
+def run_probe(name, argv, log_path, *, env, timeout):
+    """Run a probe that ends by itself. Return its log and what went wrong with its end, if anything."""
+    def text(output):
+        return output.decode(errors='replace') if isinstance(output, bytes) else output or ''
+
+    try:
+        done = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=timeout)
+        failure = child_failure(name, done.returncode)
+    except subprocess.TimeoutExpired as error:
+        done, failure = error, child_failure(name, None, timed_out=True)
+    log = text(done.stdout) + text(done.stderr)
+    log_path.write_text(log)
+    return log, failure
 
 
 def settle_child(name, process, *, request=None, timeout=10):
@@ -65,6 +90,70 @@ def stop_service(name, process, *, timeout=5):
         process.kill()
         process.wait(timeout=timeout)
         raise RuntimeError(f'{name} did not stop when it was told to') from None
+
+
+def group_members(group):
+    """The processes of a group that still run. One that has ended but wasn't reaped yet doesn't count.
+
+    A shell whose first thread has ended also shows as a zombie, but its other threads still hold its files.
+    """
+    members = []
+    for entry in Path('/proc').iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            fields = (entry / 'stat').read_text().rsplit(')', 1)[1].split()
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        state, owner, threads = fields[0], int(fields[2]), int(fields[17])
+        if owner == group and (state not in 'ZX' or threads > 1):
+            members.append(int(entry.name))
+    return members
+
+
+def _wait_for_group(process, timeout):
+    deadline = time.monotonic() + timeout
+    while process.poll() is None or group_members(process.pid):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(.05)
+    return True
+
+
+def stopped_shell_failure(name, returncode):
+    """What went wrong with a shell that was ended by a signal, or None.
+
+    The signal ends the first process itself, or its wrapper reports it as 128 + 15.
+    """
+    if returncode in (0, -signal.SIGTERM, 128 + signal.SIGTERM):
+        return None
+    return f'{name} ended with exit status {returncode}'
+
+
+def end_process_group(name, process, *, timeout=20):
+    """End a shell, started in its own session, that runs until its owner is done with it.
+
+    Returns when no process of its group is left: the first one ends before the shell behind it does, and a new
+    shell is refused while the old one runs. It failed if it was already gone, ignored the signal, or crashed.
+    """
+    gone = process.poll() is not None
+    for sent in (signal.SIGTERM, signal.SIGKILL):
+        if not gone or group_members(process.pid):
+            try:
+                os.killpg(process.pid, sent)
+            except ProcessLookupError:
+                pass
+        if _wait_for_group(process, timeout):
+            break
+    else:
+        raise RuntimeError(f'{name} is still running after it was killed: {group_members(process.pid)}')
+    if gone:
+        raise RuntimeError(f'{name} ended on its own with exit status {process.returncode}')
+    if sent == signal.SIGKILL:
+        raise RuntimeError(f'{name} did not stop when it was told to')
+    failure = stopped_shell_failure(name, process.returncode)
+    if failure:
+        raise RuntimeError(failure)
 
 
 class OwnedChild:

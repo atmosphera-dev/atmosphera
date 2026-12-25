@@ -13,6 +13,7 @@ import tempfile
 import time
 
 from fixture_profile import without_shell_overrides
+from fixture_resources import FixtureResources, settle_child
 from plugin_core_probe import FIXTURES, copy_shell_tree, manifest, parse_guest_args, put_json, require
 
 
@@ -298,7 +299,8 @@ def check(source, output, work, session_env):
                         f"panel began closing before its editor was opened, or closure dismissed the editor: {closed}")
                 print("CLOSE_SOURCE_PASS: editor was already opened when panel closure began and stayed open", flush=True)
 
-            try:
+            with FixtureResources() as resources:
+                resources.defer(settle_child, "menu shell", process, request=lambda: call("quit"), timeout=95)
                 if close_source_only:
                     check_close_source()
                     return
@@ -455,12 +457,6 @@ def check(source, output, work, session_env):
 
                 if baseline:
                     require(not missing, f"M3 host-owned rows missing after a real plugin right-click: {missing}")
-            finally:
-                if process.poll() is None:
-                    try:
-                        call("quit")
-                    finally:
-                        process.wait(timeout=95)
 
 
 if __name__ == "__main__":

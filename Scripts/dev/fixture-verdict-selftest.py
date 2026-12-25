@@ -20,9 +20,11 @@ from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-
+from fixture_profile import without_shell_overrides  # noqa: E402
 from fixture_receipts import case_verdict, receipt_run, receipt_scope, stage_progress, stage_receipt  # noqa: E402
-from fixture_resources import FixtureResources, OwnedChild, require_success, settle_child, stop_service  # noqa: E402
+from fixture_resources import (  # noqa: E402
+    FixtureResources, OwnedChild, end_process_group, group_members, require_success, run_probe, settle_child,
+    stop_service, stopped_shell_failure)
 
 RUNNERS = {
     'launcher-guard-pointer': 'result.json', 'launcher-paste-handoff': 'result.json',
@@ -43,14 +45,16 @@ def load(name):
     return module
 
 
-def child(code=0, *, waits_for=None, ignores_term=False):
-    """A process that ends with code, once the file it waits for exists."""
+def child(code=0, *, waits_for=None, ignores_term=False, term_status=None):
+    """A process that leads its own group and ends with code, once the file it waits for exists."""
+    on_term = 'signal.SIG_IGN' if ignores_term else f'lambda *_: sys.exit({term_status})'
     script = ('import pathlib, signal, sys, time\n'
-              + ('signal.signal(signal.SIGTERM, signal.SIG_IGN)\n' if ignores_term else '')
+              + (f'signal.signal(signal.SIGTERM, {on_term})\n' if ignores_term or term_status is not None else '')
               + 'print("ready", flush=True)\n'
               + (f'while not pathlib.Path({str(waits_for)!r}).exists(): time.sleep(.01)\n' if waits_for else '')
               + f'sys.exit({code})\n')
-    process = subprocess.Popen([sys.executable, '-u', '-c', script], stdout=subprocess.PIPE, text=True)
+    process = subprocess.Popen([sys.executable, '-u', '-c', script], stdout=subprocess.PIPE, text=True,
+                               start_new_session=True)
     process.stdout.readline()
     process.stdout.close()
     return process
@@ -113,6 +117,72 @@ class ChildTests(WorkTest):
         with self.assertRaisesRegex(RuntimeError, 'did not stop'):
             stop_service('service', process, timeout=.5)
         self.assertIsNotNone(process.poll())
+
+    def test_shell_ended_by_its_owner(self):
+        for status in (None, 0, 143):
+            with self.subTest(status=status):
+                end_process_group('shell', child(waits_for=self.leave, term_status=status))
+        with self.assertRaisesRegex(RuntimeError, 'exit status 139'):
+            end_process_group('shell', child(waits_for=self.leave, term_status=139))
+        process = child(waits_for=self.leave, ignores_term=True)
+        with self.assertRaisesRegex(RuntimeError, 'did not stop'):
+            end_process_group('shell', process, timeout=.5)
+        self.assertIsNotNone(process.poll())
+        for status in (0, 23):
+            process = child(status)
+            process.wait(timeout=30)
+            with self.subTest(gone=status), self.assertRaisesRegex(RuntimeError, 'ended on its own'):
+                end_process_group('shell', process)
+
+    def test_nothing_of_a_stopped_shell_is_left(self):
+        # The first process ends at once; the shell behind it needs a moment longer, or refuses to end.
+        shell = ('import pathlib, signal, sys, time\n'
+                 'def leave(*_):\n    time.sleep(1); sys.exit(0)\n'
+                 'signal.signal(signal.SIGTERM, signal.SIG_IGN if sys.argv[2] == "refuses" else leave)\n'
+                 'pathlib.Path(sys.argv[1]).touch()\ntime.sleep(600)')
+        wrapper = 'import subprocess, sys, time; subprocess.Popen([sys.executable, "-c", *sys.argv[1:]]); time.sleep(600)'
+        for manner, timeout, failure in (('leaves', 30, None), ('refuses', 2, 'did not stop')):
+            ready = self.work / manner
+            process = subprocess.Popen([sys.executable, '-c', wrapper, shell, str(ready), manner], start_new_session=True)
+            while not ready.exists():
+                self.assertIsNone(process.poll())
+            self.assertEqual(len(group_members(process.pid)), 2)
+            with self.subTest(manner=manner):
+                if failure:
+                    with self.assertRaisesRegex(RuntimeError, failure):
+                        end_process_group('shell', process, timeout=timeout)
+                else:
+                    end_process_group('shell', process, timeout=timeout)
+                self.assertEqual(group_members(process.pid), [])
+
+    def test_shell_whose_first_thread_has_ended_still_runs(self):
+        script = ('import ctypes, pathlib, threading, time\n'
+                  f'def work():\n    while not pathlib.Path({str(self.leave)!r}).exists(): time.sleep(.01)\n'
+                  'threading.Thread(target=work).start()\nctypes.CDLL(None).pthread_exit(None)')
+        process = subprocess.Popen([sys.executable, '-c', script], start_new_session=True)
+        state = Path(f'/proc/{process.pid}/stat')
+        while state.read_text().rsplit(')', 1)[1].split()[0] != 'Z':
+            pass
+        self.assertEqual(group_members(process.pid), [process.pid])
+        self.leave.touch()
+        process.wait(timeout=30)
+        self.assertEqual(group_members(process.pid), [])
+
+    def test_status_of_a_stopped_shell(self):
+        for status in (0, -15, 143):
+            self.assertIsNone(stopped_shell_failure('shell', status))
+        for status in (1, -9, -11, 124, 137, None):
+            self.assertIn(str(status), stopped_shell_failure('shell', status))
+
+    def test_probe_log_is_kept_whatever_happens(self):
+        for body, timeout, expected in (('', 30, None), ('sys.exit(23)', 30, 'exit status 23'),
+                                        ('time.sleep(600)', 5, 'did not end in time')):
+            with self.subTest(body=body):
+                script = f'import sys, time; print("seen", flush=True); {body}'
+                log, failure = run_probe('probe', [sys.executable, '-c', script], self.work / 'run.log',
+                                         env=without_shell_overrides(), timeout=timeout)
+                self.assertEqual((log, (self.work / 'run.log').read_text()), ('seen\n', 'seen\n'))
+                self.assertIn(expected, failure) if expected else self.assertIsNone(failure)
 
     def test_owned_child_is_settled_once(self):
         for during in (True, False):
@@ -416,7 +486,7 @@ class ChooserRunTests(WorkTest):
             (self.work / name).mkdir()
         profile = SimpleNamespace(runtime=self.work / 'runtime', evidence=self.work / 'evidence')
         with patch.multiple(chooser, enter=lambda: None, guest=lambda: None, exact_source=lambda _path: True,
-                            current_profile=lambda: profile, profile_env=lambda _path: dict(os.environ)):
+                            current_profile=lambda: profile, profile_env=lambda _path: without_shell_overrides()):
             yield chooser, chooser.Run.session(source, 'run', collect=collect)
 
     def assert_verdict(self, passed):
@@ -453,6 +523,137 @@ class ChooserRunTests(WorkTest):
         with self.chooser_run() as (_, session), self.assertRaisesRegex(AssertionError, 'case'), session as run:
             run.check('case', False)
         self.assertEqual(self.assert_verdict(False)['cases'][0]['case'], 'case')
+
+
+class ProbeRunnerTests(WorkTest):
+    """The runners that judge a probe's log, with programs on PATH that print a good log and then end badly."""
+    ENDINGS = ((0, True), (23, False))
+
+    def programs(self, **scripts):
+        folder = self.work / 'bin'
+        folder.mkdir(exist_ok=True)
+        for name, script in scripts.items():
+            path = folder / name.replace('_', '-')
+            path.write_text(f'#!{sys.executable}\n{script}\n')
+            path.chmod(0o755)
+        return dict(without_shell_overrides(), PATH=f'{folder}:{os.environ["PATH"]}')
+
+    def probe(self, *lines, status=0, stalls=False):
+        """A session wrapper that prints these lines itself instead of starting the probe."""
+        return self.programs(qs='', dbus_run_session='import sys, time\n'
+                             + ''.join(f'print({line!r}, flush=True)\n' for line in lines)
+                             + ('time.sleep(600)\n' if stalls else '') + f'sys.exit({status})')
+
+    def settings_leg(self, *lines, **ending):
+        module = load('settings-regression')
+        folder = Path(tempfile.mkdtemp(dir=self.work))
+        with patch.object(module, 'PROBE_DEADLINE_S', 2 if ending.get('stalls') else 60):
+            return module.run_probe_leg(folder, self.probe(*lines, **ending), 'run.log')
+
+    def test_settings_probe(self):
+        good = ('PROBE|READY|{}', 'PROBE|SAVED|{}', 'PROBE|DONE|{"bar.position": "top"}')
+        self.assertEqual(self.settings_leg(*good)[1:], (0, False))
+        for lines, ending, text in (
+                (good, dict(status=23), 'exit status 23'), (good, dict(stalls=True), 'did not end in time'),
+                (good[:2], {}, 'final values'), ((*good[:2], 'PROBE|DONE|{'), {}, 'final values'),
+                (good[1:], {}, 'readiness'), ((*good[:1], 'PROBE|FAIL|{"stage": "save"}', good[2]), {}, 'FAIL')):
+            with self.subTest(lines=lines, ending=ending), self.assertRaisesRegex(RuntimeError, text):
+                self.settings_leg(*lines, **ending)
+
+    def test_settings_case_selection(self):
+        module = load('settings-regression')
+        self.assertEqual(module.select_cases('all'), module.CASE_ORDER)
+        self.assertEqual(module.select_cases(' clean-start ,'), ['clean-start'])
+        for text in ('', ' ', ',', 'no-such-case', 'clean-start,no-such-case'):
+            with self.subTest(text=text), self.assertRaises(SystemExit) as raised:
+                module.select_cases(text)
+            self.assertIn('FATAL', str(raised.exception))
+
+    def test_settings_run_status(self):
+        status = load('settings-regression').run_status
+
+        def row(name, value='PASS', executed=True):
+            return dict(case=name, status=value, executed=executed)
+
+        self.assertEqual(status(['a', 'b'], [row('a'), row('b')]), 'PASS')
+        self.assertEqual(status(['a', 'b'], [row('a'), row('b', 'FAIL')]), 'FAIL')
+        for results in ([], [row('a')], [row('a'), row('b', 'NOT_RUN', False)], [row('a'), row('b', executed=False)]):
+            with self.subTest(results=results):
+                self.assertEqual(status(['a', 'b'], results), 'BLOCKED')
+        self.assertEqual(status([], []), 'BLOCKED')
+
+    def with_programs(self, module, env):
+        """The guest's compositor socket and PATH, as the two runners below look them up."""
+        self.enterContext(patch.dict(os.environ, env))
+        self.enterContext(patch.object(module, 'glob', SimpleNamespace(glob=lambda _pattern: ['niri.sock'])))
+
+    def test_catalog(self):
+        module = load('builtin-catalog-regression')
+        source = self.work / 'source'
+        source.mkdir()
+        shipped = json.dumps(module.EXPECTED_IDS)
+        good = (f'CATALOG|BUILTIN|{shipped}', f'CATALOG|AVAILABLE|{json.dumps([*module.EXPECTED_IDS, "weather"])}')
+        for lines, ending, expected in (
+                (good, {}, None), (good, dict(status=2), 'exit status 2'), (good[:1], {}, 'AVAILABLE entries never'),
+                (good[1:], {}, 'BUILTIN entries never'), ((good[0], 'CATALOG|AVAILABLE|null'), {}, 'not a list'),
+                ((good[0], 'CATALOG|AVAILABLE|['), {}, 'not JSON'), (('CATALOG|BUILTIN|[', *good), {}, 'not JSON'),
+                ((*good, 'CATALOG|FAIL|sources never loaded'), {}, 'CATALOG|FAIL'),
+                ((good[0], 'CATALOG|AVAILABLE|["weather"]'), {}, 'missing from the full'),
+                ((good[0], f'CATALOG|AVAILABLE|{json.dumps([*module.EXPECTED_IDS, module.RETIRED_ID])}'), {}, 'retired')):
+            with self.subTest(expected=expected):
+                self.with_programs(module, self.probe(*lines, **ending))
+                failures = []
+                module.case_vm(source, self.work, failures)
+                self.assertEqual(bool(failures), expected is not None, failures)
+                self.assertIn(expected or '', ' '.join(failures))
+
+    def test_ipc_help_probe(self):
+        module = load('ipc-help-regression')
+        source = self.work / 'source'
+        source.mkdir()
+        good = ('I18NHELP|LANG|en', 'I18NHELP|TEXT|qs -c atmosphera ipc call cb')
+        for lines, status, expected in ((good, 0, None), (good, 2, 'exit status 2'),
+                                        ((*good, 'I18NHELP|FAIL|timeout'), 0, 'I18NHELP|FAIL')):
+            with self.subTest(expected=expected):
+                self.with_programs(module, self.probe(*lines, status=status))
+                failures = []
+                self.assertEqual(module._run_probe(source, self.work, '', failures),
+                                 ('qs -c atmosphera ipc call cb', 'en'))
+                self.assertEqual(bool(failures), expected is not None, failures)
+                self.assertIn(expected or '', ' '.join(failures))
+
+    def test_plugin_loader_shell(self):
+        module = load('plugin-loader-regression')
+        for process, expected in ((child(waits_for=self.leave), None), (child(23), 'ended on its own with exit status 23')):
+            if expected:
+                process.wait(timeout=30)
+            failures = []
+            module.end_shell('sites shell', process, failures)
+            self.assertEqual(bool(failures), expected is not None, failures)
+            self.assertIn(expected or '', ' '.join(failures))
+
+    def test_plugin_versions_shell(self):
+        module = load('plugin-versions-regression')
+        bus = ('import pathlib, sys, time\n'
+               'config = next(a.split("=", 1)[1] for a in sys.argv if a.startswith("--config-file="))\n'
+               'print(f"unix:path={pathlib.Path(config).parent}/bus,guid=1", flush=True)\ntime.sleep(600)')
+        for status, good in self.ENDINGS:
+            self.leave.unlink(missing_ok=True)
+            shell = (f'import pathlib, sys, time\nwhile not pathlib.Path({str(self.leave)!r}).exists(): time.sleep(.01)\n'
+                     f'sys.exit({status})')
+            env = self.programs(qs=shell, dbus_daemon=bus)
+            probe = module.Probe.__new__(module.Probe)
+            probe.work = probe.shell = probe.config = self.work
+            probe.env = dict(env, XDG_RUNTIME_DIR=str(self.work), WAYLAND_DISPLAY='wayland-1')
+            probe.wait = lambda *_args, **_kwargs: None
+            probe.action = lambda _name: self.leave.touch()
+            with self.subTest(status=status), patch.dict(os.environ, env):
+                if good:
+                    with probe.running('case'):
+                        pass
+                else:
+                    with self.assertRaisesRegex(RuntimeError, 'exit status 23'), probe.running('case'):
+                        pass
 
 
 if __name__ == '__main__':

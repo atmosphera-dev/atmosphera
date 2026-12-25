@@ -31,6 +31,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from fixture_resources import require_success
 from guest_profile import activate_profile, current_profile, profile_argument
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -121,6 +122,18 @@ def parse_probe_line(line):
         return parts[1], None
 
 
+def require_probe_completion(events, returncode, timed_out):
+    """The probe saw its settings, reported its final values, reported no failure and left with status 0."""
+    failed = [payload for tag, payload in events if tag == "FAIL"]
+    if failed:
+        raise RuntimeError(f"probe reported FAIL: {failed}")
+    require_success("probe", returncode, timed_out=timed_out)
+    if not any(tag == "READY" for tag, _ in events):
+        raise RuntimeError("probe never observed settings readiness")
+    if not any(tag == "DONE" and isinstance(payload, dict) for tag, payload in events):
+        raise RuntimeError("probe ended without its final values")
+
+
 def run_probe_leg(case_dir, env, log_name, on_marker=None, lifecycle=None, journal=None):
     """Launch the probe; stream output to a log; dispatch marker callbacks.
 
@@ -182,6 +195,7 @@ def run_probe_leg(case_dir, env, log_name, on_marker=None, lifecycle=None, journ
             raise HARNESS.HarnessBlocked("probe stdout descendant is still live")
         if lifecycle:
             lifecycle.assert_quiet()
+    require_probe_completion([parse_probe_line(line) for line in lines], proc.returncode, timed_out)
     return log_path, proc.returncode, timed_out
 
 
@@ -266,6 +280,7 @@ class Case:
         self.check("FAIL" not in tags, f"probe reported FAIL: {[p for t, p in events if t == 'FAIL']}")
         self.check("READY" in tags, "probe never observed settings readiness")
         tag, values = last_values(events, allow_stages)
+        self.check(tag is not None, f"probe reported none of {allow_stages}")
         if expect_values:
             for path, expected in expect_values.items():
                 actual = values.get(path)
@@ -656,6 +671,27 @@ class Runner:
         return result
 
 
+def select_cases(text):
+    """The cases named on the command line; naming none, or an unknown one, is an error."""
+    if text == "all":
+        return list(CASE_ORDER)
+    selected = [c.strip() for c in text.split(",") if c.strip()]
+    if not selected:
+        raise SystemExit(f"FATAL: --case names no case (known: {CASE_ORDER})")
+    unknown = [c for c in selected if c not in CASES]
+    if unknown:
+        raise SystemExit(f"FATAL: unknown case(s): {unknown} (known: {CASE_ORDER})")
+    return selected
+
+
+def run_status(selected, results):
+    """PASS only when every selected case ran and passed."""
+    if any(r["status"] == "FAIL" for r in results):
+        return "FAIL"
+    ran = [r["case"] for r in results if r["status"] == "PASS" and r.get("executed")]
+    return "PASS" if ran and ran == selected else "BLOCKED"
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -674,13 +710,7 @@ def main():
     if not (Path(args.source) / "Commons" / "Settings.qml").exists():
         raise SystemExit(f"FATAL: --source does not look like a shell tree: {args.source}")
 
-    if args.case == "all":
-        selected = CASE_ORDER
-    else:
-        selected = [c.strip() for c in args.case.split(",") if c.strip()]
-        unknown = [c for c in selected if c not in CASES]
-        if unknown:
-            raise SystemExit(f"FATAL: unknown case(s): {unknown} (known: {CASE_ORDER})")
+    selected = select_cases(args.case)
 
     # Existing results/cases are refused before any session/backups/live process.
     output_existed = Path(args.output).exists()
@@ -721,7 +751,7 @@ def main():
         runner.backup.lifecycle.close()
 
     failed = [r for r in results if r["status"] == "FAIL"]
-    incomplete = [r for r in results if r["status"] in ("BLOCKED", "NOT_RUN")]
+    status = run_status(selected, results)
     summary = {
         "source": str(runner.source),
         "output": str(runner.output),
@@ -733,8 +763,8 @@ def main():
         "blocked_ids": [r["case"] for r in results if r["status"] == "BLOCKED"],
         "not_run_ids": [r["case"] for r in results if r["status"] == "NOT_RUN"],
         "storage": runner.workspace.peak,
-        "status": "FAIL" if failed else ("BLOCKED" if incomplete else "PASS"),
-        "exit_code": 1 if failed else (2 if incomplete else 0),
+        "status": status,
+        "exit_code": {"PASS": 0, "FAIL": 1, "BLOCKED": 2}[status],
     }
     try:
         HARNESS.atomic_json(runner.output / "summary.json", summary)
