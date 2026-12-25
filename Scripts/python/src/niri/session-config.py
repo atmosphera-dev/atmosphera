@@ -32,6 +32,7 @@ SHELL_SPAWNS = {
     b'spawn-at-startup "atmosphera"',
     b'spawn-at-startup "qs" "-n" "-c" "atmosphera"',
 }
+HANDOFF_SECONDS = 60
 
 
 class ConfigError(Exception):
@@ -386,12 +387,60 @@ def render_baseline(source_bytes, strip_spawn):
     return b''.join(line for line in source_bytes.splitlines(keepends=True) if line.rstrip(b'\r\n') not in SHELL_SPAWNS)
 
 
-def publish_baseline(path, rendered_bytes, previous):
-    """Atomically replace the resolved baseline, preserving its existing mode."""
-    if previous is not None and not stat.S_ISLNK(previous[2]) and previous[-1] == rendered_bytes:
-        return
-    mode = stat.S_IMODE(previous[2]) if previous is not None and stat.S_ISREG(previous[2]) else 0o644
-    write_regular(path, rendered_bytes, mode)
+@contextmanager
+def cancellation_deferred():
+    """Let a stop request wait until the file it would interrupt is settled."""
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+
+
+class Publication:
+    """The files one operation replaced, so undoing it never touches newer ones."""
+
+    def __init__(self):
+        self.replaced = []
+        self.settled = False  # Its outcome is decided; a later failure must not undo it.
+
+    def replace(self, path, content, previous, default_mode):
+        """Atomically replace a file, preserving its existing mode."""
+        regular = previous is not None and stat.S_ISREG(previous[2])
+        if regular and previous[-1] == content:
+            return
+        with cancellation_deferred():
+            self.replaced.append((path, previous, content))
+            write_regular(path, content, stat.S_IMODE(previous[2]) if regular else default_mode)
+
+    def newer_files(self):
+        """Replaced files that now hold neither our bytes nor the earlier file."""
+        newer = []
+        for path, previous, content in self.replaced:
+            try:
+                current = observed_file(path, link_ok=True)
+            except ConfigError:
+                newer.append(path)
+                continue
+            if current != previous and not holds_bytes(current, content):
+                newer.append(path)
+        return newer
+
+    def rollback(self):
+        if self.settled:
+            return
+        with cancellation_deferred():
+            newer = self.newer_files()
+            for path, previous, content in reversed(self.replaced):
+                if path in newer or not holds_bytes(observed_file(path, link_ok=True), content):
+                    continue
+                if previous is None and newer:
+                    continue  # A newer wrapper may include the baseline we created.
+                restore_file(path, previous)
+
+
+def holds_bytes(observed, content):
+    return observed is not None and stat.S_ISREG(observed[2]) and observed[-1] == content
 
 
 def write_regular(path, content, mode):
@@ -563,39 +612,43 @@ def send_handoff(event, **fields):
 
 
 def handoff_answer():
-    if not select.select([sys.stdin], [], [], 60)[0]:
+    if not select.select([sys.stdin], [], [], HANDOFF_SECONDS)[0]:
         return ''
     return sys.stdin.readline().strip()
 
 
-def settle_handoff(args, destination, target, baseline, baseline_target, previous, previous_baseline, skipped):
-    published = observed_file(target), observed_file(baseline_target)
-    answer = ''
-    try:
-        send_handoff('published', skipped=skipped)
-        answer = handoff_answer()
-    finally:
-        if (wrapper_target(destination) != target or wrapper_target(baseline) != baseline_target
-                or (observed_file(target), observed_file(baseline_target)) != published):
-            raise ConfigError('Niri publication changed before handoff settled; newer files were preserved')
-        if answer != 'commit':
-            if args.exclude_i18n and previous is None:
-                # Retirement can be the first handoff of this shell. There
-                # is no prior wrapper to restore; compose with legacy i18n
-                # still present while this operation holds the same lock.
-                fallback = copy(args)
-                fallback.exclude_i18n = fallback.handoff = False
-                generate_locked(fallback, destination, target)
-            else:
-                if published[1] != previous_baseline:
-                    restore_file(baseline_target, previous_baseline)
-                if published[0] != previous:
-                    restore_file(target, previous)
+def restore_prior_wrapper(args, destination, target, publication, previous):
+    """Leave a wrapper that niri can load again after the caller refused ours."""
+    legacy_removed = args.exclude_i18n and not (destination.parent / 'atmosphera-i18n.kdl').is_file()
+    if target in publication.newer_files() or (previous is not None and not legacy_removed):
+        publication.rollback()
+        return
+    # There is no earlier wrapper to return to, or it names the removed legacy
+    # layer. Compose from the saved selection and the files that exist now.
+    fallback = copy(args)
+    fallback.exclude_i18n = fallback.handoff = False
+    fallback.enabled_snippet, fallback.required_snippet = args.saved_snippet, None
+    fallback.skip_invalid_snippets = True
+    publication.settled = legacy_removed  # If this fails, keep the wrapper without the removed layer.
+    generate_locked(fallback, destination, target)
+
+
+def settle_handoff(args, destination, target, publication, previous, skipped):
+    # A caller retiring the legacy i18n layer may be removing the file from here
+    # on. Without its answer, the wrapper that does not include the file stays.
+    publication.settled = args.exclude_i18n
+    send_handoff('published', skipped=skipped)
+    answer = handoff_answer()
+    if answer not in ('commit', 'rollback'):
+        raise ConfigError('Niri configuration handoff ended before it was confirmed')
+    publication.settled = answer == 'commit'
+    if publication.newer_files():
+        send_handoff('preserved', message='The niri config changed before the handoff settled; the newer files were kept')
     if answer == 'rollback':
+        restore_prior_wrapper(args, destination, target, publication, previous)
+        publication.settled = True
         send_handoff('restored', hasWrapper=target.is_file())
         handoff_answer()  # Retain ownership while the caller reactivates the prior wrapper.
-    elif answer != 'commit':
-        raise ConfigError('Niri configuration handoff ended before it was confirmed')
 
 
 def activate_setup(destination):
@@ -666,19 +719,18 @@ def generate_locked(args, destination, target):
         if wrapper_target(baseline) != linked_target or observed_file(baseline_target, link_ok=aliases_template) != previous_baseline:
             raise ConfigError(f'The managed baseline changed during validation: {baseline}')
         validate_publication_inputs(seen, target, baseline_target)
+        publication = Publication()
         try:
-            publish_baseline(baseline_target, rendered_baseline, previous_baseline)
-            if previous is None or previous[-1] != rendered:
-                write_regular(target, rendered, stat.S_IMODE(previous[2]) if previous is not None else 0o600)
-        except (ConfigError, OSError):
-            if observed_file(baseline_target, link_ok=aliases_template) != previous_baseline:
-                restore_file(baseline_target, previous_baseline)
+            publication.replace(baseline_target, rendered_baseline, previous_baseline, 0o644)
+            publication.replace(target, rendered, previous, 0o600)
+            for snippet_id, reason in skipped.items():
+                print(f'Skipped niri snippet {snippet_id}: {reason}', file=sys.stderr)
+            if args.handoff:
+                settle_handoff(args, destination, target, publication, previous, skipped)
+        except BaseException:
+            publication.rollback()
             raise
-    for snippet_id, reason in skipped.items():
-        print(f'Skipped niri snippet {snippet_id}: {reason}', file=sys.stderr)
-    if args.handoff:
-        settle_handoff(args, destination, target, baseline, baseline_target, previous, previous_baseline, skipped)
-    elif args.setup:
+    if args.setup:
         if not strip_spawn:
             disable_systemd_route()
         activate_setup(destination)
@@ -695,7 +747,8 @@ def generate(args):
         generate_locked(args, destination, target)
 
 
-def cancel_handoff(signum, frame):
+def cancel_generation(signum, frame):
+    signal.signal(signum, signal.SIG_IGN)  # Undoing the work must not be interrupted too.
     raise ConfigError('The niri configuration worker was stopped')
 
 
@@ -707,6 +760,8 @@ if __name__ == '__main__':
     parser.add_argument('--environment', default='none')
     parser.add_argument('--exclude-i18n', action='store_true')
     parser.add_argument('--enabled-snippet', action='append', default=[])
+    parser.add_argument('--saved-snippet', action='append', default=[],
+                        help='the selection to return to when a handoff is refused')
     parser.add_argument('--skip-invalid-snippets', action='store_true')
     parser.add_argument('--required-snippet')
     operation = parser.add_mutually_exclusive_group()
@@ -720,8 +775,7 @@ if __name__ == '__main__':
         sys.exit(0)
     if args.directory is None or args.baseline is None:
         parser.error('--directory and --baseline are required to generate the wrapper')
-    if args.handoff:
-        signal.signal(signal.SIGTERM, cancel_handoff)
+    signal.signal(signal.SIGTERM, cancel_generation)
     try:
         generate(args)
     except (ConfigError, OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:

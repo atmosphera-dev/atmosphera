@@ -60,10 +60,66 @@ ShellRoot {
       rollbackCheck.running = true;
       return;
     }
-    check(phase === "disable" && success && enabled.length === 0 && !rows[1].enabled, "could not disable");
-    check(Receipt.loads === 5 && Receipt.regenerations === 2, "disable did not refresh bindings");
-    console.log("NIRI_SNIPPETS_SERVICE: PASS");
-    Qt.quit();
+    if (phase === "disable") {
+      check(success && enabled.length === 0 && !rows[1].enabled, "could not disable");
+      check(Receipt.loads === 5 && Receipt.regenerations === 2, "disable did not refresh bindings");
+      phase = "late-save";
+      Receipt.loseWorker = true;
+      service.setSnippetEnabled("luch-picker.kdl", true, receive);
+      return;
+    }
+    if (phase === "late-save") {
+      check(success && error === "", "a completed save was reported as failed: " + error);
+      check(enabled.join(",") === "luch-picker.kdl" && rows[1].enabled && rows[1].error === "", "late save state");
+      check(Receipt.loads === 7 && Receipt.regenerations === 3, "saved selection was not published again");
+      wrapperCheck.running = true;
+      return;
+    }
+    if (phase === "late-failure") {
+      check(!success && error.includes("fixture-write-failed"), "late failure was not reported: " + error);
+      check(enabled.join(",") === "luch-picker.kdl" && rows[1].enabled, "late failure changed the selection");
+      check(Receipt.loads === 9 && Receipt.regenerations === 3, "saved selection was not restored");
+      wrapperCheck.running = true;
+      return;
+    }
+    check(phase === "no-wrapper", "unexpected phase " + phase);
+    check(!success && error.includes("fixture-write-failed"), "failed save was acknowledged: " + error);
+    check(Receipt.loads === 11, "the saved selection was not reactivated without a prior wrapper");
+    wrapperCheck.running = true;
+  }
+
+  function nextLateCase() {
+    if (phase === "late-save") {
+      phase = "late-failure";
+      Receipt.failSave = true;
+      NiriSnippetsService.reset(receive);
+    } else if (phase === "late-failure") {
+      phase = "no-wrapper";
+      Receipt.loseWorker = false;
+      removeWrapper.running = true;
+    } else {
+      console.log("NIRI_SNIPPETS_SERVICE: PASS");
+      Qt.quit();
+    }
+  }
+
+  // After each late case, the wrapper on disk has the saved selection.
+  Process {
+    id: wrapperCheck
+    command: ["grep", "-Fq", "luch-picker.kdl", NiriSessionInit.sessionConfig]
+    onExited: (code, status) => {
+      root.check(code === 0 && status === 0, "wrapper differs from the saved selection after " + root.phase);
+      root.nextLateCase();
+    }
+  }
+
+  Process {
+    id: removeWrapper
+    command: ["rm", "--", NiriSessionInit.sessionConfig]
+    onExited: (code, status) => {
+      root.check(code === 0 && status === 0, "could not remove the wrapper");
+      NiriSnippetsService.reset(root.receive);
+    }
   }
 
   Process {
@@ -106,14 +162,30 @@ ShellRoot {
 }
 '''
 
-SETTINGS = '''readonly property var data: ({
+SETTINGS = r'''readonly property var data: ({
   compositor: { niri: niri }, bindings: { environment: "none" }
 })
 property QtObject values: QtObject { id: niri; property var enabledSnippets: [] }
+// Hold the save until the worker is gone when the case asks for that.
+property var held: null
+property Process stopWorker: Process {
+  command: ["sh", "-c", "pkill -TERM -f -- \"--directory $1\"; while pgrep -f -- \"--directory $1\" >/dev/null; do sleep 0.05; done", "stop-worker", Quickshell.env("XDG_CONFIG_HOME") + "/niri"]
+  onExited: settleHeld.start()
+}
+// The shell must observe the worker's exit before the save answers.
+property Timer settleHeld: Timer { interval: 500; onTriggered: { const save = held; held = null; save(); } }
+function afterWorker(save) {
+  if (!Receipt.loseWorker) {
+    Qt.callLater(save);
+    return;
+  }
+  held = save;
+  stopWorker.running = true;
+}
 function createEditor(path) {
   return {
     apply: function (selection, complete) {
-      Qt.callLater(function () {
+      afterWorker(function () {
         if (Receipt.failSave) {
           complete({status: "failed", error: {code: "fixture-write-failed"}});
           return;
@@ -133,6 +205,11 @@ Item {
   readonly property bool stateApiAvailable: true
   readonly property int peerPid: -1
   function activate(path, done) {
+    if (Receipt.loads >= 5) {
+      Receipt.loads += 1;
+      Qt.callLater(done, true, "");
+      return;
+    }
     const enabledBeforeHandoff = Settings.data.compositor.niri.enabledSnippets.length;
     if ((!Receipt.loads && enabledBeforeHandoff !== 0) || (Receipt.loads && enabledBeforeHandoff !== 1))
       throw new Error("settings changed before handoff");
@@ -166,15 +243,16 @@ class ServiceTest(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text, encoding='utf-8')
 
-            def singleton(name, body):
-                write(name, f'pragma Singleton\nimport QtQuick\nimport Quickshell\nimport qs.Commons\nSingleton {{\n{body}\n}}\n')
+            def singleton(name, body, imports=''):
+                write(name, f'pragma Singleton\nimport QtQuick\nimport Quickshell\n{imports}import qs.Commons\nSingleton {{\n{body}\n}}\n')
 
-            singleton('Commons/Settings.qml', SETTINGS)
+            singleton('Commons/Settings.qml', SETTINGS, imports='import Quickshell.Io\n')
             singleton('Commons/Logger.qml', 'function w(category, message) {}')
             singleton('Commons/Receipt.qml', '''property int loads: 0
 property int regenerations: 0
 property bool refuse: false
-property bool failSave: false''')
+property bool failSave: false
+property bool loseWorker: false''')
             singleton('Services/Keyboard/InputMethodBinds.qml', 'function regenerate() { Receipt.regenerations += 1; }')
             write('Services/Compositor/NiriSessionIpc.qml', BRIDGE)
             write('shell.qml', SHELL)
@@ -188,14 +266,14 @@ property bool failSave: false''')
                                     XDG_CACHE_HOME=str(root / 'cache'), XDG_DATA_HOME=str(root / 'data'),
                                     XDG_STATE_HOME=str(root / 'state'), XDG_DATA_DIRS=str(root / 'data'))
             env.pop('WAYLAND_DISPLAY', None)
-            result = subprocess.run(['dbus-run-session', '--', 'timeout', '--kill-after=2', '12',
+            result = subprocess.run(['dbus-run-session', '--', 'timeout', '--kill-after=2', '40',
                                      'qs', '-p', str(root), '--no-color'],
-                                    capture_output=True, text=True, timeout=18, env=env)
+                                    capture_output=True, text=True, timeout=46, env=env)
             log = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, log)
             self.assertIn('NIRI_SNIPPETS_SERVICE: PASS', log)
             self.assertNotIn('Error:', log)
-            self.assertNotIn('luch-picker.kdl', (root / 'config/niri/atmosphera-session.kdl').read_text())
+            self.assertIn('luch-picker.kdl', (root / 'config/niri/atmosphera-session.kdl').read_text())
 
 
 if __name__ == '__main__':

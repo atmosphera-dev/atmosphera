@@ -488,6 +488,182 @@ fi
                             pending.kill()
                             pending.wait()
 
+    def open_handoff(self, *args, driver=None):
+        helper = str(SOURCE / 'Scripts/python/src/niri/session-config.py')
+        command = ['python3', '-B', *(['-c', driver] if driver else []), helper, '--directory', str(self.niri),
+                   '--baseline', str(self.baseline_source), '--handoff', *args]
+        worker = subprocess.Popen(command, env=self.env, cwd=self.home, text=True, stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.addCleanup(self.close_handoff, worker)
+        return worker
+
+    def close_handoff(self, worker):
+        if worker.poll() is None:
+            worker.kill()
+        worker.communicate()
+
+    def event(self, worker, expected):
+        line = worker.stdout.readline()
+        self.assertTrue(line, f'worker ended before {expected}')
+        report = json.loads(line)
+        self.assertEqual(report['event'], expected, report)
+        return report
+
+    def answer(self, worker, text):
+        worker.stdin.write(text + '\n')
+        worker.stdin.flush()
+
+    def candidate(self):
+        snippet = self.snippets / 'candidate.kdl'
+        snippet.write_text('prefer-no-csd\n')
+        return '--enabled-snippet=candidate.kdl'
+
+    def test_committed_handoff_succeeds_and_keeps_newer_files(self):
+        self.base.write_text('prefer-no-csd\n')
+        self.assert_ok(self.generate())
+        for file in (self.wrapper, self.baseline):
+            with self.subTest(file=file.name):
+                self.baseline_source.write_text(f'// For {file.name}\nprefer-no-csd\n')
+                worker = self.open_handoff(self.candidate())
+                self.event(worker, 'published')
+                newer = b'// Newer external publication\n'
+                file.write_bytes(newer)
+                self.answer(worker, 'commit')
+                output, error = worker.communicate(timeout=30)
+                self.assertEqual(worker.returncode, 0, output + error)
+                self.assertIn('preserved', output)
+                self.assertEqual(file.read_bytes(), newer)
+
+    def test_rollback_restores_each_file_that_is_still_its_own(self):
+        self.base.write_text('prefer-no-csd\n')
+        self.assert_ok(self.generate())
+        baseline = self.baseline.read_bytes()
+        self.baseline_source.write_text('hotkey-overlay { skip-at-startup; }\n')
+        worker = self.open_handoff(self.candidate())
+        self.event(worker, 'published')
+        self.assertNotEqual(self.baseline.read_bytes(), baseline)
+        self.wrapper.write_bytes(b'// Newer external publication\n')
+        output, error = worker.communicate('rollback\ndone\n', timeout=30)
+        self.assertEqual(self.baseline.read_bytes(), baseline, output + error)
+        self.assertEqual(self.wrapper.read_bytes(), b'// Newer external publication\n')
+
+    def test_rollback_without_a_prior_wrapper_offers_the_saved_selection(self):
+        self.base.write_text('prefer-no-csd\n')
+        saved = self.snippets / 'saved.kdl'
+        saved.write_text('prefer-no-csd\n')
+        for options, included in (((), False), (('--saved-snippet=saved.kdl',), True)):
+            with self.subTest(options=options):
+                self.wrapper.unlink(missing_ok=True)
+                worker = self.open_handoff(self.candidate(), *options)
+                self.event(worker, 'published')
+                self.assertIn('candidate.kdl', self.wrapper.read_text())
+                self.answer(worker, 'rollback')
+                self.assertTrue(self.event(worker, 'restored')['hasWrapper'])
+                wrapper = self.wrapper.read_text()
+                self.assertNotIn('candidate.kdl', wrapper)
+                self.assertEqual('saved.kdl' in wrapper, included)
+                self.assert_valid()
+                output, error = worker.communicate('done\n', timeout=30)
+                self.assertEqual(worker.returncode, 0, output + error)
+
+    def test_cancellation_after_each_replacement_restores_own_files(self):
+        # Stop the worker the moment a managed file has been replaced.
+        driver = """
+import os, runpy, signal, sys
+helper, name = sys.argv[1], os.environ['STOP_AFTER']
+real, stopped = os.replace, []
+def replace(source, target):
+    real(source, target)
+    if os.path.basename(target) == name and not stopped:
+        stopped.append(target)
+        if os.environ.get('NEWER_FILE'):
+            with open(os.environ['NEWER_FILE'], 'w') as stream:
+                stream.write('// Newer external publication\\n')
+        os.kill(os.getpid(), signal.SIGTERM)
+os.replace = replace
+sys.path.insert(0, os.path.dirname(helper))
+sys.argv = sys.argv[1:]
+runpy.run_path(helper, run_name='__main__')
+"""
+        self.base.write_text('prefer-no-csd\n')
+        for prior in (True, False):
+            for stop_after in (self.baseline, self.wrapper):
+                for newer in (None, self.baseline):
+                    with self.subTest(prior=prior, stop_after=stop_after.name, newer=newer):
+                        for path in (self.baseline, self.wrapper):
+                            path.unlink(missing_ok=True)
+                        self.baseline_source.write_text('prefer-no-csd\n')
+                        if prior:
+                            self.assert_ok(self.generate())
+                        previous = {path: path.read_bytes() if prior else None for path in (self.baseline, self.wrapper)}
+                        self.baseline_source.write_text('hotkey-overlay { skip-at-startup; }\n')
+                        self.env['STOP_AFTER'] = stop_after.name
+                        self.env['NEWER_FILE'] = str(newer or '')
+                        worker = self.open_handoff(self.candidate(), driver=driver)
+                        output, error = worker.communicate(timeout=30)
+                        self.assertNotEqual(worker.returncode, 0, output + error)
+                        self.assertNotIn('"published"', output)
+                        if newer:
+                            self.assertEqual(newer.read_text(), '// Newer external publication\n')
+                        for path in previous:
+                            if path == newer:
+                                continue
+                            if newer and previous[path] is None:
+                                continue  # Kept: the newer file may need it.
+                            current = path.read_bytes() if path.exists() else None
+                            self.assertEqual(current, previous[path], f'{path.name}: {output}{error}')
+                        self.assertEqual([path.name for path in self.niri.glob('.atmosphera-*.kdl')], [])
+
+    def test_unanswered_retirement_never_restores_the_legacy_include(self):
+        # The worker gives up while the caller's removal is still running.
+        driver = """
+import os, select, sys
+helper = sys.argv[1]
+real = select.select
+select.select = lambda read, write, error, seconds=None: ([], [], []) if seconds == 60 else real(read, write, error, seconds)
+import runpy
+sys.path.insert(0, os.path.dirname(helper))
+sys.argv = sys.argv[1:]
+runpy.run_path(helper, run_name='__main__')
+"""
+        self.base.write_text('prefer-no-csd\n')
+        legacy = self.niri / 'atmosphera-i18n.kdl'
+        for prior in (True, False):
+            with self.subTest(prior=prior):
+                legacy.write_text('prefer-no-csd\n')
+                self.wrapper.unlink(missing_ok=True)
+                if prior:
+                    self.assert_ok(self.generate())
+                    self.assertIn(legacy.name, self.wrapper.read_text())
+                worker = self.open_handoff('--exclude-i18n', driver=driver)
+                output, error = worker.communicate(timeout=30)
+                self.assertNotEqual(worker.returncode, 0, output + error)
+                self.assertIn('ended before it was confirmed', output + error)
+                self.assertNotIn(legacy.name, self.wrapper.read_text())
+                legacy.unlink()  # The delayed removal finishes.
+                self.assert_valid()
+
+    def test_refused_retirement_composes_from_files_that_exist(self):
+        self.base.write_text('prefer-no-csd\n')
+        legacy = self.niri / 'atmosphera-i18n.kdl'
+        for prior in (True, False):
+            for removed in (True, False):
+                with self.subTest(prior=prior, removed=removed):
+                    legacy.write_text('prefer-no-csd\n')
+                    self.wrapper.unlink(missing_ok=True)
+                    if prior:
+                        self.assert_ok(self.generate())
+                    worker = self.open_handoff('--exclude-i18n')
+                    self.event(worker, 'published')
+                    self.assertNotIn(legacy.name, self.wrapper.read_text())
+                    if removed:
+                        legacy.unlink()
+                    self.answer(worker, 'rollback')
+                    self.assertTrue(self.event(worker, 'restored')['hasWrapper'])
+                    self.assertEqual(legacy.name in self.wrapper.read_text(), not removed)
+                    self.assert_valid()
+                    worker.communicate('done\n', timeout=30)
+
     def test_first_install_and_rerun(self):
         self.base.write_text('hotkey-overlay { skip-at-startup; }\n')
         original_base = self.base.read_bytes()

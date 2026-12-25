@@ -92,7 +92,14 @@ if '--niri-config' in sys.argv:
         self.write('bin/niri', '#!/bin/sh\nif [ "$2" = "--config" ]; then exit 0; fi\nexit 3\n').chmod(0o700)
         self.write('bin/rm', '''#!/bin/sh
 case "$*" in
-  *atmosphera-i18n.kdl) if [ -e "$XDG_CONFIG_HOME/fail-remove" ]; then
+  *atmosphera-i18n.kdl)
+  if [ -e "$XDG_CONFIG_HOME/lose-worker" ]; then
+    worker="--directory $XDG_CONFIG_HOME/niri"
+    pkill -TERM -f -- "$worker"
+    while pgrep -f -- "$worker" >/dev/null; do sleep 0.05; done
+    sleep 0.5  # Let the shell see the exit before the removal finishes.
+  fi
+  if [ -e "$XDG_CONFIG_HOME/fail-remove" ]; then
     /usr/bin/rm "$XDG_CONFIG_HOME/fail-remove"
     exit 42
   fi;;
@@ -134,6 +141,16 @@ exec /usr/bin/rm "$@"
         self.write('config/original', original)
         self.write('config/niri/atmosphera-i18n.kdl', original)
         self.write('config/fail-remove', '')
+        self.run_probe('migration', niri=True)
+
+    def test_removal_outlives_the_worker(self):
+        # First the late removal fails and the include returns; then it succeeds
+        # and the conversion is published although its worker is gone.
+        original = (ROOT / 'Configs/niri/atmosphera-i18n.kdl').read_text()
+        for name in ('config/original', 'config/niri/atmosphera-i18n.kdl'):
+            self.write(name, original)
+        for name in ('config/fail-remove', 'config/lose-worker'):
+            self.write(name, '')
         self.run_probe('migration', niri=True)
 
     def test_shortcuts_edit_during_retirement_keeps_user_switch_and_counts_only_new_chord(self):

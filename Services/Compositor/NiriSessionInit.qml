@@ -87,6 +87,8 @@ Singleton {
     let worker = null;
     let accepted = false;
     let committed = false;
+    let awaitingCaller = false;
+    let workerLost = false;
     let problem = "";
     let skipped = {};
     function finish(success, error) {
@@ -104,9 +106,33 @@ Singleton {
     function settle(error) {
       if (terminal)
         return;
+      awaitingCaller = false;
+      if (workerLost) {
+        republishSaved(error || "");
+        return;
+      }
       problem = error || "";
       committed = !problem;
       worker.write(committed ? "commit\n" : "rollback\n");
+    }
+    function workerExited(error) {
+      const failure = problem || error;
+      if (awaitingCaller)
+        workerLost = true;
+      else if (failure && committed && typeof afterAccepted === "function")
+        republishSaved("");
+      else
+        finish(committed && !failure, failure);
+    }
+    // The worker ended without hearing the caller's outcome, so its files are not
+    // what the caller settled on. That outcome stands: an empty error is a success
+    // even when niri cannot be brought in line with it now.
+    function republishSaved(error) {
+      terminal = true;
+      root._generate(environment, root._savedSnippets(), false, function (success, failure) {
+        const unapplied = success ? "" : "The saved niri config is not applied yet: " + failure;
+        complete(!error, [error, unapplied].filter(text => text !== "").join("; "));
+      });
     }
     function restoreActivatedConfig(report) {
       if (!accepted || !report.hasWrapper) {
@@ -125,6 +151,8 @@ Singleton {
       const report = JSON.parse(line);
       if (report.event === "error") {
         problem = problem ? problem + "; " + report.message : report.message;
+      } else if (report.event === "preserved") {
+        Logger.w("NiriSessionInit", report.message);
       } else if (report.event === "restored") {
         restoreActivatedConfig(report);
       } else if (report.event === "published") {
@@ -135,9 +163,10 @@ Singleton {
           accepted = success;
           if (!success)
             settle(error || "Niri refused the configuration handoff");
-          else if (typeof afterAccepted === "function")
+          else if (typeof afterAccepted === "function") {
+            awaitingCaller = true;
             afterAccepted(settle);
-          else
+          } else
             settle("");
         });
       }
@@ -154,13 +183,13 @@ Singleton {
         const command = ["python3", "-B", Quickshell.shellDir + "/Scripts/python/src/niri/session-config.py", "--directory", root.niriDir, "--baseline", root.baselineSource, "--peer-pid", peer, "--environment", environment, "--handoff", "--skip-invalid-snippets"];
         for (const snippet of snippets)
           command.push("--enabled-snippet=" + snippet);
+        for (const snippet of root._savedSnippets())
+          command.push("--saved-snippet=" + snippet);
         if (requiredSnippet)
           command.push("--required-snippet=" + requiredSnippet);
         if (excludeI18n)
           command.push("--exclude-i18n");
-        worker = OwnedProcess.open(root, command, receive, function (error) {
-          finish(committed && !error && !problem, problem || error);
-        });
+        worker = OwnedProcess.open(root, command, receive, workerExited);
       } catch (error) {
         finish(false, "Session preparation failed: " + error);
       }
