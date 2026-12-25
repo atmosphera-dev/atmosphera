@@ -34,8 +34,11 @@ def write_json(path, value):
     path.write_text(json.dumps(value) + '\n')
 
 
-def run_steps(args, name, fixture, settings, env=None):
-    """Return the receipt and log of one fixture run with its own profile."""
+def run_steps(args, name, fixture, settings, env=None, known_errors=()):
+    """Return the receipt and log of one fixture run with its own profile.
+
+    known_errors holds text from errors in code the fixture loads but doesn't test. They are only noted.
+    """
     work = args.workspace / name
     work.mkdir()
     config = work / 'config'
@@ -58,13 +61,18 @@ def run_steps(args, name, fixture, settings, env=None):
                              str(args.shell / 'steps-probe.qml')], work, child, args.budget)
     log = (work / 'shell.log').read_text(errors='replace')
     steps = [json.loads(line.split('STEP|', 1)[1]) for line in log.splitlines() if 'STEP|' in line]
-    errors = [line for line in log.splitlines() if QML_ERRORS.search(line)]
+    errors, known = [], []
+    for line in filter(QML_ERRORS.search, log.splitlines()):
+        (known if any(text in line for text in known_errors) else errors).append(line)
     receipt = dict(passed=bool(steps) and 'STEPS_DONE|0' in log and all(step['passed'] for step in steps)
-                   and not errors, steps=steps, qml_errors=errors)
+                   and not errors, steps=steps, qml_errors=errors,
+                   known_errors=known)
     write_receipt(work, receipt, execution)
     for step in steps:
         print(f"{'PASS' if step['passed'] else 'FAIL'} {name}: {step['name']}"
               + ('' if step['passed'] else f" ({step['error']}; {json.dumps(step['detail'])})"))
+    for error in known:
+        print(f'NOTE {name}: {error}')
     for error in errors:
         print(f'FAIL {name}: {error}')
     if not steps:

@@ -496,12 +496,14 @@ Item {
   Component {
     id: colorSchemeTab
     ColorSchemeTab {
+      screen: root.screen
       feedback: root.feedback
     }
   }
   Component {
     id: wallpaperTab
     WallpaperTab {
+      screen: root.screen
       feedback: root.feedback
     }
   }
@@ -555,7 +557,9 @@ Item {
   }
   Component {
     id: systemMonitorTab
-    SystemMonitorTab {}
+    SystemMonitorTab {
+      screen: root.screen
+    }
   }
   Component {
     id: pluginsTab
@@ -1382,9 +1386,6 @@ Item {
                     sourceComponent: root.tabsModel[index]?.source
                     width: scrollView.availableWidth
                     onLoaded: {
-                      if (item && item.hasOwnProperty("screen")) {
-                        item.screen = root.screen;
-                      }
                       root.activeTabContent = item;
                       if (root._pendingSubTab >= 0) {
                         root.navigatingFromSearch = true;
