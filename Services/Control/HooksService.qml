@@ -232,6 +232,9 @@ Singleton {
   // ─── Handler infrastructure ───
 
   readonly property int handlerTimeoutMs: 5000
+  // Session hooks may back up, sync or unmount, so they get longer. A stuck
+  // one must still not block a logout or shutdown forever.
+  property int sessionHookTimeoutMs: 60000
 
   // Runs whose child is still alive, each with its own continuation.
   property var _runs: []
@@ -244,6 +247,7 @@ Singleton {
   function launchHook(label, script, timeoutMs, exclusive, proceed) {
     const run = {
       label: label,
+      timeoutMs: timeoutMs,
       exclusive: exclusive,
       proceed: proceed || null,
       invocation: invocationComponent.createObject(root, {
@@ -261,7 +265,9 @@ Singleton {
       return;
     root._runs = root._runs.filter(other => other !== run);
     run.invocation.destroy();
-    if (outcome.state !== HookCompletion.SUCCEEDED)
+    if (outcome.state === HookCompletion.TIMED_OUT)
+      Logger.w("HooksService", `Hook '${run.label}' stopped after its ${run.timeoutMs} ms limit`);
+    else if (outcome.state !== HookCompletion.SUCCEEDED)
       Logger.w("HooksService", `Hook '${run.label}' ${outcome.state}` + (outcome.exitCode === null ? "" : ` (exit code ${outcome.exitCode})`));
     if (!run.proceed || !HookCompletion.shouldContinue(run.exclusive))
       return;
@@ -312,7 +318,7 @@ Singleton {
   // ─── Legacy blocking power hook (deprecated) ───
 
   function runPowerHook(action, script, callback) {
-    launchHook("session " + action, script, 0, false, callback);
+    launchHook("session " + action, script, root.sessionHookTimeoutMs, false, callback);
   }
 
   function executeSessionHook(action, callback) {

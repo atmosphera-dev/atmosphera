@@ -203,6 +203,27 @@ SERVICE = HARNESS + r'''
         then: () => sequence.equal("no built-in follows an exclusive success, failure or timeout", root.events, ["hibernateAction"])
       },
       {
+        name: "stuck session hook",
+        run: () => {
+          root.events = [];
+          root.read = false;
+          sequence.equal("session hooks get longer than handlers", [HooksService.handlerTimeoutMs, HooksService.sessionHookTimeoutMs], [5000, 60000]);
+          // Short, but long enough for a login shell to install the trap.
+          HooksService.sessionHookTimeoutMs = 2000;
+          root.configure({}, `trap 'echo stopped >> ${root.work}/session-stop; exit 0' TERM; while :; do sleep 0.1; done #`);
+          HooksService.executeSessionHook("shutdown", () => {
+            root.note("shutdown");
+            sequence.shell(`echo continued >> ${root.work}/session-stop; cat ${root.work}/session-stop`, text => { root.log = text; root.read = true; });
+          });
+        },
+        until: () => root.read,
+        then: () => {
+          sequence.equal("a stuck session hook has ended before the shutdown goes on", root.log, "stopped\ncontinued\n");
+          sequence.equal("the shutdown goes on once", root.events, ["shutdown"]);
+          sequence.check("a warning names the action and the limit", Logger.lines.some(line => line.startsWith("w ") && line.includes("session shutdown") && line.includes("2000 ms")));
+        }
+      },
+      {
         name: "no handler",
         run: () => {
           root.events = [];
