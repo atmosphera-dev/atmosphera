@@ -29,6 +29,7 @@ PROPERTIES = DBUS + ".Properties"
 DEVICE = "org.bluez.Device1"
 AGENT = "org.bluez.Agent1"
 ERROR = "org.bluez.Error."
+OTHER_AGENT = "the desktop's own agent"
 # Codes the fake BlueZ or the user supplies. None may reach a log.
 CODES = ("0123", "456789", "100200", "31415", "271828")
 CONSENT = {
@@ -46,6 +47,7 @@ BLUEZ_XML = """
   </interface>
   <interface name="org.bluez.AgentManager1">
     <method name="RegisterAgent"><arg type="o" direction="in"/><arg type="s" direction="in"/></method>
+    <method name="RequestDefaultAgent"><arg type="o" direction="in"/></method>
     <method name="UnregisterAgent"><arg type="o" direction="in"/></method>
   </interface>
   <interface name="org.bluez.Device1">
@@ -89,6 +91,7 @@ def check_units():
         else:
             raise AssertionError(f"Accepted unrepresentable clock arguments {options!r}")
     check_prompt_units(helper)
+    check_trust_units(helper)
     devices = {
         "/first": {DEVICE: {"Address": ADDRESS, "Adapter": "/hci0"}},
         "/second": {DEVICE: {"Address": ADDRESS, "Adapter": "/hci1"}},
@@ -120,6 +123,15 @@ def check_prompt_units(helper):
         assert helper.parse_answer(line, pin) is None, line
 
 
+def check_trust_units(helper):
+    after = helper.trust_after
+    assert after("own", {"Trusted": False}) == "none"
+    assert after("own", {"Trusted": True}) == after("own", {"Paired": False}) == "own"
+    # Before the reply, the signal can be about somebody else's earlier change.
+    assert after("requested", {"Trusted": False}) == "requested"
+    assert after("none", {"Trusted": True}) == "none"
+
+
 # Each would accept prompt 1 if its defect were overlooked.
 UNUSABLE_ANSWERS = (b'{"id": 2, "accept": true}', b'{"id": 0, "accept": true}', b'{"id": true, "accept": true}',
                     b'{"id": "1", "accept": true}', b'{"accept": true}', b'{"id": 1}', b'{"id": 1, "accept": 1}',
@@ -131,11 +143,13 @@ class MockBlueZ:
         self.bus = bus
         self.case = case
         # "<action>-<kind>" cases hold one consent request; "early" ones finish Pair first,
-        # "trusting" ones get the request while Trusted is being set.
-        self.action, _, kind = case.removeprefix("early-").removeprefix("trusting-").partition("-")
+        # "trusting" ones get the request while Trusted is being set, and in "retrusted" ones
+        # another client then withdraws that trust and grants its own.
+        self.action, _, kind = case.removeprefix("early-").removeprefix("trusting-").removeprefix("retrusted-").partition("-")
         self.consent = kind if self.action in ACTIONS and kind in CONSENT else None
         self.early = case.startswith("early-")
-        self.trusting = case.startswith("trusting-")
+        self.retrusted = case.startswith("retrusted-")
+        self.trusting = self.retrusted or case.startswith("trusting-")
         self.trust_reply = None
         self.expected_error = {"cancel": "Canceled", "closed-pin": "Canceled", "invalid-pin": "Rejected",
                                "qml-enter": "Rejected"}.get(case)
@@ -146,6 +160,8 @@ class MockBlueZ:
         self.loop = GLib.MainLoop()
         self.agent = None
         self.agent_owner = None
+        # Like BlueZ: the first is the default, and the next one takes over when it leaves.
+        self.default_agents = [OTHER_AGENT]
         self.pair_request = None
         self.pair_tries = 0
         self.trail = []
@@ -190,6 +206,15 @@ class MockBlueZ:
             self.trail.append(method)
             self.agent_owner, self.agent = sender, args[0]
             assert args[1] == "KeyboardDisplay", args
+            self.default_agents.append(sender)
+            invocation.return_value(None)
+        elif method == "RequestDefaultAgent":
+            assert (sender, args) == (self.agent_owner, (self.agent,)), args
+            if self.case == "default-denied":
+                invocation.return_dbus_error("org.freedesktop.DBus.Error.AccessDenied", "Not permitted")
+                return
+            self.default_agents.remove(sender)
+            self.default_agents.insert(0, sender)
             invocation.return_value(None)
         elif method == "Pair":
             self.trail.append(method)
@@ -240,6 +265,7 @@ class MockBlueZ:
         elif method == "UnregisterAgent":
             self.trail.append(method)
             assert args == (self.agent,), args
+            self.default_agents.remove(sender)
             invocation.return_value(None)
         else:
             raise AssertionError((interface, method))
@@ -273,6 +299,7 @@ class MockBlueZ:
 
     def request_agent(self, method, value, callback):
         self.trail.append(method)
+        assert method != "AuthorizeService" or self.default_agents[0] == self.agent_owner, "Another agent was asked"
         self.answered = False
         self.bus.call(self.agent_owner, self.agent, AGENT, method, value, None,
                       Gio.DBusCallFlags.NONE, 8000, None, self.agent_response, (method, callback))
@@ -411,6 +438,9 @@ class MockBlueZ:
                 self.pair_success()
             if self.trust_reply:
                 self.trust_reply.return_value(None)
+            if self.retrusted:
+                self.update("Trusted", False)
+                self.update("Trusted", True)
             self.request_second()
         elif prompt["kind"] == "pin" and self.case == "cancel":
             self.child.send_signal(signal.SIGTERM)
@@ -500,6 +530,7 @@ def consent_cases():
     yield "trusting-accept-service", 0, start + ["Connect", "UnregisterAgent"]
     for action in ("reject", "eof", "timeout"):
         yield f"trusting-{action}-service", 1, start + ["Untrusted", "UnregisterAgent"]
+    yield "retrusted-reject-service", 1, start + ["UnregisterAgent"]
 
 
 def check_prompts(service, stdout):
@@ -519,7 +550,7 @@ def check_prompts(service, stdout):
         progress = [{"id": 2, "kind": "display", "code": "271828", "entered": entered} for entered in range(3)]
         assert prompts == [{"id": 1, "kind": "display", "code": "31415"}, *progress], prompts
         assert cleared == [1, 2], cleared
-    elif service.case in ("success", "late-device", "same-address"):
+    elif service.case in ("success", "late-device", "same-address", "default-denied"):
         assert [prompt["kind"] for prompt in prompts] == ["confirm", "pin", "passkey"], prompts
         assert cleared == [1, 2, 3], cleared
     elif service.case in ("closed-pin", "cancel", "invalid-pin"):
@@ -572,6 +603,7 @@ def run_cases(selected):
             ("success", 0, normal),
             ("late-device", 0, normal),
             ("same-address", 0, normal),
+            ("default-denied", 0, normal),
             ("retry", 0, short + ["Trusted", "Connect", "Connect", "UnregisterAgent"]),
             ("timely-bond", 0, ["RegisterAgent", "Pair", "Trusted", "Connect", "UnregisterAgent"]),
             ("retry-pair", 0, ["RegisterAgent", "Pair", "Pair", "RequestConfirmation", "Trusted", "Connect", "UnregisterAgent"]),
@@ -605,6 +637,7 @@ def run_cases(selected):
             assert not (directory / "legacy-spawn").exists(), f"{name}: spawned bluetoothctl"
             assert rc == status and trail == service.trail and not service.error, (
                 name, rc, service.trail, stdout, stderr, service.error)
+            assert service.default_agents == [OTHER_AGENT], (name, service.default_agents)
             check_logs(name, stdout, stderr, directory)
             check_prompts(service, stdout)
             if name.startswith("qml"):

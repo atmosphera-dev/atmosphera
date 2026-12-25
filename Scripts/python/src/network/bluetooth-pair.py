@@ -138,6 +138,16 @@ def parse_answer(line, prompt):
     return accept, value
 
 
+def trust_after(trust, changed):
+    """Return whose trust the device has after a property change: "none" of ours, "requested" or "own".
+
+    BlueZ doesn't say who set Trusted. Once ours is set, seeing it withdrawn proves that a
+    later one is somebody else's. Two clients setting it at the same time look like one, and
+    that counts as ours: a refused device must not stay trusted, and trusting it again is easy.
+    """
+    return "none" if trust == "own" and changed.get("Trusted") is False else trust
+
+
 def open_system_bus():
     address = Gio.dbus_address_get_for_bus_sync(Gio.BusType.SYSTEM, None)
     flags = Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION
@@ -173,7 +183,7 @@ class Pairing:
         self.held = None
         self.next_step = None
         self.refused = False
-        self.trust_added = False
+        self.trust = "none"
         self.input_buffer = b""
         self.result = 1
 
@@ -254,6 +264,7 @@ class Pairing:
         if path != self.device or self.phase == "done":
             return
         _, changed, invalidated = params.unpack()
+        self.trust = trust_after(self.trust, changed)
         self.props.update(changed)
         for key in invalidated:
             self.props.pop(key, None)
@@ -293,6 +304,16 @@ class Pairing:
             self.finish(f"Could not register pairing agent: {error.message}")
             return
         self.registered = True
+        # BlueZ asks the default agent about services, whoever started the pairing. It
+        # keeps the previous default agent and returns to it when this one unregisters
+        # or disconnects. Until then, requests of other devices are rejected here.
+        self.call("/org/bluez", MANAGER, "RequestDefaultAgent",
+                  GLib.Variant("(o)", (AGENT_PATH,)), self.default_requested)
+
+    def default_requested(self, _reply, error):
+        if error:
+            # BlueZ may want a permission for this. Pairing itself works without it.
+            log(f"Could not become the default pairing agent: {error.message}")
         if self.paired():
             self.trust_device()
             return
@@ -337,7 +358,7 @@ class Pairing:
     def set_trusted(self):
         self.phase = "trusting"
         self.stop_timer("deadline_id")
-        self.trust_added = not self.props.get("Trusted")
+        self.trust = "none" if self.props.get("Trusted") else "requested"
         log("Device is paired. Trusting...")
         self.call(self.device, PROPERTIES, "Set",
                   GLib.Variant("(ssv)", (DEVICE, "Trusted", GLib.Variant("b", True))), self.trusted)
@@ -346,6 +367,8 @@ class Pairing:
         if error:
             self.finish(f"Could not trust device: {error.message}")
         else:
+            if self.trust == "requested":
+                self.trust = "own"
             log("Connecting...")
             self.connect_device()
 
@@ -520,7 +543,7 @@ class Pairing:
         if self.held:
             self.settle_request(error="Canceled", message="Pairing ended.")
         self.clear_prompt()
-        if self.refused and self.trust_added and self.result:
+        if self.refused and self.trust != "none" and self.result:
             # The refused request arrived after Trusted was set.
             self.cleanup_call(self.device, PROPERTIES, "Set",
                               GLib.Variant("(ssv)", (DEVICE, "Trusted", GLib.Variant("b", False))))
