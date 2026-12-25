@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 import shutil
 
-from presentation_harness import add_execution_arguments, check_execution_paths, run_harness, write_receipt
+from presentation_harness import DEFAULT_BUDGET, check_execution_paths, run_harness, write_receipt
 from qml_probe import bootstrap_fixture
 
 FIXTURES = Path(__file__).resolve().parent / 'fixtures/shared-controls'
@@ -68,7 +68,7 @@ def main():
     parser.add_argument('--source', type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument('--workspace', type=Path, required=True, help='fresh disk-backed guest directory')
     parser.add_argument('--case', action='append', choices=CASES, help='default: every case')
-    add_execution_arguments(parser)
+    parser.add_argument('--budget', type=float, default=DEFAULT_BUDGET, help='limit for each case, in seconds')
     args = parser.parse_args()
     source, workspace = args.source.resolve(), args.workspace.resolve()
     check_execution_paths(parser, workspace, source=source)
