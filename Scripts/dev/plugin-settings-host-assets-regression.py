@@ -412,12 +412,13 @@ def input_case(args, profile):
     for part in ('config', 'cache', 'state'):
         (case / part).mkdir()
     fixture = args.source / 'Scripts/dev/fixtures/plugin-settings-host-input.qml'
-    text = run_fixture(profile, install, case, out, fixture)
+    injector = Path(os.environ['PHA_INPUT_INJECTOR']).resolve()
+    if not injector.is_relative_to(profile.work_base.resolve()):
+        raise RuntimeError('injector is outside the task workspace')
+    text = run_fixture(profile, install, case, out, fixture,
+                       extra_env=dict(PHA_INPUT_INJECTOR=str(injector), PHA_WORK_BASE=str(profile.work_base.resolve())))
     if 'PLUGIN_SETTINGS_INPUT: PASS' not in text or any(item in text for item in ('TypeError:', 'ReferenceError:', 'SyntaxError:')):
         raise RuntimeError('real input canary failed')
-    injector = Path(os.environ['PHA_INPUT_INJECTOR'])
-    if not injector.resolve().is_relative_to(profile.work_base):
-        raise RuntimeError('injector is outside the task workspace')
     result = dict(id='input', status='PASS', injector=str(injector), sha256=hashlib.sha256(injector.read_bytes()).hexdigest(),
                   literalSlash=True, nativeTextField=True, nativeModalField=True, shiftedPunctuationAndCase=True,
                   nativeButton=True, namedEscape=True, namedSpace=True, controlA=True)

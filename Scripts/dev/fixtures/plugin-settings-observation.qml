@@ -516,7 +516,8 @@ ShellRoot {
       } else if (phase === 14) {
         if (main.isPending("/controlled/failure"))
           return;
-        check(toasts.filter(row => row.title === "errors.connect" && row.type === "error").length === 1, "captured originating notification reaches actual toast after shared action settlement");
+        // The shell shows nothing for an API that has gone, whoever kept its notifier.
+        check(toasts.length === 0, "shared action settles without a toast from its retired origin");
         peerApi.alive = false;
         phase = 2;
       }
