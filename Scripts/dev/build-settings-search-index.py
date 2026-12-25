@@ -84,52 +84,69 @@ def parse_component_declarations(content: str) -> dict[str, str]:
     return components
 
 
-def parse_tabs_model_order(content: str) -> list[tuple[str, str]]:
-    """
-    Parse updateTabsModel() to get the ordered list of (source_id, label_key) pairs.
+def parse_tab_ids(content: str) -> dict[str, int]:
+    """Parse the SettingsPanel.Tab enum: tab name -> value."""
+    match = re.search(r"\benum Tab \{([^{}]*)\}", content)
+    names = [name.strip() for name in match.group(1).split(",")] if match else []
+    if not names or not all(name.isidentifier() for name in names):
+        raise ValueError("Cannot parse the Tab enum in SettingsPanel.qml")
+    return {name: value for value, name in enumerate(names)}
 
-    Returns: list of (component_id, i18n_label_key) in display order.
+
+def parse_tabs_model(content: str) -> list[dict[str, str]]:
     """
-    # Find the updateTabsModel function body
-    match = re.search(r"function updateTabsModel\(\)\s*\{", content)
+    Parse the entries of updateTabsModel(), in display order.
+
+    Returns: one {"id", "label", "source"} per tab, with the QML condition as
+    "available" when the tab is not always shown.
+    """
+    match = re.search(r"function updateTabsModel\(\)\s*\{(.*?)\n\s*\];", content, re.DOTALL)
     if not match:
         return []
 
-    func_body = content[match.end():]
-
-    # Extract tab entries: each has "label" and "source" fields
+    fields = {
+        "id": r'"id":\s*SettingsPanel\.Tab\.(\w+)',
+        "label": r'"label":\s*"([^"]+)"',
+        "source": r'"source":\s*(\w+)',
+        "available": r'"available":\s*([^,\n]+)',
+    }
     entries = []
-    for m in re.finditer(
-        r'"label":\s*"([^"]+)"[^}]*?"source":\s*(\w+)',
-        func_body,
-        re.DOTALL,
-    ):
-        entries.append((m.group(2), m.group(1)))
+    for block in re.finditer(r"\{([^{}]*)\}", match.group(1)):
+        found = {name: re.search(pattern, block.group(1)) for name, pattern in fields.items()}
+        entry = {name: value.group(1).strip() for name, value in found.items() if value}
+        if not {"id", "label", "source"} <= entry.keys():
+            raise ValueError(f"Cannot parse settings tab: {block.group(0)}")
+        if "available" in entry and not is_resolvable_condition(entry["available"]):
+            raise ValueError(f"Search cannot evaluate the availability of {entry['id']}: {entry['available']}")
+        entries.append(entry)
 
     return entries
 
 
-def build_tab_mappings(content: str) -> tuple[dict[str, int], dict[str, str]]:
+def build_tab_mappings(content: str, tab_ids: dict[str, int]) -> tuple[dict[str, int], dict[str, str], dict[int, str]]:
     """
-    Build mappings from QML type name to tabsModel index and label key.
+    Build mappings from QML type name to tab ID, label key and availability.
 
-    Parses Component declarations and updateTabsModel() order.
-    Returns: (type_to_index, type_to_label)
-      - type_to_index: e.g. {"GeneralTab": 0, ...}
+    The ID is the tab's SettingsPanel.Tab value. A position in tabsModel is not
+    stable: tabs unavailable in the session are left out of the model.
+    Returns: (type_to_id, type_to_label, id_to_condition)
+      - type_to_id: e.g. {"GeneralTab": 10, ...}
       - type_to_label: e.g. {"GeneralTab": "common.general", ...}
+      - id_to_condition: e.g. {23: "CompositorService.isNiri"}, for tabs that can be unavailable
     """
     components = parse_component_declarations(content)
-    entries = parse_tabs_model_order(content)
-
-    type_to_index = {}
+    type_to_id = {}
     type_to_label = {}
-    for idx, (source_id, label_key) in enumerate(entries):
-        type_name = components.get(source_id)
+    id_to_condition = {}
+    for entry in parse_tabs_model(content):
+        type_name = components.get(entry["source"])
         if type_name:
-            type_to_index[type_name] = idx
-            type_to_label[type_name] = label_key
+            type_to_id[type_name] = tab_ids[entry["id"]]
+            type_to_label[type_name] = entry["label"]
+            if "available" in entry:
+                id_to_condition[tab_ids[entry["id"]]] = entry["available"]
 
-    return type_to_index, type_to_label
+    return type_to_id, type_to_label, id_to_condition
 
 
 def get_subtab_info(parent_tab_file: Path) -> tuple[list[str], list[str | None]]:
@@ -201,55 +218,55 @@ def get_subtab_info(parent_tab_file: Path) -> tuple[list[str], list[str | None]]
 
 def resolve_tab_info(
     qml_file: Path,
-    type_to_index: dict[str, int],
+    type_to_id: dict[str, int],
     type_to_label: dict[str, str],
 ) -> tuple[int | None, str | None, int | None, str | None]:
     """
-    Determine the tab index, tab label, sub-tab index, and sub-tab label for a QML file.
+    Determine the tab ID, tab label, sub-tab index, and sub-tab label for a QML file.
 
-    Returns (tab_index, tab_label_key, sub_tab_index, sub_tab_label_key)
+    Returns (tab_id, tab_label_key, sub_tab_index, sub_tab_label_key)
     """
     parent = qml_file.parent
     stem = qml_file.stem
 
     # Top-level tab files (directly in Tabs/)
     if parent == TABS_DIR:
-        tab_index = type_to_index.get(stem)
+        tab_id = type_to_id.get(stem)
         tab_label = type_to_label.get(stem)
-        return tab_index, tab_label, None, None
+        return tab_id, tab_label, None, None
 
     # Sub-directory files
     dir_name = parent.name  # e.g. "Audio", "Bar"
     parent_type = f"{dir_name}Tab"  # e.g. "AudioTab"
-    tab_index = type_to_index.get(parent_type)
+    tab_id = type_to_id.get(parent_type)
     tab_label = type_to_label.get(parent_type)
 
-    if tab_index is None:
+    if tab_id is None:
         return None, None, None, None
 
     # Skip the parent tab file itself (e.g. AudioTab.qml) — still scan for widgets
     if stem.endswith("Tab") and not stem.endswith("SubTab"):
-        return tab_index, tab_label, None, None
+        return tab_id, tab_label, None, None
 
     # Determine sub-tab index and label from parent tab's NTabBar/NTabView
     parent_tab_file = parent / f"{dir_name}Tab.qml"
     if not parent_tab_file.exists():
         parent_tab_file = TABS_DIR / f"{dir_name}Tab.qml"
     if not parent_tab_file.exists():
-        return tab_index, tab_label, None, None
+        return tab_id, tab_label, None, None
 
     subtab_names, subtab_labels = get_subtab_info(parent_tab_file)
     try:
         idx = subtab_names.index(stem)
         sub_label = subtab_labels[idx] if idx < len(subtab_labels) else None
-        return tab_index, tab_label, idx, sub_label
+        return tab_id, tab_label, idx, sub_label
     except ValueError:
         # File doesn't map to any subtab (e.g. a dialog). If the parent tab
         # has subtabs, the focus ring can't reach widgets inside dialogs, so
         # exclude them from the index.
         if subtab_names:
             return None, None, None, None
-        return tab_index, tab_label, None, None
+        return tab_id, tab_label, None, None
 
 
 def is_resolvable_condition(cond: str) -> bool:
@@ -342,14 +359,15 @@ def extract_widget_blocks(content: str) -> list[tuple[str, str, int]]:
 
 def extract_entries(
     qml_file: Path,
-    type_to_index: dict[str, int],
+    type_to_id: dict[str, int],
     type_to_label: dict[str, str],
+    id_to_condition: dict[int, str],
 ) -> list[dict]:
     """Extract all searchable settings entries from a QML file."""
-    tab_index, tab_label, sub_tab, sub_tab_label = resolve_tab_info(
-        qml_file, type_to_index, type_to_label
+    tab_id, tab_label, sub_tab, sub_tab_label = resolve_tab_info(
+        qml_file, type_to_id, type_to_label
     )
-    if tab_index is None:
+    if tab_id is None:
         return []
 
     content = qml_file.read_text()
@@ -378,11 +396,16 @@ def extract_entries(
         # Keep only externally-resolvable conditions
         conditions = [c for c in conditions if is_resolvable_condition(c)]
 
+        # A setting cannot be reached while its tab is unavailable
+        tab_condition = id_to_condition.get(tab_id)
+        if tab_condition and tab_condition not in conditions:
+            conditions.insert(0, tab_condition)
+
         entry = {
             "labelKey": label_key,
             "descriptionKey": desc_key,
             "widget": widget_type,
-            "tab": tab_index,
+            "tab": tab_id,
             "tabLabel": tab_label,
             "subTab": sub_tab,
         }
@@ -409,22 +432,23 @@ def main():
         print(f"Error: SettingsContent.qml not found: {settings_content}", file=sys.stderr)
         sys.exit(1)
 
-    # Build type -> tabsModel index/label mappings from SettingsContent.qml
+    # Build type -> tab ID/label mappings from the tab enum and SettingsContent.qml
     content = settings_content.read_text()
-    type_to_index, type_to_label = build_tab_mappings(content)
+    tab_ids = parse_tab_ids((SETTINGS_DIR / "SettingsPanel.qml").read_text())
+    type_to_id, type_to_label, id_to_condition = build_tab_mappings(content, tab_ids)
 
-    if not type_to_index:
+    if not type_to_id:
         print("Error: Could not parse tab model from SettingsContent.qml", file=sys.stderr)
         sys.exit(1)
 
-    print(f"Parsed {len(type_to_index)} tab types from SettingsContent.qml")
+    print(f"Parsed {len(type_to_id)} tab types from SettingsContent.qml")
 
     all_entries = []
     seen_labels = set()
 
     # Scan all QML files in Tabs/ (recursive)
     for qml_file in sorted(TABS_DIR.rglob("*.qml")):
-        entries = extract_entries(qml_file, type_to_index, type_to_label)
+        entries = extract_entries(qml_file, type_to_id, type_to_label, id_to_condition)
         for entry in entries:
             if entry["labelKey"] not in seen_labels:
                 seen_labels.add(entry["labelKey"])

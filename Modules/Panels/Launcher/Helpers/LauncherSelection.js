@@ -83,3 +83,36 @@ function changedRows(previousKeys, rows) {
     }
     return inserted + survivors - tails.length;
 }
+
+// One coherent view of the selection: the item, and the provider whose results
+// it is shown with. Each publication is a new object, also at the same index.
+function snapshot(items, index, activeProvider) {
+    var item = index >= 0 && index < items.length ? items[index] : null;
+    return {index: index, item: item || null, activeProvider: activeProvider};
+}
+
+// A host can ask before its launcher has a selection.
+function previewable(selection, enabled) {
+    return !!(enabled && selection && selection.item && selection.activeProvider && selection.activeProvider.hasPreview);
+}
+
+function previewPath(selection) {
+    return selection && selection.activeProvider && selection.activeProvider.previewComponentPath || "";
+}
+
+function previewData(selection) {
+    if (!selection.item)
+        return null;
+    var provider = selection.activeProvider;
+    return provider && provider.getPreviewData ? provider.getPreviewData(selection.item) : selection.item;
+}
+
+// Equal fields show the same preview, so a background refresh need not restart it.
+function samePreview(a, b) {
+    if (a === b)
+        return true;
+    if (!a || !b)
+        return !a && !b;
+    var keys = Object.keys(a);
+    return keys.length === Object.keys(b).length && keys.every(key => key in b && a[key] === b[key]);
+}

@@ -145,11 +145,12 @@ Item {
     rows.push([I18n.tr("system-monitor.upload-speed"), `${SystemStatService.formatSpeed(SystemStatService.txSpeed).replace(/([0-9.]+)([A-Za-z]+)/, "$1 $2")}` + "/s"]);
 
     // Disk
-    const diskPercent = SystemStatService.diskPercents[diskPath];
+    const disks = SystemStatService.diskSnapshot;
+    const diskPercent = disks.percents[diskPath];
     if (diskPercent !== undefined) {
-      const usedGb = SystemStatService.diskUsedGb[diskPath] || 0;
-      const sizeGb = SystemStatService.diskSizeGb[diskPath] || 0;
-      const availGb = SystemStatService.diskAvailableGb[diskPath] || 0;
+      const usedGb = disks.usedGb[diskPath] || 0;
+      const sizeGb = disks.sizeGb[diskPath] || 0;
+      const availGb = disks.availableGb[diskPath] || 0;
       rows.push([I18n.tr("system-monitor.disk"), `${diskPercent}% (${usedGb.toFixed(1)} / ${sizeGb.toFixed(1)} GB)`]);
       rows.push([I18n.tr("common.available"), `${availGb.toFixed(1)} GB`]);
     }

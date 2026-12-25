@@ -193,14 +193,22 @@ SmartPanel {
     }
   }
 
+  // An accepted close withdraws the countdown before the exit animation runs.
+  onInteractionActiveChanged: {
+    if (!interactionActive)
+      cancelTimer();
+  }
+
   onClosed: {
-    cancelTimer();
     selectedIndex = -1;
     ignoreMouseHover = true;
   }
 
   // Timer management
   function startTimer(action) {
+    if (!interactionActive)
+      return;
+
     // Check if global countdown is disabled
     if (!Settings.data.sessionMenu.enableCountdown) {
       executeAction(action);
@@ -241,10 +249,24 @@ SmartPanel {
     countdownTimer.stop();
   }
 
-  function executeAction(action) {
-    // Stop timer but don't reset other properties yet
-    countdownTimer.stop();
+  function tickCountdown(elapsed) {
+    if (!timerActive || !interactionActive)
+      return;
+    timeRemaining -= elapsed;
+    if (timeRemaining <= 0)
+      executeAction(pendingAction);
+  }
 
+  function executeAction(action) {
+    if (!interactionActive)
+      return;
+    // Retire the request first, so nothing the action triggers can repeat it.
+    cancelTimer();
+    dispatchAction(action);
+    root.close();
+  }
+
+  function dispatchAction(action) {
     // Use default behavior or custom command handled by CompositorService
     switch (action) {
     case "lock":
@@ -277,10 +299,6 @@ SmartPanel {
       CompositorService.shutdown();
       break;
     }
-
-    // Reset timer state and close panel
-    cancelTimer();
-    root.close();
   }
 
   // Navigation functions
@@ -495,12 +513,7 @@ SmartPanel {
     id: countdownTimer
     interval: 100
     repeat: true
-    onTriggered: {
-      timeRemaining -= interval;
-      if (timeRemaining <= 0) {
-        executeAction(pendingAction);
-      }
-    }
+    onTriggered: root.tickCountdown(interval)
   }
 
   panelContent: Rectangle {

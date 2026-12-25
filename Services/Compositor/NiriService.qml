@@ -28,7 +28,12 @@ Item {
   signal displayScalesChanged
   signal statePublished
 
-  readonly property var outputCache: available ? loader.item.outputCache : ({})
+  readonly property var outputSnapshot: available ? loader.item.outputSnapshot : ({
+                                                                                    available: false,
+                                                                                    outputs: {}
+                                                                                  })
+  onOutputSnapshotChanged: displayScalesChanged()
+  readonly property var outputCache: outputSnapshot.outputs
   readonly property var workspaceCache: available ? loader.item.workspaceCache : ({})
 
   Loader {
@@ -47,9 +52,6 @@ Item {
         });
         item.windowListChanged.connect(function () {
           root.windowListChanged();
-        });
-        item.displayScalesChanged.connect(function () {
-          root.displayScalesChanged();
         });
       } else
         NiriIpcStatus.reportUnavailable();

@@ -740,7 +740,7 @@
       "become-supporter": "Torne-se um apoiador",
       "changelog-on-startup": "Mostrar changelog na atualização",
       "changelog-on-startup-desc": "Mostrar automaticamente o registo de alterações quando o Atmosphera for atualizado.",
-      "contributors-description": "Agradecimentos ao nosso <b>incrível</b> colaborador!",
+      "contributors-description": "Agradecimentos ao nosso {count} <b>incrível</b> colaborador!",
       "contributors-description-plural": "Agradecimentos aos nossos {count} <b>incríveis</b> colaboradores!",
       "copy-info": "Copiar informações",
       "debug-disabled": "Modo de depuração desativado",

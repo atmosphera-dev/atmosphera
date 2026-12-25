@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../Helpers/ActivationKey.js" as ActivationKey
 import qs.Commons
 
 RowLayout {
@@ -15,6 +16,8 @@ RowLayout {
   property color activeOnColor: AtmoColor.mOnPrimary
   property int baseSize: root.defaultSize
   property real labelSize: Style.fontSizeL
+  // False when a wrapper owns the focus stop and the accessible node.
+  property bool keyboardAccessible: true
 
   readonly property int defaultSize: Style.baseWidgetSize * 0.7
 
@@ -23,6 +26,27 @@ RowLayout {
   signal exited
 
   Layout.fillWidth: true
+
+  // Keyboard, assistive and pointer activation all ask the owner for the same change.
+  function activate() {
+    if (root.visible && root.enabled)
+      root.toggled(!root.checked);
+  }
+
+  activeFocusOnTab: keyboardAccessible && visible && enabled
+  Keys.enabled: keyboardAccessible && visible && enabled
+  Keys.onPressed: event => {
+    if (ActivationKey.isActivation(event))
+      root.activate();
+  }
+  Accessible.ignored: !keyboardAccessible
+  Accessible.role: Accessible.CheckBox
+  Accessible.name: root.label
+  Accessible.description: root.description
+  Accessible.checkable: true
+  Accessible.checked: root.checked
+  Accessible.onPressAction: root.activate()
+  Accessible.onToggleAction: root.activate()
 
   NLabel {
     label: root.label
@@ -45,8 +69,8 @@ RowLayout {
     implicitHeight: Style.toOdd(root.baseSize)
     radius: Style.iRadiusXS * (root.baseSize / root.defaultSize)
     color: root.checked ? root.activeColor : AtmoColor.mSurface
-    border.color: AtmoColor.mOutline
-    border.width: Style.borderS
+    border.color: root.activeFocus ? (root.checked ? root.activeOnColor : AtmoColor.mPrimary) : AtmoColor.mOutline
+    border.width: root.activeFocus ? Style.borderM : Style.borderS
 
     Behavior on color {
       ColorAnimation {
@@ -81,7 +105,7 @@ RowLayout {
         hovering = false;
         root.exited();
       }
-      onClicked: root.toggled(!root.checked)
+      onClicked: root.activate()
     }
   }
 }

@@ -69,25 +69,36 @@ Singleton {
       return;
     }
     root._busy = true;
-    function finish(error) {
+    // complete(error, unapplied): the removal's outcome, then whether niri still
+    // has to be brought in line with it.
+    function finish(error, unapplied) {
       root._busy = false;
-      complete(error);
+      complete(error, unapplied || "");
     }
     let removing = false;
     root._generate(environment, root._savedSnippets(), true, function (success, error) {
-      finish(success ? "" : removing ? error : "session without the legacy include was not applied: " + error);
+      if (success)
+        finish("", error);
+      else
+        finish(removing ? error : "session without the legacy include was not applied: " + error);
     }, "", function (settle) {
       removing = true;
       remove(settle);
     });
   }
 
-  function _generate(environment, snippets, excludeI18n, complete, requiredSnippet, afterAccepted) {
+  function _generate(environment, snippets, excludeI18n, complete, requiredSnippet, afterAccepted, recover) {
     var terminal = false;
     let worker = null;
     let accepted = false;
     let committed = false;
+    let activating = false;
+    let awaitingCaller = false;
+    let workerLost = "";
+    let publication = null;
+    let restored = false;
     let problem = "";
+    let notApplied = "";
     let skipped = {};
     function finish(success, error) {
       if (terminal)
@@ -104,19 +115,48 @@ Singleton {
     function settle(error) {
       if (terminal)
         return;
+      awaitingCaller = false;
+      if (workerLost) {
+        republishSaved(error || "");
+        return;
+      }
       problem = error || "";
       committed = !problem;
       worker.write(committed ? "commit\n" : "rollback\n");
+    }
+    function workerExited(error) {
+      const failure = problem || error;
+      // Without the caller's answer the worker keeps a wrapper that omits the
+      // legacy layer. Unless a removal decides about that, it has to come back.
+      if (awaitingCaller || (activating && excludeI18n))
+        workerLost = failure || "The niri configuration worker ended early";
+      else if (failure && committed && typeof afterAccepted === "function")
+        republishSaved("");
+      else if (failure && excludeI18n && publication && !restored)
+        republishSaved(failure);
+      else
+        finish(committed && !failure, failure || notApplied);
+    }
+    // The worker ended without hearing the caller's outcome, so its files are not
+    // what the caller settled on. That outcome stands: an empty error is a success
+    // even when niri cannot be brought in line with it now. Files that changed
+    // since the lost publication are kept.
+    function republishSaved(error) {
+      terminal = true;
+      root._generate(environment, root._savedSnippets(), false, function (success, failure) {
+        const unapplied = success ? "" : "The saved niri config is not applied yet: " + failure;
+        complete(!error, [error, unapplied].filter(text => text !== "").join("; "));
+      }, "", null, publication);
     }
     function restoreActivatedConfig(report) {
       if (!accepted || !report.hasWrapper) {
         worker.write("done\n");
         return;
       }
-      root._bridge.activate(root.sessionConfig, function (restored, error) {
+      root._bridge.activate(root.sessionConfig, function (reactivated, error) {
         if (terminal)
           return;
-        if (!restored)
+        if (!reactivated)
           problem += "; could not reactivate the prior config: " + error;
         worker.write("done\n");
       });
@@ -125,19 +165,30 @@ Singleton {
       const report = JSON.parse(line);
       if (report.event === "error") {
         problem = problem ? problem + "; " + report.message : report.message;
+      } else if (report.event === "preserved") {
+        Logger.w("NiriSessionInit", report.message);
+      } else if (report.event === "unapplied") {
+        notApplied = report.message;
       } else if (report.event === "restored") {
+        restored = true;
         restoreActivatedConfig(report);
       } else if (report.event === "published") {
         skipped = report.skipped;
+        publication = report.publication;
+        activating = true;
         root._bridge.activate(root.sessionConfig, function (success, error) {
           if (terminal)
             return;
+          activating = false;
           accepted = success;
-          if (!success)
+          if (workerLost)
+            republishSaved(workerLost);
+          else if (!success)
             settle(error || "Niri refused the configuration handoff");
-          else if (typeof afterAccepted === "function")
+          else if (typeof afterAccepted === "function") {
+            awaitingCaller = true;
             afterAccepted(settle);
-          else
+          } else
             settle("");
         });
       }
@@ -154,13 +205,15 @@ Singleton {
         const command = ["python3", "-B", Quickshell.shellDir + "/Scripts/python/src/niri/session-config.py", "--directory", root.niriDir, "--baseline", root.baselineSource, "--peer-pid", peer, "--environment", environment, "--handoff", "--skip-invalid-snippets"];
         for (const snippet of snippets)
           command.push("--enabled-snippet=" + snippet);
+        for (const snippet of root._savedSnippets())
+          command.push("--saved-snippet=" + snippet);
         if (requiredSnippet)
           command.push("--required-snippet=" + requiredSnippet);
         if (excludeI18n)
           command.push("--exclude-i18n");
-        worker = OwnedProcess.open(root, command, receive, function (error) {
-          finish(committed && !error && !problem, problem || error);
-        });
+        if (recover)
+          command.push("--recover=" + JSON.stringify(recover));
+        worker = OwnedProcess.open(root, command, receive, workerExited);
       } catch (error) {
         finish(false, "Session preparation failed: " + error);
       }

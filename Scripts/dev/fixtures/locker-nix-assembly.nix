@@ -28,7 +28,7 @@ let
     configqml = prefix;
     brightnessctl = prefix; cliphist = prefix; ddcutil = prefix; wlsunset = prefix;
     wl-clipboard = prefix; wlr-randr = prefix; imagemagick = prefix; wget = prefix;
-    wayland-scanner = prefix;
+    wayland-scanner = prefix; util-linux = prefix;
     wayland = waylandPrefix;
     python3.withPackages = select: "/dependencies/python-" + builtins.concatStringsSep "-" (select {
       pygobject3 = "pygobject3"; dbus-python = "dbus-python";

@@ -13,6 +13,9 @@ import qs.Services.UI
 PanelWindow {
   id: root
 
+  // The bar this zone reveals
+  property int barToken: 0
+
   readonly property string barPosition: Settings.getBarPositionForScreen(screen?.name)
   readonly property bool barIsVertical: barPosition === "left" || barPosition === "right"
   readonly property int triggerSize: 1
@@ -43,6 +46,8 @@ PanelWindow {
 
   MouseArea {
     id: triggerArea
+    // Leaving reports to the bar that was entered, even if it has been replaced
+    property int enteredToken: 0
     anchors.fill: parent
     hoverEnabled: true
     // Default MouseArea only accepts left; right/middle would fall through to Qt Quick's
@@ -63,13 +68,14 @@ PanelWindow {
       if (root.isBeingDestroyed)
         return;
       // Signal hover - BarContentWindow will handle the show delay
-      BarService.setScreenHovered(root.screen?.name, true);
+      enteredToken = root.barToken;
+      BarService.setBarHovered(enteredToken, true);
     }
 
     onExited: {
       if (root.isBeingDestroyed)
         return;
-      BarService.setScreenHovered(root.screen?.name, false);
+      BarService.setBarHovered(enteredToken, false);
     }
   }
 

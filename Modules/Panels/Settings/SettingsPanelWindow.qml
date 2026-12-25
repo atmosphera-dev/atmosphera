@@ -177,6 +177,7 @@ FloatingWindow {
     SettingsContent {
       id: settingsContent
       anchors.fill: parent
+      screen: root.screen
       feedback: settingsFeedback
       onCloseRequested: SettingsPanelService.closeWindow()
     }

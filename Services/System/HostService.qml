@@ -4,6 +4,9 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import XdgIcon 1.0
+import "../../Helpers/HostLogo.js" as HostLogo
+import "../../Helpers/OwnedProcess.js" as OwnedProcess
+import "../../Helpers/PortalPaths.js" as PortalPaths
 import qs.Commons
 
 Singleton {
@@ -11,7 +14,7 @@ Singleton {
 
   // Public properties
   property string osPretty: ""
-  property string osLogo: ""
+  readonly property string osLogo: HostLogo.select(_probedLogo, String(logoIcon.path))
   property bool isNixOS: false
   property bool isReady: false
 
@@ -23,19 +26,14 @@ Singleton {
   // Machine info
   property string hostName: ""
 
-  // Internal: pending logo name for fallback after probe fails
-  property string pendingLogoName: ""
+  // Internal: the logo being shown, and what the file lookup found for it
+  property string _logoName: ""
+  property string _probedLogo: ""
+  property int _logoRequest: 0
 
   XdgIcon {
     id: logoIcon
-    name: root.pendingLogoName
-    onPathChanged: {
-      if (path && root.pendingLogoName) {
-        root.osLogo = path;
-        root.pendingLogoName = "";
-        Logger.d("HostService", "Found logo via XdgIcon:", root.osLogo);
-      }
-    }
+    name: root._logoName
   }
 
   readonly property string displayName: {
@@ -62,62 +60,27 @@ Singleton {
     Logger.i("HostService", "Service started");
   }
 
-  // Internal helpers
-  function buildCandidates(name) {
-    const n = (name || "").trim();
-    if (!n)
-      return [];
-
-    const sizes = ["512x512", "256x256", "128x128", "64x64", "48x48", "32x32", "24x24", "22x22", "16x16"];
-    const exts = ["svg", "png"];
-    const candidates = [];
-
-    // pixmaps
-    for (const ext of exts) {
-      candidates.push(`/usr/share/pixmaps/${n}.${ext}`);
-    }
-
-    // hicolor scalable and raster sizes
-    candidates.push(`/usr/share/icons/hicolor/scalable/apps/${n}.svg`);
-    for (const s of sizes) {
-      for (const ext of exts) {
-        candidates.push(`/usr/share/icons/hicolor/${s}/apps/${n}.${ext}`);
-      }
-    }
-
-    // NixOS hicolor paths
-    candidates.push(`/run/current-system/sw/share/icons/hicolor/scalable/apps/${n}.svg`);
-    for (const s of sizes) {
-      for (const ext of exts) {
-        candidates.push(`/run/current-system/sw/share/icons/hicolor/${s}/apps/${n}.${ext}`);
-      }
-    }
-
-    // Generic icon themes under /usr/share/icons (common cases)
-    for (const ext of exts) {
-      candidates.push(`/usr/share/icons/${n}.${ext}`);
-      candidates.push(`/usr/share/icons/${n}/${n}.${ext}`);
-      candidates.push(`/usr/share/icons/${n}/apps/${n}.${ext}`);
-    }
-
-    return candidates;
-  }
-
   function resolveLogo(name) {
-    const n = (name || "").trim();
-    if (!n)
-      return;
-
-    // Trigger XdgIcon reactive theme resolution
-    root.pendingLogoName = n;
+    const request = ++_logoRequest;
+    _probedLogo = "";
+    _logoName = (name || "").trim();
 
     // Manual filesystem probe for hicolor/pixmaps paths (faster than icon theme walk)
-    const all = buildCandidates(n);
-    if (all.length === 0)
+    const paths = HostLogo.candidates(_logoName);
+    if (paths.length === 0)
       return;
-    const script = all.map(p => `if [ -f "${p}" ]; then echo "${p}"; exit 0; fi`).join("; ") + "; exit 1";
-    probe.command = ["sh", "-c", script];
-    probe.running = true;
+    OwnedProcess.run(root, HostLogo.probeCommand(paths), null, function (result) {
+      if (request === root._logoRequest)
+        root._finishProbe(HostLogo.probedPath(result, paths));
+    });
+  }
+
+  function _finishProbe(path) {
+    _probedLogo = path ? PortalPaths.pathToUri(path).uri : "";
+    if (osLogo)
+      Logger.d("HostService", "Found", osLogo);
+    else
+      Logger.w("HostService", "No distro logo found");
   }
 
   // Read /etc/os-release and trigger resolution
@@ -146,24 +109,6 @@ Singleton {
         Logger.w("HostService", "failed to read os-release", e);
       }
     }
-  }
-
-  Process {
-    id: probe
-    onExited: code => {
-      const p = String(stdout.text || "").trim();
-      if (code === 0 && p) {
-        root.osLogo = `file://${p}`;
-        root.pendingLogoName = "";
-        Logger.d("HostService", "Found", root.osLogo);
-      } else if (!root.pendingLogoName) {
-        root.osLogo = "";
-        Logger.w("HostService", "No distro logo found");
-      }
-      // If pendingLogoName is still set, XdgIcon will resolve it reactively
-    }
-    stdout: StdioCollector {}
-    stderr: StdioCollector {}
   }
 
   // Resolve GECOS real name once on startup

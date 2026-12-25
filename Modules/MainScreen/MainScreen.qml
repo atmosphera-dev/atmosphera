@@ -108,24 +108,17 @@ PanelWindow {
   }
 
   // Check if bar should be visible on this screen
-  readonly property bool barShouldShow: {
-    // Check global bar visibility (includes overview state)
-    if (!BarService.effectivelyVisible)
-      return false;
-
-    // Check screen-specific configuration
-    var monitors = Settings.data.bar.monitors || [];
-    var screenName = screen?.name || "";
-
-    // If no monitors specified, show on all screens
-    // If monitors specified, only show if this screen is in the list
-    return monitors.length === 0 || monitors.includes(screenName);
-  }
-  // Match the frame renderer, not the widget bar's input mask: an auto-hidden
-  // widget bar can leave its frame visible.
+  readonly property bool barShouldShow: BarService.isBarAllowed(screen?.name ?? "")
+  // An auto-hidden widget bar can leave its frame visible.
   readonly property bool frameVisible: barPlaceholder.isFramed && barShouldShow && (Settings.data.bar.useSeparateOpacity ? Style.effectiveBarOpacity : Style.effectivePanelOpacity) > 0
 
-  // Make everything click-through except bar
+  // Overlay panels opt out with closeOnClickOutside: false. Clicks beside them
+  // belong to the windows underneath, on every output.
+  readonly property bool outsideClickCloses: isAnyPanelOpen && PanelService.openedPanel?.closeOnClickOutside !== false
+
+  // Make everything click-through except open panels. The bar's widgets take
+  // input in BarContentWindow, which goes away with a hidden bar; the bar and
+  // frame painted here take none.
   mask: Region {
     id: clickableMask
 
@@ -137,97 +130,48 @@ PanelWindow {
     intersection: Intersection.Xor
 
     // Only include regions that are actually needed
-    // panelRegions is handled by PanelService, bar is local to this screen
     // Apply the sensor subtractions directly to this inverted region. Nesting
     // subtractions in an empty Combine group would subtract from an empty set.
-    regions: [barMaskRegion, backgroundMaskRegion, coexistingPanelMaskRegion].concat(edgeSensors.inputRegions)
-
-    // Bar region - subtract bar area from mask (only if bar should be shown on this screen)
-    property Region barRegion: Region {
-      id: barMaskRegion
-
-      readonly property bool isFramed: Settings.data.bar.barType === "framed"
-      readonly property real barThickness: Style.barHeight
-      readonly property real frameThickness: Settings.data.bar.frameThickness ?? 12
-      readonly property string barPos: Settings.data.bar.position || "top"
-
-      // Bar / Frame Mask
-      Region {
-        // Mode: Simple or Floating
-        x: barPlaceholder.x
-        y: barPlaceholder.y
-        width: (!barMaskRegion.isFramed && root.barShouldShow) ? barPlaceholder.width : 0
-        height: (!barMaskRegion.isFramed && root.barShouldShow) ? barPlaceholder.height : 0
-        intersection: Intersection.Subtract
-      }
-
-      // Mode: Framed - 4 sides
-      Region {
-        // Top side
-        Region {
-          x: 0
-          y: 0
-          width: (barMaskRegion.isFramed && root.barShouldShow) ? root.width : 0
-          height: (barMaskRegion.isFramed && root.barShouldShow) ? (barMaskRegion.barPos === "top" ? barMaskRegion.barThickness : barMaskRegion.frameThickness) : 0
-          intersection: Intersection.Subtract
-        }
-
-        // Bottom side
-        Region {
-          x: 0
-          y: (barMaskRegion.isFramed && root.barShouldShow) ? (root.height - (barMaskRegion.barPos === "bottom" ? barMaskRegion.barThickness : barMaskRegion.frameThickness)) : 0
-          width: (barMaskRegion.isFramed && root.barShouldShow) ? root.width : 0
-          height: (barMaskRegion.isFramed && root.barShouldShow) ? (barMaskRegion.barPos === "bottom" ? barMaskRegion.barThickness : barMaskRegion.frameThickness) : 0
-          intersection: Intersection.Subtract
-        }
-
-        // Left side
-        Region {
-          x: 0
-          y: 0
-          width: (barMaskRegion.isFramed && root.barShouldShow) ? (barMaskRegion.barPos === "left" ? barMaskRegion.barThickness : barMaskRegion.frameThickness) : 0
-          height: (barMaskRegion.isFramed && root.barShouldShow) ? root.height : 0
-          intersection: Intersection.Subtract
-        }
-
-        // Right side
-        Region {
-          x: (barMaskRegion.isFramed && root.barShouldShow) ? (root.width - (barMaskRegion.barPos === "right" ? barMaskRegion.barThickness : barMaskRegion.frameThickness)) : 0
-          width: (barMaskRegion.isFramed && root.barShouldShow) ? (barMaskRegion.barPos === "right" ? barMaskRegion.barThickness : barMaskRegion.frameThickness) : 0
-          height: (barMaskRegion.isFramed && root.barShouldShow) ? root.height : 0
-          intersection: Intersection.Subtract
-        }
-      }
-    }
+    regions: [backgroundMaskRegion, openedPanelMaskRegion, coexistingPanelMaskRegion].concat(edgeSensors.inputRegions)
 
     // Background region for click-to-close - reactive sizing
-    // Uses isAnyPanelOpen so clicking on any screen's background closes the panel.
-    // Panels can opt out via closeOnClickOutside: false (e.g. overlay maps that
-    // need click-through to windows underneath).
+    // Clicking on any screen's background closes the panel.
     property Region backgroundRegion: Region {
       id: backgroundMaskRegion
-      readonly property bool active: root.isAnyPanelOpen && (PanelService.openedPanel?.closeOnClickOutside !== false)
       x: 0
       y: 0
-      width: active ? root.width : 0
-      height: active ? root.height : 0
+      width: root.outsideClickCloses ? root.width : 0
+      height: root.outsideClickCloses ? root.height : 0
       intersection: Intersection.Subtract
     }
 
-    // Coexisting (non-exclusive) panel region — unblock input on the panel's
-    // rect so its contents are interactive (click, hover), while the rest of
-    // the screen stays click-through for closeOnClickOutside: false panels.
-    property Region coexistingRegion: Region {
-      id: coexistingPanelMaskRegion
-      readonly property var xp: PanelService.coexistingPanel
-      readonly property var region: (xp && xp.screen === root.screen) ? xp.panelRegion : null
-      readonly property var geom: (region && region.visible) ? region.panelItem : null
-      x: geom ? geom.x : 0
-      y: geom ? geom.y : 0
-      width: geom ? geom.width : 0
-      height: geom ? geom.height : 0
-      intersection: Intersection.Subtract
+    // Each open panel's own rectangle, so its contents stay interactive while
+    // the rest of the screen is click-through.
+    property Region openedPanelRegion: PanelInputRegion {
+      id: openedPanelMaskRegion
+      panel: PanelService.openedPanel
+      screen: root.screen
     }
+
+    // Coexisting (non-exclusive) panel
+    property Region coexistingRegion: PanelInputRegion {
+      id: coexistingPanelMaskRegion
+      panel: PanelService.coexistingPanel
+      screen: root.screen
+    }
+  }
+
+  // The rectangle a panel occupies on this screen, empty while it isn't shown
+  component PanelInputRegion: Region {
+    property var panel: null
+    property ShellScreen screen: null
+    readonly property var panelRegion: (panel && panel.screen === screen) ? panel.panelRegion : null
+    readonly property var geometry: panelRegion?.visible ? panelRegion.panelItem : null
+    x: geometry?.x ?? 0
+    y: geometry?.y ?? 0
+    width: geometry?.width ?? 0
+    height: geometry?.height ?? 0
+    intersection: Intersection.Subtract
   }
 
   // Blur behind the bar and open panels — attached to PanelWindow (required by BackgroundEffect API)
@@ -352,10 +296,10 @@ PanelWindow {
     }
 
     // Background MouseArea for closing panels when clicking outside
-    // Uses isAnyPanelOpen so clicking on any screen's background closes the panel
+    // Clicking on any screen's background closes the panel
     MouseArea {
       anchors.fill: parent
-      enabled: root.isAnyPanelOpen
+      enabled: root.outsideClickCloses
       acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
       onClicked: mouse => {
         if (PanelService.openedPanel) {
@@ -523,16 +467,7 @@ PanelWindow {
 
       // Auto-hide properties (read by AllBackgrounds for background fade)
       readonly property bool autoHide: Settings.getBarDisplayModeForScreen(screen?.name) === "auto_hide"
-      property bool isHidden: autoHide
-
-      Connections {
-        target: BarService
-        function onBarAutoHideStateChanged(screenName, hidden) {
-          if (screenName === barPlaceholder.screen?.name) {
-            barPlaceholder.isHidden = hidden;
-          }
-        }
-      }
+      readonly property bool isHidden: BarService.barState(BarService.barTokenForScreen(screen?.name ?? ""))?.hidden ?? autoHide
 
       // Expose bar dimensions directly on this Item for BarBackground
       // Use screen dimensions directly

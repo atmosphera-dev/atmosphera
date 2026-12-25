@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../Helpers/ActivationKey.js" as ActivationKey
 import qs.Commons
 import qs.Services.UI
 
@@ -24,6 +25,7 @@ Item {
   property real iconSize: Style.fontSizeL
   property bool outlined: false
   property bool keyboardAccessible: false
+  property color focusBorderColor: AtmoColor.mPrimary
   property int horizontalAlignment: Qt.AlignHCenter
   property real buttonRadius: Style.iRadiusS
 
@@ -63,10 +65,7 @@ Item {
   }
   Keys.enabled: keyboardAccessible && visible && enabled
   Keys.onPressed: event => {
-    if ([Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter].indexOf(event.key) === -1)
-      return;
-    event.accepted = true;
-    if (!event.isAutoRepeat)
+    if (ActivationKey.isActivation(event))
       root.activate();
   }
 
@@ -97,7 +96,7 @@ Item {
       if (!root.enabled)
         return AtmoColor.mOutline;
       if (root.keyboardAccessible && root.activeFocus)
-        return AtmoColor.mPrimary;
+        return root.focusBorderColor;
       if (root.hovered)
         return root.hoverColor;
       return root.outlined ? root.backgroundColor : "transparent";

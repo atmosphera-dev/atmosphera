@@ -78,12 +78,10 @@ ColumnLayout {
       text: Settings.data.location.name
       placeholderText: I18n.tr("panels.location.location-search-placeholder")
       onEditingFinished: {
-        // Verify the location has really changed to avoid extra resets
+        // LocationService looks up a changed name by itself
         var newLocation = text.trim();
-        if (newLocation != Settings.data.location.name) {
+        if (newLocation != Settings.data.location.name)
           Settings.data.location.name = newLocation;
-          LocationService.resetWeather();
-        }
       }
     }
 

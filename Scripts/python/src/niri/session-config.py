@@ -4,19 +4,25 @@ import argparse
 from contextlib import contextmanager
 from copy import copy
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
 import select
 import shlex
+import shutil
 import signal
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 
-from kdl_nodes import kdl_nodes, niri_include_path_index
+from kdl_nodes import kdl_nodes, live_arguments, niri_include_path_index, resolve_niri_include
 from snippets import configured_snippets, discover_snippets, resolve_enabled_snippets
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from settings_profile import configured_environment, settings_profile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'session'))
 from helper_session import SHELL, TARGET, call, systemd_enrolls_shell, systemd_properties
@@ -28,6 +34,10 @@ SHELL_SPAWNS = {
     b'spawn-at-startup "atmosphera"',
     b'spawn-at-startup "qs" "-n" "-c" "atmosphera"',
 }
+SHELL_COMMANDS = [shlex.split(line.decode())[1:] for line in SHELL_SPAWNS]
+HANDOFF_SECONDS = 60
+ENROLLMENT_LOCK_SECONDS = 10
+CANCEL_SIGNALS = {signal.SIGHUP, signal.SIGINT, signal.SIGTERM}
 
 
 class ConfigError(Exception):
@@ -121,6 +131,12 @@ def wrapper_target(destination):
     return target
 
 
+def managed_baseline(baseline, template):
+    """The file to write; a link to the installed template is itself replaced."""
+    linked = wrapper_target(baseline)
+    return baseline if same_path(linked, template) else linked
+
+
 def user_base(destination, configured, previous):
     if configured is not None and not same_path(configured, destination):
         return configured
@@ -148,6 +164,45 @@ def scan_includes(path, destination, seen):
     seen.update((included, content) for included, (content, _, _) in graph.items())
 
 
+def spawns_shell(content):
+    """Whether one niri config file starts the shell; None if a line only might."""
+    answer = False
+    for name, args, _, _ in kdl_nodes(content.decode('utf-8')):
+        if name not in ('spawn-at-startup', 'spawn-sh-at-startup'):
+            continue
+        argv = live_arguments(args)
+        if name == 'spawn-at-startup' and argv and [Path(argv[0]).name, *argv[1:]] in SHELL_COMMANDS:
+            return True
+        if any('atmosphera' in arg for arg in argv):
+            answer = None
+    return answer
+
+
+def config_starts_shell(root):
+    """Whether niri starts the shell when it boots from this file; None if that is uncertain."""
+    if root is None:
+        return None
+    graph = {}
+    try:
+        _scan_include_graph(root, None, graph, None)
+        answers = {spawns_shell(content) for content, _, _ in graph.values() if content is not None}
+        if True in answers:
+            validate_config(root, root)  # Niri starts nothing of ours from a config that it refuses.
+            return True
+    except (ConfigError, OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return None
+    return None if None in answers else False
+
+
+def names_removed_file(wrapper, removed):
+    """Whether the config on disk still includes a file that is gone."""
+    if removed.is_file():
+        return False
+    graph = {}
+    _scan_include_graph(wrapper, None, graph, None)
+    return any(same_path(removed, path) for path in graph)
+
+
 def includes_managed_baseline(path, baseline):
     # Follow file symlinks one entry at a time so a link to the shipped
     # template can be replaced at the managed destination, not its referent.
@@ -165,7 +220,7 @@ def includes_managed_baseline(path, baseline):
 def _scan_include_graph(path, destination, seen, baseline, stack=()):
     # niri validates syntax and semantics, but a sibling temporary name can
     # hide a cycle through the final name (including an optional missing file).
-    if same_path(path, destination):
+    if destination is not None and same_path(path, destination):
         raise ConfigError(f'An include points back to {destination.name}: {path}')
     if path in stack or len(stack) >= 64:
         raise ConfigError(f'Niri include nesting too deep at {path}')
@@ -190,10 +245,7 @@ def _scan_include_graph(path, destination, seen, baseline, stack=()):
                 continue
             index, _ = niri_include_path_index([token for token, _, _ in args], strict_properties=False)
             token, start, end = args[index]
-            target = Path(json.loads(token))
-            if target.parts[:1] == ('~',):
-                target = Path.home().joinpath(*target.parts[1:])
-            target = path.parent / target
+            target = resolve_niri_include(path, Path(json.loads(token)))
             references.append((start, end, target))
             _scan_include_graph(target, destination, seen, baseline, (*stack, path))
     except (ValueError, IndexError, RecursionError) as error:
@@ -211,12 +263,53 @@ def quote_path(value):
     return json.dumps(value, ensure_ascii=False)
 
 
-def can_enroll_systemd_route():
+def user_runtime():
+    return Path(os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}')
+
+
+def user_manager_absent():
+    """Without its control socket, no user manager can have started niri."""
+    return shutil.which('systemctl') is None or not (user_runtime() / 'systemd/private').exists()
+
+
+def probe_systemd(query):
+    """Answer a route query with yes, no or unknown; a failed query is not a no."""
     try:
-        return (systemd_properties('niri.service', 'ActiveState').get('ActiveState') == 'active'
-                and systemd_properties(SHELL, 'LoadState').get('LoadState') == 'loaded')
-    except (OSError, subprocess.SubprocessError):
-        return False
+        return query()
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+        return 'no' if user_manager_absent() else 'unknown'
+
+
+def niri_service_route():
+    state = systemd_properties('niri.service', 'ActiveState').get('ActiveState')
+    if state in ('inactive', 'failed'):
+        return 'no'
+    return 'yes' if state == 'active' else 'unknown'
+
+
+def query_available_route():
+    niri = niri_service_route()
+    if niri != 'yes':
+        return niri
+    load = systemd_properties(SHELL, 'LoadState').get('LoadState')
+    return 'yes' if load == 'loaded' else 'no' if load else 'unknown'
+
+
+def query_enrolled_route():
+    niri = niri_service_route()
+    if niri != 'yes':
+        return niri
+    return 'yes' if systemd_enrolls_shell() and persistent_systemd_enrollment() else 'no'
+
+
+def available_systemd_route():
+    """Whether systemd could start the shell for this niri session."""
+    return probe_systemd(query_available_route)
+
+
+def enrolled_systemd_route():
+    """Whether systemd is already set to start the shell in every niri session."""
+    return probe_systemd(query_enrolled_route)
 
 
 def persistent_unit_path(path):
@@ -240,14 +333,18 @@ def file_enrolls_shell(path):
     return False
 
 
+def manager_unit_paths():
+    response = json.loads(call('busctl', '--user', '--json=short', 'get-property',
+                               'org.freedesktop.systemd1', '/org/freedesktop/systemd1',
+                               'org.freedesktop.systemd1.Manager', 'UnitPath'))
+    return [Path(value) for value in response['data']]
+
+
 def persistent_systemd_enrollment():
     service = systemd_properties(SHELL, 'FragmentPath').get('FragmentPath', '')
     if not service or not persistent_unit_path(Path(service)):
         return False
-    response = json.loads(call('busctl', '--user', '--json=short', 'get-property',
-                               'org.freedesktop.systemd1', '/org/freedesktop/systemd1',
-                               'org.freedesktop.systemd1.Manager', 'UnitPath'))
-    unit_paths = [Path(value) for value in response['data']]
+    unit_paths = manager_unit_paths()
     for unit in ('niri.service', TARGET):
         props = systemd_properties(unit, 'Wants', 'Requires', 'FragmentPath', 'DropInPaths')
         if not any(SHELL in props.get(key, '').split() for key in ('Wants', 'Requires')):
@@ -263,21 +360,143 @@ def persistent_systemd_enrollment():
     return False
 
 
-def is_systemd_route():
+def enrollment_links(unit_paths):
+    """The niri.service links that start the shell, with the identity of each."""
+    links = {}
+    for directory in unit_paths:
+        link = directory / 'niri.service.wants' / SHELL
+        try:
+            links[link] = link.lstat().st_ino, os.readlink(link)
+        except OSError:
+            continue
+    return links
+
+
+def remove_created_links(created, unit_paths):
+    """Undo our own add-wants; a link replaced since then is not ours. Return whether that worked."""
+    current = enrollment_links(unit_paths)
+    owned = [link for link, identity in created.items() if current.get(link) == identity]
     try:
-        return (systemd_properties('niri.service', 'ActiveState').get('ActiveState') == 'active'
-                and systemd_enrolls_shell() and persistent_systemd_enrollment())
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+        for link in owned:
+            link.unlink(missing_ok=True)
+        if owned:
+            call('systemctl', '--user', 'daemon-reload')
+    except (OSError, subprocess.SubprocessError) as error:
+        # The failure that led here matters more to the caller.
+        print(f'Could not fully withdraw the {SHELL} enrollment: {error}', file=sys.stderr)
         return False
+    return True
 
 
-def enroll_systemd_route():
-    # Setup may install the Wants link; ordinary regeneration may only read it.
-    try:
-        subprocess.run(['systemctl', '--user', 'add-wants', 'niri.service', SHELL],
-                       capture_output=True, text=True, check=True, timeout=10)
-    except subprocess.CalledProcessError as error:
-        raise ConfigError(f'Could not enroll {SHELL} in niri.service: {error.stderr.strip() or error}') from error
+def require_enrollment():
+    if enrolled_systemd_route() != 'yes':
+        raise ConfigError('Systemd does not have a persistent active niri route enrolled to start Atmosphera')
+
+
+def describe_startup(enrolled, spawned):
+    """What starts the shell at the next niri start, for a config that a failed setup kept."""
+    if enrolled != 'no' and spawned is not False:
+        return 'Atmosphera may start twice; run setup again.'
+    if enrolled == 'yes':
+        return f'It does not start Atmosphera, but systemd does ({SHELL}).'
+    if spawned:
+        return 'It starts Atmosphera, and systemd does not.'
+    return 'Atmosphera may not start; run setup again.'
+
+
+def report_failed_setup(publication, spawned):
+    """Say which state a failed setup leaves behind."""
+    if publication.is_undone():
+        print('The niri config is as it was before the setup, and so is how Atmosphera starts.', file=sys.stderr)
+        return
+    enrolled = probe_systemd(lambda: 'yes' if systemd_enrolls_shell() else 'no')
+    print('The newer niri config was kept.', describe_startup(enrolled, spawned), file=sys.stderr)
+
+
+def settle_enrollment(created, unit_paths, publication, starts_shell):
+    """After a failed setup, withdraw only its own link, and only when the shell starts without it."""
+    undone = publication.is_undone()
+    spawned = None if undone else starts_shell()
+    if (undone or spawned) and not remove_created_links(created, unit_paths):
+        return
+    report_failed_setup(publication, spawned)
+
+
+@contextmanager
+def enrolled_startup(publication, starts_shell):
+    """Enroll the shell in niri.service for a config that no longer spawns it."""
+    with enrollment_lock(fcntl.LOCK_EX), cancellation_deferred():
+        unit_paths = manager_unit_paths()
+        before = enrollment_links(unit_paths)
+        created = {}
+        try:
+            try:
+                subprocess.run(['systemctl', '--user', 'add-wants', 'niri.service', SHELL],
+                               capture_output=True, text=True, check=True, timeout=10)
+            except subprocess.CalledProcessError as error:
+                raise ConfigError(f'Could not enroll {SHELL} in niri.service: {error.stderr.strip() or error}') from error
+            finally:
+                created = {link: identity for link, identity in enrollment_links(unit_paths).items() if link not in before}
+            require_enrollment()
+            stop_if_cancelled()
+            yield
+        except BaseException:
+            settle_enrollment(created, unit_paths, publication, starts_shell)
+            raise
+
+
+@contextmanager
+def spawned_startup(publication, starts_shell):
+    """Drop an enrollment once a config that spawns the shell itself is published."""
+    with cancellation_deferred():
+        try:
+            yield
+        except BaseException:
+            report_failed_setup(publication, starts_shell())  # An earlier enrollment is not ours to withdraw.
+            raise
+        disable_systemd_route(publication)
+
+
+@contextmanager
+def startup_route(route, setup, publication, starts_shell):
+    """Publish the config together with what else may start the shell.
+
+    Only setup may change the enrollment; ordinary regeneration may only read it.
+    The link and the config are one decision: a cancellation waits until both are
+    settled, and a failure looks at the files that are left to decide about the
+    link. Nothing else may rely on a new link before its setup is over.
+    """
+    if route == 'enroll':
+        with enrolled_startup(publication, starts_shell):
+            yield
+    elif setup and route == 'no':
+        with spawned_startup(publication, starts_shell):
+            yield
+    elif route == 'yes':
+        with enrollment_lock(fcntl.LOCK_SH):
+            require_enrollment()
+            yield
+    else:
+        yield
+
+
+def confirm_requested_route(args):
+    """Setup acts on an earlier probe; refuse when systemd no longer agrees."""
+    expected = 'yes' if args.systemd_route == 'enroll' else 'no' if args.setup and args.systemd_route == 'no' else None
+    if expected is not None and available_systemd_route() != expected:
+        raise ConfigError('Systemd did not confirm how the shell should start, so no niri config was published; run the setup again')
+
+
+def baseline_strips_spawn(content):
+    return not any(line in SHELL_SPAWNS for line in content.splitlines())
+
+
+def select_strip_spawn(route, previous_baseline):
+    """Whether niri must not start the shell. An unknown answer keeps the published route."""
+    if route != 'unknown':
+        return route in ('yes', 'enroll')
+    return (previous_baseline is not None and stat.S_ISREG(previous_baseline[2])
+            and baseline_strips_spawn(previous_baseline[-1]))
 
 
 def render_baseline(source_bytes, strip_spawn):
@@ -286,12 +505,122 @@ def render_baseline(source_bytes, strip_spawn):
     return b''.join(line for line in source_bytes.splitlines(keepends=True) if line.rstrip(b'\r\n') not in SHELL_SPAWNS)
 
 
-def publish_baseline(path, rendered_bytes, previous):
-    """Atomically replace the resolved baseline, preserving its existing mode."""
-    if previous is not None and not stat.S_ISLNK(previous[2]) and previous[-1] == rendered_bytes:
-        return
-    mode = stat.S_IMODE(previous[2]) if previous is not None and stat.S_ISREG(previous[2]) else 0o644
-    write_regular(path, rendered_bytes, mode)
+@contextmanager
+def cancellation_deferred():
+    """Let a stop request wait until what it would interrupt is settled."""
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, CANCEL_SIGNALS)
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+
+
+def cancellation_pending():
+    return bool(CANCEL_SIGNALS & signal.sigpending())
+
+
+def stop_if_cancelled():
+    """Act on a deferred stop request where the work can still be undone."""
+    if cancellation_pending():
+        raise ConfigError('The niri configuration worker was stopped')
+
+
+def content_digest(observed):
+    """Name a file's content, so a later process can recognize it."""
+    if observed is None:
+        return None
+    kind = 'link' if stat.S_ISLNK(observed[2]) else 'file'
+    return f'{kind}:{hashlib.sha256(observed[-1]).hexdigest()}'
+
+
+class ManagedFile:
+    """One generated file: where it is, what was there and what replaces it."""
+
+    def __init__(self, path, locate, previous, content, default_mode, kept=False):
+        self.path = path  # The file that was inspected; nothing else may be written.
+        self.locate = locate  # Tells whether someone has pointed the link elsewhere since.
+        self.previous = previous
+        self.content = content
+        self.default_mode = default_mode
+        self.kept = kept  # Someone else's newer content: use it, never replace it.
+        self.written = False
+
+    def publish(self):
+        """Atomically replace the file, preserving its existing mode."""
+        regular = self.previous is not None and stat.S_ISREG(self.previous[2])
+        if self.kept or (regular and self.previous[-1] == self.content):
+            return
+        with cancellation_deferred():
+            self.written = True
+            write_regular(self.path, self.content, stat.S_IMODE(self.previous[2]) if regular else self.default_mode)
+
+    def holds_content(self):
+        try:
+            current = observed_file(self.path, link_ok=True)
+        except (ConfigError, OSError):
+            return False
+        return current is not None and stat.S_ISREG(current[2]) and current[-1] == self.content
+
+    def is_newer(self):
+        """Whether someone else changed the file or where it is since we read it."""
+        try:
+            return self.locate() != self.path or (
+                observed_file(self.path, link_ok=True) != self.previous and not self.holds_content())
+        except (ConfigError, OSError):
+            return True
+
+    def holds_previous(self):
+        try:
+            return self.locate() == self.path and (
+                content_digest(observed_file(self.path, link_ok=True)) == content_digest(self.previous))
+        except (ConfigError, OSError):
+            return False
+
+    def identity(self):
+        """What a recovery may replace; nothing when the file is not ours."""
+        ours = [] if self.kept or self.is_newer() else [
+            content_digest(self.previous), f'file:{hashlib.sha256(self.content).hexdigest()}']
+        return dict(path=str(self.path), digests=ours)
+
+
+def is_foreign(identity, path, observed):
+    """Whether a file changed since the publication that recorded this identity."""
+    return identity is not None and observed is not None and (
+        identity['path'] != str(path) or content_digest(observed) not in identity['digests'])
+
+
+class Publication:
+    """The files of one operation, so undoing it never touches newer ones."""
+
+    def __init__(self, baseline, wrapper):
+        self.baseline = baseline
+        self.wrapper = wrapper
+        self.settled = False  # Its outcome is decided; a later failure must not undo it.
+
+    def publish(self):
+        for file in (self.baseline, self.wrapper):
+            stop_if_cancelled()
+            file.publish()
+
+    def has_newer_files(self):
+        return self.baseline.is_newer() or self.wrapper.is_newer()
+
+    def is_undone(self):
+        """Whether the files on disk are the ones from before the operation."""
+        return self.baseline.holds_previous() and self.wrapper.holds_previous()
+
+    def identity(self):
+        return dict(baseline=self.baseline.identity(), wrapper=self.wrapper.identity())
+
+    def rollback(self):
+        if self.settled:
+            return
+        with cancellation_deferred():
+            if self.has_newer_files():
+                return  # The wrapper includes the baseline; never pair one's edit with the other's past.
+            for file in (self.wrapper, self.baseline):
+                if file.written and file.holds_content():
+                    restore_file(file.path, file.previous)
 
 
 def write_regular(path, content, mode):
@@ -432,17 +761,33 @@ def select_wrapper(active, required, skip_invalid, validate):
 
 
 @contextmanager
-def publication_lock(target):
-    lockfile = target.with_name('.' + target.name + '.atmosphera.lock')
+def file_lock(lockfile, operation, conflict, seconds=0):
+    """Hold a lock file, or fail when another operation keeps it for that long."""
     fd = os.open(lockfile, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, 0o600)
     with os.fdopen(fd, 'rb+') as lock:
         if not stat.S_ISREG(os.fstat(lock.fileno()).st_mode):
             raise ConfigError(f'Not a regular lock file: {lockfile}')
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as error:
-            raise ConfigError('Another Atmosphera operation is publishing the niri config; retry') from error
+        deadline = time.monotonic() + seconds
+        while True:
+            try:
+                fcntl.flock(lock, operation | fcntl.LOCK_NB)
+                break
+            except BlockingIOError as error:
+                if time.monotonic() >= deadline or cancellation_pending():
+                    raise ConfigError(conflict) from error
+                time.sleep(0.1)
         yield
+
+
+def publication_lock(target):
+    return file_lock(target.with_name('.' + target.name + '.atmosphera.lock'), fcntl.LOCK_EX,
+                     'Another Atmosphera operation is publishing the niri config; retry')
+
+
+def enrollment_lock(operation, seconds=0):
+    """The enrollment belongs to the user manager, so profiles share this lock."""
+    return file_lock(user_runtime() / 'atmosphera-niri-enrollment.lock', operation,
+                     'Another Atmosphera setup is changing how systemd starts the shell; retry', seconds)
 
 
 def validate_publication_inputs(seen, target, baseline_target):
@@ -463,39 +808,52 @@ def send_handoff(event, **fields):
 
 
 def handoff_answer():
-    if not select.select([sys.stdin], [], [], 60)[0]:
+    if not select.select([sys.stdin], [], [], HANDOFF_SECONDS)[0]:
         return ''
     return sys.stdin.readline().strip()
 
 
-def settle_handoff(args, destination, target, baseline, baseline_target, previous, previous_baseline, skipped):
-    published = observed_file(target), observed_file(baseline_target)
-    answer = ''
-    try:
-        send_handoff('published', skipped=skipped)
-        answer = handoff_answer()
-    finally:
-        if (wrapper_target(destination) != target or wrapper_target(baseline) != baseline_target
-                or (observed_file(target), observed_file(baseline_target)) != published):
-            raise ConfigError('Niri publication changed before handoff settled; newer files were preserved')
-        if answer != 'commit':
-            if args.exclude_i18n and previous is None:
-                # Retirement can be the first handoff of this shell. There
-                # is no prior wrapper to restore; compose with legacy i18n
-                # still present while this operation holds the same lock.
-                fallback = copy(args)
-                fallback.exclude_i18n = fallback.handoff = False
-                generate_locked(fallback, destination, target)
-            else:
-                if published[1] != previous_baseline:
-                    restore_file(baseline_target, previous_baseline)
-                if published[0] != previous:
-                    restore_file(target, previous)
-    if answer == 'rollback':
-        send_handoff('restored', hasWrapper=target.is_file())
-        handoff_answer()  # Retain ownership while the caller reactivates the prior wrapper.
-    elif answer != 'commit':
+def restore_prior_wrapper(args, destination, target, publication):
+    """Leave a wrapper that niri can load again after the caller refused ours."""
+    legacy_removed = args.exclude_i18n and not (destination.parent / 'atmosphera-i18n.kdl').is_file()
+    returnable = publication.wrapper.previous is not None and not legacy_removed and not publication.baseline.is_newer()
+    if publication.wrapper.is_newer() or returnable:
+        publication.rollback()
+        return
+    # There is no earlier wrapper to return to, it names the removed legacy layer
+    # or the baseline it included has changed. Compose from the saved selection
+    # and the files that exist now.
+    fallback = copy(args)
+    fallback.exclude_i18n = fallback.handoff = False
+    fallback.enabled_snippet, fallback.required_snippet = args.saved_snippet, None
+    fallback.skip_invalid_snippets = True
+    fallback.recover = publication.identity()
+    publication.settled = legacy_removed  # If this fails, keep the wrapper without the removed layer.
+    generate_locked(fallback, destination, target)
+
+
+def settle_handoff(args, destination, target, publication, skipped):
+    # A caller retiring the legacy i18n layer may be removing the file from here
+    # on. Without its answer, the wrapper that does not include the file stays.
+    publication.settled = args.exclude_i18n
+    send_handoff('published', skipped=skipped, publication=publication.identity())
+    answer = handoff_answer()
+    if answer not in ('commit', 'rollback'):
         raise ConfigError('Niri configuration handoff ended before it was confirmed')
+    publication.settled = answer == 'commit'
+    if publication.has_newer_files():
+        send_handoff('preserved', message='The niri config changed before the handoff settled; the newer files were kept')
+    legacy = destination.parent / 'atmosphera-i18n.kdl'
+    if publication.settled and args.exclude_i18n and names_removed_file(destination, legacy):
+        send_handoff('unapplied', message=f'The niri config was edited and still includes the removed {legacy.name}; '
+                                          'delete that include')
+    if answer == 'rollback':
+        ours = not publication.wrapper.is_newer()
+        restore_prior_wrapper(args, destination, target, publication)
+        publication.settled = True
+        # Only a wrapper this operation restored may be activated again.
+        send_handoff('restored', hasWrapper=ours and target.is_file())
+        handoff_answer()  # Retain ownership while the caller reactivates the prior wrapper.
 
 
 def activate_setup(destination):
@@ -513,29 +871,26 @@ def activate_setup(destination):
         print('niri not running; session config applies when the shell next starts under niri.')
 
 
-def disable_systemd_route():
+def disable_systemd_route(publication):
+    """Drop the enrollment if the published config still replaces it. The config stays either way."""
+    if user_manager_absent():
+        return
     try:
-        if systemd_properties(SHELL, 'LoadState').get('LoadState') == 'loaded':
+        # An overlapping setup may have just published a config that needs the link.
+        with enrollment_lock(fcntl.LOCK_EX, ENROLLMENT_LOCK_SECONDS):
+            if systemd_properties(SHELL, 'LoadState').get('LoadState') != 'loaded':
+                return
+            if publication.has_newer_files():
+                raise ConfigError('the niri config was edited during the setup')
+            if available_systemd_route() != 'no':
+                raise ConfigError('niri may be running under systemd now')
             call('systemctl', '--user', 'disable', SHELL)
-    except (OSError, subprocess.SubprocessError):
-        pass  # The compositor spawn is already published.
-
-
-def configured_environment(config_home):
-    config = config_home / 'atmosphera'
-    for path in (config / 'settings/bindings.json', config / 'settings.json'):
-        try:
-            values = json.loads(path.read_text(encoding='utf-8'))
-            bindings = values if path.name == 'bindings.json' else values.get('bindings', {})
-            environment = bindings.get('environment')
-        except (OSError, ValueError, AttributeError):
-            continue
-        if isinstance(environment, str) and environment:
-            return environment
-    return 'none'
+    except (ConfigError, OSError, subprocess.SubprocessError) as error:
+        print(f'{SHELL} was not disabled: {error}. Atmosphera may start twice; run setup again.', file=sys.stderr)
 
 
 def generate_locked(args, destination, target):
+    confirm_requested_route(args)
     directory = destination.parent
     previous = observed_file(target)
     configured = boot_config(args.peer_pid, directory / 'config.kdl')
@@ -544,22 +899,30 @@ def generate_locked(args, destination, target):
     if not have_base and (base != directory / 'config.kdl' or configured == base):
         raise ConfigError(f'Niri base config does not exist: {base}')
 
+    earlier = args.recover or {}
+    if is_foreign(earlier.get('wrapper'), target, previous):
+        raise ConfigError(f'{destination.name} changed since Atmosphera published it; the newer file was kept')
+
     baseline = directory / 'atmosphera.kdl'
-    linked_target = wrapper_target(baseline)
-    aliases_template = same_path(linked_target, args.baseline)
-    baseline_target = baseline if aliases_template else linked_target
+    baseline_target = managed_baseline(baseline, args.baseline)
     if any(same_path(baseline, path) for path in (base, destination)) or same_path(destination, args.baseline):
         raise ConfigError(f'Managed files alias the user base, one another or the installed template: {baseline}')
     if baseline == args.baseline.resolve():
         raise ConfigError(f'Cannot replace the installed template: {baseline}')
-    previous_baseline = observed_file(baseline_target, link_ok=aliases_template)
-    strip_spawn = is_systemd_route() if args.systemd_route == 'auto' else args.systemd_route in ('yes', 'enroll')
-    rendered_baseline = render_baseline(args.baseline.read_bytes(), strip_spawn)
+    previous_baseline = observed_file(baseline_target, link_ok=baseline_target == baseline)
+    keep_baseline = is_foreign(earlier.get('baseline'), baseline_target, previous_baseline)
+    route = enrolled_systemd_route() if args.systemd_route == 'auto' else args.systemd_route
+    if route == 'unknown':
+        print('Systemd did not answer; keeping the current way the shell starts.', file=sys.stderr)
+    strip_spawn = select_strip_spawn(route, previous_baseline)
+    rendered_baseline = (baseline.read_bytes() if keep_baseline
+                         else render_baseline(args.baseline.read_bytes(), strip_spawn))
     enabled = args.enabled_snippet
-    if args.setup is not None:
-        enabled = configured_snippets(args.setup)
-        args.environment = configured_environment(args.setup)
-    active = resolve_enabled_snippets(enabled, discover_snippets(args.setup))['active']
+    if args.setup:
+        profile = settings_profile()
+        enabled = configured_snippets(profile)
+        args.environment = configured_environment(profile) or 'none'
+    active = resolve_enabled_snippets(enabled, discover_snippets())['active']
     seed(directory / 'atmosphera-input.kdl', b'')
 
     def validate(snippets):
@@ -567,30 +930,31 @@ def generate_locked(args, destination, target):
                                  (baseline_target, rendered_baseline), snippets)
 
     (rendered, seen), skipped = select_wrapper(active, args.required_snippet, args.skip_invalid_snippets, validate)
-    if args.systemd_route == 'enroll' and can_enroll_systemd_route():
-        enroll_systemd_route()
-    if strip_spawn and not is_systemd_route():
-        raise ConfigError('Systemd does not have a persistent active niri route enrolled to start Atmosphera')
-    if wrapper_target(destination) != target or observed_file(target) != previous:
-        raise ConfigError(f'The previous config changed during validation: {destination}')
-    if wrapper_target(baseline) != linked_target or observed_file(baseline_target, link_ok=aliases_template) != previous_baseline:
-        raise ConfigError(f'The managed baseline changed during validation: {baseline}')
-    validate_publication_inputs(seen, target, baseline_target)
-    try:
-        publish_baseline(baseline_target, rendered_baseline, previous_baseline)
-        if previous is None or previous[-1] != rendered:
-            write_regular(target, rendered, stat.S_IMODE(previous[2]) if previous is not None else 0o600)
-    except (ConfigError, OSError):
-        if observed_file(baseline_target, link_ok=aliases_template) != previous_baseline:
-            restore_file(baseline_target, previous_baseline)
-        raise
-    for snippet_id, reason in skipped.items():
-        print(f'Skipped niri snippet {snippet_id}: {reason}', file=sys.stderr)
-    if args.handoff:
-        settle_handoff(args, destination, target, baseline, baseline_target, previous, previous_baseline, skipped)
-    elif args.setup is not None:
-        if not strip_spawn:
-            disable_systemd_route()
+    publication = Publication(
+        ManagedFile(baseline_target, lambda: managed_baseline(baseline, args.baseline), previous_baseline,
+                    rendered_baseline, 0o644, kept=keep_baseline),
+        ManagedFile(target, lambda: wrapper_target(destination), previous, rendered, 0o600))
+    with startup_route(route, args.setup, publication, lambda: config_starts_shell(configured)):
+        if wrapper_target(destination) != target or observed_file(target) != previous:
+            raise ConfigError(f'The previous config changed during validation: {destination}')
+        if (managed_baseline(baseline, args.baseline) != baseline_target
+                or observed_file(baseline_target, link_ok=baseline_target == baseline) != previous_baseline):
+            raise ConfigError(f'The managed baseline changed during validation: {baseline}')
+        validate_publication_inputs(seen, target, baseline_target)
+        try:
+            publication.publish()
+            for snippet_id, reason in skipped.items():
+                print(f'Skipped niri snippet {snippet_id}: {reason}', file=sys.stderr)
+            if args.handoff:
+                settle_handoff(args, destination, target, publication, skipped)
+            stop_if_cancelled()
+            if args.setup:
+                print('Systemd route: shell supervised via niri.service -> atmosphera.service' if strip_spawn
+                      else "Spawn route: shell started by niri's spawn-at-startup", flush=True)
+        except BaseException:
+            publication.rollback()
+            raise
+    if args.setup:
         activate_setup(destination)
 
 
@@ -605,7 +969,9 @@ def generate(args):
         generate_locked(args, destination, target)
 
 
-def cancel_handoff(signum, frame):
+def cancel_generation(signum, frame):
+    for cancel in CANCEL_SIGNALS:
+        signal.signal(cancel, signal.SIG_IGN)  # Undoing the work must not be interrupted too.
     raise ConfigError('The niri configuration worker was stopped')
 
 
@@ -617,24 +983,29 @@ if __name__ == '__main__':
     parser.add_argument('--environment', default='none')
     parser.add_argument('--exclude-i18n', action='store_true')
     parser.add_argument('--enabled-snippet', action='append', default=[])
+    parser.add_argument('--saved-snippet', action='append', default=[],
+                        help='the selection to return to when a handoff is refused')
+    parser.add_argument('--recover', type=json.loads, metavar='PUBLICATION',
+                        help='replace only files that an interrupted handoff published, as it reported them')
     parser.add_argument('--skip-invalid-snippets', action='store_true')
     parser.add_argument('--required-snippet')
     operation = parser.add_mutually_exclusive_group()
     operation.add_argument('--handoff', action='store_true')
-    operation.add_argument('--setup', type=Path, metavar='CONFIG_HOME')
+    operation.add_argument('--setup', action='store_true', help='use the saved settings, then activate the result')
     parser.add_argument('--systemd-route', choices=('auto', 'yes', 'no', 'enroll'), default='auto')
     parser.add_argument('--detect-systemd-route', action='store_true')
     args = parser.parse_args()
     if args.detect_systemd_route:
-        print('yes' if can_enroll_systemd_route() else 'no')
+        print(available_systemd_route())
         sys.exit(0)
     if args.directory is None or args.baseline is None:
         parser.error('--directory and --baseline are required to generate the wrapper')
-    if args.handoff:
-        signal.signal(signal.SIGTERM, cancel_handoff)
+    for cancel in CANCEL_SIGNALS:
+        if signal.getsignal(cancel) != signal.SIG_IGN:  # Such as SIGHUP under nohup.
+            signal.signal(cancel, cancel_generation)
     try:
         generate(args)
-    except (ConfigError, OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
+    except (ConfigError, OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
         message = f'Atmosphera niri config: {error}.'
         if args.handoff:
             send_handoff('error', message=message)

@@ -25,6 +25,10 @@ Popup {
   property string entryText: ""
   property string keybindInputText: ""
 
+  // Last command loaded or sent. Edits count only once both fields are loaded.
+  property string _commandValue: ""
+  property bool _entryLoaded: false
+
   signal updateEntryProperties(int index, var properties)
 
   // Default commands mapping
@@ -50,19 +54,34 @@ Popup {
   anchors.centerIn: parent
 
   onOpened: {
-    // Load command when popup opens
-    if (entryData) {
-      commandInput.text = entryData.command || "";
-      keybindInputText = entryData.keybind || "";
-    }
+    initializeEntry(entryData);
     // Request focus to ensure keyboard input works
     forceActiveFocus();
   }
 
-  function save() {
+  // Show the saved entry. Loading a field is not an edit.
+  function initializeEntry(entry) {
+    _commandValue = entry?.command || "";
+    keybindInputText = entry?.keybind || "";
+    commandInput.text = _commandValue;
+    _entryLoaded = true;
+  }
+
+  function editCommand(command) {
+    if (!_entryLoaded || command === _commandValue)
+      return;
+    _commandValue = command;
     root.updateEntryProperties(root.entryIndex, {
-                                 "command": commandInput.text,
-                                 "keybind": keybindInputText
+                                 "command": command
+                               });
+  }
+
+  function editKeybind(keybind) {
+    if (!_entryLoaded || keybind === keybindInputText)
+      return;
+    keybindInputText = keybind;
+    root.updateEntryProperties(root.entryIndex, {
+                                 "keybind": keybind
                                });
   }
 
@@ -102,10 +121,7 @@ Popup {
           tooltipApi: root.tooltipApi
           icon: Icon.close
           tooltipText: I18n.tr("common.close")
-          onClicked: {
-            root.save();
-            root.close();
-          }
+          onClicked: root.close()
         }
       }
 
@@ -124,7 +140,7 @@ Popup {
         label: I18n.tr("common.command")
         description: I18n.tr("panels.session-menu.entry-settings-command-description")
         placeholderText: I18n.tr("panels.session-menu.entry-settings-command-placeholder")
-        onTextChanged: root.save()
+        onTextEdited: root.editCommand(text)
       }
 
       // Default command info
@@ -182,10 +198,7 @@ Popup {
         requireModifierForNormalKeys: false
         currentKeybinds: keybindInputText ? [keybindInputText] : []
         settingsPath: "sessionMenu.powerOptions[" + root.entryIndex + "].keybind"
-        onKeybindsChanged: newKeybinds => {
-          keybindInputText = newKeybinds.length > 0 ? newKeybinds[0] : "";
-          root.save();
-        }
+        onKeybindsChanged: newKeybinds => root.editKeybind(newKeybinds.length > 0 ? newKeybinds[0] : "")
       }
 
       // Hidden property to store the text since NKeybindRecorder manages its own state

@@ -2,6 +2,8 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
+import "../../Helpers/DialogFields.js" as DialogFields
+import qs.Commons
 import qs.Services.UI
 
 Singleton {
@@ -12,8 +14,7 @@ Singleton {
     if (panel) {
       panel.showFor(0, question, "", replyPath);
     } else {
-      Logger.w("IPC", "Dialog panel not available, sending empty reply");
-      Quickshell.execDetached(["sh", "-c", "printf '%s' \"$1\" > \"$2\"", "dialog-reply", "", replyPath]);
+      replyEmpty(replyPath, "Dialog panel not available");
     }
   }
 
@@ -22,8 +23,7 @@ Singleton {
     if (panel) {
       panel.showFor(1, question, "", replyPath);
     } else {
-      Logger.w("IPC", "Dialog panel not available, sending empty reply");
-      Quickshell.execDetached(["sh", "-c", "printf '%s' \"$1\" > \"$2\"", "dialog-reply", "", replyPath]);
+      replyEmpty(replyPath, "Dialog panel not available");
     }
   }
 
@@ -32,22 +32,27 @@ Singleton {
     if (panel) {
       panel.showFor(2, question, defaultText || "", replyPath);
     } else {
-      Logger.w("IPC", "Dialog panel not available, sending empty reply");
-      Quickshell.execDetached(["sh", "-c", "printf '%s' \"$1\" > \"$2\"", "dialog-reply", "", replyPath]);
+      replyEmpty(replyPath, "Dialog panel not available");
     }
   }
 
   function survey(question: string, b64fields: string, replyPath: string) {
-    var fields = b64fields;
-    try {
-      fields = Qt.atob(b64fields);
-    } catch (e) {}
+    const fields = DialogFields.read(b64fields, Qt.atob);
+    if (!fields) {
+      replyEmpty(replyPath, "Malformed survey fields");
+      return;
+    }
     var panel = PanelService.getPanel("dialogPanel", Quickshell.screens[0]);
     if (panel) {
       panel.showFor(3, question, fields, replyPath);
     } else {
-      Logger.w("IPC", "Dialog panel not available, sending empty reply");
-      Quickshell.execDetached(["sh", "-c", "printf '%s' \"$1\" > \"$2\"", "dialog-reply", "", replyPath]);
+      replyEmpty(replyPath, "Dialog panel not available");
     }
+  }
+
+  // The caller waits for a reply, so it gets the same empty one as for Cancel.
+  function replyEmpty(replyPath: string, reason: string) {
+    Logger.w("IPC", reason + ", sending empty reply");
+    Quickshell.execDetached(["sh", "-c", "printf '%s' \"$1\" > \"$2\"", "dialog-reply", "", replyPath]);
   }
 }
