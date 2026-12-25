@@ -6,6 +6,7 @@ import QtQuick.Effects
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
+import "../../../Helpers/ViewportGeometry.js" as ViewportGeometry
 import "../../../Helpers/WallpaperCarouselModel.js" as CarouselModel
 import qs.Commons
 import qs.Services.Compositor
@@ -227,8 +228,22 @@ Item {
         holdTimer.start();
       }
 
-      readonly property int itemWidth: parseInt(root.cfg.itemWidth) || 300
-      readonly property int itemHeight: parseInt(root.cfg.itemHeight) || 420
+      // The saved size, made smaller only where the selected tile would be cut off.
+      readonly property int preferredWidth: parseInt(root.cfg.itemWidth) || 300
+      readonly property int preferredHeight: parseInt(root.cfg.itemHeight) || 420
+      readonly property real tileFit: fitOf(preferredWidth * (expandSelected ? expandMultiplier : 1), preferredHeight)
+      readonly property int itemWidth: Math.max(1, Math.floor(preferredWidth * tileFit))
+      readonly property int itemHeight: Math.max(1, Math.floor(preferredHeight * tileFit))
+      readonly property real heldFit: fitOf(width * holdExpandRatio, height * holdExpandRatio)
+      readonly property real heldWidth: width * holdExpandRatio * heldFit
+      readonly property real heldHeight: height * holdExpandRatio * heldFit
+
+      // How much a tile of this size has to shrink so that it is whole while selected.
+      function fitOf(tileWidth, tileHeight) {
+        const shown = CarouselModel.tileFootprint(tileWidth, tileHeight, selectedScale, skewFactor);
+        return ViewportGeometry.fitScale(shown.width, shown.height, width || Infinity, height || Infinity);
+      }
+
       readonly property int borderWidth: (root.cfg.borderWidth !== undefined) ? parseInt(root.cfg.borderWidth) : 3
       readonly property int overlayOpacity: (root.cfg.overlayOpacity !== undefined) ? parseInt(root.cfg.overlayOpacity) : 80
       readonly property int cornerRadius: (root.cfg.cornerRadius !== undefined) ? parseInt(root.cfg.cornerRadius) : 0
@@ -312,7 +327,7 @@ Item {
           }
 
           readonly property real extraSpace: carousel.itemWidth * carousel.expandMultiplier - carousel.itemWidth
-          readonly property real heldExtraSpace: carousel.width * carousel.holdExpandRatio - carousel.itemWidth
+          readonly property real heldExtraSpace: carousel.heldWidth - carousel.itemWidth
 
           readonly property real visualXOffset: CarouselModel.visualOffset(index, root._currentView.currentIndex, root._isInfinite, stableModel.count, distFromCenter, carousel.expandSelected, carousel.heldIndex, extraSpace, heldExtraSpace)
 
@@ -324,8 +339,8 @@ Item {
             readonly property bool isConfirmed: carousel.confirmingIndex === delegateRoot.index
             readonly property bool isHeld: carousel.heldIndex === delegateRoot.index
 
-            width: isHeld ? (carousel.width * carousel.holdExpandRatio) : ((carousel.expandSelected && isCurrent) ? (carousel.itemWidth * carousel.expandMultiplier) : carousel.itemWidth)
-            height: isHeld ? (carousel.height * carousel.holdExpandRatio) : parent.height
+            width: isHeld ? carousel.heldWidth : ((carousel.expandSelected && isCurrent) ? (carousel.itemWidth * carousel.expandMultiplier) : carousel.itemWidth)
+            height: isHeld ? carousel.heldHeight : parent.height
 
             Behavior on anchors.horizontalCenterOffset {
               NumberAnimation {

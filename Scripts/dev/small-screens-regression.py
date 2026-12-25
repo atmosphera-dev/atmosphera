@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Guest-only: the launchers on small and large outputs.
+"""Guest-only: the launchers and the wallpaper carousel on small and large outputs.
 
 The real surfaces are measured on an output of their own, also after it changes size.
 """
 import json
 import os
+import shutil
 import signal
 import subprocess
 import time
@@ -22,6 +23,8 @@ UNITS = r'''
     check("the wanted gap, what is left of it, and no room", [after(1010), after(1003), after(1000), after(999)], [10, 3, 0, -1]);
     check("the same before a body", [before(410), before(403), before(399)], [10, 3, -1]);
     check("an unknown output limits nothing", after(0), 10);
+    check("a straight tile", Carousel.tileFootprint(300, 400, 1.5, 0), {width: 450, height: 600});
+    check("a slanted one reaches farther to one side", Carousel.tileFootprint(300, 400, 1, -0.5), {width: 700, height: 400});
     finish();
   }
 '''
@@ -123,6 +126,53 @@ ShellRoot {
 }
 '''
 
+CAROUSEL = r'''import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.Commons
+import qs.Modules.Panels.Wallpaper
+import qs.Services.UI
+
+ShellRoot {
+  id: root
+  readonly property var cfg: Settings.data.wallpaper.carousel
+''' + MEASURE + r'''
+  WallpaperCarousel { id: carousel }
+  IpcHandler {
+    target: "fixture"
+    function open(mode: string): void {
+      ImageCacheService.init();
+      Settings.data.wallpaper.directory = Quickshell.env("TREE") + "/pictures";
+      root.cfg.carouselMode = mode;
+      WallpaperService.init();
+      carousel.open();
+    }
+    function configure(fields: string): void { Object.assign(root.cfg, JSON.parse(fields)); }
+    function next(): void { carousel.cycle(1); }
+    function state(): string {
+      const view = carousel._currentView;
+      const tile = view.currentItem;
+      if (!tile)
+        return JSON.stringify({tile: null});
+      const sizes = view.parent;
+      // The slanted card, after the tile's mouse area.
+      const card = tile.children[1];
+      const held = sizes.heldIndex === tile.index;
+      const width = held ? (sizes.heldWidth ?? sizes.width * sizes.holdExpandRatio) : sizes.itemWidth * (sizes.expandSelected ? sizes.expandMultiplier : 1);
+      return JSON.stringify({
+        tile: root.bounds(card),
+        size: [sizes.itemWidth, sizes.itemHeight],
+        saved: [root.cfg.itemWidth, root.cfg.itemHeight],
+        held: held,
+        settled: Math.abs(card.scale - sizes.selectedScale) < 0.0001 && Math.abs(card.width - width) < 0.01,
+        window: [sizes.width, sizes.height]
+      });
+    }
+  }
+}
+'''
+
+
 def inside(rectangle, window):
     x, y, width, height = rectangle
     return width > 0 and height > 0 and x >= -.5 and y >= -.5 and x + width <= window[0] + .5 and y + height <= window[1] + .5
@@ -141,6 +191,10 @@ class SmallScreensTest(TreeTest):
         tree.product_shell()
         tree.write("Preview.qml", "import QtQuick\nItem { property var currentItem: null }\n")
         tree.write("shell.qml", bootstrap_fixture(fixture))
+        pictures = tree.root / "pictures"
+        pictures.mkdir()
+        for name in "abc":
+            shutil.copyfile(self.source / "Assets/Talia/TaliaBlank.png", pictures / f"{name}.png")
         self.output = SwayOutput(tree, *size)
         self.addCleanup(self.output.stop)
         self.env = tree.environment(**extra) | self.output.environment()
@@ -200,7 +254,7 @@ class SmallScreensTest(TreeTest):
     def test_rules(self):
         tree = self.tree()
         tree.product("Helpers")
-        tree.shell('import "Helpers/ViewportGeometry.js" as Viewport', UNITS)
+        tree.shell('import "Helpers/ViewportGeometry.js" as Viewport\nimport "Helpers/WallpaperCarouselModel.js" as Carousel', UNITS)
         self.assertShellPasses(tree)
 
     def launcher(self, kind):
@@ -265,6 +319,41 @@ class SmallScreensTest(TreeTest):
                     # One in the opposite corner may lie on a bar it isn't placed by.
                     if position in ("center", "follow_bar"):
                         self.assertTrue(clear_of_bar(state["body"], state), state)
+
+    def carousel(self, mode):
+        self.started(CAROUSEL)
+        self.call("open", mode)
+        return self.carousel_on(LARGE)
+
+    def carousel_on(self, size, held=False):
+        self.output.resize(*size)
+        return self.settled(lambda state: state["tile"] and state["window"] == list(size) and state["settled"] and state["held"] == held,
+                            f"the selected wallpaper on {size}")
+
+    def test_carousel(self):
+        for mode in ("wrap", "infinite"):
+            with self.subTest(mode=mode):
+                large = self.carousel(mode)
+                self.assertEqual(large["size"], [300, 420])
+                self.assertTrue(inside(large["tile"], LARGE), large)
+                for size in ((640, 400), (480, 854)):
+                    small = self.carousel_on(size)
+                    self.assertTrue(inside(small["tile"], size), small)
+                    self.assertEqual(small["saved"], [300, 420], "the saved size stays")
+                    self.assertAlmostEqual(small["size"][0] / small["size"][1], 300 / 420, delta=.01)
+                self.call("configure", '{"expandSelected": "true", "expandMultiplier": 200}')
+                wide = self.carousel_on((640, 480))
+                self.assertTrue(inside(wide["tile"], (640, 480)), wide)
+                self.call("configure", '{"expandSelected": "false"}')
+                self.assertEqual(self.carousel_on(LARGE), large, "the full size comes back with the room")
+
+    def test_held_wallpaper(self):
+        self.carousel("wrap")
+        self.call("configure", '{"enableHoldExpand": "true", "holdDelay": 1, "holdExpandRatio": 90}')
+        self.output.resize(800, 600)
+        self.call("next")
+        state = self.carousel_on((800, 600), held=True)
+        self.assertTrue(inside(state["tile"], (800, 600)), state)
 
 
 if __name__ == "__main__":
