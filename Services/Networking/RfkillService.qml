@@ -24,6 +24,12 @@ Singleton {
     root._startNext();
   }
 
+  // What the commands that wait or run will leave: blocked, unblocked, or null for no change.
+  function asked(radio) {
+    const running = root._running ? [root._running] : [];
+    return RfkillQueue.asked(running.concat(root._waiting), radio);
+  }
+
   function _startNext() {
     if (root._running)
       return;
@@ -31,10 +37,10 @@ Singleton {
       request,
       waiting
     } = RfkillQueue.next(root._waiting);
+    root._running = request;
     root._waiting = waiting;
     if (!request)
       return;
-    root._running = request;
     OwnedProcess.run(root, ["timeout", "--kill-after=5s", "10s", "rfkill", request.blocked ? "block" : "unblock", request.radio], null, function (result) {
       root._finished(request, result);
     });

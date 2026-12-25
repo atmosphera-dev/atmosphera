@@ -56,6 +56,18 @@ TestCase {
     };
   }
 
+  function test_asked() {
+    const all = blocked => ({
+      radio: "all",
+      blocked: blocked
+    });
+    compare(RfkillQueue.asked([], "all"), null);
+    compare(RfkillQueue.asked([ask(true, true)], "all"), null);
+    compare(RfkillQueue.asked([all(true)], "all"), true);
+    compare(RfkillQueue.asked([all(true), ask(false, true)], "all"), true);
+    compare(RfkillQueue.asked([all(true), all(false)], "all"), false);
+  }
+
   function test_nobody_wants_it() {
     const kept = ask(true, true);
     compare(RfkillQueue.next([]).request, null);

@@ -90,6 +90,8 @@ Singleton {
   // While they can't be read, it stays as it was last seen.
   readonly property bool airplaneModeEnabled: _radios.airplane ?? _lastAirplaneMode
   property bool _lastAirplaneMode: false
+  // The same, but a switch counts from the moment it is asked for. If it fails, the radios decide again.
+  readonly property bool airplaneModeWanted: RfkillService.asked("all") ?? airplaneModeEnabled
   readonly property var _devices: NmState.devices
   property string _connectOperation: ""
   property string _scanOperation: ""

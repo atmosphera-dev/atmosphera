@@ -201,7 +201,7 @@ Singleton {
       return;
     }
     // Everyone who asks comes through here: panels, control center and IPC.
-    if (state && NetworkService.airplaneModeEnabled) {
+    if (state && NetworkService.airplaneModeWanted) {
       Logger.w("Bluetooth", "Not turned on: airplane mode is on");
       return;
     }

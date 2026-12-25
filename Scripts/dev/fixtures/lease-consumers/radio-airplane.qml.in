@@ -210,12 +210,38 @@ Scope {
       Children.finish(unblock, "Child failed to start");
       Trace.expect(runCommands(), ["block all"]);
     },
-    "Bluetooth asked for after airplane mode still blocks Wi-Fi": () => {
+    "airplane mode counts while its block waits and while it runs": () => {
       const unblock = unblockUnderWay();
       NetworkService.setAirplaneMode(true);
       BluetoothService.setBluetoothEnabled(true);
       Children.finish(unblock);
-      Trace.expect(runCommands(), ["block all", "unblock bluetooth"]);
+      const block = Children.take();
+      Trace.expect(block.command.slice(-2), ["block", "all"]);
+      BluetoothService.setBluetoothEnabled(true);
+      Trace.expect(NetworkService.airplaneModeEnabled, false);
+      Children.finish(block);
+      Trace.expect(runCommands(), []);
+      bluetooth(0);
+      Trace.expect(powerRequests(), []);
+    },
+    "a block that fails no longer counts": () => {
+      const unblock = unblockUnderWay();
+      NetworkService.setAirplaneMode(true);
+      Children.finish(unblock);
+      Children.finish(Children.take(), "Child failed");
+      BluetoothService.setBluetoothEnabled(true);
+      Trace.expect(runCommands(), ["unblock bluetooth"]);
+    },
+    "leaving airplane mode, then Bluetooth, runs in that order": () => {
+      begin();
+      wifi(false);
+      bluetooth(4);
+      told();
+      SystemBus.calls = [];
+      NetworkService.setAirplaneMode(false);
+      BluetoothService.setBluetoothEnabled(true);
+      Trace.expect(NetworkService.airplaneModeEnabled, true);
+      Trace.expect(runCommands(), ["unblock all", "unblock bluetooth"]);
       bluetooth(0);
       Trace.expect(powerRequests(), [true]);
     },
@@ -224,11 +250,10 @@ Scope {
                       () => BluetoothService.bluezOwnerChanged(false)];
       for (const change of retire) {
         const unblock = unblockUnderWay();
-        NetworkService.setAirplaneMode(true);
         BluetoothService.setBluetoothEnabled(true);
         change();
         Children.finish(unblock);
-        Trace.expect(runCommands(), ["block all"]);
+        Trace.expect(runCommands(), []);
       }
     },
     "leaving airplane mode also serves the Bluetooth request that waits": () => {

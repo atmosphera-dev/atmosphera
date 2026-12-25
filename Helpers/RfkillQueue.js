@@ -21,6 +21,12 @@ function add(waiting, request) {
     return rest.concat([Object.assign({}, request, {callers: callers.concat(request.callers)})]);
 }
 
+// What was asked last for exactly this radio or "all": block it, or not. Null if nothing was.
+function asked(requests, radio) {
+    const same = requests.filter(request => request.radio === radio);
+    return same.length ? same[same.length - 1].blocked : null;
+}
+
 // The first request that someone still wants, and what waits after it.
 function next(waiting) {
     const index = waiting.findIndex(request => request.callers.some(caller => caller.wanted()));
