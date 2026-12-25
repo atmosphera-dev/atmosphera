@@ -665,11 +665,13 @@ Singleton {
     var backupName = "atmosphera-i18n.kdl." + stamp;
     NiriSessionInit.retireI18n(environment, function (complete) {
       root._removeLegacy(state.sha256, backups, backupName, complete);
-    }, function (error) {
+    }, function (error, unapplied) {
       if (error) {
         done(error);
         return;
       }
+      if (unapplied)
+        Logger.w("InputMethodBinds", "legacy i18n file retired, but:", unapplied);
       var im = Settings.data.inputMethod;
       var merged = [];
       for (var i = 0; i < im.switches.length; i++)

@@ -69,13 +69,18 @@ Singleton {
       return;
     }
     root._busy = true;
-    function finish(error) {
+    // complete(error, unapplied): the removal's outcome, then whether niri still
+    // has to be brought in line with it.
+    function finish(error, unapplied) {
       root._busy = false;
-      complete(error);
+      complete(error, unapplied || "");
     }
     let removing = false;
     root._generate(environment, root._savedSnippets(), true, function (success, error) {
-      finish(success ? "" : removing ? error : "session without the legacy include was not applied: " + error);
+      if (success)
+        finish("", error);
+      else
+        finish(removing ? error : "session without the legacy include was not applied: " + error);
     }, "", function (settle) {
       removing = true;
       remove(settle);
@@ -87,9 +92,11 @@ Singleton {
     let worker = null;
     let accepted = false;
     let committed = false;
+    let activating = false;
     let awaitingCaller = false;
-    let workerLost = false;
+    let workerLost = "";
     let publication = null;
+    let restored = false;
     let problem = "";
     let skipped = {};
     function finish(success, error) {
@@ -118,10 +125,14 @@ Singleton {
     }
     function workerExited(error) {
       const failure = problem || error;
-      if (awaitingCaller)
-        workerLost = true;
+      // Without the caller's answer the worker keeps a wrapper that omits the
+      // legacy layer. Unless a removal decides about that, it has to come back.
+      if (awaitingCaller || (activating && excludeI18n))
+        workerLost = failure || "The niri configuration worker ended early";
       else if (failure && committed && typeof afterAccepted === "function")
         republishSaved("");
+      else if (failure && excludeI18n && publication && !restored)
+        republishSaved(failure);
       else
         finish(committed && !failure, failure);
     }
@@ -141,10 +152,10 @@ Singleton {
         worker.write("done\n");
         return;
       }
-      root._bridge.activate(root.sessionConfig, function (restored, error) {
+      root._bridge.activate(root.sessionConfig, function (reactivated, error) {
         if (terminal)
           return;
-        if (!restored)
+        if (!reactivated)
           problem += "; could not reactivate the prior config: " + error;
         worker.write("done\n");
       });
@@ -156,15 +167,20 @@ Singleton {
       } else if (report.event === "preserved") {
         Logger.w("NiriSessionInit", report.message);
       } else if (report.event === "restored") {
+        restored = true;
         restoreActivatedConfig(report);
       } else if (report.event === "published") {
         skipped = report.skipped;
         publication = report.publication;
+        activating = true;
         root._bridge.activate(root.sessionConfig, function (success, error) {
           if (terminal)
             return;
+          activating = false;
           accepted = success;
-          if (!success)
+          if (workerLost)
+            republishSaved(workerLost);
+          else if (!success)
             settle(error || "Niri refused the configuration handoff");
           else if (typeof afterAccepted === "function") {
             awaitingCaller = true;
