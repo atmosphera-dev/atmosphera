@@ -30,7 +30,13 @@ Scope {
   property string openName: ""
   property bool _openNameEdited: false
   readonly property string openDisplayName: _openNameEdited ? openName : Paths.quote(selection.selectedPaths.map(Paths.leaf))
-  property var _pendingSavePath: null
+  // The newest thing asked for by name, path, drop, selection or navigation.
+  // Replacing this object ends every unfinished step of the older ones. A step
+  // that waits for a folder records its navigation here, with a file to select
+  // or a name to save as once that folder is listed.
+  property var _intent: ({})
+  // A name this request derived itself, which is not new input.
+  property var _derivedName: null
   readonly property var pathResolver: typedPaths
   property bool saveFilterEnabled: true
   property bool autoExtension: true
@@ -62,7 +68,6 @@ Scope {
   property int _nameGeneration: 0
   property string _pendingReplace: ""
   property string _errorText: ""
-  property string _initialFile: ""
   property var _saveFilesNames: []
   property var _replacements: []
   property var _approved: []
@@ -76,31 +81,53 @@ Scope {
     filterText: root.filterText
     nameFilter: root.currentFilter
     saveFilterText: root.method === "save" && root.saveFilterEnabled && root._saveNameEdited ? root.saveFilterStem : ""
-    onNavigationRequested: {
-      root._pendingSavePath = null;
-      typedPaths.invalidate();
-      droppedPath.invalidate();
+    onNavigationRequested: (path, context) => {
+      root._waitingMemory = false;
+      if (context !== root._intent)
+        root._beginIntent();
     }
+    onNavigationFinished: (navigation, ready) => root._continueIntent(navigation, ready)
     onCurrentPathChanged: {
       root.folderChanged();
     }
     onStatusChanged: {
       if (status === "loading")
         root._invalidateName();
-      else if (status === "ready" && root._pendingSavePath) {
-        var pending = root._pendingSavePath;
-        root._pendingSavePath = null;
-        if (pending.folder === currentPath) {
-          root.saveName = pending.name;
-          Qt.callLater(root.accept);
-        }
-      } else if (status === "ready" && root._initialFile) {
-        var index = indexOfPath(root._initialFile);
-        if (index >= 0)
-          requestSelection.click(index, Qt.NoModifier);
-        root._initialFile = "";
-      }
     }
+  }
+
+  function _beginIntent() {
+    typedPaths.invalidate();
+    droppedPath.invalidate();
+    _intent = {};
+    return _intent;
+  }
+
+  function _navigateFor(folder, afterwards) {
+    var intent = Object.assign(_beginIntent(), afterwards);
+    intent.navigation = requestBrowser.navigate(folder, intent);
+  }
+
+  function _continueIntent(navigation, ready) {
+    var intent = _intent;
+    if (settled || !intent.navigation || intent.navigation !== navigation)
+      return;
+    _beginIntent();
+    if (!ready)
+      return;
+    if (intent.saveAs) {
+      saveName = intent.saveAs;
+      Qt.callLater(root._acceptFor, _beginIntent());
+    } else if (intent.file) {
+      var index = requestBrowser.indexOfPath(intent.file);
+      if (index >= 0)
+        requestSelection.click(index, Qt.NoModifier);
+    }
+  }
+
+  function _acceptFor(intent) {
+    if (intent === _intent)
+      accept();
   }
 
   function folderChanged() {
@@ -119,7 +146,7 @@ Scope {
       if (root.settled)
         return;
       if (result.action === "navigate") {
-        requestBrowser.navigate(result.paths[0]);
+        root._navigateFor(result.paths[0], {});
         if (root.method === "open")
           root._openNameEdited = false;
         else if (root.method === "save" && result.source === "name")
@@ -133,11 +160,9 @@ Scope {
           root.saveName = name;
           root.accept();
         } else {
-          requestBrowser.navigate(folder);
-          root._pendingSavePath = {
-            folder: folder,
-            name: name
-          };
+          root._navigateFor(folder, {
+                              saveAs: name
+                            });
         }
       } else if (result.action === "open")
         root._acceptResolved(result.paths, Paths.parent(result.paths[0]));
@@ -154,7 +179,8 @@ Scope {
     var path = PortalPaths.qmlUrlToPath(String(urls[0])).path;
     clearFilters();
     _openNameEdited = false;
-    _initialFile = "";
+    _beginIntent();
+    _invalidateName();
     droppedPath.resolve(PortalPaths.pathToUri(path).uri, "drop");
     return true;
   }
@@ -167,9 +193,12 @@ Scope {
       if (root.settled)
         return;
       var path = result.paths[0];
-      requestBrowser.navigate(result.action === "navigate" ? path : Paths.parent(path));
-      if (result.action !== "navigate") {
-        root._initialFile = path;
+      if (result.action === "navigate") {
+        root._navigateFor(path, {});
+      } else {
+        root._navigateFor(Paths.parent(path), {
+                            file: path
+                          });
         if (Paths.leaf(path).startsWith("."))
           requestBrowser.showHidden = true;
       }
@@ -179,13 +208,14 @@ Scope {
   function submitPath(text, source) {
     if (_settled || _checking || _pendingReplace)
       return;
+    _beginIntent();
     _invalidate();
     typedPaths.resolve(text, source || "name");
   }
   function editOpenName(value) {
     openName = value;
     _openNameEdited = true;
-    typedPaths.invalidate();
+    _beginIntent();
     _invalidate();
   }
 
@@ -242,10 +272,8 @@ Scope {
         _saveFilesNames = (options.files || []).map(value => _decode(value, false));
       var folder = options.current_folder !== undefined ? _decode(options.current_folder, true) : "";
       var file = options.current_file !== undefined ? _decode(options.current_file, true) : "";
-      if (file) {
+      if (file)
         folder = browser.parentPath(file);
-        _initialFile = file;
-      }
       saveName = options.current_name !== undefined ? String(options.current_name) : (file ? file.slice(file.lastIndexOf("/") + 1) : "");
       _nameBeforeEdit = saveName;
       currentFilter = options.current_filter || (options.filters && options.filters.length ? options.filters[0] : null);
@@ -259,7 +287,9 @@ Scope {
       _waitingMemory = !folder;
       FileChooserMemory.refresh();
       if (folder)
-        browser.navigate(folder);
+        _navigateFor(folder, {
+                       file: file
+                     });
       _namePolicyReady = true;
     } catch (e) {
       _errorText = String(e.message);
@@ -276,7 +306,8 @@ Scope {
     function onRefreshed() {
       if (root._waitingMemory && !root.settled) {
         root._waitingMemory = false;
-        root.browser.navigate(FileChooserMemory.folderFor(root.appId));
+        // Only the starting folder arrives here, never a newer intent.
+        root.browser.navigate(FileChooserMemory.folderFor(root.appId), root._intent);
       }
     }
   }
@@ -296,11 +327,12 @@ Scope {
     _invalidate();
   }
   onSaveNameChanged: {
-    _pendingSavePath = null;
-    typedPaths.invalidate();
+    if (saveName !== _derivedName)
+      _beginIntent();
     _invalidateName();
   }
   function editSaveName(value) {
+    _beginIntent();
     saveName = value;
     _saveNameEdited = true;
   }
@@ -341,12 +373,11 @@ Scope {
       root._invalidate();
     }
     function onSelectionEdited() {
-      var replacesTypedIntent = typedPaths.busy || root._pendingSavePath !== null || (root.method === "open" && root._openNameEdited);
-      typedPaths.invalidate();
-      root._pendingSavePath = null;
+      var replacesIntent = typedPaths.busy || droppedPath.busy || !!root._intent.navigation || (root.method === "open" && root._openNameEdited);
+      root._beginIntent();
       // Path changes already invalidate through selectedPathsChanged. A second
       // same-path click after double-click activation must not cancel its reply.
-      if (replacesTypedIntent)
+      if (replacesIntent)
         root._invalidate();
       if (root.method === "open")
         root._openNameEdited = false;
@@ -449,7 +480,9 @@ print(json.dumps({'name': original if preserve else proposed}))
             result = null;
           }
           if (code === 0 && result && typeof result.name === "string") {
+            root._derivedName = result.name;
             root.saveName = result.name;
+            root._derivedName = null;
             if (accepting)
               root._acceptResolved();
           } else
@@ -654,8 +687,7 @@ except (ValueError, OSError) as e:
     _checking = false;
     _nameChecking = false;
     ++_nameGeneration;
-    typedPaths.invalidate();
-    _pendingSavePath = null;
+    _beginIntent();
     _pendingReplace = "";
     ++_generation;
     finished(response, results);

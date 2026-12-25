@@ -602,6 +602,173 @@ class Browser(ReliabilityCase):
         })()"""), [True, False, False, True])
 
 
+class Input(ReliabilityCase):
+    """The newest input wins over anything older still in progress (row 45)."""
+
+    def start(self, method='open', **options):
+        self.here = self.folder('here', 'mine.txt', 'other.txt')
+        self.there = self.folder('there', 'dropped.txt')
+        self.dropped = self.there + '/dropped.txt'
+        self.chooser.start_shell()
+        self.chooser.open(method, current_folder=self.here, **options)
+        self.chooser.ready()
+
+    def drop(self, path):
+        self.assertTrue(self.chooser.run(f'root.request.locateDrop([root.uri({json.dumps(path)})])'))
+
+    def select(self, path):
+        self.chooser.run(f'root.request.selection.click(root.request.browser.indexOfPath({json.dumps(path)}), Qt.NoModifier)')
+
+    def accepted(self):
+        self.chooser.run('root.request.accept()')
+        self.chooser.wait('root.replies.length', 1)
+        response, results = self.chooser.run('root.replies[0]')
+        self.assertEqual(response, 0)
+        return results['uris']
+
+    def assert_untouched_by_the_drop(self):
+        self.assertEqual(self.chooser.run('[root.request.browser.currentPath, root.request.browser.status, '
+                                          'root.request.errorText]'), [self.here, 'ready', ''])
+
+    def test_a_newer_save_name_survives_an_older_drop(self):
+        self.start('save', current_name='draft.txt')
+        self.chooser.hold('path')
+        self.drop(self.dropped)
+        self.chooser.held('path')
+        self.chooser.run('root.request.editSaveName("newer.txt")')
+        self.chooser.release('path')
+        self.assert_untouched_by_the_drop()
+        self.assertEqual(self.accepted(), [Path(self.here, 'newer.txt').as_uri()])
+
+    def test_the_same_save_name_entered_again_is_newer_input(self):
+        self.start('save', current_name='draft.txt')
+        self.chooser.hold('path')
+        self.drop(self.dropped)
+        self.chooser.held('path')
+        self.chooser.run('root.request.editSaveName("draft.txt")')
+        self.chooser.release('path')
+        self.assert_untouched_by_the_drop()
+
+    def test_a_newer_open_name_survives_an_older_drop(self):
+        self.start()
+        self.chooser.hold('path')
+        self.drop(self.dropped)
+        self.chooser.held('path')
+        self.chooser.run('root.request.editOpenName("mine.txt")')
+        self.chooser.release('path')
+        self.assert_untouched_by_the_drop()
+        self.assertEqual(self.accepted(), [Path(self.here, 'mine.txt').as_uri()])
+
+    def test_a_newer_selection_survives_an_older_drop(self):
+        self.start()
+        self.chooser.hold('path')
+        self.drop(self.dropped)
+        self.chooser.held('path')
+        self.select(self.here + '/other.txt')
+        self.chooser.release('path')
+        self.assert_untouched_by_the_drop()
+        self.assertEqual(self.accepted(), [Path(self.here, 'other.txt').as_uri()])
+
+    def test_the_newer_of_two_drops_wins(self):
+        self.start()
+        second = self.folder('second', 'second.txt') + '/second.txt'
+        self.chooser.hold('path')
+        self.drop(self.dropped)
+        self.drop(second)
+        self.chooser.held('path', 2)
+        self.chooser.release('path')
+        self.chooser.wait('root.request.selection.selectedPaths', [second])
+        self.chooser.ready()
+        self.assertEqual(self.accepted(), [Path(second).as_uri()])
+
+    def test_an_older_drop_cannot_report_its_failure(self):
+        self.start()
+        self.chooser.hold('path')
+        self.drop(self.here + '/missing/../file.txt')
+        self.chooser.held('path')
+        self.chooser.run('root.request.editOpenName("mine.txt")')
+        self.chooser.release('path')
+        self.assert_untouched_by_the_drop()
+
+    def test_a_name_edited_while_the_dropped_folder_loads_is_kept(self):
+        self.start('save', current_name='draft.txt')
+        self.chooser.hold('folder')
+        self.drop(self.dropped)
+        self.chooser.held_for('folder', self.there)
+        self.chooser.run('root.request.editSaveName("newer.txt")')
+        self.chooser.release('folder')
+        self.chooser.wait('root.request.browser.currentPath', self.there)
+        self.chooser.ready()
+        self.assertEqual(self.chooser.run('[root.request.saveName, root.request.selection.selectedPaths]'), ['newer.txt', []])
+
+    def test_a_drop_locates_and_never_accepts(self):
+        name = 'line\nbreak "quoted" 50%.txt'
+        self.start()
+        target = Path(self.there, name)
+        target.write_text('fixture\n')
+        self.drop(str(target))
+        self.chooser.wait('root.request.selection.selectedPaths', [str(target)])
+        self.chooser.ready()
+        self.assertEqual(self.chooser.run('root.replies'), [])
+        self.assertEqual(self.accepted(), self.chooser.run(f'[root.uri({json.dumps(str(target))})]'))
+
+    def test_a_typed_save_path_still_navigates_and_accepts(self):
+        self.start('save', current_name='draft.txt')
+        self.chooser.run(f'root.request.submitPath({json.dumps(self.there + "/typed.txt")}, "name")')
+        self.chooser.wait('root.replies.length', 1)
+        self.assertEqual(self.chooser.run('root.replies[0][1].uris'), [Path(self.there, 'typed.txt').as_uri()])
+
+    def test_a_typed_save_path_replaced_before_it_loads_does_not_accept(self):
+        self.start('save', current_name='draft.txt')
+        self.chooser.hold('folder')
+        self.chooser.run(f'root.request.submitPath({json.dumps(self.there + "/typed.txt")}, "name")')
+        self.chooser.held_for('folder', self.there)
+        self.chooser.run('root.request.editSaveName("newer.txt")')
+        self.chooser.release('folder')
+        self.chooser.wait('root.request.browser.currentPath', self.there)
+        self.chooser.ready()
+        self.assertEqual(self.chooser.run('[root.request.saveName, root.replies]'), ['newer.txt', []])
+
+    def test_the_current_file_is_selected(self):
+        self.start('save')
+        self.chooser.open('save', current_file=self.dropped)
+        self.chooser.wait('root.request.selection.selectedPaths', [self.dropped])
+        self.assertEqual(self.chooser.run('root.request.saveName'), 'dropped.txt')
+
+    def test_the_remembered_folder_does_not_replace_a_newer_navigation(self):
+        self.start()
+        self.chooser.hold('remembered')
+        self.chooser.open()
+        self.chooser.held('remembered')
+        self.chooser.run(f'root.request.browser.navigate({json.dumps(self.there)})')
+        self.chooser.wait('root.request.browser.currentPath', self.there)
+        self.chooser.release('remembered')
+        self.chooser.ready()
+        self.assertEqual(self.chooser.run('root.request.browser.currentPath'), self.there)
+
+    def test_the_remembered_folder_does_not_cancel_a_newer_drop(self):
+        self.start()
+        self.chooser.hold('remembered')
+        self.chooser.hold('path')
+        self.chooser.open()
+        self.chooser.held('remembered')
+        self.drop(self.dropped)
+        self.chooser.held('path')
+        self.chooser.release('remembered')
+        self.chooser.wait('root.request.browser.currentPath', self.chooser.env['HOME'])
+        self.chooser.release('path')
+        self.chooser.wait('root.request.selection.selectedPaths', [self.dropped])
+
+    def test_a_canceled_request_ignores_a_late_drop(self):
+        self.start()
+        self.chooser.hold('path')
+        self.drop(self.here + '/missing/../file.txt')
+        self.chooser.held('path')
+        self.chooser.run('root.request.cancel()')
+        self.chooser.release('path')
+        self.assertEqual(self.chooser.run('[root.request.errorText, root.replies]'), ['', [[1, {}]]])
+
+
 if __name__ == '__main__':
     for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(number, end_live_sessions)

@@ -44,7 +44,10 @@ Scope {
   readonly property string createFolderError: fileOperations.createFolderError
   property alias newFolderName: fileOperations.newFolderName
   signal folderCreated(string path)
-  signal navigationRequested(string path)
+  // context is whatever the caller of navigate() passed, so that caller can
+  // tell its own navigation from any other.
+  signal navigationRequested(string path, var context)
+  signal navigationFinished(var navigation, bool ready)
   signal historyLeaving
   signal historyRestored(var state)
   function rememberHistory(key, value) {
@@ -126,20 +129,22 @@ except OSError as e:
     OwnedProcess.run(root, ["timeout", "5", "python3", "-c", _checkCode, path], null, result => complete(State.checkAnswer(result)));
   }
 
-  function navigate(path) {
-    navigationRequested(path);
+  // Returns the navigation that navigationFinished reports, or null when the
+  // path is refused. A navigation that is replaced never finishes.
+  function navigate(path, context) {
+    navigationRequested(path, context);
     if (typeof path !== "string" || path.indexOf("\u0000") >= 0 || !(path[0] === "/" || path === "~" || path.startsWith("~/"))) {
       _retire();
       _report("navigation", I18n.tr("widgets.file-picker.absolute-folder"));
-      return;
+      return null;
     }
     _errorText = "";
-    _begin(path, -1, false);
+    return _begin(path, -1, false);
   }
 
   function _navigateHistory(index) {
     var path = _publication.history[index].path;
-    navigationRequested(path);
+    navigationRequested(path, null);
     _begin(path, index, false);
   }
 
@@ -167,6 +172,7 @@ except OSError as e:
     _navigation = navigation;
     _status = "loading";
     _inspectFolder(target, answer => root._admit(navigation, answer));
+    return navigation;
   }
 
   function _admit(navigation, answer) {
@@ -189,6 +195,7 @@ except OSError as e:
   function _reject(navigation, path, reason) {
     _retire();
     _reportFolder(navigation.recovering ? "health" : "navigation", path, reason);
+    navigationFinished(navigation, false);
   }
 
   function _report(owner, text) {
@@ -232,6 +239,7 @@ except OSError as e:
     listingChanged();
     if (navigation.restore !== null)
       historyRestored(navigation.restore);
+    navigationFinished(navigation, true);
   }
 
   // refused: the target was already gone when the model was pointed at it.
