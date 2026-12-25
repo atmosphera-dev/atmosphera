@@ -2,6 +2,7 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
+import "../../Helpers/DialogFields.js" as DialogFields
 import qs.Commons
 import qs.Services.UI
 
@@ -36,10 +37,11 @@ Singleton {
   }
 
   function survey(question: string, b64fields: string, replyPath: string) {
-    var fields = b64fields;
-    try {
-      fields = Qt.atob(b64fields);
-    } catch (e) {}
+    const fields = DialogFields.read(b64fields, Qt.atob);
+    if (!fields) {
+      replyEmpty(replyPath, "Malformed survey fields");
+      return;
+    }
     var panel = PanelService.getPanel("dialogPanel", Quickshell.screens[0]);
     if (panel) {
       panel.showFor(3, question, fields, replyPath);

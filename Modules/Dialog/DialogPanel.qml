@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Wayland
+import "../../Helpers/DialogFields.js" as DialogFields
 import qs.Commons
 import qs.Services.UI
 import qs.Widgets
@@ -34,24 +35,25 @@ PanelWindow {
     PanelService.registerPanel(root);
   }
 
-  function showFor(type, question, defaultText, path) {
+  // initial: the default text, or the fields of a survey
+  function showFor(type, question, initial, path) {
+    const fields = type === 3 ? DialogFields.read(initial, Qt.atob) : [];
+    if (!fields) {
+      DialogService.replyEmpty(path, "Malformed survey fields");
+      return;
+    }
+    const defaultText = type === 3 ? "" : initial || "";
     presentationGeneration++;
     dialogType = type;
     dialogQuestion = question;
-    dialogDefault = defaultText || "";
+    dialogDefault = defaultText;
     replyPath = path;
     responded = false;
-    _surveyFields = [];
     _surveyInputs = ({});
-
-    if (type === 3) {
-      try {
-        _surveyFields = JSON.parse(defaultText || "[]");
-      } catch (e) {}
-    }
+    _surveyFields = fields;
 
     if (inputField)
-      inputField.text = defaultText || "";
+      inputField.text = defaultText;
 
     if (screen) {
       width = screen.width;
