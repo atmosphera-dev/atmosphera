@@ -340,7 +340,7 @@ Item {
         text: root.description
         color: AtmoColor.mOnSurface
         pointSize: isCompact ? Style.fontSizeS : Style.fontSizeM
-        wrapMode: Text.WordWrap
+        wrapMode: Text.Wrap
         maximumLineCount: isCompact ? 2 : 20
         elide: isCompact ? Text.ElideRight : Text.ElideNone
         visible: text.length > 0
