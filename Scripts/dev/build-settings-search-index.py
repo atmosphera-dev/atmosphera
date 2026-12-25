@@ -419,6 +419,24 @@ def extract_entries(
     return entries
 
 
+def entry_key(entry: dict) -> tuple:
+    """
+    What makes a search result its own control: the page it is on and its label there.
+
+    The label alone is not enough, since several pages have a "Position". Within
+    one page it is, because opening a result finds the control by its label.
+    """
+    return entry["tab"], entry["subTab"], entry["labelKey"]
+
+
+def unique_entries(entries: list[dict]) -> list[dict]:
+    """Keep the first entry of every control, in order."""
+    kept = {}
+    for entry in entries:
+        kept.setdefault(entry_key(entry), entry)
+    return list(kept.values())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true', help='fail on stale output without writing')
@@ -443,16 +461,12 @@ def main():
 
     print(f"Parsed {len(type_to_id)} tab types from SettingsContent.qml")
 
-    all_entries = []
-    seen_labels = set()
-
     # Scan all QML files in Tabs/ (recursive)
-    for qml_file in sorted(TABS_DIR.rglob("*.qml")):
-        entries = extract_entries(qml_file, type_to_id, type_to_label, id_to_condition)
-        for entry in entries:
-            if entry["labelKey"] not in seen_labels:
-                seen_labels.add(entry["labelKey"])
-                all_entries.append(entry)
+    all_entries = unique_entries([
+        entry
+        for qml_file in sorted(TABS_DIR.rglob("*.qml"))
+        for entry in extract_entries(qml_file, type_to_id, type_to_label, id_to_condition)
+    ])
 
     # Write output
     generated = json.dumps(all_entries, indent=2)

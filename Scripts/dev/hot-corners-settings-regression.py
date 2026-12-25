@@ -55,12 +55,6 @@ PROBE = r'''
       let panel = shellRoot.cornerSettingsPanel;
       if (!panel.isPanelVisible || !panel.sizeAnimationComplete) return shellRoot.cornerSettingsWaiting("panel");
       let page = panel._settingsContent ? shellRoot.cornerSettingsFind(panel._settingsContent, "hotCornersSettings") : null;
-      if (page && !page.visible && panel._settingsContent._pendingSubTab === 3) {
-        // General is the first, already-loaded tab: a sub-tab requested while
-        // opening stays pending. Request it again through the open-panel path.
-        panel.openToTab(10, 3);
-        return shellRoot.cornerSettingsWaiting("sub-tab re-requested");
-      }
       if (!page || !page.visible) return shellRoot.cornerSettingsWaiting("page " + !!page);
       let fields = ["topLeft", "topRight", "bottomLeft", "bottomRight"].map(key => shellRoot.cornerSettingsFind(page, "hotCorner-" + key));
       let slider = shellRoot.cornerSettingsFind(page, "hotCornersDelaySlider");

@@ -8,6 +8,9 @@ ColumnLayout {
   id: root
   spacing: 0
 
+  // Input: opens another Settings page as (tab, subTab)
+  property var openSettings: null
+
   NTabBar {
     id: subTabBar
     Layout.fillWidth: true
@@ -36,7 +39,9 @@ ColumnLayout {
     id: tabView
     currentIndex: subTabBar.currentIndex
 
-    BehaviorSubTab {}
+    BehaviorSubTab {
+      openSettings: root.openSettings
+    }
     CustomSubTab {}
   }
 }
