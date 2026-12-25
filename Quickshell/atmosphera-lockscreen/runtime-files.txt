@@ -18,6 +18,7 @@ Commons/SettingsRecordListPolicies.qml
 Commons/SettingsSchema.qml
 Commons/SettingsSources.qml
 Commons/SettingsStore.qml
+Commons/ConfirmedWrite.qml
 Commons/ShellState.qml
 Commons/Style.qml
 Commons/Time.qml
