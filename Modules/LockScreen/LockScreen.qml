@@ -4,7 +4,6 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
-import Quickshell.Services.Pam
 import Quickshell.Wayland
 import "../../Services/Plugins/PluginContract.js" as PluginContract
 import qs.Commons
@@ -38,6 +37,8 @@ Loader {
     }
 
     if (!root.active) {
+      // A close that was asked for belongs to this preview, not to the next one.
+      unloadAfterUnlockTimer.stop();
       root.previewMode = false;
       root._preview = null;
     }
@@ -79,18 +80,21 @@ Loader {
     BuiltInLockScreen {}
   }
 
+  // An external lock command can't be previewed: running it would lock.
+  readonly property bool canPreview: !active && LockOwnerService.state === "unlocked" && Settings.data.general.lockScreenPlugin !== "external"
+
+  // Returns whether the preview opened. It never locks and never authenticates.
   function showPreview() {
-    if (active || LockOwnerService.state !== "unlocked")
-      return;
+    if (!canPreview)
+      return false;
     _preview = _previewSelection();
     previewMode = true;
     active = true;
+    return true;
   }
 
   function _previewSelection() {
     const id = Settings.data.general.lockScreenPlugin || "default";
-    if (id === "external")
-      return null;
     const entry = LockScreenRegistry.selectedEntry();
     if (entry?.selection.component.status === Component.Ready && Service.canPresentPlugin(id) && PluginContract.acceptsApi("lockScreen", entry.api))
       return {
@@ -118,17 +122,13 @@ Loader {
     Item {
       id: lockContainer
 
-      LockContext {
-        id: previewAuth
+      LockPreviewContext {
+        id: previewContext
         onUnlocked: {
           root.scheduleUnloadAfterUnlock();
-          previewAuth.passwordText = "";
-        }
-        onFailed: {
-          previewAuth.passwordText = "";
+          previewContext.passwordText = "";
         }
       }
-      readonly property LockContext authContext: previewAuth
 
       // Whether any monitor from the user's lockScreenMonitors list is currently connected.
       readonly property bool anyConfiguredMonitorConnected: {
@@ -194,7 +194,7 @@ Loader {
                     lockTint: Settings.data.general.lockScreenTint
                   };
                   const context = {
-                    lockContext: lockContainer.authContext,
+                    lockContext: previewContext,
                     screen: lockSurface.screen,
                     lockScreenApi: lockScreenApi
                   };
@@ -217,8 +217,8 @@ Loader {
 
           LockPasswordInput {
             id: previewInput
-            lockContext: lockContainer.authContext
-            ownsInput: (!uiLoader.item?.view || uiLoader.item.builtin) && !lockContainer.authContext.unlockInProgress
+            lockContext: previewContext
+            ownsInput: (!uiLoader.item?.view || uiLoader.item.builtin) && !previewContext.unlockInProgress
             countdownActive: uiLoader.item?.view?.countdownActive ?? false
             onCancelCountdown: uiLoader.item?.view?.cancelCountdown()
           }

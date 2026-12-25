@@ -141,6 +141,10 @@ Optionally install
 information. Enable `pdfPreviewSupport` in
 `nix/package.nix` to include `qt6.qtwebengine` for PDF previews.
 
+`wtype` is optional too. It types for you: automatic paste from the clipboard
+history, and closing tabs and typing special characters with the macOS
+bindings. The Nix package doesn't include it, so add it to your own packages.
+
 The file chooser discovers and mounts local volumes through the system UDisks2
 D-Bus service. On NixOS enable `services.udisks2.enable = true`; Home Manager
 cannot enable system services. Without UDisks2, folders and favorites still work.

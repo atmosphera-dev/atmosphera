@@ -3,7 +3,7 @@
   "sourceSelectionFiles": {
     "shell:Modules/Cards/WeatherCard.qml": "dfdcf22ea46fa06f108bc3e1f88878117c006b26b8416be7af4cbe785509549a",
     "shell:Modules/DesktopWidgets/Widgets/DesktopWeather.qml": "2b742f222a1355644d0bbd5a670061b1698334bcc141ada135b6651dfc138214",
-    "shell:Modules/LockScreen/LockScreenPanel.qml": "22f6e8e884fb5d967fe01e97f7448e0d17684aeded511e5f71983fc33b09635d",
+    "shell:Modules/LockScreen/LockScreenPanel.qml": "12f9778530f24edbd56774824b0148b39aa6098de4c842778964475f0cecbc38",
     "plugins:catwalk/BarWidget.qml": "7656c9365a5f60cd7503c4eddbecf8eb21c51a4baa470a442c5e4694a2f11d97",
     "plugins:catwalk/DesktopWidget.qml": "e4cba1ed20be6baf55c4001eabd2822448935d46c8b48f9360049f4d59328344",
     "plugins:catwalk/Panel.qml": "44b1de8ddc5afccb2cea01b68f37be386090b57d92f637fea5864b01859dbc62",
@@ -360,7 +360,7 @@
       "rule": "native-image",
       "node": "Image",
       "nodeSha256": "fdf654beb8c29d52cab7988172c0711384d1891266a3777a39893b23781c5178",
-      "line": 521,
+      "line": 527,
       "disposition": "finite-asset-set",
       "reason": "Weather mascot: LocationService.taliaWeatherImageFromCode returns one of six packaged PNGs.",
       "assets": [
@@ -404,7 +404,7 @@
       "rule": "native-image",
       "node": "Image",
       "nodeSha256": "028c78c04996b4a56abf501485012c3ae0d4f2dd242f020f26b489ddce80092a",
-      "line": 639,
+      "line": 645,
       "disposition": "finite-asset-set",
       "reason": "Weather mascot: LocationService.taliaWeatherImageFromCode returns one of six packaged PNGs.",
       "assets": [
