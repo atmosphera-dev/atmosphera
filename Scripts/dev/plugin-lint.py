@@ -62,7 +62,7 @@ def settings_errors(folder, manifest, compiler, overlays):
     """
     try:
         compiler.compile_store(manifest, overlays, folder, *("/unused",) * 3)
-    except (OSError, ValueError, KeyError, TypeError) as error:
+    except Exception as error:  # The shell takes no plugin whose compiler run fails, for whatever reason.
         yield f"the shell can't load it: {error}; see metadata.settingsSchema in docs/plugins"
 
 

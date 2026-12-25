@@ -277,6 +277,20 @@ NPluginSettingsField {
                         self.assertIn(reason, errors[0])
                         self.assertIn("example/manifest.json: the shell can't load it", errors[0])
 
+    def test_a_malformed_description_does_not_stop_the_check(self):
+        other = self.root / "other"
+        other.mkdir()
+        (other / "manifest.json").write_text(json.dumps({"id": "other", "version": "1.0.0", "entryPoints": {}}))
+        for field in ({"type": "Record", "fields": []}, {"type": "List", "element": 3}, {"type": "Record", "fields": {"a": None}},
+                      {"type": []}, {"ref": []}, {"type": "String", "choices": 3}, 7, None):
+            with self.subTest(field=field):
+                self.manifest["metadata"] = {"settingsSchema": {"version": 1, "fields": {"x": field}}, "defaultSettings": {"x": "y"}}
+                self.write("import QtQuick\nItem {}\n")
+                errors = self.errors()
+                self.assertEqual(len(errors), 2, errors)
+                self.assertIn("example/manifest.json: the shell can't load it", errors[0])
+                self.assertIn("other/manifest.json: the shell can't load it", errors[1])
+
     def test_a_config_file_needs_its_own_schema(self):
         self.write("import QtQuick\nItem {}\n")
         (self.plugin / "config.default.json").write_text("{}")

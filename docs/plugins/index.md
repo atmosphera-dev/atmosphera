@@ -333,7 +333,8 @@ your-plugin/
 
 The manifest must describe the plugin's settings in `metadata.settingsSchema`,
 also when there are none. The shell doesn't load a plugin without it, and the
-repository check reports it:
+repository check reports it. Only for exact versions of some existing plugins
+the shell brings the description itself; a new plugin or version needs its own:
 
 ```json
 "metadata": {
