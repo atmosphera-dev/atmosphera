@@ -3,6 +3,7 @@ import Quickshell
 import "../../../../Helpers/NotificationActions.js" as Actions
 import "../../../../Helpers/NotificationDates.js" as Dates
 import "../../../../Helpers/NotificationIntents.js" as Intents
+import "../../../../Helpers/NotificationRules.js" as Rules
 
 ShellRoot {
   function equal(actual, expected, name) {
@@ -36,6 +37,28 @@ ShellRoot {
     equal([Intents.isUnread(1, undefined), Intents.isUnread(new Date(NaN), 0), Intents.isUnread(undefined, 0)], [true, false, false], "a missing mark or instant");
   }
 
+  function testRules() {
+    const good = {
+      pattern: "mail",
+      action: "hide"
+    };
+    equal(Rules.usableRules([good,
+                             {
+                               pattern: "  "
+                             },
+                             {},
+                             null,
+                             {
+                               pattern: 7
+                             }
+                            ]), [good], "only rules with a pattern are usable");
+    equal(Rules.parseRules(JSON.stringify({
+                                            rules: [good, null]
+                                          })), [good], "a rules file");
+    equal([Rules.parseRules("{}"), Rules.parseRules("null")], [[], []], "a file without rules");
+    equal([Rules.parseRules(""), Rules.parseRules("{\"rules\": [")], [null, null], "an unfinished file");
+  }
+
   // The runner sets TZ=America/New_York.
   function testDates() {
     const range = (stamp, today) => Dates.rangeFor(stamp, Dates.dayContext(Dates.dayKey(today)));
@@ -57,6 +80,7 @@ ShellRoot {
       testCurrentAction();
       testUnread();
       testDates();
+      testRules();
       console.info("NOTIFICATION_PASS");
       finish(0);
     } catch (error) {

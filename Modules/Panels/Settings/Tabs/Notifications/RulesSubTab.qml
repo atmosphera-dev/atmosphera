@@ -69,6 +69,24 @@ ColumnLayout {
     Layout.bottomMargin: Style.marginS
   }
 
+  RowLayout {
+    visible: NotificationRulesService.saveFailed
+    Layout.fillWidth: true
+    spacing: Style.marginM
+
+    NText {
+      text: I18n.tr("common.editor-save-failed")
+      color: AtmoColor.mError
+      wrapMode: Text.WordWrap
+      Layout.fillWidth: true
+    }
+
+    NButton {
+      text: I18n.tr("common.retry")
+      onClicked: root._saveToService()
+    }
+  }
+
   Repeater {
     model: NotificationRulesService.rules || []
 
