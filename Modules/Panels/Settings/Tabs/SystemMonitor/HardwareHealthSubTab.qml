@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import Quickshell.Services.UPower
+import "../../../../../Helpers/PowerProfileChoices.js" as PowerProfileChoices
 import qs.Commons
 import qs.Services.Hardware
 import qs.Services.Power
@@ -65,39 +65,12 @@ ColumnLayout {
     visible: PowerProfileService.available
     label: I18n.tr("panels.hardware-health.power-profile-label")
     description: I18n.tr("panels.hardware-health.power-profile-description")
-    model: [
-      {
-        "key": "powersaver",
-        "name": PowerProfileService.getName(PowerProfile.PowerSaver)
-      },
-      {
-        "key": "balanced",
-        "name": PowerProfileService.getName(PowerProfile.Balanced)
-      },
-      {
-        "key": "performance",
-        "name": PowerProfileService.getName(PowerProfile.Performance)
-      }
-    ]
-    currentKey: {
-      switch (PowerProfileService.profile) {
-      case PowerProfile.PowerSaver:
-        return "powersaver";
-      case PowerProfile.Performance:
-        return "performance";
-      default:
-        return "balanced";
-      }
-    }
-    onSelected: key => {
-      if (key === "powersaver") {
-        PowerProfileService.setProfile(PowerProfile.PowerSaver);
-      } else if (key === "performance") {
-        PowerProfileService.setProfile(PowerProfile.Performance);
-      } else {
-        PowerProfileService.setProfile(PowerProfile.Balanced);
-      }
-    }
+    model: PowerProfileService.supportedProfiles.map(value => ({
+      "key": PowerProfileChoices.toKey(value),
+      "name": PowerProfileService.getName(value)
+    }))
+    currentKey: PowerProfileChoices.toKey(PowerProfileService.profile)
+    onSelected: key => PowerProfileService.setProfile(PowerProfileChoices.fromKey(key))
   }
 
   // Turbo boost toggle (via app.atmosphera.HwController helper; display-only

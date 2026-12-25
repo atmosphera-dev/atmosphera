@@ -86,6 +86,16 @@ function forecastRows(weather, wanted) {
     }));
 }
 
+function fahrenheit(celsius) {
+    return 32 + celsius * 1.8;
+}
+
+// A forecast temperature in the unit shown, or null when the forecast has none.
+// Zero and below are temperatures like any other.
+function shownTemperature(celsius, useFahrenheit) {
+    return finite(celsius) ? Math.round(useFahrenheit ? fahrenheit(celsius) : celsius) : null;
+}
+
 function humidityText(weather) {
     const humidity = weather?.current?.relativehumidity_2m;
     return finite(humidity) ? humidity + "% humidity" : "";

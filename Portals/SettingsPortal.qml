@@ -30,6 +30,7 @@ import DBus 1.0 as DBusQML
 
 import QtQuick
 import Quickshell
+import "../Helpers/PortalNamespaceFilters.js" as NamespaceFilters
 import qs.Commons
 
 Singleton {
@@ -92,6 +93,8 @@ Singleton {
     // out-signature comes from the dbusqml bundled catalog.
     function readAll(namespaces) {
       var result = {};
+      if (!NamespaceFilters.includesNamespace(namespaces, root.appearanceNamespace))
+        return result;
       result[root.appearanceNamespace] = {
         "color-scheme": root.appearanceVariant("color-scheme"),
         "accent-color": root.appearanceVariant("accent-color")

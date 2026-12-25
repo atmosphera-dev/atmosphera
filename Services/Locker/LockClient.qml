@@ -2,6 +2,7 @@ import DBus 1.0
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/LockerRequestKeys.js" as RequestKeys
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
 
 // Process-local protocol lifetime, shared by the full and emergency lockers.
@@ -42,7 +43,7 @@ Scope {
   readonly property string nativeEvent: _nativeEvent
   property string _nativeEvent: ""
 
-  property var _contractRequests: ({})
+  property var _contractRequests: RequestKeys.empty()
   property bool _contractOwned: false
   property bool _contractNotified: false
 
@@ -59,7 +60,7 @@ Scope {
   }
 
   function contractState(requestId) {
-    return _contractRequests[requestId] || "unknown";
+    return RequestKeys.get(_contractRequests, requestId, "unknown");
   }
 
   // Lock() and LockRequest(id) join this process's own lock; it is already
@@ -69,12 +70,11 @@ Scope {
       throw contractError("InvalidRequest", "request ID must be 1-128 characters of [A-Za-z0-9._:-]");
     if (_terminal || _retiring || _authenticated)
       throw contractError("Ended", "this lock is ending; start a new locker");
-    if (requestId === null || requestId in _contractRequests)
+    if (requestId === null || RequestKeys.has(_contractRequests, requestId))
       return;
-    var next = Object.assign({}, _contractRequests);
-    next[requestId] = endpoint.secure ? "secure" : "pending";
-    _contractRequests = next;
-    if (next[requestId] === "secure")
+    var state = endpoint.secure ? "secure" : "pending";
+    _contractRequests = RequestKeys.put(_contractRequests, requestId, state);
+    if (state === "secure")
       Qt.callLater(function () {
         root.emitContract("secured", requestId);
       });
@@ -93,21 +93,21 @@ Scope {
   // Native outcomes only: locked from the compositor, unlocked after this
   // client's own successful PAM and protocol unlock request.
   function notifyContract(event) {
-    var next = Object.assign({}, _contractRequests);
+    var changes = RequestKeys.empty();
     var emitted = [];
-    for (var requestId in next) {
-      var state = next[requestId];
+    for (var requestId of Object.keys(_contractRequests)) {
+      var state = _contractRequests[requestId];
       if (event === "locked" && state === "pending") {
-        next[requestId] = "secure";
+        changes[requestId] = "secure";
         emitted.push(["secured", requestId]);
       } else if (event === "authenticated-unlock" && state === "secure") {
-        next[requestId] = "unlocked";
+        changes[requestId] = "unlocked";
         emitted.push(["unlocked", requestId]);
       } else if (event === "finished" && (state === "pending" || state === "secure")) {
-        next[requestId] = "failed";
+        changes[requestId] = "failed";
       }
     }
-    _contractRequests = next;
+    _contractRequests = RequestKeys.putAll(_contractRequests, changes);
     for (var i = 0; i < emitted.length; i++)
       emitContract(emitted[i][0], emitted[i][1]);
   }

@@ -2,7 +2,7 @@
   "schema": 2,
   "sourceSelectionFiles": {
     "shell:Modules/Cards/WeatherCard.qml": "dfdcf22ea46fa06f108bc3e1f88878117c006b26b8416be7af4cbe785509549a",
-    "shell:Modules/DesktopWidgets/Widgets/DesktopWeather.qml": "5464d4820e53923736107d8deb9e9844ba6541138fedd2d17c10beec6137b77b",
+    "shell:Modules/DesktopWidgets/Widgets/DesktopWeather.qml": "2b742f222a1355644d0bbd5a670061b1698334bcc141ada135b6651dfc138214",
     "shell:Modules/LockScreen/LockScreenPanel.qml": "22f6e8e884fb5d967fe01e97f7448e0d17684aeded511e5f71983fc33b09635d",
     "plugins:catwalk/BarWidget.qml": "7656c9365a5f60cd7503c4eddbecf8eb21c51a4baa470a442c5e4694a2f11d97",
     "plugins:catwalk/DesktopWidget.qml": "e4cba1ed20be6baf55c4001eabd2822448935d46c8b48f9360049f4d59328344",

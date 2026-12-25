@@ -32,6 +32,8 @@ Helpers/DemandLease.qml
 Helpers/DemandRegistry.js
 Helpers/DemoLockSelection.js
 Helpers/DisplayRecords.js
+Helpers/HookCompletion.js
+Helpers/SessionHookQueue.js
 Helpers/I18nState.js
 Helpers/HostLogo.js
 Helpers/ImageBytes.js
@@ -41,6 +43,7 @@ Helpers/LocationData.js
 Helpers/LocationRetry.js
 Helpers/LockerEvents.js
 Helpers/LockerLifecycle.js
+Helpers/LockerRequestKeys.js
 Helpers/LockerSettingsInput.js
 Helpers/MediaSelection.js
 Helpers/ImageFill.js
@@ -50,8 +53,10 @@ Helpers/NiriOutputs.js
 Helpers/NiriReply.js
 Helpers/NiriStateApi.js
 Helpers/NiriRowMove.js
+Helpers/LogindLockObservation.js
 Helpers/OwnedProcess.js
 Helpers/OwnedProcessChild.qml
+Helpers/PowerProfileChoices.js
 Helpers/PortalPaths.js
 Helpers/ProgramCheckRun.js
 Helpers/QtObj2JS.js
@@ -92,6 +97,7 @@ Services/Compositor/NiriIpcStatus.qml
 Services/Compositor/NiriService.qml
 Services/Compositor/SwayService.qml
 Services/Compositor/ToplevelIds.qml
+Services/Control/HookInvocation.qml
 Services/Control/HooksService.qml
 Services/Hardware/BatteryService.qml
 Services/Keyboard/KeyboardLayoutService.qml
@@ -104,6 +110,7 @@ Services/Locker/LockClient.qml
 Services/Locker/LockOwnerService.qml
 Services/Locker/LockSettingsStore.qml
 Services/Locker/LockerService.qml
+Services/Locker/LogindLockObservation.qml
 Services/Locker/LockWallpaper.qml
 Services/Media/MediaService.qml
 Services/Media/SpectrumDemand.qml
@@ -124,6 +131,7 @@ Services/Plugins/InstalledPluginReader.qml
 Services/Plugins/PluginContract.js
 Services/Plugins/PluginEntryProperties.qml
 Services/Plugins/PluginShellRequests.js
+Services/Power/PowerProfileProvider.qml
 Services/Power/PowerProfileService.qml
 Services/System/HostService.qml
 Services/System/ProgramCheckerService.qml
