@@ -181,6 +181,15 @@ def config_starts_shell(wrapper, base):
         return False  # Niri cannot read it either.
 
 
+def names_removed_file(wrapper, removed):
+    """Whether the config on disk still includes a file that is gone."""
+    if removed.is_file():
+        return False
+    graph = {}
+    _scan_include_graph(wrapper, None, graph, None)
+    return any(same_path(removed, path) for path in graph)
+
+
 def includes_managed_baseline(path, baseline):
     # Follow file symlinks one entry at a time so a link to the shipped
     # template can be replaced at the managed destination, not its referent.
@@ -801,6 +810,10 @@ def settle_handoff(args, destination, target, publication, skipped):
     publication.settled = answer == 'commit'
     if publication.has_newer_files():
         send_handoff('preserved', message='The niri config changed before the handoff settled; the newer files were kept')
+    legacy = destination.parent / 'atmosphera-i18n.kdl'
+    if publication.settled and args.exclude_i18n and names_removed_file(destination, legacy):
+        send_handoff('unapplied', message=f'The niri config was edited and still includes the removed {legacy.name}; '
+                                          'delete that include')
     if answer == 'rollback':
         ours = not publication.wrapper.is_newer()
         restore_prior_wrapper(args, destination, target, publication)

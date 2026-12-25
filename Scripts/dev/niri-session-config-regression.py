@@ -64,13 +64,18 @@ class SessionConfig(unittest.TestCase):
 
     def test_config_on_disk_is_read_through_its_includes(self):
         module = self.load_module()
+        removed = self.niri / 'gone.kdl'
         self.base.write_text('include "atmosphera.kdl"\n')
-        self.baseline.write_text('spawn-at-startup "atmosphera"\n')
+        self.baseline.write_text('spawn-at-startup "atmosphera"\ninclude "gone.kdl"\n')
         self.assertTrue(module.config_starts_shell(self.wrapper, self.base))  # No wrapper: niri reads the base.
         self.wrapper.write_text('include "config.kdl"\n')
         self.assertTrue(module.config_starts_shell(self.wrapper, self.base))
+        self.assertTrue(module.names_removed_file(self.wrapper, removed))
+        removed.touch()
+        self.assertFalse(module.names_removed_file(self.wrapper, removed))
         self.baseline.write_text('prefer-no-csd\n')
         self.assertFalse(module.config_starts_shell(self.wrapper, self.base))
+        self.assertFalse(module.names_removed_file(self.wrapper, self.niri / 'other.kdl'))
         self.wrapper.write_text('spawn-at-startup "atmosphera"\nunfinished {\n')
         self.assertFalse(module.config_starts_shell(self.wrapper, self.base))
 
@@ -504,6 +509,23 @@ runpy.run_path(helper, run_name='__main__')
                         self.env['MOCK_NIRI_STATE'] = 'inactive'
                         result = self.interrupted_setup('no', point, script, end)
                         self.assertEqual(len(self.next_start()), 1, f'{self.next_start()} {result.stderr}')
+
+    def test_retirement_reports_a_wrapper_that_names_the_removed_file(self):
+        self.base.write_text('prefer-no-csd\n')
+        legacy = self.niri / 'atmosphera-i18n.kdl'
+        for file in (None, self.wrapper, self.baseline):
+            with self.subTest(edited=file and file.name):
+                legacy.write_text('prefer-no-csd\n')
+                self.assert_ok(self.generate())
+                worker = self.open_handoff('--exclude-i18n')
+                self.event(worker, 'published')
+                if file:
+                    with file.open('a') as stream:
+                        stream.write('include "atmosphera-i18n.kdl"\n')
+                legacy.unlink()
+                output, error = worker.communicate('commit\n', timeout=30)
+                self.assertEqual(worker.returncode, 0, output + error)
+                self.assertEqual('"unapplied"' in output, file is not None, output + error)
 
     def test_invalid_baseline_retains_both_live_files(self):
         self.base.write_text('prefer-no-csd\n')

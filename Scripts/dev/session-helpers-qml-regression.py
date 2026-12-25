@@ -116,6 +116,7 @@ exit 1
 case "$*" in
   *atmosphera-i18n.kdl)
   if [ -e "$XDG_CONFIG_HOME/lose-worker" ]; then lose-worker || exit 1; fi
+  if [ -e "$XDG_CONFIG_HOME/reinstate" ]; then echo 'include "atmosphera-i18n.kdl"' >> "$XDG_CONFIG_HOME/niri/atmosphera-session.kdl"; fi
   if [ -e "$XDG_CONFIG_HOME/reject-recovery" ]; then touch "$XDG_CONFIG_HOME/reject"; fi
   if [ -e "$XDG_CONFIG_HOME/fail-remove" ]; then
     /usr/bin/rm "$XDG_CONFIG_HOME/fail-remove"
@@ -183,6 +184,11 @@ exec /usr/bin/rm "$@"
         for name in ('config/lose-worker', 'config/reject-recovery'):
             self.write(name, '')
         self.run_probe('migration-unapplied', niri=True)
+
+    def test_retirement_reports_an_include_the_user_put_back(self):
+        self.write('config/niri/atmosphera-i18n.kdl', (ROOT / 'Configs/niri/atmosphera-i18n.kdl').read_text())
+        self.write('config/reinstate', '')
+        self.run_probe('migration-reinstated', niri=True)
 
     def test_shortcuts_edit_during_retirement_keeps_user_switch_and_counts_only_new_chord(self):
         original = (ROOT / 'Configs/niri/atmosphera-i18n.kdl').read_text()
