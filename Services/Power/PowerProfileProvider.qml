@@ -5,8 +5,8 @@ import DBus 1.0 as DBusQML
 import QtQuick
 import Quickshell
 import "../../Helpers/PowerProfileChoices.js" as Choices
+import "../../Helpers" as Helpers
 import qs.Commons
-import qs.Services.Networking
 
 // What the running power profile daemon offers and has selected. A selection
 // counts once the daemon reports it, never because the shell asked for it.
@@ -177,8 +177,8 @@ Scope {
   Loader {
     id: facts
     active: root._owner !== ""
-    // The shared retained-interface record; one per daemon lifetime.
-    sourceComponent: NmDevice.Interface {
+    // One record per daemon lifetime.
+    sourceComponent: Helpers.DBusInterfaceRecord {
       owner: root._owner
       path: root.objectPath
       iface: root.service

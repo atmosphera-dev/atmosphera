@@ -154,6 +154,31 @@ restored=checker.block(module.child(definition.node,'body'),[state])
 if not restored or any(row.env.get('rows') != reference or row.scalars.get('rows') != (False,True)
                        or row.scopes or row.locals != {'outer'} for row in restored):
     raise RuntimeError('nested branch scope exit failed to restore captured bindings')
+# `a === n && b.c` has two results, one state. What follows it must be visited
+# once, not once per result: nested, those visits double at every level.
+class CountingChecker(module.Checker):
+    visits=0
+    def evaluate(self,node,state):
+        self.visits+=self.text(node) == 'last()'
+        return super().evaluate(node,state)
+levels=[f'a === {i} && b.c' for i in range(8)]
+chains={
+    'else if':' else '.join(f'if ({level}) other();' for level in levels)+' else last();',
+    'ternary':'sink('+' : '.join(f'{level} ? {i}' for i,level in enumerate(levels))+' : last());',
+    'or':'sink('+''.join(f'({level}) || (' for level in levels)+'last()'+')'*len(levels)+');',
+}
+for label,source in chains.items():
+    counting=CountingChecker(metadata)
+    counting.check('chain.qml','Item { function chain(a, b) { '+source+' } }')
+    if counting.issues or counting.visits != 1:
+        raise RuntimeError(f'{label} chain visited its last part {counting.visits} times: {counting.issues}')
+# Alternatives that differ in state still each run.
+checker.check('paths.qml','Item { function paths(a) { } }')
+same,other=(module.State(env={'rows':value}) for value in (reference,None))
+visited=set(); results=[1,2,3]
+paths=[checker.unvisited([state],visited,results) for state in (same,same.fork(),other)]
+if paths != [[same],[],[other]] or checker.unvisited([same],visited,[1]) != [same]:
+    raise RuntimeError('paths were skipped or repeated by something other than their state')
 # A fixed nested-scope workload exercises repeated signature construction, not
 # just parser startup. Keep this alongside the hit/non-hit fixture timing.
 stress='Item { function stress(a,b,c,d) { '+''.join('{ let scope'+str(i)+'=0; ' for i in range(8))

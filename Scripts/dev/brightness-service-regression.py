@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Brightness requests, observed at a controlled backlight and DDC display."""
+import json
 import os
 import shutil
 import unittest
 
-from service_fixture import argument, probe, service_fixture, singleton
+from service_fixture import BACKLIGHT_SH, add_backlight, argument, probe, service_fixture, singleton
 
 
 SETTINGS = '''property QtObject data: QtObject {
@@ -22,6 +23,12 @@ while [ -e "$WORK/hold" ]; do sleep 0.02; done
 [ -e "$WORK/fail" ] && exit 1
 percent=${4%\\%}
 echo "$percent" > "$WORK/backlight/$2/brightness"
+'''
+# Reading a backlight waits while $WORK/hold-read exists.
+CAT = '''#!/bin/sh
+echo "$*" >> "$WORK/reads"
+while [ -e "$WORK/hold-read" ]; do sleep 0.02; done
+exec /bin/cat "$@"
 '''
 # A display answers for its own bus, once nothing holds that bus.
 DDCUTIL = '''#!/bin/sh
@@ -53,6 +60,16 @@ PROBE = probe('''
       set(value);
     }
     function refresh(): void { BrightnessService.monitors[0].refreshBrightnessFromSystem(); }
+    function mapOutput(output: string, device: string): void {
+      Settings.data.brightness.backlightDeviceMappings = [{"output": output, "device": device}];
+    }
+    function setAll(value: real): void { BrightnessService.setBrightness(value); }
+    function outputs(): string {
+      return JSON.stringify(BrightnessService.monitors.map(monitor => [monitor.modelData.name, monitor.brightnessControlAvailable, monitor.backlightDevice.split("/").pop(), Math.round(monitor.brightness * 100)]));
+    }
+    function changed(): string { return JSON.stringify(probe.changed); }
+    function automatic(output: string): string { return BrightnessService.automaticBacklightDevice(output).split("/").pop(); }
+    function scan(): void { BrightnessService.scanBacklightDevices(); }
     function shortenLimits(): void {
       const monitor = BrightnessService.monitors[0];
       if (monitor.writer) {
@@ -74,6 +91,11 @@ PROBE = probe('''
     }
 ''', 'import qs.Commons\nimport qs.Services.Hardware', '''
   property var shown: []
+  property var changed: []
+  Connections {
+    target: BrightnessService
+    function onMonitorBrightnessChanged(monitor) { probe.changed.push(monitor.modelData.name); }
+  }
   Connections {
     target: BrightnessService.monitors[0] ?? null
     function onBrightnessChanged() { probe.shown.push(BrightnessService.monitors[0].brightness); }
@@ -113,25 +135,80 @@ UNITS = probe('''
 
       const apple = {"method": "apple"};
       const ddc = {"method": "ddcutil", "bus": "4"};
-      const panel = {"method": "internal", "mapped": "", "device": "/dev/a b;c"};
+      const panel = {"method": "internal", "device": "/dev/a b;c"};
       same("apple reading", Backend.parseReading(apple, "101\\n"), {"value": 1, "maximum": 101});
       same("ddc reading", Backend.parseReading(ddc, "VCP 10 C 0 80\\n"), {"value": 0, "maximum": 80});
       same("panel reading", Backend.parseReading(panel, "50\\n200\\n"), {"value": 0.25, "maximum": 200});
-      same("panel probe", Backend.parseProbe(panel, "/dev/a b;c\\n50\\n200\\n"), {"value": 0.25, "maximum": 200, "device": "/dev/a b;c"});
       same("a reply in another format", Backend.parseReading(apple, "VCP 10 C 50 100"), null);
-      same("empty replies", [apple, ddc, panel].map(b => Backend.parseProbe(b, "")), [null, null, null]);
+      same("empty replies", [apple, ddc, panel].map(b => Backend.parseReading(b, "")), [null, null, null]);
       same("no maximum", Backend.parseReading(panel, "5\\n0"), null);
       same("a path stays one argument", Backend.readCommand(panel), ["cat", "/dev/a b;c/brightness", "/dev/a b;c/max_brightness"]);
       same("panel write", Backend.writeCommand(panel, 0.5, 200, true), ["brightnessctl", "-d", "a b;c", "s", "50%", "-n"]);
       same("no empty argument", Backend.writeCommand(panel, 0.5, 200, false), ["brightnessctl", "-d", "a b;c", "s", "50%"]);
+      same("no backlight, no command", [Backend.readCommand({"method": "internal", "device": ""}), Backend.writeCommand({"method": "internal", "device": ""}, 0.5, 100, false)], [null, null]);
       same("ddc write uses the display range", Backend.writeCommand(ddc, 0.5, 80, false).slice(-3), ["setvcp", "10", "40"]);
       same("no bus, no command", Backend.writeCommand({"method": "ddcutil", "bus": ""}, 0.5, 80, false), null);
       same("bus matters for ddc", Backend.key("ddcutil", "1", "") === Backend.key("ddcutil", "2", ""), false);
       same("bus is ignored elsewhere", Backend.key("internal", "1", "x"), Backend.key("internal", "2", "x"));
+      same("another backlight is another backend", Backend.key("internal", "", "x") === Backend.key("internal", "", "y"), false);
+      same("the backlight is ignored elsewhere", Backend.key("ddcutil", "1", "x"), Backend.key("ddcutil", "1", "y"));
       return JSON.stringify(failures);
     }
 ''', 'import "Helpers/BrightnessBackend.js" as Backend\nimport "Helpers/BrightnessIntent.js" as Intent')
 
+OWNERS = probe('''
+    function run(): string {
+      const failures = [];
+      const same = (name, actual, expected) => {
+        if (JSON.stringify(actual) !== JSON.stringify(expected))
+          failures.push(name + ": " + JSON.stringify(actual));
+      };
+      const pci = "/sys/devices/pci0000:00/0000:00:02.0";
+      same("connector in a path", [pci + "/drm/card1/card1-eDP-1/intel_backlight", pci + "/drm/card0/card0-HDMI-A-1", pci + "/backlight/acpi_video0", ""].map(path => Backlights.connectorIn(path)), ["eDP-1", "HDMI-A-1", "", ""]);
+      same("internal outputs", ["eDP-1", "LVDS-1", "DSI-1", "DP-1", "HDMI-A-1", "eDPX", ""].map(name => Backlights.isInternal(name)), [true, true, true, false, false, false, false]);
+      same("device names", ["/sys/class/backlight/a b/", "x", ""].map(path => Backlights.deviceName(path)), ["a b", "x", ""]);
+      const scan = [
+        ["backlight", "/c/intel", pci + "/drm/card1/card1-eDP-1/intel", "11"],
+        ["backlight", "/c/ddcci4", pci + "/i2c-4/4-0037/ddcci4/backlight/ddcci4", "12"],
+        ["backlight", "/c/ddcci14", pci + "/i2c-14/14-0037/ddcci14/backlight/ddcci14", "13"],
+        ["ddc", "/d/card1-HDMI-A-1/ddc", pci + "/i2c-4"],
+        ["backlight", "cut short"]
+      ].map(row => row.join("\\t")).join("\\n") + "\\n";
+      same("scan", Backlights.parseScan(scan).map(b => [b.device, b.connector]), [["/c/intel", "eDP-1"], ["/c/ddcci4", "HDMI-A-1"], ["/c/ddcci14", ""]]);
+      same("an empty scan", Backlights.parseScan(""), []);
+      const identity = inode => Backlights.parseScan(["backlight", "/c/x", "/p/x", inode].join("\\t"))[0].identity;
+      same("a replaced device has another identity", [identity("1") === identity("1"), identity("1") === identity("2")], [true, false]);
+
+      const light = (name, connector) => ({"device": "/sys/class/backlight/" + name, "connector": connector});
+      const owners = (outputs, lights, chosen) => {
+        const owned = Backlights.assign(outputs, lights, output => (chosen ?? {})[output] ?? "");
+        return outputs.map(output => Backlights.deviceName(owned[output]?.device ?? ""));
+      };
+      const named = light("intel", "eDP-1"), plain = light("acpi", ""), other = light("nv", "");
+      same("the connector decides", owners(["DP-1", "eDP-1"], [named]), ["", "intel"]);
+      same("a named backlight before one without", owners(["DP-1", "eDP-1"], [plain, named]), ["", "intel"]);
+      same("one internal panel, one backlight", owners(["DP-1", "eDP-1"], [plain]), ["", "acpi"]);
+      same("no internal panel", owners(["DP-1"], [plain]), [""]);
+      same("two internal panels", owners(["eDP-1", "eDP-2"], [plain]), ["", ""]);
+      same("an ACPI backlight beside the GPU's, neither named", owners(["DP-1", "eDP-1"], [plain, light("intel", "")]), ["", "acpi"]);
+      same("two GPUs, neither named", owners(["eDP-1", "HDMI-A-1"], [light("amdgpu_bl0", ""), other]), ["amdgpu_bl0", ""]);
+      same("the first one that the user gave no other output", owners(["DP-1", "eDP-1"], [plain, other], {"DP-1": "acpi"}), ["acpi", "nv"]);
+      same("a backlight of an absent output", owners(["DP-1"], [named]), [""]);
+      same("the user's choice wins", owners(["DP-1", "eDP-1"], [named], {"DP-1": "intel"}), ["intel", ""]);
+      same("and leaves the rest as it was", owners(["DP-1", "eDP-1"], [named, plain], {"DP-1": "acpi"}), ["acpi", "intel"]);
+      const elsewhere = light("amdgpu_bl2", "eDP-2"), external = light("ddcci4", "HDMI-A-1");
+      same("two GPUs, the backlight on the connector that no output uses", owners(["eDP-1", "DP-1"], [elsewhere]), ["amdgpu_bl2", ""]);
+      same("one without a connector before that", owners(["eDP-1"], [elsewhere, plain]), ["acpi"]);
+      same("its own before both", owners(["eDP-1"], [elsewhere, plain, named]), ["intel"]);
+      same("the unused connector is external", owners(["eDP-1"], [external]), [""]);
+      same("an external backlight is passed over", owners(["eDP-1"], [external, elsewhere]), ["amdgpu_bl2"]);
+      same("the connector of a present output", owners(["eDP-1", "eDP-2"], [elsewhere]), ["", "amdgpu_bl2"]);
+      same("an unused internal connector without an internal panel", owners(["DP-1"], [elsewhere]), [""]);
+      same("a choice that is gone", owners(["DP-1", "eDP-1"], [named], {"eDP-1": "old", "DP-1": "old"}), ["", "intel"]);
+      same("no backlight", owners(["eDP-1"], []), [""]);
+      return JSON.stringify(failures);
+    }
+''', 'import "Helpers/BacklightOwners.js" as Backlights')
 CONTROL = probe('''
     function map(device: string): void {
       Settings.data.brightness.backlightDeviceMappings = [{"output": "TEST-1", "device": device}];
@@ -159,17 +236,20 @@ CONTROL = probe('''
 
 
 class BrightnessService(unittest.TestCase):
-    def fixture(self):
+    def fixture(self, outputs=(), backlights=(('panel', 80), ('second', 30))):
         context = service_fixture('brightness')
         fixture = context.__enter__()
         self.addCleanup(context.__exit__, None, None, None)
         fixture.copy('Services/Hardware/BrightnessService.qml')
         fixture.write('Commons/Settings.qml', singleton(SETTINGS))
-        for name, level in (('panel', 80), ('second', 30)):
-            device = fixture.work / 'backlight' / name
-            device.mkdir(parents=True)
-            (device / 'brightness').write_text(f'{level}\n')
-            (device / 'max_brightness').write_text('100\n')
+        for backlight in backlights:
+            add_backlight(fixture.work, *backlight)
+        if outputs:
+            screens = json.loads(fixture.screens.read_text())
+            screens['screens'] = [dict(screens['screens'][0], name=name, x=800 * index) for index, name in enumerate(outputs)]
+            fixture.screens.write_text(json.dumps(screens))
+        fixture.program('sh', BACKLIGHT_SH)
+        fixture.program('cat', CAT)
         fixture.program('brightnessctl', BRIGHTNESSCTL)
         fixture.program('asdbctl', '#!/bin/sh\nexit 1\n')
         fixture.program('ddcutil', DDCUTIL)
@@ -182,6 +262,27 @@ class BrightnessService(unittest.TestCase):
         fixture.call('map', fixture.work / 'backlight/panel')
         fixture.wait(lambda: abs(fixture.state()['brightness'] - 0.8) < 0.001, 'the first reading')
         return fixture
+
+    def machine(self, outputs, *backlights):
+        fixture = self.fixture(outputs, backlights)
+        fixture.start(PROBE)
+        return fixture
+
+    def shows_outputs(self, fixture, *expected):
+        """Each output: name, has a control, its backlight, its level. Their order is the platform's."""
+        wanted = sorted(map(list, expected))
+        try:
+            fixture.wait(lambda: self.outputs(fixture) == wanted, f'outputs {wanted}')
+        except AssertionError as error:
+            raise AssertionError(f'outputs are {self.outputs(fixture)}\n{error}') from None
+
+    def outputs(self, fixture):
+        return sorted(json.loads(fixture.call('outputs')))
+
+    def remove(self, fixture, name):
+        link = fixture.work / 'backlight' / name
+        shutil.rmtree(link.resolve())
+        link.unlink()
 
     def detect(self, fixture, bus=None):
         text = 'No displays found\n' if bus is None else \
@@ -288,9 +389,100 @@ while :; do sleep 0.02; done
     def test_removed_backlight_is_no_longer_available(self):
         fixture = self.started()
         for device in ('panel', 'second'):
-            shutil.rmtree(fixture.work / 'backlight' / device)
+            self.remove(fixture, device)
         fixture.call('refresh')
         fixture.wait(lambda: not fixture.state()['available'] or fixture.state()['device'].startswith('/sys/'), 'the control goes away')
+
+    def test_owner_rules(self):
+        fixture = self.fixture()
+        fixture.start(OWNERS)
+        self.assertEqual(fixture.call('run'), '[]')
+
+    def test_second_output_does_not_get_the_panels_backlight(self):
+        fixture = self.machine(('eDP-1', 'DP-1'), ('panel', 80, 'eDP-1'))
+        self.shows_outputs(fixture, ('eDP-1', True, 'panel', 80), ('DP-1', False, '', 0))
+        fixture.call('setAll', 0.4)
+        self.shows_outputs(fixture, ('eDP-1', True, 'panel', 40), ('DP-1', False, '', 0))
+        fixture.wait(lambda: self.level(fixture) == '40', 'the panel level')
+        self.assertEqual(len(fixture.lines('writes')), 1)
+        self.assertEqual(set(json.loads(fixture.call('changed'))), {'eDP-1'}, 'only the panel reports a change')
+
+    def test_panel_keeps_its_backlight_without_a_connector_name(self):
+        fixture = self.machine(('DP-1', 'eDP-1'), ('panel', 80))
+        self.shows_outputs(fixture, ('DP-1', False, '', 0), ('eDP-1', True, 'panel', 80))
+
+    def test_panel_uses_the_first_of_two_without_a_connector_name(self):
+        fixture = self.machine(('eDP-1', 'DP-1'), ('acpi_video0', 80), ('nvidia_0', 30))
+        self.shows_outputs(fixture, ('eDP-1', True, 'acpi_video0', 80), ('DP-1', False, '', 0))
+
+    def test_external_backlights_follow_the_connector(self):
+        fixture = self.fixture(('eDP-1', 'HDMI-A-1'), (('a-external', 30, '', 'pci/i2c-4/4-0037'), ('panel', 80, 'eDP-1')))
+        connector = fixture.work / 'drm/card1-HDMI-A-1'
+        connector.mkdir(parents=True)
+        (connector / 'ddc').symlink_to(fixture.work / 'devices/pci/i2c-4')
+        fixture.start(PROBE)
+        self.shows_outputs(fixture, ('eDP-1', True, 'panel', 80), ('HDMI-A-1', True, 'a-external', 30))
+
+    def test_mapping_moves_the_backlight(self):
+        fixture = self.machine(('eDP-1', 'DP-1'), ('panel', 80, 'eDP-1'))
+        fixture.call('mapOutput', 'DP-1', '/sys/class/backlight/panel')
+        self.shows_outputs(fixture, ('eDP-1', False, '', 80), ('DP-1', True, 'panel', 80))
+        fixture.call('mapOutput', 'DP-1', '/sys/class/backlight/gone')
+        self.shows_outputs(fixture, ('eDP-1', True, 'panel', 80), ('DP-1', False, '', 80))
+
+    def test_default_names_the_outputs_own_backlight(self):
+        fixture = self.machine(('eDP-1', 'DP-1'), ('panel', 80, 'eDP-1'), ('second', 30))
+        self.shows_outputs(fixture, ('eDP-1', True, 'panel', 80), ('DP-1', False, '', 0))
+        fixture.call('mapOutput', 'eDP-1', '/sys/class/backlight/second')
+        self.assertEqual([fixture.call('automatic', name) for name in ('eDP-1', 'DP-1')], ['panel', ''])
+
+    def test_accepted_work_ends_when_the_backlight_is_replaced(self):
+        fixture = self.machine(('eDP-1',), ('panel', 80, 'eDP-1'))
+        self.shows_outputs(fixture, ('eDP-1', True, 'panel', 80))
+        for name in ('hold-read', 'hold'):
+            (fixture.work / name).touch()
+        reads = len(fixture.lines('reads'))
+        fixture.call('refresh')
+        fixture.wait(lambda: len(fixture.lines('reads')) > reads, 'a reading under way')
+        fixture.call('setThenDebounced', 0.2, 0.6)
+        fixture.wait(lambda: len(fixture.lines('writes')) == 1, 'a write under way')
+        fixture.wait(lambda: abs(fixture.state()['brightness'] - 0.6) < 0.001, 'a newer request that waits')
+        self.remove(fixture, 'panel')
+        add_backlight(fixture.work, 'replacement', 30, 'eDP-1')
+        (fixture.work / 'hold-read').unlink()
+        fixture.wait(lambda: fixture.state()['device'].endswith('/replacement'), 'the new backlight')
+        (fixture.work / 'hold').unlink()
+        self.shows_outputs(fixture, ('eDP-1', True, 'replacement', 30))
+        fixture.call('set', 0.5)
+        fixture.wait(lambda: self.level(fixture, 'replacement') == '50', 'a new request on the new backlight')
+        self.assertEqual([line.split()[1:4:2] for line in fixture.lines('writes')], [['panel', '20%'], ['replacement', '50%']])
+
+    def test_same_name_is_not_the_same_backlight(self):
+        fixture = self.machine(('eDP-1',), ('panel', 80, 'eDP-1'))
+        self.shows_outputs(fixture, ('eDP-1', True, 'panel', 80))
+        (fixture.work / 'hold').touch()
+        fixture.call('setThenDebounced', 0.2, 0.6)
+        fixture.wait(lambda: len(fixture.lines('writes')) == 1, 'a write under way')
+        fixture.wait(lambda: abs(fixture.state()['brightness'] - 0.6) < 0.001, 'a newer request that waits')
+        add_backlight(fixture.work, 'panel', 30, place='card2/card2-eDP-1')
+        reads = len(fixture.lines('reads'))
+        fixture.call('scan')
+        fixture.wait(lambda: len(fixture.lines('reads')) > reads, 'the replacement is noticed')
+        (fixture.work / 'hold').unlink()
+        # The command that was already running can't be called back.
+        self.shows_outputs(fixture, ('eDP-1', True, 'panel', 20))
+        fixture.call('set', 0.5)
+        fixture.wait(lambda: self.level(fixture) == '50', 'a new request on the new backlight')
+        self.assertEqual([line.split()[3] for line in fixture.lines('writes')], ['20%', '50%'])
+
+    def test_request_before_the_first_scan_reaches_the_panel(self):
+        fixture = self.fixture(('eDP-1',), (('panel', 80, 'eDP-1'),))
+        (fixture.work / 'hold-scan').touch()
+        fixture.start(PROBE)
+        fixture.call('set', 0.3)
+        self.assertEqual(fixture.lines('writes'), [])
+        (fixture.work / 'hold-scan').unlink()
+        fixture.wait(lambda: self.level(fixture) == '30', 'the early request on the panel')
 
     def control(self, level):
         fixture = self.fixture()

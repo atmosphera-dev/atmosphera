@@ -687,6 +687,22 @@ class Checker:
         no = [] if known is True else [evaluation.state.fork()]
         return yes, no
 
+    def unvisited(self, states, visited, evaluations):
+        """States this path has not run from yet; `visited` collects them.
+
+        A path sees only the state, not the condition's value. Condition results
+        that differ in that value alone would run the whole path again, and an
+        `else if` chain nests its paths, so the work would double at every level.
+        """
+        if len(evaluations) <= 1:
+            return states
+        fresh = []
+        for state in states:
+            key = self.signature(state)
+            if key not in visited:
+                visited.add(key); fresh.append(state)
+        return fresh
+
     def expression(self, node, states):
         node = self.unwrap(node)
         if not node:
@@ -715,19 +731,21 @@ class Checker:
         if kind in FUNCTIONS:
             return [self.evaluation(state, Ref((), 'callable', node.id))]
         if kind == 'ternary_expression':
-            rows = []
-            for condition in self.expression(child(node, 'condition'), [state]):
+            rows = []; chosen, passed = set(), set()
+            conditions = self.expression(child(node, 'condition'), [state])
+            for condition in conditions:
                 yes, no = self.branch(condition)
-                rows += self.expression(child(node, 'consequence'), yes)
-                rows += self.expression(child(node, 'alternative'), no)
+                rows += self.expression(child(node, 'consequence'), self.unvisited(yes, chosen, conditions))
+                rows += self.expression(child(node, 'alternative'), self.unvisited(no, passed, conditions))
             return rows
         if kind == 'binary_expression' and self.text(child(node, 'operator')) in ('&&', '||', '??'):
-            operator = self.text(child(node, 'operator')); rows = []
-            for left in self.expression(child(node, 'left'), [state]):
+            operator = self.text(child(node, 'operator')); rows = []; executed = set()
+            lefts = self.expression(child(node, 'left'), [state])
+            for left in lefts:
                 yes, no = self.branch(left, nullish=operator == '??')
                 execute, skipped = (yes, no) if operator in ('&&', '??') else (no, yes)
                 rows += [self.evaluation(s, left.value, left.truth, left.nullish, left.members) for s in skipped]
-                rows += self.expression(child(node, 'right'), execute)
+                rows += self.expression(child(node, 'right'), self.unvisited(execute, executed, lefts))
             return rows
         if kind in ('member_expression', 'subscript_expression'):
             rows = []
@@ -742,11 +760,12 @@ class Checker:
             # Logical assignment is conditional too, not an unconditional setter.
             operator = self.text(child(node, 'operator'))
             if kind == 'augmented_assignment_expression' and operator in ('&&=', '||=', '??='):
-                for old in self.expression(left, [state]):
+                olds = self.expression(left, [state]); executed = set()
+                for old in olds:
                     yes, no = self.branch(old, nullish=operator == '??=')
                     execute, skipped = (yes, no) if operator != '||=' else (no, yes)
                     rows += [self.evaluation(s, old.value, old.truth, old.nullish, old.members) for s in skipped]
-                    for value in self.expression(right, execute):
+                    for value in self.expression(right, self.unvisited(execute, executed, olds)):
                         rows.append(self.assign(node, left, value))
                 return rows
             for destination in self.expression(left, [state]):
@@ -1004,11 +1023,12 @@ class Checker:
         if kind in ('statement_block', 'program', 'else_clause', 'switch_body', 'switch_case', 'switch_default'):
             return ended + self.block(node, active)
         if kind == 'if_statement':
-            rows = []
-            for value in self.expression(child(node, 'condition'), active):
+            rows = []; chosen, passed = set(), set()
+            conditions = self.expression(child(node, 'condition'), active)
+            for value in conditions:
                 yes, no = self.branch(value)
-                rows += self.statement(child(node, 'consequence'), yes)
-                rows += self.statement(child(node, 'alternative'), no)
+                rows += self.statement(child(node, 'consequence'), self.unvisited(yes, chosen, conditions))
+                rows += self.statement(child(node, 'alternative'), self.unvisited(no, passed, conditions))
             return ended + self.bound(rows, node)
         if kind in ('while_statement', 'for_statement', 'for_in_statement', 'do_statement', 'switch_statement'):
             return ended + self.opaque(node, active, 'loop-flow-not-proven' if kind != 'switch_statement' else 'switch-flow-not-proven')
