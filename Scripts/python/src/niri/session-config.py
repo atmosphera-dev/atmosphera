@@ -16,7 +16,7 @@ import subprocess
 import sys
 import tempfile
 
-from kdl_nodes import kdl_nodes, niri_include_path_index
+from kdl_nodes import kdl_nodes, niri_include_path_index, resolve_niri_include
 from snippets import configured_snippets, discover_snippets, resolve_enabled_snippets
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -195,10 +195,7 @@ def _scan_include_graph(path, destination, seen, baseline, stack=()):
                 continue
             index, _ = niri_include_path_index([token for token, _, _ in args], strict_properties=False)
             token, start, end = args[index]
-            target = Path(json.loads(token))
-            if target.parts[:1] == ('~',):
-                target = Path.home().joinpath(*target.parts[1:])
-            target = path.parent / target
+            target = resolve_niri_include(path, Path(json.loads(token)))
             references.append((start, end, target))
             _scan_include_graph(target, destination, seen, baseline, (*stack, path))
     except (ValueError, IndexError, RecursionError) as error:
