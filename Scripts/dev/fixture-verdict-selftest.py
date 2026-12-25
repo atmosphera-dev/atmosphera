@@ -184,6 +184,16 @@ class ChildTests(WorkTest):
                 self.assertEqual((log, (self.work / 'run.log').read_text()), ('seen\n', 'seen\n'))
                 self.assertIn(expected, failure) if expected else self.assertIsNone(failure)
 
+    def test_probe_that_does_not_end_leaves_nothing_behind(self):
+        script = ('import subprocess, sys, time\n'
+                  'shell = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])\n'
+                  'print(shell.pid, flush=True); time.sleep(600)')
+        log, failure = run_probe('probe', [sys.executable, '-c', script], self.work / 'run.log',
+                                 env=without_shell_overrides(), timeout=5)
+        self.assertIn('did not end in time', failure)
+        shell = Path(f'/proc/{int(log)}/stat')
+        self.assertTrue(not shell.exists() or shell.read_text().rsplit(')', 1)[1].split()[0] == 'Z', 'the shell still runs')
+
     def test_owned_child_is_settled_once(self):
         for during in (True, False):
             with self.subTest(during=during):

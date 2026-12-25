@@ -84,6 +84,11 @@ class SettlementTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'journal ended on its own with exit status 0'):
             settle_follower('journal', process, lambda _chunk: None)
 
+    def test_follower_that_fails_while_it_is_stopped(self):
+        process = follower('signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))\nprint("ready", flush=True)\ntime.sleep(600)')
+        with self.assertRaisesRegex(RuntimeError, 'journal ended with exit status 1'):
+            settle_follower('journal', process, lambda _chunk: None)
+
     def test_follower_that_does_not_stop(self):
         process = follower('signal.signal(signal.SIGTERM, signal.SIG_IGN)\nprint("ready", flush=True)\ntime.sleep(600)')
         with self.assertRaisesRegex(RuntimeError, 'did not stop'):

@@ -28,16 +28,27 @@ def require_success(name, returncode, *, timed_out=False):
 
 
 def run_probe(name, argv, log_path, *, env, timeout):
-    """Run a probe that ends by itself. Return its log and what went wrong with its end, if anything."""
-    def text(output):
-        return output.decode(errors='replace') if isinstance(output, bytes) else output or ''
+    """Run a probe that ends by itself. Return its log and what went wrong with its end, if anything.
 
+    One that doesn't end in time is stopped with everything it started, so the next one finds nothing in its way.
+    """
+    process = subprocess.Popen(argv, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                               errors='replace', start_new_session=True)
     try:
-        done = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=timeout)
-        failure = child_failure(name, done.returncode)
-    except subprocess.TimeoutExpired as error:
-        done, failure = error, child_failure(name, None, timed_out=True)
-    log = text(done.stdout) + text(done.stderr)
+        output, errors = process.communicate(timeout=timeout)
+        failure = child_failure(name, process.returncode)
+    except subprocess.TimeoutExpired:
+        failure = child_failure(name, None, timed_out=True)
+        try:
+            end_process_group(name, process)
+        except RuntimeError as error:
+            failure += f'; {error}'
+        output, errors = process.communicate(timeout=10)
+    finally:
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+    log = output + errors
     log_path.write_text(log)
     return log, failure
 

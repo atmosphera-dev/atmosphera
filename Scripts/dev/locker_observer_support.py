@@ -3,6 +3,8 @@ import json
 import subprocess
 import time
 
+from fixture_resources import stopped_shell_failure
+
 
 class ObserverRecord:
     """The observer's event file and its health. The end record and the exit status both come from the errors here."""
@@ -49,6 +51,9 @@ def settle_follower(name, process, consume, *, timeout=10):
     consume(remaining)
     if ended is not None:
         raise RuntimeError(f'{name} ended on its own with exit status {ended}')
+    failure = stopped_shell_failure(name, process.returncode)  # it may have failed just before the signal
+    if failure:
+        raise RuntimeError(failure)
 
 
 def settled_events(observer, path, *, timeout=10):
