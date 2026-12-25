@@ -17,7 +17,8 @@ QtObject {
   }
 
   // Returns false, without calling `complete`, while a command is running.
-  function run(command, complete): bool {
+  // `input`, if given, is all the command gets on stdin.
+  function run(command, complete, input): bool {
     if (_call)
       return false;
     const call = {
@@ -28,7 +29,7 @@ QtObject {
     _call = call;
     _timer.interval = limit;
     _timer.restart();
-    const child = OwnedProcess.run(root, command, null, result => root._finish(call, result));
+    const child = OwnedProcess.run(root, command, input, result => root._finish(call, result));
     if (_call === call)
       call.child = child;
     return true;
