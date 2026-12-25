@@ -8,7 +8,8 @@ notifications list-first or focus-first. Every facade notification callback
 (and a focused-title binding) must read one coherent state: focused id, index,
 row flags, getFocusedWindow() and the title all describing the same window,
 and a focus the window list does not contain is never published. Rows handed
-to a grouped view must still focus and close their own window.
+to a grouped view must still focus and close their own window. Reported display
+scales are followed, and saved without losing the state file.
 """
 import argparse
 import importlib.util
@@ -22,7 +23,7 @@ from launcher_workspace import ROOT
 from launcher_paste_support import profile_environment
 from workspace_guard import require_disk_backed_paths
 
-CASES = 19
+CASES = 22
 
 
 def main():

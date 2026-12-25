@@ -26,6 +26,7 @@ Helpers/BluetoothUtils.js
 Helpers/BusLease.qml
 Helpers/ColorsConvert.js
 Helpers/CompositorEnvironment.js
+Helpers/DisplayRecords.js
 Helpers/I18nState.js
 Helpers/ImageBytes.js
 Helpers/ImageTextSources.js
@@ -37,6 +38,7 @@ Helpers/LockerSettingsInput.js
 Helpers/ImageFill.js
 Helpers/MangoWindow.js
 Helpers/NiriEdgeNavigation.js
+Helpers/NiriOutputs.js
 Helpers/NiriReply.js
 Helpers/NiriStateApi.js
 Helpers/NiriRowMove.js

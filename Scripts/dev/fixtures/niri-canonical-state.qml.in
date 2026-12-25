@@ -12,6 +12,15 @@ ShellRoot {
   readonly property string hi: "9007199254740993"
   Component { id: backend; NiriIpcBackend {} }
   Component { id: handoff; NiriSessionIpc {} }
+  Component {
+    id: screen
+    QtObject {
+      signal geometryChanged()
+      signal physicalPixelDensityChanged()
+      signal logicalPixelDensityChanged()
+      signal orientationChanged()
+    }
+  }
 
   function eq(actual, expected) {
     if (JSON.stringify(actual) !== JSON.stringify(expected))
@@ -162,16 +171,96 @@ ShellRoot {
           Present: {logical: {transform:{wireName:"90"}}, physicalSize:[30,40], modes, currentMode:"0"}});
         eq([b.outputCache.Null.refresh_rate, b.outputCache.Present.refresh_rate, b.outputCache.Present.transform], [0, 75000, "90"]);
       });
-      run("reverse output replies cannot displace current order", b => {
+      run("an earlier peer's outputs cannot displace current order", b => {
+        NiriConnection.isConnected = false;
+        NiriConnection.isConnected = true;
         publish([win("0", "0", ["1","1"]), win(hi, hi, ["1","1"])],
           [ws("0", 1, "Right", "0"), ws(hi, 2, "Left", null)], "0", "0");
-        b.bootstrap();
         NiriRequests.deliver("outputs", {Left:{logical:{x:0}}, Right:{logical:{x:1000}}}, false, true);
         const rows = b.windows;
-        NiriRequests.deliver("outputs", {Stale:{logical:{x:500}}});
+        NiriRequests.deliverCancelled("outputs", {Stale:{logical:{x:500}}});
         eq(Object.keys(b.outputCache).sort(), ["Left", "Right"]);
         eq(b.windows.map(w => [w.id, w.output]), [[hi,"Left"],["0","Right"]]);
         eq(rows === b.windows, true);
+      });
+      run("a change during a read drops its answer and reads once more", b => {
+        b.bootstrap();
+        b.bootstrap();
+        eq(NiriRequests.counts.outputs, 1);
+        NiriRequests.deliver("outputs", {Old:{logical:{scale:1}}});
+        eq(Object.keys(b.outputCache), []);
+        return until(() => NiriRequests.counts.outputs === 2).then(() => {
+          NiriRequests.deliver("outputs", {New:{logical:{scale:2}}});
+          eq(Object.keys(b.outputCache), ["New"]);
+          let ticks = 0;
+          return until(() => ++ticks > 5);
+        }).then(() => eq(NiriRequests.counts.outputs, 2));
+      });
+      run("scale, position and hotplug are followed without reconnecting", b => {
+        NiriRequests.deliver("outputs", {A:{logical:{scale:1}}});
+        const screens = ["A", "B", "B"].map(() => screen.createObject(test));
+        let scale = 1;
+        for (const [label, change] of [
+          ["screen list", () => b.observedScreens = [screens[0]]],
+          ["geometry", () => screens[0].geometryChanged()],
+          ["physical density", () => screens[0].physicalPixelDensityChanged()],
+          ["logical density", () => screens[0].logicalPixelDensityChanged()],
+          ["orientation", () => screens[0].orientationChanged()],
+          ["added screen", () => b.observedScreens = [screens[0], screens[1]]],
+          ["its geometry", () => screens[1].geometryChanged()],
+          ["removed screen", () => b.observedScreens = [screens[0]]],
+          ["same name again", () => b.observedScreens = [screens[0], screens[2]]],
+          ["its geometry too", () => screens[2].geometryChanged()],
+          ["config reload", () => NiriEvents.configLoaded(false)],
+          ["the same reload again", () => NiriEvents.configLoaded(false)]
+        ]) {
+          const reads = NiriRequests.counts.outputs;
+          change();
+          eq([label, NiriRequests.counts.outputs], [label, reads + 1]);
+          scale += 0.25;
+          NiriRequests.deliver("outputs", {A:{logical:{scale}}});
+          eq([label, b.outputCache.A.scale], [label, scale]);
+        }
+      });
+      run("only a different answer is published", b => {
+        eq(b.outputSnapshot.available, false);
+        NiriRequests.deliver("outputs", {});
+        eq(b.outputSnapshot.available, true);
+        b.bootstrap();
+        NiriRequests.deliver("outputs", {A:{logical:{x:0}}, B:{logical:{x:10}}});
+        const snapshot = b.outputSnapshot;
+        b.bootstrap();
+        NiriRequests.deliver("outputs", {B:{logical:{x:10}}, A:{logical:{x:0}}});
+        eq(snapshot === b.outputSnapshot, true);
+      });
+      run("an unusable answer keeps the last outputs and is retried", b => {
+        NiriRequests.deliver("outputs", {A:{logical:{scale:2}}});
+        b.bootstrap();
+        NiriRequests.deliver("outputs", null);
+        eq(b.outputCache.A.scale, 2);
+        return until(() => NiriRequests.counts.outputs === 3).then(() => {
+          NiriRequests.deliver("outputs", {A:{logical:{scale:3}}});
+          eq(b.outputCache.A.scale, 3);
+        });
+      });
+      run("another endpoint at the same path starts over", b => {
+        NiriRequests.deliver("outputs", {Old:{logical:{scale:2}}});
+        b.bootstrap();
+        NiriConnection.endpointSourceChanged();
+        eq([b.outputSnapshot.available, Object.keys(b.outputCache)], [false, []]);
+        NiriRequests.deliverCancelled("outputs", {Old:{logical:{scale:4}}});
+        eq(Object.keys(b.outputCache), []);
+        NiriRequests.deliver("outputs", {New:{logical:{scale:1.5}}});
+        eq(b.outputCache.New.scale, 1.5);
+      });
+      run("a read that is replaced while it is being sent stays replaced", b => {
+        NiriRequests.deliver("outputs", {A:{logical:{scale:1}}});
+        NiriRequests.beforeOutputs = () => NiriConnection.endpointSourceChanged();
+        b.bootstrap();
+        eq(NiriRequests.counts.outputs, 3);
+        NiriRequests.deliver("outputs", {Replacement:{logical:{scale:2}}});
+        NiriRequests.deliverCancelled("outputs", {Replaced:{logical:{scale:3}}});
+        eq(Object.keys(b.outputCache), ["Replacement"]);
       });
       run("current output failure retries", b => {
         NiriRequests.deliver("outputs", {}, true);
@@ -187,24 +276,24 @@ ShellRoot {
         publish([win("0", "0", ["1","1"])], [ws("0", 1, "Old", "0")], "0", "0",
           {names:["Old"],currentIdx:0}, true);
         NiriRequests.deliver("outputs", {Old:{logical:{scale:2}}});
-        eq(CompositorService.forwardedOutputs.Old.scale, 2);
+        eq(b.outputSnapshot.outputs.Old.scale, 2);
         b.bootstrap();
         NiriConnection.isConnected = false;
         NiriState.publish(false, [], [], null, null, null, false);
         eq([b.ready, b.windows, b.workspaces.count, b.focusedWindowId, b.keyboardLayouts, b.overviewActive],
           [false, [], 0, null, [], false]);
         b.queryDisplayScales();
-        eq([Object.keys(b.outputCache), CompositorService.forwardedOutputs.Old?.scale], [[], 2]);
+        eq([b.outputSnapshot.available, Object.keys(b.outputCache)], [false, []]);
         NiriConnection.isConnected = true;
-        NiriRequests.deliver("outputs", {Old:{logical:{scale:4}}});
-        eq(CompositorService.forwardedOutputs.Old.scale, 2);
+        NiriRequests.deliverCancelled("outputs", {Old:{logical:{scale:4}}});
+        eq(Object.keys(b.outputCache), []);
         NiriRequests.deliver("outputs", {New:{logical:{scale:2}}});
         publish([win(hi, hi, ["2","1"])], [ws(hi, 1, "New", hi)], hi, hi);
         eq([b.ready, b.windows[0].output, b.focusedWindowId, Object.keys(b.outputCache)], [true, "New", hi, ["New"]]);
-        eq(CompositorService.forwardedOutputs.New.scale, 2);
+        eq(b.outputSnapshot.outputs.New.scale, 2);
         b.queryDisplayScales();
         NiriRequests.deliver("outputs", {});
-        eq(CompositorService.forwardedOutputs, {});
+        eq(b.outputSnapshot, {available: true, outputs: {}});
       });
       run("standalone controls bypass the retired stream, state-relative actions do not", b => {
         NiriActions.calls = [];

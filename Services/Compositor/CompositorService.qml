@@ -4,6 +4,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import "../../Helpers/CompositorEnvironment.js" as CompositorEnvironment
+import "../../Helpers/DisplayRecords.js" as DisplayRecords
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import qs.Commons
 import qs.Services.Control
@@ -70,6 +71,10 @@ Singleton {
   // Display scale data
   property var displayScales: ({})
   property bool displayScalesLoaded: false
+  // The saved scales only stand in until a compositor has answered once.
+  property bool _displayScalesObserved: false
+  // Last scales a compositor reported, until ShellState has taken them
+  property var _unsavedDisplayScales: null
 
   // Global workspaces flag (workspaces shared across all outputs)
   // True for LabWC (stacking compositor), false for tiling WMs with per-output workspaces
@@ -213,18 +218,16 @@ Singleton {
   function loadDisplayScalesFromState() {
     try {
       const cached = ShellState.getDisplay();
-      if (cached && Object.keys(cached).length > 0) {
+      if (!_displayScalesObserved && cached && Object.keys(cached).length > 0) {
         displayScales = cached;
-        displayScalesLoaded = true;
         Logger.d("CompositorService", "Loaded display scales from ShellState");
-      } else {
-        // Migration is now handled in Settings.qml
-        displayScalesLoaded = true;
       }
+      // Migration is now handled in Settings.qml
     } catch (error) {
       Logger.e("CompositorService", "Failed to load display scales:", error);
-      displayScalesLoaded = true;
     }
+    displayScalesLoaded = true;
+    saveDisplayScalesToCache();
   }
 
   // Hyprland backend component
@@ -280,8 +283,11 @@ Singleton {
       return;
 
     if (backend.statePublished) {
+      const source = backend;
       backend.statePublished.connect(() => publishNiriState());
+      backend.displayScalesChanged.connect(() => followNiriOutputs(source));
       publishNiriState();
+      followNiriOutputs(source);
     } else {
       backend.workspaceChanged.connect(() => {
         syncWorkspaces();
@@ -435,37 +441,52 @@ Singleton {
     backend.queryDisplayScales();
   }
 
+  // niri publishes its outputs as one snapshot. While it is disconnected the
+  // last scales stay, so that bars and wallpapers keep their size, until the
+  // next niri's outputs replace them all.
+  function followNiriOutputs(source) {
+    if (source !== backend)
+      return;
+    const snapshot = source.outputSnapshot;
+    if (snapshot.available)
+      onDisplayScalesUpdated(snapshot.outputs);
+  }
+
   // Called by backend when display scales are ready
   function onDisplayScalesUpdated(scales) {
+    _displayScalesObserved = true;
+    _unsavedDisplayScales = scales;
     displayScales = scales;
     saveDisplayScalesToCache();
     Logger.d("CompositorService", "Display scales updated");
   }
 
-  // Save display scales to cache
+  // Save the last reported scales. Before ShellState has read its file, a save
+  // would be overwritten by the file, or replace the rest of it with defaults.
   function saveDisplayScalesToCache() {
+    const scales = _unsavedDisplayScales;
+    if (scales === null || !ShellState.isLoaded)
+      return;
+    // Saving notifies, which can bring newer scales; leave those pending.
+    _unsavedDisplayScales = null;
     try {
-      ShellState.setDisplay(displayScales);
+      if (!DisplayRecords.same(ShellState.getDisplay(), scales))
+        ShellState.setDisplay(scales);
       Logger.d("CompositorService", "Saved display scales to ShellState");
     } catch (error) {
+      _unsavedDisplayScales = _unsavedDisplayScales ?? scales;
       Logger.e("CompositorService", "Failed to save display scales:", error);
     }
   }
 
   // Public function to get scale for a specific display
   function getDisplayScale(displayName) {
-    if (!displayName || !displayScales[displayName]) {
-      return 1.0;
-    }
-    return displayScales[displayName].scale || 1.0;
+    return getDisplayInfo(displayName)?.scale || 1.0;
   }
 
   // Public function to get all display info for a specific display
   function getDisplayInfo(displayName) {
-    if (!displayName || !displayScales[displayName]) {
-      return null;
-    }
-    return displayScales[displayName];
+    return DisplayRecords.find(displayScales, displayName);
   }
 
   // Focused window record from the published focus snapshot, or null
