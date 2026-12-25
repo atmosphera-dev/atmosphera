@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Radio state and power, with the real services and a controlled bus, child processes and timers.
+"""Radio state, radio power and wired details, with the real services and a controlled bus, child processes and timers.
 
 Needs TMPDIR inside the assigned VM. Name cases to run only those.
 """
@@ -117,7 +117,7 @@ def units():
                    env=dict(os.environ, QT_QPA_PLATFORM='offscreen'), timeout=60)
 
 
-CASES = {'radio-power': radios, 'radio-airplane': network}
+CASES = {'radio-power': radios, 'radio-airplane': network, 'ethernet-details': network}
 
 
 if __name__ == '__main__':

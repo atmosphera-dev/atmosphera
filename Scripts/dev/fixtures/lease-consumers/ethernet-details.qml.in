@@ -1,0 +1,84 @@
+import QtQuick
+import Quickshell
+import "Services/Networking"
+import "Mocks"
+
+// Every wired interface carries its own details, whichever one is active.
+Scope {
+  function device(path, ifname, connected) {
+    return {
+      path: path,
+      ready: true,
+      deviceType: 1,
+      nmState: connected ? 100 : 30,
+      connected: connected,
+      ifname: ifname,
+      connectionName: connected ? "On " + ifname : "",
+      hwAddr: "hw-" + ifname,
+      ipv4: connected ? "ip-" + ifname : ""
+    };
+  }
+
+  function show(...devices) {
+    const table = {};
+    for (const entry of devices)
+      table[entry.path] = entry;
+    NmState.devices = table;
+  }
+
+  function row(ifname) {
+    return NetworkService.ethernetInterfaces.find(row => row.ifname === ifname);
+  }
+
+  function addresses(ifname) {
+    const details = row(ifname).details;
+    return [details.ifname, details.hwAddr, details.ipv4];
+  }
+
+  readonly property var cases: ({
+    "two connected interfaces keep their own addresses": () => {
+      show(device("/1", "eth0", true), device("/2", "eth1", true));
+      Trace.expect(addresses("eth0"), ["eth0", "hw-eth0", "ip-eth0"]);
+      Trace.expect(addresses("eth1"), ["eth1", "hw-eth1", "ip-eth1"]);
+      Trace.expect(NetworkService.activeEthernetIf, "eth0");
+    },
+    "one that isn't connected has no address, and isn't the active one": () => {
+      show(device("/1", "eth0", false), device("/2", "eth1", true));
+      Trace.expect(addresses("eth0"), ["eth0", "hw-eth0", ""]);
+      Trace.expect(NetworkService.activeEthernetIf, "eth1");
+      Trace.expect(NetworkService.activeEthernetDetails.ipv4, "ip-eth1");
+    },
+    "a refresh reads the interface it was asked for": () => {
+      show(device("/1", "eth0", false), device("/2", "eth1", true));
+      NmState.refreshed = [];
+      NetworkService.refreshEthernetDetails(row("eth0").key);
+      Trace.expect(NmState.refreshed, ["/1"]);
+      NetworkService.refreshEthernetDetails("gone");
+      Trace.expect(NmState.refreshed, ["/1"]);
+    },
+    "after a NetworkManager restart the same path is another device": () => {
+      show(device("/1", "eth0", true));
+      const before = row("eth0").key;
+      show();
+      NmState.epoch++;
+      show(device("/1", "eth9", true));
+      Trace.expect(row("eth9").key === before, false);
+    }
+  })
+
+  Component.onCompleted: Qt.callLater(function () {
+    let failed = 0;
+    for (const name in cases) {
+      try {
+        cases[name]();
+        console.info("ok:", name);
+      } catch (error) {
+        failed++;
+        console.error("FAILED:", name, "-", String(error));
+      }
+    }
+    if (!failed)
+      console.info("PASS lease-ethernet-details");
+    Qt.exit(failed ? 1 : 0);
+  })
+}

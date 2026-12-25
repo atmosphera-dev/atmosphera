@@ -328,6 +328,11 @@ Singleton {
   function refreshActiveEthernetDetails() {
     _refreshDetails(1, activeEthernetIf);
   }
+  function refreshEthernetDetails(key) {
+    var device = Object.values(_devices).find(d => _ethernetKey(d) === key);
+    if (device)
+      NmState.reconcileDevice(device.path);
+  }
   function _refreshDetails(type, ifname) {
     var candidates = Object.values(_devices).filter(d => d.ready && d.deviceType === type && d.connected);
     var selected = candidates.find(d => d.ifname === ifname) || candidates[0];
@@ -426,12 +431,7 @@ Singleton {
     var activeWifi = wifi.find(d => d.connected && d.ifname === activeWifiIf) || wifi.find(d => d.connected);
     _ethernetAvailable = ethernet.length > 0;
     _wifiAvailable = wifi.length > 0;
-    ethernetInterfaces = ethernet.map(d => ({
-      ifname: d.ifname,
-      state: _nmStateName(d.nmState),
-      connected: d.connected,
-      connectionName: d.connectionName
-    }));
+    ethernetInterfaces = ethernet.map(_ethernetRow);
     ethernetConnected = !!activeEth;
     wifiConnected = !!activeWifi;
     activeEthernetIf = activeEth ? activeEth.ifname : "";
@@ -447,6 +447,20 @@ Singleton {
     }
     ethernetDetailsLoading = false;
     wifiDetailsLoading = false;
+  }
+  // NetworkManager counts its device paths from the start again when it restarts.
+  function _ethernetKey(device) {
+    return NmState.epoch + ":" + device.path;
+  }
+  function _ethernetRow(device) {
+    return {
+      key: _ethernetKey(device),
+      ifname: device.ifname,
+      state: _nmStateName(device.nmState),
+      connected: device.connected,
+      connectionName: device.connectionName,
+      details: _detailsFromDevice(device, false)
+    };
   }
   function _detailsFromDevice(device, wifi) {
     var details = {
