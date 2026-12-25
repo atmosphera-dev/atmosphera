@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import select
 import shlex
+import shutil
 import signal
 import stat
 import subprocess
@@ -214,12 +215,50 @@ def quote_path(value):
     return json.dumps(value, ensure_ascii=False)
 
 
-def can_enroll_systemd_route():
+def user_manager_absent():
+    """Without its control socket, no user manager can have started niri."""
+    runtime = Path(os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}')
+    return shutil.which('systemctl') is None or not (runtime / 'systemd/private').exists()
+
+
+def probe_systemd(query):
+    """Answer a route query with yes, no or unknown; a failed query is not a no."""
     try:
-        return (systemd_properties('niri.service', 'ActiveState').get('ActiveState') == 'active'
-                and systemd_properties(SHELL, 'LoadState').get('LoadState') == 'loaded')
-    except (OSError, subprocess.SubprocessError):
-        return False
+        return query()
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+        return 'no' if user_manager_absent() else 'unknown'
+
+
+def niri_service_route():
+    state = systemd_properties('niri.service', 'ActiveState').get('ActiveState')
+    if state in ('inactive', 'failed'):
+        return 'no'
+    return 'yes' if state == 'active' else 'unknown'
+
+
+def query_available_route():
+    niri = niri_service_route()
+    if niri != 'yes':
+        return niri
+    load = systemd_properties(SHELL, 'LoadState').get('LoadState')
+    return 'yes' if load == 'loaded' else 'no' if load else 'unknown'
+
+
+def query_enrolled_route():
+    niri = niri_service_route()
+    if niri != 'yes':
+        return niri
+    return 'yes' if systemd_enrolls_shell() and persistent_systemd_enrollment() else 'no'
+
+
+def available_systemd_route():
+    """Whether systemd could start the shell for this niri session."""
+    return probe_systemd(query_available_route)
+
+
+def enrolled_systemd_route():
+    """Whether systemd is already set to start the shell in every niri session."""
+    return probe_systemd(query_enrolled_route)
 
 
 def persistent_unit_path(path):
@@ -243,14 +282,18 @@ def file_enrolls_shell(path):
     return False
 
 
+def manager_unit_paths():
+    response = json.loads(call('busctl', '--user', '--json=short', 'get-property',
+                               'org.freedesktop.systemd1', '/org/freedesktop/systemd1',
+                               'org.freedesktop.systemd1.Manager', 'UnitPath'))
+    return [Path(value) for value in response['data']]
+
+
 def persistent_systemd_enrollment():
     service = systemd_properties(SHELL, 'FragmentPath').get('FragmentPath', '')
     if not service or not persistent_unit_path(Path(service)):
         return False
-    response = json.loads(call('busctl', '--user', '--json=short', 'get-property',
-                               'org.freedesktop.systemd1', '/org/freedesktop/systemd1',
-                               'org.freedesktop.systemd1.Manager', 'UnitPath'))
-    unit_paths = [Path(value) for value in response['data']]
+    unit_paths = manager_unit_paths()
     for unit in ('niri.service', TARGET):
         props = systemd_properties(unit, 'Wants', 'Requires', 'FragmentPath', 'DropInPaths')
         if not any(SHELL in props.get(key, '').split() for key in ('Wants', 'Requires')):
@@ -266,21 +309,75 @@ def persistent_systemd_enrollment():
     return False
 
 
-def is_systemd_route():
-    try:
-        return (systemd_properties('niri.service', 'ActiveState').get('ActiveState') == 'active'
-                and systemd_enrolls_shell() and persistent_systemd_enrollment())
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
-        return False
+def enrollment_links(unit_paths):
+    """The niri.service links that start the shell, with the identity of each."""
+    links = {}
+    for directory in unit_paths:
+        link = directory / 'niri.service.wants' / SHELL
+        try:
+            links[link] = link.lstat().st_ino, os.readlink(link)
+        except OSError:
+            continue
+    return links
 
 
-def enroll_systemd_route():
-    # Setup may install the Wants link; ordinary regeneration may only read it.
+def remove_created_links(created, unit_paths):
+    """Undo our own add-wants; a link replaced since then is not ours."""
+    current = enrollment_links(unit_paths)
+    owned = [link for link, identity in created.items() if current.get(link) == identity]
     try:
-        subprocess.run(['systemctl', '--user', 'add-wants', 'niri.service', SHELL],
-                       capture_output=True, text=True, check=True, timeout=10)
-    except subprocess.CalledProcessError as error:
-        raise ConfigError(f'Could not enroll {SHELL} in niri.service: {error.stderr.strip() or error}') from error
+        for link in owned:
+            link.unlink(missing_ok=True)
+        if owned:
+            call('systemctl', '--user', 'daemon-reload')
+    except (OSError, subprocess.SubprocessError) as error:
+        # The failure that led here matters more to the caller.
+        print(f'Could not fully withdraw the {SHELL} enrollment: {error}', file=sys.stderr)
+
+
+@contextmanager
+def systemd_enrollment(requested):
+    """Enroll the shell in niri.service, and withdraw that if the setup fails.
+
+    Setup may install the Wants link; ordinary regeneration may only read it.
+    """
+    if not requested:
+        yield
+        return
+    unit_paths = manager_unit_paths()
+    before = enrollment_links(unit_paths)
+    created = {}
+    try:
+        try:
+            subprocess.run(['systemctl', '--user', 'add-wants', 'niri.service', SHELL],
+                           capture_output=True, text=True, check=True, timeout=10)
+        except subprocess.CalledProcessError as error:
+            raise ConfigError(f'Could not enroll {SHELL} in niri.service: {error.stderr.strip() or error}') from error
+        finally:
+            created = {link: identity for link, identity in enrollment_links(unit_paths).items() if link not in before}
+        yield
+    except BaseException:
+        remove_created_links(created, unit_paths)
+        raise
+
+
+def confirm_requested_route(args):
+    """Setup acts on an earlier probe; refuse when systemd no longer agrees."""
+    expected = 'yes' if args.systemd_route == 'enroll' else 'no' if args.setup and args.systemd_route == 'no' else None
+    if expected is not None and available_systemd_route() != expected:
+        raise ConfigError('Systemd did not confirm how the shell should start, so nothing was changed; run the setup again')
+
+
+def baseline_strips_spawn(content):
+    return not any(line in SHELL_SPAWNS for line in content.splitlines())
+
+
+def select_strip_spawn(route, previous_baseline):
+    """Whether niri must not start the shell. An unknown answer keeps the published route."""
+    if route != 'unknown':
+        return route in ('yes', 'enroll')
+    return (previous_baseline is not None and stat.S_ISREG(previous_baseline[2])
+            and baseline_strips_spawn(previous_baseline[-1]))
 
 
 def render_baseline(source_bytes, strip_spawn):
@@ -525,6 +622,7 @@ def disable_systemd_route():
 
 
 def generate_locked(args, destination, target):
+    confirm_requested_route(args)
     directory = destination.parent
     previous = observed_file(target)
     configured = boot_config(args.peer_pid, directory / 'config.kdl')
@@ -542,7 +640,10 @@ def generate_locked(args, destination, target):
     if baseline == args.baseline.resolve():
         raise ConfigError(f'Cannot replace the installed template: {baseline}')
     previous_baseline = observed_file(baseline_target, link_ok=aliases_template)
-    strip_spawn = is_systemd_route() if args.systemd_route == 'auto' else args.systemd_route in ('yes', 'enroll')
+    route = enrolled_systemd_route() if args.systemd_route == 'auto' else args.systemd_route
+    if route == 'unknown':
+        print('Systemd did not answer; keeping the current way the shell starts.', file=sys.stderr)
+    strip_spawn = select_strip_spawn(route, previous_baseline)
     rendered_baseline = render_baseline(args.baseline.read_bytes(), strip_spawn)
     enabled = args.enabled_snippet
     if args.setup:
@@ -557,23 +658,22 @@ def generate_locked(args, destination, target):
                                  (baseline_target, rendered_baseline), snippets)
 
     (rendered, seen), skipped = select_wrapper(active, args.required_snippet, args.skip_invalid_snippets, validate)
-    if args.systemd_route == 'enroll' and can_enroll_systemd_route():
-        enroll_systemd_route()
-    if strip_spawn and not is_systemd_route():
-        raise ConfigError('Systemd does not have a persistent active niri route enrolled to start Atmosphera')
-    if wrapper_target(destination) != target or observed_file(target) != previous:
-        raise ConfigError(f'The previous config changed during validation: {destination}')
-    if wrapper_target(baseline) != linked_target or observed_file(baseline_target, link_ok=aliases_template) != previous_baseline:
-        raise ConfigError(f'The managed baseline changed during validation: {baseline}')
-    validate_publication_inputs(seen, target, baseline_target)
-    try:
-        publish_baseline(baseline_target, rendered_baseline, previous_baseline)
-        if previous is None or previous[-1] != rendered:
-            write_regular(target, rendered, stat.S_IMODE(previous[2]) if previous is not None else 0o600)
-    except (ConfigError, OSError):
-        if observed_file(baseline_target, link_ok=aliases_template) != previous_baseline:
-            restore_file(baseline_target, previous_baseline)
-        raise
+    with systemd_enrollment(route == 'enroll'):
+        if route in ('yes', 'enroll') and enrolled_systemd_route() != 'yes':
+            raise ConfigError('Systemd does not have a persistent active niri route enrolled to start Atmosphera')
+        if wrapper_target(destination) != target or observed_file(target) != previous:
+            raise ConfigError(f'The previous config changed during validation: {destination}')
+        if wrapper_target(baseline) != linked_target or observed_file(baseline_target, link_ok=aliases_template) != previous_baseline:
+            raise ConfigError(f'The managed baseline changed during validation: {baseline}')
+        validate_publication_inputs(seen, target, baseline_target)
+        try:
+            publish_baseline(baseline_target, rendered_baseline, previous_baseline)
+            if previous is None or previous[-1] != rendered:
+                write_regular(target, rendered, stat.S_IMODE(previous[2]) if previous is not None else 0o600)
+        except (ConfigError, OSError):
+            if observed_file(baseline_target, link_ok=aliases_template) != previous_baseline:
+                restore_file(baseline_target, previous_baseline)
+            raise
     for snippet_id, reason in skipped.items():
         print(f'Skipped niri snippet {snippet_id}: {reason}', file=sys.stderr)
     if args.handoff:
@@ -616,7 +716,7 @@ if __name__ == '__main__':
     parser.add_argument('--detect-systemd-route', action='store_true')
     args = parser.parse_args()
     if args.detect_systemd_route:
-        print('yes' if can_enroll_systemd_route() else 'no')
+        print(available_systemd_route())
         sys.exit(0)
     if args.directory is None or args.baseline is None:
         parser.error('--directory and --baseline are required to generate the wrapper')
@@ -624,7 +724,7 @@ if __name__ == '__main__':
         signal.signal(signal.SIGTERM, cancel_handoff)
     try:
         generate(args)
-    except (ConfigError, OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
+    except (ConfigError, OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
         message = f'Atmosphera niri config: {error}.'
         if args.handoff:
             send_handoff('error', message=message)

@@ -91,6 +91,12 @@ class SessionConfig(unittest.TestCase):
         tools.mkdir()
         systemctl = tools / 'systemctl'
         systemctl.write_text('''#!/bin/sh
+if [ -n "$MOCK_FAILURES" ] && [ -s "$MOCK_FAILURES" ]; then
+  sed -i 1d "$MOCK_FAILURES"
+  echo 'Failed to get properties: Connection timed out' >&2
+  exit 1
+fi
+printf '%s\\n' "$*" >> "$MOCK_CALLS"
 case "$2 $3" in
   "is-active niri.service") printf '%s\\n' "$MOCK_NIRI_STATE" ;;
   "show -p") printf '%s\\n' "$MOCK_SHELL_STATE" ;;
@@ -102,8 +108,14 @@ case "$2 $3" in
   "show graphical-session.target") printf 'Requires=%s\\n' "$MOCK_GRAPHICAL_REQUIRES" ;;
   "add-wants niri.service")
     if [ "$MOCK_ADD_WANTS" != yes ]; then exit 1; fi
-    grep -Fqx 'spawn-at-startup "qs" "-n" "-c" "atmosphera"' "$MOCK_BASELINE" || exit 1
-    : > "$MOCK_WANTS_LINK" ;;
+    if [ ! -e "$MOCK_WANTS_LINK" ]; then
+      for spawn in 'spawn-at-startup "qs" "-n" "-c" "atmosphera"' 'spawn-at-startup "atmosphera"'; do
+        grep -Fqx "$spawn" "$MOCK_BASELINE" || exit 1
+      done
+      ln -s "$MOCK_SHELL_FILE" "$MOCK_WANTS_LINK"
+    fi
+    if [ -n "$MOCK_RACED_FILE" ]; then echo '// Edited during setup' >> "$MOCK_RACED_FILE"; fi ;;
+  "daemon-reload "|"disable atmosphera.service") ;;
   *) exit 2 ;;
 esac
 ''')
@@ -128,10 +140,22 @@ fi
         shell.write_text('[Service]\nExecStart=/usr/bin/true\n')
         self.env['PATH'] = str(tools) + os.pathsep + self.env['PATH']
         self.wants_link = self.home / 'wants-atmosphera'
+        self.failures = self.home / 'systemctl-failures'
+        self.calls = self.home / 'systemctl-calls'
+        private = runtime_unit_path / 'systemd/private'
+        private.parent.mkdir()
+        private.touch()
         self.env.update(MOCK_NIRI_STATE='active', MOCK_SHELL_STATE='loaded',
                         MOCK_WANTS_LINK=str(self.wants_link), MOCK_GRAPHICAL_REQUIRES='',
                         MOCK_ADD_WANTS='no', MOCK_BASELINE=str(self.baseline),
-                        MOCK_SHELL_FILE=str(shell), MOCK_UNIT_PATH=str(unit_path))
+                        MOCK_SHELL_FILE=str(shell), MOCK_UNIT_PATH=str(unit_path),
+                        MOCK_FAILURES=str(self.failures), MOCK_CALLS=str(self.calls), MOCK_RACED_FILE='')
+
+    def mock_real_enrollment(self):
+        """Let add-wants create the link that enrollment is read from."""
+        self.wants_link = Path(self.env['MOCK_UNIT_PATH']) / 'niri.service.wants/atmosphera.service'
+        self.wants_link.unlink()
+        self.env.update(MOCK_WANTS_LINK=str(self.wants_link), MOCK_ADD_WANTS='yes')
 
     def test_auto_systemd_route_requires_enrollment(self):
         self.mock_systemd()
@@ -173,8 +197,8 @@ fi
     def test_setup_enrolls_systemd_before_removing_spawn(self):
         self.mock_systemd()
         self.base.write_text('prefer-no-csd\n')
-        spawn = b'spawn-at-startup "qs" "-n" "-c" "atmosphera"\n'
-        self.baseline_source.write_bytes(spawn)
+        spawns = b'spawn-at-startup "qs" "-n" "-c" "atmosphera"\n', b'spawn-at-startup "atmosphera"\n'
+        self.baseline_source.write_bytes(b''.join(spawns))
         self.assert_ok(self.generate('--systemd-route=no'))
         previous = self.baseline.read_bytes(), self.wrapper.read_bytes()
         result = self.setup()
@@ -188,8 +212,102 @@ fi
         self.base.write_text('prefer-no-csd\n')
         self.assert_ok(self.setup())
         self.assertTrue(self.wants_link.exists())
-        self.assertNotIn(spawn, self.baseline.read_bytes())
+        for spawn in spawns:
+            self.assertNotIn(spawn, self.baseline.read_bytes())
         self.assert_valid()
+
+    def enrolled_setup(self):
+        self.mock_systemd()
+        self.mock_real_enrollment()
+        self.base.write_text('prefer-no-csd\n')
+        self.baseline_source.write_bytes(
+            b'prefer-no-csd\nspawn-at-startup "qs" "-n" "-c" "atmosphera"\nspawn-at-startup "atmosphera"\n')
+        self.assert_ok(self.generate('--systemd-route=no'))
+        self.assert_ok(self.setup())
+        self.assertTrue(self.wants_link.is_symlink())
+        self.assertNotIn(b'spawn-at-startup', self.baseline.read_bytes())
+
+    def test_failed_probe_leaves_enrollment_and_files_alone(self):
+        self.enrolled_setup()
+        i18n = self.niri / 'atmosphera-i18n.kdl'
+        i18n.unlink(missing_ok=True)
+        previous = self.baseline.read_bytes(), self.wrapper.read_bytes(), os.readlink(self.wants_link)
+        for failures in (1, 50):
+            with self.subTest(failures=failures):
+                self.failures.write_text('fail\n' * failures)
+                self.calls.write_text('')
+                result = self.setup()
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn('nothing was changed', result.stderr)
+                self.assertEqual((self.baseline.read_bytes(), self.wrapper.read_bytes(), os.readlink(self.wants_link)), previous)
+                self.assertNotIn('disable', self.calls.read_text())
+                self.assertFalse(i18n.exists())
+        self.failures.unlink()
+        self.assert_ok(self.setup())
+
+    def test_failed_probe_keeps_the_published_route_on_regeneration(self):
+        self.enrolled_setup()
+        for route, spawns in (('auto', False), ('no', True)):
+            with self.subTest(published=route):
+                self.assert_ok(self.generate(f'--systemd-route={route}'))
+                previous = self.baseline.read_bytes()
+                self.assertEqual(b'spawn-at-startup' in previous, spawns)
+                self.failures.write_text('fail\n' * 50)
+                result = self.generate()
+                self.assert_ok(result)
+                self.assertIn('Systemd did not answer', result.stderr)
+                self.assertEqual(self.baseline.read_bytes(), previous)
+                self.failures.unlink()
+
+    def test_probe_answers(self):
+        self.mock_systemd()
+
+        def answer():
+            result = self.generate('--detect-systemd-route')
+            self.assert_ok(result)
+            return result.stdout.strip()
+
+        for niri, shell, expected in (('active', 'loaded', 'yes'), ('inactive', 'loaded', 'no'),
+                                      ('failed', 'loaded', 'no'), ('active', 'not-found', 'no'),
+                                      ('activating', 'loaded', 'unknown'), ('active', '', 'unknown')):
+            with self.subTest(niri=niri, shell=shell):
+                self.env.update(MOCK_NIRI_STATE=niri, MOCK_SHELL_STATE=shell)
+                self.assertEqual(answer(), expected)
+        self.failures.write_text('fail\n' * 50)
+        self.assertEqual(answer(), 'unknown')
+        # Without a user manager the same failure is a confirmed no.
+        (Path(self.env['XDG_RUNTIME_DIR']) / 'systemd/private').unlink()
+        self.assertEqual(answer(), 'no')
+
+    def test_confirmed_spawn_route_replaces_an_enrollment(self):
+        self.enrolled_setup()
+        self.env['MOCK_NIRI_STATE'] = 'inactive'
+        self.calls.write_text('')
+        self.assert_ok(self.setup())
+        self.assertIn(b'spawn-at-startup "atmosphera"\n', self.baseline.read_bytes())
+        self.assertIn('--user disable atmosphera.service', self.calls.read_text())
+
+    def test_failed_setup_withdraws_only_its_own_enrollment(self):
+        self.mock_systemd()
+        self.mock_real_enrollment()
+        self.base.write_text('prefer-no-csd\n')
+        self.baseline_source.write_bytes(
+            b'spawn-at-startup "qs" "-n" "-c" "atmosphera"\nspawn-at-startup "atmosphera"\n')
+        self.assert_ok(self.generate('--systemd-route=no'))
+        previous = self.baseline.read_bytes(), self.wrapper.read_bytes()
+        other = self.wants_link.with_name('other.service')
+        other.symlink_to('/dev/null')
+        self.env['MOCK_RACED_FILE'] = str(self.base)
+        for enrolled in (False, True):
+            with self.subTest(enrolled=enrolled):
+                if enrolled:
+                    self.wants_link.symlink_to(self.env['MOCK_SHELL_FILE'])
+                result = self.setup()
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn('changed during validation', result.stderr)
+                self.assertEqual(self.wants_link.is_symlink(), enrolled)
+                self.assertTrue(other.is_symlink())
+                self.assertEqual((self.baseline.read_bytes(), self.wrapper.read_bytes()), previous)
 
     def test_invalid_baseline_retains_both_live_files(self):
         self.base.write_text('prefer-no-csd\n')

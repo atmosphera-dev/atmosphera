@@ -19,6 +19,15 @@ ATMOSPHERA_I18N_SRC="${SHELL_DIR}/Configs/niri/atmosphera-i18n.kdl"
 SESSION_HELPER="${SHELL_DIR}/Scripts/python/src/niri/session-config.py"
 SETTINGS_HELPER="${SHELL_DIR}/Scripts/python/src/settings_profile.py"
 
+# Ask before touching anything: a failed query must not replace the way the
+# shell starts now.
+SYSTEMD_ROUTE=$(python3 -B "$SESSION_HELPER" --detect-systemd-route)
+if [ "$SYSTEMD_ROUTE" = unknown ]; then
+  echo "systemd did not say whether it can start the shell, so nothing was changed." >&2
+  echo "Run 'atmosphera setup niri' again; 'systemctl --user status' shows whether systemd answers." >&2
+  exit 1
+fi
+
 mkdir -p "$NIRI_DIR"
 
 # A subsequent shell start may migrate and retire the legacy i18n layer.
@@ -29,7 +38,6 @@ if [ ! -e "$SESSION_FILE" ] && [ ! -e "${NIRI_DIR}/atmosphera-i18n.kdl" ] && [ !
     install -m 0644 "$ATMOSPHERA_I18N_SRC" "${NIRI_DIR}/atmosphera-i18n.kdl"
   fi
 fi
-SYSTEMD_ROUTE=$(python3 -B "$SESSION_HELPER" --detect-systemd-route)
 GENERATION_ROUTE=no
 if [ "$SYSTEMD_ROUTE" = yes ]; then
   GENERATION_ROUTE=enroll
