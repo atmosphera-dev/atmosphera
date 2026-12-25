@@ -46,6 +46,11 @@ def prepare_dock(work, shell, env):
     session.write_text(text.replace("          Dock {}\n", ""))
 
 
+def prepare_tray(work, shell, env):
+    # The source under test can be a parent without this fixture.
+    shutil.copyfile(FIXTURES / "tray-items.py", shell / "surface-tray-items.py")
+
+
 DOCK = {"enabled": True, "dockType": "floating", "displayMode": "always_visible", "onlySameOutput": True,
         "pinnedApps": [], "showLauncherIcon": False}
 CASES = {
@@ -55,6 +60,11 @@ CASES = {
     "dock-without-bar": dict(probe="dock-without-bar.qml.in", prepare=prepare_dock,
                              imports={"import qs.Modules.Dock"},
                              settings={"bar": {"position": "none"}, "dock": dict(DOCK, showLauncherIcon=True)}),
+    "tray": dict(probe="tray.qml.in", prepare=prepare_tray,
+                 imports={"import Quickshell.Services.SystemTray"},
+                 settings={"bar": {"position": "top", "widgets": {"left": [], "center": [], "right": [
+                     {"id": "Tray", "pinned": ["bar-*"], "blacklist": ["blocked*"], "hidePassive": True,
+                      "drawerEnabled": True}]}}}),
 }
 
 
