@@ -80,7 +80,9 @@ PREVIEW = SHELL + r'''
       ClipboardService.decode("2", answer("two again"));
       ClipboardService.decode("77", answer("missing"));
     }],
-    [() => Object.keys(root.answers).length === 4, () => {
+    [() => Object.keys(root.answers).length === 4, () => {}],
+    // A step of its own, so the files are read again after the last answer.
+    [() => true, () => {
       check("each request gets its entry", [answers.one, answers.two, answers["two again"], answers.missing],
             ["older entry in full", "newer entry in full", "newer entry in full", ""]);
       check("each cache slot holds its entry", [ClipboardService.getContent("1"), ClipboardService.getContent("2"), ClipboardService.getContent("77")],
