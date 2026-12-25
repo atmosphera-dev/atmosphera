@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import qs.Commons
 import qs.Services.UI
 
@@ -31,20 +32,14 @@ Singleton {
   readonly property int _imageDataMaxEntries: 20 // max decoded images held in RAM at once
   property int revision: 0
 
-  // Local content cache - stores full text content by ID
-  // This avoids relying on cliphist decode which can be unreliable
+  // Full text by history id, only ever read from that history entry
   property var contentCache: ({})
-
-  // Track the most recent clipboard content for instant access
-  property string _latestTextContent: ""
-  property string _latestTextId: ""
 
   // Approximate first-seen timestamps for entries this session (seconds)
   property var firstSeenById: ({})
 
-  // Internal: store callback for decode
-  property var _decodeCallback: null
-  property int _decodeRequestId: 0
+  // Running text decodes: {id: {cbs}}, one job per id
+  property var _textDecodes: ({})
 
   // Queue for base64 decodes
   property var _b64Queue: [] // [{id, mime, cbs}], at most one job per id
@@ -231,29 +226,8 @@ Singleton {
       items = filtered;
       loading = false;
 
-      // Try to capture current clipboard and associate with newest item
-      if (filtered.length > 0 && !filtered[0].isImage && !root.contentCache[filtered[0].id]) {
-        root.captureCurrentClipboard();
-      }
-
       root.listCompleted();
       Qt.callLater(root.startPendingList);
-    }
-  }
-
-  Process {
-    id: decodeProc
-    property int requestId: 0
-    stdout: StdioCollector {}
-    onExited: exitCode => {
-      if (requestId === root._decodeRequestId && root._decodeCallback) {
-        const out = String(stdout.text);
-        try {
-          root._decodeCallback(out);
-        } finally {
-          root._decodeCallback = null;
-        }
-      }
     }
   }
 
@@ -316,11 +290,7 @@ Singleton {
     root._b64CurrentCbs = [];
     root._b64CurrentMime = "";
     root._b64CurrentId = "";
-    for (const cb of callbacks) {
-      try {
-        cb(url);
-      } catch (e) {}
-    }
+    settleCallbacks(callbacks, url);
     if (entryId !== "" && url)
       root.imageDecoded(entryId);
     Qt.callLater(root._startNextB64);
@@ -368,28 +338,6 @@ Singleton {
     }
   }
 
-  // Capture current clipboard text when needed
-  Process {
-    id: captureTextProc
-    stdout: StdioCollector {}
-    onExited: exitCode => {
-      if (exitCode === 0) {
-        const content = String(stdout.text);
-        if (content.length > 0) {
-          root._latestTextContent = content;
-          // Associate with newest item if we have one
-          if (root.items.length > 0 && !root.items[0].isImage) {
-            const newestId = root.items[0].id;
-            if (!root.contentCache[newestId]) {
-              root.contentCache[newestId] = content;
-              root.revision++;
-            }
-          }
-        }
-      }
-    }
-  }
-
   function startWatchers() {
     if (!root.active || !autoWatch || watchersStarted || !root.cliphistAvailable)
       return;
@@ -410,14 +358,6 @@ Singleton {
     watchText.running = false;
     watchImage.running = false;
     watchersStarted = false;
-  }
-
-  // Capture current clipboard text and cache it
-  function captureCurrentClipboard() {
-    if (captureTextProc.running)
-      return;
-    captureTextProc.command = ["wl-paste", "--no-newline"];
-    captureTextProc.running = true;
   }
 
   function list(maxPreviewWidth) {
@@ -460,23 +400,39 @@ Singleton {
       return;
     }
 
-    // Fall back to cliphist decode
-    if (decodeProc.running) {
-      decodeProc.running = false;
-    }
-    root._decodeRequestId++;
-    decodeProc.requestId = root._decodeRequestId;
-    root._decodeCallback = function (content) {
-      // Cache the result if successful
-      if (content && content.trim()) {
-        root.contentCache[id] = content;
-      }
+    const key = String(id);
+    const running = root._textDecodes[key];
+    if (running) {
       if (cb)
-        cb(content);
+        running.cbs.push(cb);
+      return;
+    }
+    const job = {
+      "cbs": cb ? [cb] : []
     };
-    const idStr = String(id);
-    decodeProc.command = ["cliphist", "decode", idStr];
-    decodeProc.running = true;
+    root._textDecodes[key] = job;
+    OwnedProcess.run(root, ["cliphist", "decode", key], null, function (result) {
+      root.finishTextDecode(key, job, result.success ? result.stdout : "");
+    });
+  }
+
+  function finishTextDecode(key, job, content): void {
+    if (root._textDecodes[key] !== job)
+      return;
+    delete root._textDecodes[key];
+    // Cache the result if successful
+    if (content.trim())
+      root.contentCache[key] = content;
+    settleCallbacks(job.cbs, content);
+  }
+
+  // A caller may be gone by now; it must not cost the others their answer.
+  function settleCallbacks(callbacks, value): void {
+    for (const cb of callbacks) {
+      try {
+        cb(value);
+      } catch (e) {}
+    }
   }
 
   function decodeToDataUrl(id, mime, cb) {
@@ -586,8 +542,6 @@ Singleton {
     root.contentCache = {};
     root.imageDataById = {};
     root._imageDataInsertOrder = [];
-    root._latestTextContent = "";
-    root._latestTextId = "";
 
     wipeProc.running = true;
   }
