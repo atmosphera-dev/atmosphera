@@ -862,6 +862,68 @@ class Outputs(ReliabilityCase):
         })()"""), ['a', 'b', 'b', 'a', 'b', None, None, 'a', 'b', None])
 
 
+def pdf_with_page_size(width, height):
+    """A one-page document. The page is blank; only its size matters here."""
+    objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+               f'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} {height}] >>']
+    text, offsets = '%PDF-1.4\n', []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(text))
+        text += f'{number} 0 obj\n{body}\nendobj\n'
+    table = ''.join(f'{offset:010d} 00000 n \n' for offset in offsets)
+    return (text + f'xref\n0 {len(objects) + 1}\n0000000000 65535 f \n{table}'
+            f'trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{len(text)}\n%%EOF\n')
+
+
+class Pdf(ReliabilityCase):
+    """A page that cannot be drawn shows the file information (row 153)."""
+
+    def test_states(self):
+        self.chooser.start_shell()
+        states = {'documentReady': 'R', 'documentError': 'E', 'pageReady': 'r', 'pageError': 'e'}
+        for document, page, expected in (('R', 'r', 'ready'), ('R', 'e', 'error'), ('R', 'loading', 'loading'),
+                                         ('E', 'r', 'error'), ('E', 'loading', 'error'), ('loading', 'e', 'loading'),
+                                         ('loading', 'r', 'loading'), ('null', 'null', 'loading')):
+            with self.subTest(document=document, page=page):
+                self.assertEqual(self.pure('../../Modules/FileChooser/Optional/PdfPreviewState.js',
+                                           f'Lib.previewState({document!r}, {page!r}, {json.dumps(states)})'), expected)
+
+    def test_a_failed_page_reaches_the_information_view(self):
+        """The renderer and Quick Look are real; only the page image is replaced,
+        by one that takes its status from a file name the case chooses."""
+        renderer = self.chooser.tree / 'Modules/FileChooser/Optional/PdfQuickLook.qml'
+        text = renderer.read_text()
+        self.assertEqual(text.count('PdfPageImage {'), 1)
+        renderer.write_text(text.replace('PdfPageImage {', 'FixturePage {').replace('  property url source\n', """  property url source
+  component FixturePage: Item {
+    property var document
+    property int currentFrame
+    property int fillMode
+    property bool asynchronous
+    readonly property real paintedWidth: width
+    readonly property real paintedHeight: height
+    readonly property int status: String(document.source).includes("broken") ? Image.Error : Image.Ready
+  }
+"""))
+        folder = self.folder('documents')
+        for name in ('broken.pdf', 'good.pdf'):
+            Path(folder, name).write_text(pdf_with_page_size(200, 100))
+        self.chooser.start_shell()
+        self.chooser.open(current_folder=folder)
+        self.chooser.ready()
+        self.chooser.run('root.show()')
+        self.chooser.wait('!!root.window && root.window.preview.pdfDetectionDone')
+        self.assertTrue(self.chooser.run('root.window.preview.pdfAvailable'), 'this case needs QtPdf in the guest')
+        self.chooser.run('root.request.selection.click(0, Qt.NoModifier)')
+        self.chooser.run('root.find(root.window.contentItem, item => typeof item.openFrom === "function")'
+                         '.openFrom(Qt.rect(0, 0, 10, 10))')
+        self.chooser.wait('root.window.previewRenderer.previewState', 'info')
+        self.chooser.run('root.request.selection.click(1, Qt.NoModifier)')
+        # Also shows that the information view came from the page, not from a
+        # renderer that could not load.
+        self.chooser.wait('root.window.previewRenderer.previewState', 'ready')
+
+
 if __name__ == '__main__':
     for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(number, end_live_sessions)

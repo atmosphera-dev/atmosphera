@@ -10810,7 +10810,7 @@
       "site": null,
       "reconciliation": "audited-pdf-not-raster-image",
       "reason": "PdfDocument/PdfPageImage operate on PDFs; no arbitrary raster input",
-      "fileSha256": "ac4dd1147f55151fb3a036dc9e8075923790c23a2894788321ab39fc1dabad2c"
+      "fileSha256": "b26dbdd440d913ddf87e8e2bac3194dba53b7c48758a3ffc448b4b0639a93917"
     },
     {
       "id": 29,
