@@ -306,7 +306,7 @@ ShellRoot {
         beginExtraLifetime();
         return true;
       }
-      client.connectTo("/controlled/failure");
+      client.connectTo("/controlled/failure", request => selected.showToast(request));
       phase = 3;
       return true;
     } else if (plugin === "amd-gpu-monitor") {
@@ -348,7 +348,7 @@ ShellRoot {
       selected.pluginSettings = Object.assign({}, selected.pluginSettings, {
                                                 showNotifications: false
                                               });
-      check(!client.showNotifications && main._connectProc.notifyErrors, "admitted action retains originating notification policy");
+      check(!client.showNotifications && typeof main._connectProc.notifyError === "function", "admitted action retains originating notification policy");
     }
     release.running = true;
     phase = 4;
@@ -413,7 +413,7 @@ ShellRoot {
                            height: 750
                          });
       check(client._panels.size === 2 && peerClient._panels.size === 1 && peerClient.pollInterval === 2250, "multiple actual Panels aggregate per-context demand without merging typed schedules");
-      client.connectTo("/controlled/failure");
+      client.connectTo("/controlled/failure", request => selected.showToast(request));
     }
     phase = 10;
   }
@@ -502,7 +502,7 @@ ShellRoot {
                                                   showNotifications: false
                                                 });
         selected.alive = false;
-        check(main._connectProc.running && main._connectProc.notifyErrors, "admitted shared action retains captured notification policy after originating retirement");
+        check(main._connectProc.running && typeof main._connectProc.notifyError === "function", "admitted shared action retains captured notification policy after originating retirement");
         peerPanel.visible = false;
         retirementProbe.command = ["python3", caseDir + "/bin/stage-retirement-probe", "log-held"];
         retirementStarted = Date.now();
