@@ -1,0 +1,105 @@
+import QtQuick
+import QtTest
+
+// Runs named steps in order: { name, act, until, settle }. act runs once, then
+// until is polled. settle delays the first look by that many polls, for a step
+// that shows something did not happen. The item also delivers real input to the
+// window it is placed in.
+Item {
+  id: root
+  property var steps: []
+  property int failed: 0
+  property int index: 0
+  property int polls: 0
+
+  function run(list) {
+    steps = list;
+    timer.start();
+  }
+
+  // A pure check: compares by value.
+  function same(name, actual, expected) {
+    return {
+      name: name,
+      act: () => {
+        const got = JSON.stringify(actual()), want = JSON.stringify(expected);
+        if (got !== want)
+          throw new Error("got " + got + ", want " + want);
+      }
+    };
+  }
+
+  function key(code, modifiers) {
+    input.keyClick(code, modifiers ?? Qt.NoModifier, 0);
+  }
+
+  function click(item, x, y) {
+    input.mouseClick(item, x ?? item.width / 2, y ?? item.height / 2, Qt.LeftButton, Qt.NoModifier, 0);
+  }
+
+  // Every descendant that matches, depth first.
+  function all(item, matches) {
+    let found = [];
+    const children = item?.children ?? [];
+    for (let i = 0; i < children.length; i++) {
+      if (matches(children[i]))
+        found.push(children[i]);
+      found = found.concat(all(children[i], matches));
+    }
+    return found;
+  }
+
+  function one(item, matches) {
+    const found = all(item, matches);
+    if (found.length !== 1)
+      throw new Error("expected one matching item, found " + found.length);
+    return found[0];
+  }
+
+  function finish(error) {
+    if (error)
+      failed++;
+    console.log("STEP|" + JSON.stringify({
+                                           name: steps[index].name,
+                                           passed: !error,
+                                           error: error
+                                         }));
+    polls = 0;
+    if (++index < steps.length)
+      return;
+    timer.stop();
+    console.log("STEPS_DONE|" + failed);
+    Qt.exit(failed ? 1 : 0);
+  }
+
+  function poll() {
+    // Input needs an active window; the harness budget bounds the wait.
+    if (!root.Window.active)
+      return;
+    const step = steps[index];
+    const settle = step.settle ?? 0;
+    try {
+      if (polls++ === 0 && step.act)
+        step.act();
+      if (step.until && (polls <= settle || !step.until())) {
+        if (polls > settle + 100)
+          finish("outcome never seen");
+        return;
+      }
+    } catch (error) {
+      finish(String(error));
+      return;
+    }
+    finish("");
+  }
+
+  TestEvent {
+    id: input
+  }
+  Timer {
+    id: timer
+    interval: 50
+    repeat: true
+    onTriggered: root.poll()
+  }
+}
