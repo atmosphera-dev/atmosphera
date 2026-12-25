@@ -69,7 +69,7 @@ GUEST_SESSION_CONF = GUEST_NIRI_DIR / "atmosphera-session.kdl"
 GUEST_TEST_SESSION = GUEST_NIRI_DIR / "post071-test-session.kdl"
 
 EXPECTED_TERMINAL_REMAP = {"Super-c": "Ctrl-Shift-c", "Super-v": "Ctrl-Shift-v", "Super-x": "Ctrl-Shift-x"}
-EXPECTED_TERMINAL_APPS = ["/ghostty/", "/alacritty/", "/kitty/", "/wezterm/", "/foot/"]
+EXPECTED_TERMINAL_APPS = ["/ghostty/", "/[Aa]lacritty/", "/kitty/", "/wezterm/", "/foot/"]
 EXPECTED_MAC_REMAP = {"Super-C": "Ctrl_L-Insert", "Super-V": "Shift_L-Insert", "Super-X": "Ctrl_L-X"}
 EXPECTED_MODMAP = {"Alt_L": "Super_L", "Alt_R": "Super_R", "Super_L": "Alt_L", "Super_R": "Alt_R"}
 EXPECTED_MODMAP_DEVICE = "AT Translated Set 2 keyboard"
