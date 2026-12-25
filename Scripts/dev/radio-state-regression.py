@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -125,12 +126,44 @@ def units():
                        env=dict(os.environ, QT_QPA_PLATFORM='offscreen'), timeout=60)
 
 
+def enum_uses(root=ROOT):
+    """Every Type.Name that the shell's QML takes from Quickshell.Bluetooth."""
+    uses = set()
+    for path in root.rglob('*.qml'):
+        text = path.read_text()
+        if 'Scripts' not in path.relative_to(root).parts and re.search(r'^import Quickshell\.Bluetooth\b', text, re.M):
+            uses.update(re.findall(r'\b(?:Bluetooth|BluetoothAdapter|BluetoothDevice)(?:State)?\.[A-Z]\w*', text))
+    return sorted(uses)
+
+
+def unknown_enums(names):
+    """The names that the real module doesn't define."""
+    lines = '\n'.join(f'    if (typeof {name} !== "number") console.info("UNKNOWN {name}");' for name in names)
+    with TemporaryDirectory(prefix='enums-', dir=os.environ['TMPDIR']) as scratch:
+        shell = Path(scratch) / 'shell.qml'
+        shell.write_text('import QtQuick\nimport Quickshell\nimport Quickshell.Bluetooth\nScope {\n  Component.onCompleted: {\n'
+                         f'{lines}\n    console.info("ENUMS CHECKED");\n    Qt.callLater(Qt.quit);\n  }}\n}}\n')
+        result = subprocess.run(['qs', '--no-color', '-p', str(shell)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, timeout=20, env=dict(os.environ, QT_QPA_PLATFORM='offscreen'))
+    assert 'ENUMS CHECKED' in result.stdout, result.stdout
+    return re.findall(r'UNKNOWN (\S+)', result.stdout)
+
+
+def enums():
+    names = enum_uses()
+    print('Enum names in use:', ', '.join(names))
+    assert names, 'no enum name found, so the scan is broken'
+    assert unknown_enums([*names, 'BluetoothAdapter.NoSuchState']) == ['BluetoothAdapter.NoSuchState'], \
+        unknown_enums(names)
+
+
 CASES = {'radio-power': radios, 'radio-airplane': network, 'ethernet-details': network}
 
 
 if __name__ == '__main__':
-    for case in sys.argv[1:] or ('units', *CASES):
-        if case == 'units':
-            units()
+    checks = {'units': units, 'enums': enums}
+    for case in sys.argv[1:] or (*checks, *CASES):
+        if case in checks:
+            checks[case]()
         else:
             lease.run(case, 'Networking/BluetoothService.qml', CASES[case])
