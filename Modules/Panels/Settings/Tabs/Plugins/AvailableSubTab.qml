@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
+import "../../../../../Helpers/ViewportRows.js" as ViewportRows
 import qs.Commons
 import qs.Services.Plugins
 import qs.Services.UI
@@ -11,6 +12,9 @@ ColumnLayout {
   id: root
 
   property var feedback: null
+  // The Flickable this page scrolls in, null while it isn't known yet. Only the
+  // rows near its visible part are built; left undefined, all of them are.
+  property var viewport: undefined
   spacing: Style.marginL
   Layout.fillWidth: true
 
@@ -32,15 +36,109 @@ ColumnLayout {
     return Object.keys(tags).sort();
   }
 
-  function stripAuthorEmail(author) {
-    if (!author)
-      return "";
-    var lastBracket = author.lastIndexOf("<");
-    if (lastBracket >= 0) {
-      return author.substring(0, lastBracket).trim();
+  readonly property var shownPlugins: {
+    var all = Service.availablePlugins || [];
+    var filtered = [];
+
+    // Apply filter based on selectedTag
+    for (var i = 0; i < all.length; i++) {
+      var plugin = all[i];
+      var downloaded = plugin.downloaded || false;
+      var pluginTags = plugin.tags || [];
+
+      if (root.selectedTag === "") {
+        // "All" - no filter
+        filtered.push(plugin);
+      } else if (root.selectedTag === "official") {
+        // Official (team-maintained) pseudo tag
+        if (plugin.official === true)
+          filtered.push(plugin);
+      } else if (root.selectedTag === "downloaded") {
+        // Downloaded pseudo tag
+        if (downloaded)
+          filtered.push(plugin);
+      } else if (root.selectedTag === "notDownloaded") {
+        // Not Downloaded pseudo tag
+        if (!downloaded)
+          filtered.push(plugin);
+      } else {
+        // Actual category tag
+        if (pluginTags.indexOf(root.selectedTag) >= 0) {
+          filtered.push(plugin);
+        }
+      }
     }
-    return author;
+
+    // Then apply fuzzy search if there's search text
+    var query = root.pluginSearchText.trim();
+    if (query !== "") {
+      var results = FuzzySort.go(query, filtered, {
+                                   "keys": ["name", "description"],
+                                   "limit": 50
+                                 });
+      filtered = [];
+      for (var j = 0; j < results.length; j++) {
+        filtered.push(results[j].obj);
+      }
+    } else {
+      // Sort by lastUpdated (most recent first) when not searching
+      filtered.sort(function (a, b) {
+        var dateA = a.lastUpdated ? new Date(a.lastUpdated).getTime() : 0;
+        var dateB = b.lastUpdated ? new Date(b.lastUpdated).getTime() : 0;
+        return dateB - dateA;
+      });
+    }
+
+    // Move hello-world plugin to the end
+    var helloWorldIndex = -1;
+    for (var h = 0; h < filtered.length; h++) {
+      if (filtered[h].id === "hello-world") {
+        helloWorldIndex = h;
+        break;
+      }
+    }
+    if (helloWorldIndex >= 0) {
+      var helloWorld = filtered.splice(helloWorldIndex, 1)[0];
+      filtered.push(helloWorld);
+    }
+
+    return filtered;
   }
+
+  readonly property var rowHeights: {
+    const heights = [plainRow.implicitHeight, shortRow.implicitHeight, longRow.implicitHeight];
+    return descriptionLines.map(lines => heights[lines]);
+  }
+
+  // How many lines each description takes. Not a binding: it reads what it sets.
+  property var descriptionLines: []
+  onShownPluginsChanged: measureDescriptions()
+  Component.onCompleted: measureDescriptions()
+
+  function measureDescriptions() {
+    descriptionLines = shownPlugins.map(function (plugin) {
+      measure.text = plugin.description;
+      return plugin.description === "" ? 0 : measure.lineCount;
+    });
+  }
+
+  readonly property var rowsInView: {
+    if (viewport === undefined)
+      return {
+        first: 0,
+        last: shownPlugins.length - 1
+      };
+    if (!visible || !viewport)
+      return {
+        first: 0,
+        last: -1
+      };
+    const top = viewport.contentY - ViewportRows.offsetWithin(pluginRows, viewport.contentItem);
+    const spare = viewport.height / 2;
+    return ViewportRows.inView(rowHeights, pluginRows.spacing, top - spare, top + viewport.height + spare);
+  }
+  readonly property int firstRow: rowsInView.first
+  readonly property int lastRow: rowsInView.last
 
   // Tag filter chips in collapsible
   NTagFilter {
@@ -102,259 +200,91 @@ ColumnLayout {
 
   // Available plugins list
   ColumnLayout {
+    id: pluginRows
+    visible: root.shownPlugins.length > 0
     spacing: Style.marginM
     Layout.fillWidth: true
+    Layout.leftMargin: Style.borderS
+    Layout.rightMargin: Style.borderS
 
     Repeater {
-      id: availablePluginsRepeater
+      model: root.shownPlugins
 
-      model: {
-        var all = Service.availablePlugins || [];
-        var filtered = [];
-
-        // Apply filter based on selectedTag
-        for (var i = 0; i < all.length; i++) {
-          var plugin = all[i];
-          var downloaded = plugin.downloaded || false;
-          var pluginTags = plugin.tags || [];
-
-          if (root.selectedTag === "") {
-            // "All" - no filter
-            filtered.push(plugin);
-          } else if (root.selectedTag === "official") {
-            // Official (team-maintained) pseudo tag
-            if (plugin.official === true)
-              filtered.push(plugin);
-          } else if (root.selectedTag === "downloaded") {
-            // Downloaded pseudo tag
-            if (downloaded)
-              filtered.push(plugin);
-          } else if (root.selectedTag === "notDownloaded") {
-            // Not Downloaded pseudo tag
-            if (!downloaded)
-              filtered.push(plugin);
-          } else {
-            // Actual category tag
-            if (pluginTags.indexOf(root.selectedTag) >= 0) {
-              filtered.push(plugin);
-            }
-          }
-        }
-
-        // Then apply fuzzy search if there's search text
-        var query = root.pluginSearchText.trim();
-        if (query !== "") {
-          var results = FuzzySort.go(query, filtered, {
-                                       "keys": ["name", "description"],
-                                       "limit": 50
-                                     });
-          filtered = [];
-          for (var j = 0; j < results.length; j++) {
-            filtered.push(results[j].obj);
-          }
-        } else {
-          // Sort by lastUpdated (most recent first) when not searching
-          filtered.sort(function (a, b) {
-            var dateA = a.lastUpdated ? new Date(a.lastUpdated).getTime() : 0;
-            var dateB = b.lastUpdated ? new Date(b.lastUpdated).getTime() : 0;
-            return dateB - dateA;
-          });
-        }
-
-        // Move hello-world plugin to the end
-        var helloWorldIndex = -1;
-        for (var h = 0; h < filtered.length; h++) {
-          if (filtered[h].id === "hello-world") {
-            helloWorldIndex = h;
-            break;
-          }
-        }
-        if (helloWorldIndex >= 0) {
-          var helloWorld = filtered.splice(helloWorldIndex, 1)[0];
-          filtered.push(helloWorld);
-        }
-
-        return filtered;
-      }
-
-      delegate: NBox {
-        id: pluginBox
+      delegate: Loader {
+        id: slot
         required property var modelData
+        required property int index
 
         Layout.fillWidth: true
-        Layout.leftMargin: Style.borderS
-        Layout.rightMargin: Style.borderS
-        implicitHeight: Math.round(contentColumn.implicitHeight + Style.margin2L)
-        color: AtmoColor.mSurface
-
-        ColumnLayout {
-          id: contentColumn
-          anchors.fill: parent
-          anchors.margins: Style.marginL
-          spacing: Style.marginS
-
-          RowLayout {
-            spacing: Style.marginM
-            Layout.fillWidth: true
-
-            AtmoIcon {
-              icon: Icon.plugin
-              pointSize: Style.fontSizeL
-              color: AtmoColor.mPrimary
-            }
-
-            NText {
-              text: modelData.name
-              color: AtmoColor.mPrimary
-              elide: Text.ElideRight
-            }
-
-            // Official badge (Noctalia Team maintained)
-            Rectangle {
-              visible: modelData.official === true
-              color: AtmoColor.mSecondary
-              radius: Style.radiusXS
-              implicitWidth: officialBadgeRow.implicitWidth + Style.margin2S
-              implicitHeight: officialBadgeRow.implicitHeight + Style.margin2XS
-
-              RowLayout {
-                id: officialBadgeRow
-                anchors.centerIn: parent
-                spacing: Style.marginXS
-
-                AtmoIcon {
-                  icon: Icon.officialPlugin
-                  pointSize: Style.fontSizeXXS
-                  color: AtmoColor.mOnSecondary
-                }
-
-                NText {
-                  text: I18n.tr("common.official")
-                  font.pointSize: Style.fontSizeXXS
-                  font.weight: Style.fontWeightMedium
-                  color: AtmoColor.mOnSecondary
-                }
-              }
-            }
-
-            // Spacer
-            Item {
-              Layout.fillWidth: true
-            }
-
-            // Open plugin page button
-            AtmoIconButton {
-              tooltipApi: root.feedback
-              icon: Icon.externalLink
-              baseSize: Style.baseWidgetSize * 0.7
-              tooltipText: I18n.tr("panels.plugins.open-plugin-page")
-              onClicked: {
-                var sourceUrl = modelData.source?.url || "";
-                Qt.openUrlExternally(sourceUrl && !Registry.isMainSource(sourceUrl) ? sourceUrl : "https://noctalia.dev/plugins/" + modelData.id + "/");
-              }
-            }
-
-            // Downloaded indicator
-            AtmoIcon {
-              icon: Icon.success
-              pointSize: Style.baseWidgetSize * 0.5
-              color: AtmoColor.mPrimary
-              visible: modelData.downloaded === true
-            }
-
-            // Install button (only shown when not downloaded and not installing)
-            AtmoIconButton {
-              tooltipApi: root.feedback
-              visible: modelData.downloaded === false && !Service.installingPlugins[modelData.key]
-              icon: Icon.download
-              baseSize: Style.baseWidgetSize * 0.7
-              tooltipText: I18n.tr("common.install")
-              onClicked: installPlugin(modelData)
-            }
-
-            // Installing spinner
-            NBusyIndicator {
-              visible: !modelData.downloaded && (Service.installingPlugins[modelData.key] === true)
-              size: Style.baseWidgetSize * 0.5
-              running: visible
-            }
-          }
-
-          // Description
-          NText {
-            visible: modelData.description
-            text: modelData.description || ""
-            font.pointSize: Style.fontSizeXS
-            color: AtmoColor.mOnSurface
-            wrapMode: Text.WordWrap
-            maximumLineCount: 2
-            elide: Text.ElideRight
-            Layout.fillWidth: true
-          }
-
-          // Details row
-          RowLayout {
-            spacing: Style.marginS
-            Layout.fillWidth: true
-
-            NText {
-              text: "v" + modelData.version
-              font.pointSize: Style.fontSizeXS
-              color: AtmoColor.mOnSurfaceVariant
-            }
-
-            NText {
-              text: "•"
-              font.pointSize: Style.fontSizeXS
-              color: AtmoColor.mOnSurfaceVariant
-            }
-
-            NText {
-              text: stripAuthorEmail(modelData.author)
-              font.pointSize: Style.fontSizeXS
-              color: AtmoColor.mOnSurfaceVariant
-            }
-
-            NText {
-              text: "•"
-              font.pointSize: Style.fontSizeXS
-              color: AtmoColor.mOnSurfaceVariant
-            }
-
-            NText {
-              text: modelData.source ? modelData.source.name : ""
-              font.pointSize: Style.fontSizeXS
-              color: AtmoColor.mOnSurfaceVariant
-            }
-
-            NText {
-              visible: !!modelData.lastUpdated
-              text: "•"
-              font.pointSize: Style.fontSizeXS
-              color: AtmoColor.mOnSurfaceVariant
-            }
-
-            NText {
-              visible: !!modelData.lastUpdated
-              text: modelData.lastUpdated ? Time.formatRelativeTime(new Date(modelData.lastUpdated)) : ""
-              font.pointSize: Style.fontSizeXS
-              color: AtmoColor.mOnSurfaceVariant
-            }
-
-            Item {
-              Layout.fillWidth: true
-            }
-          }
+        Layout.preferredHeight: item ? implicitHeight : root.rowHeights[index] ?? 0
+        active: index >= root.firstRow && index <= root.lastRow
+        sourceComponent: AvailablePluginRow {
+          plugin: slot.modelData
+          tooltipApi: root.feedback
+          installing: Service.installingPlugins[slot.modelData.key] === true
+          requirement: root.requirementText(slot.modelData)
+          onInstallRequested: root.installPlugin(slot.modelData)
         }
       }
     }
+  }
 
-    NLabel {
-      visible: availablePluginsRepeater.count === 0
-      label: I18n.tr("panels.plugins.available-no-plugins-label")
-      description: I18n.tr("panels.plugins.available-no-plugins-description")
-      Layout.fillWidth: true
+  NLabel {
+    visible: root.shownPlugins.length === 0
+    label: I18n.tr("panels.plugins.available-no-plugins-label")
+    description: I18n.tr("panels.plugins.available-no-plugins-description")
+    Layout.fillWidth: true
+  }
+
+  // Never shown: a row without a description, and with one and two lines of it.
+  // They tell how tall the rows are that haven't been built.
+  component SampleRow: AvailablePluginRow {
+    property string description: ""
+    plugin: ({
+               name: "-",
+               version: "-",
+               author: "-",
+               official: true,
+               downloaded: false,
+               description: description
+             })
+  }
+
+  Item {
+    visible: false
+
+    SampleRow {
+      id: plainRow
+      width: pluginRows.width
     }
+    SampleRow {
+      id: shortRow
+      width: pluginRows.width
+      description: "-"
+    }
+    SampleRow {
+      id: longRow
+      width: pluginRows.width
+      description: "-\n-"
+    }
+    AvailablePluginRow.Description {
+      id: measure
+      width: shortRow.descriptionWidth
+      onWidthChanged: root.measureDescriptions()
+      onFontChanged: root.measureDescriptions()
+    }
+  }
+
+  // Advice from the catalog, before anything is downloaded. The check during
+  // the install stays the one that decides.
+  function requirementText(plugin) {
+    const missing = plugin.downloaded ? null : Service.missingRequirement(plugin);
+    if (!missing)
+      return "";
+    return I18n.tr(missing.track === "noctalia" ? "panels.plugins.install-incompatible-noctalia" : "panels.plugins.install-incompatible", {
+                     "plugin": plugin.name,
+                     "version": missing.requiredVersion
+                   });
   }
 
   function installPlugin(pluginMetadata) {

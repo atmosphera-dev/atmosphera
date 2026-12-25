@@ -7,9 +7,11 @@ import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import "../../Helpers/SettingsListCommands.js" as Lists
 import "../../Helpers/TranslationInterpolation.js" as TranslationInterpolation
 import "../../Helpers/WallpaperOutput.js" as WallpaperOutput
+import "PluginCatalog.js" as PluginCatalog
 import "PluginLifecycle.js" as Lifecycle
 import "PluginLoadReceipt.js" as Receipts
 import "PluginOperationReporter.js" as OperationReporter
+import "PluginRequirement.js" as PluginRequirement
 import "PluginRetirement.js" as PluginRetirement
 import "PluginSettingsRead.js" as SettingsRead
 import "PluginSettingsSnapshot.js" as SettingsSnapshot
@@ -961,7 +963,7 @@ Singleton {
             // Plugin updates available: { pluginId: { currentVersion, availableVersion } }
             property var pluginUpdates: ({})
 
-            // Plugin updates that require a newer Noctalia version: { pluginId: { currentVersion, availableVersion, minNoctaliaVersion } }
+            // Plugin updates that require a newer shell: { pluginId: { currentVersion, availableVersion, track, requiredVersion } }
             property var pluginUpdatesPending: ({})
 
             // Plugin load errors: { pluginId: { error: string, entryPoint: string, timestamp: date } }
@@ -1278,11 +1280,7 @@ Singleton {
                 if (!error) {
                   catalog.plugins.forEach(function (plugin) {
                     const key = Registry.generateCompositeKey(plugin.id, url);
-                    batch.plugins.push(Object.assign({}, plugin, {
-                                                       source: source,
-                                                       snapshot: snapshot,
-                                                       key: key
-                                                     }));
+                    batch.plugins.push(PluginCatalog.row(plugin, source, snapshot, key));
                   });
                 }
                 settle(error);
@@ -1330,38 +1328,21 @@ Singleton {
             // does not re-admit selected versions; unknown shell versions skip only the
             // Atmosphera floor. A declared Noctalia floor checks its major separately.
             function checkPluginCompatibility(metadata) {
-              var minAtmo = metadata.minAtmospheraVersion;
-              if (minAtmo) {
-                if (!Version.versionKnown) {
-                  Logger.w("PluginService", "Shell version unknown — skipping minAtmospheraVersion gate for", metadata.id || metadata.name);
-                } else if (Version.compareVersions(minAtmo, Version.currentVersion) > 0) {
-                  return {
-                    compatible: false,
-                    track: "atmosphera",
-                    requiredVersion: minAtmo
-                  };
-                }
-              }
-
-              var minNoct = metadata.minNoctaliaVersion;
-              if (minNoct) {
-                var parts = Version.parseVersionParts(minNoct);
-                if (parts.length === 0) {
-                  Logger.w("PluginService", "Unparseable minNoctaliaVersion", minNoct, "— treating as compatible");
-                } else if (parts[0] > Version.noctaliaCompatMajor) {
-                  return {
-                    compatible: false,
-                    track: "noctalia",
-                    requiredVersion: minNoct
-                  };
-                }
-              }
-
+              if (metadata.minAtmospheraVersion && !Version.versionKnown)
+                Logger.w("PluginService", "Shell version unknown — skipping minAtmospheraVersion gate for", metadata.id || metadata.name);
+              if (metadata.minNoctaliaVersion && Version.parseVersionParts(metadata.minNoctaliaVersion).length === 0)
+                Logger.w("PluginService", "Unparseable minNoctaliaVersion", metadata.minNoctaliaVersion, "— treating as compatible");
+              const missing = missingRequirement(metadata);
               return {
-                compatible: true,
-                track: "",
-                requiredVersion: ""
+                compatible: missing === null,
+                track: missing?.track ?? "",
+                requiredVersion: missing?.requiredVersion ?? ""
               };
+            }
+
+            // The newer shell a manifest or catalog entry asks for, or null.
+            function missingRequirement(metadata) {
+              return PluginRequirement.missing(metadata, Version.versionKnown ? Version.currentVersion : "", Version.noctaliaCompatMajor, Version.compareVersions, Version.parseVersionParts);
             }
 
             function installPlugin(pluginMetadata, skipCollisionCheck, callback) {
@@ -3243,7 +3224,7 @@ Singleton {
                                                                                     });
                                                                                     }
                                                                                     } else if (pendingCount > 0) {
-                                                                                      Logger.i("PluginService", pendingCount, "plugin update(s) pending (require newer Noctalia)");
+                                                                                      Logger.i("PluginService", pendingCount, "plugin update(s) pending (require a newer " + PluginRequirement.newerShell(Object.values(pendingUpdates)) + ")");
                                                                                     } else {
                                                                                       Logger.i("PluginService", "All installed plugins are up to date");
                                                                                     }

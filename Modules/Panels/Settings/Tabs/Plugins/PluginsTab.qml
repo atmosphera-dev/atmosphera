@@ -9,6 +9,8 @@ ColumnLayout {
   id: root
 
   property var feedback: null
+  // The Flickable this page scrolls in; see AvailableSubTab
+  property var viewport: undefined
   spacing: 0
 
   NTabBar {
@@ -50,6 +52,7 @@ ColumnLayout {
     }
     AvailableSubTab {
       feedback: root.feedback
+      viewport: root.viewport
     }
     SourcesSubTab {
       feedback: root.feedback

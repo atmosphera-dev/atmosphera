@@ -44,6 +44,8 @@ def load(path):
 
 
 def resolve(descriptor, definitions, seen=()):
+    if not isinstance(descriptor, dict) or not isinstance(descriptor.get('fields', {}), dict):
+        raise ValueError('a descriptor and its fields must be objects')
     descriptor = copy.deepcopy(descriptor)
     if 'ref' in descriptor:
         name = descriptor.pop('ref')

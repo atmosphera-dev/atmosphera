@@ -2,6 +2,7 @@ import ConfigQml 1.0
 import QtQuick
 import Quickshell
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
+import "../../Helpers/PluginEntryPath.js" as EntryPath
 import qs.Services.Plugins
 
 // Dynamic schema construction is separate from preference ownership. Only
@@ -47,7 +48,7 @@ QtObject {
                                 root.fail("plugin-schema");
                                 return;
                               }
-                              var component = Qt.createComponent("file://" + file, Component.Asynchronous);
+                              var component = Qt.createComponent(EntryPath.fileUrl(file), Component.Asynchronous);
                               root._component = component;
                               function construct() {
                                 if (root.closed)

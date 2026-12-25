@@ -420,7 +420,7 @@ Singleton {
     // builtinSourceUrl.
     var builtinUrl = "file://" + root._systemShellDir + "/Plugins";
     var cmds = [];
-    var statesChanged = false;
+    var retired = [];
 
     for (var key in root.pluginStates) {
       var state = root.pluginStates[key];
@@ -432,8 +432,7 @@ Singleton {
       if (key.endsWith(":noctalia-icons-legacy")) {
         Logger.i("PluginRegistry", "v3 migration: removing retired icon set copy:", key);
         cmds.push("rm -rf '" + dirEsc + "'");
-        delete root.pluginStates[key];
-        statesChanged = true;
+        retired.push(key);
       } else if (key.endsWith(":atmosphera-icons")) {
         Logger.i("PluginRegistry", "v3 migration: refreshing atmosphera-icons from package");
         var src = root._builtinPluginsDir + "/atmosphera-icons";
@@ -457,9 +456,10 @@ Singleton {
 
     OwnedProcess.runBuilt(build, function (result) {
       if (!result.success) {
+        // An entry kept here still tells v5 and the next start what to remove.
         Logger.e("PluginRegistry", "v3 icon set migration failed (exit " + OwnedProcess.exitCode(result) + ") — continuing with existing copies");
-      }
-      if (statesChanged) {
+      } else if (retired.length) {
+        root.pluginStates = PluginProfileMigration.withoutKeys(root.pluginStates, retired);
         root.save();
       }
       done();
@@ -829,7 +829,18 @@ Singleton {
       done();
       return;
     }
-    var keys = PluginProfileMigration.hotCornersMigrationKeys(root.pluginStates, protectedKeys);
+    // An install without an entry in plugins.json is only known from its folder.
+    root._runInstallStore(["install-keys"], function planV6Inputs(folders, error) {
+      if (error) {
+        Logger.e("PluginRegistry", "v6 migration: could not list the plugin folders; profile left unchanged");
+        done();
+        return;
+      }
+      root._migrateV6Keys(PluginProfileMigration.hotCornersMigrationKeys(root.pluginStates, protectedKeys, folders), protectedKeys, done);
+    });
+  }
+
+  function _migrateV6Keys(keys, protectedKeys, done) {
     if (keys.length === 0) {
       root._v6Pending = false;
       if (!root._v5Pending)
@@ -839,7 +850,7 @@ Singleton {
     }
     var paths = [];
     keys.forEach(function (key) {
-      paths.push(root.getPluginSettingsFile(key), root.getLegacyPluginSettingsFile(key));
+      paths.push(root.getPluginSettingsFile(key), root.getLegacyPluginSettingsFile(key), root.pluginsDir + "/" + PluginProfileMigration.movedCopy(key) + "/settings.json");
     });
     root._readTexts(paths, function (texts, error) {
       if (error) {
@@ -850,8 +861,9 @@ Singleton {
       var settings = {};
       keys.forEach(function (key, index) {
         settings[key] = {
-          primary: texts[index * 2],
-          legacy: texts[index * 2 + 1]
+          primary: texts[index * 3],
+          legacy: texts[index * 3 + 1],
+          moved: texts[index * 3 + 2]
         };
       });
       root._whenSettingsLoaded(function (ready) {
@@ -863,6 +875,7 @@ Singleton {
         root._applyV6(PluginProfileMigration.planV6({
                                                       states: root.pluginStates,
                                                       protectedKeys: protectedKeys,
+                                                      installed: keys,
                                                       settings: settings,
                                                       core: {
                                                         topLeft: Settings.data.general.hotCorners.topLeft,
@@ -924,13 +937,11 @@ Singleton {
         done();
         return;
       }
-      var states = Object.assign({}, root.pluginStates);
       plan.removals.forEach(function (key) {
-        delete states[key];
         delete root.installedPlugins[key];
         Logger.i("PluginRegistry", "v6 migration: removed the hot-corners plugin (built into the shell):", key);
       });
-      root.pluginStates = states;
+      root.pluginStates = PluginProfileMigration.withoutKeys(root.pluginStates, plan.removals);
       root._v6Pending = false;
       root.save();
       done();
@@ -967,8 +978,8 @@ Singleton {
     s += "mkdir " + root._shq(backupDir) + "\n";
     s += "mkdir -p " + root._shq(backupDir + "/plugins") + " " + root._shq(backupDir + "/settings/plugins") + "\n";
     s += "cp -a " + root._shq(root.pluginsFile) + " " + root._shq(backupDir + "/") + "\n";
-    plan.removals.forEach(function (key) {
-      var folder = root._shq(root.pluginsDir + "/" + key);
+    plan.folders.forEach(function (name) {
+      var folder = root._shq(root.pluginsDir + "/" + name);
       s += "if [ -e " + folder + " ]; then cp -a " + folder + " " + root._shq(backupDir + "/plugins/") + "; fi\n";
     });
     plan.files.forEach(function (name) {
@@ -984,11 +995,18 @@ Singleton {
 
   function _removeV6Files(plan, done) {
     var s = "set -e\n";
-    plan.removals.forEach(function (key) {
-      s += "rm -rf " + root._shq(root.pluginsDir + "/" + key) + "\n";
+    // After an interruption the next start runs this again. The settings that
+    // win are the last to go, so it can't take over older ones instead, and the
+    // folders go after them: they show that there is work left.
+    plan.folders.slice().reverse().forEach(function (name) {
+      var folder = root._shq(root.pluginsDir + "/" + name);
+      s += "if [ ! -L " + folder + " ]; then rm -rf " + folder + "/settings.json; fi\n";
     });
     plan.files.forEach(function (name) {
       s += "rm -f " + root._shq(Settings.configDir + name) + "\n";
+    });
+    plan.folders.forEach(function (name) {
+      s += "rm -rf " + root._shq(root.pluginsDir + "/" + name) + "\n";
     });
     root.runProcess("RemoveHotCornersPlugin", ["sh", "-c", s], function (exitCode, out, err) {
       if (exitCode !== 0)

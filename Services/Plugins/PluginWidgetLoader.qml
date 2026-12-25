@@ -1,5 +1,6 @@
 import QtQuick
 import "PluginContract.js" as PluginContract
+import qs.Commons
 import qs.Services.Plugins as Plugins
 
 // Owns the placed plugin entry, not its placement. When there is no selected
@@ -13,6 +14,8 @@ Loader {
   required property string surfaceHostId
   required property string surfaceHostKind
   property var surfacePlacement: ({})
+  // Shown while the settings of the placement can't be opened.
+  property Component failureSign: null
   readonly property Item _visualItem: item as Item
 
   property bool _complete: false
@@ -21,6 +24,10 @@ Loader {
   readonly property var mountedApi: _isCurrent(_attempt) && item ? _attempt.api : null
   property bool _attemptFailed: false
   readonly property bool failed: _attemptFailed
+  readonly property bool placementFailed: active && PluginContract.placementFailed(pluginEntry?.api)
+  // {key, placement} of the last failure, also after its sign is gone
+  property var _failure: null
+  readonly property bool _failureStands: !!_failure && (pluginEntry ? pluginEntry.key === _failure.key : Plugins.PluginInstances.holdsPlace(_failure.key, _failure.placement))
 
   PluginSurfaceObservation {
     registry: Plugins.Service._surfaceRegistry
@@ -39,6 +46,11 @@ Loader {
   onPluginEntryChanged: _updateSelection()
   on_ApiAdmittedChanged: _updateSelection()
   onActiveChanged: _updateSelection()
+  onPlacementFailedChanged: Qt.callLater(root._showPlacementFailure)
+  on_FailureStandsChanged: {
+    if (!_failureStands)
+      _clearPlacementFailure();
+  }
   onPluginContextChanged: syncPluginContext()
   onStatusChanged: {
     if (status === Loader.Error)
@@ -48,6 +60,28 @@ Loader {
   Component.onCompleted: {
     _complete = true;
     _updateSelection();
+    Qt.callLater(root._showPlacementFailure);
+  }
+
+  // The sign stays until the next attempt replaces it, so a retry doesn't blink,
+  // or until the plugin is disabled or loses this place.
+  function _showPlacementFailure() {
+    if (!_complete || !placementFailed || _attempt)
+      return;
+    _failure = {
+      key: pluginEntry.key,
+      placement: pluginEntry.api.placement
+    };
+    if (failureSign && sourceComponent === failureSign)
+      return;
+    Logger.w("PluginLoader", pluginEntry.key + "/" + entryPoint + ": the settings of this placement can't be opened:", pluginEntry.api.settingsError);
+    if (failureSign)
+      sourceComponent = failureSign;
+  }
+
+  function _clearPlacementFailure() {
+    if (!_attempt && failureSign && sourceComponent === failureSign)
+      sourceComponent = null;
   }
 
   function _updateSelection() {

@@ -42,7 +42,7 @@ FILE_ENTRIES = {
     "lockScreen", "panel", "settings", "desktopWidgetSettings", "icons", "wallpapers",
 }
 ACTIONS = {"activate", "bootstrap", "capture-ack", "capture-hold", "capture-release", "catalog", "catalog-source",
-           "ensure-data", "migrate-wallpapers", "protected-migration-keys", "read", "remove", "resolve", "rollback",
+           "ensure-data", "install-keys", "migrate-wallpapers", "protected-migration-keys", "read", "remove", "resolve", "rollback",
            "scan", "seed", "stage", "stage-source"}
 LEGACY_WALLPAPER_PACK = "legacy-wallpaper-pack"
 
@@ -735,6 +735,8 @@ def main(action, directory, *args, migration_input=None, eviction_failed=None):
         return stage_source(root, args[0], args[1:], eviction_failed)
     if action == "catalog":
         return read_catalog(decode_source_request(args[0]))
+    if action == "install-keys":
+        return sorted(install_keys(root))
     if action == "protected-migration-keys":
         return protected_migration_keys(root)
     if action in ("scan", "bootstrap"):

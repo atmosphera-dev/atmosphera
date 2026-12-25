@@ -104,6 +104,13 @@ class TreeTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         return Tree(self.source, directory.name)
 
+    def assertUnitsPass(self, fixture):
+        """Run a QtTest file of Scripts/dev/fixtures."""
+        runner = shutil.which("qmltestrunner") or "/usr/lib/qt6/bin/qmltestrunner"
+        result = subprocess.run([runner, "-input", str(self.source / "Scripts/dev/fixtures" / fixture)],
+                                capture_output=True, text=True, timeout=60, env=dict(os.environ, QT_QPA_PLATFORM="offscreen"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def assertShellPasses(self, tree, **options):
         status, log = tree.run(**options)
         self.assertIn("CASES DONE", log, log)
