@@ -60,7 +60,7 @@ class QmlInputsTest(unittest.TestCase):
         self.write('closed/Two.qml')
         (self.root / 'link.qml').symlink_to('a/One.qml')
         (self.root / 'linked').symlink_to('a')
-        for path in ('missing', 'a/Missing.qml', '', 'link.qml', 'linked'):
+        for path in ('missing', 'a/Missing.qml', '', 'link.qml', 'linked', 'linked/', 'linked//', 'linked/.', 'linked/./'):
             with self.subTest(path=path):
                 self.assertEqual(self.collect('a', path), (7, []))
                 self.assertEqual(self.collect(path, 'a'), (7, []))
@@ -68,6 +68,24 @@ class QmlInputsTest(unittest.TestCase):
         (self.root / 'closed').chmod(0)
         self.addCleanup((self.root / 'closed').chmod, 0o700)
         self.assertEqual(self.collect('a', 'closed'), (7, []))
+
+    def test_directories_with_a_trailing_slash(self):
+        self.write('a/One.qml')
+        for path in ('a/', 'a/.', './', '.'):
+            with self.subTest(path=path):
+                status, files = self.collect(path)
+                self.assertEqual((status, len(files)), (0, 1))
+
+    def test_an_unreadable_file_stops_the_formatter_before_any_change(self):
+        first, closed = self.write('a/One.qml'), self.write('b/Two.qml')
+        closed.chmod(0)
+        for paths in (('a', 'b/Two.qml'), ('a', 'b'), ()):
+            with self.subTest(paths=paths):
+                self.assertEqual(self.collect(*paths), (7, []))
+                result = self.run_bash(DEV / 'qmlfmt.sh', *paths)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('Two.qml', result.stderr)
+                self.assertEqual(first.read_text(), UNFORMATTED)
 
     def test_formatter_formats_every_path(self):
         one, two, three = self.write('a/One.qml'), self.write('b/Two.qml'), self.write('Three.qml')

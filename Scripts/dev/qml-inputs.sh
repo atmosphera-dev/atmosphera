@@ -13,14 +13,18 @@ find_qml_files() (
 # collect_qml_inputs [PATH...]
 # Sets QML_INPUTS to every .qml file the paths name or contain, each file once, or
 # the current directory's without a path. Fails if a path is missing, a link, or
-# can't be read completely: a tool must not report a verdict on part of its input.
+# can't be read completely: a tool must not report a verdict on part of its input,
+# or change some files before it stops at another.
 collect_qml_inputs() {
-    local path index
+    local path index name
     local -a paths=() found=() real=()
     local -A seen=()
     QML_INPUTS=()
     for path in "$@"; do
-        if [ -L "$path" ]; then
+        # "link/" and "link/." are the directory behind the link, not the link.
+        name="$path"
+        while [[ "$name" == ?*/ || "$name" == ?*/. ]]; do name="${name%/*}"; done
+        if [ -L "$name" ]; then
             echo "QML inputs: '$path' is a symbolic link; name the file or directory itself." >&2
             return 1
         fi
@@ -41,6 +45,11 @@ collect_qml_inputs() {
         return 1
     fi
     for index in "${!found[@]}"; do
+        if [ ! -r "${found[index]}" ]; then
+            echo "QML inputs: '${found[index]}' is not readable." >&2
+            QML_INPUTS=()
+            return 1
+        fi
         path="${real[index]}"
         if [ -z "${seen["$path"]:-}" ]; then
             seen["$path"]=1
