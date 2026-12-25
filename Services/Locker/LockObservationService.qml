@@ -13,11 +13,18 @@ Singleton {
 
   // False means no evidence of a lock; snapshot.state tells unlocked from unknown.
   readonly property bool active: snapshot.active
+  // For whatever a lock closes: true from the lock until an unlock is seen or
+  // the session ends, also while the evidence is lost in between.
+  readonly property bool held: snapshot.active || _hold.held
+  property var _hold: Observation.noHold()
   readonly property var snapshot: Observation.project({
                                                         managedConfirmed: LockOwnerService.secure,
                                                         managedState: LockOwnerService.state,
                                                         hintQualified: Observation.hintQualified(NiriIpcStatus.isNiriSession, LockerService.observedSession, Quickshell.env("XDG_SESSION_ID") || ""),
-                                                        hintAvailable: LockerService.lockedHintAvailable,
-                                                        hintValue: LockerService.locked
+                                                        sessionEnded: LockerService.observedSessionEnded,
+                                                        hintAvailable: LockerService.lockedHint !== null,
+                                                        hintValue: LockerService.lockedHint === true
                                                       })
+
+  onSnapshotChanged: _hold = Observation.holdAfter(_hold, snapshot)
 }

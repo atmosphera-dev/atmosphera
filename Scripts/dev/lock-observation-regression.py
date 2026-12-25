@@ -87,6 +87,14 @@ ShellRoot {
                          [[false, "unknown", "none"], [false, "unknown", "none"], [false, "unknown", "none"]]);
           sequence.equal("the hint counts for this niri session only", [Lock.hintQualified(true, "3", "3"), Lock.hintQualified(true, "3", "4"), Lock.hintQualified(true, "", ""), Lock.hintQualified(false, "3", "3")],
                          [true, false, false, false]);
+          const hold = (...steps) => steps.reduce((held, step) => Lock.holdAfter(held, Lock.project(facts(...step))), Lock.noHold()).held;
+          const hinted = [false, "unlocked", true, true, true], lost = [false, "unlocked", true, false, false], open = [false, "unlocked", true, true, false];
+          const own = [true, "engaged", true, false, false], fading = [false, "engaged", true, false, false], elsewhere = [false, "unlocked", false, false, false];
+          sequence.equal("a lost hint does not end a lock, an unlock does", [hold(hinted), hold(hinted, lost), hold(hinted, lost, open)], [true, true, false]);
+          sequence.equal("nor does losing our own confirmation", [hold(own, fading), hold(own, fading, lost)], [true, false]);
+          const over = Object.assign(facts(...lost), {sessionEnded: true});
+          sequence.equal("the end of the session ends it too", Lock.holdAfter(Lock.holdAfter(Lock.noHold(), Lock.project(facts(...hinted))), Lock.project(over)).held, false);
+          sequence.equal("nothing is held without a lock", [hold(lost), hold([false, "starting", true, false, false]), hold(hinted, elsewhere)], [false, false, false]);
         }
       },
       {
@@ -130,7 +138,7 @@ class Logind:
     """One logind lifetime. Reads can be held back and answered later."""
 
     def __init__(self, locked):
-        self.locked, self.hold, self.held = locked, False, []
+        self.locked, self.hold, self.held, self.known = locked, False, [], True
         self.connection = bus.connect()
         manager, properties = Gio.DBusNodeInfo.new_for_xml(XML).interfaces
         self.connection.register_object('/org/freedesktop/login1', manager, self.method, None, None)
@@ -139,7 +147,9 @@ class Logind:
         assert bus.own(self.connection, LOGIN) == (1,)
 
     def method(self, _connection, _sender, _path, _interface, method, _arguments, invocation):
-        if method == 'GetSession':
+        if method == 'GetSession' and not self.known:
+            invocation.return_dbus_error(LOGIN + '.NoSuchSession', 'fixture session is gone')
+        elif method == 'GetSession':
             invocation.return_value(GLib.Variant('(o)', (PATH,)))
         elif method == 'GetAll':
             invocation.return_value(GLib.Variant('(a{sv})', ({'LockedHint': GLib.Variant('b', self.locked)},)))
@@ -213,23 +223,25 @@ def drive(work):
         logind.hold = True
         logind.changed({'LockedHint': GLib.Variant('s', 'no')})
         bus.wait(lambda: logind.held)
-        expect('a malformed value is not an unlock', hint=None, unlocks=3)
+        expect('a malformed value is not an unlock', hint=None, unlocks=3, **locked)
         logind.hold = False
         for invocation in logind.held:
             logind.answer(invocation, True)
         expect('a read restores it', hint=True, unlocks=3)
 
         logind.stop()
-        expect('a lost logind is unknown, not an unlock', hint=None, seen=['unknown', 'none'], unlocks=3)
+        expect('a lost logind is unknown, not an unlock', hint=None, seen=['unknown', 'none'], unlocks=3, **locked)
         logind = Logind(False)
         expect('a new logind starts a new history', hint=False, unlocks=3, **unlocked)
         logind.hint(True)
         logind.removed('c9', '/org/freedesktop/login1/session/c9')
         bus.wait(lambda: False, .3)
         expect('another session ending changes nothing', hint=True, unlocks=3)
+        logind.known = False
         logind.removed('c1', PATH)
-        logind.locked = False
-        expect('a replaced session object is no unlock', hint=False, unlocks=3)
+        expect('a session that ended holds nothing', hint=None, seen=['unknown', 'none'], unlocks=3, **unlocked)
+        logind.locked, logind.known = False, True
+        expect('a replaced session object is no unlock, but its value counts', hint=False, unlocks=3, **unlocked)
 
         shell.fixture('owner', dict(state='starting', secure=False))
         expect('a lock under way is not reported as unlocked', seen=['unknown', 'none'])
@@ -245,8 +257,17 @@ def drive(work):
         shell.fixture('preview', False)
         logind.hint(True)
         expect('another locker on niri is reported', **locked)
+        shell.fixture('observe', 'c2')
+        expect('a lock does not carry over to another session', unlocks=3, **unlocked)
+        shell.fixture('observe', 'c1')
+        expect('and is seen again on return', hint=True, **locked)
         shell.fixture('niri', False)
-        expect('the hint means nothing elsewhere', seen=['unknown', 'none'], portal=False)
+        expect('the hint means nothing elsewhere', seen=['unknown', 'none'], **unlocked)
+        shell.fixture('owner', dict(state='engaged(real)', secure=True))
+        shell.fixture('owner', dict(state='engaged(real)', secure=False))
+        expect('losing the confirmation of our own lock opens nothing', seen=['unknown', 'none'], **locked)
+        shell.fixture('owner', dict(state='unlocked', secure=False))
+        expect('its end does', **unlocked)
         logind.stop()
 
 

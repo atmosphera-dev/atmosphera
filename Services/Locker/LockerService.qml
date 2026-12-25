@@ -23,6 +23,8 @@ Singleton {
 
   readonly property bool contractAvailable: _contractAvailable
   readonly property bool locked: logind.locked
+  // The hint itself: true, false, or null while it is unknown.
+  readonly property var lockedHint: logind.hint
   // Corroborating session state only, never a candidate's secure ack.
   readonly property bool lockedHintAvailable: logind.available
 
@@ -246,6 +248,7 @@ Singleton {
   // The owner discovers the display-bound graphical session, not SSH/seat0,
   // and asks on every pump; the watch retries by itself once it has a session.
   readonly property string observedSession: logind.session
+  readonly property bool observedSessionEnded: logind.ended
   readonly property bool sessionObserved: logind.available
 
   function observeSession(id) {

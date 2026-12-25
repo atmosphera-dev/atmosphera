@@ -16,6 +16,8 @@ LockedHint of the shell's own login session. It reports `unlocked` only when
 that hint says so and the owner has no lock under way, and `unknown` otherwise,
 for example with a standalone locker on a compositor without the hint. `active`
 is true only for `locked`, so a false value is not proof of an unlocked session.
+The portal, input method and hot corners use `held`, which stays true when the
+evidence of a lock is lost. It ends with an observed unlock or with the session.
 The preview is reported separately (`lockScreenPreviewActive`). The service only
 reads: owner recovery, sleep and authentication never use it.
 

@@ -53,18 +53,18 @@ ShellRoot {
       if (root.tick === 1) {
         InputMethodService.enterSecureMode("preview");
         root.check("preview holds", true);
-        LockObservationService.active = true;
+        LockObservationService.held = true;
       } else if (root.tick === 2) {
         InputMethodService.exitSecureMode("preview");
         root.check("preview exit retains real lock", true);
         InputMethodService.exitSecureMode("preview");
         root.check("duplicate old exit retains real lock", true);
-        LockObservationService.active = false;
+        LockObservationService.held = false;
       } else if (root.tick === 3) {
         root.check("last owner restores", false);
-        LockObservationService.active = true;
+        LockObservationService.held = true;
         InputMethodService.enterSecureMode("preview");
-        LockObservationService.active = false;
+        LockObservationService.held = false;
       } else if (root.tick === 4) {
         root.check("lock exit retains preview", true);
         InputMethodService.exitSecureMode("preview");
@@ -106,7 +106,7 @@ def main():
     for directory in ('Services/Keyboard', 'Services/Locker', 'Services/Compositor', 'Services/UI', 'Commons'):
         (shell / directory).mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source / 'Services/Keyboard/InputMethodService.qml', shell / 'Services/Keyboard/InputMethodService.qml')
-    (shell / 'Services/Locker/LockObservationService.qml').write_text('pragma Singleton\nimport QtQuick\nQtObject { property bool active: false }\n')
+    (shell / 'Services/Locker/LockObservationService.qml').write_text('pragma Singleton\nimport QtQuick\nQtObject { property bool held: false }\n')
     for directory in ('Services/Compositor', 'Services/UI'):
         (shell / directory / 'Stub.qml').write_text('import QtQuick\nQtObject {}\n')
     (shell / 'Commons/Logger.qml').write_text('pragma Singleton\nimport QtQuick\nQtObject { '

@@ -10,15 +10,21 @@ Scope {
   id: root
 
   readonly property string session: _session
-  // A current sample exists. logind gives no receipt for the watch itself.
-  readonly property bool available: _path !== "" && _seen.available
-  readonly property bool locked: available && _seen.locked
+  // The current sample, or null without one. One value, so that losing it can
+  // never look like "available and false" halfway through an update.
+  readonly property var hint: _path !== "" && _seen.available ? _seen.locked : null
+  // logind gives no receipt for the watch itself, only samples.
+  readonly property bool available: hint !== null
+  readonly property bool locked: hint === true
+  // logind removed the session object, so a lock seen on it is over as well.
+  readonly property bool ended: _ended
 
   signal unlocked
 
   property string _session: ""
   property string _owner: ""
   property string _path: ""
+  property bool _ended: false
   property var _seen: Observation.initial()
   // Replies carry the attachment they were asked under.
   property int _attachment: 0
@@ -29,6 +35,7 @@ Scope {
     if (id === "" || id === _session)
       return;
     detach();
+    _ended = false;
     _session = id;
     attach();
   }
@@ -95,6 +102,7 @@ Scope {
           return;
         }
         // Watch first, then read: a change in between is not missed.
+        root._ended = false;
         root._path = path;
         root.read();
       });
@@ -157,6 +165,7 @@ Scope {
       if (args[0] !== root._session || String(args[1]) !== root._path)
         return;
       root.detach();
+      root._ended = true;
       root.retryLater();
     }
   }

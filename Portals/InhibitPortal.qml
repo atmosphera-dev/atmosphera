@@ -35,8 +35,8 @@ Singleton {
   property int _grants: 0
 
   // The lock screen is the shell's screensaver equivalent. A preview is
-  // not a lock. The wire has no "unknown": false means no known lock.
-  readonly property bool screensaverActive: LockObservationService.active
+  // not a lock. The wire has no "unknown": a lock lasts until its unlock is seen.
+  readonly property bool screensaverActive: LockObservationService.held
 
   function init() {
     Logger.i("InhibitPortal", "Interface exported");

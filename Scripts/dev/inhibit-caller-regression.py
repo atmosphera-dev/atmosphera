@@ -13,7 +13,7 @@ STUBS = {
     'Commons/I18n.qml': 'pragma Singleton\nimport QtQuick\nQtObject { function tr(key, values) { return key; } }\n',
     'Services/Locker/LockerService.qml': 'pragma Singleton\nimport QtQuick\n'
         'QtObject { property bool locked: false; property bool lockedHintAvailable: true }\n',
-    'Services/Locker/LockObservationService.qml': 'pragma Singleton\nimport QtQuick\nQtObject { property bool active: false }\n',
+    'Services/Locker/LockObservationService.qml': 'pragma Singleton\nimport QtQuick\nQtObject { property bool held: false }\n',
     'Services/UI/ToastService.qml': 'pragma Singleton\nimport QtQuick\nQtObject {\n'
         '  property int notices: 0\n  function showNotice() { notices++; }\n}\n',
     'Services/UI/PanelService.qml': 'pragma Singleton\nimport QtQuick\nQtObject { property var lockScreen: null }\n',
@@ -32,7 +32,7 @@ ShellRoot {
       state: () => ({inhibitors: IdleInhibitorService.activeInhibitors.length, inhibited: IdleInhibitorService.isInhibited, toasts: ToastService.notices}),
       manual: on => on ? IdleInhibitorService.addManualInhibitor(null) : IdleInhibitorService.removeManualInhibitor(),
       release: () => InhibitPortal.releaseAll(),
-      lock: on => { LockerService.locked = on; LockObservationService.active = on; }
+      lock: on => { LockerService.locked = on; LockObservationService.held = on; }
     })
   }
   Component.onCompleted: {
