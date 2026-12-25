@@ -57,6 +57,7 @@ Singleton {
   property var _observedPowered: null
   property int _powerReadRevision: 0
   property var _powerRequest: null // The power change the user asked for last, until it settles
+  property var _powerSent: null // The one BlueZ hasn't answered yet
   readonly property string _adapterInterface: "org.bluez.Adapter1"
   readonly property string _deviceInterface: "org.bluez.Device1"
   readonly property bool _autoConnectAllowed: enabled && !!Settings.data.network.bluetoothAutoConnect && !NetworkService.airplaneModeEnabled
@@ -134,14 +135,14 @@ Singleton {
   }
 
   function resetAdapterPower() {
-    root.retirePowerRequest();
+    root.dropPowerRequests();
     root._powerReadRevision++;
     root._observedPowered = null;
     Qt.callLater(root.refreshAdapterPower);
   }
 
   function bluezOwnerChanged(available) {
-    root.retirePowerRequest();
+    root.dropPowerRequests();
     root._powerReadRevision++;
     root._observedPowered = available ? null : false;
     root.rssi.ownerChanged(available);
@@ -206,7 +207,8 @@ Singleton {
     }
     const request = {
       path: root.adapterPath,
-      enabled: state
+      enabled: state,
+      ready: false // Only waits for BlueZ
     };
     root.retirePowerRequest();
     root._powerRequest = request;
@@ -223,11 +225,18 @@ Singleton {
     root._powerRequest = null;
   }
 
+  // Another adapter or BlueZ process owes no answer for the last one.
+  function dropPowerRequests() {
+    root.retirePowerRequest();
+    root._powerSent = null;
+  }
+
   function unblockAdapter(request) {
     Logger.d("Bluetooth", "Adapter blocked, attempting rfkill unblock");
-    RfkillService.setBlocked("bluetooth", false, function (result) {
-      root.adapterUnblocked(request, result);
-    });
+    RfkillService.setBlocked("bluetooth", false, {
+                               wanted: () => request === root._powerRequest,
+                               complete: result => root.adapterUnblocked(request, result)
+                             });
   }
 
   function adapterUnblocked(request, result) {
@@ -259,7 +268,12 @@ Singleton {
     root.sendPowerRequest(root._powerRequest);
   }
 
+  // BlueZ refuses a change while it is busy with another, so the newest waits for that answer.
   function sendPowerRequest(request) {
+    request.ready = true;
+    if (root._powerSent)
+      return;
+    root._powerSent = request;
     const reply = SystemBus.asyncCall({
                                         service: "org.bluez",
                                         path: request.path,
@@ -268,16 +282,22 @@ Singleton {
                                         signature: "ssv",
                                         arguments: [root._adapterInterface, "Powered", new DBusQML.variant(request.enabled)]
                                       });
-    reply.finished.connect(function () {
-      if (request !== root._powerRequest)
-        return;
-      if (reply.isError) {
-        root.powerRequestFailed(request, reply.error.message);
-        return;
-      }
+    reply.finished.connect(() => root.powerRequestAnswered(request, reply.isError ? reply.error.message : ""));
+  }
+
+  function powerRequestAnswered(request, error) {
+    if (request !== root._powerSent)
+      return;
+    root._powerSent = null;
+    if (request !== root._powerRequest) {
+      if (root._powerRequest?.ready)
+        root.sendPowerRequest(root._powerRequest);
+    } else if (error) {
+      root.powerRequestFailed(request, error);
+    } else {
       root._powerRequest = null;
       root.refreshAdapterPower();
-    });
+    }
   }
 
   function powerRequestFailed(request, error) {

@@ -13,21 +13,27 @@ Singleton {
   property var _running: null
   property var _waiting: []
 
-  // radio is an rfkill type or "all". complete gets the result of the command.
-  function setBlocked(radio, blocked, complete) {
+  // radio is an rfkill type or "all". caller.wanted() is asked just before the command
+  // starts, and caller.complete() gets its result.
+  function setBlocked(radio, blocked, caller) {
     root._waiting = RfkillQueue.add(root._waiting, {
                                       radio: radio,
                                       blocked: blocked,
-                                      callers: [complete]
+                                      callers: [caller]
                                     });
     root._startNext();
   }
 
   function _startNext() {
-    if (root._running || root._waiting.length === 0)
+    if (root._running)
       return;
-    const request = root._waiting[0];
-    root._waiting = root._waiting.slice(1);
+    const {
+      request,
+      waiting
+    } = RfkillQueue.next(root._waiting);
+    root._waiting = waiting;
+    if (!request)
+      return;
     root._running = request;
     OwnedProcess.run(root, ["timeout", "--kill-after=5s", "10s", "rfkill", request.blocked ? "block" : "unblock", request.radio], null, function (result) {
       root._finished(request, result);
@@ -37,7 +43,7 @@ Singleton {
   function _finished(request, result) {
     root._running = null;
     root._startNext();
-    for (const complete of request.callers)
-      complete(result);
+    for (const caller of request.callers)
+      caller.complete(result);
   }
 }

@@ -198,10 +198,14 @@ Singleton {
     // An earlier request to turn Bluetooth on must not outlive this one.
     if (state)
       BluetoothService.retirePowerRequest();
-    RfkillService.setBlocked("all", state, function (result) {
-      if (!result.success)
-        Logger.w("Network", "Airplane mode failed:", result.stderr.trim() || result.error);
-    });
+    RfkillService.setBlocked("all", state, {
+                               wanted: () => true,
+                               complete: _airplaneModeDone
+                             });
+  }
+  function _airplaneModeDone(result) {
+    if (!result.success)
+      Logger.w("Network", "Airplane mode failed:", result.stderr.trim() || result.error);
   }
   function scan() {
     if (!NmState.available || !wifiEnabled)

@@ -67,6 +67,7 @@ Scope {
     BluetoothService.retirePowerRequest();
     runCommands();
     Detached.commands = [];
+    Hardware.adapter = null; // Ends what BlueZ still owes an answer for.
     Hardware.adapter = adapter;
     wifi(true);
     bluetooth(1);
@@ -217,6 +218,18 @@ Scope {
       Trace.expect(runCommands(), ["block all", "unblock bluetooth"]);
       bluetooth(0);
       Trace.expect(powerRequests(), [true]);
+    },
+    "a waiting unblock that nobody wants any more never starts": () => {
+      const retire = [() => BluetoothService.setBluetoothEnabled(false), () => Hardware.adapter = null,
+                      () => BluetoothService.bluezOwnerChanged(false)];
+      for (const change of retire) {
+        const unblock = unblockUnderWay();
+        NetworkService.setAirplaneMode(true);
+        BluetoothService.setBluetoothEnabled(true);
+        change();
+        Children.finish(unblock);
+        Trace.expect(runCommands(), ["block all"]);
+      }
     },
     "leaving airplane mode also serves the Bluetooth request that waits": () => {
       const unblock = unblockUnderWay();

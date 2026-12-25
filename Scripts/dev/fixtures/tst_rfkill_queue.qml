@@ -44,6 +44,32 @@ TestCase {
         ];
   }
 
+  function ask(blocked, wanted) {
+    return {
+      radio: "bluetooth",
+      blocked: blocked,
+      callers: [
+        {
+          wanted: () => wanted
+        }
+      ]
+    };
+  }
+
+  function test_nobody_wants_it() {
+    const kept = ask(true, true);
+    compare(RfkillQueue.next([]).request, null);
+    compare(RfkillQueue.next([ask(false, false)]).request, null);
+    verify(RfkillQueue.next([ask(false, false), kept]).request === kept);
+    compare(RfkillQueue.next([kept, ask(false, false)]).waiting.length, 1);
+  }
+
+  function test_one_caller_is_enough() {
+    const waiting = RfkillQueue.add([ask(false, true)], ask(false, false));
+    compare(waiting.length, 1);
+    verify(RfkillQueue.next(waiting).request !== null);
+  }
+
   function test_line(row) {
     compare(line(...row.asked), row.waiting);
   }

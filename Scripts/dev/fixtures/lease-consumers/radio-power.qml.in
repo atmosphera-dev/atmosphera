@@ -39,6 +39,7 @@ Scope {
   // Bluetooth is off, and nothing is left from the case before.
   function begin(state) {
     BluetoothService.retirePowerRequest?.();
+    Hardware.adapter = null; // Ends what BlueZ still owes an answer for.
     Hardware.adapter = first;
     first.enabled = false;
     first.state = state;
@@ -122,14 +123,56 @@ Scope {
       begin(0);
       BluetoothService.setBluetoothEnabled(true);
       Trace.expect(Children.started.length, 0);
+      Trace.expect(sent(first.dbusPath), [true]);
+      SystemBus.take(first.dbusPath, "Set").complete(null, true);
+      Trace.expect(failures(), failure);
+    },
+    "a newer request waits for the answer to the older one": () => {
+      for (const refused of [false, true]) {
+        begin(0);
+        BluetoothService.setBluetoothEnabled(true);
+        const older = SystemBus.take(first.dbusPath, "Set");
+        BluetoothService.setBluetoothEnabled(false);
+        Trace.expect(sent(first.dbusPath), []);
+        powered(first, true);
+        older.complete(null, refused);
+        Trace.expect(sent(first.dbusPath), [false]);
+        Trace.expect(failures(), []);
+        SystemBus.take(first.dbusPath, "Set").complete(null, true);
+        Trace.expect(failures(), failure);
+      }
+    },
+    "of several newer requests only the last is sent": () => {
+      begin(0);
+      BluetoothService.setBluetoothEnabled(true);
       const older = SystemBus.take(first.dbusPath, "Set");
+      for (const on of [false, true, false])
+        BluetoothService.setBluetoothEnabled(on);
+      older.complete(null);
+      Trace.expect(sent(first.dbusPath), [false]);
+    },
+    "an answer that comes before the unblock ends sends nothing": () => {
+      begin(0);
       BluetoothService.setBluetoothEnabled(false);
-      const newer = SystemBus.take(first.dbusPath, "Set");
-      powered(first, true);
+      const older = SystemBus.take(first.dbusPath, "Set");
+      first.state = 4;
+      BluetoothService.setBluetoothEnabled(true);
+      older.complete(null);
+      Trace.expect(sent(first.dbusPath), []);
+      Children.finish(Children.take());
+      first.state = 0;
+      Trace.expect(sent(first.dbusPath), [true]);
+    },
+    "another adapter doesn't wait for the old one's answer": () => {
+      begin(0);
+      BluetoothService.setBluetoothEnabled(true);
+      const older = SystemBus.take(first.dbusPath, "Set");
+      Hardware.adapter = second;
+      BluetoothService.setBluetoothEnabled(true);
+      Trace.expect(sent(second.dbusPath), [true]);
       older.complete(null, true);
       Trace.expect(failures(), []);
-      newer.complete(null, true);
-      Trace.expect(failures(), failure);
+      Trace.expect(sent(second.dbusPath), [true]);
     }
   })
 
