@@ -92,24 +92,23 @@ else
     IMG_GID="$(id -g)"
 fi
 
-FINGERPRINT="$({ sha256sum < "$DEVCONTAINER_DIR/Dockerfile"
-                  sha256sum < "$DEVCONTAINER_DIR/arch-install.sh"
-                  sha256sum < "$DEVCONTAINER_DIR/settings-check-requirements.txt"
-                  sha256sum < "$DEVCONTAINER_DIR/atmo-dev.sh"
-                  sha256sum < "$DEVCONTAINER_DIR/install-qml-deps.sh"
-                  sha256sum < "$DEVCONTAINER_DIR/configqml-qt-6.12.1.patch"
-                  echo "dev uid=$IMG_UID gid=$IMG_GID"; } | sha256sum | cut -c1-16)"
+BUILD_ARGS=("DEV_UID=$IMG_UID" "DEV_GID=$IMG_GID")
+# shellcheck source=.devcontainer/image-identity.sh
+source "$DEVCONTAINER_DIR/image-identity.sh"
+FINGERPRINT="$(image_fingerprint "$DEVCONTAINER_DIR" "${BUILD_ARGS[@]}")" \
+    || fail "could not read every image input under $DEVCONTAINER_DIR."
 IMAGE="localhost/atmosphera-dev:$FINGERPRINT"
 
 # --- Build (cache-aware) ------------------------------------------------------
 
 if ! "$ENGINE_EXE" image inspect "$IMAGE" >/dev/null 2>&1; then
     log "building $IMAGE (first run or image inputs changed)..."
+    BUILD_OPTIONS=()
+    for argument in "${BUILD_ARGS[@]}"; do BUILD_OPTIONS+=(--build-arg "$argument"); done
     "$ENGINE_EXE" build \
         --file "$DEVCONTAINER_DIR/Dockerfile" \
         --tag "$IMAGE" \
-        --build-arg "DEV_UID=$IMG_UID" \
-        --build-arg "DEV_GID=$IMG_GID" \
+        "${BUILD_OPTIONS[@]}" \
         "$DEVCONTAINER_DIR" >&2 \
         || fail "image build failed with $ENGINE_KIND."
 fi
