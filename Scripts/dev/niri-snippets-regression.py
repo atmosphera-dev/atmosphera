@@ -136,6 +136,18 @@ class Snippets(unittest.TestCase):
         referent.write_text('// name: Edited later\n')
         self.assertEqual(self.read_event(process), 'changed')
 
+    def test_links_that_cannot_be_followed_do_not_stop_the_watcher(self):
+        folder = self.config / 'atmosphera/niri.d'
+        folder.mkdir(parents=True)
+        (folder / 'recursive.kdl').symlink_to('recursive.kdl/child.kdl')
+        (folder / 'long.kdl').symlink_to('n' * 300 + '/child.kdl')
+        process = self.start_watcher([sys.executable, '-Bu', str(NIRI / 'watch-snippets.py')])
+        (folder / 'ordinary.kdl').touch()
+        self.assertEqual(self.read_event(process), 'changed')
+        self.settle(process)
+        (folder / 'recursive.kdl').unlink()
+        self.assertEqual(self.read_event(process), 'changed')
+
     def test_watcher_covers_a_file_created_while_it_was_installing(self):
         folder = self.config / 'atmosphera/niri.d'
         folder.mkdir(parents=True)
