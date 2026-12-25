@@ -172,8 +172,16 @@ Singleton {
 
   function publishWallpaperColors(line) {
     const colors = shellColorsFrom(line);
-    if (colors && _wallpaperGeneration)
-      ColorSchemeService.writeWallpaperColors(colors);
+    if (!colors || !_wallpaperGeneration)
+      return;
+    if (!ColorSchemeService.writeWallpaperColors(colors)) {
+      const error = "Could not save " + ColorSchemeService.colorsJsonFilePath;
+      Logger.w("TemplateProcessor", error);
+      ToastService.showWarning(I18n.tr("toast.theming-processor-failed.title"), error);
+    }
+    // The generator holds the app templates until this answer.
+    generateProcess.write("saved\n");
+    generateProcess.stdinEnabled = false;
   }
 
   function admitSample() {
@@ -484,7 +492,7 @@ Singleton {
     const wpDelimiter = "WALLPAPER_PATH_EOF_" + Math.random().toString(36).substr(2, 9);
 
     // Use heredoc for wallpaper path to avoid all escaping issues
-    let script = `set -e\nIFS= read -r ATMO_SAMPLE\nNOCTALIA_WP_PATH=$(cat << '${wpDelimiter}'\n${wallpaper}\n${wpDelimiter}\n)\n`;
+    let script = `set -e\nIFS= read -r ATMO_SAMPLE\nexec 3<&0\nNOCTALIA_WP_PATH=$(cat << '${wpDelimiter}'\n${wallpaper}\n${wpDelimiter}\n)\n`;
 
     // The shell's own colors are always generated; app templates only when configured
     let configArg = "";
@@ -497,9 +505,10 @@ Singleton {
     // Use template-processor.py (Python implementation)
     // Don't pass --mode so templates get both dark and light colors (e.g., zed.json needs both)
     // Pass --default-mode so "default" in templates resolves to the current theme mode
-    // The shell's colors come back on stdout, because only the shell knows whether they still apply
+    // The shell's colors come back on stdout, because only the shell knows whether they still apply.
+    // It answers on this script's stdin, kept as descriptor 3 because the sample takes the generator's own
     const schemeType = getSchemeType();
-    script += `printf '%s\\n' "$ATMO_SAMPLE" | python3 "${templateProcessorScript}" --sample-stdin --scheme-type ${schemeType} --shell-colors "${Quickshell.shellDir}/Assets/Templates/noctalia.json" ${configArg} --default-mode ${mode} -- "$NOCTALIA_WP_PATH"\n`;
+    script += `printf '%s\\n' "$ATMO_SAMPLE" | python3 "${templateProcessorScript}" --sample-stdin --scheme-type ${schemeType} --shell-colors "${Quickshell.shellDir}/Assets/Templates/noctalia.json" --shell-answer-fd 3 ${configArg} --default-mode ${mode} -- "$NOCTALIA_WP_PATH"\n`;
 
     script += buildUserTemplateCommand("$NOCTALIA_WP_PATH", mode);
 
@@ -604,7 +613,6 @@ Singleton {
       if (root._samplePayload) {
         write(root._samplePayload + "\n");
         root._samplePayload = "";
-        stdinEnabled = false;
       }
     }
 

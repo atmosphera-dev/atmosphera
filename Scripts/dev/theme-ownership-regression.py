@@ -69,7 +69,8 @@ Singleton {
 import Quickshell
 Singleton {
   function showNotice(...request) {}
-  function showWarning(...request) {}
+  property var warnings: []
+  function showWarning(...request) { warnings = warnings.concat([request]); }
   function showWarningRequest(request) {}
   function showError(...request) {}
 }
@@ -236,6 +237,52 @@ class ShellColors(unittest.TestCase):
                 self.assertIn('Template error:', run.stderr)
 
 
+class ShellAnswer(unittest.TestCase):
+    def generate(self, answer):
+        """Run the generator with an app template whose hook copies the shell's file.
+
+        answer(folder, pipe) is called once the palette has arrived.
+        """
+        require_disk_backed_paths(os.environ.get('TMPDIR', ''))
+        temporary = TemporaryDirectory(dir=os.environ['TMPDIR'])
+        self.addCleanup(temporary.cleanup)
+        folder = Path(temporary.name).resolve()
+        (folder / 'shell').write_text('old')
+        (folder / 'app.in').write_text('{{colors.primary.default.hex}}')
+        config = {'input_path': folder / 'app.in', 'output_path': folder / 'app',
+                  'post_hook': f'cp "{folder}/shell" "{folder}/seen"'}
+        (folder / 'theme.toml').write_text('[templates.app]\n' + ''.join(
+            f'{key} = {json.dumps(str(value))}\n' for key, value in config.items()))
+        sample = {'width': 4, 'height': 4, 'rgba': base64.b64encode(bytes((32, 160, 64, 255)) * 16).decode()}
+        reader, writer = os.pipe()
+        with subprocess.Popen([sys.executable, '-B', str(ROOT / 'Scripts/python/src/theming/template-processor.py'),
+                               '--sample-stdin', '--shell-colors', str(ROOT / 'Assets/Templates/noctalia.json'),
+                               '--shell-answer-fd', str(reader), '--config', str(folder / 'theme.toml')],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              text=True, pass_fds=(reader,)) as process:
+            os.close(reader)
+            with os.fdopen(writer, 'w') as pipe:
+                process.stdin.write(json.dumps(sample) + '\n')
+                process.stdin.flush()
+                self.assertTrue(process.stdout.readline().startswith('{"shellColors":'))
+                answer(folder, pipe)
+            _, errors = process.communicate(timeout=60)
+        return folder, process.returncode, errors
+
+    def test_app_hooks_read_the_saved_colors(self):
+        def save(folder, pipe):
+            (folder / 'shell').write_text('new')
+            pipe.write('saved\n')
+        folder, code, errors = self.generate(save)
+        self.assertEqual(code, 0, errors)
+        self.assertEqual((folder / 'seen').read_text(), 'new')
+
+    def test_generation_the_shell_left_writes_no_app_theme(self):
+        folder, code, _ = self.generate(lambda folder, pipe: None)
+        self.assertNotEqual(code, 0)
+        self.assertFalse((folder / 'app').exists())
+
+
 class ThemeOwnership(unittest.TestCase):
     def run_case(self, case, hold='', installed=False):
         require_disk_backed_paths(os.environ.get('TMPDIR', ''))
@@ -246,6 +293,9 @@ class ThemeOwnership(unittest.TestCase):
                 (root / name).mkdir(mode=0o700)
             for name in ('held', 'release', 'done', 'hook', 'look'):
                 os.mkfifo(root / 'pipes' / name)
+            # The nano hook reads the shell's colors from the default place.
+            (root / 'home/.config').mkdir()
+            (root / 'home/.config/atmosphera').symlink_to(root / 'shell/profile')
             if installed:
                 (root / 'home/.vscode/extensions/atmosphera.atmospheratheme-1.0.0').mkdir(parents=True)
             env = dict(os.environ, QT_QPA_PLATFORM='offscreen', HOME=str(root / 'home'),
@@ -281,6 +331,12 @@ class ThemeOwnership(unittest.TestCase):
 
     def test_wallpaper_colors_with_app_templates(self):
         self.run_case('colors-templates')
+
+    def test_nano_gets_the_new_wallpaper_colors(self):
+        self.run_case('nano', hold='generation')
+
+    def test_unsaved_wallpaper_colors_are_reported(self):
+        self.run_case('unsaved')
 
     def test_queued_work_ends_with_wallpaper_colors(self):
         self.run_case('pending')

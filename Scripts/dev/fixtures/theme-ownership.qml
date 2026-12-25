@@ -118,6 +118,39 @@ ShellRoot {
     sampleWallpaper(ticket => ImvSamples.deliver(ticket, root.solidSample()));
   }
 
+  // Nano's hook reads the shell's saved colors. Running it again must change nothing.
+  // The shell is busy while the generator runs, so a hook that doesn't wait comes first.
+  function checkNanoColors() {
+    enableTemplates(["nano"]);
+    whenGenerated = () => {
+      const helper = Quickshell.shellDir + "/Scripts/python/src/theming/nano-color-mapper.py";
+      Workers.run(root, ["sh", "-c", 'cp "$2" "$2.before" && python3 "$1" "$2" && cmp "$2.before" "$2"', "sh", helper, home + "/.config/nano/nanorc"], null, result => {
+        root.check(result.success, "nano was themed with other colors than the shell: " + result.stdout + result.stderr);
+        root.pass();
+      });
+    };
+    startHeldGeneration(() => {
+      root.releaseGeneration(() => {});
+      const end = Date.now() + 3000;
+      while (Date.now() < end) {}
+    });
+  }
+
+  // The app templates still run, and the user hears that the shell kept its colors.
+  function checkUnsavedColors() {
+    enableTemplates(["helix"]);
+    whenGenerated = () => {
+      root.check(root.savedPrimary() === "#000000", "fixture let the colors be saved");
+      root.check(ToastService.warnings.length === 1, "expected one warning, saw " + JSON.stringify(ToastService.warnings));
+      root.check(ToastService.warnings[0][1].includes(ColorSchemeService.colorsJsonFilePath), "the warning does not name the file");
+      root.pass();
+    };
+    Workers.run(root, ["chmod", "444", ColorSchemeService.colorsJsonFilePath], null, result => {
+      root.check(result.success, "could not protect the colors");
+      root.sampleWallpaper(ticket => ImvSamples.deliver(ticket, root.solidSample()));
+    });
+  }
+
   function checkPendingRequest() {
     AppThemeService.generate();
     check(TemplateProcessor.pendingWallpaperRequest !== null, "fixture did not queue wallpaper work");
@@ -290,6 +323,8 @@ ShellRoot {
     const cases = {
       "colors": () => checkWallpaperColors([]),
       "colors-templates": () => checkWallpaperColors(["helix"]),
+      "nano": checkNanoColors,
+      "unsaved": checkUnsavedColors,
       "pending": checkPendingRequest,
       "sample": checkLateSample,
       "generation": checkLateGeneration,

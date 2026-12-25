@@ -18,6 +18,8 @@ Singleton {
   property string schemesDirectory: Quickshell.shellDir + "/Assets/ColorScheme"
   property string downloadedSchemesDirectory: Settings.configDir + "colorschemes"
   property string colorsJsonFilePath: Settings.configDir + "colors.json"
+  // How the last finished write of that file ended
+  property bool _colorsSaved: true
   // Last successfully parsed predefined scheme JSON (full object). Used to refresh app templates
   // on wallpaper changes without re-running applyScheme (avoids rewriting colors.json when unchanged).
   property var lastPredefinedSchemeData: null
@@ -448,10 +450,8 @@ Singleton {
     id: colorsWriter
     path: colorsJsonFilePath
     printErrors: false
-    onSaved:
-
-      // Logger.i("ColorScheme", "Colors saved")
-    {}
+    onSaved: root._colorsSaved = true
+    onSaveFailed: root._colorsSaved = false
     JsonAdapter {
       id: out
       property color mPrimary: "#000000"
@@ -484,12 +484,13 @@ Singleton {
   }
 
   // Colors generated from the wallpaper, on disk when this returns so that hooks
-  // announced by the same generation read the new file.
+  // of the same generation read the new file. False if they could not be saved.
   function writeWallpaperColors(colors) {
     if (!Settings.data.colorSchemes.useWallpaperColors)
-      return;
+      return true;
     _writeColorsToDisk(colors);
     colorsWriter.waitForJob();
+    return _colorsSaved;
   }
 
   function _writeColorsToDisk(obj) {

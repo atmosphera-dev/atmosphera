@@ -47,6 +47,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -85,6 +86,15 @@ def shell_colors_line(renderer: TemplateRenderer, template: Path) -> str | None:
     if renderer._error_count:
         return None
     return json.dumps({'shellColors': json.loads(text)}, separators=(',', ':'))
+
+
+def shell_colors_saved(descriptor: int) -> bool:
+    """Wait for the shell to answer that its colors are on disk.
+
+    False if it closed the pipe instead: it has moved on to other colors.
+    """
+    with os.fdopen(descriptor) as answer:
+        return bool(answer.readline())
 
 
 def parse_args() -> argparse.Namespace:
@@ -158,6 +168,11 @@ Examples (from the source checkout, with ImvQml and Quickshell installed):
         '--shell-colors',
         type=Path,
         help="Print this JSON template's colors as one line on stdout before processing --config"
+    )
+    parser.add_argument(
+        '--shell-answer-fd',
+        type=int,
+        help='After --shell-colors, wait for a line on this descriptor before processing --config'
     )
     parser.add_argument(
         '--mode',
@@ -350,8 +365,10 @@ def main() -> int:
             try:
                 line = shell_colors_line(renderer, args.shell_colors)
                 if line:
-                    # The shell applies these while the app templates still run.
                     print(line, flush=True)
+                    # App hooks may read the shell's colors, so those are saved first.
+                    if args.shell_answer_fd is not None and not shell_colors_saved(args.shell_answer_fd):
+                        return 1
             except (OSError, ValueError) as e:
                 print(f"Template error: [{args.shell_colors}] {e}", file=sys.stderr)
 
