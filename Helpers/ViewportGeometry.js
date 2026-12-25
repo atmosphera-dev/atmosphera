@@ -63,3 +63,18 @@ function fitViewportRect(preferred, viewport, options) {
         height: fittedHeight
     };
 }
+
+// Room for a surface on one axis of its output, given what is taken at either
+// end. A centered surface loses the larger end on both sides. An output whose
+// size is not known yet limits nothing.
+function availableExtent(total, startInset, endInset, centered) {
+    if (!(total > 0))
+        return Infinity;
+    const taken = centered ? 2 * Math.max(startInset, endInset) : startInset + endInset;
+    return Math.max(1, Math.floor(total - taken));
+}
+
+// Uniform reduction that brings a whole surface into its available area.
+function fitScale(width, height, availableWidth, availableHeight) {
+    return Math.min(1, width > 0 ? availableWidth / width : 1, height > 0 ? availableHeight / height : 1);
+}

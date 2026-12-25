@@ -184,9 +184,10 @@ def main():
             assert re.search(r'ext_session_lock_v1#\d+\.finished\(\)', log) and 'unlock_and_destroy' not in log
             plain = re.sub(r'\x1b\[[0-9;]*m', '', log)
             assert re.search(r'LockKeys\s+Component registered: lockscreen - total: 1', plain)
-            assert re.search(r'Spectrum\s+Component registered: lockscreen - total: 1', plain)
-            # A refused request creates no UI surfaces. The terminal diagnostic
+            # A refused request creates no UI surfaces, so nothing shows music
+            # bars and nothing may read sound for them. The terminal diagnostic
             # must not initialize compositor event subscriptions at all.
+            assert not re.search(r'Spectrum\s+Component registered', plain)
             assert not re.search(r'(NiriService|NiriIpcBackend|Detected compositor|HyprlandService)', log)
             for role in ('holder', 'diagnostic'):
                 trace = run(['sudo', '-n', 'gdb', '-q', '-batch', '-p', str(units[role]['pid']),

@@ -31,10 +31,14 @@ Singleton {
   property var _editorPresentations: []
 
   function registerEditorPresentation(requestClose) {
-    var token = { requestClose: requestClose };
+    var token = {
+      requestClose: requestClose
+    };
     _editorPresentations = _editorPresentations.concat([token]);
     return function () {
-      root._editorPresentations = root._editorPresentations.filter(function (entry) { return entry !== token; });
+      root._editorPresentations = root._editorPresentations.filter(function (entry) {
+        return entry !== token;
+      });
     };
   }
 
@@ -70,6 +74,18 @@ Singleton {
     }
   }
 
+  // Every request for a tab reaches the window through here. The caller has been admitted.
+  function _showWindow(tabId, subTabId) {
+    requestedTab = tabId;
+    requestedSubTab = subTabId;
+    if (settingsWindow) {
+      settingsWindow.visible = true;
+      isWindowOpen = true;
+      windowOpened();
+      settingsWindow.navigateTo(tabId, subTabId);
+    }
+  }
+
   // Unified function to open settings to a specific tab and subtab
   // Respects user's settingsPanelMode setting (window vs panel)
   // For panel mode, screen parameter is required
@@ -80,14 +96,7 @@ Singleton {
     const subTabId = subTab !== undefined ? subTab : -1;
 
     if (Settings.data.ui.settingsPanelMode === "window") {
-      requestedTab = tabId;
-      requestedSubTab = subTabId;
-      if (settingsWindow) {
-        settingsWindow.visible = true;
-        isWindowOpen = true;
-        windowOpened();
-        settingsWindow.navigateTo(tabId, subTabId);
-      }
+      _showWindow(tabId, subTabId);
     } else {
       if (!screen) {
         Logger.w("SettingsPanelService", "Screen parameter required for panel mode");
@@ -100,17 +109,10 @@ Singleton {
     }
   }
 
-  function openWindow(tab) {
+  function openWindow(tab, subTab) {
     if (!admitPresentationChange())
       return false;
-    requestedTab = tab !== undefined ? tab : 0;
-    requestedSubTab = -1;
-    if (settingsWindow) {
-      settingsWindow.visible = true;
-      isWindowOpen = true;
-      windowOpened();
-      settingsWindow.navigateTo(requestedTab, -1);
-    }
+    _showWindow(tab !== undefined ? tab : 0, subTab !== undefined ? subTab : -1);
   }
 
   function closeWindow() {
@@ -123,11 +125,11 @@ Singleton {
     }
   }
 
-  function toggleWindow(tab) {
+  function toggleWindow(tab, subTab) {
     if (isWindowOpen) {
       closeWindow();
     } else {
-      openWindow(tab);
+      openWindow(tab, subTab);
     }
   }
 

@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/InputBindReceipts.js" as BindReceipts
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import qs.Commons
 import qs.Services.Compositor
@@ -33,10 +34,12 @@ Singleton {
   // Unknown coverage refuses every chord until a complete read is available.
   property var _owners: ({})
   property string _coverage: "inventory not yet read"
-  property string _inventoryKey: ""
-  property bool _forceGeneration: true
-  // path -> content last written for it (only ever set after a successful write).
+  // path -> content last written for it (only ever set after a confirmed write).
   property var _written: ({})
+  // A generated file was replaced and the compositor has not confirmed a reload since: the files and its
+  // live binds can disagree.
+  property bool _reloadDue: false
+  property string _publicationProblem: ""
   property bool _writing: false
   property bool _dirty: false
   property int _serial: 0
@@ -44,7 +47,7 @@ Singleton {
   readonly property bool _watchEnabled: root._initialized && (CompositorService.isNiri || CompositorService.isHyprland || CompositorService.isMango)
   property bool _watchReady: false
   property int _watchRetryDelay: 250
-  property int _inventoryRetryDelay: 250
+  property int _retryDelay: 250
 
   // Legacy atmosphera-i18n.kdl (see checkLegacy), before and after the raw launch was retired.
   readonly property string i18nFile: root.niriDir + "/atmosphera-i18n.kdl"
@@ -60,8 +63,11 @@ Singleton {
   readonly property string _legacyRemoveScript: 'set -eu\n[ "$(sha256sum < "$1" | cut -d" " -f1)" = "$2" ]\nrm -f -- "$1"\n'
 
   // Arguments: the directory, then (path, temporary, content) per file: each content goes to its temporary
-  // file, which is moved over its path. One process writes all files of a run (the timing rule is 1 s).
-  readonly property string _writeScript: 'set -eu\numask 077\nDIR="$1"; shift\nmkdir -p "$DIR"\nwhile [ $# -ge 3 ]; do\n  printf \'%s\' "$3" > "$2"\n  mv -f "$2" "$1"\n  shift 3\ndone\n'
+  // file, which is moved over its path and read back. One process writes all files of a run (the timing rule
+  // is 1 s). A file that already holds its content is left alone: replacing it on every retry would wake the
+  // watcher, which starts the next run. Prints a line before each replacement, for a run that then fails.
+  readonly property string _writeScript:
+    'set -eu\numask 077\nDIR="$1"; shift\nTMP=\ntrap \'[ -z "$TMP" ] || rm -f -- "$TMP"\' EXIT\nholds() { [ "$(cat -- "$1" 2>/dev/null; echo .)" = "$2." ]; }\nmkdir -p "$DIR"\nwhile [ $# -ge 3 ]; do\n  if ! holds "$1" "$3"; then\n    TMP="$2"\n    printf \'%s\' "$3" > "$TMP"\n    echo replacing\n    mv -fT -- "$TMP" "$1"\n    holds "$1" "$3"\n  fi\n  shift 3\ndone\n'
 
   function init() {
     root._initialized = true;
@@ -71,21 +77,36 @@ Singleton {
 
   // Debounced regeneration for settings and fcitx5 changes.
   function schedule() {
-    root._forceGeneration = true;
-    inventoryRetry.stop();
+    generationRetry.stop();
     debounce.restart();
   }
 
-  function _retryInventory() {
-    root._forceGeneration = true;
+  // Runs the generation again later, although nothing it reads has changed. limit: the longest wait, in ms.
+  function _retryGeneration(limit) {
     if (root._initialized) {
-      inventoryRetry.interval = root._inventoryRetryDelay;
-      root._inventoryRetryDelay = Math.min(root._inventoryRetryDelay * 2, 8000);
-      inventoryRetry.restart();
+      var waits = BindReceipts.retryWaits(root._retryDelay, limit);
+      generationRetry.interval = waits.now;
+      root._retryDelay = waits.next;
+      generationRetry.restart();
     }
   }
 
-  // Immediate regeneration, serialized: a request during a run is replayed after it.
+  // Ends the publication part of a run: "" once files and compositor are current.
+  function _settlePublication(problem) {
+    if (problem) {
+      if (problem !== root._publicationProblem)
+        Logger.w("InputMethodBinds", problem);
+      root._retryGeneration(60000);
+    } else {
+      generationRetry.stop();
+      root._retryDelay = 250;
+    }
+    root._publicationProblem = problem;
+  }
+
+  // Immediate regeneration, serialized: a request during a run is replayed after it. Where the inventory
+  // compares files with live binds, a reload that is still due comes first; the plan after it reads the
+  // settings and binds of that moment. Elsewhere a failing reload doesn't keep a change from its file.
   function regenerate() {
     var dialect = root._dialect();
     if (!dialect)
@@ -101,6 +122,22 @@ Singleton {
       if (root._dirty)
         root.regenerate();
     };
+    if (!dialect.liveInventory) {
+      root._generate(dialect, finish);
+      return;
+    }
+    root._reloadIfDue(dialect, function (problem) {
+      if (problem) {
+        root._settlePublication(problem);
+        finish();
+      } else {
+        root._generate(dialect, finish);
+      }
+    });
+  }
+
+  // Reads the inventory, plans the binds and publishes them. Only regenerate() starts it.
+  function _generate(dialect, finish) {
     try {
       var probeArgs = ["python3", "-B", Quickshell.shellDir + "/Scripts/python/src/inputmethod/effective-binds.py", "--dialect", dialect.inventory, "--directory", dialect.dir, "--environment", String(Settings.data.bindings.environment || "none")];
       OwnedProcess.run(root, probeArgs, null, function (probe) {
@@ -113,7 +150,7 @@ Singleton {
           root._owners = ({});
           root._coverage = "effective inventory could not be read";
           Logger.w("InputMethodBinds", root._coverage, dialect.name);
-          root._retryInventory();
+          root._retryGeneration(8000);
           finish();
           return;
         }
@@ -123,72 +160,72 @@ Singleton {
           root._owners = parsed.owners;
           root._coverage = parsed.unknown;
           Logger.w("InputMethodBinds", "coverage unknown:", root._coverage);
-          root._retryInventory();
+          root._retryGeneration(8000);
           finish();
           return;
         }
-        inventoryRetry.stop();
-        root._inventoryRetryDelay = 250;
-        var key = JSON.stringify([parsed.owners, parsed.entries, parsed.unknown, parsed.writable, parsed.directory, parsed.route, parsed.fcitx5]);
-        if (key === root._inventoryKey && !root._forceGeneration) {
-          finish();
-          return;
-        }
-        root._inventoryKey = key;
-        root._forceGeneration = false;
         root._owners = parsed.owners;
         root._coverage = parsed.unknown;
         dialect.dir = parsed.directory;
         var plan = root._plan(parsed.fcitx5, dialect.plain);
-        var pending = [];
-        dialect.outputs(plan, parsed.route).forEach(function (out) {
-          var path = dialect.dir + "/" + out.name;
-          if (root._written[path] !== out.content)
-            pending.push({
-                           "path": path,
-                           "content": out.content
-                         });
+        var outputs = dialect.outputs(plan, parsed.route).map(function (out) {
+          return {
+            "path": dialect.dir + "/" + out.name,
+            "content": out.content
+          };
         });
-        root._writeAll(dialect, pending, finish);
+        root._publish(dialect, outputs, function (problem) {
+          root._settlePublication(problem);
+          finish();
+        });
       });
     } catch (error) {
       Logger.w("InputMethodBinds", "regeneration could not start");
-      root._retryInventory();
+      root._retryGeneration(8000);
       finish();
     }
   }
 
-  // Writes the changed files in one process (a temporary file per file, then mv). The compositor is
-  // reloaded once after a successful write.
-  function _writeAll(dialect, pending, done) {
+  // Writes the files that differ in one process, then has the compositor reload. done(problem) runs once
+  // both have ended: "" when the files are confirmed and loaded, otherwise what is still to be done.
+  function _publish(dialect, outputs, done) {
+    var pending = BindReceipts.pending(root._written, outputs);
     if (pending.length === 0) {
-      done();
+      root._reloadIfDue(dialect, done);
       return;
     }
-    var argv = ["sh", "-c", root._writeScript, "sh", dialect.dir];
+    root._written = BindReceipts.forget(root._written, pending);
+    var argv = ["timeout", "10", "sh", "-c", root._writeScript, "sh", dialect.dir];
     for (var i = 0; i < pending.length; i++)
       argv.push(pending[i].path, pending[i].path + ".tmp-" + (++root._serial), pending[i].content);
     OwnedProcess.run(root, argv, null, function (written) {
+      if (written.success || written.stdout !== "")
+        root._reloadDue = true;
       if (!written.success) {
-        Logger.w("InputMethodBinds", "write failed", dialect.dir, written.error || written.stderr);
-        done();
+        // Without the attempt's own file names, so that a repeated problem is logged once.
+        done("write failed " + dialect.dir + " " + (written.stderr.trim().replace(/\.tmp-\d+/g, "") || written.error));
         return;
       }
-      for (var j = 0; j < pending.length; j++)
-        root._written[pending[j].path] = pending[j].content;
-      root._reload(dialect);
-      done();
+      root._written = BindReceipts.confirm(root._written, pending);
+      root._reloadIfDue(dialect, done);
     });
   }
 
-  function _reload(dialect) {
-    if (!dialect.reload)
+  // Has the compositor load the files, if they changed since it last did. A failed reload stays due.
+  function _reloadIfDue(dialect, done) {
+    if (!root._reloadDue || !dialect.reload) {
+      root._reloadDue = false;
+      done("");
       return;
-    OwnedProcess.run(root, dialect.reload, null, function (reloaded) {
-      if (reloaded.success)
-        Logger.i("InputMethodBinds", "reloaded", dialect.name, "config");
-      else
-        Logger.w("InputMethodBinds", dialect.name, "reload failed", reloaded.error || reloaded.stderr);
+    }
+    OwnedProcess.run(root, ["timeout", "10"].concat(dialect.reload), null, function (reloaded) {
+      if (!reloaded.success) {
+        done(dialect.name + " reload failed " + (reloaded.stderr.trim() || reloaded.error));
+        return;
+      }
+      root._reloadDue = false;
+      Logger.i("InputMethodBinds", "reloaded", dialect.name, "config");
+      done("");
     });
   }
 
@@ -213,6 +250,7 @@ Singleton {
   // The running compositor's file layout and syntax, or null when it has no input-method binds.
   //   dir      initial config directory; inventory resolves the effective root
   //   inventory read-only effective-config scanner dialect
+  //   liveInventory the scanner compares the files with the binds of the running compositor
   //   plain    the syntax cannot escape a comma or blank: such combos and targets are refused
   //   reload   argv run after a change, or null (niri watches its session include)
   //   outputs  (plan, routed) -> [{name, content}] for the files this compositor reads
@@ -222,6 +260,7 @@ Singleton {
         "name": "niri",
         "dir": root.niriDir,
         "inventory": "niri",
+        "liveInventory": false,
         "plain": false,
         "reload": null,
         "outputs": function (plan) {
@@ -239,6 +278,7 @@ Singleton {
         "name": "Hyprland",
         "dir": root.hyprDir,
         "inventory": "hypr",
+        "liveInventory": true,
         "plain": true,
         "reload": ["hyprctl", "reload"],
         "outputs": function (plan, routed) {
@@ -262,6 +302,7 @@ Singleton {
         "name": "mangowc",
         "dir": root.mangoDir,
         "inventory": "mango",
+        "liveInventory": false,
         "plain": true,
         "reload": ["mmsg", "dispatch", "reload_config"],
         "outputs": function (plan) {
@@ -852,7 +893,7 @@ Singleton {
   }
 
   Timer {
-    id: inventoryRetry
+    id: generationRetry
     onTriggered: root.regenerate()
   }
 

@@ -30,6 +30,7 @@ Helpers/ColorsConvert.js
 Helpers/CompositorEnvironment.js
 Helpers/DemandLease.qml
 Helpers/DemandRegistry.js
+Helpers/DemoLockSelection.js
 Helpers/DisplayRecords.js
 Helpers/HookCompletion.js
 Helpers/SessionHookQueue.js
@@ -63,6 +64,7 @@ Helpers/SettingsDefaults.js
 Helpers/SettingsDraftEditor.js
 Helpers/SettingsListCommands.js
 Helpers/SettingsPresentation.js
+Helpers/ViewDemand.qml
 Helpers/SoundRequests.js
 Helpers/StyleMath.js
 Helpers/sha256.js
@@ -101,6 +103,8 @@ Services/Hardware/BatteryService.qml
 Services/Keyboard/KeyboardLayoutService.qml
 Services/Keyboard/LockKeysService.qml
 Services/Location/LocationService.qml
+Services/Locker/DemoLockSettings.qml
+Services/Locker/DemoLockSettingsSchema.qml
 Services/Locker/LockAuth.qml
 Services/Locker/LockClient.qml
 Services/Locker/LockOwnerService.qml

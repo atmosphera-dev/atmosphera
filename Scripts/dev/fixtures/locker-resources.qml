@@ -13,8 +13,8 @@ ShellRoot {
   property int spectrumChanges: 0
   property int keyChanges: 0
 
-  // Ensure the enabled visualizer is actually registered before rejection, so
-  // terminal cleanup is not a vacuous zero-registration observation.
+  // Settings are ready first, so the lock keys are registered before rejection
+  // and their terminal cleanup is not a vacuous zero-registration observation.
   Loader {
     active: Settings.isLoaded
     source: Quickshell.shellDir + "/LockSession.qml"

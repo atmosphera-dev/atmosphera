@@ -154,9 +154,12 @@ Singleton {
       if (!result.ok) {
         root.lastError = result.error;
         Logger.w("Network", "Set WirelessEnabled failed:", result.error);
-        ToastService.showWarning(I18n.tr("common.wifi"), I18n.tr("toast.wifi.toggle-failed", {
-                                                                   error: result.error
-                                                                 }), "wifi-off");
+        ToastService.showWarningRequest({
+                                          title: I18n.tr("common.wifi"),
+                                          description: I18n.tr("toast.wifi.toggle-failed", {
+                                                                 error: result.error
+                                                               })
+                                        });
       }
     });
   }
@@ -239,7 +242,10 @@ Singleton {
         lastError = I18n.tr("toast.wifi.connection-timeout");
       else
         lastError = I18n.tr("toast.wifi.connection-failed");
-      ToastService.showWarning(I18n.tr("common.wifi"), lastError, "wifi-exclamation");
+      ToastService.showWarningRequest({
+                                        title: I18n.tr("common.wifi"),
+                                        description: lastError
+                                      });
     }
   }
   function _activeWifiDevicePath() {

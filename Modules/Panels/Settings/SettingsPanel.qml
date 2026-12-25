@@ -112,10 +112,17 @@ SmartPanel {
   property int navigationGeneration: 0
   closeAdmission: SettingsPanelService.admitPresentationChange
 
+  // A subtab belongs to one request. Later ones name only their tab.
+  function takeRequestedSubTab() {
+    const subTab = requestedSubTab;
+    requestedSubTab = -1;
+    return subTab;
+  }
+
   // Override toggle to handle window mode
   function toggle(buttonItem, buttonName) {
     if (isWindowMode) {
-      SettingsPanelService.toggleWindow(requestedTab);
+      SettingsPanelService.toggleWindow(requestedTab, takeRequestedSubTab());
       return;
     }
     // Call parent toggle
@@ -131,7 +138,7 @@ SmartPanel {
     if (!SettingsPanelService.admitPresentationChange())
       return false;
     if (isWindowMode) {
-      SettingsPanelService.openWindow(requestedTab);
+      SettingsPanelService.openWindow(requestedTab, takeRequestedSubTab());
       return;
     }
 
@@ -172,7 +179,7 @@ SmartPanel {
     requestedTab = tab !== undefined ? tab : SettingsPanel.Tab.General;
     requestedSubTab = subTab !== undefined ? subTab : -1;
     if (isPanelOpen && !isClosing && root._requestedOpen && _settingsContent) {
-      _settingsContent.navigateToTab(requestedTab, requestedSubTab);
+      _settingsContent.navigateToTab(requestedTab, takeRequestedSubTab());
     } else {
       open(buttonItem, buttonName);
     }
@@ -181,21 +188,16 @@ SmartPanel {
   // When the panel opens, initialize content
   onOpened: {
     if (_settingsContent) {
+      const subTab = takeRequestedSubTab();
       if (requestedEntry) {
-        _settingsContent.requestedTab = requestedEntry.tab;
-        _settingsContent.initialize();
+        _settingsContent.initialize(requestedEntry.tab);
         const entry = requestedEntry;
         requestedEntry = null;
         root.navigationGeneration++;
         navigationTimer.entry = entry;
         navigationTimer.restart();
       } else {
-        _settingsContent.requestedTab = requestedTab;
-        if (requestedSubTab >= 0) {
-          _settingsContent._pendingSubTab = requestedSubTab;
-          requestedSubTab = -1;
-        }
-        _settingsContent.initialize();
+        _settingsContent.initialize(requestedTab, subTab);
       }
     }
   }
