@@ -53,6 +53,7 @@ Helpers/StyleMath.js
 Helpers/sha256.js
 Helpers/PluginSourceIdentity.js
 Helpers/SwayWorkspace.js
+Helpers/TranslationInterpolation.js
 Helpers/WallpaperFavorites.js
 Helpers/WallpaperModelLabels.js
 Helpers/WallpaperOutput.js

@@ -1972,7 +1972,7 @@
     },
     "power-profile": {
       "changed": "Profil de alimentare modificat",
-      "profile-name": "Profil"
+      "profile-name": "Profil: {profile}"
     },
     "theming-processor-failed": {
       "desc-generic": "A apărut o eroare la procesarea șabloanelor",

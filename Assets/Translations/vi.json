@@ -1972,7 +1972,7 @@
     },
     "power-profile": {
       "changed": "Cấu hình nguồn đã thay đổi",
-      "profile-name": "Cấu hình"
+      "profile-name": "Cấu hình: {profile}"
     },
     "theming-processor-failed": {
       "desc-generic": "Gặp lỗi khi xử lý mẫu",

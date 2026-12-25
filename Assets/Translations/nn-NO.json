@@ -2,7 +2,7 @@
   "actions": {
     "clear-history": "Tøm historikk",
     "close-app": "Steng {app}",
-    "connect-vpn": "Kopla til {app}",
+    "connect-vpn": "Kopla til {name}",
     "cycle-visualizer": "Skift visualiserar",
     "disable-bluetooth": "Slå av Bluetooth",
     "disable-dnd": "Slå av Ikkje forstyrr",
@@ -329,8 +329,8 @@
     "no-battery-detected": "Inga batteri funnen",
     "plugged-in": "Tilkopla",
     "power-profile": "Energiprofil",
-    "time-left": "Tid att: {tid}",
-    "time-until-full": "Tid til full: {tid}"
+    "time-left": "Tid att: {time}",
+    "time-until-full": "Tid til full: {time}"
   },
   "bluetooth": {
     "panel": {

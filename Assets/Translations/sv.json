@@ -939,7 +939,7 @@
       "download-error-rate-limit": "GitHub API-hastighetsgränsen överskriden",
       "download-error-title": "Hämtningen misslyckades",
       "download-fetching": "Hämtar tillgängliga färgscheman...",
-      "download-success-description": "{schema} har hämtats ner",
+      "download-success-description": "{scheme} har hämtats ner",
       "download-success-title": "Färgschema har hämtats ner",
       "download-title": "Hämta ner färgscheman",
       "method-description": {
@@ -1315,7 +1315,7 @@
       "unavailable": "Inbyggd inaktivitetsövervakning är inte tillgänglig på denna Compositor."
     },
     "indicator": {
-      "default-value": "Standard: {värde}",
+      "default-value": "Standard: {value}",
       "system-default": "Systemstandard"
     },
     "launcher": {
@@ -1805,7 +1805,7 @@
       "settings-view-mode-description": "Välj hur bakgrundsbilder ska visas från din katalog.",
       "settings-view-mode-label": "Visningsläge",
       "view-mode-browse": "Bläddra i kataloger",
-      "view-mode-cycle-tooltip": "Visningsläge: {läge} (klicka för att ändra)",
+      "view-mode-cycle-tooltip": "Visningsläge: {mode} (klicka för att ändra)",
       "view-mode-recursive": "Platta underkataloger",
       "view-mode-single": "Rotkatalog"
     },
@@ -1848,7 +1848,7 @@
     "top-right": "Överst till höger"
   },
   "session-menu": {
-    "action-in-seconds": "{action} på {sekunder} sekunder...",
+    "action-in-seconds": "{action} på {seconds} sekunder...",
     "cancel-timer": "Avbryt timer",
     "title": "Sessionsmeny"
   },
@@ -2034,7 +2034,7 @@
     "open-settings": "Inställningar",
     "open-tray-dropdown": "Systemfält",
     "output-muted": "Växla mellan ljud avstängt",
-    "power-profile": "Energiprofilen {profil}",
+    "power-profile": "Energiprofilen {profile}",
     "previous-media": "Föregående spår",
     "previous-month": "Föregående månad",
     "refresh-devices": "Uppdatera enheter",

@@ -6,6 +6,7 @@ RGB, HSL, and Lab color spaces.
 """
 
 import math
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -18,12 +19,25 @@ if TYPE_CHECKING:
     from .hct import Hct
 
 
+_HEX_COLOR = re.compile(r'#?([0-9a-fA-F]{2})?([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})')
+
+
+def decode_hex(hex_str: str) -> tuple[int, int, int, float]:
+    """Decode RRGGBB or Qt's AARRGGBB, with an optional leading #, to r, g, b, alpha."""
+    match = _HEX_COLOR.fullmatch(hex_str) if isinstance(hex_str, str) else None
+    if not match:
+        raise ValueError(f"expected #RRGGBB or #AARRGGBB, got {hex_str!r}")
+    alpha, r, g, b = match.groups()
+    return int(r, 16), int(g, 16), int(b, 16), int(alpha or 'ff', 16) / 255.0
+
+
 @dataclass
 class Color:
-    """Represents a color with RGB values (0-255)."""
+    """Represents a color with RGB values (0-255) and alpha (0-1)."""
     r: int
     g: int
     b: int
+    alpha: float = 1.0
 
     @classmethod
     def from_rgb(cls, rgb: RGB) -> 'Color':
@@ -31,20 +45,20 @@ class Color:
 
     @classmethod
     def from_hex(cls, hex_str: str) -> 'Color':
-        """Parse hex color string (#RRGGBB or RRGGBB)."""
-        hex_str = hex_str.lstrip('#')
-        return cls(
-            int(hex_str[0:2], 16),
-            int(hex_str[2:4], 16),
-            int(hex_str[4:6], 16)
-        )
+        """Parse hex color string (RRGGBB or AARRGGBB, optionally with #)."""
+        return cls(*decode_hex(hex_str))
 
     def to_rgb(self) -> RGB:
         return (self.r, self.g, self.b)
 
     def to_hex(self) -> str:
-        """Convert to hex string (#RRGGBB)."""
+        """Convert to hex string (#RRGGBB), without alpha."""
         return f"#{self.r:02x}{self.g:02x}{self.b:02x}"
+
+    def to_encoded_hex(self) -> str:
+        """Convert to a string that from_hex reads back: #AARRGGBB unless opaque."""
+        alpha = max(0, min(255, round(self.alpha * 255)))
+        return self.to_hex() if alpha == 255 else f"#{alpha:02x}{self.to_hex()[1:]}"
 
     def to_hsl(self) -> HSL:
         """Convert RGB to HSL."""
