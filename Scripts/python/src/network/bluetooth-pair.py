@@ -171,6 +171,9 @@ class Pairing:
         self.prompt = None
         self.prompt_id = 0
         self.held = None
+        self.next_step = None
+        self.refused = False
+        self.trust_added = False
         self.input_buffer = b""
         self.result = 1
 
@@ -316,12 +319,25 @@ class Pairing:
 
     def trust_device(self):
         self.stop_timer("retry_id")
-        if self.held:
-            # BlueZ can finish Pair first. The user's answer still decides.
-            self.phase = "awaiting-answer"
+        self.when_answered(self.set_trusted)
+
+    def when_answered(self, step):
+        """Take the next step now, or once the user accepts the held request.
+
+        BlueZ can ask while Pair or Trusted is still under way.
+        """
+        if not self.held:
+            step()
             return
+        self.phase = "awaiting-answer"
+        self.next_step = step
+        if not self.deadline_id:
+            self.deadline_id = GLib.timeout_add(self.wait_ms, self.pair_timeout)
+
+    def set_trusted(self):
         self.phase = "trusting"
         self.stop_timer("deadline_id")
+        self.trust_added = not self.props.get("Trusted")
         log("Device is paired. Trusting...")
         self.call(self.device, PROPERTIES, "Set",
                   GLib.Variant("(ssv)", (DEVICE, "Trusted", GLib.Variant("b", True))), self.trusted)
@@ -335,13 +351,17 @@ class Pairing:
 
     def connect_device(self):
         self.retry_id = 0
+        self.when_answered(self.start_connect)
+        return GLib.SOURCE_REMOVE
+
+    def start_connect(self):
+        self.stop_timer("deadline_id")
         if self.attempts <= 0:
             self.finish("Failed to connect after all attempts.")
-            return GLib.SOURCE_REMOVE
+            return
         self.attempts -= 1
         self.phase = "connecting"
         self.call(self.device, DEVICE, "Connect", None, self.connect_finished, CALL_TIMEOUT + self.interval_ms)
-        return GLib.SOURCE_REMOVE
 
     def connect_finished(self, _reply, error):
         remote_error = Gio.DBusError.get_remote_error(error) if error else None
@@ -434,6 +454,7 @@ class Pairing:
         self.held = None
         self.stop_timer("stdin_id")
         if error:
+            self.refused = True
             invocation.return_dbus_error(f"{BLUEZ}.Error.{error}", message)
         else:
             invocation.return_value(reply)
@@ -466,7 +487,7 @@ class Pairing:
             return
         self.settle_request(reply)
         if self.phase == "awaiting-answer":
-            self.trust_device()
+            self.next_step()
 
     def pair_timeout(self):
         self.deadline_id = 0
@@ -499,6 +520,10 @@ class Pairing:
         if self.held:
             self.settle_request(error="Canceled", message="Pairing ended.")
         self.clear_prompt()
+        if self.refused and self.trust_added and self.result:
+            # The refused request arrived after Trusted was set.
+            self.cleanup_call(self.device, PROPERTIES, "Set",
+                              GLib.Variant("(ssv)", (DEVICE, "Trusted", GLib.Variant("b", False))))
         if self.registered:
             self.cleanup_call("/org/bluez", MANAGER, "UnregisterAgent", GLib.Variant("(o)", (AGENT_PATH,)))
         self.cancellable.cancel()

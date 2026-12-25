@@ -130,10 +130,13 @@ class MockBlueZ:
     def __init__(self, bus, case):
         self.bus = bus
         self.case = case
-        # "<action>-<kind>" cases hold one consent request; "early" ones finish Pair first.
-        self.action, _, kind = case.removeprefix("early-").partition("-")
+        # "<action>-<kind>" cases hold one consent request; "early" ones finish Pair first,
+        # "trusting" ones get the request while Trusted is being set.
+        self.action, _, kind = case.removeprefix("early-").removeprefix("trusting-").partition("-")
         self.consent = kind if self.action in ACTIONS and kind in CONSENT else None
         self.early = case.startswith("early-")
+        self.trusting = case.startswith("trusting-")
+        self.trust_reply = None
         self.expected_error = {"cancel": "Canceled", "closed-pin": "Canceled", "invalid-pin": "Rejected",
                                "qml-enter": "Rejected"}.get(case)
         if self.consent:
@@ -198,6 +201,8 @@ class MockBlueZ:
             self.pair_request = invocation
             if self.case == "timely-bond":
                 GLib.timeout_add(1000, self.report_bond)
+            elif self.trusting:
+                self.pair_success()
             elif self.consent:
                 self.request_agent(*CONSENT[self.consent], self.consented)
             elif self.case == "display":
@@ -209,11 +214,15 @@ class MockBlueZ:
             self.trail.append(method)
             invocation.return_value(None)
         elif method == "Set":
-            self.trail.append("Trusted")
-            assert args == (DEVICE, "Trusted", True), args
+            assert args[:2] == (DEVICE, "Trusted"), args
+            self.trail.append("Trusted" if args[2] else "Untrusted")
             assert self.properties["Paired"].unpack(), self.trail
-            self.properties["Trusted"] = GLib.Variant("b", True)
-            invocation.return_value(None)
+            self.properties["Trusted"] = GLib.Variant("b", args[2])
+            if self.trusting and args[2]:
+                self.trust_reply = invocation
+                self.request_agent(*CONSENT[self.consent], self.consented)
+            else:
+                invocation.return_value(None)
         elif method == "GetAll":
             invocation.return_value(GLib.Variant("(a{sv})", (self.properties,)))
             if self.case == "late-device" and self.connect_tries:
@@ -315,7 +324,8 @@ class MockBlueZ:
             refused = Gio.DBusError.get_remote_error(error) == ERROR + "Rejected"
         else:
             refused = False
-        if not refused or len(self.prompts) != 1 or self.agent_errors or "Trusted" in self.trail:
+        went_on = "Connect" in self.trail or ("Trusted" in self.trail and not self.trusting)
+        if not refused or len(self.prompts) != 1 or self.agent_errors or went_on:
             self.error = "The second request disturbed the first"
             self.loop.quit()
             return
@@ -399,6 +409,8 @@ class MockBlueZ:
                 self.write_line(line)
             if self.early:
                 self.pair_success()
+            if self.trust_reply:
+                self.trust_reply.return_value(None)
             self.request_second()
         elif prompt["kind"] == "pin" and self.case == "cancel":
             self.child.send_signal(signal.SIGTERM)
@@ -484,6 +496,10 @@ def consent_cases():
     start = ["RegisterAgent", "Pair", "AuthorizeService"]
     yield "early-accept-service", 0, start + ["Trusted", "Connect", "UnregisterAgent"]
     yield "early-reject-service", 1, start + ["UnregisterAgent"]
+    start = ["RegisterAgent", "Pair", "Trusted", "AuthorizeService"]
+    yield "trusting-accept-service", 0, start + ["Connect", "UnregisterAgent"]
+    for action in ("reject", "eof", "timeout"):
+        yield f"trusting-{action}-service", 1, start + ["Untrusted", "UnregisterAgent"]
 
 
 def check_prompts(service, stdout):
