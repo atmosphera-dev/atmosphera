@@ -121,28 +121,12 @@ print(json.dumps([p for p in paths if isinstance(p, str) and os.path.isabs(p) an
       _unsaved = "";
   }
 
-  // FileView creates missing parent folders. It reports a failed final rename
-  // only in the log, so the file itself is read back before this write settles.
   Component {
     id: saveFactory
-    Scope {
+    ConfirmedWrite {
       id: save
-      required property string bytes
-      FileView {
-        id: writer
-        preload: false
-        path: view.path
-        printErrors: false
-        onSaved: reader.path = view.path
-        onSaveFailed: error => root._saved(save, "write failed, code " + error)
-      }
-      FileView {
-        id: reader
-        printErrors: false
-        onLoaded: root._saved(save, text() === save.bytes ? "" : "the saved file differs")
-        onLoadFailed: error => root._saved(save, "read back failed, code " + error)
-      }
-      Component.onCompleted: writer.setText(bytes)
+      path: view.path
+      onSettled: error => root._saved(save, error)
     }
   }
 }

@@ -780,6 +780,9 @@ PopupWindow {
                                               root._pinBusy = false;
                                               complete(result);
                                             });
+                                          }, function (rows) {
+                                            // The whole list of names is written, so it must still be the one read here.
+                                            return JSON.stringify(rows[editor.index]?.pinned || []) === JSON.stringify(row.pinned || []);
                                           });
     return accepted;
   }

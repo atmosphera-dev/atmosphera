@@ -3,8 +3,8 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
-import qs.Commons
 import "../Helpers/QtObj2JS.js" as QtObj2JS
+import qs.Commons
 
 // Centralized shell state management for small cache files
 Singleton {
@@ -70,19 +70,45 @@ Singleton {
     }
 
     onLoaded: {
-      root.isLoaded = true;
-      Logger.d("ShellState", "Loaded state file");
+      if (root.isState(text())) {
+        Logger.d("ShellState", "Loaded state file");
+        root._stateRead(true);
+      } else {
+        Logger.e("ShellState", "The state file is damaged and stays as it is. Changes last until the shell stops:", root.stateFile);
+        root._stateRead(false);
+      }
     }
 
     onLoadFailed: error => {
       if (error === 2) {
         // File doesn't exist, will be created on first write
-        root.isLoaded = true;
+        root._stateRead(true);
         Logger.d("ShellState", "State file doesn't exist, will create on first write");
       } else {
-        Logger.e("ShellState", "Failed to load state file:", error);
-        root.isLoaded = true;
+        Logger.e("ShellState", "The state file can't be read and stays as it is. Changes last until the shell stops:", root.stateFile, error);
+        root._stateRead(false);
       }
+    }
+  }
+
+  // A change made before the file was read waits for it: a write then would
+  // replace everything else in the file with defaults.
+  function _stateRead(writable) {
+    _writable = writable;
+    isLoaded = true;
+    if (saveQueued)
+      saveTimer.restart();
+  }
+
+  // Whether the content of the file is a state, or holds nothing to lose
+  function isState(content: string): bool {
+    if (!content.trim())
+      return true;
+    try {
+      const state = JSON.parse(content);
+      return state !== null && typeof state === "object" && !Array.isArray(state);
+    } catch (error) {
+      return false;
     }
   }
 
@@ -120,34 +146,75 @@ Singleton {
     onTriggered: performSave()
   }
 
-  property bool saveQueued: false
+  // Another try after a failed write, for as long as the state isn't on disk
+  Timer {
+    id: retryTimer
+    interval: 30 * 1000
+    onTriggered: performSave()
+  }
 
+  property bool saveQueued: false
+  // Never replace a file that is there but couldn't be read
+  property bool _writable: true
+  // The write on its way, and the outcome of the last one
+  property var _saving: null
+  property string _saveError: ""
+
+  // The lock screen's own process only reads this file. Its copy is as old as the
+  // lock, and a write would put that back over what the shell has saved since.
   function save() {
+    if (Settings.readOnly)
+      return;
     saveQueued = true;
     saveTimer.restart();
   }
 
+  // One write at a time, always of the newest state. It stays queued until the
+  // file is known to hold it.
   function performSave() {
-    if (!saveQueued || !stateFile) {
+    if (!saveQueued || !stateFile || !isLoaded || !_writable || _saving)
       return;
-    }
-
     saveQueued = false;
+    retryTimer.stop();
+    _saving = saveFactory.createObject(root, {
+                                         bytes: serialized()
+                                       });
+  }
 
-    try {
-      // Ensure cache directory exists
-      Quickshell.execDetached(["mkdir", "-p", Settings.cacheDir]);
+  // Every property declared in the adapter, so that a new one is saved too
+  function serialized(): string {
+    const state = {};
+    for (const key of Object.keys(adapter)) {
+      if (key !== "objectName" && typeof adapter[key] !== "function")
+        state[key] = adapter[key];
+    }
+    return JSON.stringify(state, null, 4) + "\n";
+  }
 
-      Qt.callLater(() => {
-        try {
-          stateFileView.writeAdapter();
-          Logger.d("ShellState", "Saved state file");
-        } catch (writeError) {
-          Logger.e("ShellState", "Failed to write state file:", writeError);
-        }
-      });
-    } catch (error) {
-      Logger.e("ShellState", "Failed to save state:", error);
+  function _saved(error) {
+    _saving.destroy();
+    _saving = null;
+    if (error) {
+      if (error !== _saveError)
+        Logger.e("ShellState", "Failed to write state file:", error);
+      // A change made during the write is saved by its own timer.
+      saveQueued = true;
+      retryTimer.restart();
+    } else {
+      Logger.d("ShellState", "Saved state file");
+      if (saveQueued && !saveTimer.running)
+        saveTimer.restart();
+    }
+    _saveError = error;
+  }
+
+  // Not written through the view above: it would load each finished write back
+  // over a newer value, and skip a second write of the same content.
+  Component {
+    id: saveFactory
+    ConfirmedWrite {
+      path: root.stateFile
+      onSettled: error => root._saved(error)
     }
   }
 
@@ -238,12 +305,12 @@ Singleton {
       return {
         settings: settingsData,
         state: Object.assign({}, runtimeState || {}, {
-          display: shellStateData.display || {},
-          notificationsState: shellStateData.notificationsState || {},
-          changelogState: shellStateData.changelogState || {},
-          colorSchemesList: shellStateData.colorSchemesList || {},
-          ui: shellStateData.ui || {}
-        })
+                               display: shellStateData.display || {},
+                               notificationsState: shellStateData.notificationsState || {},
+                               changelogState: shellStateData.changelogState || {},
+                               colorSchemesList: shellStateData.colorSchemesList || {},
+                               ui: shellStateData.ui || {}
+                             })
       };
     } catch (error) {
       Logger.e("Settings", "Failed to build state snapshot:", error);

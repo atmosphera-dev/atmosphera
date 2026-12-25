@@ -107,6 +107,9 @@ ShellRoot {
   }
   function drive() {
     if (phase === "initial" && runtimeText.text === "20") {
+      // The settings are opened while a value of the plugin is still being saved.
+      api.pluginSettings.hideBackground = true;
+      api.saveSettings();
       open("reset-discard");
       phase = "opening-editor";
     } else if (phase === "reset-discard") {

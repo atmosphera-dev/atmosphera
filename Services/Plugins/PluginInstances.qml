@@ -2,6 +2,7 @@ pragma Singleton
 import ConfigQml 1.0
 import QtQuick
 import Quickshell
+import "../../Helpers/BarLists.js" as BarLists
 import "../../Helpers/SettingsListCommands.js" as Lists
 import "PluginContract.js" as PluginContract
 import "PluginLifecycle.js" as Lifecycle
@@ -55,7 +56,7 @@ Singleton {
     revision++;
   }
   function barList(screenName) {
-    return !screenName || Settings.getBarWidgetsForScreen(screenName) === Settings.data.bar.widgets ? "global" : screenName;
+    return !screenName || Settings.getBarWidgetsForScreen(screenName) === Settings.data.bar.widgets ? BarLists.SHARED : BarLists.ownList(screenName);
   }
   function apiFor(pluginKey, placement) {
     const record = Service.lifecycleFor(pluginKey);
@@ -296,7 +297,7 @@ Singleton {
     if (!placement || !Number.isSafeInteger(placement.index) || placement.index < 0)
       return null;
     var result;
-    if (placement.kind === "bar" && placement.list === "global" && ["left", "center", "right"].indexOf(placement.section) !== -1)
+    if (placement.kind === "bar" && placement.list === BarLists.SHARED && ["left", "center", "right"].indexOf(placement.section) !== -1)
       return {
         path: ["bar", "widgets", placement.section],
         entry: [
@@ -318,7 +319,7 @@ Singleton {
     var name;
     if (placement.kind === "bar" && ["left", "center", "right"].indexOf(placement.section) !== -1) {
       monitors = Settings.data.bar.screenOverrides;
-      name = placement.list;
+      name = BarLists.outputOf(placement.list);
       result = {
         path: ["bar", "screenOverrides"],
         entry: []

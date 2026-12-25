@@ -90,6 +90,13 @@ class ServiceFixture:
             path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, path)
 
+    def real_settings(self):
+        """The real settings owner, on files below HOME. The logger stays a stand-in."""
+        for path in sorted((ROOT / 'Commons').rglob('*')):
+            # qs loads every type of a module, and these need services.
+            if path.is_file() and path.stem not in COMMONS and b'import qs.Services' not in path.read_bytes():
+                self.copy(str(path.relative_to(ROOT)))
+
     def program(self, name, script):
         """Replace the file in one step, so a starting child never sees half of it."""
         staged = self.bin / f'.{name}'
