@@ -41,13 +41,4 @@ TestCase {
     compare(range(50, 60), [0, -1]);
     compare(range(0, 100, []), [0, -1]);
   }
-
-  function test_lineCount() {
-    const width = text => text.length;
-    compare(ViewportRows.lineCount("", 10, width), 0);
-    compare(ViewportRows.lineCount(undefined, 10, width), 0);
-    compare(ViewportRows.lineCount("ten letter", 10, width), 1);
-    compare(ViewportRows.lineCount("ten letters", 10, width), 2);
-    compare(ViewportRows.lineCount("a\nb", 10, width), 2);
-  }
 }

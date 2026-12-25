@@ -1,7 +1,6 @@
 .pragma library
 
-// For a long list inside a page that scrolls as a whole: which rows have to
-// exist, and how tall the others would be.
+// For a long list inside a page that scrolls as a whole: which rows have to exist.
 
 // Where an item sits inside one of its ancestors. It reads each position on the
 // way, so a binding that calls it follows all of them.
@@ -25,12 +24,4 @@ function inView(heights, spacing, top, bottom) {
         y += height + spacing;
     });
     return range;
-}
-
-// How many lines a wrapped text takes when it may have two at most.
-// advanceWidth gives the width of a text on a single line.
-function lineCount(text, width, advanceWidth) {
-    if (!text)
-        return 0;
-    return text.includes("\n") || advanceWidth(text) > width ? 2 : 1;
 }

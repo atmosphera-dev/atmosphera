@@ -13,10 +13,17 @@ NBox {
   property bool installing: false
   // Text about the newer shell it needs, or empty. The install itself decides.
   property string requirement: ""
-  readonly property alias descriptionFont: descriptionText.font
   readonly property real descriptionWidth: contentColumn.width
 
   signal installRequested
+
+  // Also measures the rows that aren't built, so both wrap alike.
+  component Description: NText {
+    font.pointSize: Style.fontSizeXS
+    wrapMode: Text.WordWrap
+    maximumLineCount: 2
+    elide: Text.ElideRight
+  }
 
   implicitHeight: Math.round(contentColumn.implicitHeight + Style.margin2L)
   color: AtmoColor.mSurface
@@ -129,15 +136,10 @@ NBox {
     }
 
     // Description
-    NText {
-      id: descriptionText
-      visible: !!root.plugin.description
-      text: root.plugin.description || ""
-      font.pointSize: Style.fontSizeXS
+    Description {
+      visible: root.plugin.description !== ""
+      text: root.plugin.description
       color: AtmoColor.mOnSurface
-      wrapMode: Text.WordWrap
-      maximumLineCount: 2
-      elide: Text.ElideRight
       Layout.fillWidth: true
     }
 

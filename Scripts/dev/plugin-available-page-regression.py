@@ -148,12 +148,13 @@ PAGES = r'''
 
 class AvailablePageTest(TreeTest):
     def catalog(self):
-        descriptions = (None, "Short.", "A description that is long enough to need more than one line of this page. " * 3, "Two\nlines")
+        descriptions = (None, "Short.", "A description that is long enough to need more than one line of this page. " * 3, "Two\nlines",
+                        7, "W" * 1000, "W" * 1000 + " and more", "")
         for number in range(COUNT):
             row = {"id": f"p{number:03}", "name": f"Plugin {number:03}", "version": "1.0.0", "author": "Atmosphera <a@example.org>",
                    "official": number % 3 == 0, "tags": ["Fixture"], "lastUpdated": f"{2020 - number}-01-01T00:00:00Z"}
-            if descriptions[number % 4] is not None:
-                row["description"] = descriptions[number % 4]
+            if descriptions[number % len(descriptions)] is not None:
+                row["description"] = descriptions[number % len(descriptions)]
             if number == NEWER:
                 row["minAtmospheraVersion"] = "999.0.0"
             yield row
@@ -161,6 +162,7 @@ class AvailablePageTest(TreeTest):
     def test_units(self):
         self.assertUnitsPass("tst_viewport_rows.qml")
         self.assertUnitsPass("tst_plugin_requirement.qml")
+        self.assertUnitsPass("tst_plugin_catalog.qml")
 
     def test_the_page(self):
         tree = self.tree()

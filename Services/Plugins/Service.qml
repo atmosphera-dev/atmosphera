@@ -7,6 +7,7 @@ import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import "../../Helpers/SettingsListCommands.js" as Lists
 import "../../Helpers/TranslationInterpolation.js" as TranslationInterpolation
 import "../../Helpers/WallpaperOutput.js" as WallpaperOutput
+import "PluginCatalog.js" as PluginCatalog
 import "PluginLifecycle.js" as Lifecycle
 import "PluginLoadReceipt.js" as Receipts
 import "PluginOperationReporter.js" as OperationReporter
@@ -1279,11 +1280,7 @@ Singleton {
                 if (!error) {
                   catalog.plugins.forEach(function (plugin) {
                     const key = Registry.generateCompositeKey(plugin.id, url);
-                    batch.plugins.push(Object.assign({}, plugin, {
-                                                       source: source,
-                                                       snapshot: snapshot,
-                                                       key: key
-                                                     }));
+                    batch.plugins.push(PluginCatalog.row(plugin, source, snapshot, key));
                   });
                 }
                 settle(error);

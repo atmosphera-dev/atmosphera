@@ -107,8 +107,19 @@ ColumnLayout {
 
   readonly property var rowHeights: {
     const heights = [plainRow.implicitHeight, shortRow.implicitHeight, longRow.implicitHeight];
-    void descriptionMetrics.font;
-    return shownPlugins.map(plugin => heights[ViewportRows.lineCount(plugin.description, shortRow.descriptionWidth, text => descriptionMetrics.advanceWidth(text))]);
+    return descriptionLines.map(lines => heights[lines]);
+  }
+
+  // How many lines each description takes. Not a binding: it reads what it sets.
+  property var descriptionLines: []
+  onShownPluginsChanged: measureDescriptions()
+  Component.onCompleted: measureDescriptions()
+
+  function measureDescriptions() {
+    descriptionLines = shownPlugins.map(function (plugin) {
+      measure.text = plugin.description;
+      return plugin.description === "" ? 0 : measure.lineCount;
+    });
   }
 
   readonly property var rowsInView: {
@@ -256,9 +267,11 @@ ColumnLayout {
       width: pluginRows.width
       description: "-\n-"
     }
-    FontMetrics {
-      id: descriptionMetrics
-      font: shortRow.descriptionFont
+    AvailablePluginRow.Description {
+      id: measure
+      width: shortRow.descriptionWidth
+      onWidthChanged: root.measureDescriptions()
+      onFontChanged: root.measureDescriptions()
     }
   }
 
