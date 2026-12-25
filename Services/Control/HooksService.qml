@@ -2,7 +2,7 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
-import Quickshell.Io
+import "../../Helpers/HookCompletion.js" as HookCompletion
 import qs.Commons
 import qs.Services.Locker
 import qs.Services.Power
@@ -233,40 +233,47 @@ Singleton {
 
   readonly property int handlerTimeoutMs: 5000
 
-  property var pendingHandlerCallback: null
-  property bool handlerWasExclusive: false
+  // Runs whose child is still alive, each with its own continuation.
+  property var _runs: []
 
-  Timer {
-    id: handlerTimeoutTimer
-    interval: root.handlerTimeoutMs
-    repeat: false
-    onTriggered: {
-      Logger.w("HooksService", `Handler timed out after ${root.handlerTimeoutMs}ms, proceeding with fallback`);
-      if (handlerProcess.running) {
-        handlerProcess.running = false;
-      }
-      root._completeHandler(true);
+  Component {
+    id: invocationComponent
+    HookInvocation {}
+  }
+
+  function launchHook(label, script, timeoutMs, exclusive, proceed) {
+    const run = {
+      label: label,
+      exclusive: exclusive,
+      proceed: proceed || null,
+      invocation: invocationComponent.createObject(root, {
+                                                     command: ["sh", "-lc", script],
+                                                     timeoutMs: timeoutMs
+                                                   })
+    };
+    root._runs = root._runs.concat([run]);
+    run.invocation.finished.connect(outcome => root.settleHook(run, outcome));
+    run.invocation.start();
+  }
+
+  function settleHook(run, outcome) {
+    if (root._runs.indexOf(run) === -1)
+      return;
+    root._runs = root._runs.filter(other => other !== run);
+    run.invocation.destroy();
+    if (outcome.state !== HookCompletion.SUCCEEDED)
+      Logger.w("HooksService", `Hook '${run.label}' ${outcome.state}` + (outcome.exitCode === null ? "" : ` (exit code ${outcome.exitCode})`));
+    if (!run.proceed || !HookCompletion.shouldContinue(run.exclusive, outcome))
+      return;
+    try {
+      run.proceed();
+    } catch (e) {
+      Logger.e("HooksService", `Action after hook '${run.label}' failed: ${e}`);
     }
   }
 
-  Process {
-    id: handlerProcess
-    onExited: exitCode => {
-      handlerTimeoutTimer.stop();
-      if (exitCode !== 0) {
-        Logger.w("HooksService", `Handler exited with code ${exitCode}`);
-      }
-      root._completeHandler(!root.handlerWasExclusive || exitCode === 0);
-    }
-  }
-
-  function _completeHandler(runBuiltin) {
-    const callback = root.pendingHandlerCallback;
-    root.pendingHandlerCallback = null;
-    if (runBuiltin && callback) {
-      callback();
-    }
-  }
+  // Nothing may act for a service that is gone. The children go with it.
+  Component.onDestruction: root._runs = []
 
   function handlerFor(name) {
     if (!Settings.data.hooks?.enabled) {
@@ -298,37 +305,14 @@ Singleton {
       return;
     }
 
-    Logger.i("HooksService", `Running handler '${name}': ${handler.command}` + (handler.exclusive ? " (exclusive)" : ""));
-    root.pendingHandlerCallback = builtinCallback || null;
-    root.handlerWasExclusive = handler.exclusive;
-    handlerTimeoutTimer.restart();
-    handlerProcess.command = ["sh", "-lc", handler.command];
-    handlerProcess.running = true;
+    Logger.i("HooksService", `Running handler '${name}'` + (handler.exclusive ? " (exclusive)" : ""));
+    launchHook(name, handler.command, root.handlerTimeoutMs, handler.exclusive, builtinCallback);
   }
 
   // ─── Legacy blocking power hook (deprecated) ───
 
-  property var pendingPowerCallback: null
-
-  Process {
-    id: powerHookProcess
-    onExited: exitCode => {
-      if (exitCode !== 0) {
-        Logger.w("HooksService", `Power hook failed with exit code ${exitCode}`);
-      }
-
-      if (pendingPowerCallback !== null) {
-        const callback = pendingPowerCallback;
-        pendingPowerCallback = null;
-        callback();
-      }
-    }
-  }
-
-  function runPowerHook(script, callback) {
-    pendingPowerCallback = callback;
-    powerHookProcess.command = ["sh", "-lc", script];
-    powerHookProcess.running = true;
+  function runPowerHook(action, script, callback) {
+    launchHook("session " + action, script, 0, false, callback);
   }
 
   function executeSessionHook(action, callback) {
@@ -346,7 +330,7 @@ Singleton {
     }
 
     Logger.i("HooksService", `Executing session hook for ${action}`);
-    runPowerHook(`${script} ${action}`, callback);
+    runPowerHook(action, `${script} ${action}`, callback);
   }
 
   // Execute startup hook

@@ -27,6 +27,7 @@ Helpers/BluetoothUtils.js
 Helpers/BusLease.qml
 Helpers/ColorsConvert.js
 Helpers/CompositorEnvironment.js
+Helpers/HookCompletion.js
 Helpers/I18nState.js
 Helpers/ImageBytes.js
 Helpers/ImageTextSources.js
@@ -78,6 +79,7 @@ Services/Compositor/NiriIpcStatus.qml
 Services/Compositor/NiriService.qml
 Services/Compositor/SwayService.qml
 Services/Compositor/ToplevelIds.qml
+Services/Control/HookInvocation.qml
 Services/Control/HooksService.qml
 Services/Hardware/BatteryService.qml
 Services/Keyboard/KeyboardLayoutService.qml
