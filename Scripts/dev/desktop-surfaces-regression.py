@@ -52,6 +52,9 @@ CASES = {
     "dock": dict(probe="dock.qml.in", prepare=prepare_dock,
                  imports={"import qs.Modules.Dock"},
                  settings={"bar": {"position": "top"}, "dock": DOCK}),
+    "dock-without-bar": dict(probe="dock-without-bar.qml.in", prepare=prepare_dock,
+                             imports={"import qs.Modules.Dock"},
+                             settings={"bar": {"position": "none"}, "dock": dict(DOCK, showLauncherIcon=True)}),
 }
 
 
