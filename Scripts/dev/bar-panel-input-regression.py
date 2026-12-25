@@ -3,6 +3,7 @@
 
 Usage: python3 -B Scripts/dev/bar-panel-input-regression.py --workspace /guest/disk/fresh-run
 """
+import json
 import re
 
 from fixture_steps import check, parse_args, run_steps
@@ -58,12 +59,12 @@ def beside(panels, size):
 
 def check_inputs(name, receipt, log):
     """Panels open on the first output; the others show only what is beside them."""
-    outputs = re.search(r'OUTPUTS\|(\S+)', log).group(1).split(',')
-    return all([check_output(f'{name} {output}', receipt, input_regions(log, output), output == outputs[0])
-                for output in outputs])
+    sizes = json.loads(re.search(r'OUTPUTS\|(.*)', log).group(1))
+    return all([check_output(f'{name} {output}', receipt, input_regions(log, output), size, index == 0)
+                for index, (output, size) in enumerate(sizes)])
 
 
-def check_output(name, receipt, regions, has_panels):
+def check_output(name, receipt, regions, size, has_panels):
     results = []
     for step in receipt['steps']:
         title, detail, rectangles = step['name'], step['detail'], regions[step['name']]
@@ -74,7 +75,7 @@ def check_output(name, receipt, regions, has_panels):
         for panel in panels:
             results.append(check(f'{name}: {title}: the panel takes input', takes_input(rectangles, *centre(panel)),
                                  (panel, rectangles)))
-        outside = takes_input(rectangles, *beside(panels, detail['size']))
+        outside = takes_input(rectangles, *beside(panels, size))
         wanted = 'dismissible' in title
         results.append(check(f"{name}: {title}: clicks beside panels {'reach the shell' if wanted else 'pass through'}",
                              outside == wanted, rectangles))

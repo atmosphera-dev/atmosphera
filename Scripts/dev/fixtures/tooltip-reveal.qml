@@ -11,6 +11,7 @@ ShellRoot {
   id: root
 
   property var kept: null
+  property real fadedTo: 1
 
   SettingsBootstrap {}
 
@@ -52,6 +53,14 @@ ShellRoot {
 
   FixtureSteps {
     id: steps
+  }
+
+  function body(): var {
+    const children = kept.contentItem.children;
+    for (let i = 0; i < children.length; ++i)
+      if ("gridPaddingVertical" in children[i])
+        return children[i];
+    return null;
   }
 
   // The two routes differ only in how a tooltip is shown, hidden and found.
@@ -105,11 +114,33 @@ ShellRoot {
             until: staysWith("three")
           },
           {
+            name: "is part-way through a fade",
+            act: () => {
+              kept.hideDelay = 0;
+              // Long enough for a loaded machine to see it half faded
+              kept.animationDuration = 4000;
+              route.hide();
+            },
+            until: () => kept.animatingOut && body().opacity < 0.8 && body().opacity > 0
+          },
+          {
+            name: "returning then continues from where the fade had got to",
+            act: () => {
+              fadedTo = body().opacity;
+              kept.animationDuration = 300;
+              route.show("four");
+              if (fadedTo <= 0 || fadedTo >= 0.8 || Math.abs(body().opacity - fadedTo) > 0.01)
+                throw new Error("faded to " + fadedTo + ", reopened from " + body().opacity);
+            },
+            settle: 20,
+            until: () => staysWith("four")() && body().opacity === 1 && body().scale === 1
+          },
+          {
             name: "a content update does not bring back a leaving tooltip",
             act: () => {
               kept.hideDelay = 0;
               route.hide();
-              route.update("four");
+              route.update("five");
             },
             settle: 20,
             until: () => route.tip() === null

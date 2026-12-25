@@ -65,7 +65,6 @@ ShellRoot {
 
   function rects(names: var): var {
     return {
-      size: [output.width, output.height],
       panels: names.map(name => {
         const region = panel(name).panelRegion;
         return [region.x, region.y, region.width, region.height];
@@ -74,7 +73,7 @@ ShellRoot {
   }
 
   function begin(): void {
-    console.log("OUTPUTS|" + Quickshell.screens.map(screen => screen.name).join(","));
+    console.log("OUTPUTS|" + JSON.stringify(Quickshell.screens.map(screen => [screen.name, [screen.width, screen.height]])));
     const barSteps = framed ? [
                                 {
                                   name: "a hidden framed bar leaves its frame painted",
