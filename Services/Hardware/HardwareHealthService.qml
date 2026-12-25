@@ -3,6 +3,8 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/SensorReadings.js" as SensorReadings
+import "../../Helpers/ThermalHistory.js" as ThermalHistory
 import "../../Helpers/ThermalWarnings.js" as ThermalWarnings
 import qs.Commons
 import qs.Services.System
@@ -36,14 +38,45 @@ Singleton {
   }
 
   // -------------------------------------------------------
-  // Thermal early-warning
+  // Both features read the sensors for themselves, also while the session is
+  // locked and nothing on screen shows them.
+
+  SystemStatDemand {
+    label: "thermal warnings"
+    kind: "sensors"
+    needed: Settings.data.hardwareHealth.thermalWarnings
+  }
+
+  SystemStatDemand {
+    label: "thermal history"
+    kind: "history"
+    needed: historyTimer.running
+  }
 
   Connections {
     target: SystemStatService
-    function onSensorsSampled(readings) {
+    function onSensorsSampled(readings, fanReadings) {
       root._evaluate(readings);
+      root._seen = ThermalHistory.withSensors(root._seen, SensorReadings.hottestReading(readings), SensorReadings.fastestReading(fanReadings));
+    }
+    function onCpuTempSampled(celsius) {
+      root._seen = ThermalHistory.withCpu(root._seen, celsius);
+    }
+    function onLoadSampled(load1) {
+      root._seen = ThermalHistory.withLoad(root._seen, load1);
     }
   }
+
+  // Readings from before a suspend say nothing about the time after it.
+  Connections {
+    target: Time
+    function onResumed() {
+      root._seen = ThermalHistory.nothing();
+    }
+  }
+
+  // -------------------------------------------------------
+  // Thermal early-warning
 
   function _evaluate(readings) {
     if (!Settings.data.hardwareHealth.thermalWarnings) {
@@ -84,6 +117,8 @@ Singleton {
   // -------------------------------------------------------
   // Shell-owned thermal history log (per-file fdatasync, self-trimming)
 
+  // What was read since the last line.
+  property var _seen: ThermalHistory.nothing()
   readonly property string _logPath: Settings.cacheDir + "thermal-history.log"
   readonly property string _loggerScript: Quickshell.shellDir + "/Scripts/python/src/hardware/thermal-history-logger.py"
 
@@ -134,14 +169,12 @@ Singleton {
     // Also starts a logger that exited. The first line waits in its input.
     if (!logProcess.running)
       logProcess.running = true;
-    var pkg = SystemStatService.cpuTemp;
-    var hottest = SystemStatService.hottestCoreTemp || pkg;
-    var fan = SystemStatService.fanRpm;
-    var load = SystemStatService.loadAvg1;
-    var bat = BatteryService.batteryReady ? Math.round(BatteryService.batteryPercentage) : "";
-    var ac = BatteryService.batteryReady ? (BatteryService.batteryPluggedIn ? 1 : 0) : "";
-    var line = new Date().toISOString() + " pkg=" + pkg + " hottest=" + hottest + " fan=" + fan + " load=" + load + " ac=" + ac + " bat=" + bat;
-    logProcess.write(line + "\n");
+    const battery = BatteryService.batteryReady ? {
+                                                    percentage: BatteryService.batteryPercentage,
+                                                    pluggedIn: BatteryService.batteryPluggedIn
+                                                  } : null;
+    logProcess.write(ThermalHistory.line(new Date(), root._seen, battery) + "\n");
+    root._seen = ThermalHistory.nothing();
   }
 
   // -------------------------------------------------------

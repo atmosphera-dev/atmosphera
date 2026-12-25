@@ -58,6 +58,7 @@ Helpers/SettingsDefaults.js
 Helpers/SettingsDraftEditor.js
 Helpers/SettingsListCommands.js
 Helpers/SettingsPresentation.js
+Helpers/ViewDemand.qml
 Helpers/SoundRequests.js
 Helpers/StyleMath.js
 Helpers/sha256.js

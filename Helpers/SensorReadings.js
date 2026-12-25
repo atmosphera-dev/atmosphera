@@ -50,8 +50,9 @@ function pollCommand(sensors, fans) {
 }
 
 // Merges one complete poll into the sensor lists. `readings` has a row for
-// every temperature sensor, whether its value changed or not. A row is valid
-// only if this poll read it; the lists keep the last value for display.
+// every temperature sensor and `fanReadings` one for every fan, whether its value
+// changed or not. A row is valid only if this poll read it; the lists keep the
+// last value for display.
 function merge(sensors, fans, data) {
     const temps = {};
     const rpms = {};
@@ -74,7 +75,8 @@ function merge(sensors, fans, data) {
     const newFans = updated(fans, rpms, "rpm", value => value);
     return {
         sensors: newSensors, fans: newFans, changed: changed,
-        readings: newSensors.map((row, index) => Object.assign({}, row, {valid: index in temps}))
+        readings: newSensors.map((row, index) => Object.assign({}, row, {valid: index in temps})),
+        fanReadings: newFans.map((row, index) => Object.assign({}, row, {valid: index in rpms}))
     };
 }
 
@@ -87,7 +89,18 @@ function hottestCore(sensors) {
         .reduce((hottest, row) => Math.max(hottest, row.temp), 0);
 }
 
-// What is known about the sensors when nobody reads them.
-function unavailable(sensors) {
-    return sensors.map(row => Object.assign({}, row, {valid: false}));
+// What is known about sensors or fans when nobody reads them.
+function unavailable(rows) {
+    return rows.map(row => Object.assign({}, row, {valid: false}));
+}
+
+// The highest reading of one poll, or null when the poll read none. A machine
+// without fans has a known speed of 0, as before.
+function hottestReading(readings) {
+    return hottestCore(readings.filter(row => row.valid)) || null;
+}
+
+function fastestReading(fanReadings) {
+    const read = fanReadings.filter(row => row.valid);
+    return read.length > 0 || fanReadings.length === 0 ? fastestFan(read) : null;
 }
