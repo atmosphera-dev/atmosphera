@@ -244,11 +244,9 @@ Singleton {
     stdout: StdioCollector {}
   }
 
-  Process {
-    id: pasteProc
-    stdout: StdioCollector {}
-  }
-  readonly property bool pasting: pasteProc.running || copyProc.running
+  // The paste being copied and typed, or null
+  property var _pasteJob: null
+  readonly property bool pasting: _pasteJob !== null || copyProc.running
 
   Process {
     id: deleteProc
@@ -498,8 +496,7 @@ Singleton {
     if (!root.cliphistAvailable) {
       return;
     }
-    const typeArg = mime && mime.startsWith("image/") ? ` --type ${mime}` : "";
-    copyProc.command = ["sh", "-c", `cliphist decode ${id} | wl-copy${typeArg}`];
+    copyProc.command = copyEntryCommand(id, mime);
     copyProc.running = true;
   }
   function copyText(text) {
@@ -507,25 +504,63 @@ Singleton {
     copyProc.running = true;
   }
 
-  function pasteFromClipboard(id, mime) {
-    if (!root.cliphistAvailable) {
-      return;
-    }
-    const isImage = mime && mime.startsWith("image/");
-    const typeArg = isImage ? ` --type ${mime}` : "";
-    const pasteKeys = isImage ? "wtype -M ctrl -k v" : "wtype -M ctrl -M shift v";
-    const cmd = `cliphist decode ${id} | wl-copy${typeArg} && ${pasteKeys}`;
-    pasteProc.command = ["sh", "-c", cmd];
-    pasteProc.running = true;
+  function isImageMime(mime): bool {
+    return !!mime && mime.startsWith("image/");
   }
 
-  function pasteText(text) {
-    if (!text)
+  // The id and type are arguments of the pipeline, never part of its source.
+  function copyEntryCommand(id, mime): var {
+    return ["sh", "-c", 'cliphist decode "$1" | wl-copy ${2:+--type "$2"}', "clipboard-copy", String(id), isImageMime(mime) ? mime : ""];
+  }
+
+  // Both pastes copy first. admitted() is asked right before the keys are sent;
+  // if it answers false the content only stays on the clipboard. settled() is
+  // called once, however the paste ended.
+  function pasteFromClipboard(id, mime, admitted, settled) {
+    if (!root.cliphistAvailable) {
+      if (settled)
+        settled();
       return;
-    const escaped = text.replace(/'/g, "'\\''");
-    const cmd = `printf '%s' '${escaped}' | wl-copy && wtype -M ctrl -M shift v`;
-    pasteProc.command = ["sh", "-c", cmd];
-    pasteProc.running = true;
+    }
+    const keys = isImageMime(mime) ? ["wtype", "-M", "ctrl", "-k", "v"] : ["wtype", "-M", "ctrl", "-M", "shift", "v"];
+    paste(copyEntryCommand(id, mime), null, keys, admitted, settled);
+  }
+
+  function pasteText(text, admitted, settled) {
+    if (!text) {
+      if (settled)
+        settled();
+      return;
+    }
+    paste(["wl-copy"], String(text), ["wtype", "-M", "ctrl", "-M", "shift", "v"], admitted, settled);
+  }
+
+  function paste(copyCommand, input, keys, admitted, settled): void {
+    if (_pasteJob !== null) {
+      if (settled)
+        settled();
+      return;
+    }
+    _pasteJob = {
+      "settled": settled
+    };
+    OwnedProcess.run(root, copyCommand, input, function (copied) {
+      if (!copied.success)
+        root.finishPaste("Could not copy for pasting: " + copied.error);
+      else if (admitted && !admitted())
+        root.finishPaste("");
+      else
+        OwnedProcess.run(root, keys, null, typed => root.finishPaste(typed.success ? "" : "Could not type the paste keys: " + typed.error));
+    });
+  }
+
+  function finishPaste(problem): void {
+    const job = _pasteJob;
+    if (problem)
+      Logger.w("Clipboard", problem);
+    _pasteJob = null;
+    if (job.settled)
+      job.settled();
   }
 
   function deleteById(id) {
