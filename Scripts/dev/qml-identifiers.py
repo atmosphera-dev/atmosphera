@@ -34,7 +34,7 @@ _lexer = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_lexer)
 IDENT, IDENT_START, NUMBER = _lexer.IDENT, _lexer.IDENT_START, _lexer.NUMBER
 REGEX_KEYWORDS, REGEX_PRECEDERS = _lexer.REGEX_KEYWORDS, _lexer.REGEX_PRECEDERS
-Token, lex = _lexer.Token, _lexer.lex
+Token, lex, import_declarations = _lexer.Token, _lexer.lex, _lexer.import_declarations
 
 SKIP_DIRS = {".git", "node_modules", ".opencode"}
 EXTENSIONS = (".qml", ".js")
@@ -146,26 +146,13 @@ def cmd_rename(args):
     return 1 if (args.check and total) else 0
 
 
-IMPORT_RE = re.compile(r"^\s*import\s+([A-Za-z_][\w.]*)(?:\s+[\d.]+)?(\s+as\s+\w+)?\s*;?\s*$")
 EXPORT_RE = re.compile(r'"([\w.]+)/(\w+)(?: [\d.]+)?"')
 EXPORTS_BLOCK_RE = re.compile(r"\bexports:\s*\[([^\]]*)\]")
 
 
 def file_imports(src):
-    """Unqualified module imports declared in a QML file (comments ignored)."""
-    _tokens, spans = lex(src)
-    blanked = list(src)
-    for kind, start, end in spans:
-        if kind == "comment":
-            for i in range(start, end):
-                if blanked[i] != "\n":
-                    blanked[i] = " "
-    imports = []
-    for line in "".join(blanked).splitlines():
-        m = IMPORT_RE.match(line)
-        if m and not m.group(2):
-            imports.append(m.group(1))
-    return imports
+    """Module imports without an alias; only these put names in the file's own scope."""
+    return [item.target for item in import_declarations(src) if item.kind == "module" and not item.alias]
 
 
 def atmosphera_names(root, directory, module):

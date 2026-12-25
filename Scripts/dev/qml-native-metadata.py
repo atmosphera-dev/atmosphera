@@ -126,18 +126,14 @@ def foreign_description(text, component):
 
 
 def imported_modules(paths):
+    """Every Quickshell module the inputs import, with or without an alias."""
     spec = importlib.util.spec_from_file_location('qml_identifiers', Path(__file__).with_name('qml-identifiers.py'))
     lexer = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(lexer)
     modules = set()
     for name in lexer.iter_files(map(str, paths)):
-        source = Path(name).read_text()
-        _, spans = lexer.lex(source)
-        chars = list(source)
-        for kind, start, end in spans:
-            if kind == 'comment':
-                chars[start:end] = ['\n' if c == '\n' else ' ' for c in chars[start:end]]
-        modules.update(re.findall(r'^\s*import\s+(Quickshell[\w.]*)\b', ''.join(chars), re.M))
+        modules.update(item.target for item in lexer.import_declarations(Path(name).read_text())
+                       if item.kind == 'module' and item.target.startswith('Quickshell'))
     return modules
 
 

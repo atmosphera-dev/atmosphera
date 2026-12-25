@@ -44,6 +44,20 @@ class CallsTest(unittest.TestCase):
                     failures, _ = calls.check(root, [path], Path('/usr/lib/qt6/qml'))
                     self.assertEqual([failure.split('unknown singleton call ')[1] for failure in failures], expected)
 
+            # An equivalent import checks the same calls and finds the same unknown one.
+            native = '\nQtObject { function f() { %sQuickshell.execDetached([]); %sQuickshell.exec("sh"); } }'
+            shell = '\nQtObject { function f() { %sExample.valid(); %sExample.missing(); } }'
+            for module, body, unknown in (('Quickshell', native, 'Quickshell.exec'), ('qs.Services', shell, 'Example.missing')):
+                for ending, prefix in ((module, ''), (module + ';', ''), (module + ' 1', ''), (module + ' 1.0;', ''),
+                                       (module + '; // why', ''), (module + ' as M', 'M.'), (module + ' 1 as M;', 'M.')):
+                    for before in ('import ', 'import QtQml; import '):
+                        with self.subTest(before=before, ending=ending):
+                            path = root / 'Test.qml'
+                            path.write_text(before + ending + body % (prefix, prefix))
+                            failures, checked = calls.check(root, [path], Path('/usr/lib/qt6/qml'))
+                            self.assertEqual(checked, 2)
+                            self.assertEqual([failure.split('unknown singleton call ')[1] for failure in failures], [prefix + unknown])
+
             javascript = root / 'Test.js'
             javascript.write_text('.import Quickshell 0.1 as Q\nfunction f() { Q.Quickshell.exec("sh"); }\n')
             failures, _ = calls.check(root, [javascript], Path('/usr/lib/qt6/qml'))

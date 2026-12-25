@@ -1,4 +1,5 @@
 """Shared string/comment/template/regex-aware QML and JavaScript lexer."""
+from collections import namedtuple
 import re
 
 REGEX_PRECEDERS = set("(,=:[!&|?{};+-*%<>~^")
@@ -8,6 +9,16 @@ CONTROL_HEADERS = {"if", "while", "for", "with", "switch", "catch"}
 IDENT_START = re.compile(r"[A-Za-z_$]")
 IDENT = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
 NUMBER = re.compile(r"[0-9][A-Za-z0-9_.]*|\.[0-9][A-Za-z0-9_]*")
+
+# One import: kind is "module" (target is its URI) or "path" (target is the quoted
+# text without its quotes). alias is None without "as".
+Import = namedtuple("Import", "kind target alias")
+NAME = r"[A-Za-z_$][A-Za-z0-9_$]*"
+IMPORT_DECLARATION = re.compile(
+    rf"""(?:^|;)[^\S\n]*\.?import(?:
+        \s+(?P<uri>{NAME}(?:\s*\.\s*{NAME})*)(?:\s+[0-9]+(?:\.[0-9]+)?)?
+        |\s*(?P<path>"+)(?:\s+[0-9]+(?:\.[0-9]+)?)?
+    )(?:\s+as\s+(?P<alias>{NAME}))?[^\S\n]*(?=;|\n|\Z)""", re.M | re.X)
 
 
 class Token:
@@ -175,3 +186,28 @@ def lex(src, *, javascript=True):
         code_char(c)
         after_header = closes_header
     return tokens, spans
+
+
+def import_declarations(src, spans=None):
+    """The imports of a QML document or JavaScript file, in source order.
+
+    The single reader for the lint tools, so that an equivalent spelling (version,
+    alias, semicolon, trailing comment, several on a line) can't hide a file from
+    one of them. Imports come before the first brace; import text in a comment,
+    string, regex or template is not one, and neither is a malformed declaration.
+    Pass the spans of an earlier lex() of the same source to avoid lexing it again.
+    """
+    code = list(src)
+    for kind, start, end in lex(src)[1] if spans is None else spans:
+        # A string stays recognizable as one; other text can't complete an import.
+        fill = {"comment": " ", "string": '"'}.get(kind, "#")
+        code[start:end] = ["\n" if char == "\n" else fill for char in src[start:end]]
+    before, brace, _rest = "".join(code).partition("{")
+    header = before + brace  # The brace keeps an unfinished import from ending at the cut.
+    declarations = []
+    for match in IMPORT_DECLARATION.finditer(header):
+        if match["uri"]:
+            declarations.append(Import("module", re.sub(r"\s+", "", match["uri"]), match["alias"]))
+        else:
+            declarations.append(Import("path", src[match.start("path") + 1:match.end("path") - 1], match["alias"]))
+    return declarations
