@@ -87,7 +87,7 @@ Singleton {
 import Quickshell
 Singleton {
   property var availableDiscordClients: []
-  property var availableCodeClients: []
+  property var availableCodeClients: [{ name: "code" }, { name: "codium" }]
   property var availableEmacsClients: []
 }
 ''',
@@ -145,7 +145,7 @@ import runpy
 import sys
 
 pipes = Path(os.environ['THEME_PIPES'])
-held = os.environ['THEME_HOLD'] == '1' and '--sample-stdin' in sys.argv
+held = os.environ['THEME_HOLD'] == 'generation' and '--sample-stdin' in sys.argv
 if held:
     (pipes / 'held').write_text('held')
     (pipes / 'release').read_text()
@@ -154,6 +154,20 @@ try:
 finally:
     if held:
         (pipes / 'done').write_text('done')
+'''
+
+# Holds only the first look for VS Code extensions.
+HELD_LOOK = '''
+import os
+from pathlib import Path
+import runpy
+import sys
+
+look = Path(os.environ['THEME_PIPES']) / 'look'
+if os.environ['THEME_HOLD'] == 'look' and sys.argv[1] == '~/.vscode/extensions' and look.exists():
+    look.read_text()
+    look.unlink()
+runpy.run_path(str(Path(__file__).with_name('production-vscode-helper.py')), run_name='__main__')
 '''
 
 
@@ -175,9 +189,10 @@ def create_shell(root):
         shutil.copy2(path, root / 'Helpers')
     for name in ('Assets/Templates', 'Assets/ColorScheme/MacOS', 'Scripts/python/src/theming'):
         shutil.copytree(ROOT / name, root / name)
-    generator = root / 'Scripts/python/src/theming/template-processor.py'
-    generator.rename(generator.with_name('production-template-processor.py'))
-    generator.write_text(HELD_GENERATOR.lstrip())
+    for name, wrapper in (('template-processor.py', HELD_GENERATOR), ('vscode-helper.py', HELD_LOOK)):
+        script = root / 'Scripts/python/src/theming' / name
+        script.rename(script.with_name('production-' + name))
+        script.write_text(wrapper.lstrip())
     module = root / 'imports/ImvQml'
     module.mkdir(parents=True)
     for name, text in SAMPLER.items():
@@ -222,21 +237,23 @@ class ShellColors(unittest.TestCase):
 
 
 class ThemeOwnership(unittest.TestCase):
-    def run_case(self, case, hold=False):
+    def run_case(self, case, hold='', installed=False):
         require_disk_backed_paths(os.environ.get('TMPDIR', ''))
         with TemporaryDirectory(dir=os.environ['TMPDIR']) as temp:
             root = Path(temp).resolve()
             shell = create_shell(root / 'shell')
             for name in ('home', 'runtime', 'state', 'data', 'xdg-cache', 'pipes'):
                 (root / name).mkdir(mode=0o700)
-            for name in ('held', 'release', 'done', 'hook'):
+            for name in ('held', 'release', 'done', 'hook', 'look'):
                 os.mkfifo(root / 'pipes' / name)
+            if installed:
+                (root / 'home/.vscode/extensions/atmosphera.atmospheratheme-1.0.0').mkdir(parents=True)
             env = dict(os.environ, QT_QPA_PLATFORM='offscreen', HOME=str(root / 'home'),
                        XDG_CONFIG_HOME=str(root / 'home/.config'), XDG_RUNTIME_DIR=str(root / 'runtime'),
                        XDG_CACHE_HOME=str(root / 'xdg-cache'), XDG_STATE_HOME=str(root / 'state'),
                        XDG_DATA_HOME=str(root / 'data'), QML_IMPORT_PATH=str(shell.parent / 'imports'),
                        PYTHONDONTWRITEBYTECODE='1', THEME_CASE=case,
-                       THEME_PIPES=str(root / 'pipes'), THEME_HOLD=str(int(hold)))
+                       THEME_PIPES=str(root / 'pipes'), THEME_HOLD=hold)
             process = subprocess.Popen(['qs', '-p', str(shell), '--no-color'], env=env, text=True,
                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                        start_new_session=True)
@@ -272,16 +289,34 @@ class ThemeOwnership(unittest.TestCase):
         self.run_case('sample')
 
     def test_late_generation_keeps_the_scheme(self):
-        self.run_case('generation', hold=True)
+        self.run_case('generation', hold='generation')
 
     def test_late_generation_keeps_the_scheme_with_app_templates(self):
-        self.run_case('generation-templates', hold=True)
+        self.run_case('generation-templates', hold='generation')
 
     def test_held_wallpaper_hook_still_runs(self):
         self.run_case('hook')
 
     def test_generator_output_lines(self):
         self.run_case('lines')
+
+    def test_editor_installed_later_gets_its_theme(self):
+        self.run_case('editor-installed')
+
+    def test_editor_installed_later_gets_its_theme_from_the_wallpaper(self):
+        self.run_case('editor-installed-wallpaper')
+
+    def test_editor_found_after_the_first_generation_is_themed_once(self):
+        self.run_case('editor-late-look', hold='look', installed=True)
+
+    def test_new_editor_repeats_the_request_a_plugin_made(self):
+        self.run_case('editor-repeat', hold='look', installed=True)
+
+    def test_new_editor_repeats_no_wallpaper_request_once_they_are_off(self):
+        self.run_case('editor-repeat-off', hold='look', installed=True)
+
+    def test_editor_paths(self):
+        self.run_case('editor-paths')
 
 
 if __name__ == '__main__':

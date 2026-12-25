@@ -20,6 +20,9 @@ ShellRoot {
   property var whenSampled: null
   property var whenGenerated: null
   property var whenSaved: null
+  property var whenLooked: null
+  property int generations: 0
+  readonly property string extension: home + "/.vscode/extensions/atmosphera.atmospheratheme-1.0.0"
 
   function check(passed, message) {
     if (passed)
@@ -169,6 +172,111 @@ ShellRoot {
     Settings.data.colorSchemes.useWallpaperColors = false;
   }
 
+  // Call next once a generation has written the editor's theme, missing after each that has not.
+  function awaitEditorTheme(next, missing) {
+    whenGenerated = () => Workers.run(root, ["test", "-s", extension + "/themes/AtmospheraTheme-color-theme.json"], null, result => {
+      console.log("generation " + root.generations + (result.success ? " wrote" : " did not write") + " the editor theme");
+      if (!root.whenGenerated)
+        return;
+      if (!result.success) {
+        missing();
+        return;
+      }
+      root.whenGenerated = null;
+      next();
+    });
+  }
+
+  // Looking again must not theme an editor that has its theme.
+  function checkEditorsSettled() {
+    whenLooked = () => {
+      root.whenLooked = null;
+      root.check(!TemplateProcessor.pendingPredefinedRequest && !TemplateProcessor.pendingWallpaperRequest, "a themed editor asked for another generation");
+      root.pass();
+    };
+    TemplateRegistry.findEditorThemes();
+  }
+
+  function checkInstalledEditor(applyFirstTheme) {
+    enableTemplates(["helix", "code"]);
+    whenGenerated = () => {
+      root.whenGenerated = null;
+      Workers.run(root, ["mkdir", "-p", root.extension], null, result => {
+        root.check(result.success, "could not install the editor extension");
+        root.awaitEditorTheme(root.checkEditorsSettled, () => {});
+        AppThemeService.generate();
+      });
+    };
+    applyFirstTheme();
+  }
+
+  // The first look ends only after the first generation, which knew of no editor.
+  function checkLateLook() {
+    enableTemplates(["helix", "code"]);
+    awaitEditorTheme(() => {
+      root.check(root.generations === 2, "expected one more generation, saw " + root.generations);
+      root.checkEditorsSettled();
+    }, () => root.send("look", () => {}));
+    chooseScheme(() => {});
+  }
+
+  // A plugin asks for colors from its own picture. A new editor gets those, not the shell's.
+  function checkRepeatedRequest() {
+    const requests = [];
+    enableTemplates(["helix", "code"]);
+    whenSampled = ticket => {
+      requests.push(TemplateProcessor._sampling.wallpaper + " " + TemplateProcessor._sampling.mode);
+      ImvSamples.deliver(ticket, root.solidSample());
+    };
+    awaitEditorTheme(() => {
+      root.check(requests.join() === "/plugin/screenshot.png light,/plugin/screenshot.png light", "wrong requests: " + requests.join());
+      root.checkEditorsSettled();
+    }, () => root.send("look", () => {}));
+    TemplateProcessor.processWallpaperColors("/plugin/screenshot.png", "light");
+  }
+
+  function checkNoRepeatWithoutWallpaperColors() {
+    enableTemplates(["helix", "code"]);
+    whenSampled = ticket => ImvSamples.deliver(ticket, root.solidSample());
+    whenGenerated = () => {
+      root.whenGenerated = null;
+      Settings.data.colorSchemes.useWallpaperColors = false;
+      root.whenLooked = () => {
+        root.whenLooked = null;
+        root.check(TemplateProcessor.editorThemePaths().length === 1, "fixture did not find the editor");
+        root.check(!TemplateProcessor.pendingWallpaperRequest, "wallpaper work was repeated without wallpaper colors");
+        root.pass();
+      };
+      root.send("look", () => {});
+    };
+    TemplateProcessor.processWallpaperColors("/plugin/screenshot.png", "light");
+  }
+
+  function checkEditorPaths() {
+    const found = TemplateRegistry.themePathsAfter({
+                                                     success: true,
+                                                     exitCode: 0,
+                                                     stdout: " /b \n\n/a\n"
+                                                   }, []);
+    check(JSON.stringify(found) === '["/a","/b"]', "wrong paths " + JSON.stringify(found));
+    check(TemplateRegistry.themePathsAfter({
+                                             success: false,
+                                             exitCode: 1,
+                                             stdout: ""
+                                           }, found).length === 0, "a removed extension stayed");
+    check(TemplateRegistry.themePathsAfter({
+                                             success: false,
+                                             exitCode: 124,
+                                             stdout: "",
+                                             stderr: "",
+                                             error: "stopped"
+                                           }, found) === found, "a failed look forgot the known extensions");
+    TemplateRegistry.resolvedCodePaths = found;
+    check(TemplateProcessor.isCodeClientEnabled("code") && !TemplateProcessor.isCodeClientEnabled("codium"), "clients do not follow their extensions");
+    check(TemplateProcessor.editorThemePaths().join() === "/a,/b", "wrong editor themes");
+    pass();
+  }
+
   function checkOutputLines() {
     check(TemplateProcessor.shellColorsFrom("Appended GTK3 import") === null, "hook output was read as colors");
     check(TemplateProcessor.shellColorsFrom('{"shellColors":{"mPrimary"') === null, "a broken line was read as colors");
@@ -187,7 +295,16 @@ ShellRoot {
       "generation": checkLateGeneration,
       "generation-templates": checkLateGenerationWithTemplates,
       "hook": checkHeldHook,
-      "lines": checkOutputLines
+      "lines": checkOutputLines,
+      "editor-installed": () => checkInstalledEditor(() => chooseScheme(() => {})),
+      "editor-installed-wallpaper": () => {
+        whenSampled = ticket => ImvSamples.deliver(ticket, root.solidSample());
+        checkInstalledEditor(AppThemeService.generate);
+      },
+      "editor-late-look": checkLateLook,
+      "editor-repeat": checkRepeatedRequest,
+      "editor-repeat-off": checkNoRepeatWithoutWallpaperColors,
+      "editor-paths": checkEditorPaths
     };
     check(cases[scenario], "unknown case " + scenario);
     cases[scenario]();
@@ -206,8 +323,19 @@ ShellRoot {
   Connections {
     target: TemplateProcessor
     function onColorsGenerated() {
+      ++root.generations;
       if (root.whenGenerated)
         root.whenGenerated();
+    }
+  }
+
+  Connections {
+    target: TemplateRegistry
+    ignoreUnknownSignals: true
+    function onEditorThemesFound() {
+      // After the services have reacted to the same look.
+      if (root.whenLooked)
+        Qt.callLater(root.whenLooked);
     }
   }
 

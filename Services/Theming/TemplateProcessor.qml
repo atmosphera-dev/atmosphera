@@ -24,11 +24,15 @@ Singleton {
   // Debounce state for wallpaper processing
   property var pendingWallpaperRequest: null
   property var pendingPredefinedRequest: null
+  // The last request, whoever made it, with wallpaperPath or schemeData as given
+  property var _lastRequest: null
   property var _sampling: null
   property int _sampleTicket: 0
   property string _samplePayload: ""
   // The running generation may still publish wallpaper colors for the shell.
   property bool _wallpaperGeneration: false
+  // Editor themes in the last built configuration, null while they are not wanted
+  property var _editorThemes: null
 
   readonly property var schemeTypes: [
     {
@@ -100,8 +104,10 @@ Singleton {
       wallpaperPath: wallpaperPath,
       mode: mode
     };
+    _lastRequest = pendingWallpaperRequest;
     pendingPredefinedRequest = null;
     debounceTimer.restart();
+    refreshEditorThemes();
   }
 
   function executeWallpaperColors(wallpaperPath, mode) {
@@ -231,8 +237,47 @@ Singleton {
       mode: mode,
       wallpaperPath: wallpaperPath || ""
     };
+    _lastRequest = pendingPredefinedRequest;
     pendingWallpaperRequest = null;
     debounceTimer.restart();
+    refreshEditorThemes();
+  }
+
+  // Extensions come and go while the shell runs, so look whenever a theme is applied.
+  function refreshEditorThemes() {
+    if (isTemplateEnabled("code"))
+      TemplateRegistry.findEditorThemes();
+  }
+
+  function editorThemePaths() {
+    return TemplateRegistry.codeClients.reduce((paths, client) => paths.concat(TemplateRegistry.resolvedCodeClientPaths(client.name)), []);
+  }
+
+  // A queued request will build its configuration from the new paths anyway.
+  function checkEditorThemes() {
+    if (!_editorThemes || pendingWallpaperRequest || pendingPredefinedRequest)
+      return;
+    if (editorThemePaths().some(path => !_editorThemes.includes(path)))
+      repeatLastRequest();
+  }
+
+  // Theme everything again from the same source. A plugin may have chosen another
+  // picture than the shell's wallpaper, so the caller's own request is repeated.
+  function repeatLastRequest() {
+    const request = _lastRequest;
+    if (!request)
+      return;
+    if (request.schemeData)
+      processPredefinedScheme(request.schemeData, request.mode, request.wallpaperPath);
+    else if (Settings.data.colorSchemes.useWallpaperColors)
+      processWallpaperColors(request.wallpaperPath, request.mode);
+  }
+
+  Connections {
+    target: TemplateRegistry
+    function onEditorThemesFound() {
+      root.checkEditorThemes();
+    }
   }
 
   function executePredefinedScheme(schemeData, mode, wallpaperPath) {
@@ -365,7 +410,8 @@ Singleton {
         }
       } else if (app.id === "code") {
         // Handle Code clients specially
-        if (isTemplateEnabled("code")) {
+        _editorThemes = isTemplateEnabled("code") ? editorThemePaths() : null;
+        if (_editorThemes) {
           app.clients.forEach(client => {
             // Check if this specific client is detected
             var resolvedPaths = TemplateRegistry.resolvedCodeClientPaths(client.name);
@@ -422,13 +468,8 @@ Singleton {
   }
 
   function isCodeClientEnabled(clientName) {
-    // Check ProgramCheckerService to see if client is detected
-    for (var i = 0; i < ProgramCheckerService.availableCodeClients.length; i++) {
-      if (ProgramCheckerService.availableCodeClients[i].name === clientName) {
-        return true;
-      }
-    }
-    return false;
+    // An installed theme extension implies the client, also when it came after startup
+    return TemplateRegistry.resolvedCodeClientPaths(clientName).length > 0;
   }
 
   // Get scheme type, defaulting to tonal-spot if not a recognized value
