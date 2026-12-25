@@ -4,6 +4,7 @@ import DBus 1.0
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/CalendarDate.js" as CalendarDate
 import "Calendar/CalendarMonth.js" as Month
 import qs.Commons
 import qs.Services.Location.Calendar
@@ -112,7 +113,8 @@ Singleton {
 
   // Load events and calendars from cache
   function loadFromCache() {
-    if (!_hasFreshEvents && cacheAdapter.cachedEvents && cacheAdapter.cachedEvents.length > 0) {
+    // Rows of an older version count as no cache: the next refresh replaces them
+    if (!_hasFreshEvents && cacheAdapter.cachedEvents && cacheAdapter.cachedEvents.length > 0 && CalendarDate.areComplete(cacheAdapter.cachedEvents)) {
       root.events = cacheAdapter.cachedEvents;
       Logger.d("Calendar", `Loaded ${cacheAdapter.cachedEvents.length} cached event(s)`);
     }

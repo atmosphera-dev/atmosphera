@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 from fixtures.source_delivery import link_or_copy
 from fixtures.event_session import private_session
@@ -95,6 +96,30 @@ def check_units():
     assert [row["end"] - row["start"] for row in rows] == [3600, 3600], rows
     assert [row["allDay"] for row in rows] == [False, False], rows
     check_all_day_rows(rows_for, ICalGLib, calendar)
+    check_skipped_midnight(rows_for, ICalGLib, calendar)
+
+
+def check_skipped_midnight(rows_for, ICalGLib, calendar):
+    """Santiago's clocks go from 23:59 to 01:00 on September 6. That day still ends at the next midnight."""
+    from calendar_rows import next_midnight
+
+    previous = os.environ.get("TZ")
+    os.environ["TZ"] = "America/Santiago"
+    time.tzset()
+    try:
+        first, second, third = (int(datetime(2026, 9, day).timestamp()) for day in (5, 6, 7))
+        assert datetime.fromtimestamp(second).hour == 1, "this day was expected to start at one"
+        assert [next_midnight(first), next_midnight(second)] == [second, third]
+        component = ICalGLib.Component.new_from_string(
+            "BEGIN:VEVENT\r\nUID:skipped\r\nSUMMARY:Skipped\r\nDTSTART;VALUE=DATE:20260906\r\nEND:VEVENT\r\n")
+        rows = [(row["start"], row["end"], row["allDay"]) for row in rows_for(None, [component], calendar, first, third)]
+        assert rows == [(second, third, True)], rows
+    finally:
+        if previous is None:
+            del os.environ["TZ"]
+        else:
+            os.environ["TZ"] = previous
+        time.tzset()
 
 
 def check_all_day_rows(rows_for, ICalGLib, calendar):

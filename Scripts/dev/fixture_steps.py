@@ -25,8 +25,13 @@ def parse_args(description):
     args.shell = args.workspace / 'shell'
     shutil.copytree(args.source, args.shell, ignore=shutil.ignore_patterns('.git', '__pycache__', '*.bak'))
     # The tested source may predate the fixtures.
-    shutil.copy2(FIXTURES / 'FixtureSteps.qml', args.shell / 'Scripts/dev/fixtures/FixtureSteps.qml')
+    place_fixture(args.shell, 'FixtureSteps.qml')
     return args
+
+
+def place_fixture(shell, name):
+    """Put this runner's fixture into the tested copy, so its relative imports are the tested ones."""
+    return Path(shutil.copy2(FIXTURES / name, shell / 'Scripts/dev/fixtures' / name))
 
 
 def write_json(path, value):
