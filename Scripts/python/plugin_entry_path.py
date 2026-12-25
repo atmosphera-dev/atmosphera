@@ -10,6 +10,8 @@ import re
 
 SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+# Spelled out: strip() here and trim() in JavaScript don't agree on what is blank.
+BLANK = re.compile(r"[ \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]*")
 
 
 def relative_path(entry):
@@ -17,7 +19,7 @@ def relative_path(entry):
     if not isinstance(entry, str) or CONTROL.search(entry):
         return None
     path = re.split("[?#]", entry, maxsplit=1)[0]
-    if not path.strip() or path.startswith("/") or SCHEME.match(path) or ".." in path.split("/"):
+    if BLANK.fullmatch(path) or path.startswith("/") or SCHEME.match(path) or ".." in path.split("/"):
         return None
     return Path(path)
 

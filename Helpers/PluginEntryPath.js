@@ -8,6 +8,8 @@
 
 const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 const CONTROL = /[\x00-\x1f\x7f]/;
+// Spelled out: trim() here and strip() in Python don't agree on what is blank.
+const BLANK = /^[ \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]*$/;
 
 // {path, suffix}, or null when the entry doesn't name a file inside the plugin.
 function parse(entry) {
@@ -15,7 +17,7 @@ function parse(entry) {
         return null;
     const end = entry.search(/[?#]/);
     const path = end < 0 ? entry : entry.substring(0, end);
-    if (path.trim() === "" || path.startsWith("/") || SCHEME.test(path) || path.split("/").includes(".."))
+    if (BLANK.test(path) || path.startsWith("/") || SCHEME.test(path) || path.split("/").includes(".."))
         return null;
     return {path: path, suffix: entry.substring(path.length)};
 }
