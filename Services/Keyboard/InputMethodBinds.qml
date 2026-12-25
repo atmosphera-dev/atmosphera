@@ -49,9 +49,9 @@ Singleton {
   property int _watchRetryDelay: 250
   property int _retryDelay: 250
 
-  // Legacy atmosphera-i18n.kdl (see checkLegacy), before and after the raw launch was retired.
+  // Legacy atmosphera-i18n.kdl (see checkLegacy): as first shipped, without the raw launch, and without key repeat.
   readonly property string i18nFile: root.niriDir + "/atmosphera-i18n.kdl"
-  readonly property var _shippedI18nHashes: ["1a6c4aeda09bc15264c7a4c2eb031659bbb100e79d686c9510dd50234a7fdb35", "a3b1e06429bee78bc0930b58ee09cfd18f1765d4e1bad881ad22ab964d6ca40c"]
+  readonly property var _shippedI18nHashes: ["1a6c4aeda09bc15264c7a4c2eb031659bbb100e79d686c9510dd50234a7fdb35", "a3b1e06429bee78bc0930b58ee09cfd18f1765d4e1bad881ad22ab964d6ca40c", "7c00b71417ef3182d4671622abec520ad4ace67f091b321856371867ab7b7b31"]
   readonly property string _titlePrefix: "Input method: "
   // True while the legacy file is present and kept (not converted).
   property bool customI18nFile: false
