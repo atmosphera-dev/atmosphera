@@ -139,13 +139,27 @@ def parse_answer(line, prompt):
 
 
 def trust_after(trust, changed):
-    """Return whose trust the device has after a property change: "none" of ours, "requested" or "own".
+    """Return whose trust the device has after a property change.
 
-    BlueZ doesn't say who set Trusted. Once ours is set, seeing it withdrawn proves that a
-    later one is somebody else's. Two clients setting it at the same time look like one, and
-    that counts as ours: a refused device must not stay trusted, and trusting it again is easy.
+    "none" is none of ours. "requested" is ours without a reply, and "withdrawn" the same
+    after somebody withdrew it. "own" is ours. BlueZ doesn't say who set Trusted. Two clients
+    setting it at the same time look like one, and that counts as ours: a refused device must
+    not stay trusted, and trusting it again is easy.
     """
-    return "none" if trust == "own" and changed.get("Trusted") is False else trust
+    trusted = changed.get("Trusted")
+    if trusted is False:
+        return {"requested": "withdrawn", "own": "none"}.get(trust, trust)
+    return "requested" if trusted and trust == "withdrawn" else trust
+
+
+def trust_confirmed(trust):
+    """Return whose trust it is once BlueZ has replied. It signals its changes before the reply."""
+    return {"requested": "own", "withdrawn": "none"}.get(trust, trust)
+
+
+def leaves_connection(asked, connected, pending):
+    """Whether this attempt made a connection, or asked for one that can still come up."""
+    return asked and bool(connected or pending)
 
 
 def open_system_bus():
@@ -184,6 +198,8 @@ class Pairing:
         self.next_step = None
         self.refused = False
         self.trust = "none"
+        self.link_asked = False
+        self.connect_pending = False
         self.input_buffer = b""
         self.result = 1
 
@@ -284,7 +300,7 @@ class Pairing:
         elif self.phase == "resolving-other" and self.props.get("ServicesResolved"):
             self.trust_device()
         elif self.phase in ("checking-connect", "retrying") and self.props.get("Connected"):
-            self.finish("Connected successfully, we are done here.", 0)
+            self.connected()
 
     def state_received(self, reply, error):
         if not error:
@@ -322,12 +338,15 @@ class Pairing:
     def begin_pair(self):
         self.retry_id = 0
         self.phase = "pairing"
+        self.ask_connection()
         self.call(self.device, DEVICE, "Pair", None, self.pair_finished, DBUS_NO_TIMEOUT)
         return GLib.SOURCE_REMOVE
 
     def pair_finished(self, _reply, error):
         remote_error = Gio.DBusError.get_remote_error(error) if error else None
         if remote_error == BLUEZ + ".Error.InProgress":
+            # Somebody else is pairing the device, so the connection is theirs.
+            self.link_asked = False
             self.phase = "waiting-for-pair"
             self.observe_state()
             if self.phase == "waiting-for-pair":
@@ -367,8 +386,7 @@ class Pairing:
         if error:
             self.finish(f"Could not trust device: {error.message}")
         else:
-            if self.trust == "requested":
-                self.trust = "own"
+            self.trust = trust_confirmed(self.trust)
             log("Connecting...")
             self.connect_device()
 
@@ -384,12 +402,35 @@ class Pairing:
             return
         self.attempts -= 1
         self.phase = "connecting"
+        self.ask_connection()
+        self.connect_pending = True
         self.call(self.device, DEVICE, "Connect", None, self.connect_finished, CALL_TIMEOUT + self.interval_ms)
+
+    def ask_connection(self):
+        """Pair and Connect bring up a connection. One that exists already is not ours to end."""
+        self.link_asked = self.link_asked or not self.props.get("Connected")
+
+    def connected(self):
+        self.stop_timer("retry_id")
+        self.stop_timer("check_id")
+        self.when_answered(self.succeed)
+
+    def succeed(self):
+        """The only successful end: connected, every prompt answered and each answer applied."""
+        self.stop_timer("deadline_id")
+        if self.props.get("Connected"):
+            self.finish("Connected successfully, we are done here.", 0)
+        else:
+            self.retry_connect()
 
     def connect_finished(self, _reply, error):
         remote_error = Gio.DBusError.get_remote_error(error) if error else None
-        if self.props.get("Connected") or remote_error == BLUEZ + ".Error.AlreadyConnected":
-            self.finish("Connected successfully, we are done here.", 0)
+        # Without a reply BlueZ may still be connecting.
+        self.connect_pending = bool(error and not remote_error)
+        if remote_error == BLUEZ + ".Error.AlreadyConnected":
+            self.props["Connected"] = True
+        if self.props.get("Connected"):
+            self.connected()
             return
         self.phase = "checking-connect"
         if not error or remote_error == BLUEZ + ".Error.InProgress":
@@ -543,10 +584,8 @@ class Pairing:
         if self.held:
             self.settle_request(error="Canceled", message="Pairing ended.")
         self.clear_prompt()
-        if self.refused and self.trust != "none" and self.result:
-            # The refused request arrived after Trusted was set.
-            self.cleanup_call(self.device, PROPERTIES, "Set",
-                              GLib.Variant("(ssv)", (DEVICE, "Trusted", GLib.Variant("b", False))))
+        if self.refused:
+            self.take_back()
         if self.registered:
             self.cleanup_call("/org/bluez", MANAGER, "UnregisterAgent", GLib.Variant("(o)", (AGENT_PATH,)))
         self.cancellable.cancel()
@@ -562,6 +601,14 @@ class Pairing:
             self.bus.close_sync(None)
         except GLib.Error as error:
             log(f"Closing BlueZ connection: {error.message}")
+
+    def take_back(self):
+        """Undo what this attempt did before the user refused or didn't answer."""
+        if self.trust != "none":
+            self.cleanup_call(self.device, PROPERTIES, "Set",
+                              GLib.Variant("(ssv)", (DEVICE, "Trusted", GLib.Variant("b", False))))
+        if leaves_connection(self.link_asked, self.props.get("Connected"), self.connect_pending):
+            self.cleanup_call(self.device, DEVICE, "Disconnect")
 
     def cleanup_call(self, path, interface, method, args=None):
         try:

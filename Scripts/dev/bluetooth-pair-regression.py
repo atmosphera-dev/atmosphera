@@ -30,6 +30,7 @@ DEVICE = "org.bluez.Device1"
 AGENT = "org.bluez.Agent1"
 ERROR = "org.bluez.Error."
 OTHER_AGENT = "the desktop's own agent"
+STAGES = ("early", "trusting", "retrusted", "unclaimed", "connected", "dropped", "connecting", "linked", "joined")
 # Codes the fake BlueZ or the user supplies. None may reach a log.
 CODES = ("0123", "456789", "100200", "31415", "271828")
 CONSENT = {
@@ -51,7 +52,7 @@ BLUEZ_XML = """
     <method name="UnregisterAgent"><arg type="o" direction="in"/></method>
   </interface>
   <interface name="org.bluez.Device1">
-    <method name="Pair"/><method name="CancelPairing"/><method name="Connect"/>
+    <method name="Pair"/><method name="CancelPairing"/><method name="Connect"/><method name="Disconnect"/>
   </interface>
   <interface name="org.freedesktop.DBus.Properties">
     <method name="GetAll"><arg type="s" direction="in"/><arg type="a{sv}" direction="out"/></method>
@@ -127,9 +128,14 @@ def check_trust_units(helper):
     after = helper.trust_after
     assert after("own", {"Trusted": False}) == "none"
     assert after("own", {"Trusted": True}) == after("own", {"Paired": False}) == "own"
-    # Before the reply, the signal can be about somebody else's earlier change.
-    assert after("requested", {"Trusted": False}) == "requested"
-    assert after("none", {"Trusted": True}) == "none"
+    assert after("requested", {"Trusted": False}) == after("withdrawn", {"Paired": True}) == "withdrawn"
+    # Before the reply, a new trust can be this one or somebody else's.
+    assert after("withdrawn", {"Trusted": True}) == after("requested", {"Trusted": True}) == "requested"
+    assert after("none", {"Trusted": True}) == after("none", {"Trusted": False}) == "none"
+    assert [helper.trust_confirmed(trust) for trust in ("none", "requested", "withdrawn")] == ["none", "own", "none"]
+    leaves = helper.leaves_connection
+    assert leaves(True, True, False) and leaves(True, None, True)
+    assert not (leaves(False, True, True) or leaves(True, None, False))
 
 
 # Each would accept prompt 1 if its defect were overlooked.
@@ -142,15 +148,27 @@ class MockBlueZ:
     def __init__(self, bus, case):
         self.bus = bus
         self.case = case
-        # "<action>-<kind>" cases hold one consent request; "early" ones finish Pair first,
-        # "trusting" ones get the request while Trusted is being set, and in "retrusted" ones
-        # another client then withdraws that trust and grants its own.
-        self.action, _, kind = case.removeprefix("early-").removeprefix("trusting-").removeprefix("retrusted-").partition("-")
+        # "<action>-<kind>" cases hold one consent request while Pair runs. A stage before that
+        # moves it, or changes what happens around it:
+        #   early       Pair finishes before the answer
+        #   linked      Pair has connected the device
+        #   joined      the device was connected before the attempt
+        #   trusting    it comes while Trusted is being set
+        #   retrusted   then another client withdraws that trust and grants its own
+        #   unclaimed   the same, but it withdraws the trust before the reply
+        #   connecting  it comes while Connect runs
+        #   connected   then Connect succeeds
+        #   dropped     then the connection is lost again
+        self.stage, _, rest = case.partition("-")
+        if self.stage not in STAGES:
+            self.stage, rest = "", case
+        self.action, _, kind = rest.partition("-")
         self.consent = kind if self.action in ACTIONS and kind in CONSENT else None
-        self.early = case.startswith("early-")
-        self.retrusted = case.startswith("retrusted-")
-        self.trusting = self.retrusted or case.startswith("trusting-")
+        self.early = self.stage == "early"
+        self.trusting = self.stage in ("trusting", "retrusted", "unclaimed")
+        self.connecting = self.stage in ("connected", "dropped", "connecting")
         self.trust_reply = None
+        self.connect_reply = None
         self.expected_error = {"cancel": "Canceled", "closed-pin": "Canceled", "invalid-pin": "Rejected",
                                "qml-enter": "Rejected"}.get(case)
         if self.consent:
@@ -174,6 +192,8 @@ class MockBlueZ:
                            "ServicesResolved": GLib.Variant("b", False),
                            "Connected": GLib.Variant("b", False),
                            "Trusted": GLib.Variant("b", False)}
+        if self.stage == "joined":
+            self.properties["Connected"] = GLib.Variant("b", True)
         self.error = None
         self.connect_tries = 0
         node = Gio.DBusNodeInfo.new_for_xml(BLUEZ_XML)
@@ -226,9 +246,11 @@ class MockBlueZ:
             self.pair_request = invocation
             if self.case == "timely-bond":
                 GLib.timeout_add(1000, self.report_bond)
-            elif self.trusting:
+            elif self.trusting or self.connecting:
                 self.pair_success()
             elif self.consent:
+                if self.stage == "linked":
+                    self.set_connected()
                 self.request_agent(*CONSENT[self.consent], self.consented)
             elif self.case == "display":
                 self.request_agent("DisplayPinCode", GLib.Variant("(os)", (DEVICE_PATH, "31415")),
@@ -258,10 +280,20 @@ class MockBlueZ:
             assert self.properties["Trusted"].unpack(), self.trail
             if self.case == "retry" and self.connect_tries == 1:
                 invocation.return_dbus_error("org.bluez.Error.Failed", "Profile temporarily unavailable")
+            elif self.connecting and self.connect_tries == 1:
+                self.connect_reply = invocation
+                self.request_agent(*CONSENT[self.consent], self.consented)
             else:
                 if self.case != "late-device":
                     self.set_connected()
                 invocation.return_value(None)
+        elif method == "Disconnect":
+            self.trail.append(method)
+            self.cancel_pair()
+            self.update("Connected", False)
+            if self.connect_reply:
+                self.connect_reply.return_dbus_error("org.bluez.Error.Failed", "br-connection-canceled")
+            invocation.return_value(None)
         elif method == "UnregisterAgent":
             self.trail.append(method)
             assert args == (self.agent,), args
@@ -351,7 +383,7 @@ class MockBlueZ:
             refused = Gio.DBusError.get_remote_error(error) == ERROR + "Rejected"
         else:
             refused = False
-        went_on = "Connect" in self.trail or ("Trusted" in self.trail and not self.trusting)
+        went_on = not self.connecting and ("Connect" in self.trail or ("Trusted" in self.trail and not self.trusting))
         if not refused or len(self.prompts) != 1 or self.agent_errors or went_on:
             self.error = "The second request disturbed the first"
             self.loop.quit()
@@ -436,11 +468,20 @@ class MockBlueZ:
                 self.write_line(line)
             if self.early:
                 self.pair_success()
+            if self.stage == "unclaimed":
+                self.update("Trusted", False)
             if self.trust_reply:
                 self.trust_reply.return_value(None)
-            if self.retrusted:
+            if self.stage == "retrusted":
                 self.update("Trusted", False)
+            if self.stage in ("retrusted", "unclaimed"):
                 self.update("Trusted", True)
+            if self.stage in ("connected", "dropped"):
+                self.set_connected()
+                self.connect_reply.return_value(None)
+                self.connect_reply = None
+            if self.stage == "dropped":
+                self.update("Connected", False)
             self.request_second()
         elif prompt["kind"] == "pin" and self.case == "cancel":
             self.child.send_signal(signal.SIGTERM)
@@ -530,7 +571,17 @@ def consent_cases():
     yield "trusting-accept-service", 0, start + ["Connect", "UnregisterAgent"]
     for action in ("reject", "eof", "timeout"):
         yield f"trusting-{action}-service", 1, start + ["Untrusted", "UnregisterAgent"]
-    yield "retrusted-reject-service", 1, start + ["UnregisterAgent"]
+    for stage in ("retrusted", "unclaimed"):
+        yield f"{stage}-reject-service", 1, start + ["UnregisterAgent"]
+    start = ["RegisterAgent", "Pair", "Trusted", "Connect", "AuthorizeService"]
+    yield "connected-accept-service", 0, start + ["UnregisterAgent"]
+    for action in ("reject", "eof", "timeout", "signal", "revoke"):
+        yield f"connected-{action}-service", 1, start + ["Untrusted", "Disconnect", "UnregisterAgent"]
+    yield "dropped-accept-service", 0, start + ["Connect", "UnregisterAgent"]
+    yield "connecting-reject-service", 1, start + ["Untrusted", "Disconnect", "UnregisterAgent"]
+    start = ["RegisterAgent", "Pair", "AuthorizeService"]
+    yield "linked-reject-service", 1, start + ["Disconnect", "UnregisterAgent"]
+    yield "joined-reject-service", 1, start + ["UnregisterAgent", "PairOwnerLost"]
 
 
 def check_prompts(service, stdout):
