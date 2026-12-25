@@ -21,7 +21,7 @@ SmartPanel {
 
   // Info panel collapsed by default, view mode persisted in settings
   // Ethernet details UI state (mirrors Wi‑Fi info behavior)
-  property bool ethernetInfoExpanded: false
+  property string expandedEthernetKey: "" // The interface whose details are open
   property bool ethernetDetailsGrid: (Settings.data.network.wifiDetailsViewMode === "grid")
   property int ipVersion: 4
 
@@ -35,7 +35,7 @@ SmartPanel {
       Settings.data.network.networkPanelView = panelViewMode;
     }
     if (panelViewMode === "wifi") {
-      ethernetInfoExpanded = false;
+      expandedEthernetKey = "";
       if (NetworkService.wifiEnabled && !NetworkService.scanningActive) {
         NetworkService.scan();
         NetworkService.refreshActiveWifiDetails();
@@ -45,6 +45,15 @@ SmartPanel {
         NetworkService.refreshActiveEthernetDetails();
       }
     }
+  }
+
+  function toggleEthernetDetails(key) {
+    if (expandedEthernetKey === key) {
+      expandedEthernetKey = "";
+      return;
+    }
+    expandedEthernetKey = key;
+    NetworkService.refreshEthernetDetails(key);
   }
 
   // Effectively visible tracking
@@ -453,6 +462,7 @@ SmartPanel {
                     delegate: NBox {
                       id: ethItem
                       required property var modelData
+                      readonly property var details: modelData?.details ?? ({})
 
                       function getContentColors(defaultColors = [AtmoColor.mSurface, AtmoColor.mOnSurface]) {
                         if (modelData.connected) {
@@ -587,42 +597,20 @@ SmartPanel {
                             colorBorderHover: "transparent"
                             enabled: true
                             visible: NetworkService.ethernetConnected
-                            onClicked: {
-                              if (NetworkService.activeEthernetIf === modelData.ifname && ethernetInfoExpanded) {
-                                ethernetInfoExpanded = false;
-                                return;
-                              }
-                              if (NetworkService.activeEthernetIf !== modelData.ifname) {
-                                NetworkService.activeEthernetIf = modelData.ifname;
-                                NetworkService.activeEthernetDetailsTimestamp = 0;
-                              }
-                              ethernetInfoExpanded = true;
-                              NetworkService.refreshActiveEthernetDetails();
-                            }
+                            onClicked: root.toggleEthernetDetails(modelData.key)
                           }
                         }
 
                         // Click handling without anchors in a Layout-managed item
                         TapHandler {
                           target: ethHeaderRow
-                          onTapped: {
-                            if (NetworkService.activeEthernetIf === modelData.ifname && ethernetInfoExpanded) {
-                              ethernetInfoExpanded = false;
-                              return;
-                            }
-                            if (NetworkService.activeEthernetIf !== modelData.ifname) {
-                              NetworkService.activeEthernetIf = modelData.ifname;
-                              NetworkService.activeEthernetDetailsTimestamp = 0;
-                            }
-                            ethernetInfoExpanded = true;
-                            NetworkService.refreshActiveEthernetDetails();
-                          }
+                          onTapped: root.toggleEthernetDetails(modelData.key)
                         }
 
                         // Inline Ethernet details
                         Rectangle {
                           id: ethInfoInline
-                          visible: ethernetInfoExpanded && NetworkService.activeEthernetIf === modelData.ifname
+                          visible: root.expandedEthernetKey !== "" && root.expandedEthernetKey === modelData?.key
                           Layout.fillWidth: true
                           color: AtmoColor.mSurfaceVariant
                           radius: Style.radiusXS
@@ -684,7 +672,7 @@ SmartPanel {
                                 }
                               }
                               NText {
-                                text: (NetworkService.activeEthernetDetails.ifname && NetworkService.activeEthernetDetails.ifname.length > 0) ? NetworkService.activeEthernetDetails.ifname : (NetworkService.activeEthernetIf || "-")
+                                text: ethItem.details.ifname || "-"
                                 pointSize: Style.fontSizeXS
                                 color: AtmoColor.mOnSurface
                                 Layout.fillWidth: true
@@ -698,13 +686,13 @@ SmartPanel {
                                 MouseArea {
                                   anchors.fill: parent
                                   // Guard against undefined by normalizing to empty strings
-                                  enabled: ((NetworkService.activeEthernetDetails.ifname || "").length > 0) || ((NetworkService.activeEthernetIf || "").length > 0)
+                                  enabled: (ethItem.details.ifname || "").length > 0
                                   hoverEnabled: true
                                   cursorShape: Qt.PointingHandCursor
                                   onEntered: root.panelFeedback?.showTooltip(parent, I18n.tr("tooltips.copy-address"))
                                   onExited: root.panelFeedback?.hideTooltip(parent)
                                   onClicked: {
-                                    const value = (NetworkService.activeEthernetDetails.ifname && NetworkService.activeEthernetDetails.ifname.length > 0) ? NetworkService.activeEthernetDetails.ifname : (NetworkService.activeEthernetIf || "");
+                                    const value = ethItem.details.ifname || "";
                                     if (value.length > 0) {
                                       Quickshell.execDetached(["wl-copy", value]);
                                       root.panelFeedback?.showToast(mainColumn, {
@@ -737,7 +725,7 @@ SmartPanel {
                                 }
                               }
                               NText {
-                                text: NetworkService.activeEthernetDetails.hwAddr || "-"
+                                text: ethItem.details.hwAddr || "-"
                                 pointSize: Style.fontSizeXS
                                 color: AtmoColor.mOnSurface
                                 Layout.fillWidth: true
@@ -749,13 +737,13 @@ SmartPanel {
 
                                 MouseArea {
                                   anchors.fill: parent
-                                  enabled: (NetworkService.activeEthernetDetails.hwAddr || "").length > 0
+                                  enabled: (ethItem.details.hwAddr || "").length > 0
                                   hoverEnabled: true
                                   cursorShape: Qt.PointingHandCursor
                                   onEntered: root.panelFeedback?.showTooltip(parent, I18n.tr("tooltips.copy-address"))
                                   onExited: root.panelFeedback?.hideTooltip(parent)
                                   onClicked: {
-                                    const value = NetworkService.activeEthernetDetails.hwAddr || "";
+                                    const value = ethItem.details.hwAddr || "";
                                     if (value.length > 0) {
                                       Quickshell.execDetached(["wl-copy", value]);
                                       root.panelFeedback?.showToast(mainColumn, {
@@ -788,7 +776,7 @@ SmartPanel {
                                 }
                               }
                               NText {
-                                text: (NetworkService.activeEthernetDetails.speed && NetworkService.activeEthernetDetails.speed.length > 0) ? NetworkService.activeEthernetDetails.speed : "-"
+                                text: (ethItem.details.speed && ethItem.details.speed.length > 0) ? ethItem.details.speed : "-"
                                 pointSize: Style.fontSizeXS
                                 color: AtmoColor.mOnSurface
                                 Layout.fillWidth: true
@@ -822,7 +810,7 @@ SmartPanel {
                                 }
                               }
                               NText {
-                                text: root.ipVersion === 4 ? (NetworkService.activeEthernetDetails.ipv4 || "-") : ((NetworkService.activeEthernetDetails.ipv6 || []).join(", ") || "-")
+                                text: root.ipVersion === 4 ? (ethItem.details.ipv4 || "-") : ((ethItem.details.ipv6 || []).join(", ") || "-")
                                 pointSize: Style.fontSizeXS
                                 color: AtmoColor.mOnSurface
                                 Layout.fillWidth: true
@@ -835,13 +823,13 @@ SmartPanel {
                                 // Click-to-copy Ethernet IP address
                                 MouseArea {
                                   anchors.fill: parent
-                                  enabled: root.ipVersion === 4 ? (NetworkService.activeEthernetDetails.ipv4 || "").length > 0 : (NetworkService.activeEthernetDetails.ipv6 || []).length > 0
+                                  enabled: root.ipVersion === 4 ? (ethItem.details.ipv4 || "").length > 0 : (ethItem.details.ipv6 || []).length > 0
                                   hoverEnabled: true
                                   cursorShape: Qt.PointingHandCursor
                                   onEntered: root.panelFeedback?.showTooltip(parent, I18n.tr("tooltips.copy-address"))
                                   onExited: root.panelFeedback?.hideTooltip(parent)
                                   onClicked: {
-                                    const value = root.ipVersion === 4 ? (NetworkService.activeEthernetDetails.ipv4 || "") : ((NetworkService.activeEthernetDetails.ipv6 || []).join(", ") || "");
+                                    const value = root.ipVersion === 4 ? (ethItem.details.ipv4 || "") : ((ethItem.details.ipv6 || []).join(", ") || "");
                                     if (value.length > 0) {
                                       Quickshell.execDetached(["wl-copy", value]);
                                       root.panelFeedback?.showToast(mainColumn, {
@@ -878,7 +866,7 @@ SmartPanel {
                                 }
                               }
                               NText {
-                                text: root.ipVersion === 4 ? ((NetworkService.activeEthernetDetails.dns4 || []).join(", ") || "-") : ((NetworkService.activeEthernetDetails.dns6 || []).join(", ") || "-")
+                                text: root.ipVersion === 4 ? ((ethItem.details.dns4 || []).join(", ") || "-") : ((ethItem.details.dns6 || []).join(", ") || "-")
                                 pointSize: Style.fontSizeXS
                                 color: AtmoColor.mOnSurface
                                 Layout.fillWidth: true
@@ -891,13 +879,13 @@ SmartPanel {
                                 // Click-to-copy Ethernet DNS
                                 MouseArea {
                                   anchors.fill: parent
-                                  enabled: root.ipVersion === 4 ? (NetworkService.activeEthernetDetails.dns4 || []).length > 0 : (NetworkService.activeEthernetDetails.dns6 || []).length > 0
+                                  enabled: root.ipVersion === 4 ? (ethItem.details.dns4 || []).length > 0 : (ethItem.details.dns6 || []).length > 0
                                   hoverEnabled: true
                                   cursorShape: Qt.PointingHandCursor
                                   onEntered: root.panelFeedback?.showTooltip(parent, I18n.tr("tooltips.copy-address"))
                                   onExited: root.panelFeedback?.hideTooltip(parent)
                                   onClicked: {
-                                    const value = root.ipVersion === 4 ? ((NetworkService.activeEthernetDetails.dns4 || []).join(", ") || "") : ((NetworkService.activeEthernetDetails.dns6 || []).join(", ") || "");
+                                    const value = root.ipVersion === 4 ? ((ethItem.details.dns4 || []).join(", ") || "") : ((ethItem.details.dns6 || []).join(", ") || "");
                                     if (value.length > 0) {
                                       Quickshell.execDetached(["wl-copy", value]);
                                       root.panelFeedback?.showToast(mainColumn, {
@@ -934,7 +922,7 @@ SmartPanel {
                                 }
                               }
                               NText {
-                                text: root.ipVersion === 4 ? (NetworkService.activeEthernetDetails.gateway4 || "-") : ((NetworkService.activeEthernetDetails.gateway6 || []).join(", ") || "-")
+                                text: root.ipVersion === 4 ? (ethItem.details.gateway4 || "-") : ((ethItem.details.gateway6 || []).join(", ") || "-")
                                 pointSize: Style.fontSizeXS
                                 color: AtmoColor.mOnSurface
                                 Layout.fillWidth: true
@@ -947,13 +935,13 @@ SmartPanel {
                                 // Click-to-copy Ethernet Gateway
                                 MouseArea {
                                   anchors.fill: parent
-                                  enabled: root.ipVersion === 4 ? (NetworkService.activeEthernetDetails.gateway4 || "").length > 0 : (NetworkService.activeEthernetDetails.gateway6 || []).length > 0
+                                  enabled: root.ipVersion === 4 ? (ethItem.details.gateway4 || "").length > 0 : (ethItem.details.gateway6 || []).length > 0
                                   hoverEnabled: true
                                   cursorShape: Qt.PointingHandCursor
                                   onEntered: root.panelFeedback?.showTooltip(parent, I18n.tr("tooltips.copy-address"))
                                   onExited: root.panelFeedback?.hideTooltip(parent)
                                   onClicked: {
-                                    const value = root.ipVersion === 4 ? (NetworkService.activeEthernetDetails.gateway4 || "") : ((NetworkService.activeEthernetDetails.gateway6 || []).join(", ") || "");
+                                    const value = root.ipVersion === 4 ? (ethItem.details.gateway4 || "") : ((ethItem.details.gateway6 || []).join(", ") || "");
                                     if (value.length > 0) {
                                       Quickshell.execDetached(["wl-copy", value]);
                                       root.panelFeedback?.showToast(mainColumn, {

@@ -60,6 +60,8 @@ Helpers/PowerProfileChoices.js
 Helpers/PortalPaths.js
 Helpers/ProgramCheckRun.js
 Helpers/QtObj2JS.js
+Helpers/RadioState.js
+Helpers/RfkillQueue.js
 Helpers/SettingsDefaults.js
 Helpers/SettingsDraftEditor.js
 Helpers/SettingsListCommands.js
@@ -127,6 +129,7 @@ Services/Networking/NmProfile.qml
 Services/Networking/NmReadRetry.qml
 Services/Networking/NmSsid.js
 Services/Networking/NmState.qml
+Services/Networking/RfkillService.qml
 Services/Plugins/InstalledPluginReader.qml
 Services/Plugins/PluginContract.js
 Services/Plugins/PluginEntryProperties.qml

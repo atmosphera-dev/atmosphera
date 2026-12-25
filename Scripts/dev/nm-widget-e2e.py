@@ -70,15 +70,13 @@ def dns_wire(addresses):
 def retired_delegate_warning(line):
     """Known warnings from the unchanged delegates during NM owner loss."""
     return bool(re.search(
-        r"@Modules/Panels/(?:"
-        r"Settings/Tabs/Connections/WifiSubTab\.qml\[(?:688|725|751):-1\]|"
-        r"Network/NetworkPanel\.qml\[626:-1\]): TypeError: "
-        r"(?:Cannot read property '(?:connected|ssid|signal|ifname)' of undefined|"
+        r"@Modules/Panels/Settings/Tabs/Connections/WifiSubTab\.qml\[(?:688|725|751):-1\]: TypeError: "
+        r"(?:Cannot read property '(?:connected|ssid|signal)' of undefined|"
         r"Value is undefined and could not be converted to an object)$", line))
 
 
 def retired_delegate_warning_canaries():
-    assert retired_delegate_warning(
+    assert not retired_delegate_warning(
         "@Modules/Panels/Network/NetworkPanel.qml[626:-1]: TypeError: Cannot read property 'ifname' of undefined")
     assert retired_delegate_warning(
         "@Modules/Panels/Settings/Tabs/Connections/WifiSubTab.qml[751:-1]: "

@@ -1,0 +1,285 @@
+import QtQuick
+import Quickshell
+import "Helpers/OwnedProcess.js" as Children
+import "Services/Networking"
+import "Mocks"
+
+// Airplane mode and its notices, from what NetworkManager and BlueZ report.
+Scope {
+  QtObject {
+    id: adapter
+    property string dbusPath: "/org/bluez/hci0"
+    property int state: 1
+    property bool enabled: true
+    property var devices: null
+  }
+
+  readonly property var airplaneOn: ["toast.airplane-mode.title", "common.enabled", "plane"]
+  readonly property var airplaneOff: ["toast.airplane-mode.title", "common.disabled", "plane-off"]
+  readonly property var wifiOff: ["common.wifi", "common.disabled", "wifi-off"]
+  readonly property var bluetoothOff: ["common.bluetooth", "common.disabled", "bluetooth-off"]
+
+  function wifi(on) {
+    NmState.manager = on === null ? {} : {WirelessEnabled: on};
+  }
+
+  function bluetooth(state) {
+    SystemBus.deliver(adapter.dbusPath, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+                      ["org.bluez.Adapter1", {Powered: state === 1}, []]);
+    adapter.enabled = state === 1;
+    adapter.state = state;
+  }
+
+  // Let everything that waits for quiet run, then see what the user was told.
+  function told() {
+    Clock.expire();
+    return ToastService.take();
+  }
+
+  // Everything still waiting ends well. Returns the radio commands in the order they ran.
+  function runCommands() {
+    const ran = [];
+    while (Children.started.length) {
+      const child = Children.take();
+      ran.push(child.command.slice(-2).join(" "));
+      Children.finish(child);
+    }
+    return ran;
+  }
+
+  function powerRequests() {
+    return SystemBus.calls.filter(call => call.request.member === "Set").map(call => call.request.arguments[2].value);
+  }
+
+  // Bluetooth is blocked, the user turns it on, and the unblock has started but not ended.
+  function unblockUnderWay() {
+    begin();
+    bluetooth(4);
+    told();
+    SystemBus.calls = [];
+    BluetoothService.setBluetoothEnabled(true);
+    return Children.take();
+  }
+
+  function begin() {
+    // These also start both services the first time.
+    NetworkService.scanningActive = false;
+    BluetoothService.retirePowerRequest();
+    runCommands();
+    Detached.commands = [];
+    Hardware.adapter = null; // Ends what BlueZ still owes an answer for.
+    Hardware.adapter = adapter;
+    wifi(true);
+    bluetooth(1);
+    told();
+    Trace.expect(NetworkService.airplaneModeEnabled, false);
+  }
+
+  readonly property var cases: ({
+    "Bluetooth first, then Wi-Fi": () => {
+      begin();
+      bluetooth(4);
+      wifi(false);
+      Trace.expect(NetworkService.airplaneModeEnabled, true);
+      Trace.expect(told(), [airplaneOn]);
+    },
+    "Wi-Fi first, then Bluetooth": () => {
+      begin();
+      wifi(false);
+      bluetooth(4);
+      Trace.expect(NetworkService.airplaneModeEnabled, true);
+      Trace.expect(told(), [airplaneOn]);
+    },
+    "Wi-Fi alone ends it": () => {
+      begin();
+      wifi(false);
+      bluetooth(4);
+      told();
+      wifi(true);
+      Trace.expect(NetworkService.airplaneModeEnabled, false);
+      Trace.expect(told(), [airplaneOff]);
+    },
+    "Bluetooth alone ends it": () => {
+      begin();
+      wifi(false);
+      bluetooth(4);
+      told();
+      bluetooth(0);
+      Trace.expect(NetworkService.airplaneModeEnabled, false);
+      Trace.expect(told(), [airplaneOff]);
+    },
+    "one radio off is only that radio": () => {
+      begin();
+      wifi(false);
+      Trace.expect(told(), [wifiOff]);
+      begin();
+      bluetooth(0);
+      Trace.expect(told(), [bluetoothOff]);
+      Trace.expect(NetworkService.airplaneModeEnabled, false);
+    },
+    "a NetworkManager restart is not a change": () => {
+      begin();
+      wifi(null);
+      bluetooth(4);
+      Trace.expect(NetworkService.airplaneModeEnabled, false);
+      Trace.expect(told(), [bluetoothOff]);
+      wifi(true);
+      Trace.expect(told(), []);
+    },
+    "it stays on while NetworkManager restarts": () => {
+      begin();
+      wifi(false);
+      bluetooth(4);
+      told();
+      wifi(null);
+      Trace.expect(NetworkService.airplaneModeEnabled, true);
+      Trace.expect(told(), []);
+      Trace.expect(NetworkService.airplaneModeEnabled, true);
+      wifi(false);
+      Trace.expect(NetworkService.airplaneModeEnabled, true);
+      Trace.expect(told(), []);
+      wifi(null);
+      bluetooth(0);
+      Trace.expect(NetworkService.airplaneModeEnabled, false);
+      Trace.expect(told(), [airplaneOff]);
+    },
+    "it stays on when NetworkManager leaves right after": () => {
+      begin();
+      bluetooth(4);
+      wifi(false);
+      wifi(null);
+      Trace.expect(NetworkService.airplaneModeEnabled, true);
+    },
+    "Bluetooth isn't turned on in airplane mode, whoever asks": () => {
+      begin();
+      wifi(false);
+      bluetooth(4);
+      SystemBus.calls = [];
+      BluetoothService.setBluetoothEnabled(true);
+      Trace.expect(runCommands(), []);
+      Trace.expect(powerRequests(), []);
+      wifi(true);
+      BluetoothService.setBluetoothEnabled(true);
+      Trace.expect(runCommands(), ["unblock bluetooth"]);
+    },
+    "it stays off while Bluetooth turns on": () => {
+      begin();
+      wifi(false);
+      bluetooth(4);
+      told();
+      const seen = [];
+      const watch = () => seen.push(NetworkService.airplaneModeEnabled);
+      NetworkService.airplaneModeEnabledChanged.connect(watch);
+      for (const state of [0, 2, 1])
+        bluetooth(state);
+      NetworkService.airplaneModeEnabledChanged.disconnect(watch);
+      Trace.expect(seen, [false]);
+    },
+    "Wi-Fi that comes back is scanned": () => {
+      begin();
+      wifi(false);
+      bluetooth(4);
+      told();
+      NetworkService.scanningActive = false;
+      NmState.scans = [];
+      wifi(true);
+      told();
+      Trace.expect(NmState.scans.length, 1);
+    },
+    "airplane mode runs after an unblock under way, and ends its request": () => {
+      const unblock = unblockUnderWay();
+      Trace.expect(unblock.command.slice(-2), ["unblock", "bluetooth"]);
+      NetworkService.setAirplaneMode(true);
+      Trace.expect(Children.started.length, 0);
+      Trace.expect(Detached.commands, []);
+      Children.finish(unblock);
+      Trace.expect(runCommands(), ["block all"]);
+      told();
+      Trace.expect(powerRequests(), []);
+    },
+    "only the last of the waiting airplane requests runs": () => {
+      const unblock = unblockUnderWay();
+      for (const on of [true, false, true])
+        NetworkService.setAirplaneMode(on);
+      Children.finish(unblock);
+      Trace.expect(runCommands(), ["block all"]);
+    },
+    "a command that fails doesn't hold up the next": () => {
+      const unblock = unblockUnderWay();
+      NetworkService.setAirplaneMode(true);
+      Children.finish(unblock, "Child failed to start");
+      Trace.expect(runCommands(), ["block all"]);
+    },
+    "airplane mode counts while its block waits and while it runs": () => {
+      const unblock = unblockUnderWay();
+      NetworkService.setAirplaneMode(true);
+      BluetoothService.setBluetoothEnabled(true);
+      Children.finish(unblock);
+      const block = Children.take();
+      Trace.expect(block.command.slice(-2), ["block", "all"]);
+      BluetoothService.setBluetoothEnabled(true);
+      Trace.expect(NetworkService.airplaneModeEnabled, false);
+      Children.finish(block);
+      Trace.expect(runCommands(), []);
+      bluetooth(0);
+      Trace.expect(powerRequests(), []);
+    },
+    "a block that fails no longer counts": () => {
+      const unblock = unblockUnderWay();
+      NetworkService.setAirplaneMode(true);
+      Children.finish(unblock);
+      Children.finish(Children.take(), "Child failed");
+      BluetoothService.setBluetoothEnabled(true);
+      Trace.expect(runCommands(), ["unblock bluetooth"]);
+    },
+    "leaving airplane mode, then Bluetooth, runs in that order": () => {
+      begin();
+      wifi(false);
+      bluetooth(4);
+      told();
+      SystemBus.calls = [];
+      NetworkService.setAirplaneMode(false);
+      BluetoothService.setBluetoothEnabled(true);
+      Trace.expect(NetworkService.airplaneModeEnabled, true);
+      Trace.expect(runCommands(), ["unblock all", "unblock bluetooth"]);
+      bluetooth(0);
+      Trace.expect(powerRequests(), [true]);
+    },
+    "a waiting unblock that nobody wants any more never starts": () => {
+      const retire = [() => BluetoothService.setBluetoothEnabled(false), () => Hardware.adapter = null,
+                      () => BluetoothService.bluezOwnerChanged(false)];
+      for (const change of retire) {
+        const unblock = unblockUnderWay();
+        BluetoothService.setBluetoothEnabled(true);
+        change();
+        Children.finish(unblock);
+        Trace.expect(runCommands(), []);
+      }
+    },
+    "leaving airplane mode also serves the Bluetooth request that waits": () => {
+      const unblock = unblockUnderWay();
+      BluetoothService.setBluetoothEnabled(true);
+      NetworkService.setAirplaneMode(false);
+      Children.finish(unblock);
+      Trace.expect(runCommands(), ["unblock all"]);
+      bluetooth(0);
+      Trace.expect(powerRequests(), [true]);
+    }
+  })
+
+  Component.onCompleted: Qt.callLater(function () {
+    let failed = 0;
+    for (const name in cases) {
+      try {
+        cases[name]();
+        console.info("ok:", name);
+      } catch (error) {
+        failed++;
+        console.error("FAILED:", name, "-", String(error));
+      }
+    }
+    if (!failed)
+      console.info("PASS lease-radio-airplane");
+    Qt.exit(failed ? 1 : 0);
+  })
+}
