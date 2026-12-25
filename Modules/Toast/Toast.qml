@@ -16,13 +16,15 @@ Item {
   property string actionLabel: ""
   property var actionCallback: null
   property bool dismissBeforeAction: false
+  // Room its host has for the card, without the shadow.
+  property real availableWidth: Infinity
   readonly property real initialScale: 0.7
 
   signal hidden
 
   readonly property real surfaceAlpha: AtmoColor.effectiveOpacity(Settings.data.notifications.backgroundOpacity)
   readonly property bool isCompact: Settings.data.notifications?.density === "compact"
-  readonly property int notificationWidth: Math.round((isCompact ? 320 : 440) * Style.uiScaleRatio)
+  readonly property int notificationWidth: Math.min(Math.round((isCompact ? 320 : 440) * Style.uiScaleRatio), availableWidth)
   readonly property int shadowPadding: Style.shadowBlurMax + Style.marginL
 
   width: notificationWidth + shadowPadding * 2
@@ -293,6 +295,7 @@ Item {
 
     // Icon
     AtmoIcon {
+      id: typeIcon
       icon: if (root.icon !== "") {
               return root.icon;
             } else if (type === "warning") {
@@ -348,6 +351,8 @@ Item {
         text: root.actionLabel
         visible: root.actionLabel.length > 0 && root.actionCallback !== null
         Layout.topMargin: Style.marginXS
+        Layout.maximumWidth: Math.max(0, contentLayout.width - typeIcon.width - contentLayout.spacing)
+        clip: width >= Layout.maximumWidth
         fontSize: Style.fontSizeS
         backgroundColor: AtmoColor.mPrimary
         textColor: hovered ? AtmoColor.mOnHover : AtmoColor.mOnPrimary

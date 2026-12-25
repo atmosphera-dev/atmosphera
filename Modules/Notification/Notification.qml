@@ -5,6 +5,7 @@ import Quickshell
 import Quickshell.Services.Notifications
 import Quickshell.Wayland
 import Quickshell.Widgets
+import "../../Helpers/ViewportGeometry.js" as ViewportGeometry
 import qs.Commons
 import qs.Services.System
 import qs.Widgets
@@ -134,7 +135,8 @@ Variants {
 
       readonly property real surfaceAlpha: AtmoColor.effectiveOpacity(Settings.data.notifications.backgroundOpacity)
       readonly property bool isCompact: Settings.data.notifications.density === "compact"
-      readonly property int notifWidth: Math.round((isCompact ? 320 : 440) * Style.uiScaleRatio)
+      readonly property int notifWidth: Math.min(Math.round((isCompact ? 320 : 440) * Style.uiScaleRatio), availableWidth)
+      readonly property real availableWidth: ViewportGeometry.availableExtent(notifWindow.screen?.width, barOffsetLeft + (isLeft ? Style.marginM : 0), barOffsetRight + (isRight ? Style.marginM : 0), isCentered)
       readonly property int shadowPadding: Style.shadowBlurMax + Style.marginL
 
       // Calculate bar and frame offsets for each edge separately
@@ -760,6 +762,8 @@ Variants {
                           hoverColor: AtmoColor.mHover
                           outlined: false
                           implicitHeight: 24
+                          width: Math.min(implicitWidth, parent.width)
+                          clip: width >= parent.width
                           onClicked: {
                             card.runAction(actionData.identifier, false);
                           }

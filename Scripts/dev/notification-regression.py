@@ -18,7 +18,7 @@ from fixtures.event_session import private_session
 from plugin_core_probe import copy_shell_tree
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures/notifications"
-CASES = ("units", "actions", "intents", "new-output", "opacity", "durations")
+CASES = ("units", "actions", "intents", "new-output", "opacity", "durations", "small-screen")
 FAILURES = ("NOTIFICATION_FAIL", "Binding loop detected")
 
 
