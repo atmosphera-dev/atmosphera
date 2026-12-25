@@ -33,7 +33,8 @@ FIXTURE = ROOT / 'Scripts/dev/fixtures/filechooser-reliability.qml'
 DEADLINE = 20
 
 # Chooser workers all start through `timeout`. This stands in for it on PATH and
-# keeps the finished result of a held kind back until the case releases it.
+# keeps the finished result of a held kind back until the case releases it. A
+# slow kind takes longer than the browser's interval between health checks.
 HOLDER = r'''#!/usr/bin/env bash
 case "$*" in
   *"any(e.name.startswith"*) kind=folder ;;
@@ -41,6 +42,7 @@ case "$*" in
   *"os.path.isabs(p) and os.path.isdir(p)"*) kind=remembered ;;
   *) exec /usr/bin/timeout "$@" ;;
 esac
+[ -e "$RELIABILITY_HOLD/$kind.slow" ] && sleep 2.5
 [ -e "$RELIABILITY_HOLD/$kind" ] || exec /usr/bin/timeout "$@"
 output=$(/usr/bin/timeout "$@"; printf 'x%s' "$?")
 : > "$RELIABILITY_HOLD/$kind.held.$$"
@@ -210,6 +212,15 @@ class Chooser:
         found = eventually(lambda: sorted(self.hold_dir.glob(f'{kind}.held.*')), lambda rows: len(rows) >= count,
                            f'{count} held {kind} worker(s)')
         return [int(path.name.rsplit('.', 1)[1]) for path in found]
+
+    def held_for(self, kind, argument):
+        """Wait for the held worker that was started with this exact argument."""
+        def arguments():
+            found = []
+            for pid in (path.name.rsplit('.', 1)[1] for path in self.hold_dir.glob(f'{kind}.held.*')):
+                found += Path(f'/proc/{pid}/cmdline').read_text().split('\0')
+            return found
+        eventually(arguments, lambda found: argument in found, f'a held {kind} worker for {argument}')
 
     def release(self, kind):
         """Let held workers finish and wait until the shell has heard from each."""
@@ -410,6 +421,185 @@ class Memory(ReliabilityCase):
         self.chooser.wait('FileChooserMemory.savePending', False)
         self.assertEqual(self.chooser.run('FileChooserMemory.saveError'), '')
         self.assertEqual(self.stored()['appFolders'], {'one': first})
+
+
+class Browser(ReliabilityCase):
+    """Navigation, health checks and publication (rows 43, 44, 144 and 145)."""
+
+    def start(self, folder, **options):
+        self.chooser.start_shell()
+        self.chooser.open(current_folder=folder, **options)
+        self.chooser.ready()
+        self.chooser.run('root.watch(root.request.browser)')
+
+    def state(self):
+        return self.chooser.run('[root.request.browser.status, root.request.browser.currentPath, '
+                                'root.names(root.request.browser)]')
+
+    def health_check(self):
+        """One health check that started after this call has been answered."""
+        self.chooser.hold('folder')
+        self.chooser.held('folder')
+        self.chooser.release('folder')
+
+    def test_a_recovered_folder_accepts_operations_again(self):
+        folder = self.folder('locked', 'one.txt')
+        self.addCleanup(os.chmod, folder, 0o755)
+        self.start(folder)
+        os.chmod(folder, 0)
+        self.chooser.wait('root.request.browser.status', 'error')
+        self.assertNotEqual(self.chooser.run('root.request.browser.errorText'), '')
+        self.assertFalse(self.chooser.run('root.request.browser.operations.available'))
+        os.chmod(folder, 0o755)
+        self.chooser.ready()
+        self.assertEqual(self.state(), ['ready', folder, ['one.txt']])
+        self.assertEqual(self.chooser.run('root.request.browser.errorText'), '')
+        self.chooser.run('root.request.browser.createFolder("made")')
+        eventually(lambda: Path(folder, 'made').is_dir(), bool, 'the new folder')
+
+    def test_checks_slower_than_their_interval_still_report(self):
+        folder = self.folder('slow', 'one.txt')
+        self.addCleanup(os.chmod, folder, 0o755)
+        self.start(folder)
+        (self.chooser.hold_dir / 'folder.slow').touch()
+        os.chmod(folder, 0)
+        self.chooser.wait('root.request.browser.status', 'error')
+        os.chmod(folder, 0o755)
+        self.chooser.ready()
+
+    def test_a_late_check_of_the_previous_folder_is_ignored(self):
+        old, new = self.folder('old', 'old.txt'), self.folder('new', 'new.txt')
+        self.addCleanup(os.chmod, old, 0o755)
+        self.start(old)
+        self.chooser.hold('folder')
+        os.chmod(old, 0)
+        self.chooser.held('folder')
+        self.chooser.run(f'root.request.browser.navigate({json.dumps(new)})')
+        self.chooser.held('folder', 2)
+        self.chooser.release('folder')
+        self.chooser.ready()
+        self.assertEqual(self.state(), ['ready', new, ['new.txt']])
+        self.assertNotIn('error', self.chooser.run('root.statuses'))
+
+    def test_a_healthy_folder_does_not_hide_a_refused_navigation(self):
+        folder = self.folder('here', 'one.txt')
+        self.start(folder)
+        self.chooser.run(f'root.request.browser.navigate({json.dumps(folder + "/missing")})')
+        self.chooser.wait('root.request.browser.status', 'error')
+        self.health_check()
+        self.assertEqual(self.state(), ['error', folder, ['one.txt']])
+        self.assertNotEqual(self.chooser.run('root.request.browser.errorText'), '')
+
+    def test_a_folder_lost_after_its_check_settles_and_keeps_the_old_one(self):
+        folder, other = self.folder('here', 'one.txt'), self.folder('other', 'two.txt')
+        lost = self.folder('here/lost')
+        self.start(folder)
+        self.chooser.hold('folder')
+        self.chooser.run(f'root.request.browser.navigate({json.dumps(lost)})')
+        self.chooser.held_for('folder', lost)
+        os.rmdir(lost)
+        self.chooser.release('folder')
+        self.chooser.wait('root.request.browser.status', 'error')
+        self.chooser.wait('root.names(root.request.browser)', ['one.txt'])
+        self.assertEqual(self.chooser.run('root.request.browser.currentPath'), folder)
+        self.chooser.run(f'root.request.browser.navigate({json.dumps(other)})')
+        self.chooser.ready()
+        self.assertEqual(self.state(), ['ready', other, ['two.txt']])
+
+    def test_a_deleted_folder_moves_to_its_parent(self):
+        folder = self.folder('outer/inner')
+        self.start(folder)
+        os.rmdir(folder)
+        self.chooser.wait('root.request.browser.currentPath', str(Path(folder).parent))
+        self.chooser.ready()
+        self.assertNotEqual(self.chooser.run('root.request.browser.errorText'), '')
+
+    def test_path_rows_and_history_change_together(self):
+        first, second = self.folder('per%20cent \u00e9', 'a.txt', 'b.txt'), self.folder('second', 'c.txt')
+        self.start(first)
+        self.chooser.run("""(() => {
+          var browser = root.request.browser;
+          root.published = [];
+          browser.currentPathChanged.connect(() => root.published.push([browser.currentPath, root.names(browser)]));
+        })()""")
+        self.chooser.run('root.request.selection.click(1, Qt.NoModifier)')
+        for step, path, rows in ((f'navigate({json.dumps(second)})', second, ['c.txt']),
+                                 ('back()', first, ['a.txt', 'b.txt']), ('forward()', second, ['c.txt']),
+                                 ('back()', first, ['a.txt', 'b.txt'])):
+            self.chooser.run(f'root.request.browser.{step}')
+            self.chooser.wait('root.request.browser.currentPath', path)
+            self.chooser.ready()
+            self.assertEqual(self.state(), ['ready', path, rows])
+        self.assertEqual(self.chooser.run('root.request.selection.selectedPaths'), [first + '/b.txt'])
+        self.assertEqual(self.chooser.run('[root.request.browser.canBack, root.request.browser.canForward]'), [False, True])
+        own = {first: ['a.txt', 'b.txt'], second: ['c.txt']}
+        for path, rows in self.chooser.run('root.published'):
+            self.assertIn(rows, ([], own[path]), 'rows of another folder were published')
+
+    def preview_a_note(self):
+        folder = self.folder('replaced', '.first', 'note.txt', 'other.txt', '.zlast')
+        self.start(folder)
+        self.chooser.run('root.show()')
+        self.chooser.wait('!!root.window')
+        self.chooser.run('root.request.selection.click(0, Qt.NoModifier)')
+        self.chooser.run('root.find(root.window.contentItem, item => typeof item.openFrom === "function")'
+                         '.openFrom(Qt.rect(0, 0, 10, 10))')
+        self.chooser.wait('root.window.preview.text', 'note.txt in replaced\n')
+        return Path(folder, 'note.txt'), self.chooser.run('root.request.browser.count')
+
+    def test_a_replaced_file_updates_its_open_preview(self):
+        note, count = self.preview_a_note()
+        replacement = self.chooser.base / 'replacement'
+        replacement.write_text('the replacement text\n')
+        os.replace(replacement, note)
+        self.chooser.wait('root.window.preview.text', 'the replacement text\n')
+        self.assertEqual(self.chooser.run('root.request.browser.count'), count)
+
+    def test_another_file_keeps_the_selection_and_its_preview(self):
+        note, count = self.preview_a_note()
+        self.chooser.run('root.window.preview.statusChanged.connect(() => root.statuses.push(root.window.preview.status))')
+        self.chooser.run('root.statuses = []')
+        Path(note.parent, 'unrelated.txt').write_text('new\n')
+        self.chooser.wait('root.request.browser.count', count + 1)
+        self.assertEqual(self.chooser.run('root.statuses'), [], 'another file reloaded the preview')
+        self.assertEqual(self.chooser.run('root.request.selection.selectedPaths'), [str(note)])
+        note.unlink()
+        self.chooser.wait('root.request.browser.count', count)
+        self.assertEqual(self.chooser.run('[root.request.selection.selectedPaths, root.window.preview.status]'), [[], 'idle'])
+
+    def test_decisions(self):
+        self.chooser.start_shell()
+
+        def state(code):
+            return self.pure('FileBrowserState.js', code)
+
+        unavailable = {'ok': False, 'reason': 'unavailable'}
+        for success, text, expected in ((True, '{"ok": true, "path": "/a", "hidden": false}', {'ok': True, 'path': '/a', 'hidden': False}),
+                                        (False, '{"ok": true, "path": "/a"}', unavailable), (True, '{"ok": true}', unavailable),
+                                        (True, 'null', unavailable), (True, '', unavailable)):
+            result = json.dumps({'success': success, 'stdout': text})
+            self.assertEqual(state(f'Lib.checkAnswer({result})'), expected)
+        for answer, broken, expected in (({'ok': True}, False, 'none'), ({'ok': True}, True, 'recover'),
+                                         ({'ok': False, 'missing': True, 'parent': '/'}, False, 'leave'),
+                                         ({'ok': False, 'missing': True, 'parent': '/a'}, True, 'report'),
+                                         ({'ok': False, 'missing': False, 'parent': '/'}, True, 'report')):
+            self.assertEqual(state(f'Lib.healthAction({json.dumps(answer)}, "/a", {json.dumps(broken)})'), expected)
+        history = state("""(() => {
+          var go = (current, path, index) => Lib.publish(current, {path: path, historyIndex: index, hidden: false, source: null});
+          var a = go(null, "/a", -1).publication;
+          var remembered = Lib.rememberState(a, "viewport", 3);
+          var b = go(remembered, "/b", -1).publication;
+          var back = go(b, "/a", 0);
+          var again = go(back.publication, "/a", -1).publication;
+          var c = go(back.publication, "/c", -1).publication;
+          return [a.history[0].state, back.restore, again.history.length, again.index, c.history.map(entry => entry.path), c.index];
+        })()""")
+        self.assertEqual(history, [{}, {'viewport': 3}, 2, 0, ['/a', '/c'], 1])
+        self.assertEqual(state("""(() => {
+          var row = {path: "/a", directory: false, size: 1, modified: new Date(5)};
+          var same = Object.assign({}, row, {modified: new Date(5)}), touched = Object.assign({}, row, {modified: new Date(6)});
+          return [Lib.sameEntry(row, same), Lib.sameEntry(row, touched), Lib.sameEntry(row, null), Lib.sameEntry(null, null)];
+        })()"""), [True, False, False, True])
 
 
 if __name__ == '__main__':
