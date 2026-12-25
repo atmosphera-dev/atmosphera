@@ -10,6 +10,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import shlex
 import signal
 import stat
@@ -39,6 +40,15 @@ FILES = [".config/niri/config.kdl", ".config/niri/atmosphera.kdl",
 
 MIB = 1024 * 1024
 RESET_CHECKPOINT = "bindings-fifo-recovery-continuation/reset-semantics-checkpoint-20261004.md"
+
+
+def without_autosave(text):
+    """SettingsStore.qml with its automatic saves off; explicit saves stay real."""
+    gated, count = re.subn(r'^  autoSave: (?!false\b).+$', '  autoSave: false // HARNESS_CAPTURE_CLOCK_GATE: explicit saves remain real.',
+                           text, flags=re.MULTILINE)
+    if count != 1:
+        raise HarnessBlocked("ordinary debounce seam is not uniquely characterized")
+    return gated
 
 
 def case_record(identity, groups, method=None, args=(), needs=(), status="RUNNABLE", reason=""):
@@ -1844,12 +1854,7 @@ class Runner:
     def capture_operation(self, aba=False):
         def gate_debounce():
             settings = self.tree / "Commons/SettingsStore.qml"
-            text = settings.read_text()
-            original = '  autoSave: true'
-            if text.count(original) != 1:
-                raise HarnessBlocked("ordinary debounce seam is not uniquely characterized")
-            settings.write_text(text.replace(original,
-                '  autoSave: false // HARNESS_CAPTURE_CLOCK_GATE: explicit saves remain real.'))
+            settings.write_text(without_autosave(settings.read_text()))
         self.start("capture-operation-ABA" if aba else "capture-operation-held", before_launch=gate_debounce)
         marker, fifo = self.native_gate("capture-old-publication", "rename", "ui")
         target = self.config / "settings/ui.json"
