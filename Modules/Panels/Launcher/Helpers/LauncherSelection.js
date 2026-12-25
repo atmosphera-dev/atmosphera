@@ -1,11 +1,18 @@
 .pragma library
+.import "LauncherResults.js" as LauncherResults
+
+// The provider that produced a row, whether the row names it or it was recorded
+// when the row was collected. Local ids are only unique within one provider.
+function producer(item) {
+    return LauncherResults.ownerOf(item, null);
+}
 
 function identity(item) {
     if (!item)
         return null;
     for (var field of ["windowId", "clipboardId", "appId", "usageKey", "id", "name"]) {
         if (item[field] !== undefined && item[field] !== null && item[field] !== "")
-            return {field: field, value: item[field], provider: item.provider};
+            return {field: field, value: item[field], provider: producer(item)};
     }
     return null;
 }
@@ -34,6 +41,12 @@ function sameIdentity(a, b) {
     return x.field === y.field && x.value === y.value && x.provider === y.provider;
 }
 
+// Encoded as a list, so no text in an id can pass for another part of the key,
+// and with the value's type, as identities compare strictly.
+function rowKey(providerIndex, id) {
+    return JSON.stringify(id ? [providerIndex, id.field, typeof id.value, String(id.value)] : [providerIndex]);
+}
+
 // View rows keyed by the same identity that preserves the selection. Rows that
 // share an identity, or have none, are told apart by their order of occurrence,
 // so every key is unique. Keys never depend on rank or score: a refresh keeps
@@ -44,11 +57,10 @@ function keyedRows(items, providers) {
     for (var i = 0; i < items.length; i++) {
         var item = items[i];
         var id = identity(item);
-        var provider = item && item.provider ? providers.indexOf(item.provider) : -1;
-        var base = provider + "\u001f" + (id ? id.field + "\u001f" + String(id.value) : "");
+        var base = rowKey(item ? providers.indexOf(producer(item)) : -1, id);
         var occurrence = seen[base] || 0;
         seen[base] = occurrence + 1;
-        rows.push({key: base + "\u001f" + occurrence, row: item});
+        rows.push({key: base + occurrence, row: item});
     }
     return rows;
 }
