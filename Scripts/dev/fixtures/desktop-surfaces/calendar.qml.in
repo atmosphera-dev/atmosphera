@@ -1,0 +1,137 @@
+  PanelWindow {
+    screen: shellRoot.surfaceScreen
+    implicitWidth: 420
+    implicitHeight: 420
+    Loader {
+      id: surfaceCalendar
+      anchors.fill: parent
+      active: Settings.isLoaded
+      sourceComponent: CalendarMonthCard {
+        tooltipApi: surfaceTooltip
+      }
+    }
+  }
+  QtObject {
+    id: surfaceTooltip
+    property string text: ""
+    function showTooltip(item, content) {
+      text = content;
+    }
+    function hideTooltip(item) {
+      text = "";
+    }
+  }
+  FileView {
+    id: surfaceLaunches
+    path: Quickshell.env("SURFACE_LAUNCHES")
+    watchChanges: true
+    onFileChanged: reload()
+  }
+
+  function card() {
+    return surfaceCalendar.item;
+  }
+
+  function grid() {
+    return _find(card(), item => item.daysModel !== undefined);
+  }
+
+  // One day square: its label, dots and input area. The Repeater is also a child.
+  function square(index) {
+    return Array.from(grid().children).filter(child => child.children.length === 1)[index].children[0];
+  }
+
+  function dots(index) {
+    const row = Array.from(square(index).children).find(child => child.spacing === 2);
+    return row.visible ? Array.from(row.children).filter(child => child.radius !== undefined) : [];
+  }
+
+  // Dots per day, for the days that have any.
+  function dotted() {
+    return grid().daysModel.map((day, index) => [index, dots(index).length]).filter(entry => entry[1] > 0);
+  }
+
+  function todaySquares() {
+    return grid().daysModel.map((day, index) => day.today ? index : -1).filter(index => index >= 0);
+  }
+
+  function dotColor(index) {
+    const names = ["mOnSecondary", "mTertiary", "mSecondary", "mPrimary"];
+    return names.filter(name => Qt.colorEqual(dots(index)[0].color, AtmoColor[name]));
+  }
+
+  function setEvents(...events) {
+    CalendarService.available = true;
+    CalendarService.events = events.map(([summary, start, end]) => ({
+                                                                       uid: summary,
+                                                                       calendar: "Fixture",
+                                                                       summary: summary,
+                                                                       start: start.getTime() / 1000,
+                                                                       end: end.getTime() / 1000
+                                                                     }));
+  }
+
+  // The four dot colors have to differ for dotColor() to tell them apart.
+  function surfacesReady() {
+    return !!card() && ProgramCheckerService.gnomeCalendarAvailable && new Set(["mOnSecondary", "mTertiary", "mSecondary", "mPrimary"].map(name => String(AtmoColor[name]))).size === 4;
+  }
+
+  function surfaceSteps() {
+    return [
+      {
+        name: "January's grid shows an event on last December's days",
+        act: () => setEvents(["Year end", new Date(2026, 11, 28, 10), new Date(2026, 11, 28, 11)]),
+        actual: dotted,
+        expected: [[0, 1]]
+      },
+      {
+        name: "its tooltip names the same event",
+        act: () => pointer.mouseMove(_pointerArea(square(0)), 5, 5, -1, Qt.NoButton, Qt.NoModifier),
+        actual: () => surfaceTooltip.text,
+        expected: "10:00-11:00 Year end"
+      },
+      {
+        name: "clicking that day opens the same date",
+        act: () => _click(_pointerArea(square(0)), Qt.LeftButton),
+        actual: () => surfaceLaunches.text().trim(),
+        expected: "--date 12/28/26"
+      },
+      {
+        name: "the last hour of a 25-hour day belongs to that day",
+        act: () => {
+          FixtureClock.now = new Date(2026, 10, 15, 12);
+          setEvents(["Late", new Date(2026, 10, 1, 23, 15), new Date(2026, 10, 1, 23, 45)]);
+        },
+        actual: dotted,
+        expected: [[6, 1]]
+      },
+      {
+        name: "a 25-hour day is one all-day event",
+        act: () => setEvents(["Whole day", new Date(2026, 10, 1), new Date(2026, 10, 2)]),
+        actual: () => [dotted(), dotColor(6)],
+        expected: [[[6, 1]], ["mSecondary"]]
+      },
+      {
+        name: "today's square and its dot use the today colors",
+        act: () => FixtureClock.now = new Date(2026, 10, 1, 23, 59, 59),
+        actual: () => [todaySquares(), dotColor(6)],
+        expected: [[6], ["mOnSecondary"]]
+      },
+      {
+        name: "midnight moves today to the next square",
+        act: () => FixtureClock.now = new Date(2026, 10, 2, 0, 0, 1),
+        actual: () => [todaySquares(), dotColor(6)],
+        expected: [[7], ["mSecondary"]]
+      },
+      {
+        name: "a month the user moved to stays when the day changes",
+        act: () => {
+          card().navigateToNextMonth();
+          FixtureClock.now = new Date(2026, 10, 3, 0, 0, 1);
+        },
+        actual: () => [card().calendarYear, card().calendarMonth, todaySquares()],
+        expected: [2026, 11, []],
+        settle: 3
+      }
+    ];
+  }

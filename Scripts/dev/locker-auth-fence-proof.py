@@ -73,6 +73,7 @@ def main():
     (shell / 'Services/Locker').mkdir(parents=True)
     (shell / 'Helpers').mkdir()
     shutil.copyfile(source / 'Services/Locker/LockClient.qml', shell / 'Services/Locker/LockClient.qml')
+    shutil.copyfile(source / 'Helpers/LockerRequestKeys.js', shell / 'Helpers/LockerRequestKeys.js')
     (shell / 'Helpers/OwnedProcess.js').write_text('.pragma library\nvar owner = null;\n'
         'function attach(value) { owner = value; }\n'
         'function run(parent, command, input, complete) { owner.receive(JSON.parse(input), complete); }\n')

@@ -389,6 +389,6 @@ Singleton {
 
   // --------------------------------
   function celsiusToFahrenheit(celsius) {
-    return 32 + celsius * 1.8;
+    return Data.fahrenheit(celsius);
   }
 }

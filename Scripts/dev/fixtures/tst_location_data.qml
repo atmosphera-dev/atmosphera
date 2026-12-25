@@ -159,6 +159,18 @@ TestCase {
             ]);
   }
 
+  function test_shown_temperature() {
+    for (const [celsius, fahrenheit] of [[20, 68], [0, 32], [-4, 25], [-18, 0], [-20, -4]]) {
+      compare(String(Data.shownTemperature(celsius, false)), String(celsius));
+      compare(String(Data.shownTemperature(celsius, true)), String(fahrenheit), `${celsius} in Fahrenheit`);
+    }
+    compare(String(Data.shownTemperature(-0.4, false)), "0");
+    for (const unknown of [null, undefined, NaN, "3", true]) {
+      compare(Data.shownTemperature(unknown, false), null);
+      compare(Data.shownTemperature(unknown, true), null);
+    }
+  }
+
   function test_humidity_text() {
     compare(Data.humidityText(null), "");
     compare(Data.humidityText(reply()), "");

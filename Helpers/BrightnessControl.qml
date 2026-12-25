@@ -42,6 +42,11 @@ QtObject {
     _debounce.restart();
   }
 
+  // Steps add up from the value shown, also before the last one was sent.
+  function step(change: real): void {
+    edit(Math.max(0, Math.min(1, value + change)));
+  }
+
   function reset(): void {
     _debounce.stop();
     _edit = null;
