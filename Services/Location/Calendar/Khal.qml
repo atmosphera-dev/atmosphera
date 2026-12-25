@@ -10,6 +10,7 @@ Singleton {
   id: root
 
   readonly property string khalEventsScript: Quickshell.shellDir + '/Scripts/python/src/calendar/khal-events.py'
+  readonly property bool _selected: CalendarService.available && CalendarService.dataProvider === root
 
   function init() {
     availabilityCheckProcess.running = true;
@@ -28,17 +29,12 @@ Singleton {
     running: false
     command: ["sh", "-c", "command -v khal >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1"]
     onExited: function (exitCode) {
-      if (exitCode === 0) {
-        CalendarService.dataProvider = CalendarService.dataProvider || root;
-        CalendarService.available = true;
-      }
-
-      if (CalendarService.available) {
+      if (exitCode !== 0) {
+        Logger.w("Calendar", "Khal not available");
+        CalendarService.providerMissing("khal binary not installed");
+      } else if (CalendarService.providerFound(root)) {
         Logger.i("Calendar", "Khal available");
         loadCalendars();
-      } else {
-        Logger.w("Calendar", "Khal not available");
-        CalendarService.lastError = "khal binary not installed";
       }
     }
   }
@@ -51,6 +47,8 @@ Singleton {
 
     stdout: StdioCollector {
       onStreamFinished: {
+        if (!root._selected)
+          return;
         try {
           const calendars = text.trim().split("\n");
           CalendarService.setCalendars(calendars);
@@ -70,7 +68,7 @@ Singleton {
 
     stderr: StdioCollector {
       onStreamFinished: {
-        if (text.trim()) {
+        if (root._selected && text.trim()) {
           Logger.d("Calendar", "List calendars error: " + text);
           CalendarService.lastError = text.trim();
         }

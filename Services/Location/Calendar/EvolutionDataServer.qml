@@ -91,25 +91,20 @@ Singleton {
     stdout: StdioCollector {
       onStreamFinished: {
         const result = text.trim();
-        if (result === "available") {
-          CalendarService.dataProvider = CalendarService.dataProvider || root;
-          CalendarService.available = true;
-        }
-
-        if (root._selected) {
-          Logger.i("Calendar", "EDS libraries available");
-        } else if (!CalendarService.available && result !== "available") {
+        if (result !== "available") {
           Logger.w("Calendar", "EDS libraries not available: " + result);
-          CalendarService.lastError = "Evolution Data Server libraries not installed";
+          CalendarService.providerMissing("Evolution Data Server libraries not installed");
+        } else if (CalendarService.providerFound(root)) {
+          Logger.i("Calendar", "EDS libraries available");
         }
       }
     }
 
     stderr: StdioCollector {
       onStreamFinished: {
-        if (text.trim() && !CalendarService.available) {
+        if (text.trim()) {
           Logger.d("Calendar", "Availability check error: " + text);
-          CalendarService.lastError = "Failed to check library availability";
+          CalendarService.providerMissing("Failed to check library availability");
         }
       }
     }
