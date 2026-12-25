@@ -6,6 +6,7 @@ import Quickshell.Wayland
 import Quickshell.Widgets
 import "../../../Helpers/DesktopIdentity.js" as DesktopIdentity
 import "../../../Helpers/TaskbarNavigation.js" as TaskbarNavigation
+import "../../../Helpers/WidgetSettingValue.js" as WidgetSettingValue
 import qs.Commons
 import qs.Services.Compositor
 import qs.Services.System
@@ -47,6 +48,7 @@ Item {
 
   property bool hasWindow: false
   readonly property string hideMode: (widgetSettings.hideMode !== undefined) ? widgetSettings.hideMode : widgetMetadata.hideMode
+  readonly property bool colorizeIcons: WidgetSettingValue.value(widgetSettings, widgetMetadata, "colorizeIcons") === true
   readonly property bool onlySameOutput: (widgetSettings.onlySameOutput !== undefined) ? widgetSettings.onlySameOutput : widgetMetadata.onlySameOutput
   readonly property bool onlyActiveWorkspaces: (widgetSettings.onlyActiveWorkspaces !== undefined) ? widgetSettings.onlyActiveWorkspaces : widgetMetadata.onlyActiveWorkspaces
   readonly property bool showTitle: isVerticalBar ? false : (widgetSettings.showTitle !== undefined) ? widgetSettings.showTitle : widgetMetadata.showTitle
@@ -592,7 +594,7 @@ Item {
                     smooth: true
 
                     // Apply dock shader to all taskbar icons
-                    layer.enabled: widgetSettings.colorizeIcons !== false
+                    layer.enabled: root.colorizeIcons
                     layer.effect: ShaderEffect {
                       property color targetColor: Settings.data.colorSchemes.darkMode ? root.pluginApi.theme.mOnSurface : root.pluginApi.theme.mSurfaceVariant
                       property real colorizeMode: 0.0 // Dock mode (grayscale)

@@ -14,11 +14,15 @@
   QtObject {
     id: surfaceTooltip
     property string text: ""
+    property var owner: null
     function showTooltip(item, content) {
+      owner = item;
       text = content;
     }
+    // Like the real one, an item only hides its own tooltip.
     function hideTooltip(item) {
-      text = "";
+      if (item === owner)
+        text = "";
     }
   }
   FileView {
@@ -62,13 +66,14 @@
 
   function setEvents(...events) {
     CalendarService.available = true;
-    CalendarService.events = events.map(([summary, start, end]) => ({
-                                                                       uid: summary,
-                                                                       calendar: "Fixture",
-                                                                       summary: summary,
-                                                                       start: start.getTime() / 1000,
-                                                                       end: end.getTime() / 1000
-                                                                     }));
+    CalendarService.events = events.map(([summary, start, end, allDay]) => ({
+                                                                               uid: summary,
+                                                                               calendar: "Fixture",
+                                                                               summary: summary,
+                                                                               start: start.getTime() / 1000,
+                                                                               end: end.getTime() / 1000,
+                                                                               allDay: allDay === true
+                                                                             }));
   }
 
   // The four dot colors have to differ for dotColor() to tell them apart.
@@ -107,9 +112,33 @@
       },
       {
         name: "a 25-hour day is one all-day event",
-        act: () => setEvents(["Whole day", new Date(2026, 10, 1), new Date(2026, 10, 2)]),
+        act: () => setEvents(["Whole day", new Date(2026, 10, 1), new Date(2026, 10, 2), true]),
         actual: () => [dotted(), dotColor(6)],
         expected: [[[6, 1]], ["mSecondary"]]
+      },
+      {
+        name: "a timed event from midnight to midnight shows its times",
+        act: () => {
+          setEvents(["Shift", new Date(2026, 10, 10), new Date(2026, 10, 11)]);
+          pointer.mouseMove(_pointerArea(square(15)), 5, 5, -1, Qt.NoButton, Qt.NoModifier);
+        },
+        actual: () => [dotted(), surfaceTooltip.text],
+        expected: [[[15, 1]], "00:00-00:00 Shift"]
+      },
+      {
+        name: "an all-day event over three days shows its name on each of them",
+        act: () => {
+          setEvents(["Trip", new Date(2026, 10, 17), new Date(2026, 10, 20), true]);
+          pointer.mouseMove(_pointerArea(square(23)), 5, 5, -1, Qt.NoButton, Qt.NoModifier);
+        },
+        actual: () => [dotted(), dotColor(22), surfaceTooltip.text],
+        expected: [[[22, 1], [23, 1], [24, 1]], ["mTertiary"], "Trip"]
+      },
+      {
+        name: "the 25-hour day is back",
+        act: () => setEvents(["Whole day", new Date(2026, 10, 1), new Date(2026, 10, 2), true]),
+        actual: dotted,
+        expected: [[6, 1]]
       },
       {
         name: "today's square and its dot use the today colors",

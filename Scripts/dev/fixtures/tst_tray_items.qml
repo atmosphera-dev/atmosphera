@@ -87,7 +87,8 @@ TestCase {
               blacklist: ["a"],
               pinned: ["b"],
               drawerEnabled: false,
-              hidePassive: true
+              hidePassive: true,
+              colorizeIcons: false
             });
     compare(Tray.policy({
                           blacklist: ["x"],
@@ -100,8 +101,27 @@ TestCase {
               blacklist: ["x"],
               pinned: [],
               drawerEnabled: true,
-              hidePassive: false
+              hidePassive: false,
+              colorizeIcons: false
             });
+  }
+
+  // Every field that is not saved is worth what the registry says.
+  function test_policy_follows_the_registry() {
+    for (const registered of [true, false]) {
+      const metadata = {
+        drawerEnabled: registered,
+        hidePassive: registered,
+        colorizeIcons: registered
+      };
+      for (const key of Object.keys(metadata)) {
+        compare(Tray.policy({}, metadata)[key], registered, key);
+        compare(Tray.policy(null, metadata)[key], registered, key);
+        compare(Tray.policy({
+                              [key]: !registered
+                            }, metadata)[key], !registered, key);
+      }
+    }
   }
 
   function test_projection() {

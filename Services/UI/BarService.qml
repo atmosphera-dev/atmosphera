@@ -318,38 +318,39 @@ Singleton {
     onTriggered: {
       const token = root._pendingWorkspaceBar;
       root._pendingWorkspaceBar = 0;
-      root.revealBriefly(token);
+      if (root.revealsOnWorkspaceSwitch(token))
+        root.revealBriefly(token);
     }
   }
 
-  // Workspace switch handler - directly show bar on the focused workspace screen
+  // Whether a workspace switch may reveal this bar: the option is on and the bar
+  // auto-hides on its own output, whatever the other outputs do.
+  function revealsOnWorkspaceSwitch(token: int): bool {
+    return Settings.data.bar.showOnWorkspaceSwitch && barState(token)?.mode === "auto_hide";
+  }
+
+  // Reveal the bar on the focused workspace's output. Every switch replaces the
+  // previous one's reveal, also when its own output has nothing to reveal.
+  function followWorkspace(workspace: var): void {
+    if (!workspace?.output || workspace.id === lastWorkspaceId)
+      return;
+    lastWorkspaceId = workspace.id;
+    Logger.d("BarService", "Workspace switched to:", workspace.id, "on screen:", workspace.output);
+
+    const token = barTokenForScreen(workspace.output);
+    _pendingWorkspaceBar = revealsOnWorkspaceSwitch(token) ? token : 0;
+    // Debounce: rapid switches (e.g. external monitor ↔ laptop) cause overlapping
+    // bar load/unload; 80ms delay coalesces them and reduces QV4 incubation races
+    if (_pendingWorkspaceBar)
+      workspaceDebounceTimer.restart();
+    else
+      workspaceDebounceTimer.stop();
+  }
+
   Connections {
     target: CompositorService
     function onWorkspaceChanged() {
-      if (!Settings.data.bar.showOnWorkspaceSwitch)
-        return;
-      if (Settings.data.bar.displayMode !== "auto_hide")
-        return;
-
-      var ws = CompositorService.getCurrentWorkspace();
-      if (!ws || !ws.output) {
-        return;
-      }
-
-      // Only trigger if workspace actually changed
-      var currentWsId = ws.id;
-      if (currentWsId === root.lastWorkspaceId) {
-        return;
-      }
-      root.lastWorkspaceId = currentWsId;
-
-      var screenName = ws.output || "";
-      Logger.d("BarService", "Workspace switched to:", currentWsId, "on screen:", screenName);
-
-      // Debounce: rapid switches (e.g. external monitor ↔ laptop) cause overlapping
-      // bar load/unload; 80ms delay coalesces them and reduces QV4 incubation races
-      root._pendingWorkspaceBar = root.barTokenForScreen(screenName);
-      workspaceDebounceTimer.restart();
+      root.followWorkspace(CompositorService.getCurrentWorkspace());
     }
   }
 

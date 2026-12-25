@@ -22,10 +22,11 @@ TestCase {
     return new Date(year, month, date, hour || 0, minute || 0).getTime() / 1000;
   }
 
-  function event(start, end) {
+  function event(start, end, allDay) {
     return {
       start: start,
-      end: end
+      end: end,
+      allDay: allDay || false
     };
   }
 
@@ -185,12 +186,29 @@ TestCase {
     compare(CalendarDate.eventsForDay([first, last, after, point], data.date), [first, last]);
     compare(CalendarDate.eventsForDay([first, last, after, point], next), [after, point]);
 
-    const whole = event(range.start, range.end);
-    verify(CalendarDate.isAllDay(whole));
+    const whole = event(range.start, range.end, true);
     verify(!CalendarDate.isMultiDay(whole));
     compare(CalendarDate.eventsForDay([whole], next), []);
-    verify(!CalendarDate.isAllDay(event(range.start, range.end - 3600)));
-    verify(!CalendarDate.isAllDay(event(range.start + 3600, range.end + 3600)));
+  }
+
+  // The provider says so. The same times without it are a timed event.
+  function test_all_day_is_what_the_calendar_says() {
+    const start = seconds(2026, 5, 10), end = seconds(2026, 5, 11);
+    verify(CalendarDate.isAllDay(event(start, end, true)));
+    verify(!CalendarDate.isAllDay(event(start, end)));
+    verify(!CalendarDate.isAllDay({
+                                    start: start,
+                                    end: end
+                                  }));
+    verify(CalendarDate.isAllDay(event(start, seconds(2026, 5, 13), true)));
+  }
+
+  // The end of an all-day event is the midnight after its last day.
+  function test_all_day_over_several_days() {
+    const days = event(seconds(2026, 5, 10), seconds(2026, 5, 13), true);
+    verify(CalendarDate.isMultiDay(days));
+    compare([9, 10, 11, 12, 13].map(date => CalendarDate.eventsForDay([days], day(2026, 5, date)).length), [0, 1, 1, 1, 0]);
+    verify(!CalendarDate.isMultiDay(event(seconds(2026, 5, 10), seconds(2026, 5, 10), true)));
   }
 
   function test_malformed_events_are_in_no_day() {

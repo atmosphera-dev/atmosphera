@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """The real CalendarService while events are switched and providers come and go."""
+from datetime import datetime
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -25,6 +27,7 @@ PROBE = probe('''
         "available": CalendarService.available,
         "loading": CalendarService.loading,
         "events": CalendarService.events.map(event => event.summary),
+        "days": CalendarService.events.map(event => [event.start, event.end, event.allDay]),
         "calendars": CalendarService.calendars.map(calendar => calendar.name ?? calendar)
       });
     }
@@ -42,6 +45,23 @@ case "$2" in *khal*) while [ -e "$WORK/hold-khal" ]; do sleep 0.05; done ;; esac
 code=$?
 case "$2" in *khal*) echo "$code" >> "$WORK/khal-checked" ;; *) echo "$code" >> "$WORK/eds-checked" ;; esac
 exit $code
+'''
+# Lists what khal 0.11.4 and later list for these events: only the fields asked for,
+# the all-day field as text, and the last day of an all-day event as its end.
+KHAL_DAYS = '''#!/usr/bin/env python3
+import json, sys
+def event(uid, start, end, all_day):
+    return {"repeat-pattern": "", "uid": uid, "calendar": "Khal calendar", "title": uid, "start-long-full": start,
+            "end-long-full": end, "all-day": all_day, "location": "", "description": ""}
+if sys.argv[1] == "printcalendars":
+    print("Khal calendar")
+elif sys.argv[1] == "list":
+    fields = [sys.argv[i + 1] for i, word in enumerate(sys.argv) if word == "--json"]
+    one = event("One day", "2026-03-08 00:00", "2026-03-08 00:00", "True")
+    three = event("Three days", "2026-03-07 00:00", "2026-03-09 00:00", "True")
+    timed = event("Midnight to midnight", "2026-03-08 00:00", "2026-03-09 00:00", "False")
+    for day in ([three], [three, one, timed], [three]):
+        print(json.dumps([{key: row[key] for key in row if key in fields} for row in day]))
 '''
 STUBBORN = '''import os, signal, time
 work = os.environ["WORK"]
@@ -111,7 +131,7 @@ class Calendar(unittest.TestCase):
         self.fixture.wait(lambda: self.fixture.lines('khal-stalled'), 'a khal that does not answer')
         return int(self.fixture.lines('khal-stalled')[0])
 
-    def real_khal_query(self, fixture, change):
+    def real_khal_query(self, fixture, change=lambda source: source):
         fixture.copy(f'{SCRIPTS}/khal-events.py')
         query = 'Services/Location/Calendar/EventQuery.qml'
         fixture.write(query, change((ROOT / query).read_text()))
@@ -149,6 +169,20 @@ class Calendar(unittest.TestCase):
         self.shown('nothing', available=False, events=[], calendars=[])
         self.fixture.call('events', 'true')
         self.shown('events again', available=True, events=['Khal event'], calendars=['Khal calendar'])
+
+    def test_khal_says_which_events_last_whole_days(self):
+        def prepare(fixture):
+            fixture.program('khal', KHAL_DAYS)
+            self.real_khal_query(fixture)
+
+        def day(date):
+            return int(datetime(2026, 3, date).timestamp())
+
+        with patch.dict(os.environ):
+            os.environ.pop('XDG_CONFIG_HOME', None)
+            self.started(True, prepare=prepare)
+        self.shown('its days', events=['Three days', 'One day', 'Midnight to midnight'],
+                   days=[[day(7), day(10), True], [day(8), day(9), True], [day(8), day(9), False]])
 
     def test_settings_that_are_read_later_turn_events_on(self):
         self.started('undefined', 'khal')
@@ -236,6 +270,27 @@ class Calendar(unittest.TestCase):
         self.fixture.wait(lambda: len(self.fixture.lines('eds-asked')) > asked, 'the next request to EDS')
         self.shown('still EDS', available=True, events=['EDS event'], calendars=['EDS calendar'])
         self.assertEqual(self.fixture.lines('khal-listed'), [])
+
+
+class KhalDays(unittest.TestCase):
+    def converted(self, **event):
+        source = ROOT / SCRIPTS / 'khal-events.py'
+        spec = importlib.util.spec_from_file_location('khal_events', source)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        row = module.convert_event(event, '%d.%m.%Y %H:%M')
+        return row['start-long-full'], row['end-long-full'], row['all-day']
+
+    def test_an_all_day_event_ends_after_its_last_day(self):
+        days = {'start-long-full': '30.12.2026 00:00', 'end-long-full': '31.12.2026 00:00'}
+        self.assertEqual(self.converted(**days, **{'all-day': 'True'}),
+                         ('2026-12-30T00:00:00', '2027-01-01T00:00:00', True))
+        self.assertEqual(self.converted(**days, **{'all-day': 'False'}),
+                         ('2026-12-30T00:00:00', '2026-12-31T00:00:00', False))
+
+    def test_missing_fields_stay_missing(self):
+        self.assertEqual(self.converted(), ('', '', False))
+        self.assertEqual(self.converted(**{'all-day': 'True'}), ('', '', True))
 
 
 if __name__ == '__main__':

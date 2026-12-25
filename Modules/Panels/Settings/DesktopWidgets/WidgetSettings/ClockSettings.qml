@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../../../../../Helpers/WidgetSettingValue.js" as WidgetSettingValue
 import qs.Commons
 import qs.Services.System
 import qs.Widgets
@@ -20,7 +21,7 @@ ColumnLayout {
   property string valueClockStyle: widgetData.clockStyle !== undefined ? widgetData.clockStyle : widgetMetadata.clockStyle
   property string valueClockColor: widgetData.clockColor !== undefined ? widgetData.clockColor : widgetMetadata.clockColor
   property bool valueUseCustomFont: widgetData.useCustomFont !== undefined ? widgetData.useCustomFont : widgetMetadata.useCustomFont
-  property string valueCustomFont: widgetData.customFont !== undefined ? widgetData.customFont : widgetMetadata.custonFont
+  property string valueCustomFont: WidgetSettingValue.value(widgetData, widgetMetadata, "customFont") ?? ""
   property string valueFormat: widgetData.format !== undefined ? widgetData.format : widgetMetadata.format
 
   // Track the currently focused input field
@@ -58,7 +59,9 @@ ColumnLayout {
 
       // Ensure the input keeps focus
       input.focus = true;
-      saveSettings({format: input.text.trim()});
+      saveSettings({
+                     format: input.text.trim()
+                   });
     }
   }
 
@@ -88,7 +91,9 @@ ColumnLayout {
     ]
     onSelected: key => {
       valueClockStyle = key;
-      saveSettings({clockStyle: valueClockStyle});
+      saveSettings({
+                     clockStyle: valueClockStyle
+                   });
     }
     defaultValue: widgetMetadata.clockStyle
   }
@@ -99,7 +104,9 @@ ColumnLayout {
     currentKey: valueClockColor
     onSelected: key => {
       valueClockColor = key;
-      saveSettings({clockColor: valueClockColor});
+      saveSettings({
+                     clockColor: valueClockColor
+                   });
     }
     defaultValue: widgetMetadata.clockColor
   }
@@ -111,7 +118,9 @@ ColumnLayout {
     checked: valueUseCustomFont
     onToggled: checked => {
       valueUseCustomFont = checked;
-      saveSettings({useCustomFont: valueUseCustomFont});
+      saveSettings({
+                     useCustomFont: valueUseCustomFont
+                   });
     }
     defaultValue: widgetMetadata.useCustomFont
   }
@@ -129,7 +138,9 @@ ColumnLayout {
     minimumWidth: 300
     onSelected: function (key) {
       valueCustomFont = key;
-      saveSettings({customFont: valueCustomFont});
+      saveSettings({
+                     customFont: valueCustomFont
+                   });
     }
     enabled: valueClockStyle === "minimal"
     defaultValue: Settings.data.ui.fontDefault
@@ -170,10 +181,12 @@ ColumnLayout {
         onTextChanged: {
           valueFormat = text;
         }
-        onTextEdited: saveSettings({format: text.trim()})
+        onTextEdited: saveSettings({
+                                     format: text.trim()
+                                   })
         Component.onCompleted: {
           if (inputItem) {
-              inputItem.activeFocusChanged.connect(function () {
+            inputItem.activeFocusChanged.connect(function () {
               if (inputItem.activeFocus) {
                 root.focusedInput = formatInput;
               }
@@ -266,7 +279,9 @@ ColumnLayout {
     checked: valueShowBackground
     onToggled: checked => {
       valueShowBackground = checked;
-      saveSettings({showBackground: valueShowBackground});
+      saveSettings({
+                     showBackground: valueShowBackground
+                   });
     }
     defaultValue: widgetMetadata.showBackground
   }
@@ -279,7 +294,9 @@ ColumnLayout {
     checked: valueRoundedCorners
     onToggled: checked => {
       valueRoundedCorners = checked;
-      saveSettings({roundedCorners: valueRoundedCorners});
+      saveSettings({
+                     roundedCorners: valueRoundedCorners
+                   });
     }
     defaultValue: widgetMetadata.roundedCorners
   }

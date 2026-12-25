@@ -6,6 +6,7 @@ import QtQuick.Layouts
 import Quickshell
 import Quickshell.Wayland
 import Quickshell.Widgets
+import "../../../Helpers/WidgetSettingValue.js" as WidgetSettingValue
 import qs.Commons
 import qs.Modules.Bar.Extras
 import qs.Services.Compositor
@@ -53,6 +54,7 @@ Item {
   // Maximum widget width with user settings support
   readonly property real maxWidth: (widgetSettings.maxWidth !== undefined) ? widgetSettings.maxWidth : Math.max(widgetMetadata.maxWidth || 0, screen ? screen.width * 0.06 : 0)
   readonly property bool useFixedWidth: (widgetSettings.useFixedWidth !== undefined) ? widgetSettings.useFixedWidth : (widgetMetadata.useFixedWidth || false)
+  readonly property bool colorizeIcons: WidgetSettingValue.value(widgetSettings, widgetMetadata, "colorizeIcons") === true
   readonly property string textColorKey: (widgetSettings.textColor !== undefined) ? widgetSettings.textColor : widgetMetadata.textColor
   readonly property color textColor: root.pluginApi.theme.resolveColorKey(textColorKey)
 
@@ -224,7 +226,7 @@ Item {
             smooth: true
 
             // Apply dock shader to active window icon (always themed)
-            layer.enabled: widgetSettings.colorizeIcons !== false
+            layer.enabled: root.colorizeIcons
             layer.effect: ShaderEffect {
               property color targetColor: Settings.data.colorSchemes.darkMode ? root.pluginApi.theme.mOnSurface : root.pluginApi.theme.mSurfaceVariant
               property real colorizeMode: 0.0 // Dock mode (grayscale)
@@ -296,7 +298,7 @@ Item {
             smooth: true
 
             // Apply dock shader to active window icon (always themed)
-            layer.enabled: widgetSettings.colorizeIcons !== false
+            layer.enabled: root.colorizeIcons
             layer.effect: ShaderEffect {
               property color targetColor: root.pluginApi.theme.mOnSurface
               property real colorizeMode: 0.0 // Dock mode (grayscale)
