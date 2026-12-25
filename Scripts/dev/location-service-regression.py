@@ -226,6 +226,32 @@ class Location(unittest.TestCase):
         self.request('forecast').answer(forecast(11, 1))
         self.shown('the next answer', temperature=1)
 
+    def test_a_dark_mode_schedule_gets_its_forecast_while_weather_is_hidden(self):
+        self.started(weather=False)
+        self.fixture.call('name', 'Alpha')
+        self.request('geocode').answer(geocoded(11))
+        self.shown('coordinates only', ready=True, temperature=None, busy=False)
+        self.fixture.call('schedule', 'location')
+        self.request('forecast', latitude='11').answer(forecast(11, 1))
+        self.shown('the forecast', temperature=1, busy=False)
+        self.fixture.call('schedule', 'off')
+        self.fixture.call('name', 'Beta')
+        self.request('geocode', q='Beta').answer(geocoded(22))
+        self.shown('Beta', ready=True, latitude='22', temperature=None, busy=False)
+        self.assertEqual([pending.kind for pending in self.server.requests],
+                         ['geocode', 'forecast', 'geocode'], 'no forecast once nothing needs it')
+
+    def test_a_forecast_nobody_needs_any_more_is_dropped(self):
+        self.started(weather=True)
+        self.fixture.call('name', 'Alpha')
+        self.request('geocode').answer(geocoded(11))
+        self.request('forecast')
+        self.fixture.call('schedule', 'location')
+        self.fixture.call('weather', 'false')
+        self.assertTrue(self.fixture.state()['busy'], 'the schedule still needs it')
+        self.fixture.call('schedule', 'off')
+        self.assertFalse(self.fixture.state()['busy'])
+
 
 if __name__ == '__main__':
     unittest.main()

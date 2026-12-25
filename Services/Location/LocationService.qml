@@ -22,7 +22,8 @@ Singleton {
   readonly property bool busy: _request !== null
   property var _geocodeRetry: Retry.initial()
 
-  readonly property bool _forecastWanted: Settings.data.location.weatherEnabled
+  // A dark mode schedule needs sunrise and sunset, also while weather is hidden.
+  readonly property bool _forecastWanted: Settings.data.location.weatherEnabled || Settings.data.colorSchemes.schedulingMode === "location"
   readonly property string _locationWanted: JSON.stringify([Settings.data.location.name, Settings.data.location.autoLocate])
 
   on_LocationWantedChanged: {
@@ -117,7 +118,7 @@ Singleton {
   Timer {
     id: updateTimer
     interval: 20 * 1000
-    running: root._forecastWanted || Settings.data.colorSchemes.schedulingMode === "location"
+    running: root._forecastWanted
     repeat: true
     onTriggered: {
       update();
