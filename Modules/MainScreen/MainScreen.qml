@@ -108,19 +108,7 @@ PanelWindow {
   }
 
   // Check if bar should be visible on this screen
-  readonly property bool barShouldShow: {
-    // Check global bar visibility (includes overview state)
-    if (!BarService.effectivelyVisible)
-      return false;
-
-    // Check screen-specific configuration
-    var monitors = Settings.data.bar.monitors || [];
-    var screenName = screen?.name || "";
-
-    // If no monitors specified, show on all screens
-    // If monitors specified, only show if this screen is in the list
-    return monitors.length === 0 || monitors.includes(screenName);
-  }
+  readonly property bool barShouldShow: BarService.isBarAllowed(screen?.name ?? "")
   // An auto-hidden widget bar can leave its frame visible.
   readonly property bool frameVisible: barPlaceholder.isFramed && barShouldShow && (Settings.data.bar.useSeparateOpacity ? Style.effectiveBarOpacity : Style.effectivePanelOpacity) > 0
 

@@ -9,17 +9,27 @@ import qs.Services.UI
 Singleton {
   id: root
 
+  // Whether always-visible bars, and frames without a bar, are turned on. The bar
+  // commands switch them all together. An auto-hiding bar has its own hidden state
+  // instead, so turning the others off never stops it from revealing on hover.
   property bool isVisible: true
 
-  // Computed visibility that factors in compositor overview state
-  readonly property bool effectivelyVisible: {
-    if (!isVisible) {
-      return false;
-    }
-    if (Settings.data.bar.hideOnOverview && CompositorService.overviewActive) {
-      return false;
-    }
-    return true;
+  readonly property bool hiddenByOverview: Settings.data.bar.hideOnOverview && CompositorService.overviewActive
+  readonly property bool anyBarTurnedOn: isVisible || autoHideBarTokens().length > 0
+
+  // Whether settings put the bar or its frame on this output
+  function isBarMonitor(screenName: string): bool {
+    const monitors = Settings.data.bar.monitors || [];
+    return monitors.length === 0 || monitors.includes(screenName);
+  }
+
+  function isBarTurnedOn(screenName: string): bool {
+    return isVisible || barState(barTokenForScreen(screenName))?.mode === "auto_hide";
+  }
+
+  // Whether this output's bar may be on screen. An auto-hiding bar can still be hidden.
+  function isBarAllowed(screenName: string): bool {
+    return !hiddenByOverview && isBarMonitor(screenName) && isBarTurnedOn(screenName);
   }
 
   readonly property string globalBarEdge: Settings.getBarPositionForScreen()
@@ -34,8 +44,7 @@ Singleton {
 
   // Whether settings give this output a bar, whether or not its window exists yet.
   function isBarConfigured(screenName: string): bool {
-    const monitors = Settings.data.bar.monitors || [];
-    return screenName !== "" && (monitors.length === 0 || monitors.includes(screenName)) && Settings.getBarPositionForScreen(screenName) !== "none";
+    return screenName !== "" && isBarMonitor(screenName) && Settings.getBarPositionForScreen(screenName) !== "none";
   }
 
   // Returns the token this window must present to change its bar's state, or 0
@@ -185,41 +194,71 @@ Singleton {
       barHoverStateChanged(token, false);
   }
 
-  // Toggle bar visibility. In auto-hide mode, toggles the per-screen hidden
-  // state without touching isVisible (so hover-to-show still works).
-  // For non-auto-hide screens, toggles the global isVisible flag.
-  function toggleVisibility() {
-    const tokens = autoHideBarTokens();
-    // Only toggle global visibility when no auto-hide screens exist,
-    // otherwise it would permanently disable hover-to-show
-    if (!tokens.length) {
-      isVisible = !isVisible;
-      return;
-    }
-    const anyShown = tokens.some(token => !barState(token).hidden);
-    for (const token of tokens)
-      setBarHidden(token, anyShown);
+  // Whether isVisible decides about anything: a bar that doesn't auto-hide, or a
+  // frame on an output without a bar. Before any bar window exists it decides how
+  // the first ones start.
+  function switchedBarsExist(): bool {
+    return _barOwners.length === 0 || _barOwners.some(owner => _barStates[owner.token].mode !== "auto_hide") || (Settings.data.bar.barType === "framed" && Quickshell.screens.some(screen => isBarMonitor(screen.name) && !barTokenForScreen(screen.name)));
   }
 
-  // Show bar. In auto-hide mode, un-hides on screens with auto-hide enabled.
-  // The bar stays visible until the user hovers and moves away.
+  // The bars the last toggle hid, so that the next one brings back the same ones
+  property var _toggledOff: null
+
+  // The bars that are out: those isVisible switches, and each auto-hiding one
+  function shownBars(): var {
+    return {
+      switched: isVisible && switchedBarsExist(),
+      tokens: autoHideBarTokens().filter(token => !barState(token).hidden)
+    };
+  }
+
+  // What is left of the bars the last toggle hid. Empty if another command came since.
+  function barsToRestore(): var {
+    return {
+      switched: (_toggledOff?.switched ?? false) && switchedBarsExist(),
+      tokens: (_toggledOff?.tokens ?? []).filter(token => barState(token)?.mode === "auto_hide")
+    };
+  }
+
+  function hasBars(bars: var): bool {
+    return bars.switched || bars.tokens.length > 0;
+  }
+
+  // Hide every bar if any is out. Otherwise bring back the ones the last toggle
+  // hid, or show every bar if there are none.
+  function toggleVisibility() {
+    const shown = shownBars();
+    if (hasBars(shown)) {
+      hide();
+      _toggledOff = shown;
+      return;
+    }
+    const restored = barsToRestore();
+    if (!hasBars(restored)) {
+      show();
+      return;
+    }
+    _toggledOff = null;
+    if (restored.switched)
+      isVisible = true;
+    for (const token of restored.tokens)
+      setBarHidden(token, false);
+  }
+
+  // Show every bar. An auto-hiding one stays until the user hovers and moves away.
   function show() {
+    _toggledOff = null;
     for (const token of autoHideBarTokens())
       setBarHidden(token, false);
-    // Set global visibility (affects non-auto-hide screens)
     isVisible = true;
   }
 
-  // Hide bar. In auto-hide mode, sets per-screen hidden state without touching
-  // isVisible so hover-to-show still works. For non-auto-hide screens, sets
-  // global visibility to false.
+  // Hide every bar. Auto-hiding ones still reveal on hover.
   function hide() {
-    const tokens = autoHideBarTokens();
-    for (const token of tokens)
+    _toggledOff = null;
+    for (const token of autoHideBarTokens())
       setBarHidden(token, true);
-    // Only set global visibility off when no auto-hide screens exist,
-    // otherwise it would permanently disable hover-to-show
-    if (!tokens.length)
+    if (switchedBarsExist())
       isVisible = false;
   }
 

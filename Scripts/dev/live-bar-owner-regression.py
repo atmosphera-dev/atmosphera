@@ -26,6 +26,9 @@ def main():
     results = [
         run_steps(args, 'records', 'live-bar-owner-units.qml', dict(bar=HIDDEN_BAR))[0]['passed'],
         run_steps(args, 'commands', 'live-bar-owner.qml', dict(bar=HIDDEN_BAR, dock=dict(enabled=False)))[0]['passed'],
+        run_steps(args, 'mixed', 'live-bar-owner.qml',
+                  dict(bar=dict(HIDDEN_BAR, displayMode='always_visible'), dock=dict(enabled=False)),
+                  dict(BAR_CASE='mixed'))[0]['passed'],
         run_steps(args, 'dock-windows', 'live-bar-owner.qml', dict(bar=HIDDEN_BAR, dock=OPEN_DOCK),
                   dict(BAR_CASE='dock'))[0]['passed'],
         dock_waited(args, 'no-bar-edge', dict(HIDDEN_BAR, position='none', displayMode='always_visible')),

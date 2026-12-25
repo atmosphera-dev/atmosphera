@@ -25,7 +25,10 @@ PanelWindow {
   // Window invisible when auto-hidden (blocks input) or toggled off via IPC.
   // windowVisible stays true briefly after isHidden to allow fade-out animation.
   property bool windowVisible: !isHidden
-  visible: contentLoaded && windowVisible && BarService.effectivelyVisible
+  visible: contentLoaded && windowVisible && allowed
+  // Given by the owner. Reading this window's screen here would be a binding loop,
+  // because showing the window announces its screen again.
+  property bool allowed: true
 
   Component.onCompleted: {
     Logger.d("BarContentWindow", "Bar content window created for screen:", barWindow.screen?.name);
@@ -196,19 +199,17 @@ PanelWindow {
       windowHideTimer.restart();
     } else {
       windowHideTimer.stop();
+      // A delay from before the bar was hidden says nothing about showing it again
+      hideTimer.stop();
       windowVisible = true;
       if (!contentLoaded)
         contentLoaded = true;
     }
   }
 
-  Connections {
-    target: BarService
-    function onEffectivelyVisibleChanged() {
-      if (BarService.effectivelyVisible && !barWindow.isHidden && !barWindow.contentLoaded) {
-        barWindow.contentLoaded = true;
-      }
-    }
+  onAllowedChanged: {
+    if (allowed && !isHidden && !contentLoaded)
+      contentLoaded = true;
   }
 
   // Handle floating margins and framed mode offsets

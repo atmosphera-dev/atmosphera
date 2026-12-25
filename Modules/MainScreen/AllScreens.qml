@@ -73,6 +73,7 @@ Variants {
 
       sourceComponent: BarContentWindow {
         screen: modelData
+        allowed: BarService.isBarAllowed(modelData?.name ?? "")
       }
 
       onLoaded: {
@@ -83,7 +84,7 @@ Variants {
     // BarTriggerZone - thin invisible zone to reveal hidden bar
     // Always loaded when auto-hide is enabled (it's just 1px, no performance impact)
     Loader {
-      active: windowItem.hasConfiguredBar && BarService.effectivelyVisible && Settings.getBarDisplayModeForScreen(modelData?.name) === "auto_hide"
+      active: windowItem.hasConfiguredBar && BarService.isBarAllowed(modelData?.name ?? "") && Settings.getBarDisplayModeForScreen(modelData?.name) === "auto_hide"
       asynchronous: false
 
       sourceComponent: BarTriggerZone {

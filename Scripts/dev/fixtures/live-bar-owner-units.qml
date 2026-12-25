@@ -55,6 +55,30 @@ ShellRoot {
     return JSON.stringify([firstToken, secondToken].map(token => BarService.barState(token)?.hidden ?? null));
   }
 
+  // Which bars the user sees
+  function out(): string {
+    return JSON.stringify([["first", firstToken], ["second", secondToken]].map(([name, token]) => BarService.isBarAllowed(name) && BarService.barState(token)?.hidden === false));
+  }
+
+  function modes(): string {
+    return [firstToken, secondToken].map(token => BarService.barState(token)?.mode ?? "").join(",");
+  }
+
+  // One output at a time: an override has to land before the next one is set
+  function setMode(name: string, mode: string): void {
+    Settings.setScreenOverride(name, "displayMode", mode);
+  }
+
+  // Toggle twice and check both what the first one leaves and what the second one does
+  function toggleTwice(between: string, after: string): void {
+    BarService.toggleVisibility();
+    if (out() !== between)
+      throw new Error("the first toggle left " + out());
+    BarService.toggleVisibility();
+    if (out() !== after)
+      throw new Error("the second toggle left " + out());
+  }
+
   FixtureSteps {
     id: steps
   }
@@ -136,49 +160,146 @@ ShellRoot {
                     detail: hidden
                   },
                   {
-                    name: "mixed modes: hide leaves the always-visible bar alone",
+                    name: "mixed modes: show shows every bar",
+                    act: () => BarService.show(),
+                    until: () => out() === "[true,true]",
+                    detail: out
+                  },
+                  {
+                    name: "mixed modes: hide hides every bar and leaves hover reveal available",
+                    act: () => BarService.hide(),
+                    until: () => out() === "[false,false]" && BarService.isBarAllowed("first") && !BarService.isBarAllowed("second") && BarService.anyBarTurnedOn,
+                    detail: out
+                  },
+                  {
+                    name: "mixed modes: with every bar hidden, toggling twice shows and hides them",
+                    act: () => toggleTwice("[true,true]", "[false,false]"),
+                    until: () => out() === "[false,false]",
+                    detail: out
+                  },
+                  {
+                    name: "mixed modes: with every bar out, toggling twice hides and shows them",
                     act: () => {
                       BarService.show();
-                      BarService.hide();
+                      toggleTwice("[false,false]", "[true,true]");
                     },
-                    until: () => hidden() === "[true,false]" && BarService.isVisible,
-                    detail: hidden
+                    until: () => out() === "[true,true]",
+                    detail: out
+                  },
+                  {
+                    name: "mixed modes: toggling twice brings back only the bar that was out",
+                    act: () => {
+                      BarService.setBarHidden(firstToken, true);
+                      toggleTwice("[false,false]", "[false,true]");
+                    },
+                    until: () => out() === "[false,true]",
+                    detail: out
+                  },
+                  {
+                    name: "mixed modes: a command after a toggle makes the next one show every bar",
+                    act: () => {
+                      BarService.toggleVisibility();
+                      BarService.hide();
+                      BarService.toggleVisibility();
+                    },
+                    until: () => out() === "[true,true]",
+                    detail: out
                   },
                   {
                     name: "entering auto-hide hides a shown bar",
-                    act: () => Settings.setScreenOverride("second", "displayMode", "auto_hide"),
+                    act: () => {
+                      BarService.setBarHidden(firstToken, true);
+                      Settings.setScreenOverride("second", "displayMode", "auto_hide");
+                    },
                     until: () => hidden() === "[true,true]",
                     detail: hidden
                   },
                   {
-                    name: "a replacement on the same output starts fresh",
-                    act: () => {
-                      BarService.show();
-                      BarService.setBarHovered(firstToken, true);
-                      BarService.setBarReady(firstToken);
-                      replacementToken = BarService.registerBarContentWindow(replacement);
-                    },
-                    until: () => {
-                      const state = BarService.barState(replacementToken);
-                      return state.hidden && !state.hovered && !state.ready && BarService.barState(firstToken) === null && BarService.barPlacementFor("first").edge === "left";
-                    },
-                    detail: () => BarService.barState(replacementToken)
+                    name: "one bar leaves auto-hide",
+                    act: () => setMode("first", "always_visible"),
+                    until: () => modes() === "always_visible,auto_hide",
+                    detail: modes
                   },
                   {
-                    name: "the old window can no longer change or retire it",
-                    act: () => {
-                      hoverEvents = [];
-                      BarService.setBarHidden(firstToken, false);
-                      BarService.setBarHovered(firstToken, true);
-                      BarService.setBarReady(firstToken);
-                      BarService.revealBriefly(firstToken);
-                      BarService.unregisterBarContentWindow(firstToken);
-                    },
-                    until: () => {
-                      const state = BarService.barState(replacementToken);
-                      return state?.hidden && !state.hovered && !BarService.isBarReady("first") && hoverEvents.length === 0;
-                    },
-                    detail: () => [BarService.barState(replacementToken), hoverEvents]
+                    name: "with both always visible, both are out",
+                    act: () => setMode("second", "always_visible"),
+                    until: () => modes() === "always_visible,always_visible" && out() === "[true,true]",
+                    detail: () => [modes(), out()]
+  },
+                {
+                  name: "toggling them twice hides and shows them",
+                  act: () => toggleTwice("[false,false]", "[true,true]"),
+                  until: () => out() === "[true,true]",
+                  detail: out
+                },
+                {
+                  name: "bars hidden before auto-hide was turned on can reveal on hover again",
+                  act: () => {
+                    BarService.toggleVisibility();
+                    if (BarService.anyBarTurnedOn)
+                      throw new Error("the bars were not turned off");
+                    setMode("first", "auto_hide");
+                  },
+                  until: () => modes() === "auto_hide,always_visible" && out() === "[false,false]" && BarService.isBarAllowed("first"),
+                  detail: () => [modes(), out()]
+  },
+                {
+                  name: "on every output",
+                  act: () => setMode("second", "auto_hide"),
+                  until: () => modes() === "auto_hide,auto_hide" && out() === "[false,false]" && BarService.isBarAllowed("second"),
+                  detail: () => [modes(), out()]
+  },
+                {
+                  name: "and toggle brings them back, then hides them",
+                  act: () => toggleTwice("[true,true]", "[false,false]"),
+                  until: () => out() === "[false,false]" && BarService.isVisible,
+                  detail: out
+                },
+                {
+                  name: "a frame on an output without a bar follows the commands",
+                  act: () => {
+                    const output = Quickshell.screens[0].name;
+                    Settings.data.bar.barType = "framed";
+                    BarService.hide();
+                    if (BarService.isBarAllowed(output))
+                      throw new Error("hide left the frame");
+                    BarService.toggleVisibility();
+                    if (!BarService.isBarAllowed(output))
+                      throw new Error("toggle did not bring the frame back");
+                    Settings.data.bar.barType = "simple";
+                  },
+                  until: () => BarService.isVisible && Settings.data.bar.barType === "simple",
+                  detail: () => BarService.isVisible
+                },
+                {
+                  name: "a replacement on the same output starts fresh",
+                  act: () => {
+                    BarService.show();
+                    BarService.setBarHovered(firstToken, true);
+                    BarService.setBarReady(firstToken);
+                    replacementToken = BarService.registerBarContentWindow(replacement);
+                  },
+                  until: () => {
+                    const state = BarService.barState(replacementToken);
+                    return state.hidden && !state.hovered && !state.ready && BarService.barState(firstToken) === null && BarService.barPlacementFor("first").edge === "left";
+                  },
+                  detail: () => BarService.barState(replacementToken)
+                },
+                {
+                  name: "the old window can no longer change or retire it",
+                  act: () => {
+                    hoverEvents = [];
+                    BarService.setBarHidden(firstToken, false);
+                    BarService.setBarHovered(firstToken, true);
+                    BarService.setBarReady(firstToken);
+                    BarService.revealBriefly(firstToken);
+                    BarService.unregisterBarContentWindow(firstToken);
+                  },
+                  until: () => {
+                    const state = BarService.barState(replacementToken);
+                    return state?.hidden && !state.hovered && !BarService.isBarReady("first") && hoverEvents.length === 0;
+                  },
+                  detail: () => [BarService.barState(replacementToken), hoverEvents]
   },
                 {
                   name: "readiness ends with the window that reported it",

@@ -16,6 +16,15 @@ Item {
     timer.start();
   }
 
+  // A detail that throws must not keep its step from finishing
+  function describe(step: var): var {
+    try {
+      return step.detail ? step.detail() : null;
+    } catch (error) {
+      return String(error);
+    }
+  }
+
   function finishStep(step: var, passed: bool, error: string): void {
     if (!passed)
       failed++;
@@ -23,7 +32,7 @@ Item {
                                            name: step.name,
                                            passed: passed,
                                            error: error,
-                                           detail: step.detail ? step.detail() : null
+                                           detail: describe(step)
                                          }));
     _index++;
     _polls = 0;

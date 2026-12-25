@@ -31,19 +31,7 @@ ShapePath {
   required property color backgroundColor
 
   // Check if bar should be visible on this screen
-  readonly property bool shouldShow: {
-    // Check global bar visibility (includes overview state)
-    if (!BarService.effectivelyVisible)
-      return false;
-
-    // Check screen-specific configuration
-    var monitors = Settings.data.bar.monitors || [];
-    var screenName = windowRoot?.screen?.name || "";
-
-    // If no monitors specified, show on all screens
-    // If monitors specified, only show if this screen is in the list
-    return monitors.length === 0 || monitors.includes(screenName);
-  }
+  readonly property bool shouldShow: BarService.isBarAllowed(windowRoot?.screen?.name ?? "")
 
   // Corner radius (from Style)
   readonly property real radius: Style.radiusL
