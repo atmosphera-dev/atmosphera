@@ -4,6 +4,9 @@ import Qt.labs.folderlistmodel
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/DiskUsageSnapshot.js" as DiskUsage
+import "../../Helpers/SensorReadings.js" as SensorReadings
+import "../../Helpers/SystemStatValues.js" as StatValues
 import qs.Commons
 import qs.Services.UI
 
@@ -53,11 +56,13 @@ Singleton {
   property real swapGb: 0
   property real swapPercent: 0
   property real swapTotalGb: 0
-  property var diskPercents: ({})
-  property var diskAvailPercents: ({}) // available disk space in percent
-  property var diskUsedGb: ({}) // Used space in GB per mount point
-  property var diskAvailableGb: ({}) // available space in GB per mount point
-  property var diskSizeGb: ({}) // Total size in GB per mount point
+  // One disk sample. Read several of its values from one captured snapshot.
+  property var diskSnapshot: DiskUsage.empty()
+  readonly property var diskPercents: diskSnapshot.percents
+  readonly property var diskAvailPercents: diskSnapshot.availPercents // available disk space in percent
+  readonly property var diskUsedGb: diskSnapshot.usedGb // Used space in GB per mount point
+  readonly property var diskAvailableGb: diskSnapshot.availableGb // available space in GB per mount point
+  readonly property var diskSizeGb: diskSnapshot.sizeGb // Total size in GB per mount point
   property real rxSpeed: 0
   property real txSpeed: 0
   property real zfsArcSizeKb: 0 // ZFS ARC cache size in KB
@@ -82,7 +87,7 @@ Singleton {
   property var cpuTempHistory: new Array(cpuHistoryLength).fill(40)  // Reasonable default temp
   property var gpuTempHistory: new Array(gpuHistoryLength).fill(40)  // Reasonable default temp
   property var memHistory: new Array(memHistoryLength).fill(0)
-  property var diskHistories: ({}) // Keyed by mount path, initialized on first update
+  readonly property var diskHistories: diskSnapshot.histories // Keyed by mount path, initialized on first update
   property var rxSpeedHistory: new Array(networkHistoryLength).fill(0)
   property var txSpeedHistory: new Array(networkHistoryLength).fill(0)
 
@@ -139,19 +144,6 @@ Singleton {
     if (h.length > memHistoryLength)
       h.shift();
     memHistory = h;
-  }
-
-  function pushDiskHistory() {
-    let newHistories = {};
-    for (let path in diskPercents) {
-      // Pre-fill with zeros if this is a new path
-      let h = diskHistories[path] ? diskHistories[path].slice() : new Array(diskHistoryLength).fill(0);
-      h.push(diskPercents[path]);
-      if (h.length > diskHistoryLength)
-        h.shift();
-      newHistories[path] = h;
-    }
-    diskHistories = newHistories;
   }
 
   function pushNetworkHistory() {
@@ -269,7 +261,9 @@ Singleton {
 
   // Extended hwmon inventory for hardware-health (thermal early-warning,
   // fan visibility). One-shot probe at startup; values update via hwShell.
-  property var sensors: []        // [{id, chip, label, tempPath, temp, crit, max}] — temps in °C, crit/max 0 = unknown
+  // Emitted for every complete poll, also when no value changed.
+  signal sensorsSampled(var readings)
+  property var sensors: []        // [{id, device, chip, label, tempPath, temp, crit, max}] — temps in °C, crit/max 0 = unknown
   property var fans: []           // [{chip, label, rpmPath, rpm}]
   property int fanRpm: 0          // max across fans (0 = none)
   property int cpuTempCrit: 0     // coretemp package crit °C (0 = unknown)
@@ -311,16 +305,8 @@ Singleton {
       // Trigger initial reads
       zfsArcStatsFile.reload();
       loadAvgFile.reload();
-
-      // Start persistent disk shell
-      if (!dfShell.running) {
-        dfShell.running = true;
-      }
     } else {
-      // Stop persistent disk shell
-      if (dfShell.running) {
-        dfShell.running = false;
-      }
+      diskSampler.stop();
     }
   }
 
@@ -412,11 +398,7 @@ Singleton {
     repeat: true
     running: root.shouldRun
     triggeredOnStart: true
-    onTriggered: {
-      if (dfShell.running) {
-        dfShell.write("df --output=target,pcent,used,size,avail --block-size=1 -x efivarfs 2>/dev/null; echo '@@DF_END@@'\n");
-      }
-    }
+    onTriggered: diskSampler.refresh()
   }
 
   // Timer for network speeds
@@ -447,9 +429,10 @@ Singleton {
     running: root.shouldRun && (root.sensors.length > 0 || root.fans.length > 0)
     triggeredOnStart: true
     onTriggered: {
-      if (hwShell.running) {
-        hwShell.write("poll\n");
-      }
+      // Starts the worker too, for the first poll and after it has exited.
+      if (!hwShell.running)
+        hwShell.running = true;
+      hwShell.write("poll\n");
     }
   }
 
@@ -493,86 +476,55 @@ Singleton {
   }
 
   // --------------------------------------------
-  // Persistent shell for disk usage queries (avoids fork+exec of large Quickshell process every poll)
-  // Uses 'df' aka 'disk free'
-  // "-x efivarfs" skips efivarfs mountpoints, for which the `statfs` syscall may cause system-wide stuttering
-  // --block-size=1 gives us bytes for precise GB calculation
-  // Timer writes commands to stdin; SplitParser reads output delimited by @@DF_END@@
-  Process {
-    id: dfShell
-    command: ["sh"]
-    stdinEnabled: true
-    running: false
+  // Disk usage, read by one worker for as long as something shows it
+  DiskUsageSampler {
+    id: diskSampler
+    command: ["python3", "-B", Quickshell.shellDir + "/Scripts/python/src/system/disk-usage.py"]
+    onSampled: reply => root.useDiskSample(reply)
+    onFailed: error => Logger.w("SystemStat", "Could not read disk usage:", error)
+  }
 
-    onRunningChanged: {
-      if (!running && root.shouldRun) {
-        // Restart if it died unexpectedly while we still need it
-        Logger.w("SystemStat", "Disk shell exited unexpectedly, restarting");
-        Qt.callLater(() => {
-          dfShell.running = true;
-        });
-      }
-    }
+  property string _unreadableDisks: ""
 
-    stdout: SplitParser {
-      splitMarker: "@@DF_END@@"
-      onRead: data => {
-        const lines = data.trim().split('\n');
-        const newPercents = {};
-        const newAvailPercents = {};
-        const newUsedGb = {};
-        const newSizeGb = {};
-        const newAvailableGb = {};
-        const bytesPerGb = 1000 * 1000 * 1000;
-        // Start from line 1 (skip header)
-        for (var i = 1; i < lines.length; i++) {
-          const parts = lines[i].trim().split(/\s+/);
-          if (parts.length >= 5) {
-            const target = parts[0];
-            const percent = parseInt(parts[1].replace(/[^0-9]/g, '')) || 0;
-            const usedBytes = parseFloat(parts[2]) || 0;
-            const sizeBytes = parseFloat(parts[3]) || 0;
-            const availBytes = parseFloat(parts[4]) || 0;
-            const availPercent = sizeBytes > 0 ? (availBytes / sizeBytes) * 100 : 0;
-            newPercents[target] = percent;
-            newAvailPercents[target] = Math.round(availPercent);
-            newUsedGb[target] = usedBytes / bytesPerGb;
-            newSizeGb[target] = sizeBytes / bytesPerGb;
-            newAvailableGb[target] = availBytes / bytesPerGb;
-          }
-        }
-        root.diskPercents = newPercents;
-        root.diskAvailPercents = newAvailPercents;
-        root.diskUsedGb = newUsedGb;
-        root.diskSizeGb = newSizeGb;
-        root.diskAvailableGb = newAvailableGb;
-        root.pushDiskHistory();
-      }
+  function useDiskSample(reply) {
+    const snapshot = DiskUsage.next(root.diskSnapshot, reply.mounts, root.diskHistoryLength);
+    if (!snapshot) {
+      Logger.w("SystemStat", "Could not read disk usage: unexpected answer");
+      return;
     }
+    root.diskSnapshot = snapshot;
+    // The same mounts tend to fail every time; report a change only.
+    const unreadable = (reply.failed || []).join(", ");
+    if (unreadable !== root._unreadableDisks && unreadable !== "")
+      Logger.w("SystemStat", "Skipped mounts without disk usage:", unreadable);
+    root._unreadableDisks = unreadable;
   }
 
   // One-shot inventory of all hwmon temp/fan inputs (labels, crit, max).
-  // Line protocol:  T|<chip>|<base>|label|temp_path|crit_mC|max_mC
-  //                 F|<chip>|<base>|label|rpm_path
+  // Line protocol:  T|<device>|<chip>|<base>|crit_mC|max_mC|temp_path|label
+  //                 F|<device>|<chip>|<base>|rpm_path|label
+  // <device> is where the hardware sits, which stays the same when hwmon numbers
+  // change. A sensor without a device has only its hwmon directory.
   Process {
     id: hwmonInventory
     running: false
     command: ["sh", "-c", `for h in /sys/class/hwmon/hwmon*; do
       [ -r "$h/name" ] || continue
       n=$(cat "$h/name")
+      d=$(readlink -e "$h/device" || readlink -f "$h")
       for t in "$h"/temp*_input; do
         [ -r "$t" ] || continue
         b=\${t%_input}; l=; c=; m=
         [ -r "\${b}_label" ] && l=$(cat "\${b}_label")
         [ -r "\${b}_crit" ] && c=$(cat "\${b}_crit")
         [ -r "\${b}_max" ] && m=$(cat "\${b}_max")
-        printf 'T|%s|%s|%s|%s|%s|%s\\n' "$n" "\${b##*/}" "$l" "$t" "$c" "$m"
+        printf 'T|%s|%s|%s|%s|%s|%s|%s\\n' "$d" "$n" "\${b##*/}" "$c" "$m" "$t" "$l"
       done
       for f in "$h"/fan*_input; do
         [ -r "$f" ] || continue
         b=\${f%_input}; l=
         [ -r "\${b}_label" ] && l=$(cat "\${b}_label")
-        printf 'F|%s|%s|%s|%s\\n' "$n" "\${b##*/}" "$l" "$f"
+        printf 'F|%s|%s|%s|%s|%s\\n' "$d" "$n" "\${b##*/}" "$f" "$l"
       done
     done`]
 
@@ -581,20 +533,18 @@ Singleton {
     }
   }
 
-  // Persistent poll shell for the inventory (same pattern as dfShell)
+  // Persistent poll shell. The inventory sets its command, which holds the whole
+  // program and the files to read, so every start is a complete worker.
   Process {
     id: hwShell
-    command: ["sh"]
     stdinEnabled: true
     running: false
 
-    onRunningChanged: {
-      if (!running && root.shouldRun && (root.sensors.length > 0 || root.fans.length > 0)) {
-        Logger.w("SystemStat", "hwmon shell exited unexpectedly, restarting");
-        Qt.callLater(() => {
-          hwShell.running = true;
-        });
+    onExited: {
+      if (root.shouldRun) {
+        Logger.w("SystemStat", "hwmon shell exited unexpectedly, restarting at the next poll");
       }
+      root.sensorsSampled(SensorReadings.unavailable(root.sensors));
     }
 
     stdout: SplitParser {
@@ -604,107 +554,26 @@ Singleton {
   }
 
   function _parseHwmonInventory(text) {
-    var sensors = [];
-    var fans = [];
-    var tempPaths = [];
-    var fanPaths = [];
-    var lines = text.trim().split("\n");
-    for (var i = 0; i < lines.length; i++) {
-      var parts = lines[i].split("|");
-      if (parts[0] === "T" && parts.length >= 7) {
-        sensors.push({
-                       "id": parts[1] + ":" + parts[2],
-                       "chip": parts[1],
-                       "label": parts[3],
-                       "tempPath": parts[4],
-                       "temp": 0,
-                       "crit": parts[5] !== "" ? Math.round(parseInt(parts[5]) / 1000) : 0,
-                       "max": parts[6] !== "" ? Math.round(parseInt(parts[6]) / 1000) : 0
-                     });
-        tempPaths.push(parts[4]);
-      } else if (parts[0] === "F" && parts.length >= 5) {
-        fans.push({
-                    "chip": parts[1],
-                    "label": parts[3],
-                    "rpmPath": parts[4],
-                    "rpm": 0
-                  });
-        fanPaths.push(parts[4]);
-      }
-    }
+    const inventory = SensorReadings.parseInventory(text);
+    const sensors = inventory.sensors;
+    const fans = inventory.fans;
     root.sensors = sensors;
     root.fans = fans;
     root._recomputeTempCrit();
+    hwShell.running = false;
+    hwShell.command = SensorReadings.pollCommand(sensors, fans);
     Logger.i("SystemStat", "hwmon inventory: " + sensors.length + " temp sensors, " + fans.length + " fans");
-    if (sensors.length > 0 || fans.length > 0) {
-      root._startHwShell(tempPaths, fanPaths);
-    }
-  }
-
-  // Write the read-loop program (with baked-in paths) to the persistent shell
-  function _startHwShell(tempPaths, fanPaths) {
-    var loop = 'while IFS= read -r line; do case "$line" in poll) ';
-    loop += 'i=0; for f in ' + tempPaths.join(' ') + '; do printf "T%d=%s\\n" "$i" "$(cat "$f" 2>/dev/null)"; i=$((i+1)); done; ';
-    loop += 'i=0; for f in ' + fanPaths.join(' ') + '; do printf "F%d=%s\\n" "$i" "$(cat "$f" 2>/dev/null)"; i=$((i+1)); done; ';
-    loop += 'echo @@HW_END@@;; esac; done\n';
-    hwShell.running = true;
-    hwShell.write(loop);
   }
 
   function _parseHwmonPoll(data) {
-    var lines = data.trim().split("\n");
-    var sensors = root.sensors.slice();
-    var fans = root.fans.slice();
-    var dirty = false;
-    for (var i = 0; i < lines.length; i++) {
-      var eq = lines[i].indexOf("=");
-      if (eq < 1) {
-        continue;
-      }
-      var kind = lines[i].charAt(0);
-      var idx = parseInt(lines[i].substring(1, eq));
-      var val = lines[i].substring(eq + 1);
-      if (isNaN(idx) || val === "") {
-        continue;
-      }
-      if (kind === "T" && idx < sensors.length) {
-        var t = Math.round(parseInt(val) / 1000);
-        if (sensors[idx].temp !== t) {
-          sensors[idx] = Object.assign({}, sensors[idx], {
-                                         "temp": t
-                                       });
-          dirty = true;
-        }
-      } else if (kind === "F" && idx < fans.length) {
-        var r = parseInt(val);
-        if (fans[idx].rpm !== r) {
-          fans[idx] = Object.assign({}, fans[idx], {
-                                      "rpm": r
-                                    });
-          dirty = true;
-        }
-      }
+    const poll = SensorReadings.merge(root.sensors, root.fans, data);
+    if (poll.changed) {
+      root.sensors = poll.sensors;
+      root.fans = poll.fans;
+      root.fanRpm = SensorReadings.fastestFan(poll.fans);
+      root.hottestCoreTemp = SensorReadings.hottestCore(poll.sensors);
     }
-    if (!dirty) {
-      return;
-    }
-    root.sensors = sensors;
-    root.fans = fans;
-    var maxRpm = 0;
-    for (var j = 0; j < fans.length; j++) {
-      if (fans[j].rpm > maxRpm) {
-        maxRpm = fans[j].rpm;
-      }
-    }
-    root.fanRpm = maxRpm;
-    var hottest = 0;
-    for (var k = 0; k < sensors.length; k++) {
-      var s = sensors[k];
-      if (s.chip === "coretemp" && s.label.indexOf("Core") === 0 && s.temp > hottest) {
-        hottest = s.temp;
-      }
-    }
-    root.hottestCoreTemp = hottest;
+    root.sensorsSampled(poll.readings);
   }
 
   // Package crit from coretemp (prefer the "Package id N" sensor, else max)
@@ -1278,36 +1147,11 @@ Singleton {
   // Calculate CPU usage from /proc/stat
 
   function calculateLineUsage(line) {
-    const parts = line.split(/\s+/);
-    const stats = {
-      "user": parseInt(parts[1]) || 0,
-      "nice": parseInt(parts[2]) || 0,
-      "system": parseInt(parts[3]) || 0,
-      "idle": parseInt(parts[4]) || 0,
-      "iowait": parseInt(parts[5]) || 0,
-      "irq": parseInt(parts[6]) || 0,
-      "softirq": parseInt(parts[7]) || 0,
-      "steal": parseInt(parts[8]) || 0,
-      "guest": parseInt(parts[9]) || 0,
-      "guestNice": parseInt(parts[10]) || 0
-    };
-    return stats;
+    return StatValues.parseCpuLine(line);
   }
 
   function computeUsage(prev, curr) {
-    if (!prev || !curr)
-      return -1;
-    const currTotalIdle = curr.idle + curr.iowait;
-    const currTotal = Object.values(curr).reduce((sum, val) => sum + val, 0);
-    const prevTotalIdle = prev.idle + prev.iowait;
-    const prevTotal = Object.values(prev).reduce((sum, val) => sum + val, 0);
-
-    const diffTotal = currTotal - prevTotal;
-    const diffIdle = currTotalIdle - prevTotalIdle;
-    if (diffTotal > 0) {
-      return (((diffTotal - diffIdle) / diffTotal) * 100).toFixed(1);
-    }
-    return -1;
+    return StatValues.cpuUsage(prev, curr);
   }
 
   function calculateCpuUsage(text) {
@@ -1467,22 +1311,7 @@ Singleton {
   // -------------------------------------------------------
   // Compact speed formatter for vertical bar display
   function formatCompactSpeed(bytesPerSecond) {
-    if (!bytesPerSecond || bytesPerSecond <= 0)
-      return "0";
-    const units = ["", "K", "M", "G"];
-    let value = bytesPerSecond;
-    let unitIndex = 0;
-    while (value >= 1000 && unitIndex < units.length - 1) {
-      value = value / 1000.0;
-      unitIndex++;
-    }
-    // Promote at ~100 of current unit (e.g., 100k -> ~0.1M shown as 0.1M or 0M if rounded)
-    if (unitIndex < units.length - 1 && value >= 100) {
-      value = value / 1000.0;
-      unitIndex++;
-    }
-    const display = Math.round(value).toString();
-    return display + units[unitIndex];
+    return StatValues.compactSpeed(bytesPerSecond);
   }
 
   // -------------------------------------------------------
@@ -1522,12 +1351,13 @@ Singleton {
                              available = false,
                              padding = false
 } = {}) {
+    const disks = root.diskSnapshot;
     if (percent) {
-      const raw = available ? root.diskAvailPercents[diskPath] : root.diskPercents[diskPath];
+      const raw = available ? disks.availPercents[diskPath] : disks.percents[diskPath];
       return formatPercentageDisplay(raw, padding);
     } else {
-      const rawGb = available ? root.diskAvailableGb[diskPath] : root.diskUsedGb[diskPath];
-      const maxGb = padding ? root.diskSizeGb[diskPath] : null;
+      const rawGb = available ? disks.availableGb[diskPath] : disks.usedGb[diskPath];
+      const maxGb = padding ? disks.sizeGb[diskPath] : null;
       return formatGigabytesDisplay(rawGb, maxGb);
     }
   }

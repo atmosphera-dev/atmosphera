@@ -209,10 +209,12 @@ Item {
   ParallelAnimation {
     id: showAnim
     running: false
+    property real fromWidth: 1
+    property real fromOpacity: 0
     NumberAnimation {
       target: pill
       property: "width"
-      from: 1
+      from: showAnim.fromWidth
       to: pillMaxWidth
       duration: Style.animationNormal
       easing.type: Easing.OutCubic
@@ -220,7 +222,7 @@ Item {
     NumberAnimation {
       target: pill
       property: "opacity"
-      from: 0
+      from: showAnim.fromOpacity
       to: 1
       duration: Style.animationFast
       easing.type: Easing.OutCubic
@@ -266,11 +268,8 @@ Item {
       duration: Style.animationFast
       easing.type: Easing.InCubic
     }
-    onStopped: {
-      showPill = false;
-      shouldAnimateHide = false;
-      root.hidden();
-    }
+    // Stopping it early is a cancelled hide, which changes nothing
+    onFinished: root.finishHide()
   }
 
   Timer {
@@ -278,7 +277,7 @@ Item {
     interval: Style.pillDelay
     onTriggered: {
       if (!showPill) {
-        showAnim.start();
+        root.startReveal();
       }
     }
   }
@@ -324,15 +323,46 @@ Item {
     tooltipHost.hide(root);
   }
 
+  // Reveal from where the pill is, so taking over from a hide doesn't snap it shut
+  function startReveal(): void {
+    showAnim.fromWidth = pill.width;
+    showAnim.fromOpacity = pill.opacity;
+    showAnim.start();
+  }
+
+  function finishHide(): void {
+    showPill = false;
+    shouldAnimateHide = false;
+    root.hidden();
+  }
+
+  // Withdraw a running or pending hide. Returns whether it was already closing.
+  function cancelHide(): bool {
+    const closing = hideAnim.running;
+    hideAnim.stop();
+    delayedHideAnim.stop();
+    return closing;
+  }
+
+  // Keep a pill that is already out revealed, reopening it if it was closing
+  function renewReveal(): void {
+    if (cancelHide()) {
+      shouldAnimateHide = autoHide;
+      startReveal();
+    } else {
+      delayedHideAnim.restart();
+    }
+  }
+
   function show() {
     if (collapseToIcon || root.text.trim().length === 0)
       return;
     if (!showPill) {
+      delayedHideAnim.stop();
       shouldAnimateHide = autoHide;
-      showAnim.start();
+      startReveal();
     } else {
-      hideAnim.stop();
-      delayedHideAnim.restart();
+      renewReveal();
     }
   }
 
@@ -352,19 +382,21 @@ Item {
     if (collapseToIcon || root.text.trim().length === 0)
       return;
     if (!showPill) {
+      delayedHideAnim.stop();
       shouldAnimateHide = autoHide;
       showTimer.start();
     } else {
-      hideAnim.stop();
-      delayedHideAnim.restart();
+      renewReveal();
     }
   }
 
   onForceOpenChanged: {
     if (forceOpen) {
       // Immediately lock open without animations
-      showAnim.stop();
-      hideAnim.stop();
+      showTimer.stop();
+      if (cancelHide())
+        startReveal();
+      showAnim.complete();
       delayedHideAnim.stop();
       showPill = true;
     } else {

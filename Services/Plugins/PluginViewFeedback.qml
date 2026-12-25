@@ -135,10 +135,8 @@ QtObject {
     const target = options?.anchor ?? item;
     if (!Settings.data.ui.tooltipsEnabled || !accepts(api, item) || !contains(target) || !validContent(content))
       return false;
-    if (tip && tipCurrent && _tipOrigin.requester === item && _tipOrigin.anchor === target) {
-      tip.updateContent(content);
+    if (tip && tipCurrent && _tipOrigin.requester === item && _tipOrigin.anchor === target && tip.renewReveal(content))
       return true;
-    }
     retireTip();
     const anchorIdentity = identity(target);
     const origin = _originFactory.createObject(root, {
