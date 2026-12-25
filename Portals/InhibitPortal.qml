@@ -29,7 +29,7 @@ import qs.Services.UI
 Singleton {
   id: root
 
-  // Request handle and monitor session handle, each to its live InhibitEntry.
+  // Inhibit request handle and monitor session handle, each to its live InhibitEntry.
   property var activeRequests: ({})
   property var activeSessions: ({})
   property int _grants: 0
@@ -57,7 +57,9 @@ Singleton {
     function createMonitor(handle, sessionHandle, appId, window) {
       // The reply is shaped (u) by the bundled dbusqml Inhibit catalog
       // (>= 0.9.0), so a plain number is enough, no gadget.
-      root.beginMonitor(String(handle), String(sessionHandle), appId, adaptor.holdReply());
+      // The request ends with this reply, so its handle is never taken. Held, it
+      // could keep an inhibit that comes later from using it.
+      root.beginMonitor(String(sessionHandle), appId, adaptor.holdReply());
     }
 
     function queryEndResponse(sessionHandle) {
@@ -88,13 +90,16 @@ Singleton {
   // --- Ownership ---
 
   // Null when the call cannot be owned: no live caller, or a handle in use.
+  // An inhibit owns its request handle, a monitor only its session handle; the
+  // other one is empty.
   function admit(kind, handle, sessionHandle, appId, caller) {
+    const path = handle || sessionHandle;
     if (!caller.startsWith(":") || !SessionBus.connected) {
-      Logger.w("InhibitPortal", "Refused", kind, "without a caller:", handle);
+      Logger.w("InhibitPortal", "Refused", kind, "without a caller:", path);
       return null;
     }
-    if (root.activeRequests[handle] || (sessionHandle !== "" && root.activeSessions[sessionHandle])) {
-      Logger.w("InhibitPortal", "Refused", kind, "for a handle in use:", handle);
+    if (kind === "monitor" ? root.activeSessions[path] : root.activeRequests[path]) {
+      Logger.w("InhibitPortal", "Refused", kind, "for a handle in use:", path);
       return null;
     }
     const entry = entryFactory.createObject(root, {
@@ -103,21 +108,22 @@ Singleton {
                                               "sessionPath": sessionHandle,
                                               "caller": caller,
                                               "appId": appId,
-                                              "inhibitorId": "portal:" + handle + "#" + (++root._grants)
+                                              "inhibitorId": "portal:" + path + "#" + (++root._grants)
                                             });
     if (!entry)
       return null;
     entry.retired.connect(() => root.forget(entry));
-    root.activeRequests = Object.assign({}, root.activeRequests, {
-                                          [handle]: entry
-                                        });
-    if (sessionHandle !== "")
+    if (kind === "monitor")
       root.activeSessions = Object.assign({}, root.activeSessions, {
-                                            [sessionHandle]: entry
+                                            [path]: entry
+                                          });
+    else
+      root.activeRequests = Object.assign({}, root.activeRequests, {
+                                            [path]: entry
                                           });
     if (entry.complete)
       return entry;
-    Logger.w("InhibitPortal", "Refused", kind, "for a caller that has left:", handle);
+    Logger.w("InhibitPortal", "Refused", kind, "for a caller that has left:", path);
     entry.retire();
     return null;
   }
@@ -138,8 +144,12 @@ Singleton {
     entry.destroy();
   }
 
+  function liveEntries() {
+    return Object.values(root.activeRequests).concat(Object.values(root.activeSessions));
+  }
+
   function releaseAll() {
-    for (const entry of Object.values(root.activeRequests))
+    for (const entry of root.liveEntries())
       entry.retire();
   }
 
@@ -173,8 +183,8 @@ Singleton {
 
   // --- CreateMonitor / StateChanged ---
 
-  function beginMonitor(handle, sessionHandle, appId, reply) {
-    const entry = root.admit("monitor", handle, sessionHandle, appId, reply.callerService());
+  function beginMonitor(sessionHandle, appId, reply) {
+    const entry = root.admit("monitor", "", sessionHandle, appId, reply.callerService());
     if (!entry) {
       reply.send(2);
       return;

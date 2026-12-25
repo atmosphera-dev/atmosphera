@@ -5,12 +5,20 @@ function isDue(entry, options) {
     return !entry.active && entry.strikes >= options.sustained && options.now >= entry.mutedUntil && options.now - entry.lastWarnedAt >= options.rateLimit;
 }
 
+// Whether a warning was given while nobody knew if the session was locked, and is
+// still worth giving to someone who can be sure to see it.
+function isOwed(entry, options) {
+    return entry.active && entry.pending && entry.strikes >= options.sustained && options.now >= entry.mutedUntil;
+}
+
 // Decides which sensors to warn about after one poll. State is kept per sensor:
 // {strikes, active, pending, mutedUntil, lastWarnedAt}. Options: offset, sustained,
-// hysteresis, rateLimit, now and unseen, which says that nobody would see a warning.
-// Then a warning stays pending while the sensor stays hot, and comes with the first
-// poll that can be seen. Returns {state, warnings, withheld}; `withheld` has each
-// warning that became pending in this poll.
+// hysteresis, rateLimit, now and lock: "locked", "unlocked" or "unknown".
+// Behind a lock a warning is only pending while the sensor stays hot, and is given
+// after the lock. While the lock is unknown it is given once and stays pending:
+// the first poll that finds the session unlocked settles it by giving it again.
+// Returns {state, warnings, withheld}; `withheld` has each warning that a lock held
+// back in this poll.
 function evaluate(state, readings, options) {
     const next = {};
     const warnings = [];
@@ -24,27 +32,26 @@ function evaluate(state, readings, options) {
         if (!reading.valid || reading.temp <= 0) {
             // Unknown is neither hot nor cool: it only ends the run.
             entry.strikes = 0;
-            entry.pending = false;
+            entry.pending = entry.pending && entry.active;
         } else if (reading.temp >= threshold) {
             entry.strikes++;
-            if (isDue(entry, options)) {
-                if (options.unseen) {
-                    if (!entry.pending)
-                        withheld.push({sensor: reading, threshold: threshold});
-                    entry.pending = true;
-                } else {
-                    entry.active = true;
-                    entry.pending = false;
-                    entry.lastWarnedAt = options.now;
-                    warnings.push({sensor: reading, threshold: threshold});
-                }
+            const due = isDue(entry, options);
+            if (options.lock === "locked") {
+                if (due && !entry.pending)
+                    withheld.push({sensor: reading, threshold: threshold});
+                entry.pending = entry.pending || due;
+            } else if (due || (options.lock === "unlocked" && isOwed(entry, options))) {
+                entry.active = true;
+                entry.pending = options.lock !== "unlocked";
+                entry.lastWarnedAt = options.now;
+                warnings.push({sensor: reading, threshold: threshold});
             }
         } else {
             entry.strikes = 0;
-            entry.pending = false;
-            // Inside the hysteresis band the warning stays active.
+            // Inside the hysteresis band the warning stays active, and owed if it was.
             if (reading.temp < threshold - options.hysteresis)
                 entry.active = false;
+            entry.pending = entry.pending && entry.active;
         }
     }
     return {state: next, warnings: warnings, withheld: withheld};
@@ -56,4 +63,9 @@ function interrupted(state) {
     for (const id in state)
         next[id] = Object.assign({}, state[id], {strikes: 0, pending: false});
     return next;
+}
+
+// Muting is an answer to the notice, so someone has seen it.
+function muted(state, id, until) {
+    return Object.assign({}, state, {[id]: Object.assign({}, state[id], {mutedUntil: until, pending: false})});
 }

@@ -512,6 +512,18 @@ def cleanup_stale_mount(paths):
             clear_mount_info(paths)
 
 
+def require_same_lower(info, lower):
+    if info.get("lowerDir") != str(lower):
+        raise RuntimeError("DevMode is mounted over a different system shell. Turn it off before switching.")
+
+
+def check_active_overlay(paths, lower):
+    """Fail if a mounted or starting overlay can't be used for this system shell. Changes nothing."""
+    info = load_mount_info(paths)
+    if mount_process_alive(info):
+        require_same_lower(info, lower)
+
+
 def ready_mount(paths, lower):
     with transaction(paths.lock_file):
         info = load_mount_info(paths)
@@ -520,8 +532,7 @@ def ready_mount(paths, lower):
             raise RuntimeError(f"Foreign mount at {paths.merged}; refusing to use it.")
         if not (mount and mount_process_alive(info) and not is_disconnected_mount(paths.merged)):
             return False
-        if info.get("lowerDir") != str(lower):
-            raise RuntimeError("DevMode is mounted over a different system shell. Turn it off before switching.")
+        require_same_lower(info, lower)
         if not (paths.merged / "shell.qml").is_file():
             raise RuntimeError(f"The overlay does not contain {paths.merged / 'shell.qml'}.")
         if info.get("mountId") != mount.mount_id:

@@ -12,6 +12,7 @@ Scope {
   id: entry
 
   required property string kind
+  // An inhibit has a request, a monitor a session. The other path is empty.
   required property string requestPath
   required property string sessionPath
   required property string caller
@@ -22,7 +23,7 @@ Scope {
   readonly property bool live: !_retired
   property bool _retired: false
   // The watcher reports a caller that is already gone only through registered.
-  readonly property bool complete: callerWatch.registered && (sessionPath === "" || session.item !== null)
+  readonly property bool complete: callerWatch.registered && (sessionPath === "" ? request.item !== null : session.item !== null)
 
   signal retired
 
@@ -31,20 +32,23 @@ Scope {
       return;
     _retired = true;
     // Free the paths now: destruction is deferred, reuse need not be.
-    request.unregister();
+    (request.item as DBusAdaptor)?.unregister();
     (session.item as DBusAdaptor)?.unregister();
     retired();
   }
 
-  DBusAdaptor {
+  Loader {
     id: request
-    path: entry.requestPath
-    iface: "org.freedesktop.impl.portal.Request"
-    connection: SessionBus
-    allowedSender: entry.caller
+    active: entry.requestPath !== ""
+    sourceComponent: DBusAdaptor {
+      path: entry.requestPath
+      iface: "org.freedesktop.impl.portal.Request"
+      connection: SessionBus
+      allowedSender: entry.caller
 
-    function close() {
-      entry.retire();
+      function close() {
+        entry.retire();
+      }
     }
   }
 
@@ -74,7 +78,7 @@ Scope {
     service: entry.caller
     onOwnerChanged: (oldOwner, newOwner) => {
       if (oldOwner && oldOwner !== newOwner) {
-        Logger.i("InhibitPortal", "Caller left, releasing", entry.kind, entry.requestPath);
+        Logger.i("InhibitPortal", "Caller left, releasing", entry.kind, entry.requestPath || entry.sessionPath);
         entry.retire();
       }
     }

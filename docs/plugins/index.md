@@ -628,9 +628,11 @@ immutable `{year, month, status, appointments}`. `ready` means the query
 succeeded (the list may be empty); `unavailable` means calendar events aren't
 currently available; `error` means the provider failed. Error and unavailable
 results have empty lists. Appointments overlap the requested local month and
-contain the copied `start` and `end` timestamps (Unix seconds), `uid`,
-`calendar`, `summary`, `location`, and `description`. This is a one-shot
-request, not a subscription.
+contain the copied `start` and `end` timestamps (Unix seconds), `allDay`,
+`uid`, `calendar`, `summary`, `location`, and `description`. `allDay` is true
+when the calendar gave the event dates instead of times; its `end` is then the
+midnight after its last day. Shell 0.15.8 and older don't send `allDay`. This
+is a one-shot request, not a subscription.
 
 Preview islands don't query the native calendar. By default they return a
 `ready` receipt with no appointments. A preview host can supply sample rows
