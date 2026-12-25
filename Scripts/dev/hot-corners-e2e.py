@@ -103,8 +103,6 @@ PROBE = r'''
       var panel = hotPanel();
       var page = hotPage();
       if (!panel || !panel.isPanelVisible || !panel.sizeAnimationComplete || !page) return JSON.stringify({ready: false});
-      // General is the first, already-loaded tab: re-request a pending sub-tab.
-      if (!page.visible && panel._settingsContent._pendingSubTab === 3) panel.openToTab(10, 3);
       var fields = {};
       for (var name of ["topLeft", "topRight", "bottomLeft", "bottomRight"]) {
         fields[name] = hotDescribe(hotField(name));

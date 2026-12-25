@@ -4,13 +4,15 @@ import QtQuick.Layouts
 import qs.Commons
 import qs.Modules.Panels.Settings
 import qs.Services.Power
-import qs.Services.UI
 import qs.Widgets
 
 ColumnLayout {
   id: root
   spacing: Style.marginL
   Layout.fillWidth: true
+
+  // Input: opens another Settings page as (tab, subTab)
+  property var openSettings: null
 
   // Master enable
   NToggle {
@@ -115,10 +117,7 @@ ColumnLayout {
           textColor: AtmoColor.mOnPrimary
           onClicked: {
             idleInfoPopup.close();
-            var panel = PanelService.getPanel("settingsPanel");
-            if (panel) {
-              panel.openToTab(SettingsPanel.Tab.Hooks, 1);
-            }
+            root.openSettings(SettingsPanel.Tab.Hooks, 1);
           }
         }
       }
@@ -191,12 +190,7 @@ ColumnLayout {
         icon: Icon.settings
         outlined: true
         Layout.alignment: Qt.AlignVCenter
-        onClicked: {
-          var panel = PanelService.getPanel("settingsPanel");
-          if (panel) {
-            panel.openToTab(SettingsPanel.Tab.LockScreen, 0);
-          }
-        }
+        onClicked: root.openSettings(SettingsPanel.Tab.LockScreen, 0)
       }
     }
 
