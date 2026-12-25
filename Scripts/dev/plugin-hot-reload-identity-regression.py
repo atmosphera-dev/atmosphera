@@ -23,7 +23,7 @@ def payload(folder, version, value):
 
 def seed(config, catalog, edited):
     """Install the plugin twice: without a source, and from a local source under development."""
-    url = catalog.as_uri()
+    url = f'file://{catalog}'  # as the shell stores it, without percent-encoding
     sourced = hashlib.sha256(url.encode()).hexdigest()[:6] + ':' + PLUGIN
     listed = payload(catalog / PLUGIN, '1.0.0', 'sourced')
     write_json(catalog / 'registry.json', dict(plugins=[listed]))
