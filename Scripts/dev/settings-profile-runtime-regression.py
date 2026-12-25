@@ -3,12 +3,16 @@
 import argparse
 import base64
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
 
+from fixture_profile import without_shell_overrides
+from fixture_receipts import receipt_run, stage_receipt
+from fixture_resources import FixtureResources
 
+
+@receipt_run
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('source', 'plugins', 'installed', 'work-root', 'output'):
@@ -22,15 +26,24 @@ def main():
     assert entry['version'] == manifest['version'] and entry['minAtmospheraVersion'] == manifest['minAtmospheraVersion']
     args.work_root.mkdir(parents=True, exist_ok=False)
     args.output.mkdir(parents=True, exist_ok=False)
+    stage_receipt(args.output/'result.json', dict(status='FAIL', error='the run did not reach its verdict'))
     probe = args.installed/'i5-profile-runtime.qml'
-    with probe.open('xb') as stream:
-        stream.write((args.source/'Scripts/dev/fixtures/settings-profile-runtime.qml').read_bytes().replace(
-            b'../../../Helpers/OwnedProcess.js', b'./Helpers/OwnedProcess.js'))
     roles = ['mPrimary', 'mOnPrimary', 'mSecondary', 'mOnSecondary', 'mTertiary', 'mOnTertiary',
              'mStandout', 'mOnStandout', 'mError', 'mOnError', 'mSurface', 'mOnSurface',
              'mSurfaceVariant', 'mOnSurfaceVariant', 'mOutline', 'mShadow', 'mHover', 'mOnHover']
     cases = []
-    try:
+
+    def make_writable(path):
+        if path.exists():
+            path.chmod(0o755)
+
+    with FixtureResources() as resources:
+        for name in ('backup-failure/c/profiles/_backups', 'receipt-failure/c/settings/plugins', 'save-failure/c/settings'):
+            resources.defer(make_writable, args.work_root/name)
+        with probe.open('xb') as stream:
+            resources.defer(probe.unlink)
+            stream.write((args.source/'Scripts/dev/fixtures/settings-profile-runtime.qml').read_bytes().replace(
+                b'../../../Helpers/OwnedProcess.js', b'./Helpers/OwnedProcess.js'))
         for name in ('settings', 'wallpapers', 'backup-failure', 'copy-failure', 'receipt-failure', 'wallpaper-failure', 'save-failure', 'concurrent-failure'):
             root = args.work_root/name
             config = root/'c'
@@ -46,7 +59,7 @@ def main():
             image.write_bytes(base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3ioAAAAASUVORK5CYII='))
             negative = name.endswith('failure')
             for mode in ((name,) if negative else (name, 'cold')):
-                env = dict(os.environ, I5_PROFILE_MODE=mode, I5_PROFILE_IMAGE=str(image),
+                env = dict(without_shell_overrides(), I5_PROFILE_MODE=mode, I5_PROFILE_IMAGE=str(image),
                            ATMOSPHERA_CONFIG_DIR=str(config), ATMOSPHERA_CACHE_DIR=str(root/'cache'),
                            ATMOSPHERA_STATE_DIR=str(root/'state'), QML_DISABLE_DISK_CACHE='1')
                 result = subprocess.run(['timeout', '50', 'qs', '-p', str(probe), '--no-color'],
@@ -75,15 +88,9 @@ def main():
             assert len(backups) == 1
             assert json.loads((backups[0].parent/'settings/bar.json').read_bytes())['position'] == 'top'
             assert json.loads((backups[0].parent/'plugins.json').read_bytes())['states']['shell-profiles']['enabled'] is True
-        (args.output/'result.json').write_text(json.dumps(dict(status='PASS', cases=cases), indent=2)+'\n')
-        print('SETTINGS_PROFILE_RUNTIME: PASS')
-    finally:
-        probe.unlink()
-        for name in ('backup-failure/c/profiles/_backups', 'receipt-failure/c/settings/plugins', 'save-failure/c/settings'):
-            path = args.work_root/name
-            if path.exists():
-                path.chmod(0o755)
+        stage_receipt(args.output/'result.json', dict(status='PASS', cases=cases))
+    return 'SETTINGS_PROFILE_RUNTIME: PASS'
 
 
 if __name__ == '__main__':
-    main()
+    print(main())

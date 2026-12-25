@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 
 from fixtures.event_session import private_session
+from fixture_profile import without_shell_overrides
 from plugin_core_probe import manifest, put_json
 from presentation_harness import check_execution_paths, run_harness
 
@@ -54,7 +55,7 @@ def run_fixture(shell, fixture, work, display, marker, edge_widget=""):
     work.mkdir()
     for name in ("runtime", "home", "cache", "state", "data"):
         (work / name).mkdir(mode=0o700)
-    env = dict(os.environ, HOME=str(work / "home"), XDG_RUNTIME_DIR=str(work / "runtime"),
+    env = dict(without_shell_overrides(), HOME=str(work / "home"), XDG_RUNTIME_DIR=str(work / "runtime"),
                XDG_DATA_HOME=str(work / "data"), WAYLAND_DISPLAY=str(display), QT_QPA_PLATFORM="wayland",
                ATMOSPHERA_CONFIG_DIR=str(work / "config"), ATMOSPHERA_CACHE_DIR=str(work / "cache"),
                ATMOSPHERA_STATE_DIR=str(work / "state"), QML_DISABLE_DISK_CACHE="1",

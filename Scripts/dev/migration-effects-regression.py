@@ -17,6 +17,7 @@ from tempfile import TemporaryDirectory
 import time
 from unittest.mock import patch
 
+from fixture_profile import without_shell_overrides
 from workspace_guard import require_disk_backed_paths
 
 
@@ -165,7 +166,7 @@ REGISTRY = "https://raw.githubusercontent.com/noctalia-dev/noctalia-colorschemes
 
 
 def profile(directory):
-    env = dict(os.environ, ATMOSPHERA_DEBUG="1", ATMOSPHERA_LOCKSCREEN="0",
+    env = dict(without_shell_overrides(), ATMOSPHERA_DEBUG="1", ATMOSPHERA_LOCKSCREEN="0",
                QML_DISABLE_DISK_CACHE="1")
     for variable, leaf in {
         "HOME": "home", "XDG_RUNTIME_DIR": "r", "XDG_CONFIG_HOME": "xdg-config",

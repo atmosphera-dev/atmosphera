@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 
+from fixture_profile import without_shell_overrides
 from plugin_core_probe import FIXTURES, copy_shell_tree, manifest, parse_guest_args, put_json, require
 
 
@@ -298,7 +299,7 @@ def main():
     selector.add_argument("--case", choices=("launcher", "detached"), required=True)
     args, sys.argv[1:] = selector.parse_known_args()
     source, output, session = parse_guest_args(__doc__)
-    session = dict(os.environ, **session)
+    session = dict(without_shell_overrides(), **session)
     session.update(XDG_RUNTIME_DIR="/run/user/1000", DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/1000/bus", WAYLAND_DISPLAY="wayland-1")
     try:
         with tempfile.TemporaryDirectory(prefix="m4b-", dir=os.environ["TMPDIR"]) as scratch:

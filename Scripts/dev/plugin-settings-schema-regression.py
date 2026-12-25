@@ -5,13 +5,13 @@ Run inside the assigned VM, with disk TMPDIR. Production plugin owners stay old.
 This proves hello-world's reviewed descriptor and exact older-version overlay,
 not coverage of the rest of the catalog or production owner integration.
 """
+from fixture_profile import without_shell_overrides
 from fixture_receipts import receipt_run, stage_receipt
 import argparse
 import copy
 import hashlib
 import importlib.util
 import json
-import os
 from pathlib import Path
 import subprocess
 
@@ -165,7 +165,7 @@ def main():
                 runtime = work/('r-'+leg); runtime.mkdir(mode=0o700)
                 message = 'descriptor-saved' if leg == 'restart' else 'legacy-message' if presence == 'absent' else 'Hello World'
                 color = 'legacy-color' if presence == 'absent' and leg != 'restart' else 'primary'
-                env = {**os.environ, 'XDG_RUNTIME_DIR':str(runtime), 'WAYLAND_DISPLAY':'/run/user/1000/wayland-1',
+                env = {**without_shell_overrides(), 'XDG_RUNTIME_DIR':str(runtime), 'WAYLAND_DISPLAY':'/run/user/1000/wayland-1',
                     'QT_QPA_PLATFORM':'wayland','SCHEMA_MODE':leg,'SCHEMA_MESSAGE':message,'SCHEMA_COLOR':color,
                     'SCHEMA_LEGACY':str(legacy),'SCHEMA_USER':str(user)}
                 label = name+'-'+presence+'-'+leg

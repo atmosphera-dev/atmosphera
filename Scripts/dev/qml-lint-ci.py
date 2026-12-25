@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 
+from fixture_profile import without_shell_overrides
 from workspace_guard import require_disk_backed_paths
 
 
@@ -75,7 +76,7 @@ def main():
     for name in ('tmp', 'runtime', 'logs', 'canaries', 'home', 'config', 'cache', 'data', 'state'):
         (work / name).mkdir(mode=0o700)
     logs = work / 'logs'
-    env = dict(os.environ, TMPDIR=str(work / 'tmp'), XDG_RUNTIME_DIR=str(work / 'runtime'),
+    env = dict(without_shell_overrides(), TMPDIR=str(work / 'tmp'), XDG_RUNTIME_DIR=str(work / 'runtime'),
                QT_QPA_PLATFORM='offscreen', LANG='C.UTF-8', LC_ALL='C.UTF-8',
                HOME=str(work / 'home'), XDG_CONFIG_HOME=str(work / 'config'),
                XDG_CACHE_HOME=str(work / 'cache'), XDG_DATA_HOME=str(work / 'data'),

@@ -12,6 +12,7 @@ import signal
 import subprocess
 import tempfile
 import time
+from fixture_profile import without_shell_overrides
 from native_settings_controls import prepare
 
 
@@ -42,7 +43,7 @@ def main():
     # Unix IPC sockets have a short pathname ceiling. Keep this owned runtime
     # disk-backed without appending the full descriptive gate/work-root name.
     runtime = Path(tempfile.mkdtemp(prefix='el-', dir=os.environ['TMPDIR']))
-    env = dict(os.environ,QML_IMPORT_PATH=str(build),LD_PRELOAD=str(build/'libatmosphera_native_io.so'),
+    env = dict(without_shell_overrides(),QML_IMPORT_PATH=str(build),LD_PRELOAD=str(build/'libatmosphera_native_io.so'),
         ATCQ_NATIVE_SCHEDULE=str(schedule),ATMOSPHERA_CONFIG_DIR=str(config),
         ATCQ_NATIVE_DETACH_MARKER=str(args.work_root/'detached.json'),
         ATMOSPHERA_CACHE_DIR=str(args.work_root/'cache'),ATMOSPHERA_STATE_DIR=str(args.work_root/'state'),

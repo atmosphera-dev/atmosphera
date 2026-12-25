@@ -15,6 +15,9 @@ from pathlib import Path
 import subprocess
 import time
 
+from fixture_receipts import receipt_run, stage_progress, stage_receipt
+from fixture_resources import FixtureResources
+
 ROOT = Path(os.environ.get('ATMOSPHERA_LAUNCHER_WORKSPACE', '/home/tester/Projects/atmosphera-launcher-keys'))
 spec = importlib.util.spec_from_file_location('flow', Path(__file__).with_name('launcher-flow-e2e.py'))
 flow = importlib.util.module_from_spec(spec)
@@ -76,6 +79,20 @@ def _reset_probe():
         raise RuntimeError(f'probe reset left {report!r}')
 
 
+def _reset_and_close():
+    # Disarm first: closing must not run a spied activation.
+    _reset_probe()
+    closed()
+    _reset_probe()
+
+
+def _restore_settings(previous):
+    _call('setLauncherSettings', json.dumps(previous))
+    actual = json.loads(_call('getLauncherSettings'))
+    if actual != previous:
+        raise RuntimeError(f'expected {previous!r}, observed {actual!r}')
+
+
 @contextmanager
 def probe_session():
     """Own the console shell's launcher settings and the probe for one consumer.
@@ -96,14 +113,9 @@ def probe_session():
     finally:
         _session_settings = None
         try:
-            # Disarm first: closing must not run a spied activation.
-            _reset_probe()
-            closed()
-            _reset_probe()
-            _call('setLauncherSettings', json.dumps(previous))
-            actual = json.loads(_call('getLauncherSettings'))
-            if actual != previous:
-                raise RuntimeError(f'expected {previous!r}, observed {actual!r}')
+            with FixtureResources() as steps:  # A probe that won't reset must not keep the settings from coming back.
+                steps.defer(_restore_settings, previous)
+                steps.defer(_reset_and_close)
         except Exception as error:
             raise ProbeRestorationError('Console settings/probe restoration failed') from error
 
@@ -221,6 +233,7 @@ def prepare_input_baseline():
         closed()
 
 
+@receipt_run
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--label', required=True)
@@ -238,6 +251,7 @@ def main():
         output.mkdir()
         cases = []
         baseline = None
+        stage_progress(output / 'result.json', cases)
 
         def case(name, body):
             try:
@@ -251,7 +265,7 @@ def main():
             snapshot = state()
             row = dict(name=name, passed=passed, error=error, final=snapshot, details=details)
             cases.append(row)
-            (output / 'result.json').write_text(json.dumps(dict(passed=all(c['passed'] for c in cases), baseline=baseline, cases=cases), indent=2))
+            stage_progress(output / 'result.json', cases, baseline=baseline)
             print(name, 'PASS' if passed else 'FAIL', error or '', flush=True)
 
         try:
@@ -515,8 +529,8 @@ def main():
                     case(host + '/original-eight-consumer-cases', lambda: require(rc == 0, dict(exit=rc)))
         finally:
             closed()
-        result = dict(passed=all(c['passed'] for c in cases), baseline=baseline, cases=cases)
-        (output / 'result.json').write_text(json.dumps(result, indent=2))
+        result = dict(passed=bool(cases) and all(c['passed'] for c in cases), complete=True, baseline=baseline, cases=cases)
+        stage_receipt(output / 'result.json', result)
         return 0 if result['passed'] else 1
 
 

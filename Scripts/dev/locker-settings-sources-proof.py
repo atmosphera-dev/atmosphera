@@ -7,10 +7,10 @@ It also cold-loads the selected tree's real main root and checks its state IPC.
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import subprocess
 
+from fixture_profile import without_shell_overrides
 from locker_test_support import require_guest, run, wait_for
 
 
@@ -90,7 +90,7 @@ def main():
             if mode != 'missing':
                 (config / 'settings.json').write_text('{"settingsVersion":26,"general":{"compactLockScreen":false}}')
             before = tree(config)
-            env = dict(os.environ, PROOF_READONLY='0' if mode == 'writer' else '1',
+            env = dict(without_shell_overrides(), PROOF_READONLY='0' if mode == 'writer' else '1',
                        ATMOSPHERA_CONFIG_DIR=str(config), ATMOSPHERA_CACHE_DIR=str(case / 'cache'),
                        ATMOSPHERA_STATE_DIR=str(case / 'state'))
             result = subprocess.run(['qs', '-p', str(entry), '--no-color'], text=True, capture_output=True, env=env, timeout=30)
@@ -110,12 +110,12 @@ def main():
     # persistence-policy change. Exercise the actual main root, not the fixture.
     stage = work / 'stage'
     run(['bash', '-eu', '-c', 'source "$1/packaging/aur/package.sh"; package', 'stage', str(source)],
-        env=dict(os.environ, srcdir=str(source.parent), _gitname=source.name, pkgdir=str(stage), pkgver='0.9.3'), timeout=60)
+        env=dict(without_shell_overrides(), srcdir=str(source.parent), _gitname=source.name, pkgdir=str(stage), pkgver='0.9.3'), timeout=60)
     config = work / 'main-config'
     config.mkdir()
     (config / 'settings.json').write_text(json.dumps({'settingsVersion': 62, 'general': {
         'lockOnSuspend': False, 'showChangelogOnStartup': False}, 'idle': {'enabled': False}}))
-    environment = dict(os.environ, ATMOSPHERA_CONFIG_DIR=str(config), ATMOSPHERA_CACHE_DIR=str(work / 'main-cache'),
+    environment = dict(without_shell_overrides(), ATMOSPHERA_CONFIG_DIR=str(config), ATMOSPHERA_CACHE_DIR=str(work / 'main-cache'),
                        ATMOSPHERA_STATE_DIR=str(work / 'main-state'), XDG_CONFIG_DIRS=str(stage / 'etc/xdg') + ':/etc/xdg')
     entry = stage / 'etc/xdg/quickshell/atmosphera/shell.qml'
     unit = 'locker-settings-main-proof.service'

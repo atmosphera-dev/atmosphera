@@ -2,11 +2,11 @@
 """Guest-only pure owner-policy proof, with no session-lock/PAM simulation."""
 import argparse
 import json
-import os
 from pathlib import Path
 import re
 import subprocess
 
+from fixture_profile import without_shell_overrides
 from locker_test_support import require_guest
 
 
@@ -32,7 +32,7 @@ def main():
             assert fixture.count(original) == 1
             output.write(fixture.replace(original, '"Helpers/LockerLifecycle.js"'))
         result = subprocess.run(['qs', '-p', str(entry), '--no-color'],
-                                env=dict(os.environ, QT_QPA_PLATFORM='offscreen'), timeout=30,
+                                env=dict(without_shell_overrides(), QT_QPA_PLATFORM='offscreen'), timeout=30,
                                 text=True, capture_output=True)
         text = result.stdout + result.stderr
         (work / 'qml.txt').write_text(text)

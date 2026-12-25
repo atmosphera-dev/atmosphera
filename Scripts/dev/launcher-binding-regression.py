@@ -6,9 +6,11 @@ import json
 from pathlib import Path
 import sys
 
+from fixture_receipts import receipt_run, stage_progress, stage_receipt
 from launcher_workspace import ROOT
 
 
+@receipt_run
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--label', required=True)
@@ -31,6 +33,7 @@ def main():
         def observed():
             return json.loads(original_ipc('getBindings', json.dumps({'names': ['keyEnter']})))['keyEnter']
         rows = []
+        stage_progress(output / 'result.json', rows)
         initial = observed()
         try:
             for prior in (['Return', 'Enter'], ['Ctrl+Return']):
@@ -80,7 +83,7 @@ def main():
                         keys.expect(lambda s: s['activations'] == 1)
                         rows.append(dict(prior=prior, stage=stage, passed=True, restored=observed(),
                                          persisted=saved_binding(), next_case=keys.state()))
-                        (output / 'result.json').write_text(json.dumps(dict(complete=False, cases=rows), indent=2))
+                        stage_progress(output / 'result.json', rows)
             # A cleanup error has its own type: the harness must abort instead of
             # treating unknown settings state as an ordinary failed consumer case.
             writes = 0
@@ -108,10 +111,10 @@ def main():
         finally:
             keys.ipc, keys.chord, keys.expect = original_ipc, original_chord, original_expect
             keys.closed()
-        result = dict(passed=True, complete=True, cases=rows, original=initial, final=observed(), persisted=saved_binding())
-        (output / 'result.json').write_text(json.dumps(result, indent=2))
-        print(json.dumps(dict(passed=True, cases=len(rows), final=result['final'], persisted=result['persisted']), indent=2))
-        return 0
+        result = dict(passed=len(rows) == 7, complete=len(rows) == 7, cases=rows, original=initial, final=observed(), persisted=saved_binding())
+    stage_receipt(output / 'result.json', result)
+    print(json.dumps(dict(passed=result['passed'], cases=len(rows), final=result['final'], persisted=result['persisted']), indent=2))
+    return 0 if result['passed'] else 1
 
 
 if __name__ == '__main__':

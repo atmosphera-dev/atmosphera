@@ -14,6 +14,8 @@ import stat
 import subprocess
 import time
 
+from fixture_profile import adopt_environment, without_shell_overrides
+
 
 SOURCE = Path(__file__).resolve().parents[2]
 MAIN, EXTERNAL = "Virtual-1", "Virtual-2"
@@ -644,7 +646,7 @@ def check_geometry(workspace):
     fixture = SOURCE / "Scripts/dev/fixtures/desktop-widget-geometry.qml"
     (workspace / "shell.qml").write_text(fixture.read_text().replace("../../../Helpers/", "Helpers/"))
     result = subprocess.run(["qs", "--no-color", "-p", str(workspace)],
-                            env=dict(os.environ, QT_QPA_PLATFORM="offscreen"),
+                            env=dict(without_shell_overrides(), QT_QPA_PLATFORM="offscreen"),
                             capture_output=True, text=True, timeout=20)
     log = result.stdout + result.stderr
     (workspace / "geometry.log").write_text(log)
@@ -793,12 +795,13 @@ def main():
         return
     runtime = Path(f"/run/user/{os.getuid()}")
     niri, = runtime.glob("niri.*.sock")
-    os.environ.update(XDG_RUNTIME_DIR=str(runtime), NIRI_SOCKET=str(niri),
-                      WAYLAND_DISPLAY=niri.name.split(".")[1], QT_QPA_PLATFORM="wayland",
-                      DBUS_SESSION_BUS_ADDRESS=f"unix:path={runtime}/bus",
-                      ATMOSPHERA_CONFIG_DIR=str(workspace / "profile"),
-                      ATMOSPHERA_CACHE_DIR=str(workspace / "cache"),
-                      ATMOSPHERA_STATE_DIR=str(workspace / "state"))
+    adopt_environment(dict(XDG_RUNTIME_DIR=str(runtime), NIRI_SOCKET=str(niri),
+                           WAYLAND_DISPLAY=niri.name.split(".")[1], QT_QPA_PLATFORM="wayland",
+                           DBUS_SESSION_BUS_ADDRESS=f"unix:path={runtime}/bus",
+                           ATMOSPHERA_CONFIG_DIR=str(workspace / "profile"),
+                           ATMOSPHERA_SETTINGS_FILE=str(workspace / "profile/settings.json"),
+                           ATMOSPHERA_CACHE_DIR=str(workspace / "cache"),
+                           ATMOSPHERA_STATE_DIR=str(workspace / "state")))
     save(workspace / "cache/shell-state.json", {"changelogState": {"lastSeenVersion": "v" + (SOURCE / "VERSION").read_text().strip()}})
     save(workspace / "profile/settings/general.json", {"enableShadows": False})
     settings = workspace / "profile/settings/desktopWidgets.json"

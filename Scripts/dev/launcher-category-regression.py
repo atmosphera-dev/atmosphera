@@ -6,9 +6,12 @@ import json
 from pathlib import Path
 import traceback
 
+from fixture_receipts import receipt_run, stage_progress, stage_receipt
+from fixture_resources import FixtureResources
 from launcher_workspace import ROOT
 
 
+@receipt_run
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--label', required=True)
@@ -20,14 +23,15 @@ def main():
     with keys.probe_session():
         out = ROOT / 'evidence' / args.label
         out.mkdir()
-        entries = []
         cases = []
-        try:
+        stage_progress(out / 'result.json', cases)
+        with FixtureResources() as resources:
+            resources.defer(keys.closed)
             for slug, category, name in [('inside', 'Graphics', 'Scope K4 Inside'), ('outside', 'Network', 'Scope K4 Outside')]:
                 path = Path.home() / '.local/share/applications' / ('launcher-k4-scope-' + slug + '.desktop')
                 assert not path.exists(), path
+                resources.defer(path.unlink, missing_ok=True)
                 path.write_text('[Desktop Entry]\nType=Application\nName=' + name + '\nExec=/usr/bin/true\nCategories=' + category + ';\n')
-                entries.append(path)
             baseline = keys.prepare_input_baseline()
             (out / 'input-baseline.json').write_text(json.dumps(baseline, indent=2))
             for host in ('panel', 'overlay'):
@@ -67,14 +71,10 @@ def main():
                         row = dict(name=host + '/' + mode, passed=False, error=repr(error), traceback=traceback.format_exc())
                     row.update(observations=observations, final=keys.state())
                     cases.append(row)
-                    (out / 'result.json').write_text(json.dumps(dict(complete=False, cases=cases), indent=2))
+                    stage_progress(out / 'result.json', cases)
                     print(row['name'], row['passed'], row.get('error', ''), flush=True)
-        finally:
-            keys.closed()
-            for path in entries:
-                path.unlink()
         result = dict(passed=all(r['passed'] for r in cases), complete=len(cases) == 4, cases=cases)
-        (out / 'result.json').write_text(json.dumps(result, indent=2))
+        stage_receipt(out / 'result.json', result)
         return 0 if result['passed'] and result['complete'] else 1
 
 

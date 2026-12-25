@@ -52,6 +52,7 @@ import sys
 import time
 import base64
 from pathlib import Path
+from fixture_profile import without_shell_overrides
 from guest_profile import (ProfileBlocked as Blocked, activate_profile, current_profile,
                            profile_argument, protect_owned_process)
 
@@ -64,7 +65,8 @@ KDL_REL = "Bindings/environments/macos/niri/atmosphera-shortcuts-macos.kdl"
 GUEST_XREMAP_DIR = Path.home() / ".config" / "xremap"
 GUEST_XREMAP_CONF = GUEST_XREMAP_DIR / "atmosphera-xremap.yml"
 GUEST_NIRI_DIR = Path.home() / ".config" / "niri"
-GUEST_KDL_LAYER = GUEST_NIRI_DIR / "atmosphera-shortcuts-macos.kdl"
+# This run's own copy of the edited layer; the installed one stays as it is.
+GUEST_TEST_LAYER = GUEST_NIRI_DIR / "post071-test-shortcuts.kdl"
 GUEST_SESSION_CONF = GUEST_NIRI_DIR / "atmosphera-session.kdl"
 GUEST_TEST_SESSION = GUEST_NIRI_DIR / "post071-test-session.kdl"
 
@@ -97,7 +99,7 @@ class Ctx:
         return current_profile().session_environment()
 
     def env(self, extra=None):
-        e = dict(os.environ)
+        e = without_shell_overrides()
         e.update(self.session)
         if extra:
             e.update(extra)
@@ -727,27 +729,34 @@ def _niri_load(ctx, path):
     return ok, (r.stdout + r.stderr)
 
 
+def create_guest_file(ctx, path, text):
+    """Add a file to the guest's profile until the run ends; never replace one that is already there."""
+    try:
+        stream = path.open("x")
+    except FileExistsError:
+        raise Blocked(f"{path} exists and this run did not make it") from None
+    ctx.add_restore(path.unlink)
+    with stream:
+        stream.write(text)
+
+
+def session_with_layer(session, layer):
+    """The session config with this layer in place of the installed one, so that only its shortcuts can answer."""
+    installed = r'(?m)^(\s*include\b[^"\n]*")[^"\n]*atmosphera-shortcuts-macos\.kdl"'
+    changed, count = re.subn(installed, lambda match: f'{match[1]}{layer}"', session)
+    return changed if count else session + f'\ninclude "{layer}"\n'
+
+
 def leg_l1_launcher(ctx):
     """Native launcher via the edited niri layer (typed niriqml load + chord)."""
     # Deploy the edited layer + a composed test session config
-    layer_existed = GUEST_KDL_LAYER.exists()
-    layer_backup = None
-    if layer_existed:
-        layer_backup = ctx.output / "kdl-layer.backup"
-        shutil.copy(GUEST_KDL_LAYER, layer_backup)
-    shutil.copy(ctx.source / KDL_REL, GUEST_KDL_LAYER)
-    session_text = GUEST_SESSION_CONF.read_text()
-    GUEST_TEST_SESSION.write_text(session_text + '\ninclude "atmosphera-shortcuts-macos.kdl"\n')
+    create_guest_file(ctx, GUEST_TEST_LAYER, (ctx.source / KDL_REL).read_text())
+    create_guest_file(ctx, GUEST_TEST_SESSION, session_with_layer(GUEST_SESSION_CONF.read_text(), GUEST_TEST_LAYER.name))
 
     def restore_niri():
         ok, out = _niri_load(ctx, GUEST_SESSION_CONF)
         if not ok:
-            ctx.note(f"WARNING: failed to restore niri session config: {out[-400:]}")
-        if layer_backup is not None:
-            shutil.copy(layer_backup, GUEST_KDL_LAYER)
-        else:
-            GUEST_KDL_LAYER.unlink(missing_ok=True)
-        GUEST_TEST_SESSION.unlink(missing_ok=True)
+            raise RuntimeError(f"niri session config not restored: {out[-400:]}")
     ctx.add_restore(restore_niri)
 
     ok, out = _niri_load(ctx, GUEST_TEST_SESSION)
@@ -863,7 +872,10 @@ def main():
     except Blocked as b:
         blocked = str(b)
     finally:
-        ctx.restore_all()
+        try:
+            ctx.restore_all()
+        except Blocked:
+            pass  # Each failed step is already one of ctx.failures; the verdict below reports it.
 
     for n in ctx.notes:
         print(f"note: {n}")

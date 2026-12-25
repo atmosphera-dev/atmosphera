@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 
+from fixture_profile import without_shell_overrides
 from workspace_guard import require_disk_backed_paths
 
 
@@ -134,7 +135,7 @@ def main():
         shell = work / "Quickshell/atmosphera-settings-query"
         probe = shell / "power-options.qml"
         probe.write_text(PROBE)
-        env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QML_DISABLE_DISK_CACHE="1")
+        env = dict(without_shell_overrides(), QT_QPA_PLATFORM="offscreen", QML_DISABLE_DISK_CACHE="1")
         for variable, leaf in (
             ("HOME", "home"), ("XDG_CONFIG_HOME", "config"), ("XDG_CACHE_HOME", "cache"),
             ("XDG_DATA_HOME", "data"), ("XDG_STATE_HOME", "state"), ("XDG_RUNTIME_DIR", "run"),

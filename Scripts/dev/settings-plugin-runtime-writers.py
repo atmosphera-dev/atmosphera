@@ -4,10 +4,10 @@ import argparse
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
+from fixture_profile import without_shell_overrides
 from fixture_resources import FixtureResources
 
 
@@ -75,7 +75,7 @@ def main():
             prior = None
             for cold in (False, True):
                 detect_before = requests.count('/detect')
-                env = dict(os.environ, QML_DISABLE_DISK_CACHE='1', I5_RUNTIME_PLUGIN=name, I5_RUNTIME_HOME=str(home),
+                env = dict(without_shell_overrides(), QML_DISABLE_DISK_CACHE='1', I5_RUNTIME_PLUGIN=name, I5_RUNTIME_HOME=str(home),
                            I5_RUNTIME_COLD='1' if cold else '0', I5_RUNTIME_MANIFEST=(plugin/'manifest.json').read_text(),
                            ATMOSPHERA_CONFIG_DIR=str(config), ATMOSPHERA_CACHE_DIR=str(root/'cache'), ATMOSPHERA_STATE_DIR=str(root/'state'))
                 result = subprocess.run(['timeout', '30', 'qs', '-p', str(probe), '--no-color'], env=env, capture_output=True, text=True, timeout=35)

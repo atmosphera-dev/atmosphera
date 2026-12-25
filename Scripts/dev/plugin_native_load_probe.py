@@ -2,12 +2,12 @@
 
 from contextlib import contextmanager
 import json
-import os
 import shutil
 import subprocess as sp
 import time
 from xml.sax.saxutils import escape
 
+from fixture_profile import without_shell_overrides
 from plugin_core_probe import FIXTURES, copy_shell_tree, put_json, require
 from qml_probe import inject_probe, probe_owner_path
 
@@ -85,7 +85,7 @@ def observe(source, work, output, session, *, installed_ui=False, retired_route_
   </policy>
 </busconfig>
 """)
-    env = dict(os.environ, **session)
+    env = dict(without_shell_overrides(), **session)
     env.update(HOME=str(work / "home"), XDG_RUNTIME_DIR=str(runtime),
                XDG_CONFIG_HOME=str(work / "xdg"), XDG_DATA_HOME=str(work / "data"),
                WAYLAND_DISPLAY="/run/user/1000/wayland-1", PIPEWIRE_RUNTIME_DIR="/run/user/1000",

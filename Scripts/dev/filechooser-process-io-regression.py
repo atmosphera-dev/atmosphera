@@ -11,8 +11,11 @@ import time
 
 from filechooser_isolation import enter, input_command, profile_env
 from filechooser_profile import current_profile, profile_argument
+from fixture_receipts import case_verdict, receipt_run, stage_progress, stage_receipt
+from fixture_resources import FixtureResources, OwnedChild
 
 
+@receipt_run
 def main():
     enter()
     parser = argparse.ArgumentParser(description=__doc__)
@@ -27,9 +30,10 @@ def main():
     shutil.copytree(args.source.resolve(), shell, symlinks=True)
     env = profile_env(runtime / "profile")
     rows = []
-    for mode, streams in (("none", ""), ("stdout", "stdout: StdioCollector {}"),
-                          ("both", "stdout: StdioCollector {} stderr: StdioCollector {}"), ("detached", ""),
-                          ("keyboard", ""), ("owned", "")):
+    stage_progress(output / "result.json", rows)
+    modes = {"none": "", "stdout": "stdout: StdioCollector {}", "both": "stdout: StdioCollector {} stderr: StdioCollector {}",
+             "detached": "", "keyboard": "", "owned": ""}
+    for mode, streams in modes.items():
         probe = shell / (mode + ".qml")
         run = ("OwnedProcess.run(root, ['/usr/bin/true'], null, function(result) { root.completed++; });"
                if mode == "owned" else "var child = factory.createObject(root); child.running = true;")
@@ -78,75 +82,76 @@ ShellRoot {
                                   env=env, capture_output=True, text=True, check=True, timeout=12).stdout.strip()
         def state():
             return json.loads(ipc("state"))
-        with (output / (mode + ".log")).open("w") as log:
+        with FixtureResources() as resources:
             probe_env = dict(env, WAYLAND_DEBUG="client") if mode == "keyboard" else env
-            process = subprocess.Popen(["timeout", "70", "qs", "-p", str(probe)], env=probe_env, stdout=log, stderr=subprocess.STDOUT)
-            try:
-                deadline = time.monotonic() + 12
-                while True:
-                    try:
-                        before = state()
-                        break
-                    except (subprocess.CalledProcessError, json.JSONDecodeError):
-                        assert time.monotonic() < deadline
-                        time.sleep(.1)
-                pid = before["pid"]
-                def send_input(*values):
-                    subprocess.run(["timeout", "10", *input_command(["ydotool", *values])], env=env, check=True, timeout=15)
-                def wait_text(expected):
-                    deadline = time.monotonic() + 5
-                    while state()["typed"] != expected:
-                        assert time.monotonic() < deadline, state()
-                        time.sleep(.05)
-                if mode == "keyboard":
-                    deadline = time.monotonic() + 5
-                    while not state()["focused"]:
-                        assert time.monotonic() < deadline
-                        time.sleep(.05)
-                    # Observe the actual TextInput consumer, including Unicode,
-                    # modifiers and deletion, before the repeated-key FD probe.
-                    send_input("type", "Field notes résumé 日本語 #?% →")
-                    wait_text("Field notes résumé 日本語 #?% →")
-                    send_input("key", "29:1", "30:1", "30:0", "29:0")
-                    send_input("key", "14:1", "14:0")
-                    wait_text("")
-                    send_input("key", "42:1", "30:1", "30:0", "42:0")
-                    wait_text("A")
-                    time.sleep(.2)
-                def descriptors():
-                    result = {}
-                    for fd in Path(f"/proc/{pid}/fd").iterdir():
-                        try:
-                            result[fd.name] = os.readlink(fd)
-                        except FileNotFoundError:
-                            pass
-                    return result
-                start = descriptors()
-                for _ in range(25):
-                    if mode == "keyboard":
-                        if args.legacy_keyboard:
-                            subprocess.run(["timeout", "5", "wtype", "-k", "Shift_L"], env=env, check=True, timeout=8)
-                        else:
-                            send_input("key", "42:1", "42:0")
-                    ipc("run")
-                deadline = time.monotonic() + 12
-                while state()["completed"] != 25:
+            process = subprocess.Popen(["timeout", "70", "qs", "-p", str(probe)], env=probe_env,
+                                       stdout=resources.open(output / (mode + ".log"), "w"), stderr=subprocess.STDOUT)
+            OwnedChild(resources, mode + " probe", process, request=lambda: ipc("quit"), timeout=12)
+            deadline = time.monotonic() + 12
+            while True:
+                try:
+                    before = state()
+                    break
+                except (subprocess.CalledProcessError, json.JSONDecodeError):
                     assert time.monotonic() < deadline
                     time.sleep(.1)
-                time.sleep(.5)
-                end = descriptors()
-                row = {"mode": mode, "launcher_pid": process.pid, "renderer_pid": pid,
-                       "before": start, "after": end, "delta": len(end) - len(start),
-                       "consumer_text": state()["typed"], "legacy_keyboard": args.legacy_keyboard,
-                       "no_keymap_events": (output / (mode + ".log")).read_text().count(".keymap(0,"),
-                       "null_delta": sum(p == "/dev/null" for p in end.values()) - sum(p == "/dev/null" for p in start.values())}
-                rows.append(row)
-                print(json.dumps({k: v for k, v in row.items() if k not in ("before", "after")}), flush=True)
-            finally:
-                ipc("quit"); process.wait(timeout=12)
-    passed = all(row["delta"] == 0 and row["null_delta"] == 0 and row["no_keymap_events"] == 0 for row in rows)
-    (output / "result.json").write_text(json.dumps({"passed": passed, "rows": rows}, indent=2))
-    assert passed, "child I/O or virtual input retained descriptors"
+            pid = before["pid"]
+            def send_input(*values):
+                subprocess.run(["timeout", "10", *input_command(["ydotool", *values])], env=env, check=True, timeout=15)
+            def wait_text(expected):
+                deadline = time.monotonic() + 5
+                while state()["typed"] != expected:
+                    assert time.monotonic() < deadline, state()
+                    time.sleep(.05)
+            if mode == "keyboard":
+                deadline = time.monotonic() + 5
+                while not state()["focused"]:
+                    assert time.monotonic() < deadline
+                    time.sleep(.05)
+                # Observe the actual TextInput consumer, including Unicode,
+                # modifiers and deletion, before the repeated-key FD probe.
+                send_input("type", "Field notes résumé 日本語 #?% →")
+                wait_text("Field notes résumé 日本語 #?% →")
+                send_input("key", "29:1", "30:1", "30:0", "29:0")
+                send_input("key", "14:1", "14:0")
+                wait_text("")
+                send_input("key", "42:1", "30:1", "30:0", "42:0")
+                wait_text("A")
+                time.sleep(.2)
+            def descriptors():
+                result = {}
+                for fd in Path(f"/proc/{pid}/fd").iterdir():
+                    try:
+                        result[fd.name] = os.readlink(fd)
+                    except FileNotFoundError:
+                        pass
+                return result
+            start = descriptors()
+            for _ in range(25):
+                if mode == "keyboard":
+                    if args.legacy_keyboard:
+                        subprocess.run(["timeout", "5", "wtype", "-k", "Shift_L"], env=env, check=True, timeout=8)
+                    else:
+                        send_input("key", "42:1", "42:0")
+                ipc("run")
+            deadline = time.monotonic() + 12
+            while state()["completed"] != 25:
+                assert time.monotonic() < deadline
+                time.sleep(.1)
+            time.sleep(.5)
+            end = descriptors()
+            row = {"mode": mode, "launcher_pid": process.pid, "renderer_pid": pid,
+                   "before": start, "after": end, "delta": len(end) - len(start),
+                   "consumer_text": state()["typed"], "legacy_keyboard": args.legacy_keyboard,
+                   "no_keymap_events": (output / (mode + ".log")).read_text().count(".keymap(0,"),
+                   "null_delta": sum(p == "/dev/null" for p in end.values()) - sum(p == "/dev/null" for p in start.values())}
+            row["passed"] = row["delta"] == 0 and row["null_delta"] == 0 and row["no_keymap_events"] == 0
+            rows.append(row)
+            stage_progress(output / "result.json", rows)
+            print(json.dumps({k: v for k, v in row.items() if k not in ("before", "after")}), flush=True)
+    result = case_verdict(rows, modes, key="mode")
+    stage_receipt(output / "result.json", result)
+    assert result["passed"], "child I/O or virtual input retained descriptors"
 
 
 if __name__ == "__main__":

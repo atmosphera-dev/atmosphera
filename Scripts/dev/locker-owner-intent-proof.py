@@ -6,11 +6,11 @@ controls prove request/settings retention at the adapter acknowledgment edge.
 """
 import argparse
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
 
+from fixture_profile import without_shell_overrides
 from locker_test_support import require_guest
 
 
@@ -213,7 +213,7 @@ def main():
     results = []
     for scenario in ('late-begin', 'begin-refusal', 'unlocking-request', 'intent-refusal',
                      'persistent-begin-refusal', 'persistent-intent-refusal'):
-        env = dict(os.environ, LOCKER_REVIEW_CASE=scenario, QT_QPA_PLATFORM='offscreen')
+        env = dict(without_shell_overrides(), LOCKER_REVIEW_CASE=scenario, QT_QPA_PLATFORM='offscreen')
         process = subprocess.run(['qs', '-p', str(shell), '--no-color'], env=env,
             check=False, text=True, capture_output=True, timeout=15)
         log = process.stdout + process.stderr

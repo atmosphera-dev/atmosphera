@@ -14,6 +14,7 @@ import subprocess
 import time
 from unittest.mock import patch
 
+from fixture_profile import without_shell_overrides
 from qml_probe import inject_probe, probe_owner_path
 from workspace_guard import check_execution_paths
 
@@ -41,7 +42,7 @@ class Probe:
         shutil.copyfile(source / "Scripts/dev/fixtures/plugin-catalog-identity.qml", self.shell / "CatalogProbe.qml")
         owner.write_text(inject_probe(owner.read_text(), "  CatalogProbe {}"))
         socket = next(Path(os.environ["XDG_RUNTIME_DIR"]).glob("niri.wayland-*.sock"))
-        self.env = dict(os.environ, QT_QPA_PLATFORM="wayland", NIRI_SOCKET=str(socket),
+        self.env = dict(without_shell_overrides(), QT_QPA_PLATFORM="wayland", NIRI_SOCKET=str(socket),
                         WAYLAND_DISPLAY=re.match(r"niri\.(wayland-\d+)\.", socket.name)[1],
                         **{f"XDG_{name.upper()}_HOME": str(work / name) for name in ("config", "state", "cache", "data")})
         config = work / "config/atmosphera"

@@ -11,10 +11,13 @@ import subprocess
 import time
 import traceback
 
+from fixture_receipts import receipt_run, stage_progress, stage_receipt
+from fixture_resources import FixtureResources
 from launcher_workspace import ROOT
-from launcher_paste_support import png
+from launcher_paste_support import TargetWindow, png
 
 
+@receipt_run
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--label', required=True)
@@ -27,8 +30,8 @@ def main():
         os.environ['CLIPHIST_DB_PATH'] = str(ROOT / 'runtime/keytable-clipboard.db')
         output = ROOT / 'evidence' / args.label
         output.mkdir()
-        target = output / 'target'
-        target.mkdir()
+        rows = []
+        stage_progress(output / 'result.json', rows)
         prior = json.loads(keys.flow.command(['qs', '-c', 'atmosphera', 'ipc', 'call', 'state', 'all']).stdout)['settings']['appLauncher']['autoPasteClipboard']
         try:
             baseline = keys.prepare_input_baseline()
@@ -36,104 +39,83 @@ def main():
         except BaseException:
             keys.ipc('autoPaste', 'true' if prior else 'false')
             raise
-        env = dict(os.environ, GDK_BACKEND='wayland', GTK_IM_MODULE='wayland')
-        rows = []
-        def target_state():
-            try:
-                return json.loads((target / 'state.json').read_text())
-            except (FileNotFoundError, json.JSONDecodeError):
-                return None
         def observations():
             return json.loads(keys.ipc('pasteObservations'))
-        with (target / 'run.log').open('x') as log:
-            process = subprocess.Popen(['timeout', '--kill-after=5', '240', 'python3', '-u', '-B',
-                                        str(Path(__file__).parent / 'fixtures/launcher-paste-target.py'), str(target)],
-                                       env=env, stdout=log, stderr=subprocess.STDOUT)
-            try:
-                keys.closed()
-                keys.flow.wait(lambda: target_state() and target_state()['active'], 10)
-                window = keys.flow.wait(lambda: next((w for w in keys.flow.windows() if w['title'] == 'Launcher Paste Target'), None))
-                aborted = False
-                for host in ('panel', 'overlay'):
-                    for kind in ('emoji', 'clipboard-text', 'clipboard-image'):
-                        try:
-                            keys.closed()
-                            keys.flow.command(['niri', 'msg', 'action', 'focus-window', '--id', str(window['id'])])
-                            keys.flow.wait(lambda: target_state()['active'] and target_state()['focused']
-                                           and observations()['focusedId'] == window['id'])
-                            keys.flow.keys('29:1', '30:1', '30:0', '29:0', '14:1', '14:0')
-                            keys.flow.wait(lambda: target_state()['text'] == '')
-                            before_count = len(target_state()['records'])
-                            text = 'K4 clipboard payload ' + host
-                            raw = png((255, 0, 0) if host == 'panel' else (0, 0, 255))
-                            if kind != 'emoji':
-                                subprocess.run(['timeout', '10', 'cliphist', 'store'], input=raw if kind == 'clipboard-image' else text.encode(),
-                                               env=os.environ, check=True, timeout=15)
-                                clip_id = keys.flow.command(['cliphist', 'list']).stdout.splitlines()[0].split('\t', 1)[0]
-                            keys.opened(host, 'emoji' if kind == 'emoji' else 'apps-list')
-                            if kind != 'emoji':
-                                keys.type_text('>clip ' + (text if kind == 'clipboard-text' else ''))
-                                keys.expect(lambda s: str(s['clipboardId']) == clip_id)
-                            selected = keys.state()
-                            expected = selected['autoPasteText'] if kind == 'emoji' else text
-                            if kind == 'emoji':
-                                assert expected
-                            keys.ipc('autoPaste', 'true')
-                            session = json.loads(keys.ipc('observePasteSession'))
-                            assert session['targetId'] == window['id'] and session['sourceActive'] and session['hadKeyboard'], session
-                            keys.chord(28)
-                            keys.expect(lambda s: not s['open'])
-                            keys.flow.wait(lambda: len(target_state()['records']) == before_count + 1, 10)
-                            actual = target_state()['records'][-1]
-                            assert actual['active_at_key'] and actual['focused_at_key'], actual
-                            if kind == 'clipboard-image':
-                                assert actual['kind'] == 'image' and actual['sha256'] == hashlib.sha256(raw).hexdigest()
-                                assert actual['width'] == actual['height'] == 2
-                            else:
-                                assert actual['text'] == actual['consumer_text'] == expected, actual
-                            owner = observations()
-                            assert len(owner['events']) == 1 and not owner['events'][0]['sourceActive'] and owner['events'][0]['sourceVisible'], owner
-                            assert actual['key_at'] >= owner['events'][0]['at'], dict(actual=actual, owner=owner)
-                            keys.flow.wait(lambda: observations()['pending'] == 0)
-                            time.sleep(.15)
-                            assert len(target_state()['records']) == before_count + 1
-                            rows.append(dict(name=host + '/' + kind, passed=True, selected=selected,
-                                             session=session, owner=owner, consumer=actual, expected_text=expected))
-                        except Exception as error:
-                            rows.append(dict(name=host + '/' + kind, passed=False, error=repr(error), traceback=traceback.format_exc(),
-                                             launcher=keys.state(), owner=observations(), target=target_state()))
-                            aborted = True
-                        (output / 'result.json').write_text(json.dumps(dict(complete=False, cases=rows), indent=2, ensure_ascii=False))
-                        print(rows[-1]['name'], rows[-1]['passed'], rows[-1].get('error', ''), flush=True)
-                        if aborted:
-                            break
+        def restore_console(resources):
+            """Put the paste setting back and close the launcher, whatever happens to the windows."""
+            resources.defer(keys.closed)
+            resources.defer(keys.ipc, 'autoPaste', 'true' if prior else 'false')
+        with FixtureResources() as resources:
+            target = TargetWindow(resources, output / 'target', seconds=240)
+            restore_console(resources)
+            keys.closed()
+            keys.flow.wait(lambda: target.state() and target.state()['active'], 10)
+            window = keys.flow.wait(lambda: next((w for w in keys.flow.windows() if w['title'] == 'Launcher Paste Target'), None))
+            aborted = False
+            for host in ('panel', 'overlay'):
+                for kind in ('emoji', 'clipboard-text', 'clipboard-image'):
+                    try:
+                        keys.closed()
+                        keys.flow.command(['niri', 'msg', 'action', 'focus-window', '--id', str(window['id'])])
+                        keys.flow.wait(lambda: target.state()['active'] and target.state()['focused']
+                                       and observations()['focusedId'] == window['id'])
+                        keys.flow.keys('29:1', '30:1', '30:0', '29:0', '14:1', '14:0')
+                        keys.flow.wait(lambda: target.state()['text'] == '')
+                        before_count = len(target.state()['records'])
+                        text = 'K4 clipboard payload ' + host
+                        raw = png((255, 0, 0) if host == 'panel' else (0, 0, 255))
+                        if kind != 'emoji':
+                            subprocess.run(['timeout', '10', 'cliphist', 'store'], input=raw if kind == 'clipboard-image' else text.encode(),
+                                           env=os.environ, check=True, timeout=15)
+                            clip_id = keys.flow.command(['cliphist', 'list']).stdout.splitlines()[0].split('\t', 1)[0]
+                        keys.opened(host, 'emoji' if kind == 'emoji' else 'apps-list')
+                        if kind != 'emoji':
+                            keys.type_text('>clip ' + (text if kind == 'clipboard-text' else ''))
+                            keys.expect(lambda s: str(s['clipboardId']) == clip_id)
+                        selected = keys.state()
+                        expected = selected['autoPasteText'] if kind == 'emoji' else text
+                        if kind == 'emoji':
+                            assert expected
+                        keys.ipc('autoPaste', 'true')
+                        session = json.loads(keys.ipc('observePasteSession'))
+                        assert session['targetId'] == window['id'] and session['sourceActive'] and session['hadKeyboard'], session
+                        keys.chord(28)
+                        keys.expect(lambda s: not s['open'])
+                        keys.flow.wait(lambda: len(target.state()['records']) == before_count + 1, 10)
+                        actual = target.state()['records'][-1]
+                        assert actual['active_at_key'] and actual['focused_at_key'], actual
+                        if kind == 'clipboard-image':
+                            assert actual['kind'] == 'image' and actual['sha256'] == hashlib.sha256(raw).hexdigest()
+                            assert actual['width'] == actual['height'] == 2
+                        else:
+                            assert actual['text'] == actual['consumer_text'] == expected, actual
+                        owner = observations()
+                        assert len(owner['events']) == 1 and not owner['events'][0]['sourceActive'] and owner['events'][0]['sourceVisible'], owner
+                        assert actual['key_at'] >= owner['events'][0]['at'], dict(actual=actual, owner=owner)
+                        keys.flow.wait(lambda: observations()['pending'] == 0)
+                        time.sleep(.15)
+                        assert len(target.state()['records']) == before_count + 1
+                        rows.append(dict(name=host + '/' + kind, passed=True, selected=selected,
+                                         session=session, owner=owner, consumer=actual, expected_text=expected))
+                    except Exception as error:
+                        rows.append(dict(name=host + '/' + kind, passed=False, error=repr(error), traceback=traceback.format_exc(),
+                                         launcher=keys.state(), owner=observations(), target=target.state()))
+                        aborted = True
+                    stage_progress(output / 'result.json', rows)
+                    print(rows[-1]['name'], rows[-1]['passed'], rows[-1].get('error', ''), flush=True)
                     if aborted:
                         break
-            finally:
-                keys.ipc('autoPaste', 'true' if prior else 'false')
-                keys.closed()
-                (target / 'exit-request').write_text('exit')
-                process.wait(timeout=10)
+                if aborted:
+                    break
         # The destination is the window niri has focused when the launcher opens,
         # also when it opened after a bystander (no explicit focus action). If
         # that window closes before the paste, the payload is only copied.
         if len(rows) == 6 and all(r['passed'] for r in rows):
             for host in ('panel', 'overlay'):
-                folders = {name: output / (host + '-' + name) for name in ('bystander', 'target', 'second-target')}
-                processes, logs = {}, []
-                def window_state(name):
-                    try:
-                        return json.loads((folders[name] / 'state.json').read_text())
-                    except (FileNotFoundError, json.JSONDecodeError):
-                        return None
-                def start(name, title):
-                    folders[name].mkdir()
-                    log = (folders[name] / 'run.log').open('x')
-                    logs.append(log)
-                    processes[name] = subprocess.Popen(['timeout', '--kill-after=5', '180', 'python3', '-u', '-B',
-                                                        str(Path(__file__).parent / 'fixtures/launcher-paste-target.py'), str(folders[name]), title],
-                                                       env=env, stdout=log, stderr=subprocess.STDOUT)
-                    keys.flow.wait(lambda: window_state(name) and window_state(name)['active'] and window_state(name)['focused'], 10)
+                windows = {}
+                def start(resources, name, title):
+                    window = windows[name] = TargetWindow(resources, output / (host + '-' + name), title)
+                    keys.flow.wait(lambda: window.state() and window.state()['active'] and window.state()['focused'], 10)
                     return keys.flow.wait(lambda: next((w for w in keys.flow.windows() if w['title'] == title and w['is_focused']), None), 10)
                 def paste_case(name, target, close_target):
                     checks = {}
@@ -146,11 +128,11 @@ def main():
                     keys.ipc('autoPaste', 'true')
                     session = json.loads(keys.ipc('observePasteSession'))
                     checks['captured_focused_window'] = session['targetId'] == target['id']
-                    before = {n: len(window_state(n)['records']) for n in processes}
+                    before = {n: len(w.state()['records']) for n, w in windows.items()}
                     if close_target:
                         keys.flow.command(['niri', 'msg', 'action', 'close-window', '--id', str(target['id'])])
                         keys.flow.wait(lambda: all(w['id'] != target['id'] for w in keys.flow.windows()), 10)
-                        processes.pop('target').wait(timeout=10)
+                        windows.pop('target').closed()
                     keys.chord(28)
                     keys.expect(lambda s: not s['open'])
                     try:
@@ -162,7 +144,7 @@ def main():
                     checks['queue_retired'] = owner['pending'] == 0 and owner['sessions'] == 0
                     copied = keys.flow.command(['wl-paste', '--no-newline'], check=False).stdout
                     checks['clipboard_payload'] = copied == payload
-                    received = {n: window_state(n)['records'][before[n]:] for n in processes}
+                    received = {n: w.state()['records'][before[n]:] for n, w in windows.items()}
                     if close_target:
                         checks['nobody_received'] = all(not r for r in received.values())
                     else:
@@ -173,34 +155,27 @@ def main():
                     rows.append(dict(name='bystander/' + host + '/' + name, passed=all(checks.values()), checks=checks, session=session,
                                      target_id=target['id'], bystander_id=bystander['id'], received=received, payload=payload,
                                      clipboard=copied, owner=owner))
-                try:
+                with FixtureResources() as resources:
+                    restore_console(resources)
                     try:
                         keys.closed()
-                        bystander = start('bystander', 'Launcher Paste Bystander')
-                        target = start('target', 'Launcher Paste Target')
+                        bystander = start(resources, 'bystander', 'Launcher Paste Bystander')
+                        target = start(resources, 'target', 'Launcher Paste Target')
                         paste_case('closed-target-copies-only', target, True)
-                        second = start('second-target', 'Launcher Paste Second Target')
+                        second = start(resources, 'second-target', 'Launcher Paste Second Target')
                         paste_case('opened-after-bystander-receives', second, False)
                     except Exception as error:
                         rows.append(dict(name='bystander/' + host, passed=False, error=repr(error), traceback=traceback.format_exc(),
                                          launcher=keys.state(), owner=observations()))
-                finally:
-                    keys.ipc('autoPaste', 'true' if prior else 'false')
-                    keys.closed()
-                    for name in processes:
-                        (folders[name] / 'exit-request').write_text('exit')
-                    for process in processes.values():
-                        process.wait(timeout=10)
-                    for log in logs:
-                        log.close()
-                (output / 'result.json').write_text(json.dumps(dict(complete=False, cases=rows), indent=2, ensure_ascii=False))
+                stage_progress(output / 'result.json', rows)
                 for row in rows[-2:]:
                     print(row['name'], row['passed'], row.get('checks', row.get('error', '')), flush=True)
 
         # An empty desktop has no paste destination. Preserve the copy operation
         # rather than leaving a committed job permanently waiting for a null ID.
         if len(rows) >= 6 and all(r['passed'] for r in rows[:6]):
-            try:
+            with FixtureResources() as resources:
+                restore_console(resources)
                 keys.flow.wait(lambda: not keys.flow.windows() and observations()['focusedId'] is None)
                 aborted = False
                 for host in ('panel', 'overlay'):
@@ -237,17 +212,14 @@ def main():
                             rows.append(dict(name='copy-only/' + host + '/' + kind, passed=False,
                                              error=repr(error), traceback=traceback.format_exc(), owner=observations()))
                             aborted = True
-                        (output / 'result.json').write_text(json.dumps(dict(complete=False, cases=rows), indent=2, ensure_ascii=False))
+                        stage_progress(output / 'result.json', rows)
                         print(rows[-1]['name'], rows[-1]['passed'], rows[-1].get('error', ''), flush=True)
                         if aborted:
                             break
                     if aborted:
                         break
-            finally:
-                keys.ipc('autoPaste', 'true' if prior else 'false')
-                keys.closed()
         result = dict(passed=len(rows) == 16 and all(r['passed'] for r in rows), complete=len(rows) == 16, cases=rows)
-        (output / 'result.json').write_text(json.dumps(result, indent=2, ensure_ascii=False))
+        stage_receipt(output / 'result.json', result)
         return 0 if result['passed'] else 1
 
 

@@ -22,6 +22,8 @@ import shutil
 import subprocess
 import time
 
+from fixture_profile import without_shell_overrides
+
 ROOT = Path("/home/tester/Projects/qt612-atmocolor/081-integrity")
 FILES = [
     "Helpers/PortalPaths.js",
@@ -153,7 +155,7 @@ def guest_env(config):
     assert "52:54:00:4c:05:2c" in macs, macs
     socks = glob.glob("/run/user/1000/niri.*.sock")
     assert len(socks) == 1 and Path("/run/user/1000/wayland-1").exists()
-    return dict(os.environ, XDG_RUNTIME_DIR="/run/user/1000", WAYLAND_DISPLAY="wayland-1", NIRI_SOCKET=socks[0],
+    return dict(without_shell_overrides(), XDG_RUNTIME_DIR="/run/user/1000", WAYLAND_DISPLAY="wayland-1", NIRI_SOCKET=socks[0],
                 ATMOSPHERA_CONFIG_DIR=str(config / "config") + "/", ATMOSPHERA_CACHE_DIR=str(config / "cache") + "/",
                 ATMOSPHERA_SETTINGS_FILE=str(config / "config/settings.json"), ATMOSPHERA_DEBUG="0",
                 TMPDIR="/home/tester/Projects/qt612-atmocolor/tmp", QT_FORCE_STDERR_LOGGING="1",

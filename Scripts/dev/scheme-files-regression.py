@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from fixture_profile import without_shell_overrides
 from workspace_guard import require_disk_backed_paths
 
 
@@ -106,7 +107,7 @@ class SchemeFiles(unittest.TestCase):
         (plain / self.palette.name).rename(plain / 'Plain.json')
         runtime = self.root / 'runtime'
         runtime.mkdir(mode=0o700)
-        env = dict(os.environ, HOME=str(self.root), QT_QPA_PLATFORM='offscreen',
+        env = dict(without_shell_overrides(), HOME=str(self.root), QT_QPA_PLATFORM='offscreen',
                    XDG_RUNTIME_DIR=str(runtime), XDG_CACHE_HOME=str(self.root / 'cache'),
                    PATH=str(command_dir) + os.pathsep + os.environ['PATH'])
         result = subprocess.run(['qs', '-p', str(shell), '--no-color'], env=env,

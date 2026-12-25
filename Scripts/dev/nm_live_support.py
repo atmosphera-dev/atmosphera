@@ -1,6 +1,5 @@
 """Owned real-shell and harmless live NM fixtures for the guest-only NM proofs."""
 import json
-import os
 from pathlib import Path
 import select
 import shutil
@@ -10,6 +9,7 @@ import threading
 import time
 import uuid
 
+from fixture_profile import without_shell_overrides
 from guest_profile import ProcessIdentity, protect_owned_process
 from nm_test_support import SOURCE, run, wait_for
 from qml_probe import inject_probe, probe_owner_path
@@ -36,7 +36,7 @@ def finish_run(owner, *resources):
     # This also covers a constructor that failed before returning its shell.
     try:
         run(["niri", "msg", "action", "load-config-file", "--path", "/home/tester/.config/niri/config.kdl"],
-            env=dict(os.environ, **owner.profile.session_environment()))
+            env=dict(without_shell_overrides(), **owner.profile.session_environment()))
     except BaseException as error:
         errors.append(dict(resource="niri", error=repr(error)))
         owner.receipt["error"] = owner.receipt.get("error", "niri restoration failed")

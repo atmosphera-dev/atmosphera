@@ -10,6 +10,7 @@ import subprocess as sp
 import sys
 import tempfile
 
+from fixture_profile import without_shell_overrides
 from plugin_core_probe import FIXTURES, copy_shell_tree, manifest, parse_guest_args, put_json, require
 
 
@@ -206,7 +207,7 @@ def main():
     selector.add_argument("--mode", choices=("panel", "overlay", "capture"), required=True)
     args, sys.argv[1:] = selector.parse_known_args()
     source, output, session = parse_guest_args(__doc__)
-    session = dict(os.environ, **session)
+    session = dict(without_shell_overrides(), **session)
     session.update(DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/1000/bus")
     try:
         with tempfile.TemporaryDirectory(prefix="m5-", dir=os.environ["TMPDIR"]) as scratch:

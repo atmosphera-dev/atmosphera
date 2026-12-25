@@ -5,7 +5,6 @@ The QML answer comes from the real SettingsPaths singleton. The keyd bootstrap
 runs as namespace root over a private /etc, so the guest's own is not touched.
 """
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -13,10 +12,11 @@ import sys
 import tempfile
 import unittest
 
+from fixture_profile import without_shell_overrides
+
 
 SOURCE = Path(__file__).resolve().parents[2]
 MARKER = 'ATMOSPHERA_HELPER_PROFILE:'
-VARIABLES = ('XDG_CONFIG_HOME', 'ATMOSPHERA_CONFIG_DIR', 'ATMOSPHERA_SETTINGS_FILE')
 sys.path.insert(0, str(SOURCE / 'Scripts/python/src'))
 
 
@@ -25,8 +25,8 @@ class SettingsProfileTest(unittest.TestCase):
         work = tempfile.TemporaryDirectory(prefix='settings-profile-')
         self.addCleanup(work.cleanup)
         self.home = Path(work.name).resolve()
-        self.env = {key: value for key, value in os.environ.items() if key not in VARIABLES}
-        self.env['HOME'] = str(self.home)
+        self.env = dict(without_shell_overrides(), HOME=str(self.home))
+        self.env.pop('XDG_CONFIG_HOME', None)
 
     def save(self, path, values):
         path = self.home / path

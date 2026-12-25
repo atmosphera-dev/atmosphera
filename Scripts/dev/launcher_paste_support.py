@@ -1,13 +1,41 @@
 """Disk-backed fixture profile and deterministic image payloads for paste proofs."""
 import json
 import os
+from pathlib import Path
 import struct
+import subprocess
 import zlib
+
+from fixture_resources import OwnedChild
 
 
 def wait_for_ipc_target(query, target, wait, seconds):
     """Wait for registration, not the CLI's successful 'Target not found' reply."""
     return wait(lambda: ('target ' + target) in query().stdout.splitlines(), seconds)
+
+
+class TargetWindow:
+    """A GTK window that takes pastes. It belongs to one run and must leave with status 0."""
+    def __init__(self, resources, folder, *title, seconds=180):
+        self.folder = folder
+        folder.mkdir()
+        log = resources.open(folder / 'run.log', 'x')
+        process = subprocess.Popen(
+            ['timeout', '--kill-after=5', str(seconds), 'python3', '-u', '-B',
+             str(Path(__file__).parent / 'fixtures/launcher-paste-target.py'), str(folder), *title],
+            env=dict(os.environ, GDK_BACKEND='wayland', GTK_IM_MODULE='wayland'), stdout=log, stderr=subprocess.STDOUT)
+        self._child = OwnedChild(resources, f'paste target {folder.name}', process,
+                                 request=lambda: (folder / 'exit-request').write_text('exit'))
+
+    def state(self):
+        try:
+            return json.loads((self.folder / 'state.json').read_text())
+        except (FileNotFoundError, json.JSONDecodeError):
+            return None
+
+    def closed(self):
+        """Settle the window after the compositor closed it."""
+        self._child.left()
 
 
 def png(color):

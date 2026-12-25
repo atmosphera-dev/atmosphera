@@ -6,6 +6,7 @@ routes, desktop-plugins, catalog, assets, lint and all) run the existing
 qualified drivers in order, each in fresh roots under its own run lock. A
 partial characterization can never produce RED_CONTROLS or overall PASS.
 """
+from fixture_profile import without_shell_overrides
 from fixture_receipts import receipt_run, stage_receipt
 import argparse
 import fcntl
@@ -139,7 +140,7 @@ def run_fixture(profile, install, case, output, fixture, installed=False, extra_
     runtime = Path(runtime_env['XDG_RUNTIME_DIR'])
     if not runtime.is_relative_to(profile.runtime_base) or runtime == profile.runtime_base:
         raise RuntimeError('fixture runtime is outside the verified profile')
-    env = dict(os.environ, **runtime_env)
+    env = dict(without_shell_overrides(), **runtime_env)
     env.update(ATMOSPHERA_CONFIG_DIR=str(case / 'config'),
                ATMOSPHERA_SETTINGS_FILE=str(case / 'config/settings.json'),
                ATMOSPHERA_CACHE_DIR=str(case / 'cache'),
@@ -767,7 +768,7 @@ def run_registry_case(args, profile, case, cases, record):
         try:
             with log_path.open('w') as log, FixtureResources() as resources:
                 process = resources.spawn(argv, cwd=cwd, stdout=log, stderr=subprocess.STDOUT, timeout=30,
-                                          env=dict(os.environ, PHA_REGISTRY_STEP=token))
+                                          env=dict(without_shell_overrides(), PHA_REGISTRY_STEP=token))
                 code = process.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             code = 'timeout:' + str(process.returncode)

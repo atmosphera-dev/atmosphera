@@ -2,9 +2,9 @@
 """Real Idle settings controls, owning save and cold-load consumer. Guest only."""
 import argparse
 import json
-import os
 from pathlib import Path
 import subprocess
+from fixture_profile import without_shell_overrides
 from probe_files import ProbeFiles
 
 
@@ -22,7 +22,7 @@ def main():
     work.mkdir(parents=True, exist_ok=False)
     (work / 'tmp').mkdir()
     assert subprocess.check_output(['findmnt', '-T', str(work), '-n', '-o', 'FSTYPE'], text=True).strip() not in ('tmpfs', 'ramfs')
-    env = dict(os.environ, TMPDIR=str(work / 'tmp'), XDG_RUNTIME_DIR='/run/user/1000',
+    env = dict(without_shell_overrides(), TMPDIR=str(work / 'tmp'), XDG_RUNTIME_DIR='/run/user/1000',
                DBUS_SESSION_BUS_ADDRESS='unix:path=/run/user/1000/bus', QML_DISABLE_DISK_CACHE='1')
     session = subprocess.check_output(['systemctl', '--user', 'show-environment'], env=env, text=True)
     env.update(line.split('=', 1) for line in session.splitlines() if line.startswith(('WAYLAND_DISPLAY=', 'NIRI_SOCKET=', 'XDG_CURRENT_DESKTOP=')))

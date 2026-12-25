@@ -242,6 +242,12 @@ that identity; unrelated niri-named journal records are not compositor evidence.
 the actual ingestion function with split synthetic records and rejecting
 identity/source controls. It is not native journal-backed lock/PAM evidence.
 
+A failed sample, a follower that ended by itself or a stream that could not be
+read makes the observer end with `passed: false` and a nonzero exit status.
+`locker-owner-proof.py` writes `result.txt` only after the observer ended well
+and its own restoration is done. `locker-observer-settlement-selftest.py` covers
+both with ordinary processes, without a session.
+
 ## Guest verification entry points
 
 Run workloads only in the authorized task guest. For the retained niri fork,

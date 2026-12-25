@@ -14,7 +14,7 @@ import sys
 import time
 
 # Re-exported: entry points import the guard from the harness.
-from workspace_guard import check_execution_paths, require_disk_backed_paths  # noqa: F401
+from workspace_guard import check_execution_paths, require_disk_backed_paths, require_own_profile  # noqa: F401
 
 DEFAULT_BUDGET = 375.0
 TEARDOWN_GRACE = 3.0
@@ -51,6 +51,7 @@ def run_harness(argv, work, env, budget):
         raise ValueError('execution budget must be finite and positive')
     work = Path(work).resolve()
     require_disk_backed_paths(work, env.get('TMPDIR', ''))
+    require_own_profile(env)
     started = time.monotonic()
     deadline = started + budget
     parent_namespace = os.readlink('/proc/self/ns/pid')

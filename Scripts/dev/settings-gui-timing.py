@@ -25,6 +25,8 @@ import sys
 import time
 import traceback
 
+from fixture_profile import without_shell_overrides
+from fixture_resources import require_success
 from guest_profile import activate_profile, profile_argument
 from gui_timing_capture import ConsoleCapture
 from gui_timing_scheduler import SchedulerCapture, proven_sleeps
@@ -290,7 +292,7 @@ def main():
     work.mkdir(parents=True, exist_ok=False)
     result = dict(status='FAIL', profile=profile.record(), source=str(source), rounds=args.rounds,
                   positiveControl=args.expect_old_stall, windows=[], typing=[], checks={}, errors=[])
-    env = dict(os.environ, **profile.child_environment('gt-'))
+    env = dict(without_shell_overrides(), **profile.child_environment('gt-'))
     private_runtime = Path(env['XDG_RUNTIME_DIR'])
     for key, leaf in [('XDG_CONFIG_HOME', 'xdg'), ('XDG_CACHE_HOME', 'cache'), ('XDG_STATE_HOME', 'state'), ('XDG_DATA_HOME', 'data')]:
         (work / leaf).mkdir()
@@ -384,14 +386,16 @@ def main():
             nonlocal process
             if not process:
                 return
+            left_early, timed_out = process.poll() is not None, False
             try:
-                if process.poll() is None:
+                if not left_early:
                     try:
                         ipc('guiTiming', 'quit', check=False)
                     finally:
                         try:
                             process.wait(timeout=20)
                         except subprocess.TimeoutExpired:
+                            timed_out = True
                             os.killpg(process.pid, signal.SIGTERM)
                             try:
                                 process.wait(timeout=10)
@@ -411,9 +415,14 @@ def main():
                 if process.poll() is not None:
                     if result.get('settlement', {}).get('pid') == process.pid:
                         result['settlement'].update(state='reaped-after-term-deadline', exit=process.returncode)
-                    result.setdefault('exits', []).append(process.returncode)
+                    returncode = process.returncode
+                    result.setdefault('exits', []).append(returncode)
                     process = None
                     result['checks']['shellSettled'] = True
+            # Settled is enough for the clean-up that follows; the verdict also needs a good exit.
+            if left_early:
+                raise RuntimeError(f'shell ended before it was asked to, with exit status {returncode}')
+            require_success('shell', returncode, timed_out=timed_out)
 
         def finish_capture():
             nonlocal log
@@ -657,7 +666,7 @@ def main():
         def restore_niri():
             require_shell_settled(process)
             command(['niri', 'msg', 'action', 'load-config-file', '--path', restore_config],
-                    dict(os.environ, **profile.session_environment()))
+                    dict(without_shell_overrides(), **profile.session_environment()))
             assert hashlib.sha256(restore_config.read_bytes()).hexdigest() == restore_hash
             result['checks']['niriConfigRestored'] = True
 

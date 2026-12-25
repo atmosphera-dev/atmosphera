@@ -313,7 +313,7 @@ class CleanupTests(unittest.TestCase):
                 directory.mkdir()
             dest = args.plugins/'hassio'
             dest.mkdir()
-            (dest/'manifest.json').write_text('{"metadata":{"defaultSettings":{}}}')
+            (dest/'manifest.json').write_text('{"version":"1.0.0","metadata":{"defaultSettings":{}}}')
             stubs.enter_context(patch('threading.Thread', return_value=Worker()))
             if name.startswith('obs'):
                 obs = driver.obs if name.endswith('lifetime') else driver

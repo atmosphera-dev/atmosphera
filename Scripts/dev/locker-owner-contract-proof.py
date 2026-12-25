@@ -2,11 +2,11 @@
 """Guest-only owner confirmation controls; not native lock/auth evidence."""
 import argparse
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
 
+from fixture_profile import without_shell_overrides
 from locker_test_support import require_guest
 
 
@@ -207,7 +207,7 @@ def main():
                  'session-observe-retry')
     for scenario, overdue in [(s, False) for s in scenarios] + [(s, True) for s in scenarios]:
         process = subprocess.run(['qs', '-p', str(shell), '--no-color'],
-            env=dict(os.environ, LOCKER_REVIEW_CASE=scenario, LOCKER_REVIEW_OVERDUE='1' if overdue else '0', QT_QPA_PLATFORM='offscreen'),
+            env=dict(without_shell_overrides(), LOCKER_REVIEW_CASE=scenario, LOCKER_REVIEW_OVERDUE='1' if overdue else '0', QT_QPA_PLATFORM='offscreen'),
             check=False, text=True, capture_output=True, timeout=15)
         log = process.stdout + process.stderr
         (work / (('overdue-' if overdue else '') + scenario + '.log')).write_text(log)

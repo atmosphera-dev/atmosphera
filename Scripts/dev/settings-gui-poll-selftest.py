@@ -15,6 +15,7 @@ import subprocess
 import sys
 import time
 
+from fixture_profile import without_shell_overrides
 from guest_profile import activate_profile, profile_argument
 from workspace_guard import require_disk_backed_paths
 
@@ -95,7 +96,7 @@ def main():
                 trace = work/'native.trace'
                 cpu = min(os.sched_getaffinity(0))
                 address = Path(runtime['XDG_RUNTIME_DIR'])/'h.sock'
-                env = dict(os.environ, **runtime, QML_IMPORT_PATH=str(build),
+                env = dict(without_shell_overrides(), **runtime, QML_IMPORT_PATH=str(build),
                     LD_PRELOAD=str(output/'dispatch.so')+':'+str(build/'libready-delay.so'),
                     ATMOSPHERA_GUI_TRACE=str(trace), READY_POLL_SOCKET=str(address),
                     READY_POLL_KIND=kind, READY_POLL_MODE=mode, QML_DISABLE_DISK_CACHE='1')

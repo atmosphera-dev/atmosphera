@@ -7,11 +7,11 @@ The private shell copy exits itself; the console shell is never restarted.
 
 import argparse
 import json
-import os
 from pathlib import Path
 import re
 import shutil
 import sys
+from fixture_profile import isolated_profile
 from presentation_harness import add_execution_arguments, check_execution_paths, run_harness, write_receipt
 from qml_probe import inject_probe, probe_owner_path
 
@@ -115,15 +115,9 @@ def main():
     main_qml = probe_owner_path(shell)
     original = main_qml.read_text()
     main_qml.write_text(inject_probe(original, PROBE))
-    env = dict(os.environ, QT_QPA_PLATFORM="wayland", QT_QUICK_BACKEND="software",
+    env = dict(isolated_profile(work, home=True), QT_QPA_PLATFORM="wayland", QT_QUICK_BACKEND="software",
                XDG_CURRENT_DESKTOP="", NIRI_SOCKET="", HYPRLAND_INSTANCE_SIGNATURE="",
                SWAYSOCK="", LABWC_PID="", DISPLAY="")
-    for key, leaf in (("HOME", "home"), ("XDG_CONFIG_HOME", "config"),
-                      ("XDG_DATA_HOME", "data"), ("XDG_CACHE_HOME", "cache"),
-                      ("XDG_STATE_HOME", "state")):
-        directory = work / leaf
-        directory.mkdir()
-        env[key] = str(directory)
     execution = run_harness(["dbus-run-session", "--", "qs", "-p", str(shell), "--no-color"], work, env, args.budget)
     text = (work / 'shell.log').read_text(errors='replace')
     rows = [json.loads(line.split("PANEL_RESULT ", 1)[1]) for line in text.splitlines()

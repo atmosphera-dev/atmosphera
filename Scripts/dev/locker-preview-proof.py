@@ -2,12 +2,12 @@
 """Actual main/CLI preview renders and exits without a protocol lock."""
 import argparse
 import json
-import os
 from pathlib import Path
 import re
 import subprocess
 import time
 
+from fixture_profile import without_shell_overrides
 from locker_framebuffer import Framebuffer
 from locker_test_support import cgroup_pids, manage, require_guest, run, wait_for
 
@@ -22,7 +22,7 @@ def main():
     assert run(['loginctl', 'show-session', sid, '-p', 'LockedHint', '--value']).stdout.strip() == 'no'
     stage = work / 'stage'
     run(['bash', '-eu', '-c', 'source "$1/packaging/aur/package.sh"; package', 'stage', str(source)],
-        env=dict(os.environ, srcdir=str(source.parent), _gitname=source.name, pkgdir=str(stage), pkgver='0.9.3'), timeout=60)
+        env=dict(without_shell_overrides(), srcdir=str(source.parent), _gitname=source.name, pkgdir=str(stage), pkgver='0.9.3'), timeout=60)
     root = stage / 'etc/xdg/quickshell/atmosphera'
     entry = root / 'shell.qml'
     config = work / 'config'
@@ -30,7 +30,7 @@ def main():
     (config / 'settings.json').write_text(json.dumps({'settingsVersion': 62, 'general': {
         'lockScreenEnabled': True, 'lockScreenPlugin': 'default', 'showChangelogOnStartup': False,
         'lockOnSuspend': False}, 'idle': {'enabled': False}}))
-    environment = dict(os.environ, XDG_CONFIG_DIRS=str(stage / 'etc/xdg') + ':/etc/xdg',
+    environment = dict(without_shell_overrides(), XDG_CONFIG_DIRS=str(stage / 'etc/xdg') + ':/etc/xdg',
         ATMOSPHERA_CONFIG_DIR=str(config), ATMOSPHERA_CACHE_DIR=str(work / 'cache'),
         ATMOSPHERA_STATE_DIR=str(work / 'state'), WAYLAND_DEBUG='client')
     units = {}

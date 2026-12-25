@@ -4,12 +4,12 @@
 Observe real namespace bindings, Source projections and separate cold restarts.
 This does not activate plugin runtime ports or replace the old production owner.
 """
+from fixture_profile import without_shell_overrides
 from fixture_receipts import receipt_run, stage_receipt
 import argparse
 import copy
 import importlib.util
 import json
-import os
 from pathlib import Path
 import subprocess
 
@@ -144,7 +144,7 @@ def main():
     results = []
     def run(label, directory, extra, marker):
         runtime = args.work_root/('r'+str(len(results))); runtime.mkdir(mode=0o700)
-        env = {**os.environ, 'QT_QPA_PLATFORM':'offscreen', 'XDG_RUNTIME_DIR':str(runtime), **extra}
+        env = {**without_shell_overrides(), 'QT_QPA_PLATFORM':'offscreen', 'XDG_RUNTIME_DIR':str(runtime), **extra}
         with (args.output/(label+'.log')).open('x') as log:
             p = subprocess.run(['timeout','45s','qs','-p',str(directory/'fixture.qml'),'--no-color'],
                 cwd=directory,env=env,stdout=log,stderr=subprocess.STDOUT,timeout=55)

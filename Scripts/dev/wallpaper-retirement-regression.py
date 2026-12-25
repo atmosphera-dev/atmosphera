@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 
+from fixture_profile import without_shell_overrides
 from workspace_guard import require_disk_backed_paths
 
 
@@ -101,7 +102,7 @@ def main():
     settings["settingsVersion"] = 63
     settings["general"]["showChangelogOnStartup"] = False
     write_json(config / "settings.json", settings)
-    env = dict(os.environ, LC_ALL="C.UTF-8", TMPDIR=str(dirs["tmp"]),
+    env = dict(without_shell_overrides(), LC_ALL="C.UTF-8", TMPDIR=str(dirs["tmp"]),
                ATMOSPHERA_SETTINGS_FILE=str(config / "settings.json"))
     for name in ("config", "cache", "state", "data"):
         env[f"XDG_{name.upper()}_HOME"] = str(dirs[name])

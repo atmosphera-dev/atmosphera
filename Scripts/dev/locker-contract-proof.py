@@ -16,6 +16,7 @@ import shlex
 import subprocess
 import time
 
+from fixture_profile import without_shell_overrides
 from locker_test_support import cgroup_pids, compositor_locked, compositor_transitions, manage, recover_known_pam_hang, require_guest, run, wait_for
 
 
@@ -59,13 +60,13 @@ def main():
         return bus.get_object('app.atmosphera.Locker', '/app/atmosphera/Locker')
     stage = work / 'stage'
     run(['bash', '-eu', '-c', 'source "$1/packaging/aur/package.sh"; package', 'stage', str(source)],
-        env=dict(os.environ, srcdir=str(source.parent), _gitname=source.name, pkgdir=str(stage), pkgver='0.9.3'), timeout=60)
+        env=dict(without_shell_overrides(), srcdir=str(source.parent), _gitname=source.name, pkgdir=str(stage), pkgver='0.9.3'), timeout=60)
     entry = stage / 'etc/xdg/quickshell/atmosphera/shell.qml'
     config = work / 'config'
     config.mkdir()
     (config / 'settings.json').write_text(json.dumps({'settingsVersion': 62,
         'general': {'lockScreenEnabled': True, 'lockOnSuspend': False, 'showChangelogOnStartup': False}}))
-    environment = dict(os.environ, XDG_CONFIG_DIRS=str(stage / 'etc/xdg') + ':/etc/xdg',
+    environment = dict(without_shell_overrides(), XDG_CONFIG_DIRS=str(stage / 'etc/xdg') + ':/etc/xdg',
         ATMOSPHERA_CONFIG_DIR=str(config), ATMOSPHERA_CACHE_DIR=str(work / 'cache'),
         ATMOSPHERA_STATE_DIR=str(work / 'state'), WAYLAND_DEBUG='client')
     units = {}

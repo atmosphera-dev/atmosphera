@@ -3,10 +3,10 @@
 import argparse
 from contextlib import closing
 import json
-import os
 from pathlib import Path
 import shutil
 
+from fixture_profile import without_shell_overrides
 from guest_profile import activate_profile
 from presentation_harness import run_harness
 from probe_files import ProbeFiles
@@ -46,7 +46,7 @@ def main():
             author='Regression fixture', description='Read ownership', entryPoints={})))
         (config / 'colors.json').write_text(json.dumps(colors('#654321')))
         runtime = profile.child_environment('ro-')
-        env = dict(os.environ, **runtime, QT_QPA_PLATFORM='wayland', QML_DISABLE_DISK_CACHE='1',
+        env = dict(without_shell_overrides(), **runtime, QT_QPA_PLATFORM='wayland', QML_DISABLE_DISK_CACHE='1',
                    ATMOSPHERA_CONFIG_DIR=str(config), ATMOSPHERA_SETTINGS_FILE=str(config / 'settings.json'),
                    ATMOSPHERA_CACHE_DIR=str(work / 'cache'), ATMOSPHERA_STATE_DIR=str(work / 'state'),
                    RELOAD_REVIEW_CASE=case, RELOAD_REVIEW_PALETTE=json.dumps(colors('#123456')))

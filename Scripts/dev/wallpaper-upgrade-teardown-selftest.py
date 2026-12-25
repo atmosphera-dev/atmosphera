@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 
+from fixture_profile import without_shell_overrides
 from presentation_harness import require_disk_backed_paths, run_harness
 
 
@@ -35,7 +36,7 @@ def exercise(root, mode):
             raise subprocess.TimeoutExpired('sourceProof stop', 5)
 
     try:
-        upgrade.boot_shell(work, [sys.executable, '-B', '-c', STALL, str(marker)], os.environ,
+        upgrade.boot_shell(work, [sys.executable, '-B', '-c', STALL, str(marker)], without_shell_overrides(),
                            check, stop, stop_timeout=0.2)
     except Exception as error:
         pid, ns = marker.read_text().split()
@@ -55,7 +56,7 @@ def main(root):
     require_disk_backed_paths(root, os.environ['TMPDIR'])
     root.mkdir()
     execution = run_harness([sys.executable, '-B', Path(__file__).resolve(), '--worker', root],
-                            root, os.environ, 12)
+                            root, without_shell_overrides(), 12)
     print((root / 'shell.log').read_text(), end='')
     assert execution['exit_code'] == 0 and execution['cleanup_complete'] and not execution['timed_out'], execution
 

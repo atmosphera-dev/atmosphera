@@ -2,6 +2,7 @@
 """Containment regression and full-shell picker memory exercise (assigned VM)."""
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import importlib.util
 import json
@@ -16,6 +17,8 @@ import time
 from filechooser_isolation import cgroup, enter, input_command, profile_env
 from filechooser_profile import current_profile, exact_source, profile_argument
 from filechooser_gate import request_gate
+from fixture_receipts import receipt_run, stage_receipt
+from fixture_resources import FixtureResources, OwnedChild
 from qml_probe import inject_probe, probe_owner_path
 
 
@@ -55,6 +58,7 @@ def instrument(shell, filename, handler, imports="", *, root_id="shellRoot"):
     path.write_text(imports + "import Quickshell.Io\n" + inject_probe(text, handler, root_id=root_id))
 
 
+@receipt_run
 def main():
     leak_diagnostic = "--leak-diagnostic" in sys.argv
     enter(memory_probe=not leak_diagnostic, runtime_seconds=3600 if leak_diagnostic else 1200, gate_probe=not leak_diagnostic)
@@ -129,10 +133,26 @@ def main():
         assert condition, name
     complete, failure = False, ""
     acceptance = None
-    shell_proc = session_proc = None
-    logs = []
     session_env = None
-    try:
+
+    def stage_result():
+        stage_receipt(output / "result.json", {"passed": complete and all(c["pass"] for c in cases), "complete": complete,
+            "cases": cases, "memory": samples, "failure": failure, "acceptance": acceptance,
+            "diagnostic": {"heap": a.heap_probe, "fd": a.fd_probe, "malloc": a.malloc_probe, "memory_trace": a.memory_trace, "jemalloc": a.jemalloc_probe, "lifetime": a.lifetime_probe, "leak": a.leak_diagnostic}})
+
+    @contextmanager
+    def keep_observations():
+        nonlocal failure
+        try:
+            yield
+        except Exception as error:
+            failure = repr(error)
+            raise
+        finally:
+            stage_result()
+
+    # A shell, session or log that doesn't end well fails the run after its cases have passed.
+    with FixtureResources() as resources, keep_observations():
         # Fail old trees before executing their unsafe runner. This is the red
         # contract boundary: the old harness has no isolation entrance at all.
         # This driver itself is always in the new runner's disposable outer PID
@@ -281,7 +301,7 @@ ShellRoot {
   }
 }
 ''')
-        log = (output / "session-supervisor.log").open("w"); logs.append(log)
+        log = (output / "session-supervisor.log").open("w"); resources.defer(log.close)
         helper = Path(__file__).resolve().parent / "filechooser_isolation.py"
         # The supervisor takes a Python entry point, so a tiny owned driver
         # waits for this session's qs; no login session environment is inherited.
@@ -292,6 +312,8 @@ ShellRoot {
                           "seconds=int(os.environ['FILECHOOSER_SESSION_SECONDS'])\n"
                           "raise SystemExit(subprocess.run(['timeout',str(seconds),'qs','-p'," + repr(str(probe)) + "], timeout=seconds+10).returncode)\n")
         session_proc = subprocess.Popen([sys.executable, "-B", str(helper), "--session", str(session_base), str(session_output), str(child)], stdout=log, stderr=subprocess.STDOUT)
+        # Quitting only works once the session has published its environment; until then settling stops it.
+        OwnedChild(resources, "companion session", session_proc, request=lambda: session_ipc("quit"), timeout=12)
         wait(lambda: (session_output / "environment.json").exists())
         session_env = json.loads((session_output / "environment.json").read_text())
         def session_ipc(member):
@@ -302,7 +324,7 @@ ShellRoot {
         time.sleep(3)
         protected = {name: hashes(session_base / name) for name in ("home", "config", "cache", "state", "data")}
         check("session-and-dev-identities-disjoint", all(env[k] != session_env[k] for k in ("HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME")))
-        log = (output / "shell.log").open("w"); logs.append(log)
+        log = (output / "shell.log").open("w"); resources.defer(log.close)
         trace = (["strace", "-f", "-qq", "-yy", "-ttt", "-s", "512",
                    "-e", "trace=openat,close,dup,dup2,dup3,clone,clone3,execve", "-o", str(output / "commands.trace")]
                   if a.diagnose else [])
@@ -314,6 +336,7 @@ ShellRoot {
         shell_proc = subprocess.Popen(["timeout", env["FILECHOOSER_SESSION_SECONDS"], *trace, sys.executable, "-B",
                                        str(source / "Scripts/dev/filechooser-no-thp.py"), *subject_command],
                                       env=subject_env, stdout=log, stderr=subprocess.STDOUT)
+        dev_shell = OwnedChild(resources, "dev shell", shell_proc, request=lambda: ipc("f8Shell", "quit"), timeout=30)
         def ipc(target, member, *values):
             return command(["qs", "-p", shell / "shell.qml", "ipc", "call", target, member, *values], env).stdout.strip()
         wait(lambda: ipc("f8Shell", "ready") == "true", 90 if a.memory_trace else 35)
@@ -415,7 +438,7 @@ ShellRoot {
         # cancel, rather than the dev harness's long-lived request.
         def open_folder(folder, index):
             client_out = output / f"request-{index}.log"
-            log = client_out.open("w"); logs.append(log)
+            log = client_out.open("w"); resources.defer(log.close)
             proc = subprocess.Popen(["timeout", "30", "gdbus", "call", "--session", "--dest", "org.freedesktop.impl.portal.desktop.atmosphera",
                  "--object-path", "/org/freedesktop/portal/desktop", "--method", "org.freedesktop.impl.portal.FileChooser.OpenFile",
                  f"/org/freedesktop/portal/desktop/request/f8/r{index}", "dev.filechooser.memory", "", "F8 memory exercise",
@@ -441,7 +464,7 @@ ShellRoot {
             phases = json.loads((output / "raw-phases-scan-finished.json").read_text())
             check("busy-phase-retained", bool(phases) and any(p["before"]["places"] or p["after"]["places"] for p in phases))
             (output / "fd-probe.json").write_text(json.dumps({"before": before, "busy": busy, "after": after, "pipes": sorted(pipes)}, indent=2))
-            ipc("f8Shell", "quit"); shell_proc.wait(timeout=12)
+            dev_shell.quit()
             complete = True
             return
         if a.diagnose:
@@ -474,7 +497,7 @@ ShellRoot {
                 keys("key", "1:1", "1:0")
                 proc.wait(timeout=8)
                 time.sleep(1); sample(name + "-closed")
-            ipc("f8Shell", "quit"); shell_proc.wait(timeout=12)
+            dev_shell.quit()
             complete = True
             return
         for cycle in range(1, a.cycles + 1):
@@ -520,17 +543,17 @@ ShellRoot {
                 ipc("f8Shell", "collectGarbage")
             sample(cycle)
         if a.leak_diagnostic:
-            ipc("f8Shell", "quit"); shell_proc.wait(timeout=30)
+            dev_shell.quit()
             acceptance = {"diagnostic_only": True, "resource_acceptance_run": False, "cycles": a.cycles,
                           "metrics": "post-GC regular+large JS bytes; exact epoch-refreshed jemalloc stats.allocated; native object ledger; FDs/PSS"}
             complete = True
             return
         if a.heap_probe:
-            ipc("f8Shell", "quit"); shell_proc.wait(timeout=12)
+            dev_shell.quit()
             complete = True
             return
         if diagnostic:
-            ipc("f8Shell", "quit"); shell_proc.wait(timeout=12)
+            dev_shell.quit()
             acceptance = {"diagnostic_only": True, "resource_acceptance_run": False}
             complete = True
             return
@@ -565,19 +588,20 @@ ShellRoot {
         check("hungry-stopped-by-own-limit", result["passed"], result)
         check("session-still-responsive", session_proc.poll() is None and session_ipc("state") == "true")
         check("session-files-unchanged", protected == {name: hashes(session_base / name) for name in protected})
-        ipc("f8Shell", "quit"); shell_proc.wait(timeout=12)
+        dev_shell.quit()
         check("dev-shell-clean-exit", shell_proc.returncode == 0)
         # Exercise the real harness entrance beside the protected session, then
         # the same exact-source gate used for milestone acceptance.
         harness_label = a.label + "-harness"
-        log = (output / "harness-driver.log").open("w"); logs.append(log)
+        log = (output / "harness-driver.log").open("w"); resources.defer(log.close)
         harness = subprocess.Popen([sys.executable, "-B", str(source / "Scripts/dev/filechooser-harness.py"),
                                    "--source", str(source), "--label", harness_label], stdout=log, stderr=subprocess.STDOUT)
+        harness_child = OwnedChild(resources, "chooser harness", harness, request=lambda: command(
+            ["qs", "-p", harness_probe, "ipc", "call", "filechooserHarness", "quit"]), timeout=12)
         harness_probe = current_profile().runtime / harness_label / "shell/filechooser-harness.qml"
         wait(lambda: json.loads(command(["qs", "-p", harness_probe, "ipc", "call", "filechooserHarness", "state"]).stdout)["ready"])
         check("harness-next-to-session", session_ipc("state") == "true")
-        command(["qs", "-p", harness_probe, "ipc", "call", "filechooserHarness", "quit"])
-        harness.wait(timeout=12)
+        harness_child.quit()
         check("harness-clean-exit", harness.returncode == 0)
         # The companion must stay alive, but the gate must not share its
         # memory.high/CPU quota. The media subject/harness are already stopped.
@@ -602,25 +626,6 @@ ShellRoot {
         check("parent-kernel-thp-policy-unchanged", parent_thp == int(next(line.split()[1] for line in Path("/proc/self/status").read_text().splitlines() if line.startswith("THP_enabled:")))
               and Path("/sys/kernel/mm/transparent_hugepage/enabled").read_text() == thp_policy)
         complete = True
-    except Exception as error:
-        failure = repr(error)
-        raise
-    finally:
-        if shell_proc and shell_proc.poll() is None:
-            try:
-                ipc("f8Shell", "quit"); shell_proc.wait(timeout=12)
-            except Exception as error:
-                failure += " dev cleanup: " + repr(error)
-        if session_proc and session_proc.poll() is None and session_env:
-            try:
-                session_ipc("quit"); session_proc.wait(timeout=12)
-            except Exception as error:
-                failure += " session cleanup: " + repr(error)
-        for log in logs:
-            log.close()
-        (output / "result.json").write_text(json.dumps({"passed": complete and all(c["pass"] for c in cases), "complete": complete,
-            "cases": cases, "memory": samples, "failure": failure, "acceptance": acceptance,
-            "diagnostic": {"heap": a.heap_probe, "fd": a.fd_probe, "malloc": a.malloc_probe, "memory_trace": a.memory_trace, "jemalloc": a.jemalloc_probe, "lifetime": a.lifetime_probe, "leak": a.leak_diagnostic}}, indent=2))
 
 
 if __name__ == "__main__":

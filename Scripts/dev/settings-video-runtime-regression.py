@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import tempfile
 
+from fixture_profile import without_shell_overrides
 from guest_profile import activate_profile, profile_argument, protect_owned_process
 
 CASES = ('startup', 'startup-enabled', 'routes', 'upgrade', 'empty', 'reset', 'namespace-reset', 'timer-failure', 'mpv-volume', 'inner', 'inner-failure', 'thumbnails', 'thumbnail-failure', 'thumbnail-generation', 'thumbnail-retry')
@@ -77,7 +78,7 @@ def main():
         number_file = numeric/'user.json'
         number_file.write_text('{"rows":[{"id":"fixture","knownNumber":123,"customField":123,"fraction":1.25}]}')
         result = run_owned(profile, ['qs', '-p', str(numeric/'shell.qml'), '--no-color'],
-                           dict(os.environ, I5_NUMBER_FILE=str(number_file)), 25)
+                           dict(without_shell_overrides(), I5_NUMBER_FILE=str(number_file)), 25)
         text = result.stdout+result.stderr
         (args.output/'number-helper.log').write_text(text)
         assert result.returncode == 0 and 'I5_NUMBER_PRESENTATION: PASS' in text, text[-6000:]
@@ -89,7 +90,7 @@ def main():
         helper_file.write_text('{"monitors":{"__proto__":{"currentWallpaper":"original","wide":18446744073709551615,"huge":1e400,"decimal":0.123456789012345678901234567890,"__proto__":{"keep":true}},"constructor":{"volume":0.5,"isMuted":false,"wide":18446744073709551615},"remove-me":{}}}')
         for cold in ('0', '1'):
             result = run_owned(profile, ['qs', '-p', str(helper/'shell.qml'), '--no-color'],
-                               dict(os.environ, I5_MAP_FILE=str(helper_file), I5_MAP_COLD=cold), 35)
+                               dict(without_shell_overrides(), I5_MAP_FILE=str(helper_file), I5_MAP_COLD=cold), 35)
             text = result.stdout+result.stderr
             (args.output/('command-helper-'+cold+'.log')).write_text(text)
             marker = 'I5_MONITOR_COMMAND: '+('COLD_PASS' if cold == '1' else 'SAVED_PASS')
@@ -112,7 +113,7 @@ def main():
             # Use the real output name, never assume the display's inherited name.
             sockets = list(Path('/run/user/'+str(os.getuid())).glob('niri.*.sock'))
             assert len(sockets) == 1, 'expected one compositor socket inside assigned guest'
-            outputs = subprocess.run(['niri', 'msg', '--json', 'outputs'], env=dict(os.environ, NIRI_SOCKET=str(sockets[0])),
+            outputs = subprocess.run(['niri', 'msg', '--json', 'outputs'], env=dict(without_shell_overrides(), NIRI_SOCKET=str(sockets[0])),
                                      check=True, capture_output=True, text=True, timeout=10)
             names = sorted(json.loads(outputs.stdout))
             assert names
@@ -180,7 +181,7 @@ def main():
             try:
                 modes = ('routes', 'cold') if case in ('routes', 'upgrade') else (case, 'reset-cold') if case in ('reset', 'namespace-reset') else (case,)
                 for mode in modes:
-                    env = dict(os.environ, I5_VIDEO_MODE=mode, I5_VIDEO_MANIFEST=manifest, I5_VIDEO_SCREEN=names[0],
+                    env = dict(without_shell_overrides(), I5_VIDEO_MODE=mode, I5_VIDEO_MANIFEST=manifest, I5_VIDEO_SCREEN=names[0],
                                I5_VIDEO_SOCKET=str(mpv_socket), I5_VIDEO_MEDIA=str(media),
                                I5_VIDEO_MEDIA_DIR=str(media_dir), I5_VIDEO_THUMBS=str(thumbs),
                                I5_THUMB_CONTROL=str(control), I5_THUMB_VALID=str(valid_media),

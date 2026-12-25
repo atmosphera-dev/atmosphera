@@ -15,6 +15,7 @@ import signal
 import subprocess
 import time
 
+from fixture_profile import without_shell_overrides
 from locker_test_support import cgroup_pids, compositor_locked, compositor_transitions, manage, require_guest, run, wait_for
 
 
@@ -32,7 +33,7 @@ def main():
     assert run(['loginctl', 'show-session', sid, '-p', 'LockedHint', '--value']).stdout.strip() == 'no'
     stage = work / 'stage'
     run(['bash', '-eu', '-c', 'source "$1/packaging/aur/package.sh"; package', 'stage', str(source)],
-        env=dict(os.environ, srcdir=str(source.parent), _gitname=source.name, pkgdir=str(stage), pkgver='0.9.3'), timeout=60)
+        env=dict(without_shell_overrides(), srcdir=str(source.parent), _gitname=source.name, pkgdir=str(stage), pkgver='0.9.3'), timeout=60)
     configs = stage / 'etc/xdg/quickshell'
     config = work / 'config'
     config.mkdir()

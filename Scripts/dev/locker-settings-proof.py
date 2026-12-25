@@ -3,12 +3,12 @@
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
 from decimal import Decimal
 
+from fixture_profile import without_shell_overrides
 from locker_test_support import require_guest, run, wait_for
 
 
@@ -27,7 +27,7 @@ def main():
     if stage is None:
         stage = work / 'stage'
         run(['bash', '-eu', '-c', 'source "$1/packaging/aur/package.sh"; package', 'stage', str(source)],
-            env=dict(os.environ, srcdir=str(source.parent), _gitname=source.name, pkgdir=str(stage), pkgver='0.9.3'), timeout=60)
+            env=dict(without_shell_overrides(), srcdir=str(source.parent), _gitname=source.name, pkgdir=str(stage), pkgver='0.9.3'), timeout=60)
     config_root = stage / 'etc/xdg/quickshell/atmosphera-lockscreen'
     if args.stage is not None:
         shutil.copyfile(source / 'Helpers/LockerSettingsInput.js', config_root / 'Helpers/LockerSettingsInput.js')
@@ -55,7 +55,7 @@ def main():
         if mode == 'codec':
             (config / 'settings.json').write_text('{"settingsVersion":62,"general":{"compactLockScreen":true},"bar":{"widgets":{"left":[{"id":"Spacer","opaque":{"decimal":"authored"},"wide":18446744073709551615,"fraction":1.0000000000000001}]}}}')
         before = tree(config)
-        env = dict(os.environ, ATMOSPHERA_CONFIG_DIR=str(config), ATMOSPHERA_CACHE_DIR=str(case / 'cache'),
+        env = dict(without_shell_overrides(), ATMOSPHERA_CONFIG_DIR=str(config), ATMOSPHERA_CACHE_DIR=str(case / 'cache'),
                    ATMOSPHERA_STATE_DIR=str(case / 'state'), XDG_CONFIG_DIRS=str(stage / 'etc/xdg') + ':/etc/xdg')
         if mode.startswith('managed'):
             values = json.loads((source / 'Configs/defaults.json').read_text())

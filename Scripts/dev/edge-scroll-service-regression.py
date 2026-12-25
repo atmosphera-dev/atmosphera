@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+from fixture_profile import without_shell_overrides
 from workspace_guard import require_disk_backed_paths
 
 
@@ -146,7 +147,7 @@ if __name__ == '__main__':
         fixture.write(QML)
         fixture.flush()
         result = subprocess.run(['qs', '-p', fixture.name, '--no-color'], text=True, capture_output=True,
-                                timeout=120, env=dict(os.environ, QT_QPA_PLATFORM='wayland'))
+                                timeout=120, env=dict(without_shell_overrides(), QT_QPA_PLATFORM='wayland'))
     print(result.stdout + result.stderr)
     assert result.returncode == 0 and 'EDGE_SCROLL_SERVICE: PASS' in result.stdout + result.stderr
     assert not any(error in result.stdout + result.stderr for error in ['TypeError:', 'ReferenceError:', 'SyntaxError:'])

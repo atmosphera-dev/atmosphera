@@ -17,6 +17,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlsplit
 
+from fixture_profile import without_shell_overrides
 from guest_profile import activate_profile, profile_argument, protect_owned_process
 from image_decoding_fixtures import COLORS, colored_png, create_fixtures, pixel, read_png
 from image_decoding_evidence import displays_retired, source_manifest
@@ -1418,7 +1419,7 @@ os.execv('/usr/bin/find', ['find', *args])
                    and reduced['motion']['result']['frames'] == 3 and len({tuple(p) for p in centers}) == 1, reduced['motion'])
         stage = self.work/'locker-stage'
         packaged = self.command(['bash', '-eu', '-c', 'source "$1/packaging/aur/package.sh"; package', 'stage', self.args.source],
-            env=dict(os.environ,srcdir=str(self.args.source.parent),_gitname=self.args.source.name,
+            env=dict(without_shell_overrides(),srcdir=str(self.args.source.parent),_gitname=self.args.source.name,
                      pkgdir=str(stage),pkgver=(self.args.source/'VERSION').read_text().strip()))
         self.check('rounded-locker-package-assembly',packaged.returncode == 0,dict(exit=packaged.returncode,stderr=packaged.stderr))
         lock = stage/'etc/xdg/quickshell/atmosphera-lockscreen'
@@ -1560,7 +1561,7 @@ os.execv('/usr/bin/find', ['find', *args])
         self.check('backdrops-error-does-not-take-input-focus', initial['inputFocused'] and initial['inputText'] == 'unlock-input-control', initial)
         stage = self.work / 'locker-stage'
         packaged = self.command(['bash', '-eu', '-c', 'source "$1/packaging/aur/package.sh"; package', 'stage', self.args.source],
-            env=dict(os.environ, srcdir=str(self.args.source.parent), _gitname=self.args.source.name,
+            env=dict(without_shell_overrides(), srcdir=str(self.args.source.parent), _gitname=self.args.source.name,
                      pkgdir=str(stage), pkgver=(self.args.source / 'VERSION').read_text().strip()))
         self.check('backdrops-locker-package-assembly', packaged.returncode == 0, dict(exit=packaged.returncode,stderr=packaged.stderr))
         lock = stage / 'etc/xdg/quickshell/atmosphera-lockscreen'
@@ -2430,7 +2431,7 @@ os.execv('/usr/bin/find', ['find', *args])
         # without starting a session lock or authentication operation.
         stage = self.work / 'locker-stage'
         packaged = self.command(['bash', '-eu', '-c', 'source "$1/packaging/aur/package.sh"; package', 'stage', self.args.source],
-            timeout=90, env=dict(os.environ, srcdir=str(self.args.source.parent), _gitname=self.args.source.name,
+            timeout=90, env=dict(without_shell_overrides(), srcdir=str(self.args.source.parent), _gitname=self.args.source.name,
                                 pkgdir=str(stage), pkgver=(self.args.source / 'VERSION').read_text().strip()))
         self.check('owner-locker-package-assembly', packaged.returncode == 0, dict(exit=packaged.returncode, stderr=packaged.stderr))
         lock = stage / 'etc/xdg/quickshell/atmosphera-lockscreen'

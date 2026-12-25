@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from fixture_profile import without_shell_overrides
 from guest_profile import activate_profile
 
 
@@ -67,7 +68,7 @@ def run_probe(source, work, output, fixture, env, replacements=None, *, config=N
 """)
     for name in ("cache", "state"):
         (work / name).mkdir()
-    environment = dict(os.environ, XDG_RUNTIME_DIR=str(runtime),
+    environment = dict(without_shell_overrides(), XDG_RUNTIME_DIR=str(runtime),
                        WAYLAND_DISPLAY="/run/user/1000/wayland-1",
                        ATMOSPHERA_CONFIG_DIR=str(config) + "/",
                        ATMOSPHERA_CACHE_DIR=str(work / "cache") + "/",

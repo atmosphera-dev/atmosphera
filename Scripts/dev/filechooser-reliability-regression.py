@@ -24,6 +24,7 @@ from tempfile import TemporaryDirectory
 import time
 import unittest
 
+from fixture_profile import without_shell_overrides
 from workspace_guard import require_disk_backed_paths
 
 
@@ -120,7 +121,7 @@ class Chooser:
         settings['general']['animationDisabled'] = True
         settings['general']['showChangelogOnStartup'] = False
         (base / 'config/settings.json').write_text(json.dumps(settings))
-        self.env = dict(os.environ, HOME=str(base / 'home'), TMPDIR=str(base / 'tmp'),
+        self.env = dict(without_shell_overrides(), HOME=str(base / 'home'), TMPDIR=str(base / 'tmp'),
                         XDG_CONFIG_HOME=str(base / 'config'), XDG_CACHE_HOME=str(base / 'cache'),
                         XDG_STATE_HOME=str(base / 'state'), XDG_DATA_HOME=str(base / 'data'),
                         XDG_RUNTIME_DIR=str(base / 'r'),

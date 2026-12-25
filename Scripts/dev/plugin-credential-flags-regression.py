@@ -6,9 +6,10 @@ Run only in the assigned VM with disk TMPDIR and synthetic credential values.
 import argparse
 import importlib.util
 import json
-import os
 from pathlib import Path
 import subprocess
+
+from fixture_profile import without_shell_overrides
 
 ROOT = Path(__file__).resolve().parents[2]
 FIELDS = {'github-contributions': 'token', 'github-feed': 'token',
@@ -79,7 +80,7 @@ def main():
             runtime = work / 'runtime'
             runtime.mkdir(mode=0o700)
             profile = work / 'profile.json'
-            env = dict(os.environ, QT_QPA_PLATFORM='offscreen', XDG_RUNTIME_DIR=str(runtime),
+            env = dict(without_shell_overrides(), QT_QPA_PLATFORM='offscreen', XDG_RUNTIME_DIR=str(runtime),
                        TMPDIR=str(work), CREDENTIAL_INPUT=str(input_file), CREDENTIAL_PROFILE=str(profile),
                        CREDENTIAL_FIELD=field, CREDENTIAL_CANARY=canary)
             run = subprocess.run(['timeout', '15', 'qs', '-p', str(work / 'probe.qml'), '--no-color'], env=env,

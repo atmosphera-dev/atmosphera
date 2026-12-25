@@ -2,11 +2,12 @@
 """Drive the actual LocationService against a guest-only HTTP 403 fixture."""
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import os
 from pathlib import Path
 import subprocess
 import threading
 from urllib.parse import parse_qs, urlsplit
+
+from fixture_profile import without_shell_overrides
 
 
 def write(root, name, contents):
@@ -100,7 +101,7 @@ ShellRoot {
 }
 ''')
             with (root / 'shell.log').open('w') as log:
-                subprocess.run(['qs', '-n', '-p', str(root / 'shell.qml')], env=dict(os.environ,
+                subprocess.run(['qs', '-n', '-p', str(root / 'shell.qml')], env=dict(without_shell_overrides(),
                     QML_IMPORT_PATH=str(root), QT_QPA_PLATFORM='offscreen',
                     ATMOSPHERA_WEATHER_FILE=str(root / 'location.json')),
                     stdout=log, stderr=subprocess.STDOUT, check=True, timeout=20)

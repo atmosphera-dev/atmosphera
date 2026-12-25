@@ -7,10 +7,11 @@ stay below --work-root; the surrounding gate owns restoration and collection.
 import argparse
 import hashlib
 import json
-import os
 import shutil
 from pathlib import Path
 import subprocess
+
+from fixture_profile import without_shell_overrides
 
 
 VERSIONS = [27, 28, 32, 33, 35, 36, 37, 38, 40, 42, 43, 44, 45, 46,
@@ -141,7 +142,7 @@ def main():
             b'../../../Commons/Migrations/SettingsMigrationSource.js', b'./Commons/Migrations/SettingsMigrationSource.js'))
 
     def run(name, spec, negative=None):
-        env = dict(os.environ, I5_MIGRATION_SPEC=json.dumps(spec), QML_DISABLE_DISK_CACHE='1')
+        env = dict(without_shell_overrides(), I5_MIGRATION_SPEC=json.dumps(spec), QML_DISABLE_DISK_CACHE='1')
         result = subprocess.run(['timeout', '30', 'qs', '-p', str(probe), '--no-color'],
                                 env=env, capture_output=True, text=True, timeout=35)
         text = result.stdout+result.stderr

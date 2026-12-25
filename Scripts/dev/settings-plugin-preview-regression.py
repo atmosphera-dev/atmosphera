@@ -2,9 +2,10 @@
 """Native draft preview and inherited instance consumers. Assigned guest only."""
 import argparse
 import json
-import os
 from pathlib import Path
 import subprocess
+
+from fixture_profile import without_shell_overrides
 
 
 def main():
@@ -29,7 +30,7 @@ def main():
     with probe.open('xb') as stream:
         stream.write((args.source/'Scripts/dev/fixtures/settings-instance-live.qml').read_bytes())
     try:
-        env = dict(os.environ, I5_PLUGIN_DIR=str(root/'plugin'), I5_INSTANCE_PREVIEW='1',
+        env = dict(without_shell_overrides(), I5_PLUGIN_DIR=str(root/'plugin'), I5_INSTANCE_PREVIEW='1',
                    I5_INSTANCE_RESTART='0', ATMOSPHERA_CONFIG_DIR=str(root/'c'),
                    ATMOSPHERA_CACHE_DIR=str(root/'cache'), ATMOSPHERA_STATE_DIR=str(root/'state'),
                    QML_DISABLE_DISK_CACHE='1')

@@ -4,7 +4,6 @@ from copy import deepcopy
 import contextlib
 import io
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -17,6 +16,8 @@ from lib.color import Color, find_closest_color
 from lib.material import SchemeContent
 from lib.renderer import TemplateRenderer, parse_color, parse_color_argument
 from lib.scheme import expand_predefined_scheme, normalize_scheme
+
+from fixture_profile import without_shell_overrides
 
 DIRECT = ('primary', 'on_primary', 'secondary', 'on_secondary', 'tertiary', 'on_tertiary', 'error', 'on_error',
           'surface', 'on_surface', 'surface_variant', 'on_surface_variant', 'shadow', 'background', 'on_background')
@@ -144,7 +145,7 @@ class ColorTests(unittest.TestCase):
                                               '  Component.onCompleted: { console.log("QT_COLOR|" + [value.r * 255, '
                                               'value.g * 255, value.b * 255, value.a].join(" ")); Qt.callLater(Qt.quit); }\n}\n')
             log = subprocess.run(['timeout', '15', 'qs', '--no-color', '-p', str(folder / 'shell.qml')], capture_output=True, text=True,
-                                 env=dict(os.environ, QT_QPA_PLATFORM='offscreen'), timeout=20)
+                                 env=dict(without_shell_overrides(), QT_QPA_PLATFORM='offscreen'), timeout=20)
             qt = (log.stdout + log.stderr).split('QT_COLOR|', 1)[1].splitlines()[0]
             for have, want in zip((folder / 'out').read_text().split(), qt.split(), strict=True):
                 self.assertAlmostEqual(float(have), float(want), places=2)

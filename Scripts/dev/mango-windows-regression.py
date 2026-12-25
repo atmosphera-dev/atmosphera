@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 
+from fixture_profile import without_shell_overrides
 from workspace_guard import require_disk_backed_paths
 
 CASES = 5
@@ -70,7 +71,7 @@ def main():
         write(f'Mango/{name}.qml', f'pragma Singleton\nimport QtQml\nQtObject {{\n  id: root\n  {body.strip()}\n}}\n')
     write('Mango/qmldir', 'module Mango\n' + ''.join(f'singleton {name} 1.0 {name}.qml\n' for name in MODULE))
     write('shell.qml', (Path(__file__).parent / 'fixtures/mango-windows.qml.in').read_text())
-    env = dict(os.environ, QT_QPA_PLATFORM='offscreen', QML_IMPORT_PATH=str(tree), QML2_IMPORT_PATH=str(tree))
+    env = dict(without_shell_overrides(), QT_QPA_PLATFORM='offscreen', QML_IMPORT_PATH=str(tree), QML2_IMPORT_PATH=str(tree))
     log_path = output / 'shell.log'
     with log_path.open('x') as log:
         result = subprocess.run(['timeout', '--kill-after=3', '20', 'qs', '-p', str(tree), '--no-color'],

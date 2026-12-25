@@ -9,6 +9,8 @@ import os
 from pathlib import Path
 import shutil
 
+from fixture_receipts import receipt_run, stage_receipt
+from fixture_resources import FixtureResources
 from guest_profile import activate_profile, profile_argument
 
 SPEC = importlib.util.spec_from_file_location('host_regression', Path(__file__).with_name('plugin-settings-host-assets-regression.py'))
@@ -16,6 +18,7 @@ runner = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(runner)
 
 
+@receipt_run
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     profile_argument(parser)
@@ -38,6 +41,7 @@ def main():
         args.work_root.mkdir(exist_ok=False)
         args.output.mkdir(exist_ok=False)
         case, out = args.work_root, args.output
+        stage_receipt(out / 'result.json', dict(status='FAIL', error='the run did not reach its verdict'))
         install = case / 'install'
         shutil.copytree(args.installed or args.source, install, ignore=shutil.ignore_patterns('.git', '.envrc', '__pycache__'))
         config = case / 'config'
@@ -74,7 +78,10 @@ def main():
         fault = args.source / 'Scripts/dev/fixtures/plugin-settings-session-fault.py'
         env = dict(PHA_PREVIEW_FAULT=str(fault), PHA_WORK_BASE=str(profile.work_base))
         env['PHA_PREVIEW_STALE_INTENT'] = 'set' if args.stale_direct_edit else 'reset' if args.stale_direct_reset else 'preview'
-        try:
+        with FixtureResources() as resources:
+            resources.defer(profile.verify)
+            resources.defer(failure.chmod, 0o755)
+            resources.defer((config / 'settings/plugins').chmod, 0o755)
             if args.negative_control:
                 if args.negative_control == 'field-capture':
                     text = fixture.read_text()
@@ -103,11 +110,10 @@ def main():
                         raise RuntimeError('rejecting control missed its exact consumer assertion')
                 else:
                     raise RuntimeError('rejecting control unexpectedly passed')
-                runner.write_json(out / 'result.json', dict(status='PASS', kind='rejecting-control',
+                stage_receipt(out / 'result.json', dict(status='PASS', kind='rejecting-control',
                     control=args.negative_control, actualRuntimeExit=2, expectedAssertion=expected, productionCoverage=False))
                 runner.remove_completed_installs(case, out)
-                print('SETTINGS_RETAINED_PREVIEW_CONTROL: PASS (' + args.negative_control + ')', flush=True)
-                return
+                return 'SETTINGS_RETAINED_PREVIEW_CONTROL: PASS (' + args.negative_control + ')'
             for mode in ('save', 'cold'):
                 output = out / mode
                 output.mkdir()
@@ -131,17 +137,13 @@ def main():
                       for path in (fixture, fault, args.source / 'Scripts/dev/fixtures/plugin-preview-page.qml',
                                    args.source / 'Services/Plugins/PluginSettingsSession.qml',
                                    args.source / 'Widgets/NPluginSettingsPopup.qml')}
-            runner.write_json(out / 'result.json', dict(status='PASS', fixture=fixture.name, legs=['save', 'cold'],
+            stage_receipt(out / 'result.json', dict(status='PASS', fixture=fixture.name, legs=['save', 'cold'],
                 inputs=inputs, fourPlacementPreviews=True, foreignEdits=True, reorderRefusal=True,
                 heldCurrentStaleNoop=True, realIoFailure=True, quarantineUnchanged=True,
                 ownerDestruction=True, independentPersistedReadback=True, separateColdConsumer=True))
             runner.remove_completed_installs(case, out)
-            print('SETTINGS_RETAINED_PREVIEW: PASS', flush=True)
-        finally:
-            (config / 'settings/plugins').chmod(0o755)
-            failure.chmod(0o755)
-            profile.verify()
+            return 'SETTINGS_RETAINED_PREVIEW: PASS'
 
 
 if __name__ == '__main__':
-    main()
+    print(main(), flush=True)

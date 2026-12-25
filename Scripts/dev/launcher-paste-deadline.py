@@ -19,11 +19,15 @@ import subprocess
 import time
 import traceback
 
+from fixture_receipts import receipt_run, stage_progress, stage_receipt
+from fixture_resources import FixtureResources
+from launcher_paste_support import TargetWindow
 from launcher_workspace import ROOT
 
 DEADLINE_MS = 2000
 
 
+@receipt_run
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--label', required=True)
@@ -36,10 +40,9 @@ def main():
     with keys.probe_session():
         output = ROOT / 'evidence' / args.label
         output.mkdir()
-        prior = json.loads(flow.command(['qs', '-c', 'atmosphera', 'ipc', 'call', 'state', 'all']).stdout)['settings']['appLauncher']['autoPasteClipboard']
-        env = dict(os.environ, GDK_BACKEND='wayland', GTK_IM_MODULE='wayland')
-        fixture = Path(__file__).parent / 'fixtures/launcher-paste-target.py'
         rows = []
+        stage_progress(output / 'result.json', rows)
+        prior = json.loads(flow.command(['qs', '-c', 'atmosphera', 'ipc', 'call', 'state', 'all']).stdout)['settings']['appLauncher']['autoPasteClipboard']
 
         def observations():
             return json.loads(keys.ipc('pasteObservations'))
@@ -47,26 +50,20 @@ def main():
         def clipboard():
             return flow.command(['wl-paste', '--no-newline'], check=False).stdout
 
-        try:
+        with FixtureResources() as console:
+            console.defer(keys.closed)
+            console.defer(keys.ipc, 'autoPaste', 'true' if prior else 'false')
             baseline = keys.prepare_input_baseline()
             (output / 'input-baseline.json').write_text(json.dumps(baseline, indent=2))
             assert not flow.windows(), 'Preserve unexpected windows; run on an empty console desktop'
             for host in ('panel', 'overlay'):
-                folders = {name: output / (host + '-' + name) for name in ('bystander', 'target')}
-                processes, logs = {}, []
+                windows = {}
 
                 def state(name):
-                    try:
-                        return json.loads((folders[name] / 'state.json').read_text())
-                    except (FileNotFoundError, json.JSONDecodeError):
-                        return None
+                    return windows[name].state()
 
-                def start(name, title):
-                    folders[name].mkdir()
-                    log = (folders[name] / 'run.log').open('x')
-                    logs.append(log)
-                    processes[name] = subprocess.Popen(['timeout', '--kill-after=5', '300', 'python3', '-u', '-B', str(fixture),
-                                                        str(folders[name]), title], env=env, stdout=log, stderr=subprocess.STDOUT)
+                def start(resources, name, title):
+                    windows[name] = TargetWindow(resources, output / (host + '-' + name), title, seconds=300)
                     flow.wait(lambda: state(name) and state(name)['active'], 10)
                     return flow.wait(lambda: next((w for w in flow.windows() if w['title'] == title and w['is_focused']), None), 10)
 
@@ -77,7 +74,7 @@ def main():
                     return any(w['id'] == window['id'] and w['is_focused'] for w in flow.windows())
 
                 def records():
-                    return {name: list(state(name)['records']) for name in processes}
+                    return {name: list(state(name)['records']) for name in windows}
 
                 def commit(target, bystander):
                     """Open with the target focused, move native focus away, Enter."""
@@ -124,12 +121,14 @@ def main():
                         row = dict(name=host + '/' + name, passed=False, error=repr(error), traceback=traceback.format_exc(),
                                    owner=observations(), launcher=keys.state())
                     rows.append(row)
-                    (output / 'result.json').write_text(json.dumps(dict(complete=False, cases=rows), indent=2, ensure_ascii=False))
+                    stage_progress(output / 'result.json', rows)
                     print(row['name'], row['passed'], row.get('checks', row.get('error')), flush=True)
 
-                try:
-                    bystander = start('bystander', 'Launcher Deadline Bystander')
-                    target = start('target', 'Launcher Deadline Target')
+                with FixtureResources() as resources:
+                    resources.defer(keys.closed)
+                    resources.defer(keys.ipc, 'autoPaste', 'true' if prior else 'false')
+                    bystander = start(resources, 'bystander', 'Launcher Deadline Bystander')
+                    target = start(resources, 'target', 'Launcher Deadline Target')
 
                     def expires_without_focus_event():
                         c = commit(target, bystander)
@@ -235,20 +234,8 @@ def main():
                             retired=owner['pending'] == 0 and owner['sessions'] == 0), commit=c, waiting=waiting,
                             during=during, received=got, owner=owner)
                     case('new-session-copies-only', new_session)
-                finally:
-                    keys.ipc('autoPaste', 'true' if prior else 'false')
-                    keys.closed()
-                    for name in processes:
-                        (folders[name] / 'exit-request').write_text('exit')
-                    for process in processes.values():
-                        process.wait(timeout=10)
-                    for log in logs:
-                        log.close()
-        finally:
-            keys.ipc('autoPaste', 'true' if prior else 'false')
-            keys.closed()
         result = dict(passed=len(rows) == 10 and all(r['passed'] for r in rows), complete=len(rows) == 10, cases=rows)
-        (output / 'result.json').write_text(json.dumps(result, indent=2, ensure_ascii=False))
+        stage_receipt(output / 'result.json', result)
         return 0 if result['passed'] else 1
 
 

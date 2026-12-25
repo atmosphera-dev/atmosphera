@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Exercise MediaService with a controlled Quickshell player model."""
-import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import unittest
+
+from fixture_profile import without_shell_overrides
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -138,7 +139,7 @@ QtObject { property QtObject players: QtObject { property var values: [] } }
             (root / 'Services/Media/MediaService.qml').write_text(service.replace('Mpris.players', 'Players.players'))
             shutil.copytree(ROOT / 'Helpers', root / 'Helpers')
             (root / 'shell.qml').write_text(SHELL)
-            env = dict(os.environ, QT_QPA_PLATFORM='offscreen')
+            env = dict(without_shell_overrides(), QT_QPA_PLATFORM='offscreen')
             result = subprocess.run(['qs', '--no-color', '-p', str(root / 'shell.qml')],
                                     env=env, capture_output=True, text=True, timeout=15)
             output = result.stdout + result.stderr

@@ -17,7 +17,9 @@ import subprocess
 import threading
 import time
 
+from fixture_profile import without_shell_overrides
 from locker_test_support import compositor_locked, compositor_transitions, hypr_option, manage, recover_known_pam_hang, require_guest, run, wait_for, wlroots_desktop
+from locker_observer_support import settled_events
 from locker_proof_oracles import authenticated_unlocks, process_report_commit
 from plugin_construction_fixture import observe_entry
 from guest_profile import activate_profile, profile_argument
@@ -49,7 +51,8 @@ def deadline_outcome(descriptor, events):
     return 'emergency-first-handover'
 
 
-def main():
+def prove():
+    """Run one case and return its artifact folder and what it proved."""
     parser = argparse.ArgumentParser(description=__doc__)
     profile_argument(parser, required=False)
     parser.add_argument('--work', type=Path, required=True)
@@ -137,7 +140,7 @@ def main():
     assert run(['loginctl', 'show-session', sid, '-p', 'LockedHint', '--value']).stdout.strip() == 'no', 'existing holder'
     stage = work / 'stage'
     run(['bash', '-eu', '-c', 'source "$1/packaging/aur/package.sh"; package', 'stage', str(source)],
-        env=dict(os.environ, srcdir=str(source.parent), _gitname=source.name, pkgdir=str(stage), pkgver='0.9.3'), timeout=60)
+        env=dict(without_shell_overrides(), srcdir=str(source.parent), _gitname=source.name, pkgdir=str(stage), pkgver='0.9.3'), timeout=60)
     root = stage / 'etc/xdg/quickshell/atmosphera'
     if args.assert_demo_construction:
         demo = root.parent / 'atmosphera-lockscreen/builtin/plugins/demo-custom-lockscreen/LockScreenView.qml'
@@ -241,7 +244,7 @@ def main():
     if args.ingress == 'hot-corner':
         configuration['general']['hotCorners'] = {'bottomRight': 'atmosphera ipc lockScreen lock', 'delayMs': 200}
     (settings / 'settings.json').write_text(json.dumps(configuration))
-    environment = dict(os.environ, XDG_CONFIG_DIRS=str(stage / 'etc/xdg') + ':/etc/xdg',
+    environment = dict(without_shell_overrides(), XDG_CONFIG_DIRS=str(stage / 'etc/xdg') + ':/etc/xdg',
                        ATMOSPHERA_CONFIG_DIR=str(settings), WAYLAND_DEBUG='client',
                        ATMOSPHERA_CACHE_DIR=str(work / 'cache'), ATMOSPHERA_STATE_DIR=str(work / 'state'))
     if args.ingress == 'hot-corner':
@@ -818,9 +821,8 @@ def main():
                 (work / 'release-sleep-service').touch(mode=0o600)
             wait_for(lambda: inspect()['descriptor']['phase'] == 'settled', 15)
             unlocked = True
-            (work / 'result.txt').write_text('PASS suspend with intervening PAM, lockOnSuspend=' + str(args.suspend_race_lock_on_suspend) + '\n')
-            print('PASS suspend with intervening PAM, lockOnSuspend=' + str(args.suspend_race_lock_on_suspend), work)
-            return
+            settled_events(observer, work / 'observer/events.jsonl')
+            return work, 'suspend with intervening PAM, lockOnSuspend=' + str(args.suspend_race_lock_on_suspend)
         if args.ingress == 'hot-corner':
             # End this gesture while locked; a pointer left in the corner can
             # start a fresh dwell when the shell returns after authentication.
@@ -1009,10 +1011,7 @@ def main():
                 assert not (work / 'real-delay-exec.json').exists(), 'revoked real command executed after emergency authentication'
                 final = inspect()
                 (work / 'final.json').write_text(json.dumps(final, indent=2))
-                observer.stdin.close()
-                assert observer.wait(timeout=10) == 0
-                events = [json.loads(line) for line in (work / 'observer/events.jsonl').read_text().splitlines()]
-                assert not any(event['kind'] == 'observer-error' for event in events)
+                events = settled_events(observer, work / 'observer/events.jsonl')
                 unlocks = [event for event in compositor_transitions(events) if not event['locked']]
                 assert len(unlocks) == 1 and unlocks[0]['observed'] >= authenticated_at
                 native_unlocks = [event for event in events if event['kind'] == 'journal' and 'unlock_and_destroy' in event['message']]
@@ -1033,9 +1032,7 @@ def main():
                     else:
                         assert re.search(r'ext_session_lock_v1#\d+\.locked\(\)', journal)
                 unlocked = True
-                print('PASS owner-slow-emergency-auth', work)
-                (work / 'result.txt').write_text('PASS owner-slow-emergency-auth\n')
-                return
+                return work, 'owner-slow-emergency-auth'
             if args.delay < 30 and not takeover:
                 # A compositor without proven dead-client restore must retain
                 # the live emergency, not manufacture a dead-holder handover.
@@ -1242,9 +1239,7 @@ def main():
             manage(source, {'operation': 'settle', 'session': sid, 'generation': first['descriptor']['generation']})
             final = inspect()
             assert all(row['gone'] and not row['members'] for row in final['units'].values())
-            observer.stdin.close()
-            assert observer.wait(timeout=10) == 0
-            events = [json.loads(line) for line in (work / 'observer/events.jsonl').read_text().splitlines()]
+            events = settled_events(observer, work / 'observer/events.jsonl')
             releases = [row for row in compositor_transitions(events) if not row['locked']]
             native_unlocks = [row for row in events if row['kind'] == 'journal' and 'unlock_and_destroy' in row['message']]
             assert len(releases) == len(native_unlocks) == 1
@@ -1253,9 +1248,7 @@ def main():
             assert native_unlocks[0]['invocation'] == first['descriptor']['units']['real']['identity']['InvocationID']
             (work / 'final.json').write_text(json.dumps(final, indent=2))
             unlocked = True
-            (work / 'result.txt').write_text('PASS durable refused-probe report before native teardown\n')
-            print('PASS durable refused-probe report before native teardown', work)
-            return
+            return work, 'durable refused-probe report before native teardown'
         generation = first['descriptor']['generation']
         identity = first['descriptor']['units'][expected_role]['identity']
         ipc('lockerProof', 'lock')
@@ -1375,10 +1368,7 @@ def main():
         # IconRegistry is the required data-only icon map, not the general
         # plugin registry. Keep rejecting every other registry/service startup.
         assert 'Registry' not in real_journal.replace('IconRegistry', '') and 'PluginService' not in real_journal, 'registry initialized'
-        observer.stdin.close()
-        assert observer.wait(timeout=10) == 0
-        events = [json.loads(line) for line in (work / 'observer/events.jsonl').read_text().splitlines()]
-        assert not any(event['kind'] == 'observer-error' for event in events), 'continuous observer failed'
+        events = settled_events(observer, work / 'observer/events.jsonl')
         transitions = compositor_transitions(events)
         assert any(event['locked'] for event in transitions), 'missing compositor-originated lock observation'
         unlocks = [event for event in transitions if not event['locked']]
@@ -1427,8 +1417,7 @@ def main():
             journal = run(['journalctl', '--user', '-b', '--no-pager', '-o', 'cat', '_SYSTEMD_INVOCATION_ID=' + owner]).stdout
             assert 'emergency probe won race against external unlock' in journal
         recovery = ' (known native PAM hang recovered)' if (work / 'known-pam-hang-recovery.json').exists() else ''
-        print('PASS owner-' + args.case + recovery, work)
-        (work / 'result.txt').write_text('PASS owner-' + args.case + recovery + '\n')
+        return work, 'owner-' + args.case + recovery
     finally:
         current = None
         observer_error = None
@@ -1503,6 +1492,13 @@ def main():
                     sleep_harness.close()
         if observer_error is not None:
             raise observer_error
+
+
+def main():
+    # The observer and every restoration in prove() have ended well by the time it returns.
+    work, proven = prove()
+    (work / 'result.txt').write_text('PASS ' + proven + '\n')
+    print('PASS ' + proven, work)
 
 
 if __name__ == '__main__':

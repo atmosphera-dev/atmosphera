@@ -42,6 +42,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from fixture_profile import without_shell_overrides
 from guest_profile import activate_profile, profile_argument
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -103,7 +104,7 @@ def guest_checks():
 
 def qs_env(config_dir, niri_sock):
     return dict(
-        os.environ,
+        without_shell_overrides(),
         XDG_RUNTIME_DIR="/run/user/1000",
         WAYLAND_DISPLAY="wayland-1",
         NIRI_SOCKET=niri_sock,

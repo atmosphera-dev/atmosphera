@@ -14,6 +14,7 @@ import secrets
 import subprocess
 import time
 
+from fixture_profile import without_shell_overrides
 from locker_test_support import cgroup_pids, manage, require_guest, run, wait_for
 
 
@@ -30,7 +31,7 @@ def main():
     # emergency config, not from the baseline tree under regression.
     stage = work / 'holder-stage'
     run(['bash', '-eu', '-c', 'source "$1/packaging/aur/package.sh"; package', 'stage', str(driver)],
-        env=dict(os.environ, srcdir=str(driver.parent), _gitname=driver.name, pkgdir=str(stage), pkgver='0.9.3'), timeout=60)
+        env=dict(without_shell_overrides(), srcdir=str(driver.parent), _gitname=driver.name, pkgdir=str(stage), pkgver='0.9.3'), timeout=60)
     holder = stage / 'etc/xdg/quickshell/atmosphera-emergency-lock/shell.qml'
     entry = source / '.locker-orphan-proof.qml'
     config = work / 'config'

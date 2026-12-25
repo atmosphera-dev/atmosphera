@@ -9,13 +9,13 @@ import argparse
 import glob
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import shutil
 import sys
 
 import action_catalog
+from fixture_profile import without_shell_overrides
 from presentation_harness import add_execution_arguments, check_execution_paths, run_harness
 from qml_probe import inject_probe, probe_owner_path
 
@@ -56,7 +56,7 @@ REGISTRY_PROBE = r'''
 
 
 def private_env(work):
-    env = dict(os.environ, QT_QPA_PLATFORM="wayland", QT_QUICK_BACKEND="software",
+    env = dict(without_shell_overrides(), QT_QPA_PLATFORM="wayland", QT_QUICK_BACKEND="software",
                XDG_RUNTIME_DIR="/run/user/1000", WAYLAND_DISPLAY="wayland-1",
                ATMOSPHERA_DEBUG="0", ATMOSPHERA_UPGRADELOG_URL="http://127.0.0.1:9")
     for key, leaf in (("HOME", "home"), ("XDG_CONFIG_HOME", "config"),

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Exercise the bar's Battery widget with controlled battery and hover signals."""
-import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+
+from fixture_profile import without_shell_overrides
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -192,7 +193,7 @@ Item {
                 self.write(root, 'Helpers/BatteryVisibility.js', helper.read_text())
             self.write(root, 'shell.qml', SHELL)
             result = subprocess.run(['qs', '--no-color', '-p', str(root / 'shell.qml')],
-                                    env=dict(os.environ, QT_QPA_PLATFORM='offscreen'),
+                                    env=dict(without_shell_overrides(), QT_QPA_PLATFORM='offscreen'),
                                     capture_output=True, text=True, timeout=15)
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)

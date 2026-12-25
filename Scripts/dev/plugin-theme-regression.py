@@ -15,6 +15,7 @@ import time
 
 from PIL import Image
 
+from fixture_profile import without_shell_overrides
 from fixture_resources import FixtureResources
 from guest_profile import activate_profile, profile_argument
 from plugin_core_probe import FIXTURES, copy_shell_tree, manifest, parse_guest_args, put_json, require
@@ -389,7 +390,7 @@ def run_with_resources(source, output, work, case, session, resources, action, *
         isolated["DBUS_SESSION_BUS_ADDRESS"] = fixture_player(work, Path(isolated["XDG_RUNTIME_DIR"]), resources)
     if case == "facades":
         shutil.copyfile(shell / "VERSION", output / "fixture-VERSION")
-    env = dict(os.environ, **session)
+    env = dict(without_shell_overrides(), **session)
     env.update(isolated)
     command = ["qs", "--no-color", "-p", str(shell)]
     with (output / "shell.log").open("w") as log, sp.Popen(

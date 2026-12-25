@@ -3,9 +3,10 @@
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import subprocess
+
+from fixture_profile import without_shell_overrides
 
 
 def main():
@@ -45,7 +46,7 @@ def main():
                     mtimeNs=st.st_mtime_ns, mode=st.st_mode)
 
     def run(name, directory, restart=False, failure=None):
-        env = dict(os.environ, I5_LIST_DIR=str(directory), I4_VERIFY='1' if restart else '0', QML_DISABLE_DISK_CACHE='1')
+        env = dict(without_shell_overrides(), I5_LIST_DIR=str(directory), I4_VERIFY='1' if restart else '0', QML_DISABLE_DISK_CACHE='1')
         result = subprocess.run(['timeout', '35', 'qs', '-p', str(probe), '--no-color'],
                                 env=env, capture_output=True, text=True, timeout=40)
         text = result.stdout+result.stderr

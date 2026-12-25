@@ -10,6 +10,8 @@ import tempfile
 import time
 import unittest
 
+from fixture_profile import without_shell_overrides
+
 
 SOURCE = Path(__file__).resolve().parents[2]
 MARKER = 'PLACES-WATCH: '
@@ -71,7 +73,7 @@ class FileChooserWatches(unittest.TestCase):
         display = Path(os.environ.get('WAYLAND_DISPLAY', 'wayland-0'))
         if not display.is_absolute():
             display = Path(os.environ['XDG_RUNTIME_DIR']) / display
-        self.env = dict(os.environ, HOME=str(self.root / 'home'), XDG_RUNTIME_DIR=str(self.root / 'runtime'),
+        self.env = dict(without_shell_overrides(), HOME=str(self.root / 'home'), XDG_RUNTIME_DIR=str(self.root / 'runtime'),
                         WAYLAND_DISPLAY=str(display),
                         XDG_CONFIG_HOME=str(self.root / 'config'), XDG_CACHE_HOME=str(self.root / 'cache'),
                         XDG_STATE_HOME=str(self.root / 'state'), XDG_DATA_HOME=str(self.root / 'data/share'),

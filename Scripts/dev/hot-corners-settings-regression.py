@@ -2,12 +2,12 @@
 """Hot corner settings page and configqml persistence, assigned niri VM only."""
 import argparse
 import json
-import os
 from pathlib import Path
 import re
 import shutil
 import sys
 
+from fixture_profile import without_shell_overrides
 from presentation_harness import check_execution_paths, run_harness, write_receipt
 from qml_probe import inject_probe, probe_owner_path
 
@@ -161,7 +161,7 @@ def main():
     shutil.copytree(args.source, shell, ignore=shutil.ignore_patterns('.git', '.envrc', '.qmlls.ini', '__pycache__', '*.bak'))
     owner = probe_owner_path(shell)
     owner.write_text('import qs.Services.Actions\nimport qs.Services.Compositor\n' + inject_probe(owner.read_text(), PROBE))
-    env = dict(os.environ, QT_QPA_PLATFORM='wayland', QT_QUICK_BACKEND='software', DISPLAY='')
+    env = dict(without_shell_overrides(), QT_QPA_PLATFORM='wayland', QT_QUICK_BACKEND='software', DISPLAY='')
     for key, leaf in [('HOME', 'home'), ('XDG_CONFIG_HOME', 'config'), ('XDG_DATA_HOME', 'data'),
                       ('XDG_CACHE_HOME', 'cache'), ('XDG_STATE_HOME', 'state')]:
         (work / leaf).mkdir()

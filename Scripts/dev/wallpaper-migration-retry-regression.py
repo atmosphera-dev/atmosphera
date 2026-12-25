@@ -3,12 +3,12 @@
 
 from hashlib import sha256
 import json
-import os
 from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
 from xml.sax.saxutils import escape
 
+from fixture_profile import without_shell_overrides
 from plugin_core_probe import copy_shell_tree, manifest, parse_guest_args, put_json, require
 from presentation_harness import run_harness
 
@@ -53,7 +53,7 @@ def exercise(shell, output, env, mode):
     put_json(config / "settings.json", {"settingsVersion": 65})
     fault = cache / "wallpapers.json"
     fault.mkdir()
-    environment = dict(os.environ, **env, WAYLAND_DISPLAY="/run/user/1000/wayland-1", ATMOSPHERA_CONFIG_DIR=str(config) + "/",
+    environment = dict(without_shell_overrides(), **env, WAYLAND_DISPLAY="/run/user/1000/wayland-1", ATMOSPHERA_CONFIG_DIR=str(config) + "/",
                        ATMOSPHERA_CACHE_DIR=str(cache) + "/", ATMOSPHERA_STATE_DIR=str(state) + "/",
                        ATMOSPHERA_SETTINGS_FILE=str(config / "settings.json"))
     before, failure = boot(shell, case, "failed-cutover", mode, environment)

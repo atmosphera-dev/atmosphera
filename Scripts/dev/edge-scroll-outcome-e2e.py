@@ -12,6 +12,8 @@ import threading
 import time
 from PIL import Image, ImageChops
 
+from fixture_profile import without_shell_overrides
+
 spec = importlib.util.spec_from_file_location('edge_e2e', Path(__file__).with_name('edge-scroll-e2e.py'))
 harness = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(harness)
@@ -133,7 +135,7 @@ def inside(shell, work, daemon=False):
         controller = shell / 'Services/UI/EdgeScrollController.qml'
         controller.write_text(controller.read_text().replace('function resolveNavigation(requestId, outcome) {',
             'function resolveNavigation(requestId, outcome) { console.log("EDGE_RESOLVE",requestId,outcome,_pendingRequestId,JSON.stringify(activeZone));'))
-    process = subprocess.Popen(['qs', '-p', shell, '--no-color'],env=dict(os.environ,NIRI_SOCKET=proxy_path))
+    process = subprocess.Popen(['qs', '-p', shell, '--no-color'],env=dict(without_shell_overrides(),NIRI_SOCKET=proxy_path))
     pointer = None
     fixtures = []
     cases = []

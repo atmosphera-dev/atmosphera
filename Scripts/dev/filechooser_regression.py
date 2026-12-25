@@ -15,6 +15,8 @@ import time
 
 from filechooser_isolation import enter, guest, input_command, profile_env
 from filechooser_profile import current_profile, workspace, exact_source, profile_argument
+from fixture_receipts import receipt_scope, stage_receipt
+from fixture_resources import FixtureResources, OwnedChild, stop_service
 
 SCRIPTS = Path(__file__).resolve().parent
 
@@ -36,8 +38,8 @@ class Run:
     @classmethod
     @contextmanager
     def session(cls, source, label, *, collect=True):
-        """Keep receipts, but retire a run's private source and XDG copies."""
-        with ExitStack() as cleanup:
+        """Keep receipts, but retire a run's private source and XDG copies. The verdict waits for both."""
+        with receipt_scope(), ExitStack() as cleanup:
             run = cls(source, label, cleanup)
             try:
                 yield run
@@ -58,6 +60,7 @@ class Run:
         self.runtime.mkdir()
         cleanup.callback(shutil.rmtree, self.runtime)
         self.output.mkdir()
+        stage_receipt(self.output / "result.json", {"complete": False, "passed": False, "cases": [], "failure": "the run was not set up"})
         self.shell = self.runtime / "shell"
         shutil.copytree(self.source, self.shell, symlinks=True)
         self.profile = self.runtime / "profile"
@@ -181,24 +184,21 @@ class Run:
         self.complete = True
 
     def close(self, *, collect):
-        if self.qs and self.qs.poll() is None:
-            try:
-                self.ipc("quit"); self.qs.wait(timeout=12)
-            except Exception as error:
-                self.failure += " graceful quit: " + repr(error)
-        for proc in reversed(self.processes):
-            if proc.poll() is None and proc is not self.qs:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    pass
-        for f in self.logs:
-            f.close()
-        if not collect:
-            return
+        """Settle every child and log, each on its own; whatever doesn't end well fails the run."""
+        with FixtureResources() as steps:  # last in, first out
+            if collect:
+                steps.defer(self.collect)
+            for log in self.logs:
+                steps.defer(log.close)
+            for number, process in enumerate(self.processes):
+                if process is not self.qs:
+                    steps.defer(stop_service, " ".join(self.commands[number][:4]), process)
+            if self.qs and not self.complete:
+                OwnedChild(steps, "chooser shell", self.qs, request=lambda: self.ipc("quit"), timeout=12)
+
+    def collect(self):
         (self.output / "recipe.json").write_text(json.dumps({"source": str(self.source), "runtime": str(self.runtime),
             "commands": self.commands, "environment": {k: v for k, v in self.env.items() if k.startswith(("ATMOSPHERA_", "XDG_", "DBUS_", "FILECHOOSER_", "TMPDIR", "YDOTOOL_", "WAYLAND_", "NIRI_"))}}, indent=2))
         (self.output / "probe.qml").write_text(self.probe.read_text() if self.probe.exists() else "")
-        (self.output / "result.json").write_text(json.dumps({"complete": self.complete, "passed": self.complete and all(c["pass"] for c in self.cases),
-            "cases": self.cases, "failure": self.failure, "qs_exit": self.qs.poll() if self.qs else None}, indent=2))
+        stage_receipt(self.output / "result.json", {"complete": self.complete, "passed": self.complete and all(c["pass"] for c in self.cases),
+            "cases": self.cases, "failure": self.failure, "qs_exit": self.qs.poll() if self.qs else None})

@@ -18,6 +18,7 @@ import time
 
 from filechooser_profile import current_profile, exact_source, profile_argument
 from filechooser_isolation import MIB, reservation, service_guard
+from fixture_profile import without_shell_overrides
 
 
 def main():
@@ -32,7 +33,7 @@ def main():
     assert exact_source(source)
     assert re.fullmatch(r"[a-z0-9][a-z0-9-]+", args.label)
     if not args.private:
-        env = dict(os.environ, XDG_RUNTIME_DIR=f"/run/user/{os.getuid()}", DBUS_SESSION_BUS_ADDRESS=f"unix:path=/run/user/{os.getuid()}/bus")
+        env = dict(without_shell_overrides(), XDG_RUNTIME_DIR=f"/run/user/{os.getuid()}", DBUS_SESSION_BUS_ADDRESS=f"unix:path=/run/user/{os.getuid()}/bus")
         unit = "filechooser-" + args.label
         with reservation(768 * MIB) as admission:
             (current_profile().evidence / (args.label + "-admission.json")).write_text(json.dumps(admission, indent=2))

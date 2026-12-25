@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Test the QML snippet service with real niri validation and controlled IPC."""
-import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import unittest
+
+from fixture_profile import without_shell_overrides
 
 
 SOURCE = Path(__file__).resolve().parents[2]
@@ -286,7 +287,7 @@ property int workerExits: 0''')
             write('config/atmosphera/niri.d/broken-test.kdl', 'not-a-niri-option {}\n')
             for name in ('r', 'cache', 'data', 'state'):
                 (root / name).mkdir(mode=0o700)
-            env = os.environ | dict(QT_QPA_PLATFORM='offscreen', HOME=str(root), NIRI_SOCKET=str(root / 'niri.sock'),
+            env = without_shell_overrides() | dict(QT_QPA_PLATFORM='offscreen', HOME=str(root), NIRI_SOCKET=str(root / 'niri.sock'),
                                     XDG_CONFIG_HOME=str(root / 'config'), XDG_RUNTIME_DIR=str(root / 'r'),
                                     XDG_CACHE_HOME=str(root / 'cache'), XDG_DATA_HOME=str(root / 'data'),
                                     XDG_STATE_HOME=str(root / 'state'), XDG_DATA_DIRS=str(root / 'data'))

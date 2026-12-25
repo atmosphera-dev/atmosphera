@@ -6,6 +6,24 @@ import "../../../Helpers/SettingsDefaults.js" as Reference
 import qs.Commons as Main
 
 ShellRoot {
+  id: root
+
+  // What differs between the settings files and the shell's own sections: a file that is lost, unknown, doubled or misrouted.
+  function sourceProblems(sources, sections) {
+    var expected = ["legacy"].concat(sections);
+    var found = sources.map(source => source.sourceId);
+    var problems = expected.filter(id => found.indexOf(id) === -1).map(id => "lost " + id);
+    sources.forEach((source, index) => {
+      var id = source.sourceId;
+      var legacy = id === "legacy";
+      if (expected.indexOf(id) === -1 || found.indexOf(id) !== index)
+        problems.push("unexpected " + id);
+      else if (source.path !== (legacy ? routes.settingsFile : routes.overridesDirectory + "/" + id + ".json") || source.writable === legacy || Array.from(source.prefix).join("/") !== (legacy ? "" : id))
+        problems.push("misrouted " + id);
+    });
+    return problems;
+  }
+
   Main.SettingsSources {
     id: routes
     settingsFile: "/not-opened/legacy.json"
@@ -30,10 +48,14 @@ ShellRoot {
         throw new Error("resolved construction defaults mismatch");
       if (Reference.defaultValue(["settingsVersion"]) !== 0 || Reference.defaultValue(["general", "avatarImage"]) !== "" || !Object.isFrozen(Reference.defaults.bar.widgets.left))
         throw new Error("reference defaults are not immutable/unpatched");
-      if (routes.sources.length !== 30 || routes.sources[0].writable || routes.sources.some(function (source) {
-        return source.prefix.indexOf("settingsVersion") !== -1;
-      }))
-        throw new Error("source topology mismatch");
+      var sections = Object.keys(Reference.defaults).filter(key => key !== "settingsVersion");
+      var sources = Array.from(routes.sources);
+      var problems = root.sourceProblems(sources, sections);
+      if (sections.length === 0 || sources[0].sourceId !== "legacy" || problems.length)
+        throw new Error("source topology mismatch: " + problems.join(", "));
+      var lost = sources.pop().sourceId;
+      if (root.sourceProblems(sources, sections).join() !== "lost " + lost || root.sourceProblems(sources.concat(sources[1]), sections.slice(0, -1)).length === 0)
+        throw new Error("a lost or doubled source went unnoticed");
       values.bar.widgets.left = [
             {
               "id": "Repeated",

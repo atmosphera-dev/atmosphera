@@ -2,9 +2,9 @@
 """Managed FIFO/capture contracts on the actual owners; explicit guest only."""
 import argparse
 import json
-import os
 from pathlib import Path
 import subprocess
+from fixture_profile import without_shell_overrides
 from guest_profile import activate_profile, profile_argument
 
 
@@ -42,7 +42,7 @@ def main():
             (root/'config/settings/bindings.json').write_text('{"environment":"none"}')
             (root/'config/settings/ui.json').write_text('{"fontDefaultScale":1}')
             (root/'config/plugins.json').write_text('{"version":5,"states":{},"sources":[]}')
-            env = dict(os.environ, **profile.session_environment(), MANAGED_BINDINGS_CASE=name,
+            env = dict(without_shell_overrides(), **profile.session_environment(), MANAGED_BINDINGS_CASE=name,
                        ATMOSPHERA_CONFIG_DIR=str(root/'config'), ATMOSPHERA_CACHE_DIR=str(root/'cache'),
                        ATMOSPHERA_STATE_DIR=str(root/'state'), ATMOSPHERA_SETTINGS_FILE=str(root/'config/settings.json'),
                        QML_DISABLE_DISK_CACHE='1')

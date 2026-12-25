@@ -12,13 +12,13 @@ drift between the docs and PluginContract.js fails the run.
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import time
 
+from fixture_profile import without_shell_overrides
 from guest_profile import activate_profile, profile_argument
 
 FILES = [
@@ -141,7 +141,7 @@ def command(argv, env=None, seconds=20):
 
 
 def guest_env(profile, output):
-    return dict(os.environ, **profile.session_environment(),
+    return dict(without_shell_overrides(), **profile.session_environment(),
                 ATMOSPHERA_CONFIG_DIR=str(output / "config") + "/", ATMOSPHERA_CACHE_DIR=str(output / "cache") + "/",
                 ATMOSPHERA_SETTINGS_FILE=str(output / "config/settings.json"), ATMOSPHERA_DEBUG="0",
                 QT_FORCE_STDERR_LOGGING="1",

@@ -2,12 +2,12 @@
 """Latest-request completion matrix; run only in the assigned Wayland VM."""
 import argparse
 import json
-import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
+from fixture_profile import isolated_profile, without_shell_overrides
 from presentation_harness import add_execution_arguments, check_execution_paths, remaining_budget, run_harness, write_receipt
 from qml_probe import inject_probe, probe_owner_path
 
@@ -306,7 +306,7 @@ PROBE = r'''
 def lint_worker(shell):
     vfs = (shell / '.qmlls.ini').resolve().parent
     assert (vfs / 'qs/Commons/qmldir').exists(), vfs
-    env = dict(os.environ, QS_VFS=str(vfs))
+    env = dict(without_shell_overrides(), QS_VFS=str(vfs))
     commands = [('qmllint', ['bash', 'Scripts/dev/qmllint.sh', *json.loads(env['SEQUENCE_LINT_FILES'])]),
                 ('plugin-selftest', ['python', '-B', 'Scripts/dev/plugin-lint-selftest.py']),
                 ('plugin-audit', ['python', '-B', 'Scripts/dev/plugin-lint.py', '--root', 'builtin/plugins', '--catalog', 'builtin/plugins/registry.json'])]
@@ -344,6 +344,7 @@ def main():
     shutil.copy2(__file__, shell / 'Scripts/dev/presentation-sequence-regression.py')
     shutil.copy2(Path(__file__).parent / 'presentation_harness.py', shell / 'Scripts/dev/presentation_harness.py')
     shutil.copy2(Path(__file__).parent / 'workspace_guard.py', shell / 'Scripts/dev/workspace_guard.py')
+    shutil.copy2(Path(__file__).parent / 'fixture_profile.py', shell / 'Scripts/dev/fixture_profile.py')
     shutil.copy2(Path(__file__).parent / 'qml_probe.py', shell / 'Scripts/dev/qml_probe.py')
     shutil.copy2(Path(__file__).parent / 'qml-identifiers.py', shell / 'Scripts/dev/qml-identifiers.py')
     (shell / 'Scripts/python').mkdir(exist_ok=True)
@@ -354,16 +355,11 @@ def main():
     text = text.replace('      Notification {}', '      Notification { Component.onCompleted: shellRoot._sequenceNotifications = this }')
     main_qml.write_text(inject_probe(text, PROBE))
     (shell / '.qmlls.ini').touch()
-    env = dict(os.environ, QT_QPA_PLATFORM='wayland', QT_QUICK_BACKEND='software', XDG_CURRENT_DESKTOP='',
+    env = dict(isolated_profile(work, home=True), QT_QPA_PLATFORM='wayland', QT_QUICK_BACKEND='software', XDG_CURRENT_DESKTOP='',
                NIRI_SOCKET='', HYPRLAND_INSTANCE_SIGNATURE='', SWAYSOCK='', LABWC_PID='', DISPLAY='')
     env['SEQUENCE_LINT_FILES'] = json.dumps(args.lint)
     env['SEQUENCE_TRAY_DELAY'] = str(args.tray_delay)
     env['SEQUENCE_COMPETITION_ONLY'] = '1' if args.competition_only else '0'
-    for key, leaf in [('HOME', 'home'), ('XDG_CONFIG_HOME', 'config'), ('XDG_DATA_HOME', 'data'),
-                      ('XDG_CACHE_HOME', 'cache'), ('XDG_STATE_HOME', 'state')]:
-        directory = work / leaf
-        directory.mkdir()
-        env[key] = str(directory)
     settings = json.loads((shell / 'Configs/defaults.json').read_text())
     settings['settingsVersion'] = 62
     settings['general']['showChangelogOnStartup'] = False

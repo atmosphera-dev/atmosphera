@@ -7,13 +7,13 @@ The installed LockContext gains only a read-only successful-PAM diagnostic.
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import secrets
 import subprocess
 import time
 
+from fixture_profile import without_shell_overrides
 from locker_proof_oracles import authenticated_unlocks
 from locker_test_support import cgroup_pids, compositor_locked, compositor_transitions, manage, require_guest, run, wait_for
 
@@ -27,7 +27,7 @@ def main():
     sid = manage(source, {'operation': 'discover'})['session']
     stage = work / 'stage'
     run(['bash', '-eu', '-c', 'source "$1/packaging/aur/package.sh"; package', 'stage', str(source)],
-        env=dict(os.environ, srcdir=str(source.parent), _gitname=source.name, pkgdir=str(stage), pkgver='0.9.3'), timeout=60)
+        env=dict(without_shell_overrides(), srcdir=str(source.parent), _gitname=source.name, pkgdir=str(stage), pkgver='0.9.3'), timeout=60)
     ui = stage / 'etc/xdg/quickshell/atmosphera-lockscreen/LockSession.qml'
     text = ui.read_text()
     anchor = '  id: root\n'
@@ -58,7 +58,7 @@ def main():
             and (p.name == 'settings.json' or p.is_relative_to(config / 'settings'))}
     before = inputs()
     state_before = state.read_bytes() if state.is_file() else None
-    environment = dict(os.environ, XDG_CONFIG_DIRS=str(stage / 'etc/xdg') + ':/etc/xdg',
+    environment = dict(without_shell_overrides(), XDG_CONFIG_DIRS=str(stage / 'etc/xdg') + ':/etc/xdg',
         ATMOSPHERA_CONFIG_DIR=str(config), ATMOSPHERA_CACHE_DIR=str(work / 'cache'),
         ATMOSPHERA_STATE_DIR=str(state), WAYLAND_DEBUG='client')
     for name in ('ATMOSPHERA_LOCK_SESSION', 'ATMOSPHERA_LOCK_GENERATION', 'ATMOSPHERA_LOCK_ROLE', 'ATMOSPHERA_LOCK_ADAPTER'):

@@ -17,6 +17,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from fixture_profile import without_shell_overrides
+from fixture_resources import require_success
 from workspace_guard import require_disk_backed_paths
 
 HERE = Path(__file__).resolve().parent
@@ -157,7 +159,8 @@ class CleanupTests(unittest.TestCase):
                              restore_hash=hashlib.sha256(restore.read_bytes()).hexdigest(),
                              input_started=True, input_unit='owned-input-selftest', observer=observer,
                              observer_log=Log(), profiler=None, profiler_log=None, typing_process=None,
-                             write_json=write_json)
+                             write_json=write_json, require_success=require_success,
+                             without_shell_overrides=without_shell_overrides)
                 exec(compiled, scope)
                 bindings = dict(process=Child(), log=Capture(), scheduler_capture=Scheduler())
                 self.assertFalse(set(captures)-bindings.keys(), 'new cleanup capture needs an explicit owned-resource double')
@@ -201,6 +204,11 @@ class CleanupTests(unittest.TestCase):
     def test_scheduler_capture_failure_cannot_skip_restoration(self):
         result = self.run_cleanup(scheduler_failure=True)
         self.assertIn('scheduler collector failure', str(result['errors']))
+
+    def test_shell_that_ends_badly_fails_the_run(self):
+        # Every part of the clean-up works; only the shell's exit status is wrong.
+        result = self.run_cleanup()
+        self.assertIn('exit status -15', str(result['errors']))
 
     def test_ipc_failure_still_settles_owned_child(self):
         self.run_cleanup(ipc_failure=True)

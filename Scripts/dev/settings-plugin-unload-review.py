@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import time
 
+from fixture_profile import without_shell_overrides
 from guest_profile import activate_profile
 from native_settings_controls import prepare
 from probe_files import ProbeFiles
@@ -66,7 +67,7 @@ Item {
         target = preferences / 'notes-scratchpad.json'
         target.write_text('{"scratchpadContent":"original","opaque":{"keep":true}}')
         runtime = profile.child_environment('ul-')
-        env = dict(os.environ, **runtime, QT_QPA_PLATFORM='wayland', QML_DISABLE_DISK_CACHE='1',
+        env = dict(without_shell_overrides(), **runtime, QT_QPA_PLATFORM='wayland', QML_DISABLE_DISK_CACHE='1',
                    ATMOSPHERA_CONFIG_DIR=str(config), ATMOSPHERA_SETTINGS_FILE=str(config / 'settings.json'),
                    ATMOSPHERA_CACHE_DIR=str(work / 'cache'), ATMOSPHERA_STATE_DIR=str(work / 'state'),
                    PLUGIN_UNLOAD_MANIFEST=(plugin / 'manifest.json').read_text(), PLUGIN_UNLOAD_CASE=case)

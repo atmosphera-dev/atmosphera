@@ -35,6 +35,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from fixture_profile import without_shell_overrides
+
 # steady-state screenshot delay (s) / shell run length (s) / hard deadline (s)
 SHOT_AT_S = 20
 RUN_S = 26
@@ -178,7 +180,7 @@ def discover_session_env():
 
 
 def run_env(session, case_dir):
-    env = dict(os.environ)
+    env = without_shell_overrides()
     env.update(session)
     env.update({
         "ATMOSPHERA_CONFIG_DIR": str(case_dir / "config"),

@@ -13,6 +13,7 @@ import tempfile
 import time
 from xml.sax.saxutils import escape
 
+from fixture_profile import without_shell_overrides
 from guest_profile import activate_profile, profile_argument
 from presentation_harness import DEFAULT_BUDGET, run_harness
 from qml_probe import inject_probe, probe_owner_path
@@ -280,7 +281,7 @@ def verify_case(root, args, guest, runtime, case, legacy):
         f'<listen>unix:path={escape(str(runtime / "bus"))}</listen><policy context="default">'
         '<allow send_destination="*"/><allow receive_sender="*"/><allow own="*"/></policy></busconfig>')
     base = guest.session_environment()
-    env = dict(os.environ, **base)
+    env = dict(without_shell_overrides(), **base)
     env.update(WAYLAND_DISPLAY=str(guest.session_runtime / guest.wayland_display), XDG_RUNTIME_DIR=str(runtime),
                DBUS_SESSION_BUS_ADDRESS='unix:path=' + str(runtime / 'bus'),
                ATMOSPHERA_CONFIG_DIR=str(config) + '/', ATMOSPHERA_CACHE_DIR=str(cache) + '/',
