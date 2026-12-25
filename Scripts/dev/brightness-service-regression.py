@@ -24,10 +24,11 @@ while [ -e "$WORK/hold" ]; do sleep 0.02; done
 percent=${4%\\%}
 echo "$percent" > "$WORK/backlight/$2/brightness"
 '''
-# Reading a backlight waits while $WORK/hold-read exists.
+# Reading a backlight waits while $WORK/hold-read exists. $WORK/fail-read fails one reading.
 CAT = '''#!/bin/sh
 echo "$*" >> "$WORK/reads"
 while [ -e "$WORK/hold-read" ]; do sleep 0.02; done
+rm "$WORK/fail-read" 2> /dev/null && exit 1
 exec /bin/cat "$@"
 '''
 # A display answers for its own bus, once nothing holds that bus.
@@ -132,6 +133,13 @@ UNITS = probe('''
       Intent.discard(state);
       same("a discarded request is not sent", Intent.takeReadyWrite(state), null);
       same("nothing left to do", Intent.idle(state), true);
+      const older = Intent.request(state, 0.6, true).serial;
+      Intent.discardThrough(state, older - 1);
+      same("a request newer than the limit stays", Intent.latest(state, 0), 0.6);
+      Intent.discardThrough(state, older);
+      same("one at the limit goes", [Intent.takeReadyWrite(state), Intent.idle(state)], [null, true]);
+      Intent.discardThrough(state, older);
+      same("without a request nothing happens", Intent.idle(state), true);
 
       const apple = {"method": "apple"};
       const ddc = {"method": "ddcutil", "bus": "4"};
@@ -180,8 +188,8 @@ OWNERS = probe('''
       same("a replaced device has another identity", [identity("1") === identity("1"), identity("1") === identity("2")], [true, false]);
 
       const light = (name, connector) => ({"device": "/sys/class/backlight/" + name, "connector": connector});
-      const owners = (outputs, lights, chosen) => {
-        const owned = Backlights.assign(outputs, lights, output => (chosen ?? {})[output] ?? "");
+      const owners = (outputs, lights, chosen, otherwise) => {
+        const owned = Backlights.assign(outputs, lights, output => !(otherwise ?? []).includes(output), output => (chosen ?? {})[output] ?? "");
         return outputs.map(output => Backlights.deviceName(owned[output]?.device ?? ""));
       };
       const named = light("intel", "eDP-1"), plain = light("acpi", ""), other = light("nv", "");
@@ -206,6 +214,14 @@ OWNERS = probe('''
       same("an unused internal connector without an internal panel", owners(["DP-1"], [elsewhere]), [""]);
       same("a choice that is gone", owners(["DP-1", "eDP-1"], [named], {"eDP-1": "old", "DP-1": "old"}), ["", "intel"]);
       same("no backlight", owners(["eDP-1"], []), [""]);
+      const both = (first, second, name) => ({[first]: name, [second]: name});
+      same("an output controlled another way leaves its choice to the panel", owners(["DP-1", "eDP-1"], [named], {"DP-1": "intel"}, ["DP-1"]), ["", "intel"]);
+      same("and doesn't use the one on its connector", owners(["HDMI-A-1", "eDP-1"], [external], {}, ["HDMI-A-1"]), ["", ""]);
+      same("nor a fallback", owners(["eDP-1"], [plain], {}, ["eDP-1"]), [""]);
+      same("a second internal panel still counts", owners(["eDP-1", "eDP-2"], [plain], {}, ["eDP-2"]), ["", ""]);
+      same("of two with the same choice the panel wins", owners(["DP-1", "eDP-1"], [named, plain], both("DP-1", "eDP-1", "acpi")), ["", "acpi"]);
+      same("the other one can have its own", owners(["HDMI-A-1", "eDP-1"], [external, plain], both("HDMI-A-1", "eDP-1", "acpi")), ["ddcci4", "acpi"]);
+      same("of two external ones the first", owners(["DP-1", "DP-2"], [plain], both("DP-1", "DP-2", "acpi")), ["acpi", ""]);
       return JSON.stringify(failures);
     }
 ''', 'import "Helpers/BacklightOwners.js" as Backlights')
@@ -284,9 +300,9 @@ class BrightnessService(unittest.TestCase):
         shutil.rmtree(link.resolve())
         link.unlink()
 
-    def detect(self, fixture, bus=None):
+    def detect(self, fixture, bus=None, connector='TEST-1'):
         text = 'No displays found\n' if bus is None else \
-            f'Display 1\n   I2C bus:  /dev/i2c-{bus}\n   DRM connector: card1-TEST-1\n   Model: Fixture\n'
+            f'Display 1\n   I2C bus:  /dev/i2c-{bus}\n   DRM connector: card1-{connector}\n   Model: Fixture\n'
         (fixture.work / 'detect').write_text(text)
 
     def level(self, fixture, device='panel'):
@@ -429,6 +445,47 @@ while :; do sleep 0.02; done
         self.shows_outputs(fixture, ('eDP-1', False, '', 80), ('DP-1', True, 'panel', 80))
         fixture.call('mapOutput', 'DP-1', '/sys/class/backlight/gone')
         self.shows_outputs(fixture, ('eDP-1', True, 'panel', 80), ('DP-1', False, '', 80))
+
+    def test_a_display_with_ddc_leaves_its_mapped_backlight_to_the_panel(self):
+        fixture = self.machine(('eDP-1', 'DP-1'), ('panel', 80, 'eDP-1'))
+        (fixture.work / 'bus-1').write_text('90')
+        self.detect(fixture, 1, 'DP-1')
+        self.shows_outputs(fixture, ('eDP-1', True, 'panel', 80), ('DP-1', False, '', 0))
+        fixture.call('mapOutput', 'DP-1', '/sys/class/backlight/panel')
+        self.shows_outputs(fixture, ('eDP-1', False, '', 80), ('DP-1', True, 'panel', 80))
+        fixture.call('ddc', True)
+        self.shows_outputs(fixture, ('eDP-1', True, 'panel', 80), ('DP-1', True, '', 90))
+        fixture.call('ddc', False)
+        self.shows_outputs(fixture, ('eDP-1', False, '', 80), ('DP-1', True, 'panel', 80))
+
+    def test_the_panel_gets_a_backlight_that_two_outputs_are_mapped_to(self):
+        fixture = self.machine(('DP-1', 'eDP-1'), ('panel', 80), ('second', 30))
+        self.shows_outputs(fixture, ('DP-1', False, '', 0), ('eDP-1', True, 'panel', 80))
+        fixture.call('map', '/sys/class/backlight/second')
+        self.shows_outputs(fixture, ('DP-1', False, '', 0), ('eDP-1', True, 'second', 30))
+        fixture.call('setAll', 0.5)
+        fixture.wait(lambda: self.level(fixture, 'second') == '50', 'the level')
+        self.assertEqual(len(fixture.lines('writes')), 1)
+
+    def test_a_waiting_change_survives_one_failed_reading(self):
+        fixture = self.machine(('eDP-1',), ('panel', 80, 'eDP-1'))
+        self.shows_outputs(fixture, ('eDP-1', True, 'panel', 80))
+        for name in ('hold-read', 'hold'):
+            (fixture.work / name).touch()
+        reads = len(fixture.lines('reads'))
+        fixture.call('refresh')
+        fixture.wait(lambda: len(fixture.lines('reads')) > reads, 'a reading under way')
+        fixture.call('setThenDebounced', 0.2, 0.6)
+        fixture.wait(lambda: len(fixture.lines('writes')) == 1, 'a write under way')
+        fixture.wait(lambda: abs(fixture.state()['brightness'] - 0.6) < 0.001, 'a newer request that waits')
+        reads = len(fixture.lines('reads'))
+        (fixture.work / 'fail-read').touch()
+        (fixture.work / 'hold-read').unlink()
+        fixture.wait(lambda: len(fixture.lines('reads')) > reads, 'the same backlight is read again')
+        (fixture.work / 'hold').unlink()
+        fixture.wait(lambda: self.level(fixture) == '60', 'the waiting request on the device')
+        self.shows_outputs(fixture, ('eDP-1', True, 'panel', 60))
+        self.assertEqual([line.split()[3] for line in fixture.lines('writes')], ['20%', '60%'])
 
     def test_default_names_the_outputs_own_backlight(self):
         fixture = self.machine(('eDP-1', 'DP-1'), ('panel', 80, 'eDP-1'), ('second', 30))

@@ -50,6 +50,12 @@ function discard(state) {
     state.serial++;
 }
 
+// Forget an unsent request up to this serial. A newer one stays.
+function discardThrough(state, serial) {
+    if (state.pending && state.pending.serial <= serial)
+        discard(state);
+}
+
 // A reading may only be shown if nothing was requested since it was taken.
 function idle(state) {
     return !state.pending && !state.writing;
