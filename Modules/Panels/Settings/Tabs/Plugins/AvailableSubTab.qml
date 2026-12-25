@@ -211,6 +211,7 @@ ColumnLayout {
           plugin: slot.modelData
           tooltipApi: root.feedback
           installing: Service.installingPlugins[slot.modelData.key] === true
+          requirement: root.requirementText(slot.modelData)
           onInstallRequested: root.installPlugin(slot.modelData)
         }
       }
@@ -259,6 +260,18 @@ ColumnLayout {
       id: descriptionMetrics
       font: shortRow.descriptionFont
     }
+  }
+
+  // Advice from the catalog, before anything is downloaded. The check during
+  // the install stays the one that decides.
+  function requirementText(plugin) {
+    const missing = plugin.downloaded ? null : Service.missingRequirement(plugin);
+    if (!missing)
+      return "";
+    return I18n.tr(missing.track === "noctalia" ? "panels.plugins.install-incompatible-noctalia" : "panels.plugins.install-incompatible", {
+                     "plugin": plugin.name,
+                     "version": missing.requiredVersion
+                   });
   }
 
   function installPlugin(pluginMetadata) {

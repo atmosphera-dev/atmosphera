@@ -5,10 +5,12 @@ import json
 from qml_tree import TreeTest, main
 
 COUNT = 190
+NEWER = 3
 IMPORTS = """import QtQuick.Controls
 import QtQuick.Window
 import qs.Commons
 import qs.Modules.Panels.Settings.Tabs.Plugins
+import qs.Services
 import qs.Services.Plugins
 import qs.Widgets"""
 PAGES = r'''
@@ -21,7 +23,10 @@ PAGES = r'''
     width: 700
     height: 600
     visible: true
-    Component.onCompleted: Service.pluginContainer = surface.contentItem
+    Component.onCompleted: {
+      Service.pluginContainer = surface.contentItem;
+      Version.init();
+    }
     NScrollView {
       id: scroll
       anchors.fill: parent
@@ -77,9 +82,13 @@ PAGES = r'''
       item.selectedTag = tag;
     }
   }
+  function installButton(number) {
+    const row = all(whole, child => "installRequested" in child && child.plugin.name === title(number))[0];
+    return row ? all(row, child => child.icon === Icon.download && "tooltipText" in child)[0] ?? null : null;
+  }
   // Every step waits for what a user would see; the run ends when one never comes.
   readonly property var steps: [
-    ["the catalog is there", () => Service.availablePlugins.length === count && built(whole) === count],
+    ["the catalog is there", () => Service.availablePlugins.length === count && Version.versionKnown && built(whole) === count],
     ["as high as with all rows", () => alike() && page.implicitHeight > 40 * count],
     ["only rows near the view exist", () => built(page) > 0 && built(page) < 40 && samePlace(0)],
     ["go to the end", () => {
@@ -111,7 +120,13 @@ PAGES = r'''
       filter("", "");
       return true;
     }],
-    ["the rows are back", () => built(whole) === count && built(page) > 0 && alike()]
+    ["the rows are back", () => built(whole) === count && built(page) > 0 && alike()],
+    ["a plugin for a newer shell says so", () => {
+      const number = Number(Quickshell.env("NEWER"));
+      const texts = all(whole, child => typeof child.text === "string" && child.text.includes("999.0.0"));
+      return texts.length === 1 && texts[0].text.includes(title(number)) && texts[0].width >= texts[0].implicitWidth
+          && installButton(number)?.visible === true && installButton(number).enabled;
+    }]
   ]
   Timer {
     interval: 40
@@ -139,10 +154,13 @@ class AvailablePageTest(TreeTest):
                    "official": number % 3 == 0, "tags": ["Fixture"], "lastUpdated": f"{2020 - number}-01-01T00:00:00Z"}
             if descriptions[number % 4] is not None:
                 row["description"] = descriptions[number % 4]
+            if number == NEWER:
+                row["minAtmospheraVersion"] = "999.0.0"
             yield row
 
     def test_units(self):
         self.assertUnitsPass("tst_viewport_rows.qml")
+        self.assertUnitsPass("tst_plugin_requirement.qml")
 
     def test_the_page(self):
         tree = self.tree()
@@ -151,7 +169,7 @@ class AvailablePageTest(TreeTest):
         source = {"name": "Fixture", "url": f"file://{tree.root}/catalog", "enabled": True}
         tree.write("config/atmosphera/plugins.json", json.dumps({"version": 7, "sources": [source], "states": {}}))
         tree.shell(IMPORTS, PAGES)
-        self.assertShellPasses(tree, seconds=45, session=True, COUNT=str(COUNT))
+        self.assertShellPasses(tree, seconds=45, session=True, COUNT=str(COUNT), NEWER=str(NEWER))
 
 
 if __name__ == "__main__":

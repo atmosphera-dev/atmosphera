@@ -11,6 +11,8 @@ NBox {
   required property var plugin
   property var tooltipApi: null
   property bool installing: false
+  // Text about the newer shell it needs, or empty. The install itself decides.
+  property string requirement: ""
   readonly property alias descriptionFont: descriptionText.font
   readonly property real descriptionWidth: contentColumn.width
 
@@ -79,8 +81,12 @@ NBox {
         }
       }
 
-      // Spacer
-      Item {
+      // The newer shell it needs, beside the buttons
+      NText {
+        text: root.requirement
+        font.pointSize: Style.fontSizeXS
+        color: AtmoColor.mTertiary
+        horizontalAlignment: Text.AlignRight
         Layout.fillWidth: true
       }
 
