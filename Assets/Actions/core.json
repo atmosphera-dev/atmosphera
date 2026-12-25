@@ -25,6 +25,7 @@
         {"value": "developer", "label": "Developer"},
         {"value": "osd", "label": "OSD"},
         {"value": "display", "label": "Display"},
+        {"value": "compositor", "label": "Compositor"},
         {"value": "dock", "label": "Dock"},
         {"value": "general", "label": "General"},
         {"value": "hooks", "label": "Hooks"},
