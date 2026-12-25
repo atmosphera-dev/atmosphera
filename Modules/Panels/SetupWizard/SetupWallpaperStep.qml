@@ -24,7 +24,7 @@ ColumnLayout {
   // The automatic choice made while nothing was picked.
   property string suggestedWallpaper: ""
   property string _validatedPath: ""
-  readonly property string acceptedSuggestion: WallpaperSelection.acceptedSuggestion(suggestedWallpaper, selectedWallpaper, _validatedPath, WallpaperLibrary.currentPath(Screen.name))
+  readonly property string acceptedSuggestion: WallpaperSelection.acceptedSuggestion(suggestedWallpaper, selectedWallpaper, _validatedPath, Settings.preprocessPath(selectedDirectory))
   property string previewCachedPath: ""
   property var _previewRequest: null
   property int _previewGeneration: 0
@@ -37,6 +37,7 @@ ColumnLayout {
   signal suggestionChanged(string wallpaper)
 
   onAcceptedSuggestionChanged: suggestionChanged(acceptedSuggestion)
+  onSelectedDirectoryChanged: withdrawSuggestion()
   onSelectedWallpaperChanged: {
     if (selectedWallpaper !== previewCachedPath) {
       requestPreview(selectedWallpaper, false);
@@ -57,6 +58,8 @@ ColumnLayout {
   // Preview requests have this step's lifetime, not the singleton's lifetime.
   // A failed candidate keeps the last validated preview and user selection.
   function selectWallpaper(path) {
+    // A pick ends the automatic choice, even while it is loading.
+    suggestedWallpaper = "";
     requestPreview(path, true);
   }
   function retirePreview() {
@@ -368,6 +371,9 @@ ColumnLayout {
       buttonTooltip: I18n.tr("setup.wallpaper.dir-browse")
       Layout.fillWidth: true
       onInputTextChanged: text => {
+        // The field also reports the folder it is given.
+        if (text === selectedDirectory)
+          return;
         selectedDirectory = text;
         directoryChanged(text);
       }
@@ -376,6 +382,15 @@ ColumnLayout {
   }
 
   readonly property var filteredWallpapers: WallpaperLibrary.configuredWallpaperPaths(selectedDirectory, Screen.name)
+
+  // The suggestion belongs to the folder it came from.
+  function withdrawSuggestion() {
+    if (suggestedWallpaper === "")
+      return;
+    suggestedWallpaper = "";
+    selectedWallpaper = "";
+    Qt.callLater(initializeSelection);
+  }
 
   // Forget what was chosen and offer a picture from this folder.
   function restart(directory) {
@@ -389,6 +404,9 @@ ColumnLayout {
   function initializeSelection() {
     // Until the scan ends, the rows can still belong to the previous folder.
     if (WallpaperLibrary.scanning)
+      return;
+    // With nothing marked, only a pick can be loading. It goes first.
+    if (_previewRequest)
       return;
     const path = WallpaperSelection.initialSelection(selectedWallpaper, filteredWallpapers, Screen.name, WallpaperLibrary.currentPath);
     if (path !== selectedWallpaper) {

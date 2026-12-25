@@ -110,15 +110,29 @@ function initialSelection(selection, paths, screenName, currentPath) {
     return paths.includes(current) ? current : paths[0];
 }
 
-// The automatic choice counts while it is shown and once its picture has loaded.
-// The wallpaper in use needs no change, and other outputs may have their own.
-function acceptedSuggestion(suggested, shown, validated, current) {
-    return suggested === shown && suggested === validated && suggested !== current ? suggested : "";
+// The automatic choice stands while it is shown, once its picture has loaded,
+// and only for the folder it came from.
+function acceptedSuggestion(suggested, shown, validated, directory) {
+    return suggested === shown && suggested === validated && isInside(suggested, directory) ? suggested : "";
 }
 
-// Skipping keeps what the user picked, but takes no suggestion.
-function submittedWallpaper(selected, suggested, skipped) {
-    return selected || (skipped ? "" : suggested);
+// Whether any output, connected or not, already has a wallpaper of its own.
+function wallpaperChosen(entries, solidColor, perWorkspace) {
+    return solidColor || perWorkspace || Object.values(entries).some(entry => !!(entry.light || entry.dark));
+}
+
+// What setup applies. A pick always counts, a suggestion only when it is allowed.
+function setupChoice(selected, suggested, allowed) {
+    const automatic = !selected && !!suggested && allowed;
+    return { path: selected || (automatic ? suggested : ""), automatic };
+}
+
+// Why a setup wallpaper was not applied everywhere, or null.
+function setupError(outcome) {
+    if (outcome.state === "ready" && outcome.names.length === outcome.targets.length)
+        return null;
+    const code = outcome.state === "ready" ? "superseded" : outcome.state === "cancelled" ? outcome.detail.code : "unavailable";
+    return { code: "setup-wallpaper-" + code, imageCode: outcome.detail.code || "", reason: outcome.detail.reason || "" };
 }
 
 function apply(entry, target, darkMode, service) {

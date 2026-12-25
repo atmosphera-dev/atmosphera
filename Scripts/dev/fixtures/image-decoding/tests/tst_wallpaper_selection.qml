@@ -178,23 +178,69 @@ TestCase {
   }
 
   function test_acceptedSuggestion_data() {
-    // suggested, shown, validated, current, accepted
-    return [["/a", "/a", "/a", "/b", "/a"], ["/a", "/c", "/a", "/b", ""], ["/a", "/a", "/c", "/b", ""], ["/a", "/a", "/a", "/a", ""], ["", "", "", "/b", ""]].map(row => ({
+    // suggested, shown, validated, directory, accepted
+    return [["/d/a", "/d/a", "/d/a", "/d", "/d/a"], ["/d/a", "/d/a", "/d/a", "/d/", "/d/a"], ["/d/a", "/c", "/d/a", "/d", ""], ["/d/a", "/d/a", "/c", "/d", ""], ["/d/a", "/d/a", "/d/a", "/other", ""], ["/d/a", "/d/a", "/d/a", "", ""], ["", "", "", "/d", ""]].map(row => ({
       tag: row.join(),
       row: row
     }));
   }
 
     function test_acceptedSuggestion(data) {
-    const [suggested, shown, validated, current, accepted] = data.row;
-    compare(WallpaperSelection.acceptedSuggestion(suggested, shown, validated, current), accepted);
+    const [suggested, shown, validated, directory, accepted] = data.row;
+    compare(WallpaperSelection.acceptedSuggestion(suggested, shown, validated, directory), accepted);
   }
 
-    function test_submittedWallpaper() {
-    compare(WallpaperSelection.submittedWallpaper("/picked", "/offered", false), "/picked");
-    compare(WallpaperSelection.submittedWallpaper("/picked", "/offered", true), "/picked");
-    compare(WallpaperSelection.submittedWallpaper("", "/offered", false), "/offered");
-    compare(WallpaperSelection.submittedWallpaper("", "/offered", true), "");
+    function test_wallpaperChosen() {
+    const none = {
+    "A": {
+    light: "",
+    dark: ""
+  }
+  };
+    compare(WallpaperSelection.wallpaperChosen({}, false, false), false);
+    compare(WallpaperSelection.wallpaperChosen(none, false, false), false);
+    compare(WallpaperSelection.wallpaperChosen(none, true, false), true);
+    compare(WallpaperSelection.wallpaperChosen(none, false, true), true);
+    for (const slot of ["light", "dark"])
+    compare(WallpaperSelection.wallpaperChosen(Object.assign({
+    "B": {
+    [slot]: "/b"
+  }
+  }, none), false, false), true);
+  }
+
+    function test_setupChoice() {
+    const choice = (path, automatic) => ({
+    path,
+    automatic
+  });
+    compare(WallpaperSelection.setupChoice("/picked", "/offered", true), choice("/picked", false));
+    compare(WallpaperSelection.setupChoice("/picked", "/offered", false), choice("/picked", false));
+    compare(WallpaperSelection.setupChoice("", "/offered", true), choice("/offered", true));
+    compare(WallpaperSelection.setupChoice("", "/offered", false), choice("", false));
+    compare(WallpaperSelection.setupChoice("", "", true), choice("", false));
+  }
+
+    function test_setupError() {
+    const outcome = (state, names, detail) => ({
+    state,
+    names,
+    targets: ["A", "B"],
+    detail
+  });
+    compare(WallpaperSelection.setupError(outcome("ready", ["A", "B"], {})), null);
+    compare(WallpaperSelection.setupError(outcome("ready", ["A"], {})).code, "setup-wallpaper-superseded");
+    compare(WallpaperSelection.setupError(outcome("cancelled", [], {
+    code: "cancelled"
+  })).code, "setup-wallpaper-cancelled");
+    compare(WallpaperSelection.setupError(outcome("unavailable", ["A", "B"], {
+    code: "decode",
+    reason: "broken"
+  })), {
+    code: "setup-wallpaper-unavailable",
+    imageCode: "decode",
+    reason: "broken"
+  });
   }
 
     function test_apply_data() {
