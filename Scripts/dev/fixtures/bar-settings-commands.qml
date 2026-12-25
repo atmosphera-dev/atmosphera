@@ -71,7 +71,7 @@ PanelWindow {
           return Settings.createRecordListEditor(path, []);
         });
         var ready = probes.every(function (probe) {
-          return !!probe;
+          return !!probe && !probe.waited;
         });
         probes.forEach(function (probe) {
           if (probe)

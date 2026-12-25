@@ -49,6 +49,8 @@ def main():
 import QtQuick
 QtObject {
   property string cacheDir: ""
+  property bool isLoaded: true
+  property bool readOnly: false
   property QtObject data: QtObject {
     property QtObject location: QtObject {
       property string name: "first"

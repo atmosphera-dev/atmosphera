@@ -112,6 +112,9 @@ NBox {
     if (!commands)
       return null;
     var copied = false;
+    function ownerCurrent() {
+      return root.widgetPolicies === publisher && (!publisher || publisher.ownsBatch("bar", batch)) && root.screenName === name;
+    }
     var handle = {
       initialValue: inherited ? Settings.store.copyValue(displayed[section]) : commands.initialValue,
       endpoint: function (index, selection, ensure) {
@@ -121,7 +124,9 @@ NBox {
         return commands.target(selection, ensure);
       },
       isCurrent: function () {
-        return root.widgetPolicies === publisher && (!publisher || publisher.ownsBatch("bar", batch)) && root.screenName === name && (Settings.getBarWidgetsForScreen(name) === Settings.data.bar.widgets) === (inherited && !copied);
+        // The edit this was captured behind may be the one that gave this monitor
+        // its own lists. Its rows are then checked by the editor itself.
+        return ownerCurrent() && (commands.waited || (Settings.getBarWidgetsForScreen(name) === Settings.data.bar.widgets) === (inherited && !copied));
       },
       submit: function (edits, callback) {
         if (!handle.isCurrent()) {
@@ -150,7 +155,7 @@ NBox {
           }
           if (typeof callback === "function")
             callback(result);
-        });
+        }, ownerCurrent);
       },
       detach: function () {
         commands.detach();

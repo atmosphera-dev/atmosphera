@@ -385,6 +385,12 @@ Singleton {
     const commands = Settings.createRecordListEditor(path, root._widgetAddress(owner));
     if (!commands)
       return false;
+    // These positions were measured from the rows on screen. Behind another edit
+    // they may already be old; the mount after that edit measures again.
+    if (commands.waited) {
+      commands.detach();
+      return false;
+    }
     if (commands.initialValue.length !== measurements.length || edits.some(edit => Lists.stamp(commands.initialValue[edit.index]) !== Lists.stamp(measurements[edit.index].row))) {
       commands.detach();
       return false;
@@ -405,20 +411,24 @@ Singleton {
     var commands = root._createListEditor(["desktopWidgets", "monitorWidgets"], root._widgetAddress(monitorName));
     if (!commands)
       return false;
-    var index = commands.initialValue.length;
-    return commands.submit([
-                             {
-                               op: "insert",
-                               index: index,
-                               value: widgetData
-                             }
-                           ], function (result) {
-                             commands.detach();
-                             if (index === 0 && mainScreen && result.status === "admitted" && result.refreshState === "current")
-                               root._logicalMainScreen = mainScreen;
-                             if (typeof callback === "function")
-                               callback(result, index);
-                           });
+    var added = Settings.store.copyValue(widgetData);
+    var index = -1;
+    return commands.submit(function (rows) {
+      index = rows.length;
+      return [
+            {
+              op: "insert",
+              index: index,
+              value: added
+            }
+          ];
+    }, function (result) {
+      commands.detach();
+      if (index === 0 && mainScreen && result.status === "admitted" && result.refreshState === "current")
+        root._logicalMainScreen = mainScreen;
+      if (typeof callback === "function")
+        callback(result, index);
+    });
   }
 
   function captureWidgetInteraction(monitorName, index, monitorNames) {
