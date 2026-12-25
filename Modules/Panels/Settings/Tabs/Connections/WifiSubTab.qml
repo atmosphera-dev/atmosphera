@@ -6,6 +6,7 @@ import QtQuick.Layouts
 import QtQuick.Window
 import Quickshell
 import Quickshell.Bluetooth
+import "../../../../../Helpers/EnterpriseWifi.js" as EnterpriseWifi
 
 import qs.Commons
 import qs.Portals
@@ -31,6 +32,8 @@ Item {
   property string enterprisePhase2: "mschapv2"
   property string enterpriseAnonIdentity: ""
   property string enterpriseCaCert: ""
+  property string enterpriseServerName: ""
+  property string enterpriseError: ""
   property string expandedSsid: ""
   property string infoSsid: ""
   property int ipVersion: 4
@@ -101,15 +104,31 @@ Item {
     enterprisePhase2 = "mschapv2";
     enterpriseAnonIdentity = "";
     enterpriseCaCert = "";
+    enterpriseServerName = "";
+    enterpriseError = "";
     expandedSsid = "";
   }
-  function submitPassword(ssid, password, identity = "") {
-    NetworkService.connect(ssid, password, false, identity, {
-                             eap: enterpriseEap,
-                             phase2: enterprisePhase2,
-                             anonIdentity: enterpriseAnonIdentity,
-                             caCert: enterpriseCaCert
-                           });
+  // The first problem to show for an enterprise form, or "" when it is valid.
+  function enterpriseProblem(identity, password, config) {
+    const key = EnterpriseWifi.messageKey(EnterpriseWifi.validate(identity, password, config).code);
+    return key ? I18n.tr(key) : "";
+  }
+  function submitPassword(network, password, identity = "") {
+    if (NetworkService.isEnterprise(network.security)) {
+      const config = {
+        eap: enterpriseEap,
+        phase2: enterprisePhase2,
+        anonIdentity: enterpriseAnonIdentity,
+        caCert: enterpriseCaCert,
+        domainMatch: enterpriseServerName
+      };
+      enterpriseError = enterpriseProblem(identity, password, config);
+      if (enterpriseError)
+        return;
+      NetworkService.connect(network.ssid, password, false, network.security, identity, config);
+    } else {
+      NetworkService.connect(network.ssid, password);
+    }
     passwordSsid = "";
   }
   function cancelPassword() {
@@ -314,6 +333,7 @@ Item {
               addNetworkPopup.customSsid = "";
               addNetworkPopup.customPassword = "";
               addNetworkPopup.customSecurityKey = "wpa2-psk";
+              addNetworkPopup.customEnterpriseError = "";
               addNetworkPopup.open();
             }
           }
@@ -358,7 +378,11 @@ Item {
     visible: false
     anchors.centerIn: parent
     width: Math.min(parent.width * 0.9, 400 * Style.uiScaleRatio)
-    height: addNetworkContent.implicitHeight + Style.margin2L
+    // The enterprise form can be taller than this tab or a small screen: keep it
+    // on screen, below a top bar, and scroll its fields when they don't fit.
+    height: Math.min(addNetworkContent.implicitHeight + Style.margin2L, root.Window.height - topMargin - bottomMargin)
+    margins: Style.marginL
+    topMargin: Style.barHeight + Style.marginL
     modal: true
     focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
@@ -371,8 +395,26 @@ Item {
     property string customEnterprisePhase2: "mschapv2"
     property string customEnterpriseAnonIdentity: ""
     property string customEnterpriseCaCert: ""
+    property string customEnterpriseServerName: ""
+    property string customEnterpriseError: ""
     property bool customShowPassword: false
     property bool customIsHidden: false
+    readonly property bool customIsEnterprise: customSecurityKey.indexOf("-eap") !== -1
+
+    function submitNetwork() {
+      const config = {
+        eap: customEnterpriseEap,
+        phase2: customEnterprisePhase2,
+        anonIdentity: customEnterpriseAnonIdentity,
+        caCert: customEnterpriseCaCert,
+        domainMatch: customEnterpriseServerName
+      };
+      customEnterpriseError = customIsEnterprise ? root.enterpriseProblem(customIdentity, customPassword, config) : "";
+      if (customEnterpriseError)
+        return;
+      NetworkService.connect(customSsid, customPassword, customIsHidden, customSecurityKey, customIdentity, config);
+      close();
+    }
 
     onOpened: {
       customSsidInput.inputItem.forceActiveFocus();
@@ -402,6 +444,7 @@ Item {
       id: addNetworkContent
       anchors.centerIn: parent
       width: parent.width - (Style.marginL * 2)
+      height: addNetworkPopup.height - Style.margin2L
       spacing: Style.marginM
 
       // Header with Icon
@@ -433,169 +476,204 @@ Item {
       }
 
       // Input Fields
-      NTextInput {
-        id: customSsidInput
+      NScrollView {
+        id: addNetworkScroll
         Layout.fillWidth: true
-        inputIconName: "wifi"
-        placeholderText: I18n.tr("wifi.panel.network-name-ssid")
-        label: I18n.tr("wifi.panel.network-name-ssid")
-        text: addNetworkPopup.customSsid
-        onTextChanged: addNetworkPopup.customSsid = text
-        onEditingFinished: {
-          if (addNetworkPopup.customSsid.length > 0 && (addNetworkPopup.customSecurityKey === "open" || addNetworkPopup.customPassword.length > 0)) {
-            NetworkService.connect(addNetworkPopup.customSsid, addNetworkPopup.customPassword, addNetworkPopup.customIsHidden, addNetworkPopup.customSecurityKey, addNetworkPopup.customIdentity, {
-                                     eap: addNetworkPopup.customEnterpriseEap,
-                                     phase2: addNetworkPopup.customEnterprisePhase2,
-                                     anonIdentity: addNetworkPopup.customEnterpriseAnonIdentity,
-                                     caCert: addNetworkPopup.customEnterpriseCaCert
-                                   });
-            addNetworkPopup.close();
+        Layout.fillHeight: true
+        Layout.preferredHeight: addNetworkFields.implicitHeight
+        horizontalPolicy: ScrollBar.AlwaysOff
+        gradientColor: AtmoColor.mSurface
+        clip: true
+
+        ColumnLayout {
+          id: addNetworkFields
+          width: addNetworkScroll.availableWidth
+          spacing: Style.marginM
+
+          NTextInput {
+            id: customSsidInput
+            Layout.fillWidth: true
+            inputIconName: "wifi"
+            placeholderText: I18n.tr("wifi.panel.network-name-ssid")
+            label: I18n.tr("wifi.panel.network-name-ssid")
+            text: addNetworkPopup.customSsid
+            onTextChanged: addNetworkPopup.customSsid = text
+            onAccepted: {
+              if (addNetworkPopup.customIsEnterprise && addNetworkPopup.customSsid.length > 0 && addNetworkPopup.customPassword.length > 0) {
+                addNetworkPopup.submitNetwork();
+              }
+            }
+            onEditingFinished: {
+              // Leaving a field of the longer enterprise form is not a submission.
+              if (!addNetworkPopup.customIsEnterprise && addNetworkPopup.customSsid.length > 0 && (addNetworkPopup.customSecurityKey === "open" || addNetworkPopup.customPassword.length > 0)) {
+                addNetworkPopup.submitNetwork();
+              }
+            }
+          }
+
+          NComboBox {
+            Layout.fillWidth: true
+            model: NetworkService.supportedSecurityTypes
+            currentKey: addNetworkPopup.customSecurityKey
+            onSelected: key => {
+              addNetworkPopup.customSecurityKey = key;
+            }
+          }
+
+          ColumnLayout {
+            visible: addNetworkPopup.customIsEnterprise
+            Layout.fillWidth: true
+            spacing: Style.marginM
+
+            NComboBox {
+              Layout.fillWidth: true
+              label: I18n.tr("wifi.enterprise.eap-method")
+              model: [
+                {
+                  key: "peap",
+                  name: "PEAP"
+                },
+                {
+                  key: "ttls",
+                  name: "TTLS"
+                }
+              ]
+              currentKey: addNetworkPopup.customEnterpriseEap
+              onSelected: key => addNetworkPopup.customEnterpriseEap = key
+            }
+
+            NComboBox {
+              Layout.fillWidth: true
+              label: I18n.tr("wifi.enterprise.phase2-auth")
+              model: [
+                {
+                  key: "mschapv2",
+                  name: "MSCHAPv2"
+                },
+                {
+                  key: "pap",
+                  name: "PAP"
+                },
+                {
+                  key: "mschap",
+                  name: "MSCHAP"
+                },
+                {
+                  key: "chap",
+                  name: "CHAP"
+                }
+              ]
+              currentKey: addNetworkPopup.customEnterprisePhase2
+              onSelected: key => addNetworkPopup.customEnterprisePhase2 = key
+            }
+          }
+
+          NTextInput {
+            id: customAnonIdentityInput
+            Layout.fillWidth: true
+            inputIconName: "user-question"
+            visible: addNetworkPopup.customIsEnterprise
+            placeholderText: I18n.tr("wifi.enterprise.anonymous-identity")
+            label: I18n.tr("wifi.enterprise.anonymous-identity")
+            text: addNetworkPopup.customEnterpriseAnonIdentity
+            onTextChanged: addNetworkPopup.customEnterpriseAnonIdentity = text
+          }
+
+          RowLayout {
+            Layout.fillWidth: true
+            spacing: Style.marginM
+            visible: addNetworkPopup.customIsEnterprise
+
+            NTextInput {
+              id: customCaCertInput
+              Layout.fillWidth: true
+              inputIconName: "certificate"
+              placeholderText: I18n.tr("wifi.enterprise.ca-cert")
+              label: I18n.tr("wifi.enterprise.ca-cert")
+              text: addNetworkPopup.customEnterpriseCaCert
+              onTextChanged: addNetworkPopup.customEnterpriseCaCert = text
+            }
+
+            AtmoIconButton {
+              icon: Icon.folderOpen
+              Layout.alignment: Qt.AlignBottom
+              onClicked: caCertPicker.openForAddNetwork()
+            }
+          }
+
+          NTextInput {
+            id: customServerNameInput
+            Layout.fillWidth: true
+            inputIconName: "server"
+            visible: addNetworkPopup.customIsEnterprise
+            placeholderText: I18n.tr("wifi.enterprise.server-name-placeholder")
+            label: I18n.tr("wifi.enterprise.server-name")
+            text: addNetworkPopup.customEnterpriseServerName
+            onTextChanged: addNetworkPopup.customEnterpriseServerName = text
+          }
+
+          NTextInput {
+            id: customIdentityInput
+            Layout.fillWidth: true
+            inputIconName: "user"
+            visible: addNetworkPopup.customIsEnterprise
+            placeholderText: I18n.tr("wifi.enterprise.username")
+            label: I18n.tr("wifi.enterprise.username")
+            text: addNetworkPopup.customIdentity
+            onTextChanged: addNetworkPopup.customIdentity = text
+          }
+
+          NTextInput {
+            id: customPasswordInput
+            Layout.fillWidth: true
+            inputIconName: "key"
+            visible: addNetworkPopup.customSecurityKey !== "open"
+            placeholderText: I18n.tr("common.password")
+            label: I18n.tr("common.password")
+            text: addNetworkPopup.customPassword
+            onTextChanged: addNetworkPopup.customPassword = text
+            inputItem.echoMode: addNetworkPopup.customShowPassword ? TextInput.Normal : TextInput.Password
+            onAccepted: {
+              if (addNetworkPopup.customIsEnterprise && addNetworkPopup.customSsid.length > 0 && addNetworkPopup.customPassword.length > 0) {
+                addNetworkPopup.submitNetwork();
+              }
+            }
+            onEditingFinished: {
+              if (!addNetworkPopup.customIsEnterprise && addNetworkPopup.customSsid.length > 0 && addNetworkPopup.customPassword.length > 0) {
+                addNetworkPopup.submitNetwork();
+              }
+            }
+          }
+
+          RowLayout {
+            Layout.fillWidth: true
+            spacing: Style.marginM
+
+            NCheckbox {
+              Layout.fillWidth: true
+              label: I18n.tr("wifi.panel.show-password")
+              checked: addNetworkPopup.customShowPassword
+              onToggled: checked => addNetworkPopup.customShowPassword = checked
+              visible: addNetworkPopup.customSecurityKey !== "open"
+            }
+
+            NCheckbox {
+              Layout.fillWidth: true
+              label: I18n.tr("wifi.panel.hidden-network")
+              checked: addNetworkPopup.customIsHidden
+              onToggled: checked => addNetworkPopup.customIsHidden = checked
+            }
           }
         }
       }
 
-      NComboBox {
+      NText {
+        visible: addNetworkPopup.customIsEnterprise && text.length > 0
         Layout.fillWidth: true
-        model: NetworkService.supportedSecurityTypes
-        currentKey: addNetworkPopup.customSecurityKey
-        onSelected: key => {
-          addNetworkPopup.customSecurityKey = key;
-        }
-      }
-
-      ColumnLayout {
-        visible: addNetworkPopup.customSecurityKey.indexOf("-eap") !== -1
-        Layout.fillWidth: true
-        spacing: Style.marginM
-
-        NComboBox {
-          Layout.fillWidth: true
-          label: I18n.tr("wifi.enterprise.eap-method")
-          model: [
-            {
-              key: "peap",
-              name: "PEAP"
-            },
-            {
-              key: "ttls",
-              name: "TTLS"
-            }
-          ]
-          currentKey: addNetworkPopup.customEnterpriseEap
-          onSelected: key => addNetworkPopup.customEnterpriseEap = key
-        }
-
-        NComboBox {
-          Layout.fillWidth: true
-          label: I18n.tr("wifi.enterprise.phase2-auth")
-          model: [
-            {
-              key: "mschapv2",
-              name: "MSCHAPv2"
-            },
-            {
-              key: "pap",
-              name: "PAP"
-            },
-            {
-              key: "mschap",
-              name: "MSCHAP"
-            },
-            {
-              key: "chap",
-              name: "CHAP"
-            }
-          ]
-          currentKey: addNetworkPopup.customEnterprisePhase2
-          onSelected: key => addNetworkPopup.customEnterprisePhase2 = key
-        }
-      }
-
-      NTextInput {
-        id: customAnonIdentityInput
-        Layout.fillWidth: true
-        inputIconName: "user-question"
-        visible: addNetworkPopup.customSecurityKey.indexOf("-eap") !== -1
-        placeholderText: I18n.tr("wifi.enterprise.anonymous-identity")
-        label: I18n.tr("wifi.enterprise.anonymous-identity")
-        text: addNetworkPopup.customEnterpriseAnonIdentity
-        onTextChanged: addNetworkPopup.customEnterpriseAnonIdentity = text
-      }
-
-      RowLayout {
-        Layout.fillWidth: true
-        spacing: Style.marginM
-        visible: addNetworkPopup.customSecurityKey.indexOf("-eap") !== -1
-
-        NTextInput {
-          id: customCaCertInput
-          Layout.fillWidth: true
-          inputIconName: "certificate"
-          placeholderText: I18n.tr("wifi.enterprise.ca-cert")
-          label: I18n.tr("wifi.enterprise.ca-cert")
-          text: addNetworkPopup.customEnterpriseCaCert
-          onTextChanged: addNetworkPopup.customEnterpriseCaCert = text
-        }
-
-        AtmoIconButton {
-          icon: Icon.folderOpen
-          Layout.alignment: Qt.AlignBottom
-          onClicked: caCertPicker.openForAddNetwork()
-        }
-      }
-
-      NTextInput {
-        id: customIdentityInput
-        Layout.fillWidth: true
-        inputIconName: "user"
-        visible: addNetworkPopup.customSecurityKey.indexOf("-eap") !== -1
-        placeholderText: I18n.tr("wifi.enterprise.username")
-        label: I18n.tr("wifi.enterprise.username")
-        text: addNetworkPopup.customIdentity
-        onTextChanged: addNetworkPopup.customIdentity = text
-      }
-
-      NTextInput {
-        id: customPasswordInput
-        Layout.fillWidth: true
-        inputIconName: "key"
-        visible: addNetworkPopup.customSecurityKey !== "open"
-        placeholderText: I18n.tr("common.password")
-        label: I18n.tr("common.password")
-        text: addNetworkPopup.customPassword
-        onTextChanged: addNetworkPopup.customPassword = text
-        inputItem.echoMode: addNetworkPopup.customShowPassword ? TextInput.Normal : TextInput.Password
-        onEditingFinished: {
-          if (addNetworkPopup.customSsid.length > 0 && addNetworkPopup.customPassword.length > 0) {
-            NetworkService.connect(addNetworkPopup.customSsid, addNetworkPopup.customPassword, addNetworkPopup.customIsHidden, addNetworkPopup.customSecurityKey, addNetworkPopup.customIdentity, {
-                                     eap: addNetworkPopup.customEnterpriseEap,
-                                     phase2: addNetworkPopup.customEnterprisePhase2,
-                                     anonIdentity: addNetworkPopup.customEnterpriseAnonIdentity,
-                                     caCert: addNetworkPopup.customEnterpriseCaCert
-                                   });
-            addNetworkPopup.close();
-          }
-        }
-      }
-
-      RowLayout {
-        Layout.fillWidth: true
-        spacing: Style.marginM
-
-        NCheckbox {
-          Layout.fillWidth: true
-          label: I18n.tr("wifi.panel.show-password")
-          checked: addNetworkPopup.customShowPassword
-          onToggled: checked => addNetworkPopup.customShowPassword = checked
-          visible: addNetworkPopup.customSecurityKey !== "open"
-        }
-
-        NCheckbox {
-          Layout.fillWidth: true
-          label: I18n.tr("wifi.panel.hidden-network")
-          checked: addNetworkPopup.customIsHidden
-          onToggled: checked => addNetworkPopup.customIsHidden = checked
-        }
+        text: addNetworkPopup.customEnterpriseError
+        color: AtmoColor.mError
+        pointSize: Style.fontSizeS
+        wrapMode: Text.Wrap
       }
 
       // Actions
@@ -621,15 +699,7 @@ Item {
           backgroundColor: AtmoColor.mPrimary
           textColor: AtmoColor.mOnPrimary
           enabled: addNetworkPopup.customSsid.length > 0 && (addNetworkPopup.customSecurityKey === "open" || addNetworkPopup.customPassword.length > 0) && (addNetworkPopup.customSecurityKey.indexOf("-eap") === -1 || addNetworkPopup.customIdentity.length > 0)
-          onClicked: {
-            NetworkService.connect(addNetworkPopup.customSsid, addNetworkPopup.customPassword, addNetworkPopup.customIsHidden, addNetworkPopup.customSecurityKey, addNetworkPopup.customIdentity, {
-                                     eap: addNetworkPopup.customEnterpriseEap,
-                                     phase2: addNetworkPopup.customEnterprisePhase2,
-                                     anonIdentity: addNetworkPopup.customEnterpriseAnonIdentity,
-                                     caCert: addNetworkPopup.customEnterpriseCaCert
-                                   });
-            addNetworkPopup.close();
-          }
+          onClicked: addNetworkPopup.submitNetwork()
         }
       }
     }
@@ -1162,7 +1232,7 @@ Item {
         Rectangle {
           visible: root.passwordSsid === modelData.ssid && !networkItem.isBusy
           Layout.fillWidth: true
-          height: passwordLayout.implicitHeight + Style.margin2S
+          Layout.preferredHeight: passwordLayout.implicitHeight + Style.margin2S
           color: AtmoColor.mSurfaceVariant
           border.color: AtmoColor.mOutline
           border.width: Style.borderS
@@ -1231,35 +1301,11 @@ Item {
                   Layout.fillWidth: true
                   spacing: Style.marginS
 
-                  Rectangle {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: Style.baseWidgetSize * 0.9
-                    radius: Style.iRadiusXS
-                    color: AtmoColor.mSurface
-                    border.color: caCertInput.activeFocus ? AtmoColor.mSecondary : AtmoColor.mOutline
-                    border.width: Style.borderS
-
-                    TextInput {
-                      id: caCertInput
-                      anchors.left: parent.left
-                      anchors.right: parent.right
-                      anchors.verticalCenter: parent.verticalCenter
-                      anchors.margins: Style.marginS
-                      font.family: Settings.data.ui.fontFixed
-                      font.pointSize: Style.fontSizeS
-                      color: AtmoColor.mOnSurface
-                      selectByMouse: true
-                      text: root.enterpriseCaCert
-                      onTextChanged: root.enterpriseCaCert = text
-
-                      NText {
-                        visible: parent.text.length === 0
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: I18n.tr("wifi.enterprise.ca-cert")
-                        color: AtmoColor.mOnSurfaceVariant
-                        pointSize: Style.fontSizeS
-                      }
-                    }
+                  RowField {
+                    id: caCertInput
+                    placeholder: I18n.tr("wifi.enterprise.ca-cert")
+                    text: root.enterpriseCaCert
+                    onTextChanged: root.enterpriseCaCert = text
                   }
 
                   AtmoIconButton {
@@ -1268,122 +1314,70 @@ Item {
                     onClicked: caCertPicker.openForInline()
                   }
                 }
-              }
 
-              // Anonymous Identity field (Enterprise only)
-              Rectangle {
-                visible: networkItem.isEnterprise
-                Layout.fillWidth: true
-                Layout.preferredHeight: Style.baseWidgetSize * 0.9
-                radius: Style.iRadiusXS
-                color: AtmoColor.mSurface
-                border.color: anonIdentityInput.activeFocus ? AtmoColor.mSecondary : AtmoColor.mOutline
-                border.width: Style.borderS
-
-                TextInput {
-                  id: anonIdentityInput
-                  anchors.left: parent.left
-                  anchors.right: parent.right
-                  anchors.verticalCenter: parent.verticalCenter
-                  anchors.margins: Style.marginS
-                  font.family: Settings.data.ui.fontFixed
-                  font.pointSize: Style.fontSizeS
-                  color: AtmoColor.mOnSurface
-                  selectByMouse: true
-                  text: root.enterpriseAnonIdentity
-                  onTextChanged: root.enterpriseAnonIdentity = text
-                  onEditingFinished: identityInput.forceActiveFocus()
-
-                  NText {
-                    visible: parent.text.length === 0
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: I18n.tr("wifi.enterprise.anonymous-identity")
-                    color: AtmoColor.mOnSurfaceVariant
-                    pointSize: Style.fontSizeS
-                  }
+                RowField {
+                  id: serverNameInput
+                  placeholder: I18n.tr("wifi.enterprise.server-name")
+                  tabStop: true
+                  text: root.enterpriseServerName
+                  onTextChanged: root.enterpriseServerName = text
                 }
               }
 
-              // Identity field (Enterprise only)
-              Rectangle {
+              // Anonymous Identity field (Enterprise only)
+              RowField {
+                id: anonIdentityInput
                 visible: networkItem.isEnterprise
-                Layout.fillWidth: true
-                Layout.preferredHeight: Style.baseWidgetSize * 0.9
-                radius: Style.iRadiusXS
-                color: AtmoColor.mSurface
-                border.color: identityInput.activeFocus ? AtmoColor.mSecondary : AtmoColor.mOutline
-                border.width: Style.borderS
+                placeholder: I18n.tr("wifi.enterprise.anonymous-identity")
+                nextField: identityInput
+                text: root.enterpriseAnonIdentity
+                onTextChanged: root.enterpriseAnonIdentity = text
+              }
 
-                TextInput {
-                  id: identityInput
-                  anchors.left: parent.left
-                  anchors.right: parent.right
-                  anchors.verticalCenter: parent.verticalCenter
-                  anchors.margins: Style.marginS
-                  font.family: Settings.data.ui.fontFixed
-                  font.pointSize: Style.fontSizeS
-                  color: AtmoColor.mOnSurface
-                  selectByMouse: true
-                  onVisibleChanged: {
-                    if (visible) {
-                      forceActiveFocus();
-                    }
-                  }
-                  onEditingFinished: pwdInput.forceActiveFocus()
-
-                  NText {
-                    visible: parent.text.length === 0
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: I18n.tr("wifi.enterprise.username")
-                    color: AtmoColor.mOnSurfaceVariant
-                    pointSize: Style.fontSizeS
+              // Identity field (Enterprise only)
+              RowField {
+                id: identityInput
+                visible: networkItem.isEnterprise
+                placeholder: I18n.tr("wifi.enterprise.username")
+                nextField: pwdInput
+                onVisibleChanged: {
+                  if (visible) {
+                    focusInput();
                   }
                 }
               }
 
               // Password field
-              Rectangle {
-                Layout.fillWidth: true
-                Layout.preferredHeight: Style.baseWidgetSize * 0.9
-                radius: Style.iRadiusXS
-                color: AtmoColor.mSurface
-                border.color: pwdInput.activeFocus ? AtmoColor.mSecondary : AtmoColor.mOutline
-                border.width: Style.borderS
-
-                TextInput {
-                  id: pwdInput
-                  anchors.left: parent.left
-                  anchors.right: parent.right
-                  anchors.verticalCenter: parent.verticalCenter
-                  anchors.margins: Style.marginS
-                  font.family: Settings.data.ui.fontFixed
-                  font.pointSize: Style.fontSizeS
-                  color: AtmoColor.mOnSurface
-                  echoMode: TextInput.Password
-                  selectByMouse: true
-                  passwordCharacter: "●"
-                  onVisibleChanged: {
-                    if (visible && !networkItem.isEnterprise) {
-                      forceActiveFocus();
-                    }
+              RowField {
+                id: pwdInput
+                placeholder: networkItem.isEnterprise ? I18n.tr("wifi.enterprise.password") : I18n.tr("wifi.panel.enter-password")
+                echoMode: TextInput.Password
+                onVisibleChanged: {
+                  if (visible && !networkItem.isEnterprise) {
+                    focusInput();
                   }
-                  onEditingFinished: {
-                    if (text && !NetworkService.connecting) {
-                      if (!networkItem.isEnterprise || identityInput.text.length > 0) {
-                        root.submitPassword(modelData.ssid, text, identityInput.text);
-                      }
-                    }
+                }
+                onAccepted: {
+                  if (networkItem.isEnterprise && text && !NetworkService.connecting) {
+                    root.submitPassword(modelData, text, identityInput.text);
                   }
-
-                  NText {
-                    visible: parent.text.length === 0
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: networkItem.isEnterprise ? I18n.tr("wifi.enterprise.password") : I18n.tr("wifi.panel.enter-password")
-                    color: AtmoColor.mOnSurfaceVariant
-                    pointSize: Style.fontSizeS
+                }
+                onEditingFinished: {
+                  // Leaving a field of the longer enterprise form is not a submission.
+                  if (!networkItem.isEnterprise && text && !NetworkService.connecting) {
+                    root.submitPassword(modelData, text);
                   }
                 }
               }
+            }
+
+            NText {
+              visible: networkItem.isEnterprise && text.length > 0
+              Layout.fillWidth: true
+              text: root.enterpriseError
+              color: AtmoColor.mError
+              pointSize: Style.fontSizeS
+              wrapMode: Text.Wrap
             }
 
             RowLayout {
@@ -1399,7 +1393,7 @@ Item {
                 fontSize: Style.fontSizeS
                 enabled: pwdInput.text.length > 0 && (!networkItem.isEnterprise || identityInput.text.length > 0) && !NetworkService.connecting
                 outlined: true
-                onClicked: root.submitPassword(modelData.ssid, pwdInput.text, identityInput.text)
+                onClicked: root.submitPassword(modelData, pwdInput.text, identityInput.text)
               }
 
               AtmoIconButton {
@@ -1486,6 +1480,64 @@ Item {
         } else {
           root.enterpriseCaCert = paths[0];
         }
+      }
+    }
+  }
+
+  // The compact text field of a network row. Its placeholder is also its name.
+  component RowField: Rectangle {
+    id: rowField
+    property alias inputItem: rowInput
+    property alias text: rowInput.text
+    property alias echoMode: rowInput.echoMode
+    property alias tabStop: rowInput.activeFocusOnTab
+    property string placeholder: ""
+    // Where Enter and Tab go; without it both keep their usual meaning.
+    property RowField nextField: null
+    signal accepted
+    signal editingFinished
+
+    function focusInput() {
+      rowInput.forceActiveFocus();
+    }
+
+    Layout.fillWidth: true
+    Layout.preferredHeight: Style.baseWidgetSize * 0.9
+    radius: Style.iRadiusXS
+    color: AtmoColor.mSurface
+    border.color: rowInput.activeFocus ? AtmoColor.mSecondary : AtmoColor.mOutline
+    border.width: Style.borderS
+
+    TextInput {
+      id: rowInput
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      anchors.margins: Style.marginS
+      font.family: Settings.data.ui.fontFixed
+      font.pointSize: Style.fontSizeS
+      color: AtmoColor.mOnSurface
+      selectByMouse: true
+      passwordCharacter: "●"
+      Accessible.role: Accessible.EditableText
+      Accessible.name: rowField.placeholder
+      Accessible.passwordEdit: echoMode !== TextInput.Normal
+      onAccepted: {
+        rowField.nextField?.focusInput();
+        rowField.accepted();
+      }
+      onEditingFinished: rowField.editingFinished()
+      Keys.onTabPressed: event => {
+        event.accepted = rowField.nextField !== null;
+        rowField.nextField?.focusInput();
+      }
+
+      NText {
+        visible: parent.text.length === 0
+        anchors.verticalCenter: parent.verticalCenter
+        text: rowField.placeholder
+        color: AtmoColor.mOnSurfaceVariant
+        pointSize: Style.fontSizeS
       }
     }
   }

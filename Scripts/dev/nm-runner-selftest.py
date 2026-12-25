@@ -109,6 +109,34 @@ def review_canaries(owner, profile):
         child_owner.close()
 
 
+def evidence_canaries(owner, profile):
+    """A peer that is already gone must not keep a runner from stopping its children."""
+    finish = runpy.run_path(str(SOURCE / "Scripts/dev/nm-enterprise-form-e2e.py"))["finish"]
+    def gone(action):
+        raise OSError("peer is gone canary")
+    for case, body in (("passing-run", None), ("failing-run", ValueError("primary body failure canary"))):
+        child_owner = GuestRun(profile, owner.work / ("evidence-" + case))
+        child = child_owner.launch([sys.executable, "-c", "import time; time.sleep(60)"], "owned-child")
+        raised = None
+        try:
+            child_owner.check("child-body-passed", True)
+            try:
+                try:
+                    if body:
+                        raise body
+                finally:
+                    finish(child_owner, SimpleNamespace(control=gone))
+            except (OSError, ValueError) as error:
+                raised = error
+            owner.check("lost-evidence-still-stops-children-" + case, child.poll() is not None
+                        and child_owner.receipt.get("cleanupComplete") is True,
+                        childResult=dict(child_owner.receipt))
+            owner.check("lost-evidence-keeps-the-first-error-" + case, raised is body if body else isinstance(raised, OSError), raised=repr(raised))
+        finally:
+            if child.poll() is None:
+                child_owner.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--guest-profile", type=Path, required=True)
@@ -122,6 +150,7 @@ def main():
         owner.check("rendered-ssid-row-state-and-label-canaries", widget["ssid_row_canaries"]())
         analysis = analysis_canaries()
         owner.check("memory-full-scale-analysis-canaries", analysis["sampleCount"] == 121 and not analysis["historicalPlusMinus20MiB"], analysis=analysis)
+        evidence_canaries(owner, args.guest_profile)
         review_canaries(owner, args.guest_profile)
         child_work = owner.work / "interrupted"
         child = owner.launch([sys.executable, "-B", SOURCE / "Scripts/dev/nm-widget-e2e.py",

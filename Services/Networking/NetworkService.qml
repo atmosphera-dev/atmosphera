@@ -2,6 +2,7 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
+import "../../Helpers/EnterpriseWifi.js" as EnterpriseWifi
 import "../../Helpers/RadioState.js" as RadioState
 import qs.Commons
 import qs.Services.Networking
@@ -278,9 +279,11 @@ Singleton {
                                                                 ssid: ssid
                                                               }), getIcon(false));
     } else {
-      var message = result.error || "";
+      var message = result.error || "", refusal = EnterpriseWifi.messageKey(message);
       Logger.w("Network", "Connect error:", message);
-      if (message.indexOf("ecret") !== -1)
+      if (refusal)
+        lastError = I18n.tr(refusal);
+      else if (message.indexOf("ecret") !== -1)
         lastError = I18n.tr("toast.wifi.incorrect-password");
       else if (message.indexOf("not found") !== -1 || message.indexOf("No network") !== -1)
         lastError = I18n.tr("toast.wifi.network-not-found");
