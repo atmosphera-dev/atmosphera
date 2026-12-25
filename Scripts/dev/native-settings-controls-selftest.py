@@ -7,8 +7,27 @@ from pathlib import Path
 import signal
 import subprocess
 import time
+import uuid
 from guest_profile import activate_profile, profile_argument, protect_owned_process
 from native_settings_controls import prepare
+
+
+def held_answer(text, request):
+    """The GUI answered this very request, with the new value and the save still open."""
+    try:
+        answer = json.loads(text)
+    except ValueError:
+        return False
+    return bool(request) and answer == dict(request=request, pending=True, value=1.25)
+
+
+def observe_held(pid, env):
+    """Ask the fixture's GUI thread now, while the write is held."""
+    request = uuid.uuid4().hex
+    asked = subprocess.run(['qs', 'ipc', '--pid', str(pid), 'call', 'nativeIo', 'observeHeld', request],
+                           env=env, capture_output=True, text=True, timeout=10)
+    assert asked.returncode == 0 and held_answer(asked.stdout, request), 'GUI did not answer during the native hold: '+asked.stdout+asked.stderr
+    return json.loads(asked.stdout)
 
 
 def main():
@@ -48,11 +67,13 @@ def main():
             proc = subprocess.Popen(['qs', '-p', str(entry), '--no-color'], env=env,
                                     stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
             deadline = time.monotonic()+20
-            while not marker.exists() or 'NATIVE_IO: HELD_GUI_PASS' not in (args.output/'save.log').read_text():
-                assert proc.poll() is None and time.monotonic() < deadline, 'native hold/GUI observation unavailable'
+            while not marker.exists():
+                assert proc.poll() is None and time.monotonic() < deadline, 'native hold unavailable'
                 assert (args.output/'save.log').stat().st_size < 2*1024*1024
                 time.sleep(.01)
             assert json.loads(target.read_text())['fontDefaultScale'] == 1
+            answer = observe_held(proc.pid, {key: value for key, value in env.items() if key != 'LD_PRELOAD'})
+            assert proc.poll() is None and json.loads(target.read_text())['fontDefaultScale'] == 1, 'the write was not held throughout'
             descriptor = os.open(gate, os.O_WRONLY | os.O_NONBLOCK)
             try:
                 os.write(descriptor, b'0\n')
@@ -70,7 +91,7 @@ def main():
         assert cold.returncode == 0 and 'NATIVE_IO: COLD_PASS' in cold.stdout+cold.stderr
         after = legacy.stat()
         assert legacy.read_text() == '{"settingsVersion":62}' and (after.st_ino, after.st_mtime_ns, after.st_mode) == (original.st_ino, original.st_mtime_ns, original.st_mode)
-        (args.output/'result.json').write_text(json.dumps(dict(status='PASS', cases=['held-native-publication', 'GUI-consumer-while-held', 'saved-readback', 'cold-consumer'], controls=record,
+        (args.output/'result.json').write_text(json.dumps(dict(status='PASS', cases=['held-native-publication', 'GUI-consumer-while-held', 'saved-readback', 'cold-consumer'], heldAnswer=answer, controls=record,
             runtimeRoot=env['XDG_RUNTIME_DIR']), indent=2)+'\n')
         print('NATIVE_SETTINGS_CONTROLS: PASS')
     finally:

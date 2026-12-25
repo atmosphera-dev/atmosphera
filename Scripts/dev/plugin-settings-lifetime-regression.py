@@ -38,6 +38,7 @@ def seed(case, source):
     runner.write_json(case / 'config/settings/controlCenter.json', dict(shortcuts=dict(left=rows)))
     runner.write_json(case / 'config/settings/desktopWidgets.json', dict(monitorWidgets=[dict(name='lifetime-screen', widgets=rows)]))
     shutil.copy2(source / 'Scripts/dev/fixtures/plugin-settings-lifetime-page.qml', case / 'config/plugins/lifetime-fixture/Page.qml')
+    runner.select_fixture_version(case / 'config/plugins/lifetime-fixture')
 
 
 def disk(case, family):
@@ -61,7 +62,7 @@ def run(args, profile, install, scenario, family):
     fixture = args.source / 'Scripts/dev/fixtures/plugin-settings-lifetime.qml'
     start = time.monotonic()
     text = runner.run_fixture(profile, install, case, out, fixture, extra_env=env, timeout=75,
-                              extra_lint=[install / 'Services/Plugins/PluginSettingsSession.qml', case / 'config/plugins/lifetime-fixture/Page.qml'])
+                              extra_lint=[install / 'Services/Plugins/PluginSettingsSession.qml', case / 'config/plugins/lifetime-fixture/1.0.0/Page.qml'])
     bad = ('TypeError:', 'ReferenceError:', 'SyntaxError:', 'Binding loop detected', 'is not installed')
     if 'PLUGIN_SETTINGS_LIFETIME: PASS ' not in text or any(marker in text for marker in bad):
         raise RuntimeError(name + ': missing endpoint or runtime diagnostics')

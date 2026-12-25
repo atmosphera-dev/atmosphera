@@ -15,6 +15,7 @@ ShellRoot {
   property var instance: null
   property var nativeReader: null
   property var held: null
+  property var heldReader: null
   property var manifest: null
   property string phase: "start"
   property int writes: 0
@@ -39,7 +40,7 @@ ShellRoot {
   readonly property string expectedSavedValue: scenario === "newer-apply" && writes === 2 ? "newer-input" : "saved"
   FileView {
     id: manifestFile
-    path: Settings.configDir + "plugins/observation-fixture/manifest.json"
+    path: Settings.configDir + "plugins/observation-fixture/1.0.0/manifest.json"
     blockLoading: true
     printErrors: false
   }
@@ -87,6 +88,7 @@ ShellRoot {
     // Hold only acquisition. Every success still comes from the exact real reader.
     reads++;
     check(!held, "one acquisition at a time");
+    heldReader = reader;
     held = function (failed) {
       held = null;
       if (failed)
@@ -282,7 +284,7 @@ ShellRoot {
                                                 label: "saved"
                                               }), "explicit selected preview");
       check(session.applySettings(), "Apply admitted");
-      phase = scenario === "inherited-preview" ? (placed ? "observed" : "foreign-preview-blocked") : "held";
+      phase = scenario === "inherited-preview" && !placed ? "foreign-preview-blocked" : "held";
     } else if (phase === "foreign-preview-opening" && foreignEditor.ready) {
       externalPreview = selected.createSettingsPreview(foreignEditor);
       check(externalPreview && externalPreview.update({
@@ -318,6 +320,8 @@ ShellRoot {
       check(session.busy && session.pageApi.busy && signals === 0 && callbacks === 0, "busy and no observer before runtime acquisition");
       if (scenario === "preview")
         check(!session.pageApi.previewDirty && selected.settingsReadOwner === (placed ? instance.runtime : api.settingsHandle) && session.editor === openedEditor, "only acknowledged preview left; same editor and committed reader");
+      if (scenario === "inherited-preview")
+        check(writes === 1 && reads === 1 && heldReader === instance.settingsReadOwner && heldReader !== api.settingsReadOwner && api.settingsContext.settingsView.label === "foreign-preview", "the placement's own reader is held while the shared preview stays foreign");
       check(!session.applySettings() && !session.requestClose() && !session.confirmDiscard(), "all competing actions excluded");
       if (scenario === "owner-loss") {
         LifecycleFixtures.PluginLifecycleFixture.replace({});
@@ -378,6 +382,11 @@ ShellRoot {
         check(writes === 1 && signals === 2 && callbacks === 2 && last.status === "observed" && last.write === retainedWrite && testPage.buffer === "newer-input" && session.dirty, "Check again observed the retained write while newer input remains dirty");
       else if (scenario === "failure")
         check(writes === 1 && signals === 2 && callbacks === 2 && last.status === "saved" && last.observation === retainedWrite.observation && !session.dirty, "Check again delivered the unchanged page's retained write");
+      if (scenario === "inherited-preview" && placed) {
+        check(writes === 1 && reads === 1 && signals === 1 && callbacks === 1, "one held read completes one write");
+        check(api.settingsContext.settingsView.label === "foreign-preview" && externalPreview.close(), "the shared preview outlives the placed save");
+        externalPreview = null;
+      }
       check(!session.retryObservation(), "successful observation retires the retry action");
       if (scenario === "noop") {
         order = "";

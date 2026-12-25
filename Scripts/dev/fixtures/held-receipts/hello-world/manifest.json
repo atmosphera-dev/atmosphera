@@ -1,0 +1,26 @@
+{
+  "id": "hello-world",
+  "name": "Held receipt fixture",
+  "version": "1.0.0",
+  "minAtmospheraVersion": "0.10.0",
+  "author": "Atmosphera fixture",
+  "license": "GPL-3.0",
+  "description": "Buffered settings page for the held receipt regression",
+  "entryPoints": {
+    "settings": "Settings.qml"
+  },
+  "metadata": {
+    "defaultSettings": {
+      "message": "first"
+    },
+    "settingsSchema": {
+      "version": 1,
+      "fields": {
+        "message": {
+          "type": "String",
+          "editorUsage": "configuration"
+        }
+      }
+    }
+  }
+}

@@ -19,6 +19,8 @@ ShellRoot {
   property var api: null
   property var manifest: null
   property var held: null
+  property var placedApi: null
+  property string phaseAfterPlaced: ""
   property var release: null
   property bool started: false
   property bool makeStale: false
@@ -352,7 +354,15 @@ ShellRoot {
     seedWriter.command = ["python3", "-B", Quickshell.env("I5_PLUGIN_SEED"), Quickshell.env("ATMOSPHERA_CONFIG_DIR"), item.manifest.id, JSON.stringify(seed)];
     seedWriter.running = true;
   }
+  // The shell finds a plugin's folder through its installed manifest.
+  function install(manifests) {
+    var installed = Object.assign({}, Registry.installedPlugins);
+    for (var manifest of manifests)
+      installed[manifest.id] = manifest;
+    Registry.installedPlugins = installed;
+  }
   function openOwner(item, done) {
+    install([item.manifest]);
     Service._openSettingsOwner(item.manifest.id, function (owner) {
       try {
         root.check(owner !== null, "actual native owner opened: " + item.manifest.id);
@@ -434,8 +444,23 @@ ShellRoot {
                 }
               });
     Settings.data.bar.widgets.left = rows;
-    popup.openInstanceSettings(manifest, PluginInstances.apiFor("catwalk", mainPlacement), "settings");
-    phase = "main-instance";
+    openPlaced("catwalk", mainPlacement, "main-instance");
+  }
+
+  // A placed plugin's page can open once its own settings are read.
+  function openPlaced(pluginId, address, next) {
+    phase = "placing";
+    Settings.saveResult(function (result) {
+      try {
+        root.check(result.status !== "failed", "placement saved");
+        root.placedApi = PluginInstances.apiFor(pluginId, address);
+        root.phaseAfterPlaced = next;
+        root.phase = "placed-reading";
+      } catch (error) {
+        console.error(String(error));
+        Qt.exit(2);
+      }
+    });
   }
 
   function deliver() {
@@ -445,9 +470,19 @@ ShellRoot {
     held = null;
     callback();
   }
+  // A saved or unchanged receipt only starts the native readback. The popup
+  // stays busy until that observation arrives.
+  function deliverAccepted(next) {
+    deliver();
+    check(popup.busy, "accepted receipt waits for the native readback");
+    phase = next;
+  }
 
   function verifyNext() {
     if (index === cases.length) {
+      install([Object.assign({}, cases[0].manifest, {
+                               id: "i4-catalog-fail"
+                             })]);
       Service._openSettingsOwner("i4-catalog-fail", function (owner) {
         try {
           root.check(owner !== null && owner.settingsScope.values.message === "failure-newer", "failed owner Retry restarted consumer");
@@ -472,6 +507,7 @@ ShellRoot {
       return;
     }
     var item = cases[index];
+    install([item.manifest]);
     Service._openSettingsOwner(item.manifest.id, function (owner) {
       try {
         root.check(owner !== null, "actual native restart owner opened");
@@ -668,8 +704,9 @@ ShellRoot {
       phase = "held";
     } else if (phase === "held" && release) {
       check(popup.busy && held.status === "saved", "actual saved receipt held");
-      deliver();
-      check(!popup.busy && !popup.dirty && !popup.saveFailed && SettingsValues.equal(api.pluginSettings[item.key], (manifest.id === "nvibrant" ? 641 : item.finalValue)), "accepted current refresh");
+      deliverAccepted("held-observed");
+    } else if (phase === "held-observed" && !popup.busy) {
+      check(!popup.dirty && !popup.saveFailed && SettingsValues.equal(api.pluginSettings[item.key], (manifest.id === "nvibrant" ? 641 : item.finalValue)), "accepted current refresh");
       checkValues(api.pluginSettings, item.scenario?.expected, "accepted compound settings");
       checkValues(p, item.scenario?.display, "display matches submitted normalization");
       if (manifest.id === "git-companion")
@@ -684,7 +721,9 @@ ShellRoot {
       phase = "noop";
     } else if (phase === "noop" && release) {
       check(held.status === (submittedDirty ? "saved" : "nothing_to_save") && held.refreshState === "current", "ordered second receipt matches actual native intent");
-      deliver();
+      deliverAccepted("noop-observed");
+    } else if (phase === "noop-observed" && !popup.busy) {
+      check(!popup.saveFailed, "second receipt observed");
       phase = "clean-noop";
       selectedEditor.apply(selectedEditor.values, function (result) {
         try {
@@ -748,7 +787,9 @@ ShellRoot {
       popup.applySettings();
       phase = "final-held";
     } else if (phase === "final-held" && release) {
-      deliver();
+      check(held.status === "saved" && held.refreshState === "current", "newer explicit Apply receipt");
+      deliverAccepted("final-observed");
+    } else if (phase === "final-observed" && !popup.busy) {
       check(!popup.saveFailed && !popup.dirty, "newer explicit Apply retained");
       popup.requestClose();
       phase = "failure-open";
@@ -782,7 +823,8 @@ ShellRoot {
       phase = "retry-held";
     } else if (phase === "retry-held" && release) {
       check(held.status === "saved" && held.refreshState === "current", "actual newer-input Retry receipt");
-      deliver();
+      deliverAccepted("retry-observed");
+    } else if (phase === "retry-observed" && !popup.busy) {
       check(!popup.saveFailed && !popup.dirty && api.pluginSettings.message === "failure-newer", "newer input saved after repaired destination");
       popup.requestClose();
       phase = "instance-open";
@@ -798,9 +840,13 @@ ShellRoot {
               }
             }
           ];
-      var instance = PluginInstances.apiFor("hello-world", placement);
-      popup.openInstanceSettings(manifest, instance, "settings");
-      phase = "instance";
+      openPlaced("hello-world", placement, "instance");
+    } else if (phase === "placed-reading") {
+      check(placedApi && !placedApi.settingsError, "placed plugin settings open: " + placedApi?.settingsError);
+      if (!placedApi.settingsReady)
+        return;
+      check(popup.openInstanceSettings(manifest, placedApi, "settings"), "placed plugin page accepted");
+      phase = phaseAfterPlaced;
     } else if (phase === "instance" && popup.opened && p) {
       check(p.valueMessage === "instance" && !popup.dirty, "actual catalog instance page");
       p.valueMessage = "catalog-instance";

@@ -47,13 +47,16 @@ def main():
             assert original.count(old) == 1
             target.unlink()
             target.write_text(original.replace(old, 'root._finish(result, reset);'))
-        for part in ('config/settings/plugins', 'config/plugins/observation-fixture', 'cache', 'state'):
+        for part in ('config/settings/plugins', 'config/plugins', 'cache', 'state'):
             (case / part).mkdir(parents=True)
         manifest = dict(id='observation-fixture', name='Observation fixture', author='Atmosphera fixture', description='Native observation fixture', version='1.0.0', entryPoints=dict(settings='Page.qml'), metadata=dict(defaultSettings=dict(label='default'), settingsSchema=dict(version=1, fields=dict(label=dict(type='String', editorUsage='configuration')))))
-        runner.write_json(case / 'config/plugins/observation-fixture/manifest.json', manifest)
+        plugin = case / 'config/plugins/observation-fixture'
+        plugin.mkdir()
+        runner.write_json(plugin / 'manifest.json', manifest)
+        plugin = runner.select_fixture_version(plugin)
         page = args.source / 'Scripts/dev/fixtures/plugin-settings-session-page.qml'
         if args.scenario == 'popup-check':
-            shutil.copy2(page, case / 'config/plugins/observation-fixture/Page.qml')
+            shutil.copy2(page, plugin / 'Page.qml')
         runner.write_json(case / 'config/settings.json', dict(settingsVersion=62, general=dict(language='en')))
         runner.write_json(case / 'config/plugins.json', dict(version=6, states={}, sources=[]))
         shared = dict(label='shared', opaque=dict(keep=True))

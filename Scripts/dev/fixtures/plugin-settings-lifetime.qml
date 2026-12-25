@@ -18,6 +18,7 @@ ShellRoot {
   property var selected: null
   property var sibling: null
   property bool reresolved: false
+  property var witness: null
   property var session: null
   property var page: null
   property var nativeEditor: null
@@ -53,7 +54,7 @@ ShellRoot {
 property var manifest: null
 FileView {
   id: manifestFile
-  path: Settings.configDir + "plugins/lifetime-fixture/manifest.json"
+  path: Settings.configDir + "plugins/lifetime-fixture/1.0.0/manifest.json"
   blockLoading: true
   printErrors: false
 }
@@ -118,6 +119,10 @@ Component {
       });
     }
   }
+}
+Component {
+  id: witnessFactory
+  LifecycleFixtures.PlacementRetirementWitness {}
 }
 Component {
   id: sessionFactory
@@ -294,6 +299,10 @@ function mutate() {
     });
   } else if (scenario === "reorder" || scenario === "replace") {
     var current = Settings.store.copyValue(rows());
+    if (scenario === "reorder")
+      witness = witnessFactory.createObject(root, {
+                                              api: selected
+                                            });
     replaceRows(scenario === "reorder" ? [current[1], current[0]] : [Object.assign({}, current[0], {
                                                                                      tag: "replacement",
                                                                                      instanceSettings: {
@@ -483,19 +492,16 @@ function drive() {
     } else {
       if (scenario === "reorder" && !reresolved) {
         // A foreign reorder changes the captured placement incarnation (an
-        // equal-identity replace does not): the old API refuses, and a fresh
-        // lookup serves the new occupant. The lookup destroys the refused API,
-        // so check it first.
-        if (selected.settingsError !== "overlay-identity")
+        // equal-identity replace does not): the old API refuses and goes away,
+        // and a fresh lookup serves the new occupant.
+        if (!witness.complete())
           return;
-        check(!selected.settingsReady, "old placement incarnation retires its runtime context");
-        check(selected.settingsPreviewOwner._token === null, "no session preview or admission leaks after release");
-        var refused = selected;
+        check(!nativeEditor || nativeEditor.closed, "no session editor outlives its release");
         selected = PluginInstances.apiFor("lifetime-fixture", placement);
         sibling = PluginInstances.apiFor("lifetime-fixture", Object.assign({}, placement, {
                                                                              index: 1
                                                                            }));
-        check(selected !== null && selected !== refused, "fresh API for the new placement incarnation");
+        check(selected !== null && selected.settingsContext !== witness.context, "fresh API for the new placement incarnation");
         reresolved = true;
       }
       var expected = scenario === "base-change" ? "foreign" : scenario === "source-change" ? "foreign-source" : scenario === "reorder" ? "sibling" : scenario === "replace" ? "replacement" : (["held", "destroy-delayed", "destroy-busy", "release-delayed"].indexOf(scenario) !== -1 || (scenario === "source-replace" && family === "shared")) ? "local" : "base";

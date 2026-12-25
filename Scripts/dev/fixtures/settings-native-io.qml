@@ -1,6 +1,7 @@
 import AtmospheraSettingsTest 1.0
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import qs.Commons
 
 ShellRoot {
@@ -14,7 +15,7 @@ ShellRoot {
         id: root
         property bool started: false
         property bool finished: false
-        property int beats: 0
+        property string answered: ""
         NativeStoreProbe {
           id: observation
           target: Settings.store
@@ -40,7 +41,7 @@ ShellRoot {
             check(Settings.data.ui.fontDefaultScale === 1.25, "actual consumer after publication");
             const state = observation.sample([["ui", "fontDefaultScale"]]);
             check(state.paths["ui.fontDefaultScale"].latestInput !== "0" && state.inputs.length > 0, "actual native owner observed");
-            check(beats >= 10, "GUI remained responsive while native worker was held");
+            check(answered !== "", "GUI answered while the native worker was held");
             console.log("NATIVE_IO: SAVED_PASS");
             Qt.exit(0);
           });
@@ -52,14 +53,19 @@ ShellRoot {
             root.begin();
           }
         }
-        Timer {
-          interval: 10
-          repeat: true
-          running: root.started && !root.finished
-          onTriggered: {
-            root.check(Settings.data.ui.fontDefaultScale === 1.25, "held-write consumer");
-            if (++root.beats === 10)
-              console.log("NATIVE_IO: HELD_GUI_PASS");
+        // The driver asks once it has seen the write held on disk, so the
+        // answer comes from a GUI thread that runs during that hold.
+        IpcHandler {
+          target: "nativeIo"
+          function observeHeld(request: string): string {
+            const answer = {
+              request: request,
+              pending: root.started && !root.finished,
+              value: Settings.data.ui.fontDefaultScale
+            };
+            if (answer.pending && answer.value === 1.25)
+              root.answered = request;
+            return JSON.stringify(answer);
           }
         }
         Timer {
