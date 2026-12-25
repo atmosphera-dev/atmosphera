@@ -27,6 +27,10 @@ UNITS = r'''
     Presentations.present(open, nested, "A");
     check("the newest claim wins", [Presentations.present(open, nested, "B"), nested.launcher, seen()], [false, "C", ["opened A", "opened C"]]);
 
+    Presentations.present(open, plugin, "A");
+    check("unloaded while open", [Presentations.end(open, plugin), Presentations.presenter(open, plugin), Presentations.retire(open, plugin, "A"), seen()],
+          [true, null, false, ["opened A", "closed A"]]);
+    check("unloaded while closed", [Presentations.end(open, plugin), seen()], [false, []]);
     check("no launcher property and no callbacks", [Presentations.present(open, bare, "A"), Presentations.retire(open, bare, "A")], [true, true]);
     finish();
   }
@@ -57,6 +61,15 @@ ShellRoot {
     function onOpened() { root.events.push("opened " + root.owner()); }
     function onClosed() { root.events.push("closed " + root.owner()); }
     function getResults() { return [{id: "row", name: "shared row", _score: 1, isImage: false, onActivate: () => plugin.launcher.close()}]; }
+  }
+  Component {
+    id: temporary
+    QtObject {
+      property var launcher: null
+      property string name: "Temporary"
+      function onOpened() { root.events.push("temporary opened"); }
+      function onClosed() { root.events.push("temporary closed"); throw new Error("a plugin's own mistake"); }
+    }
   }
   FloatingWindow {
     title: "Provider Context Test"
@@ -100,6 +113,15 @@ ShellRoot {
       first.selectedIndex = first.results.findIndex(item => item.name === "shared row");
       first.activate();
       check("the row's action reaches the open launcher", seen(), ["A asked to close"]);
+
+      const extra = temporary.createObject(root);
+      LauncherProviderRegistry.pluginProviders = {"plugin:shared": true, "plugin:extra": true};
+      LauncherProviderRegistry.providerInstances = {"plugin:shared": plugin, "plugin:extra": extra};
+      LauncherProviderRegistry.pluginProviderRegistryUpdated();
+      check("a plugin loaded meanwhile is opened", seen(), ["temporary opened"]);
+      LauncherProviderRegistry.unregisterPluginProvider("extra");
+      check("and closed when it is unloaded", [seen(), first.providers.length, LauncherProviderRegistry.hasProvider("plugin:extra")],
+            [["temporary closed"], second.providers.length, false]);
       first.isOpen = false;
       check("closed once", seen(), ["closed A"]);
     }]

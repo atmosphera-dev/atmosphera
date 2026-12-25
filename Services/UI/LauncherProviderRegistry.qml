@@ -88,12 +88,18 @@ Singleton {
       return false;
     }
 
-    if (providerInstances[providerId]) {
-      _presentations.delete(providerInstances[providerId]);
-      providerInstances[providerId].destroy();
+    const instance = providerInstances[providerId];
+    if (instance) {
       var nextProviderInstances = Object.assign({}, providerInstances);
       delete nextProviderInstances[providerId];
       providerInstances = nextProviderInstances;
+      // The plugin's own callback must not keep it from being unloaded.
+      try {
+        Presentations.end(_presentations, instance);
+      } catch (error) {
+        Logger.w("LauncherProviderRegistry", "onClosed failed while unloading", providerId, error);
+      }
+      instance.destroy();
     }
 
     // Publish new map objects so QML bindings on these maps re-evaluate.

@@ -27,6 +27,12 @@ function present(presentations, provider, launcher) {
     return true;
 }
 
+// Ends the presentation of a provider that is about to be destroyed, whoever has it.
+function end(presentations, provider) {
+    const launcher = presenter(presentations, provider);
+    return launcher ? retire(presentations, provider, launcher) : false;
+}
+
 // Returns whether this launcher was the presenter. A late close or destruction
 // of any other launcher leaves the current presentation alone.
 function retire(presentations, provider, launcher) {
