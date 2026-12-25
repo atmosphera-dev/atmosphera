@@ -16,30 +16,32 @@ function project(facts) {
         managedConfirmed: facts.managedConfirmed,
         managedState: facts.managedState,
         hintQualified: facts.hintQualified,
+        session: facts.session || "",
         sessionEnded: facts.sessionEnded === true,
         hintAvailable: facts.hintAvailable,
         hintValue: facts.hintAvailable ? facts.hintValue : null
     };
 }
 
-// Only niri keeps LockedHint current, and only for its own login session.
-function hintQualified(isNiriSession, observedSession, ownSession) {
-    return isNiriSession && observedSession !== "" && observedSession === ownSession;
+// Only niri keeps LockedHint current. The observed session is the one the lock
+// owner found behind this display; the shell's own environment may lack it.
+function hintQualified(isNiriSession, observedSession) {
+    return isNiriSession && observedSession !== "";
 }
 
 // What stays closed because of a lock. Losing the evidence of a lock is not its
 // end, so the hold lasts until something that saw the lock reports an unlock or
 // the session itself is over.
 function noHold() {
-    return {held: false, managed: false};
+    return {held: false, managed: false, session: ""};
 }
 
 function holdAfter(previous, seen) {
     if (seen.active)
-        return {held: true, managed: previous.managed || seen.managedConfirmed};
+        return {held: true, managed: previous.managed || seen.managedConfirmed, session: seen.session};
     var hintEnded = seen.hintQualified && seen.hintAvailable;
     var ownLockEnded = previous.managed && seen.managedState === "unlocked";
-    // Outside niri a hint was never evidence, so there is nothing to wait for.
-    var hintVoid = !seen.hintQualified && !previous.managed;
+    // A hint is evidence on niri and for its own session only.
+    var hintVoid = !previous.managed && (!seen.hintQualified || seen.session !== previous.session);
     return !previous.held || seen.sessionEnded || hintEnded || ownLockEnded || hintVoid ? noHold() : previous;
 }

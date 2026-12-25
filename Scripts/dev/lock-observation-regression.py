@@ -85,8 +85,8 @@ ShellRoot {
                          [[false, "unlocked", "none"], [false, "unknown", "none"]]);
           sequence.equal("no evidence is unknown", [seen(false, "unlocked", true, false, false), seen(false, "unlocked", false, true, false), seen(false, "unlocked", false, true, true)],
                          [[false, "unknown", "none"], [false, "unknown", "none"], [false, "unknown", "none"]]);
-          sequence.equal("the hint counts for this niri session only", [Lock.hintQualified(true, "3", "3"), Lock.hintQualified(true, "3", "4"), Lock.hintQualified(true, "", ""), Lock.hintQualified(false, "3", "3")],
-                         [true, false, false, false]);
+          sequence.equal("the hint counts on niri for a discovered session", [Lock.hintQualified(true, "3"), Lock.hintQualified(true, ""), Lock.hintQualified(false, "3")],
+                         [true, false, false]);
           const hold = (...steps) => steps.reduce((held, step) => Lock.holdAfter(held, Lock.project(facts(...step))), Lock.noHold()).held;
           const hinted = [false, "unlocked", true, true, true], lost = [false, "unlocked", true, false, false], open = [false, "unlocked", true, true, false];
           const own = [true, "engaged", true, false, false], fading = [false, "engaged", true, false, false], elsewhere = [false, "unlocked", false, false, false];
@@ -94,6 +94,8 @@ ShellRoot {
           sequence.equal("nor does losing our own confirmation", [hold(own, fading), hold(own, fading, lost)], [true, false]);
           const over = Object.assign(facts(...lost), {sessionEnded: true});
           sequence.equal("the end of the session ends it too", Lock.holdAfter(Lock.holdAfter(Lock.noHold(), Lock.project(facts(...hinted))), Lock.project(over)).held, false);
+          const other = Object.assign(facts(...lost), {session: "4"});
+          sequence.equal("another session does not inherit it", Lock.holdAfter(Lock.holdAfter(Lock.noHold(), Lock.project(facts(...hinted))), Lock.project(other)).held, false);
           sequence.equal("nothing is held without a lock", [hold(lost), hold([false, "starting", true, false, false]), hold(hinted, elsewhere)], [false, false, false]);
         }
       },
@@ -146,8 +148,8 @@ class Logind:
             self.connection.register_object(path, properties, self.method, None, None)
         assert bus.own(self.connection, LOGIN) == (1,)
 
-    def method(self, _connection, _sender, _path, _interface, method, _arguments, invocation):
-        if method == 'GetSession' and not self.known:
+    def method(self, _connection, _sender, _path, _interface, method, arguments, invocation):
+        if method == 'GetSession' and not (self.known and arguments.unpack() == ('c1',)):
             invocation.return_dbus_error(LOGIN + '.NoSuchSession', 'fixture session is gone')
         elif method == 'GetSession':
             invocation.return_value(GLib.Variant('(o)', (PATH,)))
@@ -179,7 +181,7 @@ class Logind:
 
 
 def drive(work):
-    os.environ['XDG_SESSION_ID'] = 'c1'
+    os.environ.pop('XDG_SESSION_ID', None)  # as a shell started by systemd may be
     with bus.Shell(work) as shell:
         def expect(name, **wanted):
             def matches():

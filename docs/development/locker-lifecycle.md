@@ -12,7 +12,7 @@ second locker. The in-shell lock screen is a presentation-only preview.
 The rest of the shell asks `LockObservationService` whether the session is
 locked: the portal, `state all`, the input method and hot corners. It reports
 `locked` for the owner's confirmed lock on any compositor, or for a niri
-LockedHint of the shell's own login session. It reports `unlocked` only when
+LockedHint of the session the owner found behind this display. It reports `unlocked` only when
 that hint says so and the owner has no lock under way, and `unknown` otherwise,
 for example with a standalone locker on a compositor without the hint. `active`
 is true only for `locked`, so a false value is not proof of an unlocked session.

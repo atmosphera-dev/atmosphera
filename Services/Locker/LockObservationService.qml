@@ -20,7 +20,8 @@ Singleton {
   readonly property var snapshot: Observation.project({
                                                         managedConfirmed: LockOwnerService.secure,
                                                         managedState: LockOwnerService.state,
-                                                        hintQualified: Observation.hintQualified(NiriIpcStatus.isNiriSession, LockerService.observedSession, Quickshell.env("XDG_SESSION_ID") || ""),
+                                                        hintQualified: Observation.hintQualified(NiriIpcStatus.isNiriSession, LockerService.observedSession),
+                                                        session: LockerService.observedSession,
                                                         sessionEnded: LockerService.observedSessionEnded,
                                                         hintAvailable: LockerService.lockedHint !== null,
                                                         hintValue: LockerService.lockedHint === true
