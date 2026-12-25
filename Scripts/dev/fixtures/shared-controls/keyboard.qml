@@ -14,6 +14,8 @@ ShellRoot {
   property int disabledToggles: 0
   property int discarded: 0
   property int savedHooks: 0
+  property var slowAnswers: []
+  property bool cancelFirst: false
   readonly property var activationKeys: [Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter]
 
   Window {
@@ -56,6 +58,24 @@ ShellRoot {
       }
     }
 
+    // Opens slowly, so keys and clicks arrive before it is open.
+    NSettingsDiscardDialog {
+      id: slowQuestion
+      enter: Transition {
+        PauseAnimation {
+          duration: 1000
+        }
+      }
+      onDiscard: {
+        root.slowAnswers = root.slowAnswers.concat("discard");
+        close();
+      }
+      onKeepEditing: {
+        root.slowAnswers = root.slowAnswers.concat("keep");
+        close();
+      }
+    }
+
     HookEditPopup {
       id: hook
       onSaved: root.savedHooks++
@@ -82,6 +102,9 @@ ShellRoot {
         root.discarded = 0;
         hook.setValue("new");
         hook.requestClose();
+      }
+      function slowButtons() {
+        return all(slowQuestion.contentItem, item => item.keyboardAccessible === true);
       }
       function editorFocused() {
         let item = steps.Window.activeFocusItem;
@@ -178,6 +201,38 @@ ShellRoot {
                                        key(Qt.Key_Space);
                                      },
                                      until: () => editorKept()
+                                   },
+                                   {
+                                     name: "Discard answers a question that is open",
+                                     act: () => slowQuestion.open(),
+                                     until: () => {
+                                       if (slowQuestion.opened && root.slowAnswers.length === 0) {
+                                         key(Qt.Key_Tab);
+                                         key(Qt.Key_Return);
+                                       }
+                                       return !slowQuestion.visible && root.slowAnswers.join() === "discard";
+                                     }
+                                   },
+                                   {
+                                     name: "asked again, keys and clicks decide nothing while it opens",
+                                     act: () => {
+                                       slowQuestion.open();
+                                       root.cancelFirst = !slowQuestion.opened && slowButtons()[0].activeFocus;
+                                       root.activationKeys.concat(Qt.Key_Escape).forEach(code => key(code));
+                                       click(slowButtons()[1]);
+                                       if (root.slowAnswers.length !== 1)
+                                         throw new Error("answered " + root.slowAnswers.slice(1).join());
+                                     },
+                                     until: () => slowQuestion.opened && root.slowAnswers.join() === "discard"
+                                   },
+                                   {
+                                     name: "Cancel had the focus from the start",
+                                     until: () => root.cancelFirst
+                                   },
+                                   {
+                                     name: "once open, Return keeps the edit",
+                                     act: () => key(Qt.Key_Return),
+                                     until: () => !slowQuestion.visible && root.slowAnswers.join() === "discard,keep"
                                    }
                                  ])
     }

@@ -17,10 +17,11 @@ Popup {
 
   property bool _deciding: false
 
-  // The owner closes the dialog from its handler; a second key or click while
-  // that runs, or after it closed, is not another decision.
+  // Nothing decides before the dialog is fully open. The owner closes it from its
+  // handler; a second key or click while that runs, or after it closed, is not
+  // another decision.
   function decide(decision) {
-    if (!visible || _deciding)
+    if (!opened || _deciding)
       return;
     _deciding = true;
     try {
@@ -41,8 +42,12 @@ Popup {
       item.forceActiveFocus();
   }
 
-  onAboutToShow: _returnFocus = parent.Window.activeFocusItem
-  onOpened: cancelButton.forceActiveFocus()
+  // Before Qt moves the focus into the dialog: it goes to the button focused last,
+  // which would be Discard when the question was answered that way before.
+  onAboutToShow: {
+    _returnFocus = parent.Window.activeFocusItem;
+    cancelButton.focus = true;
+  }
   onClosed: returnFocus()
 
   background: Rectangle {
