@@ -2730,8 +2730,17 @@
       "anonymous-identity": "Anonymous Identity",
       "ca-cert": "CA Certificate",
       "eap-method": "EAP Method",
+      "error-ca-invalid": "Enter the full path to a CA certificate file.",
+      "error-ca-required": "Choose the CA certificate for this network.",
+      "error-identity-required": "Enter your username.",
+      "error-input-invalid": "Check the network details and try again.",
+      "error-password-required": "Enter your password.",
+      "error-server-invalid": "Enter a valid server name, such as radius.example.org.",
+      "error-server-required": "Enter the server name on the network's certificate.",
       "password": "User password",
       "phase2-auth": "Phase 2 Authentication",
+      "server-name": "Server name",
+      "server-name-placeholder": "radius.example.org",
       "username": "Identity / Username"
     },
     "panel": {

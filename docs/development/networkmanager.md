@@ -55,6 +55,13 @@ CA certificate path becomes `file://` plus its UTF-8 path and a NUL terminator.
 Already-qualified URI/token values are preserved. Both facade call shapes share
 this owner-side encoding; the controlled peer checks the complete wire value.
 
+A new enterprise profile needs a CA certificate and the exact server name in its
+certificate, sent as `ca-cert` and `domain-match`. Without them NM would offer
+the password to any access point with the same SSID. `EnterpriseWifi.js` owns the
+check. Both forms use it to show the first problem, and `NmState.activateWifi`
+applies it again before dispatch, so no caller can skip it. Saved profiles go
+through `activate` and are not checked.
+
 ## Commands and recovery
 
 Operations have an identity and compact `accepted`, `completed` or `error` results.
@@ -91,6 +98,11 @@ python3 -B Scripts/dev/nm-ownership-regression.py --root .
 python3 -B Scripts/dev/nm-protocol-characterization.py --guest-profile ../guest-profile.json --work ../artifacts/protocol-1
 python3 -B Scripts/dev/nm-event-regression.py --guest-profile ../guest-profile.json --work ../artifacts/events-1
 ```
+
+`Scripts/dev/fixtures/tst_enterprise_wifi.qml` checks the enterprise input rules
+with `qmltestrunner -input`. `nm-enterprise-form-e2e.py` takes the same arguments
+as the runners above. It drives both production forms with pointer and key events
+and checks what reaches the controlled NM peer.
 
 The protocol runner includes a negative canary for mixed invalidation ownership,
 then proves one read with a single explicit owner and signals from a child that

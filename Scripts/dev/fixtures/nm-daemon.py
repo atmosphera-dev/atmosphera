@@ -38,8 +38,9 @@ class Fixture:
         self.delayed = set()
         self.held = []
         self.denied = set()
-        self.options = {"activation": "pending", "activationReply": "normal", "scan": "pending"}
+        self.options = {"activation": "pending", "activationReply": "normal", "scan": "pending", "add": "unsupported"}
         self.active_serial = 0
+        self.added_serial = 100
         self.register_control()
         self.claim(self.control_bus, TEST)
         self.claim(self.bus, NM)
@@ -190,6 +191,16 @@ class Fixture:
         self.emit(path, PROPS, "PropertiesChanged", "(sa{sv}as)", (iface, {name: value}, []))
         return True
 
+    def save_added(self, settings):
+        self.added_serial += 1
+        path = ROOT + "/Settings/" + str(self.added_serial)
+        self.put(path, NM + ".Settings.Connection", {}, settings={
+            "connection": {"uuid": "added-" + str(self.added_serial), "id": settings["connection"]["id"],
+                           "type": settings["connection"]["type"]},
+            "802-11-wireless": {"ssid": list(settings["802-11-wireless"]["ssid"])}})
+        self.emit(ROOT + "/Settings", NM + ".Settings", "NewConnection", "(o)", (path,))
+        return path
+
     def method(self, _bus, sender, path, iface, member, parameters, invocation):
         call = dict(sender=sender, owner=_bus.get_unique_name(), path=path, iface=iface, method=member,
                     monotonic=time.monotonic())
@@ -239,10 +250,12 @@ class Fixture:
                                   for k, v in fields.items()} for section, fields in settings.items()},)
         elif member == "GetAllAccessPoints":
             signature, result = "(ao)", (self.objects[(path, iface)]["props"].get("AccessPoints", ("ao", []))[1],)
-        elif member == "ActivateConnection":
+        elif member == "ActivateConnection" or (member == "AddAndActivateConnection" and self.options["add"] == "saved"):
             self.active_serial += 1
             active_path = ROOT + "/ActiveConnection/" + str(self.active_serial)
-            profile_path = parameters.unpack()[0]
+            added = member == "AddAndActivateConnection"
+            profile_path = self.save_added(settings) if added else parameters.unpack()[0]
+            call["profile"] = profile_path
             profile = self.objects[(profile_path, NM + ".Settings.Connection")]["settings"]["connection"]
             self.put(active_path, NM + ".Connection.Active", {"Id": ("s", profile["id"]), "Uuid": ("s", profile["uuid"]),
                 "Type": ("s", profile["type"]), "Connection": ("o", profile_path), "Devices": ("ao", []), "State": ("u", 1),
@@ -252,7 +265,7 @@ class Fixture:
             if self.options["activation"] in ("success", "failure"):
                 state = 2 if self.options["activation"] == "success" else 4
                 self.perform("signal", dict(path=active_path, iface=NM + ".Connection.Active", member="StateChanged", signature="(uu)", args=[state, 9 if state == 4 else 0]))
-            signature, result = "(o)", (active_path,)
+            signature, result = ("(oo)", (profile_path, active_path)) if added else ("(o)", (active_path,))
             if self.options["activationReply"] == "hold":
                 self.held.append((invocation, signature, result))
                 return

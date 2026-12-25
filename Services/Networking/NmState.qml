@@ -5,6 +5,7 @@ import DBus 1.0
 import DBus 1.0 as DBusQML
 import QtQuick
 import Quickshell
+import "../../Helpers/EnterpriseWifi.js" as EnterpriseWifi
 import qs.Commons
 
 // The only NetworkManager inventory/command owner. Facades receive replacement
@@ -690,6 +691,31 @@ Singleton {
     // Return a native string list so NM receives as, never inferred av/v(v(as)).
     return [method];
   }
+  // Refuse before dispatch, but settle later: the caller stores the returned
+  // operation ID before its callback can run.
+  function _refuse(kind, reason, done) {
+    var operation = _begin(kind, done);
+    Qt.callLater(function () {
+      root._settle(operation.id, false, reason);
+    });
+    return operation.id;
+  }
+  function _enterpriseSettings(trusted) {
+    var certificate = trusted.caCert;
+    if (certificate.indexOf("/") === 0)
+      certificate = "file://" + certificate;
+    var settings = {
+      eap: _eapMethods(trusted.eap),
+      "phase2-auth": trusted.phase2,
+      identity: trusted.identity,
+      password: trusted.password,
+      "ca-cert": new DBusQML.bytes(certificate + "\0"),
+      "domain-match": trusted.domainMatch
+    };
+    if (trusted.anonIdentity)
+      settings["anonymous-identity"] = trusted.anonIdentity;
+    return settings;
+  }
   function activateWifi(ssid, password, hidden, security, identity, enterprise, device, specific, done) {
     var settings = {
       connection: {
@@ -716,24 +742,13 @@ Singleton {
           "wep-key0": password
         };
       else if (security.indexOf("eap") !== -1) {
+        var admission = EnterpriseWifi.validate(identity, password, enterprise);
+        if (!admission.ok)
+          return _refuse("activate", admission.code, done);
         settings["802-11-wireless-security"] = {
           "key-mgmt": "wpa-eap"
         };
-        var eap = {
-          eap: _eapMethods(enterprise.eap || "peap"),
-          "phase2-auth": enterprise.phase2 || "mschapv2",
-          identity: identity,
-          password: password
-        };
-        if (enterprise.anonIdentity)
-          eap["anonymous-identity"] = enterprise.anonIdentity;
-        if (enterprise.caCert) {
-          var certificate = enterprise.caCert;
-          if (certificate.indexOf("/") === 0)
-            certificate = "file://" + certificate;
-          eap["ca-cert"] = new DBusQML.bytes(certificate + "\0");
-        }
-        settings["802-1x"] = eap;
+        settings["802-1x"] = _enterpriseSettings(admission.value);
       } else
         settings["802-11-wireless-security"] = {
           "key-mgmt": security === "sae" ? "sae" : "wpa-psk",

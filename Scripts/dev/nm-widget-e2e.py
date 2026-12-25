@@ -71,7 +71,7 @@ def retired_delegate_warning(line):
     """Known warnings from the unchanged delegates during NM owner loss."""
     return bool(re.search(
         r"@Modules/Panels/(?:"
-        r"Settings/Tabs/Connections/WifiSubTab\.qml\[(?:688|725|751):-1\]|"
+        r"Settings/Tabs/Connections/WifiSubTab\.qml\[(?:758|795|821):-1\]|"
         r"Network/NetworkPanel\.qml\[626:-1\]): TypeError: "
         r"(?:Cannot read property '(?:connected|ssid|signal|ifname)' of undefined|"
         r"Value is undefined and could not be converted to an object)$", line))
@@ -81,7 +81,7 @@ def retired_delegate_warning_canaries():
     assert retired_delegate_warning(
         "@Modules/Panels/Network/NetworkPanel.qml[626:-1]: TypeError: Cannot read property 'ifname' of undefined")
     assert retired_delegate_warning(
-        "@Modules/Panels/Settings/Tabs/Connections/WifiSubTab.qml[751:-1]: "
+        "@Modules/Panels/Settings/Tabs/Connections/WifiSubTab.qml[821:-1]: "
         "TypeError: Value is undefined and could not be converted to an object")
     assert not retired_delegate_warning(
         "@Services/Networking/NmDevice.qml[626:-1]: TypeError: Cannot read property 'ifname' of undefined")
@@ -317,7 +317,8 @@ def controlled_network(profile, work):
         # These synthetic strings are deliberately not real account material.
         shell.ipc("nmPanel", "connect", json.dumps(dict(ssid="Hidden EAP fixture", hidden=True, security="wpa2-eap",
                   password="synthetic-test-only", identity="fixture@example.invalid", enterprise={"eap": "ttls", "phase2": "pap",
-                  "anonIdentity": "anonymous@example.invalid", "caCert": "/nonexistent/fixture-ca.pem"})))
+                  "anonIdentity": "anonymous@example.invalid", "caCert": "/nonexistent/fixture-ca.pem",
+                  "domainMatch": "radius.example.org"})))
         def request():
             return next((c for c in reversed(bus.control("calls")) if c["method"] == "AddAndActivateConnection"), None)
         payload = wait_for(request, "enterprise settings arrive at protocol peer")
@@ -328,6 +329,8 @@ def controlled_network(profile, work):
                      and payload["variantTypes"]["802-11-wireless"]["ssid"] == "ay"
                      and payload["variantTypes"]["802-1x"]["eap"] == "as"
                      and payload["variantTypes"]["802-1x"]["ca-cert"] == "ay"
+                     and payload["variantTypes"]["802-1x"]["domain-match"] == "s"
+                     and values["802-1x"]["domain-match"] == "radius.example.org"
                      and bytes(values["802-1x"]["ca-cert"]) == b"file:///nonexistent/fixture-ca.pem\0", payload=payload)
         frame = wait_for(lambda: (f if (f := shell.panel_frame())["error"] else None), "network request rejection reaches rendered panel")
         owner.check("controlled-network-failure-rendered", any(frame["error"] == t["text"] for t in frame["texts"]), frame=frame)
