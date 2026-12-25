@@ -46,6 +46,10 @@ def prepare_dock(work, shell, env):
     session.write_text(text.replace("          Dock {}\n", ""))
 
 
+def prepare_nothing(work, shell, env):
+    pass
+
+
 def prepare_tray(work, shell, env):
     # The source under test can be a parent without this fixture.
     shutil.copyfile(FIXTURES / "tray-items.py", shell / "surface-tray-items.py")
@@ -65,6 +69,15 @@ CASES = {
                  settings={"bar": {"position": "top", "widgets": {"left": [], "center": [], "right": [
                      {"id": "Tray", "pinned": ["bar-*"], "blacklist": ["blocked*"], "hidePassive": True,
                       "drawerEnabled": True}]}}}),
+    "taskbar": dict(probe="taskbar.qml.in", prepare=prepare_nothing,
+                    imports={"import qs.Modules.Panels.Settings.Bar.WidgetSettings",
+                             "import qs.Services.Compositor"},
+                    settings={"bar": {"position": "top", "widgets": {
+                        "left": [{"id": "Taskbar", "onlySameOutput": True, "onlyActiveWorkspaces": False,
+                                  "showPinnedApps": False}],
+                        "center": [{"id": "Workspace", "followFocusedScreen": False, "hideUnoccupied": False}],
+                        "right": []}},
+                        "dock": {"enabled": False, "pinnedApps": ["pinned"]}}),
 }
 
 
