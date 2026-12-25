@@ -67,15 +67,12 @@ let
         /Assets/Screenshots
         /Scripts/dev
         /nix
-        /LICENSE
         /README.md
         /flake.nix
         /flake.lock
         /shell.nix
         /lefthook.yml
         /CLAUDE.md
-        /CREDITS.md
-        /THIRD-PARTY-NOTICES.md
       ]);
   };
 
@@ -145,7 +142,7 @@ stdenvNoCC.mkDerivation {
     # via `atmosphera setup <wm>`, never force-enabled)
     install -Dm644 Scripts/systemd/atmosphera.service $out/share/systemd/user/atmosphera.service
     substituteInPlace $out/share/systemd/user/atmosphera.service \
-      --replace-fail '/usr/bin/env python3 -B /etc/xdg/quickshell/atmosphera/Scripts/python/src/session/session-helpers.py publish-profile' "${sessionHelperCommand} publish-profile --quickshell $out/libexec/atmosphera-settings-query" \
+      --replace-fail '/usr/bin/env python3 -B /etc/xdg/quickshell/atmosphera/Scripts/python/src/session/session-helpers.py publish-profile' "$out/libexec/atmosphera-publish-profile" \
       --replace-fail '/etc/xdg/quickshell/atmosphera/Scripts/bash/atmosphera-launch' "$out/bin/atmosphera"
 
     # NixOS systemd.packages links units (including drop-ins) from etc/systemd.
@@ -197,6 +194,10 @@ stdenvNoCC.mkDerivation {
     mkdir -p "$out/libexec"
     makeQtWrapper ${quickshell}/bin/qs "$out/libexec/atmosphera-settings-query" \
       --prefix QML_IMPORT_PATH : ${configqml}/${qt6.qtbase.qtQmlPrefix}
+    # The startup step of the packaged unit and of both generated ones.
+    makeWrapper ${python3}/bin/python3 "$out/libexec/atmosphera-publish-profile" \
+      --add-flags "-B ${sessionHelper} publish-profile --quickshell $out/libexec/atmosphera-settings-query" \
+      --suffix PATH : ${sessionHelperPath}
   '';
 
   meta = {
