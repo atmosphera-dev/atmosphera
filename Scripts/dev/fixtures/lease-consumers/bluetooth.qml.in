@@ -59,7 +59,7 @@ Scope {
     expectWanted(null);
     discovery(secondView, false);
     checkPrompts();
-    Hardware.pairing.finish();
+    Hardware.pairing.finish(1);
     Qt.callLater(finishTest);
   }
 
@@ -100,7 +100,7 @@ Scope {
     say('PROMPT {"id": 3, "kind": "confirm", "code": "012345"}');
     expectPrompt(0);
     Trace.expect(Hardware.pairing.command[2], "01:23:45:67:89:AB");
-    Hardware.pairing.finish();
+    Hardware.pairing.finish(1);
     BluetoothService.reconcilePairing();
     Trace.expect(Hardware.pairing.command[2], "01:23:45:67:89:AC");
     // The helper pairs the object the user picked, not one with the same address.

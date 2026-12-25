@@ -39,7 +39,7 @@ Scope {
   }
 
   Component.onCompleted: {
-    // The address of the adapter is not known yet either, so the refusal counts everywhere.
+    // The address of the adapter is not known yet either. The refusal is recorded once it is.
     Hardware.adapter = adapter;
     BluetoothService.setDeviceAutoConnect(device, true);
     BluetoothService.pairWithBluetoothctl(device);

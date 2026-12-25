@@ -168,24 +168,29 @@ Scope {
     expectAutoConnect(false);
     // A late second question, still open when the helper ends.
     Hardware.pairing.stdout.read('PROMPT {"id": 2, "kind": "authorize"}');
-    Hardware.pairing.finish();
+    Hardware.pairing.finish(1);
+    expectAutoConnect(false);
+    // The helper can refuse what the user entered.
+    ask("passkey");
+    BluetoothService.answerPairing(1, true, "not digits");
+    Hardware.pairing.finish(1);
     expectAutoConnect(false);
     // Without any question the attempt itself is the consent.
     BluetoothService.pairWithBluetoothctl(fourth);
-    Hardware.pairing.finish();
+    Hardware.pairing.finish(0);
     Trace.expect(BluetoothService.isDeviceBusy(fourth), false);
     expectAutoConnect(true);
     // A replaced attempt was never finished by the user.
     BluetoothService.pairWithBluetoothctl(fourth);
     BluetoothService.pairWithBluetoothctl(sample);
     expectAutoConnect(false);
-    Hardware.pairing.finish();
+    Hardware.pairing.finish(0);
     expectAutoConnect(false);
     BluetoothService.reconcilePairing();
-    Hardware.pairing.finish();
+    Hardware.pairing.finish(0);
     expectAutoConnect(false);
     BluetoothService.pairWithBluetoothctl(fourth);
-    Hardware.pairing.finish();
+    Hardware.pairing.finish(0);
     expectAutoConnect(true);
   }
 
@@ -198,7 +203,7 @@ Scope {
     ask("service");
     expectAutoConnect(false);
     BluetoothService.answerPairing(1, false, "");
-    Hardware.pairing.finish();
+    Hardware.pairing.finish(1);
     expectAutoConnect(false);
     // The user starts it again.
     fourth.connect = () => {};
@@ -207,15 +212,15 @@ Scope {
     expectAutoConnect(true);
     ask("display");
     BluetoothService.cancelPairing();
-    Hardware.pairing.finish();
+    Hardware.pairing.finish(1);
     expectAutoConnect(false);
     ask("service");
     BluetoothService.answerPairing(1, true, "");
-    Hardware.pairing.finish();
+    Hardware.pairing.finish(0);
     expectAutoConnect(true);
     // Left for the check of the saved file.
     ask("authorize");
-    Hardware.pairing.finish();
+    Hardware.pairing.finish(1);
     expectAutoConnect(false);
   }
 

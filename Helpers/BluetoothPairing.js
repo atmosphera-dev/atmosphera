@@ -79,14 +79,6 @@ function needsAnswer(prompt) {
   return takesCode(prompt) || asksConsent(prompt);
 }
 
-// What the user has said in one attempt: "clear", "asked" or "refused". Events are
-// "ask", "accept" and "refuse". Nothing in the same attempt lifts a refusal.
-function nextConsent(consent, event) {
-  if (consent === "refused" || event === "refuse")
-    return "refused";
-  return event === "ask" ? "asked" : "clear";
-}
-
 function isOnAdapter(devicePath, adapterPath) {
   return adapterPath !== "" && devicePath.startsWith(adapterPath + "/");
 }
@@ -98,7 +90,7 @@ function isSameDevice(first, second) {
 
 // Refusals are kept as "<adapter address>/<device>". A record of the device alone counts on
 // every adapter: earlier versions saved those, and so does a refusal on an unknown adapter.
-// A false record is an exception from it. An unknown adapter can't rule out a refusal.
+// A false record is a later exception from it. An unknown adapter can't rule out a refusal.
 function isWithheld(records, adapter, device) {
   return !adapter || (records[adapter + "/" + device] ?? !!records[device]);
 }
@@ -109,14 +101,24 @@ function withConsent(records, adapter, device, withheld) {
   if (!device || (!adapter && !withheld))
     return records;
   const key = adapter ? adapter + "/" + device : device;
-  const next = Object.assign({}, records);
+  const next = adapter ? Object.assign({}, records) : withoutExceptions(records, device);
   if (withheld)
     next[key] = true;
   else if (records[device])
     next[key] = false;
   else
     delete next[key];
-  return next[key] === records[key] ? records : next;
+  return JSON.stringify(next) === JSON.stringify(records) ? records : next;
+}
+
+// A copy without what allows this device on single adapters.
+function withoutExceptions(records, device) {
+  const next = {};
+  for (const key of Object.keys(records)) {
+    if (records[key] || !key.endsWith("/" + device))
+      next[key] = records[key];
+  }
+  return next;
 }
 
 // Whether the saved file could be read. An empty one has nothing to lose.

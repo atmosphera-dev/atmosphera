@@ -148,7 +148,7 @@ QtObject {
     property var stdout
     property var environment
     property var written: []
-    signal exited()
+    signal exited(int exitCode, int exitStatus)
     function write(line) { if (running && stdinEnabled) written.push(line); }
     // Like Quickshell, running stays set until the child exits.
     property bool alive: false
@@ -156,7 +156,7 @@ QtObject {
         if (running) alive = true;
         else if (alive) running = true;
     }
-    function finish() { alive = false; running = false; exited(); }
+    function finish(exitCode) { alive = false; running = false; exited(exitCode, 0); }
     Component.onCompleted: Hardware.pairing = this
 }
 ''')
@@ -197,7 +197,7 @@ def bluetooth_cache(state):
         saved = SAVED_DEVICES if state == 'saved' else {'autoConnectSettings': {}, 'consentWithheld': {}}
         changed = {'autoConnect': True, 'deviceName': 'Changed'}
         assert found['autoConnectSettings'] == saved['autoConnectSettings'] | {'01:00:00:00:00:09': changed}, found
-        assert found['consentWithheld'] == saved['consentWithheld'] | {'01:00:00:00:00:09': True}, found
+        assert found['consentWithheld'] == saved['consentWithheld'] | {'0A:00:00:00:00:00/01:00:00:00:00:09': True}, found
 
     return prepare, check
 
@@ -225,7 +225,7 @@ def mock_bluez_bus(work):
                         function asyncCall(request) {
                             const reply = replyFactory.createObject(bus);
                             if (request.member === "Get" && request.arguments[1] === "Address")
-                                Qt.callLater(() => reply.complete(addresses[request.path]));
+                                Qt.callLater(() => reply.complete(addresses[request.path], !addresses[request.path]));
                             else
                                 calls.push({request, reply});
                             return reply;

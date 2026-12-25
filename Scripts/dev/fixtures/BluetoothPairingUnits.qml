@@ -79,11 +79,17 @@ ShellRoot {
     same("allowed again", Pairing.withConsent(allowed, "X", "A", false) === allowed, true);
     same("refused again", withheld(Pairing.withConsent(allowed, "X", "A", true)), [true, true]);
     same("refused on an unknown adapter", withheld(Pairing.withConsent({}, "", "A", true)), [true, true]);
+    const other = Pairing.withConsent(allowed, "X", "BA", true);
+    same("ends what was allowed before", Pairing.withConsent(Object.assign({
+                                                                             "X/BA": false
+                                                                           }, allowed), "", "A", true), {
+           "X/BA": false,
+           A: true
+         });
+    same("keeps other devices", Pairing.withConsent(other, "", "A", true)["X/BA"], true);
   }
 
   function checkConsent() {
-    const after = events => events.reduce(Pairing.nextConsent, "clear");
-    same("consent", [[], ["ask"], ["ask", "accept"], ["ask", "accept", "ask"], ["ask", "refuse"], ["ask", "refuse", "ask", "accept"]].map(after), ["clear", "asked", "clear", "asked", "refused", "refused"]);
     same("needs an answer", ["pin", "passkey", "confirm", "authorize", "service", "display"].map(kind => Pairing.needsAnswer({
                                                                                                                                kind: kind
                                                                                                                              })), [true, true, true, true, true, false]);

@@ -59,13 +59,14 @@ Singleton {
   property string _pairingDeviceName: ""
   property var _pairingTarget: null // The device of the wanted attempt, from pairingTarget()
   property var _pairingProcessTarget: null // The device the helper was last started for
-  property string _pairingConsent: "" // Of the helper's attempt, see BluetoothPairing.nextConsent()
+  // The current adapter, by an address that stays with it, unlike hciN: {path, address, waiting}.
+  // The address is null until BlueZ tells it, and empty if it can't.
+  property var _adapterIdentity: null
   property var _pairingCommand: []
   property list<QtObject> _scanViews: []
   property bool _pairingSuspended: false
   property var _observedPowered: null
   property int _powerReadRevision: 0
-  property string _adapterAddress: "" // Unlike hciN, it stays with the adapter. Empty until BlueZ tells it.
   readonly property string _adapterInterface: "org.bluez.Adapter1"
   readonly property string _deviceInterface: "org.bluez.Device1"
   readonly property bool _autoConnectAllowed: enabled && !!Settings.data.network.bluetoothAutoConnect && !NetworkService.airplaneModeEnabled
@@ -130,7 +131,7 @@ Singleton {
     service: "org.bluez"
     onOwnerChanged: (oldOwner, newOwner) => {
       root.bluezOwnerChanged(newOwner !== "");
-      root.refreshAdapterAddress();
+      root.identifyAdapter();
     }
   }
 
@@ -177,7 +178,7 @@ Singleton {
   Component.onCompleted: {
     Logger.i("Bluetooth", "Service started");
     Qt.callLater(root.refreshAdapterPower);
-    refreshAdapterAddress();
+    identifyAdapter();
     syncAutoConnect();
   }
 
@@ -234,25 +235,41 @@ Singleton {
   }
 
   // Quickshell does not expose the address. Until it is known, auto-connect waits.
-  function refreshAdapterAddress() {
-    root._adapterAddress = "";
-    const adapter = root.adapter;
-    if (!adapter?.dbusPath)
+  // Each reply belongs to its own identity, also after another adapter became the default.
+  function identifyAdapter() {
+    root._adapterIdentity = null;
+    const path = root.adapter?.dbusPath ?? "";
+    if (!path)
       return;
+    const identity = {
+      path: path,
+      address: null,
+      waiting: []
+    };
+    root._adapterIdentity = identity;
     const reply = SystemBus.asyncCall({
                                         service: "org.bluez",
-                                        path: adapter.dbusPath,
+                                        path: identity.path,
                                         iface: "org.freedesktop.DBus.Properties",
                                         member: "Get",
                                         signature: "ss",
                                         arguments: [root._adapterInterface, "Address"]
                                       });
     reply.finished.connect(function () {
-      if (adapter !== root.adapter || reply.isError || typeof reply.value !== "string")
-        return;
-      root._adapterAddress = reply.value.toUpperCase();
-      root.syncAutoConnect();
+      identity.address = !reply.isError && typeof reply.value === "string" ? reply.value.toUpperCase() : "";
+      for (const next of identity.waiting.splice(0))
+        next();
+      if (identity === root._adapterIdentity)
+        root.syncAutoConnect();
     });
+  }
+
+  // Runs the callback once BlueZ has answered. Until then isConsentWithheld() blocks the device.
+  function whenIdentified(identity, callback) {
+    if (identity?.address === null)
+      identity.waiting.push(callback);
+    else
+      callback();
   }
 
   function receiveObjectChange(member, args) {
@@ -391,7 +408,7 @@ Singleton {
 
   onAdapterChanged: {
     reconcileDiscovery();
-    refreshAdapterAddress();
+    identifyAdapter();
   }
   onEnabledChanged: reconcileDiscovery()
   on_PairingSuspendedChanged: reconcileDiscovery()
@@ -528,13 +545,13 @@ Singleton {
   }
 
   // Answer the prompt with this ID. An ID that is no longer shown answers nothing.
+  // Only the helper knows whether the answer was applied, see pairingExited().
   function answerPairing(id, accept, value) {
     const line = BluetoothPairing.answerLine(root.pairingPrompt, id, accept, value);
     if (!line)
       return;
     pairingProcess.write(line);
     root.pairingPrompt = null;
-    root._pairingConsent = BluetoothPairing.nextConsent(root._pairingConsent, accept ? "accept" : "refuse");
   }
 
   // One device object: the same address on another adapter is another device.
@@ -542,7 +559,7 @@ Singleton {
     const path = device?.dbusPath ?? "";
     return {
       path: path,
-      adapter: BluetoothPairing.isOnAdapter(path, root.adapterPath) ? root._adapterAddress : "",
+      adapter: BluetoothPairing.isOnAdapter(path, root._adapterIdentity?.path ?? "") ? root._adapterIdentity : null,
       device: deviceKey(device)
     };
   }
@@ -556,19 +573,19 @@ Singleton {
 
   // BlueZ can finish pairing before the user refuses, so the refusal has to outlive the attempt.
   function setConsentWithheld(target, withheld) {
-    changeCache(function () {
+    whenIdentified(target.adapter, () => changeCache(function () {
       const records = cacheAdapter.consentWithheld ?? {};
-      const next = BluetoothPairing.withConsent(records, target.adapter, target.device, withheld);
+      const next = BluetoothPairing.withConsent(records, target.adapter?.address ?? "", target.device, withheld);
       if (next === records)
         return false;
       cacheAdapter.consentWithheld = next;
       return true;
-    });
+    }));
   }
 
   function isConsentWithheld(device) {
     const target = pairingTarget(device);
-    return root._cacheState !== "writable" || BluetoothPairing.isWithheld(cacheAdapter.consentWithheld ?? {}, target.adapter, target.device);
+    return root._cacheState !== "writable" || BluetoothPairing.isWithheld(cacheAdapter.consentWithheld ?? {}, target.adapter?.address ?? "", target.device);
   }
 
   function cancelPairing() {
@@ -596,7 +613,6 @@ Singleton {
   function startPairingProcess() {
     root._pairingProcessAttempt = root._pairingAttempt;
     root._pairingProcessTarget = root._pairingTarget;
-    root._pairingConsent = "clear";
     setConsentWithheld(root._pairingProcessTarget, true);
     pairingProcess.command = root._pairingCommand;
     pairingProcess.running = true;
@@ -613,8 +629,6 @@ Singleton {
     if (!root.pairingPrompt || root.pairingPrompt.id === previous?.id)
       return;
     Logger.i("Bluetooth", "Pairing prompt:", root.pairingPrompt.kind);
-    if (BluetoothPairing.needsAnswer(root.pairingPrompt))
-      root._pairingConsent = BluetoothPairing.nextConsent(root._pairingConsent, "ask");
   }
 
   // Pair using bluetoothctl which registers its own BlueZ agent internally.
@@ -829,16 +843,18 @@ Singleton {
       onRead: data => root.receivePairingLine(data)
     }
     onRunningChanged: Qt.callLater(root.reconcilePairing)
-    onExited: root.pairingExited()
+    onExited: exitCode => root.pairingExited(exitCode)
     environment: ({
                     "LC_ALL": "C"
                   })
   }
 
-  function pairingExited() {
-    // A cancelled or replaced attempt stays blocked: the user never finished it.
+  // An attempt succeeds only when the helper says so with exit code 0, and it says so only after
+  // every prompt was answered and the answer was applied. Any other device stays blocked, also
+  // that of a cancelled or replaced attempt.
+  function pairingExited(exitCode) {
     if (BluetoothPairing.isCurrentAttempt(root._pairingProcessAttempt, root._pairingAttempt)) {
-      if (root._pairingConsent === "clear")
+      if (exitCode === 0)
         setConsentWithheld(root._pairingProcessTarget, false);
       root._pairingAttempt = 0;
       root.pairingPrompt = null;
