@@ -10,7 +10,8 @@ ShellRoot {
   property int phase: 0
   property int escapes: 0
   property int clicks: 0
-  readonly property string injector: Quickshell.env("PHA_INPUT_INJECTOR")
+  readonly property string injector: Quickshell.env("PHA_INPUT_INJECTOR") || ""
+  readonly property string workBase: Quickshell.env("PHA_WORK_BASE") || ""
   function check(ok, message) {
     if (!ok) {
       console.error("INPUT_ASSERT: " + message);
@@ -68,7 +69,11 @@ ShellRoot {
       if (keys.running)
         return;
       if (root.phase === 0) {
-        root.check(root.injector.indexOf("/home/tester/Projects/plugin-settings-host-and-assets/work/") === 0, "task-owned injector required");
+        if (!root.workBase.startsWith("/") || !root.injector.startsWith(root.workBase + "/")) {
+          stop();
+          root.check(false, "task-owned injector required");
+          return;
+        }
         input.forceActiveFocus();
         keys.command = [root.injector, "-s", "200", "--", "/synthetic/export"];
         keys.running = true;
