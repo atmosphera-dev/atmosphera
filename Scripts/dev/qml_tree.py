@@ -66,14 +66,18 @@ class Tree:
         self.write("shell.qml", "import QtQuick\nimport Quickshell\nimport Quickshell.Io\n" + imports
                    + "\nShellRoot {\n  id: root\n" + REPORT + body + "\n}\n")
 
-    def environment(self, **extra):
+    def environment(self, session=False, **extra):
+        """session: use the guest's Wayland session, for product files that need its panel windows."""
         root = self.root
+        display = Path(os.environ["XDG_RUNTIME_DIR"], os.environ["WAYLAND_DISPLAY"]) if session else None
         env = os.environ | dict(
             PATH=f"{root / 'bin'}:{os.environ['PATH']}", QT_QPA_PLATFORM="offscreen", HOME=str(root / "home"),
             XDG_CONFIG_HOME=str(root / "config"), XDG_CACHE_HOME=str(root / "cache"), XDG_DATA_HOME=str(root / "data"),
             XDG_STATE_HOME=str(root / "state"), XDG_RUNTIME_DIR=str(root / "r"), TMPDIR=str(root / "tmp"),
             TREE=str(root)) | extra
         env.pop("WAYLAND_DISPLAY", None)
+        if session:
+            env.update(QT_QPA_PLATFORM="wayland", WAYLAND_DISPLAY=str(display))
         return env
 
     def run(self, seconds=20, **extra):
