@@ -50,11 +50,18 @@ function isInternal(output) {
     return /^(eDP|LVDS|DSI)(-|$)/i.test(output);
 }
 
+// The backlight of the only internal panel when none is named for it: the first
+// that names no connector, else the first on an internal connector that no output
+// uses. With two GPUs, the panel can be on one and its backlight on the other.
+function panelFallback(outputs, backlights) {
+    const unused = connector => isInternal(connector) && !outputs.includes(connector);
+    return backlights.find(backlight => backlight.connector === "") || backlights.find(backlight => unused(backlight.connector));
+}
+
 // Returns {output: backlight}. `chosenFor(output)` is the name of the backlight
-// the user picked, or "". The user's choice wins, then the connector. Backlights
-// that name no connector are taken to drive the only internal panel, which uses
-// the first of them. Every other output has none; another output's backlight is
-// never a fallback.
+// the user picked, or "". The user's choice wins, then the connector.
+// Only a single internal panel has a fallback. Every other output has none;
+// another output's backlight is never used.
 function assign(outputs, backlights, chosenFor) {
     const owned = {};
     const free = () => backlights.filter(backlight => !Object.values(owned).includes(backlight));
@@ -70,8 +77,8 @@ function assign(outputs, backlights, chosenFor) {
             owned[output] = backlight;
     }
     const internal = outputs.filter(isInternal);
-    const unnamed = free().find(backlight => backlight.connector === "");
-    if (internal.length === 1 && unnamed && !owned[internal[0]])
-        owned[internal[0]] = unnamed;
+    const fallback = panelFallback(outputs, free());
+    if (internal.length === 1 && fallback && !owned[internal[0]])
+        owned[internal[0]] = fallback;
     return owned;
 }

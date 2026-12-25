@@ -196,6 +196,14 @@ OWNERS = probe('''
       same("a backlight of an absent output", owners(["DP-1"], [named]), [""]);
       same("the user's choice wins", owners(["DP-1", "eDP-1"], [named], {"DP-1": "intel"}), ["intel", ""]);
       same("and leaves the rest as it was", owners(["DP-1", "eDP-1"], [named, plain], {"DP-1": "acpi"}), ["acpi", "intel"]);
+      const elsewhere = light("amdgpu_bl2", "eDP-2"), external = light("ddcci4", "HDMI-A-1");
+      same("two GPUs, the backlight on the connector that no output uses", owners(["eDP-1", "DP-1"], [elsewhere]), ["amdgpu_bl2", ""]);
+      same("one without a connector before that", owners(["eDP-1"], [elsewhere, plain]), ["acpi"]);
+      same("its own before both", owners(["eDP-1"], [elsewhere, plain, named]), ["intel"]);
+      same("the unused connector is external", owners(["eDP-1"], [external]), [""]);
+      same("an external backlight is passed over", owners(["eDP-1"], [external, elsewhere]), ["amdgpu_bl2"]);
+      same("the connector of a present output", owners(["eDP-1", "eDP-2"], [elsewhere]), ["", "amdgpu_bl2"]);
+      same("an unused internal connector without an internal panel", owners(["DP-1"], [elsewhere]), [""]);
       same("a choice that is gone", owners(["DP-1", "eDP-1"], [named], {"eDP-1": "old", "DP-1": "old"}), ["", "intel"]);
       same("no backlight", owners(["eDP-1"], []), [""]);
       return JSON.stringify(failures);
