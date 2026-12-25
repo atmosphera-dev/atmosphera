@@ -553,10 +553,22 @@ Singleton {
     return activeWorkspaces;
   }
 
+  // Callers hold copies of a row, which carry its id but not everything a
+  // backend acts on, and can outlive the window. Return the backend's current
+  // record of that window, or null once it has closed.
+  function currentWindow(window) {
+    const id = window?.id;
+    if (id === undefined || id === null)
+      return null;
+    return Array.from(backend?.windows ?? []).find(row => row.id === id) ?? null;
+  }
+
   // Set focused window
   function focusWindow(window) {
     if (backend && backend.focusWindow) {
-      backend.focusWindow(window);
+      const current = currentWindow(window);
+      if (current)
+        backend.focusWindow(current);
     } else {
       Logger.w("Compositor", "No backend available for window focus");
     }
@@ -565,7 +577,9 @@ Singleton {
   // Close window
   function closeWindow(window) {
     if (backend && backend.closeWindow) {
-      backend.closeWindow(window);
+      const current = currentWindow(window);
+      if (current)
+        backend.closeWindow(current);
     } else {
       Logger.w("Compositor", "No backend available for window closing");
     }

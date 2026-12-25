@@ -42,6 +42,63 @@ ShellRoot {
     signal windowListChanged
   }
 
+  // Real backends whose windows are acted on through their Wayland toplevel.
+  ExtWorkspaceService {
+    id: genericBackend
+  }
+  LabwcService {
+    id: labwcBackend
+  }
+  property var toplevelCalls: []
+  Component {
+    id: toplevelComponent
+    QtObject {
+      property string label: ""
+      function activate() {
+        root.toplevelCalls = root.toplevelCalls.concat(["focus " + label]);
+      }
+      function close() {
+        root.toplevelCalls = root.toplevelCalls.concat(["close " + label]);
+      }
+    }
+  }
+
+  // A grouped icon holds the row it was given. Acting on it must reach the
+  // window that has that id now, and nothing once that window has closed.
+  function groupedActionCase(name, service) {
+    const row = (id, label) => ({
+      id: id,
+      title: label,
+      appId: "fixture.same",
+      output: "",
+      workspaceId: "7",
+      toplevel: toplevelComponent.createObject(root, {
+                                                 label: label
+                                               })
+    });
+    toplevelCalls = [];
+    service.windows = [row(101, "one"), row(102, "two")];
+    CompositorService.backend = service;
+    CompositorService.setupBackendConnections();
+    const group = CompositorService.getWindowsForWorkspace("7");
+    CompositorService.focusWindow(group[1]);
+    CompositorService.closeWindow(group[0]);
+    const live = toplevelCalls;
+    service.windows = [row(101, "one"), row(103, "three")];
+    service.windowListChanged();
+    CompositorService.focusWindow(group[1]);
+    CompositorService.closeWindow(group[1]);
+    CompositorService.focusWindow(null);
+    const passed = group.length === 2 && JSON.stringify(live) === JSON.stringify(["focus two", "close one"]) && toplevelCalls.length === 2;
+    return {
+      name: name,
+      passed: passed,
+      settled: passed,
+      records: [],
+      calls: toplevelCalls
+    };
+  }
+
   function view(signalName) {
     const focused = CompositorService.getFocusedWindow();
     const rows = [];
@@ -222,10 +279,28 @@ ShellRoot {
     }
   ]
 
+  // A case that throws has failed; the others still run and get reported.
+  function attempt(name, test) {
+    try {
+      return test();
+    } catch (error) {
+      return {
+        name: name,
+        passed: false,
+        settled: false,
+        records: [],
+        error: String(error)
+      };
+    }
+  }
+
   function run() {
+    const results = [["generic", genericBackend], ["labwc", labwcBackend]].map(([label, service]) => {
+      const name = "grouped rows act on their window, " + label;
+      return attempt(name, () => groupedActionCase(name, service));
+    });
     CompositorService.backend = fake;
     CompositorService.setupBackendConnections();
-    const results = [];
     for (const s of steps) {
       step = s.name;
       records = [];
