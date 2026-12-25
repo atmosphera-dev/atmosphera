@@ -1889,6 +1889,8 @@
       "settings-tooltip": "Plugin settings",
       "source-custom": "Custom source",
       "sources-add-custom": "Add custom repository",
+      "sources-add-dialog-browse": "Choose a local folder",
+      "sources-add-dialog-browse-title": "Choose a plugin source folder",
       "sources-add-dialog-description": "Add a GitHub repository as a plugin source.",
       "source-trust-warning": "Use only sources you trust. Enabled plugins run as your shell user; scoped settings do not sandbox plugin code.",
       "sources-add-dialog-error": "Failed to add plugin source",
@@ -1897,7 +1899,13 @@
       "sources-add-dialog-success": "Plugin source added successfully",
       "sources-add-dialog-title": "Add plugin source",
       "sources-add-dialog-url": "Repository URL",
+      "sources-add-dialog-url-placeholder": "Repository URL or local folder",
       "sources-description": "Manage plugin repositories.",
+      "sources-edit-dialog-description": "Change the name or location of this plugin source.",
+      "sources-edit-dialog-error": "Failed to update plugin source",
+      "sources-edit-dialog-success": "Plugin source updated successfully",
+      "sources-edit-dialog-title": "Edit plugin source",
+      "sources-edit-tooltip": "Edit plugin source",
       "sources-placeholder": "My cool repository",
       "sources-remove-tooltip": "Remove plugin source",
       "title": "Plugins",
@@ -2342,6 +2350,8 @@
       "changed": "Keyboard layout changed to {layout}",
       "title": "Keyboard"
     },
+    "mangowcqml-missing": "Degraded mangowc experience",
+    "mangowcqml-missing-desc": "Install qt6-mangowcqml to enable mangowc integration (workspaces, windows, session config).",
     "missing-control-center": {
       "description": "The control center widget has been removed from the bar. To access it from the bar again, you will need to re-add the widget. You can open it with right clicking on the bar too",
       "label": "Last control center widget removed"

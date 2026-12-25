@@ -112,15 +112,6 @@ def normalize_scheme(data: dict, mode: ThemeMode = 'dark') -> dict:
     return result
 
 
-def _hex_to_color(hex_str: str) -> Color:
-    """Convert hex string to Color object."""
-    hex_str = hex_str.lstrip("#")
-    r = int(hex_str[0:2], 16)
-    g = int(hex_str[2:4], 16)
-    b = int(hex_str[4:6], 16)
-    return Color(r, g, b)
-
-
 def _make_container_dark(base: Color) -> Color:
     """Generate container color for dark mode."""
     h, s, l = base.to_hsl()
@@ -174,20 +165,20 @@ def expand_predefined_scheme(scheme_data: dict[str, str], mode: ThemeMode) -> di
         scheme_data = normalize_scheme(scheme_data)[mode]
 
     # Parse input colors
-    primary = _hex_to_color(scheme_data["mPrimary"])
-    on_primary = _hex_to_color(scheme_data["mOnPrimary"])
-    secondary = _hex_to_color(scheme_data["mSecondary"])
-    on_secondary = _hex_to_color(scheme_data["mOnSecondary"])
-    tertiary = _hex_to_color(scheme_data["mTertiary"])
-    on_tertiary = _hex_to_color(scheme_data["mOnTertiary"])
-    error = _hex_to_color(scheme_data["mError"])
-    on_error = _hex_to_color(scheme_data["mOnError"])
-    surface = _hex_to_color(scheme_data["mSurface"])
-    on_surface = _hex_to_color(scheme_data["mOnSurface"])
-    surface_variant = _hex_to_color(scheme_data["mSurfaceVariant"])
-    on_surface_variant = _hex_to_color(scheme_data["mOnSurfaceVariant"])
-    outline_raw = _hex_to_color(scheme_data["mOutline"])
-    shadow = _hex_to_color(scheme_data.get("mShadow", scheme_data["mSurface"]))
+    primary = Color.from_hex(scheme_data["mPrimary"])
+    on_primary = Color.from_hex(scheme_data["mOnPrimary"])
+    secondary = Color.from_hex(scheme_data["mSecondary"])
+    on_secondary = Color.from_hex(scheme_data["mOnSecondary"])
+    tertiary = Color.from_hex(scheme_data["mTertiary"])
+    on_tertiary = Color.from_hex(scheme_data["mOnTertiary"])
+    error = Color.from_hex(scheme_data["mError"])
+    on_error = Color.from_hex(scheme_data["mOnError"])
+    surface = Color.from_hex(scheme_data["mSurface"])
+    on_surface = Color.from_hex(scheme_data["mOnSurface"])
+    surface_variant = Color.from_hex(scheme_data["mSurfaceVariant"])
+    on_surface_variant = Color.from_hex(scheme_data["mOnSurfaceVariant"])
+    outline_raw = Color.from_hex(scheme_data["mOutline"])
+    shadow = Color.from_hex(scheme_data.get("mShadow", scheme_data["mSurface"]))
 
     # Generate container colors
     if is_dark:
@@ -344,10 +335,11 @@ def expand_predefined_scheme(scheme_data: dict[str, str], mode: ThemeMode) -> di
     background = surface
     on_background = on_surface
 
+    # Authored roles keep their alpha; derived shades are opaque.
     return {
         # Primary
-        "primary": primary.to_hex(),
-        "on_primary": on_primary.to_hex(),
+        "primary": primary.to_encoded_hex(),
+        "on_primary": on_primary.to_encoded_hex(),
         "primary_container": primary_container.to_hex(),
         "on_primary_container": on_primary_container.to_hex(),
         "primary_fixed": primary_fixed.to_hex(),
@@ -355,8 +347,8 @@ def expand_predefined_scheme(scheme_data: dict[str, str], mode: ThemeMode) -> di
         "on_primary_fixed": on_primary_fixed.to_hex(),
         "on_primary_fixed_variant": on_primary_fixed_variant.to_hex(),
         # Secondary
-        "secondary": secondary.to_hex(),
-        "on_secondary": on_secondary.to_hex(),
+        "secondary": secondary.to_encoded_hex(),
+        "on_secondary": on_secondary.to_encoded_hex(),
         "secondary_container": secondary_container.to_hex(),
         "on_secondary_container": on_secondary_container.to_hex(),
         "secondary_fixed": secondary_fixed.to_hex(),
@@ -364,8 +356,8 @@ def expand_predefined_scheme(scheme_data: dict[str, str], mode: ThemeMode) -> di
         "on_secondary_fixed": on_secondary_fixed.to_hex(),
         "on_secondary_fixed_variant": on_secondary_fixed_variant.to_hex(),
         # Tertiary
-        "tertiary": tertiary.to_hex(),
-        "on_tertiary": on_tertiary.to_hex(),
+        "tertiary": tertiary.to_encoded_hex(),
+        "on_tertiary": on_tertiary.to_encoded_hex(),
         "tertiary_container": tertiary_container.to_hex(),
         "on_tertiary_container": on_tertiary_container.to_hex(),
         "tertiary_fixed": tertiary_fixed.to_hex(),
@@ -375,15 +367,15 @@ def expand_predefined_scheme(scheme_data: dict[str, str], mode: ThemeMode) -> di
         # Error
         "standout": scheme_data["mStandout"],
         "on_standout": scheme_data["mOnStandout"],
-        "error": error.to_hex(),
-        "on_error": on_error.to_hex(),
+        "error": error.to_encoded_hex(),
+        "on_error": on_error.to_encoded_hex(),
         "error_container": error_container.to_hex(),
         "on_error_container": on_error_container.to_hex(),
         # Surface
-        "surface": surface.to_hex(),
-        "on_surface": on_surface.to_hex(),
-        "surface_variant": surface_variant.to_hex(),
-        "on_surface_variant": on_surface_variant.to_hex(),
+        "surface": surface.to_encoded_hex(),
+        "on_surface": on_surface.to_encoded_hex(),
+        "surface_variant": surface_variant.to_encoded_hex(),
+        "on_surface_variant": on_surface_variant.to_encoded_hex(),
         "surface_dim": surface_dim.to_hex(),
         "surface_bright": surface_bright.to_hex(),
         # Surface containers
@@ -395,15 +387,15 @@ def expand_predefined_scheme(scheme_data: dict[str, str], mode: ThemeMode) -> di
         # Outline and other
         "outline": outline.to_hex(),
         "outline_variant": outline_variant.to_hex(),
-        "shadow": shadow.to_hex(),
+        "shadow": shadow.to_encoded_hex(),
         "scrim": scrim.to_hex(),
         # Inverse
         "inverse_surface": inverse_surface.to_hex(),
         "inverse_on_surface": inverse_on_surface.to_hex(),
         "inverse_primary": inverse_primary.to_hex(),
         # Background
-        "background": background.to_hex(),
-        "on_background": on_background.to_hex(),
+        "background": background.to_encoded_hex(),
+        "on_background": on_background.to_encoded_hex(),
     }
 
 

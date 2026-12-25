@@ -2,7 +2,7 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
-import Quickshell.Io
+import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import "../../Helpers/WallpaperScan.js" as WallpaperScan
 import "../../Helpers/WallpaperSelection.js" as WallpaperSelection
 import qs.Commons
@@ -65,13 +65,6 @@ Singleton {
     refreshScreen(screenName);
   }
 
-  function navigateToRoot(screenName) {
-    if (!screenName)
-      return;
-    var rootPath = WallpaperService.getMonitorDirectory(screenName);
-    setBrowsePath(screenName, rootPath);
-  }
-
   // Scan directory with optional directory listing (for browse mode)
   // callback receives { files: [], directories: [] }
   function scanDirectoryWithDirs(screenName, directory, callback) {
@@ -112,40 +105,30 @@ Singleton {
     });
   }
 
-  function _scanForDirectories(directory, callback) {
-    var findArgs = ["find", "-L", directory, "-maxdepth", "1", "-mindepth", "1", "-type", "d", "-print0"];
-    var processObject = directoryScanComponent.createObject(root, {
-                                                              command: findArgs
-                                                            });
+  // Run one find. complete receives the parsed paths, or none after a failure,
+  // unless the returned ticket was cancelled first.
+  function _startScan(command, parse, complete) {
+    const ticket = WallpaperScan.createTicket();
+    const child = OwnedProcess.run(root, command, null, function finishFind(result) {
+      if (!WallpaperScan.settleTicket(ticket))
+        return;
+      if (!result.success)
+        Logger.w("Wallpaper", "Scan failed:", result.error, "(directory might not exist)");
+      complete(result.success ? parse(result.stdout) : []);
+    });
+    WallpaperScan.adoptProcess(ticket, child);
+    return ticket;
+  }
 
-    function handleDirectoryExit(exitCode) {
-      const dirs = exitCode === 0 ? WallpaperScan.directoryPaths(processObject.stdout.text, Settings.data.wallpaper.showHiddenFiles) : [];
-      callback(dirs);
-      processObject.destroy();
-    }
-    processObject.exited.connect(handleDirectoryExit);
-    processObject.running = true;
-    return {
-      cancel: function cancelDirectoryScan() {
-        processObject.exited.disconnect(handleDirectoryExit);
-        processObject.running = false;
-        processObject.destroy();
-      }
-    };
+  function _scanForDirectories(directory, callback) {
+    const showHidden = Settings.data.wallpaper.showHiddenFiles;
+    return _startScan(["find", "-L", directory, "-maxdepth", "1", "-mindepth", "1", "-type", "d", "-print0"], output => WallpaperScan.directoryPaths(output, showHidden), callback);
   }
 
   // -------------------------------------------------------------------
   // Publication belongs to a captured refresh group, never an individual find.
   // Browse-only callers own independent processes and cannot retire this group.
   property var _wallpaperListScans: ({})
-
-  Component {
-    id: directoryScanComponent
-    Process {
-      stdout: StdioCollector {}
-      stderr: StdioCollector {}
-    }
-  }
 
   function _retireWallpaperListScan(screenName) {
     var scan = _wallpaperListScans[screenName];
@@ -154,7 +137,7 @@ Singleton {
     delete _wallpaperListScans[screenName];
     --scanningCount;
     for (const job of scan.jobs)
-      job.cancel();
+      WallpaperScan.cancelTicket(job);
   }
 
   function _publishWallpaperList(screenName, files, directories) {
@@ -180,20 +163,28 @@ Singleton {
       --root.scanningCount;
       root._publishWallpaperList(screenName, merged, scan.directories);
     }
+    // A find that ends while it starts can publish, and so replace this scan.
+    function own(job) {
+      if (root._wallpaperListScans[screenName] === scan)
+        scan.jobs.push(job);
+      else
+        WallpaperScan.cancelTicket(job);
+    }
     if (browseDirectory) {
-      const job = _scanForDirectories(browseDirectory, function collectDirectories(dirs) {
+      own(_scanForDirectories(browseDirectory, function collectDirectories(dirs) {
         scan.directories = dirs.sort();
         finishOne();
-      });
-      scan.jobs.push(job);
+      }));
     }
     directories.forEach(function startFileScan(directory, index) {
+      if (root._wallpaperListScans[screenName] !== scan)
+        return;
       const job = root._scanDirectoryInternal(screenName, directory.path, directory.recursive, function collectFiles(files) {
         scan.results[index] = files;
         finishOne();
       });
       if (job)
-        scan.jobs.push(job);
+        own(job);
     });
   }
 
@@ -204,6 +195,15 @@ Singleton {
   function refreshAfterDirectoryChange(screenNames) {
     _browsePaths = WallpaperSelection.forgetBrowsePaths(_browsePaths, screenNames);
     refresh();
+  }
+
+  // Outputs whose own folder changed. The old rows go first, so nothing can
+  // pick from them while the new folder is being read.
+  function reloadScreens(screenNames) {
+    _browsePaths = WallpaperSelection.forgetBrowsePaths(_browsePaths, screenNames);
+    _lists = WallpaperSelection.forgetBrowsePaths(_lists, screenNames);
+    for (const name of screenNames)
+      refreshScreen(name);
   }
 
   function refresh() {
@@ -231,41 +231,11 @@ Singleton {
     }
     Logger.i("Wallpaper", "Starting scan for", screenName, "in", directory, "recursive:", recursive);
 
-    var processObject = directoryScanComponent.createObject(root, {
-                                                              command: WallpaperScan.findCommand(directory, recursive, ImageCacheService.imageFilters)
-                                                            });
-    var ticket = {
-      process: processObject,
-      cancel: function cancelFileScan() {
-        if (!ticket.process)
-          return;
-        ticket.process.exited.disconnect(handleFileExit);
-        ticket.process.running = false;
-        ticket.process.destroy();
-        ticket.process = null;
-      }
-    };
-
-    function handleFileExit(exitCode) {
-      Logger.d("Wallpaper", "Process exited with code", exitCode, "for", screenName);
-
-      var files = [];
-      if (exitCode === 0) {
-        files = WallpaperScan.scanPaths(processObject.stdout.text, Settings.data.wallpaper.showHiddenFiles, Settings.data.wallpaper.sortOrder);
-      } else {
-        Logger.w("Wallpaper", "Scan failed for", screenName, "exit code:", exitCode, "(directory might not exist)");
-      }
-
-      // Clean up
-      ticket.process = null;
+    const showHidden = Settings.data.wallpaper.showHiddenFiles;
+    const sortOrder = Settings.data.wallpaper.sortOrder;
+    return _startScan(WallpaperScan.findCommand(directory, recursive, ImageCacheService.imageFilters), output => WallpaperScan.scanPaths(output, showHidden, sortOrder), files => {
       if (callback)
         callback(files);
-      processObject.destroy();
-    }
-
-    processObject.exited.connect(handleFileExit);
-    Logger.d("Wallpaper", "Starting process for", screenName);
-    processObject.running = true;
-    return ticket;
+    });
   }
 }

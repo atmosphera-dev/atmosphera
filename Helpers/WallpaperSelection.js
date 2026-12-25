@@ -44,6 +44,10 @@ function colorMonitor(configured, screens) {
     return configured || screens[0]?.name || "";
 }
 
+function samePath(path, other, normalize) {
+    return !!path && !!other && normalize(path) === normalize(other);
+}
+
 function refreshWallpaperTheme(name, monitor, useWallpaperColors, lastScheme, refresh) {
     if (name !== monitor)
         return;
@@ -72,6 +76,18 @@ function directoryChangeScreens(screens, defaultOnly, monitorConfig) {
             names.push(screen.name);
     }
     return names;
+}
+
+// The folder each connected output reads, by output name.
+function screenDirectories(screens, directoryOf) {
+    const directories = {};
+    for (const screen of screens)
+        directories[screen.name] = directoryOf(screen.name);
+    return directories;
+}
+
+function changedDirectories(previous, next) {
+    return Object.keys(next).filter(name => previous[name] !== next[name]);
 }
 
 function forgetBrowsePaths(paths, screenNames) {

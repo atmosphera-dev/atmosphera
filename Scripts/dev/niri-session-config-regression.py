@@ -91,6 +91,15 @@ class SessionConfig(unittest.TestCase):
         tools.mkdir()
         systemctl = tools / 'systemctl'
         systemctl.write_text('''#!/bin/sh
+if [ -n "$MOCK_FAILURES" ] && [ -s "$MOCK_FAILURES" ]; then
+  outcome=$(head -n 1 "$MOCK_FAILURES")
+  sed -i 1d "$MOCK_FAILURES"
+  if [ "$outcome" != pass ]; then
+    echo 'Failed to get properties: Connection timed out' >&2
+    exit 1
+  fi
+fi
+printf '%s\\n' "$*" >> "$MOCK_CALLS"
 case "$2 $3" in
   "is-active niri.service") printf '%s\\n' "$MOCK_NIRI_STATE" ;;
   "show -p") printf '%s\\n' "$MOCK_SHELL_STATE" ;;
@@ -102,8 +111,15 @@ case "$2 $3" in
   "show graphical-session.target") printf 'Requires=%s\\n' "$MOCK_GRAPHICAL_REQUIRES" ;;
   "add-wants niri.service")
     if [ "$MOCK_ADD_WANTS" != yes ]; then exit 1; fi
-    grep -Fqx 'spawn-at-startup "qs" "-n" "-c" "atmosphera"' "$MOCK_BASELINE" || exit 1
-    : > "$MOCK_WANTS_LINK" ;;
+    if [ ! -e "$MOCK_WANTS_LINK" ]; then
+      for spawn in 'spawn-at-startup "qs" "-n" "-c" "atmosphera"' 'spawn-at-startup "atmosphera"'; do
+        grep -Fqx "$spawn" "$MOCK_BASELINE" || exit 1
+      done
+      ln -s "$MOCK_SHELL_FILE" "$MOCK_WANTS_LINK"
+    fi
+    if [ -n "$MOCK_ADOPTER" ]; then MOCK_RACED_FILE= MOCK_ADOPTER= sh -c "$MOCK_ADOPTER"; fi
+    if [ -n "$MOCK_RACED_FILE" ]; then echo '// Edited during setup' >> "$MOCK_RACED_FILE"; fi ;;
+  "daemon-reload "|"disable atmosphera.service") ;;
   *) exit 2 ;;
 esac
 ''')
@@ -128,10 +144,23 @@ fi
         shell.write_text('[Service]\nExecStart=/usr/bin/true\n')
         self.env['PATH'] = str(tools) + os.pathsep + self.env['PATH']
         self.wants_link = self.home / 'wants-atmosphera'
+        self.failures = self.home / 'systemctl-failures'
+        self.calls = self.home / 'systemctl-calls'
+        private = runtime_unit_path / 'systemd/private'
+        private.parent.mkdir()
+        private.touch()
         self.env.update(MOCK_NIRI_STATE='active', MOCK_SHELL_STATE='loaded',
                         MOCK_WANTS_LINK=str(self.wants_link), MOCK_GRAPHICAL_REQUIRES='',
                         MOCK_ADD_WANTS='no', MOCK_BASELINE=str(self.baseline),
-                        MOCK_SHELL_FILE=str(shell), MOCK_UNIT_PATH=str(unit_path))
+                        MOCK_SHELL_FILE=str(shell), MOCK_UNIT_PATH=str(unit_path),
+                        MOCK_FAILURES=str(self.failures), MOCK_CALLS=str(self.calls), MOCK_RACED_FILE='',
+                        MOCK_ADOPTER='')
+
+    def mock_real_enrollment(self):
+        """Let add-wants create the link that enrollment is read from."""
+        self.wants_link = Path(self.env['MOCK_UNIT_PATH']) / 'niri.service.wants/atmosphera.service'
+        self.wants_link.unlink()
+        self.env.update(MOCK_WANTS_LINK=str(self.wants_link), MOCK_ADD_WANTS='yes')
 
     def test_auto_systemd_route_requires_enrollment(self):
         self.mock_systemd()
@@ -173,8 +202,8 @@ fi
     def test_setup_enrolls_systemd_before_removing_spawn(self):
         self.mock_systemd()
         self.base.write_text('prefer-no-csd\n')
-        spawn = b'spawn-at-startup "qs" "-n" "-c" "atmosphera"\n'
-        self.baseline_source.write_bytes(spawn)
+        spawns = b'spawn-at-startup "qs" "-n" "-c" "atmosphera"\n', b'spawn-at-startup "atmosphera"\n'
+        self.baseline_source.write_bytes(b''.join(spawns))
         self.assert_ok(self.generate('--systemd-route=no'))
         previous = self.baseline.read_bytes(), self.wrapper.read_bytes()
         result = self.setup()
@@ -188,8 +217,141 @@ fi
         self.base.write_text('prefer-no-csd\n')
         self.assert_ok(self.setup())
         self.assertTrue(self.wants_link.exists())
-        self.assertNotIn(spawn, self.baseline.read_bytes())
+        for spawn in spawns:
+            self.assertNotIn(spawn, self.baseline.read_bytes())
         self.assert_valid()
+
+    def enrolled_setup(self):
+        self.mock_systemd()
+        self.mock_real_enrollment()
+        self.base.write_text('prefer-no-csd\n')
+        self.baseline_source.write_bytes(
+            b'prefer-no-csd\nspawn-at-startup "qs" "-n" "-c" "atmosphera"\nspawn-at-startup "atmosphera"\n')
+        self.assert_ok(self.generate('--systemd-route=no'))
+        self.assert_ok(self.setup())
+        self.assertTrue(self.wants_link.is_symlink())
+        self.assertNotIn(b'spawn-at-startup', self.baseline.read_bytes())
+
+    def test_failed_probe_leaves_enrollment_and_files_alone(self):
+        self.enrolled_setup()
+        i18n = self.niri / 'atmosphera-i18n.kdl'
+        i18n.unlink(missing_ok=True)
+        previous = self.baseline.read_bytes(), self.wrapper.read_bytes(), os.readlink(self.wants_link)
+        for failures in (1, 50):
+            with self.subTest(failures=failures):
+                self.failures.write_text('fail\n' * failures)
+                self.calls.write_text('')
+                result = self.setup()
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn('nothing was changed', result.stderr)
+                self.assertEqual((self.baseline.read_bytes(), self.wrapper.read_bytes(), os.readlink(self.wants_link)), previous)
+                self.assertNotIn('disable', self.calls.read_text())
+                self.assertFalse(i18n.exists())
+        self.failures.unlink()
+        self.assert_ok(self.setup())
+
+    def test_setup_stopped_at_its_second_probe_does_not_deny_its_files(self):
+        self.mock_systemd()
+        self.mock_real_enrollment()
+        self.base.write_text('prefer-no-csd\n')
+        self.failures.write_text('pass\npass\nfail\n')  # The first probe asks twice.
+        result = self.setup()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('did not confirm', result.stderr)
+        self.assertTrue((self.niri / 'atmosphera-i18n.kdl').exists())
+        self.assertFalse(self.wrapper.exists() or self.baseline.exists() or self.wants_link.is_symlink())
+        self.assertNotIn('nothing was changed', result.stderr)
+
+    def test_failed_probe_keeps_the_published_route_on_regeneration(self):
+        self.enrolled_setup()
+        for route, spawns in (('auto', False), ('no', True)):
+            with self.subTest(published=route):
+                self.assert_ok(self.generate(f'--systemd-route={route}'))
+                previous = self.baseline.read_bytes()
+                self.assertEqual(b'spawn-at-startup' in previous, spawns)
+                self.failures.write_text('fail\n' * 50)
+                result = self.generate()
+                self.assert_ok(result)
+                self.assertIn('Systemd did not answer', result.stderr)
+                self.assertEqual(self.baseline.read_bytes(), previous)
+                self.failures.unlink()
+
+    def test_probe_answers(self):
+        self.mock_systemd()
+
+        def answer():
+            result = self.generate('--detect-systemd-route')
+            self.assert_ok(result)
+            return result.stdout.strip()
+
+        for niri, shell, expected in (('active', 'loaded', 'yes'), ('inactive', 'loaded', 'no'),
+                                      ('failed', 'loaded', 'no'), ('active', 'not-found', 'no'),
+                                      ('activating', 'loaded', 'unknown'), ('active', '', 'unknown')):
+            with self.subTest(niri=niri, shell=shell):
+                self.env.update(MOCK_NIRI_STATE=niri, MOCK_SHELL_STATE=shell)
+                self.assertEqual(answer(), expected)
+        self.failures.write_text('fail\n' * 50)
+        self.assertEqual(answer(), 'unknown')
+        # Without a user manager the same failure is a confirmed no.
+        (Path(self.env['XDG_RUNTIME_DIR']) / 'systemd/private').unlink()
+        self.assertEqual(answer(), 'no')
+
+    def test_confirmed_spawn_route_replaces_an_enrollment(self):
+        self.enrolled_setup()
+        self.env['MOCK_NIRI_STATE'] = 'inactive'
+        self.calls.write_text('')
+        self.assert_ok(self.setup())
+        self.assertIn(b'spawn-at-startup "atmosphera"\n', self.baseline.read_bytes())
+        self.assertIn('--user disable atmosphera.service', self.calls.read_text())
+
+    def test_failed_setup_withdraws_only_its_own_enrollment(self):
+        self.mock_systemd()
+        self.mock_real_enrollment()
+        self.base.write_text('prefer-no-csd\n')
+        self.baseline_source.write_bytes(
+            b'spawn-at-startup "qs" "-n" "-c" "atmosphera"\nspawn-at-startup "atmosphera"\n')
+        self.assert_ok(self.generate('--systemd-route=no'))
+        previous = self.baseline.read_bytes(), self.wrapper.read_bytes()
+        other = self.wants_link.with_name('other.service')
+        other.symlink_to('/dev/null')
+        self.env['MOCK_RACED_FILE'] = str(self.base)
+        for enrolled in (False, True):
+            with self.subTest(enrolled=enrolled):
+                if enrolled:
+                    self.wants_link.symlink_to(self.env['MOCK_SHELL_FILE'])
+                result = self.setup()
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn('changed during validation', result.stderr)
+                self.assertEqual(self.wants_link.is_symlink(), enrolled)
+                self.assertTrue(other.is_symlink())
+                self.assertEqual((self.baseline.read_bytes(), self.wrapper.read_bytes()), previous)
+
+    def test_no_other_profile_relies_on_an_enrollment_that_can_be_withdrawn(self):
+        # Another profile runs right after this setup created the shared link,
+        # and before this setup fails and withdraws it.
+        self.mock_systemd()
+        self.mock_real_enrollment()
+        self.base.write_text('prefer-no-csd\n')
+        self.baseline_source.write_bytes(
+            b'spawn-at-startup "qs" "-n" "-c" "atmosphera"\nspawn-at-startup "atmosphera"\n')
+        self.assert_ok(self.generate('--systemd-route=no'))
+        spawn = b'spawn-at-startup "atmosphera"\n'
+        self.env['MOCK_RACED_FILE'] = str(self.base)
+        helper = f"python3 -B '{SOURCE}/Scripts/python/src/niri/session-config.py' --baseline '{self.baseline_source}'"
+        for name, command in (('setup', f"bash '{SOURCE}/Scripts/bash/atmosphera-niri-setup'"),
+                              ('shell', f"{helper} --directory '{self.home}/other-shell/niri'")):
+            with self.subTest(other=name):
+                config = self.home / f'other-{name}'
+                (config / 'niri').mkdir(parents=True)
+                (config / 'niri/config.kdl').write_text('prefer-no-csd\n')
+                output = self.home / f'{name}.log'
+                self.env['MOCK_ADOPTER'] = f"XDG_CONFIG_HOME='{config}' {command} > '{output}' 2>&1"
+                self.assertNotEqual(self.setup().returncode, 0)
+                self.assertFalse(self.wants_link.is_symlink())
+                baseline = config / 'niri/atmosphera.kdl'
+                self.assertTrue(not baseline.exists() or spawn in baseline.read_bytes(),
+                                f'nothing starts the shell in the other profile: {output.read_text()}')
+                self.assertIn('Another Atmosphera setup', output.read_text())
 
     def test_invalid_baseline_retains_both_live_files(self):
         self.base.write_text('prefer-no-csd\n')
@@ -256,6 +418,40 @@ fi
         self.assertNotIn(snippet.name, self.wrapper.read_text())
         self.assertNotIn(macos.name, self.wrapper.read_text())
         self.assert_valid()
+
+    def test_setup_follows_the_shell_settings_overrides(self):
+        self.base.write_text('prefer-no-csd\n')
+        for name in ('default.kdl', 'custom.kdl', 'legacy.kdl'):
+            (self.snippets / name).write_text('prefer-no-csd\n')
+        macos = self.niri / 'atmosphera-shortcuts-macos.kdl'
+        macos.touch()
+
+        def selection(name, environment):
+            return {'compositor': {'niri': {'enabledSnippets': [name]}}, 'bindings': {'environment': environment},
+                    'inputMethod': {'legacyI18nChecked': True}}
+
+        (self.snippets.parent / 'settings.json').write_text(json.dumps(selection('default.kdl', 'none')))
+        custom = self.home / "it's custom"
+        (custom / 'settings').mkdir(parents=True)
+        for section, values in selection('custom.kdl', 'macos').items():
+            (custom / f'settings/{section}.json').write_text(json.dumps(values))
+        legacy = self.home / 'legacy.json'
+        legacy.write_text(json.dumps(selection('legacy.kdl', 'macos')))
+        for overrides, expected, has_macos in (
+                ({}, 'default.kdl', False),
+                ({'ATMOSPHERA_CONFIG_DIR': str(custom)}, 'custom.kdl', True),
+                ({'ATMOSPHERA_SETTINGS_FILE': str(legacy)}, 'legacy.kdl', True)):
+            with self.subTest(overrides=overrides):
+                self.env.update(overrides)
+                self.wrapper.unlink(missing_ok=True)
+                self.assert_ok(self.setup())
+                wrapper = self.wrapper.read_text()
+                self.assertEqual([name for name in ('default.kdl', 'custom.kdl', 'legacy.kdl') if name in wrapper], [expected])
+                self.assertEqual(macos.name in wrapper, has_macos)
+                self.assertFalse((self.niri / 'atmosphera-i18n.kdl').exists())
+                self.assert_valid()
+                for key in overrides:
+                    del self.env[key]
 
     def test_link_to_shipped_template_becomes_a_private_copy(self):
         self.mock_systemd()
@@ -335,6 +531,313 @@ fi
                         if pending.poll() is None:
                             pending.kill()
                             pending.wait()
+
+    def open_handoff(self, *args, driver=None):
+        helper = str(SOURCE / 'Scripts/python/src/niri/session-config.py')
+        command = ['python3', '-B', *(['-c', driver] if driver else []), helper, '--directory', str(self.niri),
+                   '--baseline', str(self.baseline_source), '--handoff', *args]
+        worker = subprocess.Popen(command, env=self.env, cwd=self.home, text=True, stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.addCleanup(self.close_handoff, worker)
+        return worker
+
+    def close_handoff(self, worker):
+        if worker.poll() is None:
+            worker.kill()
+        worker.communicate()
+
+    def event(self, worker, expected):
+        line = worker.stdout.readline()
+        self.assertTrue(line, f'worker ended before {expected}')
+        report = json.loads(line)
+        self.assertEqual(report['event'], expected, report)
+        return report
+
+    def answer(self, worker, text):
+        worker.stdin.write(text + '\n')
+        worker.stdin.flush()
+
+    def candidate(self):
+        snippet = self.snippets / 'candidate.kdl'
+        snippet.write_text('prefer-no-csd\n')
+        return '--enabled-snippet=candidate.kdl'
+
+    def test_committed_handoff_succeeds_and_keeps_newer_files(self):
+        self.base.write_text('prefer-no-csd\n')
+        self.assert_ok(self.generate())
+        for file in (self.wrapper, self.baseline):
+            with self.subTest(file=file.name):
+                self.baseline_source.write_text(f'// For {file.name}\nprefer-no-csd\n')
+                worker = self.open_handoff(self.candidate())
+                self.event(worker, 'published')
+                newer = b'// Newer external publication\n'
+                file.write_bytes(newer)
+                self.answer(worker, 'commit')
+                output, error = worker.communicate(timeout=30)
+                self.assertEqual(worker.returncode, 0, output + error)
+                self.assertIn('preserved', output)
+                self.assertEqual(file.read_bytes(), newer)
+
+    def test_refused_handoff_keeps_a_newer_wrapper_with_its_baseline(self):
+        self.base.write_text('prefer-no-csd\n')
+        self.assert_ok(self.generate())
+        self.baseline_source.write_text('hotkey-overlay { skip-at-startup; }\n')
+        worker = self.open_handoff(self.candidate())
+        self.event(worker, 'published')
+        newer = self.wrapper.read_bytes() + b'// Edited by the user\n'
+        self.wrapper.write_bytes(newer)
+        output, error = worker.communicate('rollback\ndone\n', timeout=30)
+        self.assertEqual(worker.returncode, 0, output + error)
+        self.assertEqual(self.wrapper.read_bytes(), newer)
+        self.assertEqual(self.baseline.read_bytes(), self.baseline_source.read_bytes(), output + error)
+        self.assertIn('"hasWrapper": false', output)
+
+    def test_rollback_without_a_prior_wrapper_offers_the_saved_selection(self):
+        self.base.write_text('prefer-no-csd\n')
+        saved = self.snippets / 'saved.kdl'
+        saved.write_text('prefer-no-csd\n')
+        for options, included in (((), False), (('--saved-snippet=saved.kdl',), True)):
+            with self.subTest(options=options):
+                self.wrapper.unlink(missing_ok=True)
+                worker = self.open_handoff(self.candidate(), *options)
+                self.event(worker, 'published')
+                self.assertIn('candidate.kdl', self.wrapper.read_text())
+                self.answer(worker, 'rollback')
+                self.assertTrue(self.event(worker, 'restored')['hasWrapper'])
+                wrapper = self.wrapper.read_text()
+                self.assertNotIn('candidate.kdl', wrapper)
+                self.assertEqual('saved.kdl' in wrapper, included)
+                self.assert_valid()
+                output, error = worker.communicate('done\n', timeout=30)
+                self.assertEqual(worker.returncode, 0, output + error)
+
+    def edit_during_handoff(self, file, kind):
+        """Change a managed file as its user would; return where the edit is."""
+        edit = b'// Edited by the user\nprefer-no-csd\n'
+        target = file
+        if kind == 'link':
+            target = self.home / f'dotfiles-{file.name}'
+            file.unlink()
+            file.symlink_to(target)
+        target.write_bytes(edit)
+        return target, edit
+
+    def test_refused_handoff_keeps_a_newer_baseline(self):
+        self.base.write_text('prefer-no-csd\n')
+        (self.snippets / 'saved.kdl').write_text('prefer-no-csd\n')
+        legacy = self.niri / 'atmosphera-i18n.kdl'
+        for replaced in (True, False):
+            for kind in ('edit', 'link'):
+                for case in ('first', 'prior', 'retiring'):
+                    with self.subTest(replaced=replaced, kind=kind, case=case):
+                        retiring = case == 'retiring'
+                        self.baseline.unlink(missing_ok=True)
+                        self.baseline_source.write_text('prefer-no-csd\n')
+                        if retiring:
+                            legacy.write_text('prefer-no-csd\n')
+                        self.assert_ok(self.generate())
+                        if replaced:
+                            self.baseline_source.write_text('hotkey-overlay { skip-at-startup; }\n')
+                        if case == 'first':
+                            self.wrapper.unlink()
+                        worker = self.open_handoff(self.candidate(), '--saved-snippet=saved.kdl',
+                                                   *(['--exclude-i18n'] if retiring else []))
+                        self.event(worker, 'published')
+                        target, edit = self.edit_during_handoff(self.baseline, kind)
+                        legacy.unlink(missing_ok=True)
+                        output, error = worker.communicate('rollback\ndone\n', timeout=30)
+                        self.assertEqual(target.read_bytes(), edit, output + error)
+                        self.assertEqual(self.baseline.is_symlink(), kind == 'link')
+                        self.assertEqual(worker.returncode, 0, output + error)
+                        self.assertIn('preserved', output)
+                        self.assertIn('"hasWrapper": true', output)
+                        wrapper = self.wrapper.read_text()
+                        self.assertIn('saved.kdl', wrapper)
+                        self.assertNotIn('candidate.kdl', wrapper)
+                        self.assert_valid()
+
+    def test_retargeted_wrapper_is_not_reported_as_restored(self):
+        self.base.write_text('prefer-no-csd\n')
+        first, second = self.home / 'first.kdl', self.home / 'second.kdl'
+        first.write_text('// First\n')
+        self.wrapper.symlink_to(first)
+        self.assert_ok(self.generate())
+        worker = self.open_handoff(self.candidate())
+        self.event(worker, 'published')
+        second.write_text('// Second\n')
+        self.wrapper.unlink()
+        self.wrapper.symlink_to(second)
+        self.answer(worker, 'rollback')
+        self.event(worker, 'preserved')
+        self.assertFalse(self.event(worker, 'restored')['hasWrapper'])
+        worker.communicate('done\n', timeout=30)
+        self.assertEqual(second.read_text(), '// Second\n')
+
+    def test_link_retargeted_after_validation_is_not_followed(self):
+        driver = """
+import argparse, importlib.util, os, sys
+from pathlib import Path
+helper, directory, baseline, link, other = sys.argv[1:]
+sys.path.insert(0, os.path.dirname(helper))
+spec = importlib.util.spec_from_file_location('session_config', helper)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+validate = module.validate_publication_inputs
+def validate_then_retarget(*args):
+    validate(*args)
+    os.unlink(link)
+    os.symlink(other, link)
+module.validate_publication_inputs = validate_then_retarget
+module.generate(argparse.Namespace(
+    directory=Path(directory), baseline=Path(baseline), peer_pid=-1, environment='none', exclude_i18n=False,
+    enabled_snippet=['candidate.kdl'], saved_snippet=[], required_snippet=None, skip_invalid_snippets=False,
+    recover=None, handoff=False, setup=False, systemd_route='no'))
+"""
+        self.base.write_text('prefer-no-csd\n')
+        self.candidate()
+        helper = str(SOURCE / 'Scripts/python/src/niri/session-config.py')
+        for file in (self.baseline, self.wrapper):
+            with self.subTest(file=file.name):
+                inspected, other = self.home / f'inspected-{file.name}', self.home / f'other-{file.name}'
+                inspected.write_text('// Inspected\n')
+                other.write_text('// Edited by the user\n')
+                file.unlink(missing_ok=True)
+                file.symlink_to(inspected)
+                result = self.command('python3', '-B', '-c', driver, helper, str(self.niri),
+                                      str(self.baseline_source), str(file), str(other))
+                self.assertEqual(file.readlink(), other, result.stdout + result.stderr)
+                self.assertEqual(other.read_text(), '// Edited by the user\n')
+
+    def test_recovery_replaces_only_the_lost_publication(self):
+        self.base.write_text('prefer-no-csd\n')
+        (self.snippets / 'saved.kdl').write_text('prefer-no-csd\n')
+        for prior in (True, False):
+            for lost in ('stopped', 'killed'):
+                for file, kind in ((None, ''), (self.baseline, 'edit'), (self.baseline, 'link'),
+                                   (self.wrapper, 'edit'), (self.wrapper, 'link')):
+                    with self.subTest(prior=prior, lost=lost, file=file and file.name, kind=kind):
+                        for path in (self.baseline, self.wrapper):
+                            path.unlink(missing_ok=True)
+                        self.baseline_source.write_text('prefer-no-csd\n')
+                        if prior:
+                            self.assert_ok(self.generate())
+                        self.baseline_source.write_text('hotkey-overlay { skip-at-startup; }\n')
+                        worker = self.open_handoff(self.candidate())
+                        publication = self.event(worker, 'published').get('publication')
+                        if file:
+                            target, edit = self.edit_during_handoff(file, kind)
+                        worker.terminate() if lost == 'stopped' else worker.kill()
+                        worker.communicate(timeout=30)
+                        recover = [f'--recover={json.dumps(publication)}'] if publication else []
+                        result = self.generate('--enabled-snippet=saved.kdl', *recover)
+                        if file:
+                            self.assertEqual(target.read_bytes(), edit, result.stdout + result.stderr)
+                            self.assertEqual(file.is_symlink(), kind == 'link')
+                        if file == self.wrapper:
+                            self.assertIn('the newer file was kept', result.stderr)
+                            continue
+                        self.assert_ok(result)
+                        self.assertIn('saved.kdl', self.wrapper.read_text())
+                        self.assertNotIn('candidate.kdl', self.wrapper.read_text())
+                        if not file:
+                            self.assertEqual(self.baseline.read_bytes(), self.baseline_source.read_bytes())
+                        self.assert_valid()
+
+    def test_cancellation_after_each_replacement_restores_own_files(self):
+        # Stop the worker the moment a managed file has been replaced.
+        driver = """
+import os, runpy, signal, sys
+helper, name = sys.argv[1], os.environ['STOP_AFTER']
+real, stopped = os.replace, []
+def replace(source, target):
+    real(source, target)
+    if os.path.basename(target) == name and not stopped:
+        stopped.append(target)
+        if os.environ.get('NEWER_FILE'):
+            with open(os.environ['NEWER_FILE'], 'w') as stream:
+                stream.write('// Newer external publication\\n')
+        os.kill(os.getpid(), signal.SIGTERM)
+os.replace = replace
+sys.path.insert(0, os.path.dirname(helper))
+sys.argv = sys.argv[1:]
+runpy.run_path(helper, run_name='__main__')
+"""
+        self.base.write_text('prefer-no-csd\n')
+        for prior in (True, False):
+            for stop_after in (self.baseline, self.wrapper):
+                for newer in (None, self.baseline):
+                    with self.subTest(prior=prior, stop_after=stop_after.name, newer=newer):
+                        for path in (self.baseline, self.wrapper):
+                            path.unlink(missing_ok=True)
+                        self.baseline_source.write_text('prefer-no-csd\n')
+                        if prior:
+                            self.assert_ok(self.generate())
+                        previous = {path: path.read_bytes() if prior else None for path in (self.baseline, self.wrapper)}
+                        self.baseline_source.write_text('hotkey-overlay { skip-at-startup; }\n')
+                        self.env['STOP_AFTER'] = stop_after.name
+                        self.env['NEWER_FILE'] = str(newer or '')
+                        worker = self.open_handoff(self.candidate(), driver=driver)
+                        output, error = worker.communicate(timeout=30)
+                        self.assertNotEqual(worker.returncode, 0, output + error)
+                        self.assertNotIn('"published"', output)
+                        if newer:
+                            self.assertEqual(newer.read_text(), '// Newer external publication\n')
+                        for path in previous:
+                            if newer and path in (newer, stop_after):
+                                continue  # Both files are kept as they were at the stop.
+                            current = path.read_bytes() if path.exists() else None
+                            self.assertEqual(current, previous[path], f'{path.name}: {output}{error}')
+                        self.assertEqual([path.name for path in self.niri.glob('.atmosphera-*.kdl')], [])
+
+    def test_unanswered_retirement_never_restores_the_legacy_include(self):
+        # The worker gives up while the caller's removal is still running.
+        driver = """
+import os, select, sys
+helper = sys.argv[1]
+real = select.select
+select.select = lambda read, write, error, seconds=None: ([], [], []) if seconds == 60 else real(read, write, error, seconds)
+import runpy
+sys.path.insert(0, os.path.dirname(helper))
+sys.argv = sys.argv[1:]
+runpy.run_path(helper, run_name='__main__')
+"""
+        self.base.write_text('prefer-no-csd\n')
+        legacy = self.niri / 'atmosphera-i18n.kdl'
+        for prior in (True, False):
+            with self.subTest(prior=prior):
+                legacy.write_text('prefer-no-csd\n')
+                self.wrapper.unlink(missing_ok=True)
+                if prior:
+                    self.assert_ok(self.generate())
+                    self.assertIn(legacy.name, self.wrapper.read_text())
+                worker = self.open_handoff('--exclude-i18n', driver=driver)
+                output, error = worker.communicate(timeout=30)
+                self.assertNotEqual(worker.returncode, 0, output + error)
+                self.assertIn('ended before it was confirmed', output + error)
+                self.assertNotIn(legacy.name, self.wrapper.read_text())
+                legacy.unlink()  # The delayed removal finishes.
+                self.assert_valid()
+
+    def test_refused_retirement_composes_from_files_that_exist(self):
+        self.base.write_text('prefer-no-csd\n')
+        legacy = self.niri / 'atmosphera-i18n.kdl'
+        for prior in (True, False):
+            for removed in (True, False):
+                with self.subTest(prior=prior, removed=removed):
+                    legacy.write_text('prefer-no-csd\n')
+                    self.wrapper.unlink(missing_ok=True)
+                    if prior:
+                        self.assert_ok(self.generate())
+                    worker = self.open_handoff('--exclude-i18n')
+                    self.event(worker, 'published')
+                    self.assertNotIn(legacy.name, self.wrapper.read_text())
+                    if removed:
+                        legacy.unlink()
+                    self.answer(worker, 'rollback')
+                    self.assertTrue(self.event(worker, 'restored')['hasWrapper'])
+                    self.assertEqual(legacy.name in self.wrapper.read_text(), not removed)
+                    self.assert_valid()
+                    worker.communicate('done\n', timeout=30)
 
     def test_first_install_and_rerun(self):
         self.base.write_text('hotkey-overlay { skip-at-startup; }\n')

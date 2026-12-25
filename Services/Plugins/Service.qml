@@ -5,6 +5,7 @@ import Quickshell
 import Quickshell.Io
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import "../../Helpers/SettingsListCommands.js" as Lists
+import "../../Helpers/TranslationInterpolation.js" as TranslationInterpolation
 import "../../Helpers/WallpaperOutput.js" as WallpaperOutput
 import "PluginLifecycle.js" as Lifecycle
 import "PluginLoadReceipt.js" as Receipts
@@ -1023,7 +1024,7 @@ Singleton {
                 if (!synchronous && !accepted && request?.refused)
                   request.refused();
               }
-              detector.withCurrentScreen(detected, true);
+              detector.withCurrentScreen(detected, true, () => detected(null));
               synchronous = false;
               return accepted;
             }
@@ -2765,133 +2766,127 @@ Singleton {
                                                                           }
 
                                                                             // Handle interpolations (e.g., "Hello {name}!")
-                                                                            var result = translation;
-                                                                            for (var placeholder in interpolations) {
-                                                                              var regex = new RegExp('\\{' + placeholder + '\\}', 'g');
-                                                                              result = result.replace(regex, interpolations[placeholder]);
-                                                                            }
+                                                                            return TranslationInterpolation.interpolate(translation, interpolations);
+                                                                          };
 
-                                                                              return result;
-                                                                            };
+                                                                            // ----------------------------------------
+                                                                            // Plural translation function
+                                                                            api.trp = function (key, count, interpolations) {
+                                                                              if (typeof interpolations === 'undefined') {
+                                                                                interpolations = {};
+                                                                              }
 
-                                                                              // ----------------------------------------
-                                                                              // Plural translation function
-                                                                              api.trp = function (key, count, interpolations) {
-                                                                                if (typeof interpolations === 'undefined') {
-                                                                                  interpolations = {};
+                                                                              // Use key for singular, key-plural for plural
+                                                                              const realKey = count === 1 ? key : `${key}-plural`;
+
+                                                                              // Merge interpolations with count
+                                                                              var finalInterpolations = {
+                                                                                'count': count
+                                                                              };
+                                                                                for (var prop in interpolations) {
+                                                                                  finalInterpolations[prop] = interpolations[prop];
                                                                                 }
 
-                                                                                // Use key for singular, key-plural for plural
-                                                                                const realKey = count === 1 ? key : `${key}-plural`;
-
-                                                                                // Merge interpolations with count
-                                                                                var finalInterpolations = {
-                                                                                  'count': count
+                                                                                  // Use tr() to look up the translation
+                                                                                  return api.tr(realKey, finalInterpolations);
                                                                                 };
-                                                                                  for (var prop in interpolations) {
-                                                                                    finalInterpolations[prop] = interpolations[prop];
-                                                                                  }
 
-                                                                                    // Use tr() to look up the translation
-                                                                                    return api.tr(realKey, finalInterpolations);
+                                                                                  // ----------------------------------------
+                                                                                  // Check if translation exists
+                                                                                  api.hasTranslation = function (key) {
+                                                                                    const bundle = api._translationBundle;
+                                                                                    return getNestedProperty(bundle.primary, key) !== undefined || getNestedProperty(bundle.fallback, key) !== undefined;
                                                                                   };
 
-                                                                                    // ----------------------------------------
-                                                                                    // Check if translation exists
-                                                                                    api.hasTranslation = function (key) {
-                                                                                      const bundle = api._translationBundle;
-                                                                                      return getNestedProperty(bundle.primary, key) !== undefined || getNestedProperty(bundle.fallback, key) !== undefined;
-                                                                                    };
+                                                                                    return api;
+                                                                                  }
 
-                                                                                      return api;
+                                                                                    Component {
+                                                                                      id: translationReader
+                                                                                      FileView {
+                                                                                        id: reader
+                                                                                        required property var finished
+                                                                                        printErrors: false
+                                                                                        onLoaded: {
+                                                                                          let value = null;
+                                                                                          try {
+                                                                                            const parsed = JSON.parse(reader.text());
+                                                                                            if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
+                                                                                              value = parsed;
+                                                                                          } catch (error) {
+                                                                                            Logger.w("PluginService", "Failed to parse plugin translations:", reader.path);
+                                                                                          }
+                                                                                          complete(value);
+                                                                                        }
+                                                                                        onLoadFailed: complete(null)
+
+                                                                                        function complete(value) {
+                                                                                          const deliver = reader.finished;
+                                                                                          reader.destroy();
+                                                                                          deliver(value);
+                                                                                        }
+                                                                                      }
                                                                                     }
 
-                                                                                      Component {
-                                                                                        id: translationReader
-                                                                                        FileView {
-                                                                                          id: reader
-                                                                                          required property var finished
-                                                                                          printErrors: false
-                                                                                          onLoaded: {
-                                                                                            let value = null;
-                                                                                            try {
-                                                                                              const parsed = JSON.parse(reader.text());
-                                                                                              if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
-                                                                                                value = parsed;
-                                                                                            } catch (error) {
-                                                                                              Logger.w("PluginService", "Failed to parse plugin translations:", reader.path);
-                                                                                            }
-                                                                                            complete(value);
-                                                                                          }
-                                                                                          onLoadFailed: complete(null)
+                                                                                    function _readPluginTranslation(pluginId, pluginDir, language, callback) {
+                                                                                      const reader = translationReader.createObject(root, {
+                                                                                                                                      finished: callback
+                                                                                                                                    });
+                                                                                      reader.path = Registry.pluginFilePath(pluginId, "i18n/" + language + ".json", pluginDir);
+                                                                                    }
 
-                                                                                          function complete(value) {
-                                                                                            const deliver = reader.finished;
-                                                                                            reader.destroy();
-                                                                                            deliver(value);
-                                                                                          }
+                                                                                    function _readPluginTranslationBundle(pluginId, pluginDir, language, callback, current = null) {
+                                                                                      root._readPluginTranslation(pluginId, pluginDir, language, function (primary) {
+                                                                                        if (current && !current())
+                                                                                          return;
+                                                                                        function finish(fallback) {
+                                                                                          callback({
+                                                                                                     primary: primary || {},
+                                                                                                     fallback: fallback || {},
+                                                                                                     language: language
+                                                                                                   }, primary !== null);
                                                                                         }
-                                                                                      }
+                                                                                        if (language === "en")
+                                                                                          finish(null);
+                                                                                        else
+                                                                                          root._readPluginTranslation(pluginId, pluginDir, "en", finish);
+                                                                                      });
+                                                                                    }
 
-                                                                                      function _readPluginTranslation(pluginId, pluginDir, language, callback) {
-                                                                                        const reader = translationReader.createObject(root, {
-                                                                                                                                        finished: callback
-                                                                                                                                      });
-                                                                                        reader.path = Registry.pluginFilePath(pluginId, "i18n/" + language + ".json", pluginDir);
+                                                                                    function _refreshPluginTranslations(pluginId, fromWatcher) {
+                                                                                      const plugin = root.loadedPlugins[pluginId];
+                                                                                      const api = plugin?.api;
+                                                                                      if (!api || root._retiringPlugins[pluginId])
+                                                                                        return false;
+                                                                                      const language = I18n.langCode;
+                                                                                      const request = {};
+                                                                                      root._translationRequests[pluginId] = request;
+                                                                                      function current() {
+                                                                                        return root.loadedPlugins[pluginId] === plugin && plugin.api === api && !root._retiringPlugins[pluginId] && root._translationRequests[pluginId] === request && I18n.langCode === language;
                                                                                       }
-
-                                                                                      function _readPluginTranslationBundle(pluginId, pluginDir, language, callback, current = null) {
-                                                                                        root._readPluginTranslation(pluginId, pluginDir, language, function (primary) {
-                                                                                          if (current && !current())
-                                                                                            return;
-                                                                                          function finish(fallback) {
-                                                                                            callback({
-                                                                                                       primary: primary || {},
-                                                                                                       fallback: fallback || {},
-                                                                                                       language: language
-                                                                                                     }, primary !== null);
-                                                                                          }
-                                                                                          if (language === "en")
-                                                                                            finish(null);
-                                                                                          else
-                                                                                            root._readPluginTranslation(pluginId, pluginDir, "en", finish);
-                                                                                        });
-                                                                                      }
-
-                                                                                      function _refreshPluginTranslations(pluginId, fromWatcher) {
-                                                                                        const plugin = root.loadedPlugins[pluginId];
-                                                                                        const api = plugin?.api;
-                                                                                        if (!api || root._retiringPlugins[pluginId])
-                                                                                          return false;
-                                                                                        const language = I18n.langCode;
-                                                                                        const request = {};
-                                                                                        root._translationRequests[pluginId] = request;
-                                                                                        function current() {
-                                                                                          return root.loadedPlugins[pluginId] === plugin && plugin.api === api && !root._retiringPlugins[pluginId] && root._translationRequests[pluginId] === request && I18n.langCode === language;
+                                                                                      root._readPluginTranslationBundle(pluginId, api.pluginDir, language, function (bundle, primaryLoaded) {
+                                                                                        if (!current())
+                                                                                          return;
+                                                                                        api._translationBundle = bundle;
+                                                                                        if (!current())
+                                                                                          return;
+                                                                                        api.translationVersion++;
+                                                                                        if (fromWatcher && primaryLoaded && current()) {
+                                                                                          ToastService.showNotice(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.translations-reloaded", {
+                                                                                                                                                             name: plugin.manifest.name || pluginId
+                                                                                                                                                           }));
                                                                                         }
-                                                                                        root._readPluginTranslationBundle(pluginId, api.pluginDir, language, function (bundle, primaryLoaded) {
-                                                                                          if (!current())
-                                                                                            return;
-                                                                                          api._translationBundle = bundle;
-                                                                                          if (!current())
-                                                                                            return;
-                                                                                          api.translationVersion++;
-                                                                                          if (fromWatcher && primaryLoaded && current()) {
-                                                                                            ToastService.showNotice(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.translations-reloaded", {
-                                                                                                                                                               name: plugin.manifest.name || pluginId
-                                                                                                                                                             }));
-                                                                                          }
-                                                                                        }, current);
-                                                                                        return true;
-                                                                                      }
+                                                                                      }, current);
+                                                                                      return true;
+                                                                                    }
 
-                                                                                      // Load the plugin's shared state (<stateDir>plugins/<key>/state.json). A missing
-                                                                                      // file is an empty state. A file that is not a JSON object is renamed to
-                                                                                      // state.json.corrupt-<ms> (kept, not deleted) and the state starts empty. The
-                                                                                      // rename finishes before the callback, so a save cannot race it.
-                                                                                      function loadPluginState(pluginId, callback) {
-                                                                                        var stateFile = Registry.getPluginStateFile(pluginId);
-                                                                                        var readProcess = Qt.createQmlObject(`
+                                                                                    // Load the plugin's shared state (<stateDir>plugins/<key>/state.json). A missing
+                                                                                    // file is an empty state. A file that is not a JSON object is renamed to
+                                                                                    // state.json.corrupt-<ms> (kept, not deleted) and the state starts empty. The
+                                                                                    // rename finishes before the callback, so a save cannot race it.
+                                                                                    function loadPluginState(pluginId, callback) {
+                                                                                      var stateFile = Registry.getPluginStateFile(pluginId);
+                                                                                      var readProcess = Qt.createQmlObject(`
       import QtQuick
       import Quickshell.Io
       Process {
@@ -2900,125 +2895,125 @@ Singleton {
       }
     `, root, "ReadState_" + Math.random().toString(36).substr(2, 9));
 
-                                                                                        readProcess.exited.connect(function (exitCode) {
-                                                                                          var text = readProcess.stdout.text;
-                                                                                          readProcess.destroy();
-                                                                                          if (exitCode !== 0) {
-                                                                                            // No state yet (first run)
-                                                                                            callback({});
-                                                                                            return;
-                                                                                          }
-                                                                                          var parsed = null;
-                                                                                          try {
-                                                                                            parsed = JSON.parse(text);
-                                                                                          } catch (e) {
-                                                                                            parsed = null;
-                                                                                          }
-                                                                                          if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
-                                                                                            callback(parsed);
-                                                                                            return;
-                                                                                          }
+                                                                                      readProcess.exited.connect(function (exitCode) {
+                                                                                        var text = readProcess.stdout.text;
+                                                                                        readProcess.destroy();
+                                                                                        if (exitCode !== 0) {
+                                                                                          // No state yet (first run)
+                                                                                          callback({});
+                                                                                          return;
+                                                                                        }
+                                                                                        var parsed = null;
+                                                                                        try {
+                                                                                          parsed = JSON.parse(text);
+                                                                                        } catch (e) {
+                                                                                          parsed = null;
+                                                                                        }
+                                                                                        if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+                                                                                          callback(parsed);
+                                                                                          return;
+                                                                                        }
 
-                                                                                          var corruptFile = stateFile + ".corrupt-" + Date.now();
-                                                                                          Logger.w("PluginService", "Plugin state file is corrupt, starting empty; kept as", corruptFile, "for", pluginId);
-                                                                                          var moveProcess = Qt.createQmlObject(`
+                                                                                        var corruptFile = stateFile + ".corrupt-" + Date.now();
+                                                                                        Logger.w("PluginService", "Plugin state file is corrupt, starting empty; kept as", corruptFile, "for", pluginId);
+                                                                                        var moveProcess = Qt.createQmlObject(`
         import QtQuick
         import Quickshell.Io
         Process {
           command: ["mv", "${stateFile}", "${corruptFile}"]
         }
       `, root, "MoveState_" + Math.random().toString(36).substr(2, 9));
-                                                                                          moveProcess.exited.connect(function () {
-                                                                                            moveProcess.destroy();
-                                                                                            callback({});
-                                                                                          });
-                                                                                          moveProcess.running = true;
+                                                                                        moveProcess.exited.connect(function () {
+                                                                                          moveProcess.destroy();
+                                                                                          callback({});
                                                                                         });
+                                                                                        moveProcess.running = true;
+                                                                                      });
 
-                                                                                        readProcess.running = true;
-                                                                                      }
+                                                                                      readProcess.running = true;
+                                                                                    }
 
-                                                                                      // Save the plugin's shared state atomically: write a temp file, then rename it
-                                                                                      // over state.json. The directory is created here, on first write.
-                                                                                      function savePluginState(pluginId, state) {
-                                                                                        var stateFile = Registry.getPluginStateFile(pluginId);
-                                                                                        var stateDirPath = stateFile.substring(0, stateFile.lastIndexOf('/'));
-                                                                                        var tempFile = stateFile + ".tmp-" + Math.random().toString(36).substr(2, 9);
-                                                                                        var delimiter = "PLUGIN_STATE_EOF_" + Math.random().toString(36).substr(2, 9);
-                                                                                        var quote = function (path) {
-                                                                                          return "'" + path.replace(/'/g, "'\\''") + "'";
-                                                                                        };
+                                                                                    // Save the plugin's shared state atomically: write a temp file, then rename it
+                                                                                    // over state.json. The directory is created here, on first write.
+                                                                                    function savePluginState(pluginId, state) {
+                                                                                      var stateFile = Registry.getPluginStateFile(pluginId);
+                                                                                      var stateDirPath = stateFile.substring(0, stateFile.lastIndexOf('/'));
+                                                                                      var tempFile = stateFile + ".tmp-" + Math.random().toString(36).substr(2, 9);
+                                                                                      var delimiter = "PLUGIN_STATE_EOF_" + Math.random().toString(36).substr(2, 9);
+                                                                                      var quote = function (path) {
+                                                                                        return "'" + path.replace(/'/g, "'\\''") + "'";
+                                                                                      };
 
-                                                                                        // The heredoc body follows the first line; the rename runs only if the write succeeded
-                                                                                        var writeCmd = "mkdir -p " + quote(stateDirPath) + " && cat > " + quote(tempFile) + " << '" + delimiter + "' && mv -f " + quote(tempFile) + " " + quote(stateFile) + "\n" + JSON.stringify(state || {}, null, 2) + "\n" + delimiter + "\n";
+                                                                                      // The heredoc body follows the first line; the rename runs only if the write succeeded
+                                                                                      var writeCmd = "mkdir -p " + quote(stateDirPath) + " && cat > " + quote(tempFile) + " << '" + delimiter + "' && mv -f " + quote(tempFile) + " " + quote(stateFile) + "\n" + JSON.stringify(state || {}, null, 2) + "\n" + delimiter + "\n";
 
-                                                                                        Logger.d("PluginService", "Saving plugin state to:", stateFile);
-                                                                                        Quickshell.execDetached(["sh", "-c", writeCmd]);
-                                                                                      }
+                                                                                      Logger.d("PluginService", "Saving plugin state to:", stateFile);
+                                                                                      Quickshell.execDetached(["sh", "-c", writeCmd]);
+                                                                                    }
 
-                                                                                      // Selected plugin-level editor. No runtime API or file changes until Apply;
-                                                                                      // loading/unloading a different API invalidates the original capture.
-                                                                                      // Read facts for the plugin-level field handles, taken at the same settled
-                                                                                      // generation as the draft baseline. The lower level is revealed only by the
-                                                                                      // native staged removal, never by a manifest literal copied here.
-                                                                                      function captureSharedSettingsFields(api) {
-                                                                                        var scope = api ? api.settingsHandle : null;
-                                                                                        if (!scope || !api.settingsOwner || api.settingsOwner.closed || root.getPluginAPI(api.pluginId) !== api)
+                                                                                    // Selected plugin-level editor. No runtime API or file changes until Apply;
+                                                                                    // loading/unloading a different API invalidates the original capture.
+                                                                                    // Read facts for the plugin-level field handles, taken at the same settled
+                                                                                    // generation as the draft baseline. The lower level is revealed only by the
+                                                                                    // native staged removal, never by a manifest literal copied here.
+                                                                                    function captureSharedSettingsFields(api) {
+                                                                                      var scope = api ? api.settingsHandle : null;
+                                                                                      if (!scope || !api.settingsOwner || api.settingsOwner.closed || root.getPluginAPI(api.pluginId) !== api)
+                                                                                        return null;
+                                                                                      var fields = Object.create(null);
+                                                                                      var generations = Object.create(null);
+                                                                                      for (var key of api.settingsOwner.store.settingsKeys) {
+                                                                                        var info = scope.info([key]);
+                                                                                        if (!Lists.settled(info))
                                                                                           return null;
-                                                                                        var fields = Object.create(null);
-                                                                                        var generations = Object.create(null);
-                                                                                        for (var key of api.settingsOwner.store.settingsKeys) {
-                                                                                          var info = scope.info([key]);
-                                                                                          if (!Lists.settled(info))
-                                                                                            return null;
-                                                                                          generations[key] = info.publicationGeneration;
-                                                                                          fields[key] = {
-                                                                                            inheritedPresent: false,
-                                                                                            overridden: info.present === true && !!info.route && info.layerId === info.route.layerId && info.sourceId === info.route.sourceId
-                                                                                          };
-                                                                                        }
-                                                                                        return {
-                                                                                          fields: fields,
-                                                                                          current: function () {
-                                                                                            return root.getPluginAPI(api.pluginId) === api && !!api.settingsOwner && !api.settingsOwner.closed && api.settingsHandle === scope && Object.keys(generations).every(function (key) {
-                                                                                              var now = scope.info([key]);
-                                                                                              return Lists.settled(now) && now.publicationGeneration === generations[key];
-                                                                                            });
-                                                                                          }
+                                                                                        generations[key] = info.publicationGeneration;
+                                                                                        fields[key] = {
+                                                                                          inheritedPresent: false,
+                                                                                          overridden: info.present === true && !!info.route && info.layerId === info.route.layerId && info.sourceId === info.route.sourceId
                                                                                         };
                                                                                       }
-
-                                                                                      function createPluginSettingsEditor(pluginId, api, fieldIntent) {
-                                                                                        if (!api || !api.settingsHandle || root.getPluginAPI(pluginId) !== api)
-                                                                                          return null;
-                                                                                        var capture = fieldIntent === true ? captureSharedSettingsFields(api) : null;
-                                                                                        if (fieldIntent === true && !capture)
-                                                                                          return null;
-                                                                                        var fields = api.settingsOwner.store.settingsKeys;
-                                                                                        var writable = fields.length !== 0;
-                                                                                        var handle;
-                                                                                        // Informational pages own a native read-only view, not an empty draft.
-                                                                                        try {
-                                                                                          handle = writable ? api.settingsHandle.draft() : api.settingsHandle.scope([], false);
-                                                                                        } catch (error) {
-                                                                                          return null;
+                                                                                      return {
+                                                                                        fields: fields,
+                                                                                        current: function () {
+                                                                                          return root.getPluginAPI(api.pluginId) === api && !!api.settingsOwner && !api.settingsOwner.closed && api.settingsHandle === scope && Object.keys(generations).every(function (key) {
+                                                                                            var now = scope.info([key]);
+                                                                                            return Lists.settled(now) && now.publicationGeneration === generations[key];
+                                                                                          });
                                                                                         }
-                                                                                        if (!handle)
-                                                                                          return null;
-                                                                                        var editor = preferenceEditorFactory.createObject(root, {
-                                                                                                                                            fields: fields,
-                                                                                                                                            writable: writable,
-                                                                                                                                            inputScope: api.settingsHandle
-                                                                                                                                          });
-                                                                                        root.retainPluginEditor(editor, api);
-                                                                                        editor.fieldCapture = capture;
-                                                                                        editor.attach(handle);
-                                                                                        return editor;
-                                                                                      }
+                                                                                      };
+                                                                                    }
 
-                                                                                      // Load manifest from file
-                                                                                      function loadManifest(manifestPath, callback) {
-                                                                                        var readProcess = Qt.createQmlObject(`
+                                                                                    function createPluginSettingsEditor(pluginId, api, fieldIntent) {
+                                                                                      if (!api || !api.settingsHandle || root.getPluginAPI(pluginId) !== api)
+                                                                                        return null;
+                                                                                      var capture = fieldIntent === true ? captureSharedSettingsFields(api) : null;
+                                                                                      if (fieldIntent === true && !capture)
+                                                                                        return null;
+                                                                                      var fields = api.settingsOwner.store.settingsKeys;
+                                                                                      var writable = fields.length !== 0;
+                                                                                      var handle;
+                                                                                      // Informational pages own a native read-only view, not an empty draft.
+                                                                                      try {
+                                                                                        handle = writable ? api.settingsHandle.draft() : api.settingsHandle.scope([], false);
+                                                                                      } catch (error) {
+                                                                                        return null;
+                                                                                      }
+                                                                                      if (!handle)
+                                                                                        return null;
+                                                                                      var editor = preferenceEditorFactory.createObject(root, {
+                                                                                                                                          fields: fields,
+                                                                                                                                          writable: writable,
+                                                                                                                                          inputScope: api.settingsHandle
+                                                                                                                                        });
+                                                                                      root.retainPluginEditor(editor, api);
+                                                                                      editor.fieldCapture = capture;
+                                                                                      editor.attach(handle);
+                                                                                      return editor;
+                                                                                    }
+
+                                                                                    // Load manifest from file
+                                                                                    function loadManifest(manifestPath, callback) {
+                                                                                      var readProcess = Qt.createQmlObject(`
       import QtQuick
       import Quickshell.Io
       Process {
@@ -3027,850 +3022,850 @@ Singleton {
       }
     `, root, "ReadManifest_" + Date.now());
 
-                                                                                        readProcess.exited.connect(function (exitCode) {
-                                                                                          if (exitCode === 0) {
-                                                                                            try {
-                                                                                              var manifest = JSON.parse(readProcess.stdout.text);
-                                                                                              callback(true, manifest);
-                                                                                            } catch (e) {
-                                                                                              Logger.e("PluginService", "Failed to parse manifest:", e);
-                                                                                              callback(false, null);
-                                                                                            }
-                                                                                          } else {
-                                                                                            Logger.e("PluginService", "Failed to read manifest at:", manifestPath);
+                                                                                      readProcess.exited.connect(function (exitCode) {
+                                                                                        if (exitCode === 0) {
+                                                                                          try {
+                                                                                            var manifest = JSON.parse(readProcess.stdout.text);
+                                                                                            callback(true, manifest);
+                                                                                          } catch (e) {
+                                                                                            Logger.e("PluginService", "Failed to parse manifest:", e);
                                                                                             callback(false, null);
                                                                                           }
-
-                                                                                          readProcess.destroy();
-                                                                                        });
-
-                                                                                        readProcess.running = true;
-                                                                                      }
-
-                                                                                      function findAvailablePlugin(key) {
-                                                                                        return root.availablePlugins.find(row => row.key === key) || null;
-                                                                                      }
-
-                                                                                      // IPC selectors round-trip without changing the Registry's install keys.
-                                                                                      // No source uses the reserved "local" qualifier.
-                                                                                      function _pluginTargetSelector(key) {
-                                                                                        return key.includes(":") ? key : "local:" + key;
-                                                                                      }
-
-                                                                                      function resolvePluginTarget(id, includeAvailable, includePendingUninstalls = false) {
-                                                                                        const candidates = new Set(Registry.getAllInstalledPluginIds());
-                                                                                        if (includePendingUninstalls) {
-                                                                                          for (const key of Registry.getPendingPluginUninstalls())
-                                                                                            candidates.add(key);
+                                                                                        } else {
+                                                                                          Logger.e("PluginService", "Failed to read manifest at:", manifestPath);
+                                                                                          callback(false, null);
                                                                                         }
-                                                                                        if (includeAvailable) {
-                                                                                          for (const row of root.availablePlugins)
-                                                                                            candidates.add(row.key);
-                                                                                        }
-                                                                                        const exact = id.includes(":");
-                                                                                        const matches = Array.from(candidates).filter(key => exact ? root._pluginTargetSelector(key) === id : Registry.parseCompositeKey(key).pluginId === id);
+
+                                                                                        readProcess.destroy();
+                                                                                      });
+
+                                                                                      readProcess.running = true;
+                                                                                    }
+
+                                                                                    function findAvailablePlugin(key) {
+                                                                                      return root.availablePlugins.find(row => row.key === key) || null;
+                                                                                    }
+
+                                                                                    // IPC selectors round-trip without changing the Registry's install keys.
+                                                                                    // No source uses the reserved "local" qualifier.
+                                                                                    function _pluginTargetSelector(key) {
+                                                                                      return key.includes(":") ? key : "local:" + key;
+                                                                                    }
+
+                                                                                    function resolvePluginTarget(id, includeAvailable, includePendingUninstalls = false) {
+                                                                                      const candidates = new Set(Registry.getAllInstalledPluginIds());
+                                                                                      if (includePendingUninstalls) {
+                                                                                        for (const key of Registry.getPendingPluginUninstalls())
+                                                                                          candidates.add(key);
+                                                                                      }
+                                                                                      if (includeAvailable) {
+                                                                                        for (const row of root.availablePlugins)
+                                                                                          candidates.add(row.key);
+                                                                                      }
+                                                                                      const exact = id.includes(":");
+                                                                                      const matches = Array.from(candidates).filter(key => exact ? root._pluginTargetSelector(key) === id : Registry.parseCompositeKey(key).pluginId === id);
+                                                                                      return {
+                                                                                        key: matches.length === 1 ? matches[0] : null,
+                                                                                        choices: matches.length > 1 ? matches.map(key => root._pluginTargetSelector(key)).sort() : []
+                                                                                      };
+                                                                                    }
+
+                                                                                    function listPluginTargets() {
+                                                                                      const installed = Registry.getAllInstalledPluginIds();
+                                                                                      return installed.map(key => {
+                                                                                        const manifest = Registry.getPluginManifest(key);
                                                                                         return {
-                                                                                          key: matches.length === 1 ? matches[0] : null,
-                                                                                          choices: matches.length > 1 ? matches.map(key => root._pluginTargetSelector(key)).sort() : []
+                                                                                          id: root._pluginTargetSelector(key),
+                                                                                          name: manifest.name || "",
+                                                                                          version: manifest.version || "",
+                                                                                          enabled: Registry.isPluginEnabled(key),
+                                                                                          downloaded: true
                                                                                         };
-                                                                                      }
-
-                                                                                      function listPluginTargets() {
-                                                                                        const installed = Registry.getAllInstalledPluginIds();
-                                                                                        return installed.map(key => {
-                                                                                          const manifest = Registry.getPluginManifest(key);
-                                                                                          return {
-                                                                                            id: root._pluginTargetSelector(key),
-                                                                                            name: manifest.name || "",
-                                                                                            version: manifest.version || "",
-                                                                                            enabled: Registry.isPluginEnabled(key),
-                                                                                            downloaded: true
-                                                                                          };
-                                                                                        }).concat(root.availablePlugins.filter(row => !row.downloaded).map(row => ({
-                                                                                          id: root._pluginTargetSelector(row.key),
-                                                                                          name: row.name || "",
-                                                                                          version: row.version || "",
-                                                                                          enabled: row.enabled,
-                                                                                          downloaded: row.downloaded
-                                                                                        })));
-                                                                                      }
-
-                                                                                        // Startup can notify/auto-update; a manual action always requests freshness.
-                                                                                        property bool _isStartupCheck: false
-
-                                                                                        function checkForUpdates() {
-                                                                                        root.updateCheckResult = null;
-                                                                                        root.refreshAvailablePlugins(true);
-                                                                                      }
-
-                                                                                        // Perform the actual update check
-                                                                                        function performUpdateCheck() {
-                                                                                        var updates = {};
-                                                                                        var pendingUpdates = {};
-                                                                                        var installedIds = Registry.getAllInstalledPluginIds();
-
-                                                                                        Logger.d("PluginService", "Checking", installedIds.length, "installed plugins against", root.availablePlugins.length, "available plugins");
-
-                                                                                        for (var i = 0; i < installedIds.length; i++) {
-                                                                                        var pluginId = installedIds[i];
-                                                                                        if (Registry.unsupportedPlugins[pluginId])
-                                                                                        continue;
-                                                                                        var installedManifest = Registry.getPluginManifest(pluginId);
-                                                                                        var availablePlugin = findAvailablePlugin(pluginId);
-
-                                                                                        if (installedManifest && availablePlugin) {
-                                                                                        var currentVersion = installedManifest.version;
-                                                                                        var availableVersion = availablePlugin.version;
-
-                                                                                        Logger.d("PluginService", "Comparing", pluginId + ":", currentVersion, "vs", availableVersion);
-
-                                                                                        // Compare versions
-                                                                                        if (compareVersions(availableVersion, currentVersion) > 0) {
-                                                                                        // Check if the available version is compatible via the single gate.
-                                                                                        // Pending records carry track + requiredVersion for messaging.
-                                                                                        var availCompat = root.checkPluginCompatibility(availablePlugin);
-                                                                                        if (!availCompat.compatible) {
-                                                                                        Logger.d("PluginService", "Pending update for", pluginId + ": requires", availCompat.track, "v" + availCompat.requiredVersion);
-                                                                                        pendingUpdates[pluginId] = {
-                                                                                        currentVersion: currentVersion,
-                                                                                        availableVersion: availableVersion,
-                                                                                        track: availCompat.track,
-                                                                                        requiredVersion: availCompat.requiredVersion
-                                                                                      };
-                                                                                        continue;
-                                                                                      }
-
-                                                                                        updates[pluginId] = {
-                                                                                        currentVersion: currentVersion,
-                                                                                        availableVersion: availableVersion
-                                                                                      };
-                                                                                        Logger.i("PluginService", "Update available for", pluginId + ":", currentVersion, "→", availableVersion);
-                                                                                      }
-                                                                                      } else if (installedManifest && !availablePlugin) {
-                                                                                        Logger.d("PluginService", "Plugin", pluginId, "not found in available plugins (might be from disabled source)");
-                                                                                      }
-                                                                                      }
-
-                                                                                        root.pluginUpdates = updates;
-                                                                                        root.pluginUpdatesPending = pendingUpdates;
-                                                                                        var updateCount = Object.keys(updates).length;
-                                                                                        var pendingCount = Object.keys(pendingUpdates).length;
-                                                                                        var updatesDescription = Object.keys(updates).map(function (pluginId) {
-                                                                                        return pluginId + ": " + updates[pluginId].currentVersion + " → " + updates[pluginId].availableVersion;
-                                                                                      }).join("\n");
-
-                                                                                        if (updateCount > 0) {
-                                                                                        Logger.i("PluginService", updateCount, "plugin update(s) available");
-
-                                                                                        if (Settings.data.plugins.notifyUpdates) {
-                                                                                        ToastService.showNotice(I18n.tr("panels.plugins.title"), I18n.trp("panels.plugins.update-available", updateCount) + "\n\n" + updatesDescription, "plugin", 5000, I18n.tr("panels.plugins.open-plugins-tab"), function () {
-                                                                                        // Open settings panel to Plugins tab on the screen where the cursor is
-                                                                                        if (root.screenDetector) {
-                                                                                        root.screenDetector.withCurrentScreen(function (screen) {
-                                                                                        var panel = PanelService.getPanel("settingsPanel", screen);
-                                                                                        if (panel) {
-                                                                                        panel.requestedTab = SettingsPanel.Tab.Plugins;
-                                                                                        panel.open();
-                                                                                      }
-                                                                                      });
-                                                                                      } else {
-                                                                                        // Fallback to primary screen if screen detector is not available
-                                                                                        var panel = PanelService.getPanel("settingsPanel", Quickshell.screens[0]);
-                                                                                        if (panel) {
-                                                                                        panel.requestedTab = SettingsPanel.Tab.Plugins;
-                                                                                        panel.open();
-                                                                                      }
-                                                                                      }
-                                                                                      });
-                                                                                      }
-                                                                                      } else if (pendingCount > 0) {
-                                                                                        Logger.i("PluginService", pendingCount, "plugin update(s) pending (require newer Noctalia)");
-                                                                                      } else {
-                                                                                        Logger.i("PluginService", "All installed plugins are up to date");
-                                                                                      }
-
-                                                                                        // Auto-update on startup if enabled
-                                                                                        if (root._isStartupCheck && Settings.data.plugins.autoUpdate && updateCount > 0) {
-                                                                                        Logger.i("PluginService", "Auto-updating", updateCount, "plugin(s)");
-                                                                                        updateAllPlugins();
-                                                                                      }
-
-                                                                                        root._isStartupCheck = false;
-                                                                                      }
-
-                                                                                        property bool updatingAllPlugins: false
-
-                                                                                        // Both Settings and startup run independent source lanes. All network work
-                                                                                        // for a lane settles before it can start replacing any of its plugins.
-                                                                                        function updateAllPlugins(callback) {
-                                                                                        if (root.updatingAllPlugins)
-                                                                                        return false;
-                                                                                        root.updatingAllPlugins = true;
-                                                                                        const pluginIds = Object.keys(root.pluginUpdates);
-                                                                                        const statuses = [];
-                                                                                        const report = Registry.beginStoreOperation("update-all", "");
-                                                                                        const bySource = new Map();
-                                                                                        function finish() {
-                                                                                        const summary = OperationReporter.batchSummary(statuses);
-                                                                                        root.updatingAllPlugins = false;
-                                                                                        OperationReporter.report(report, {
-                                                                                        ok: summary.failed === 0,
-                                                                                        code: summary.failed ? "batch-partial" : "ok",
-                                                                                        phase: "complete",
-                                                                                        detail: JSON.stringify(summary)
-                                                                                      });
-                                                                                        if (summary.failed)
-                                                                                        ToastService.showError(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.update-all-summary", summary));
-                                                                                        else
-                                                                                        ToastService.showNotice(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.update-all-summary", summary));
-                                                                                        if (callback)
-                                                                                        callback(summary);
-                                                                                      }
-                                                                                        function settle(status) {
-                                                                                        statuses.push(status);
-                                                                                        if (statuses.length === pluginIds.length)
-                                                                                        finish();
-                                                                                      }
-                                                                                        for (const key of pluginIds) {
-                                                                                        const row = root.findAvailablePlugin(key);
-                                                                                        if (!row) {
-                                                                                        root._refusePluginOperation(key, "update", "not-found", function (_success, _presentation, result) {
-                                                                                        settle(result.status);
-                                                                                      });
-                                                                                        continue;
-                                                                                      }
-                                                                                        const url = row.source.url;
-                                                                                        const laneKey = JSON.stringify([url, row.snapshot]);
-                                                                                        if (!bySource.has(laneKey))
-                                                                                        bySource.set(laneKey, {
-                                                                                        source: row.source,
-                                                                                        snapshot: row.snapshot,
-                                                                                        rows: []
-                                                                                      });
-                                                                                        bySource.get(laneKey).rows.push(row);
-                                                                                      }
-                                                                                        if (!pluginIds.length)
-                                                                                        finish();
-                                                                                        else
-                                                                                        bySource.forEach(lane => root._updateSourceLane(lane, settle));
-                                                                                        return true;
-                                                                                      }
-
-                                                                                        function _updateSourceLane(lane, settle) {
-                                                                                        const source = lane.source;
-                                                                                        const pending = new Map();
-                                                                                        for (const {
-                                                                                        key,
-                                                                                        version
-                                                                                      } of lane.rows) {
-                                                                                        const resume = callback => pending.set(key, callback);
-                                                                                        root._requestPluginReplacement(key, "update", source.url, function (result) {
-                                                                                        settle(result.status);
-                                                                                        if (pending.delete(key))
-                                                                                        Qt.callLater(updateNext);
-                                                                                      }, null, lane.snapshot, resume, version);
-                                                                                      }
-                                                                                        if (!pending.size)
-                                                                                        return;
-                                                                                        let rows = [];
-                                                                                        function updateNext() {
-                                                                                        const row = rows.shift();
-                                                                                        if (row)
-                                                                                        pending.get(row.key)(row.outcome, null);
-                                                                                      }
-                                                                                        const report = Registry.beginSourceStoreOperation("update-source", source.url);
-                                                                                        Registry.stagePluginSource(source.url, lane.snapshot, Array.from(pending.keys()), function (staged, error, outcome) {
-                                                                                        const presentation = OperationReporter.report(report, outcome);
-                                                                                        if (error) {
-                                                                                        root._reportPluginOperationFailure(source.name, presentation);
-                                                                                        pending.forEach(resume => resume(null, presentation));
-                                                                                        return;
-                                                                                      }
-                                                                                        rows = staged;
-                                                                                        updateNext();
-                                                                                      }, report);
-                                                                                      }
-
-                                                                                        // Simple version comparison (semantic versioning x.y.z)
-                                                                                        // Compare two PLUGIN MANIFEST versions. Both operands must be clean "x.y.z" —
-                                                                                        // guaranteed by Registry.validateManifest (/^\d+\.\d+\.\d+$/). Do NOT pass
-                                                                                        // shell/product versions: those come from git describe or the packaged VERSION file,
-                                                                                        // may carry a "v" prefix or git metadata, and `parseInt(x) || 0` silently substitutes
-                                                                                        // 0 for the unparseable segment. Use Version.compareVersions for those.
-                                                                                        function compareVersions(a, b) {
-                                                                                        var aParts = a.split('.').map(function (x) {
-                                                                                        return parseInt(x) || 0;
-                                                                                      });
-                                                                                        var bParts = b.split('.').map(function (x) {
-                                                                                        return parseInt(x) || 0;
-                                                                                      });
-
-                                                                                        for (var i = 0; i < 3; i++) {
-                                                                                        var aNum = aParts[i] || 0;
-                                                                                        var bNum = bParts[i] || 0;
-                                                                                        if (aNum > bNum)
-                                                                                        return 1;
-                                                                                        if (aNum < bNum)
-                                                                                        return -1;
-                                                                                      }
-                                                                                        return 0;
-                                                                                      }
-
-                                                                                        // Update a plugin to the latest version
-                                                                                        function updatePlugin(pluginId, callback) {
-                                                                                        var availablePlugin = findAvailablePlugin(pluginId);
-                                                                                        if (!availablePlugin) {
-                                                                                        return root._refusePluginOperation(pluginId, "update", "not-found", callback);
-                                                                                      }
-                                                                                        return root._requestPluginReplacement(pluginId, "update", availablePlugin.source.url, function (result) {
-                                                                                        if (typeof callback === "function")
-                                                                                        callback(result.status === "completed", result.status === "completed" ? null : result.presentation, result);
-                                                                                      }, null, availablePlugin.snapshot, null, availablePlugin.version);
-                                                                                      }
-
-                                                                                        function rollbackPlugin(pluginId) {
-                                                                                        if (!Registry.previousVersions[pluginId])
-                                                                                        return false;
-                                                                                        return root._requestPluginReplacement(pluginId, "rollback", null, null);
-                                                                                      }
-
-                                                                                        // Presentations own their close/dirty policy; a replacement waits until
-                                                                                        // each host releases its presentation before tearing down runtime APIs.
-                                                                                        property var _pluginPresentations: Object.create(null)
-
-                                                                                        function canPresentPlugin(pluginId) {
-                                                                                        return !root._retiringPlugins[pluginId] && !root._pluginReplacements[pluginId] && !!root.getPluginAPI(pluginId);
-                                                                                      }
-
-                                                                                        function registerPluginPresentation(pluginId, close) {
-                                                                                        if (!root.canPresentPlugin(pluginId))
-                                                                                        return null;
-                                                                                        var list = root._pluginPresentations[pluginId] || (root._pluginPresentations[pluginId] = []);
-                                                                                        list.push(close);
-                                                                                        return function () {
-                                                                                        var i = list.indexOf(close);
-                                                                                        if (i >= 0)
-                                                                                        list.splice(i, 1);
-                                                                                        if (!list.length) {
-                                                                                        delete root._pluginPresentations[pluginId];
-                                                                                        const op = root._pluginReplacements[pluginId];
-                                                                                        if (op?.phase === "presentations")
-                                                                                        Qt.callLater(root._retirePluginRuntime, pluginId, op);
-                                                                                      }
-                                                                                      };
-                                                                                      }
-
-                                                                                        function _finishPluginReplacement(pluginId, operation, result) {
-                                                                                        if (root._pluginReplacements[pluginId] !== operation)
-                                                                                        return;
-                                                                                        const outcome = OperationReporter.replacementOutcome(result, operation.phase);
-                                                                                        result.presentation = result.sourcePresentation || OperationReporter.report(operation.reporter, outcome);
-                                                                                        if (outcome.ok)
-                                                                                        root._clearPluginOperationError(pluginId, operation.kind);
-                                                                                        delete root._pluginReplacements[pluginId];
-                                                                                        Qt.callLater(root._drivePluginCaptures);
-                                                                                        if (operation.workingCopy)
-                                                                                        root._completeWorkingCopy(operation.callback, result.status === "completed" ? null : result.error?.code || "plugin-working-copy-failed", operation.workingCopy.request, Receipts.replacementOutcome(result));
-                                                                                        if (operation.kind === "install") {
-                                                                                        var pending = Object.assign({}, root.installingPlugins);
-                                                                                        delete pending[pluginId];
-                                                                                        root.installingPlugins = pending;
-                                                                                      }
-                                                                                        if (result.status === "failed") {
-                                                                                        if (!operation.workingCopy && !operation.teardownFailed && (!root.pluginErrors[pluginId] || !operation.published))
-                                                                                        root.recordPluginOperationError(pluginId, operation.kind, result.presentation);
-                                                                                        if (!result.sourcePresentation)
-                                                                                        root._reportPluginOperationFailure(operation.name, result.presentation);
-                                                                                      } else if (operation.kind === "reload" && result.status === "unchanged") {
-                                                                                        ToastService.showNotice(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.reload-unchanged", {
-                                                                                        name: operation.name,
-                                                                                        version: result.version
-                                                                                      }));
-                                                                                      } else if (operation.kind === "reload" && result.status === "completed") {
-                                                                                        root.pluginReloaded(pluginId);
-                                                                                        ToastService.showNotice(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.hot-reloaded", {
-                                                                                        name: operation.name
-                                                                                      }));
-                                                                                      }
-                                                                                        if (operation.callback && !operation.workingCopy)
-                                                                                        Qt.callLater(operation.callback, OperationReporter.publicResult(result.status, result.presentation));
-                                                                                      }
-
-                                                                                        function _replacementFailed(pluginId, operation, outcome) {
-                                                                                        root._finishPluginReplacement(pluginId, operation, {
-                                                                                        status: "failed",
-                                                                                        outcome: typeof outcome === "object" ? outcome : null,
-                                                                                        error: {
-                                                                                        code: typeof outcome === "object" ? outcome.code : outcome
-                                                                                      }
-                                                                                      });
-                                                                                      }
-
-                                                                                        function _reportPluginOperationFailure(name, presentation) {
-                                                                                        ToastService.showError(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.operation-failed", {
-                                                                                        name,
-                                                                                        error: root.pluginOperationMessage(presentation)
-                                                                                      }));
-                                                                                      }
-
-                                                                                        function pluginOperationMessage(presentation) {
-                                                                                        return presentation?.messageKey ? I18n.tr(presentation.messageKey, presentation.params) : "";
-                                                                                      }
-
-                                                                                        function _refusePluginOperation(pluginId, kind, code, callback) {
-                                                                                        const outcome = {
-                                                                                        ok: false,
-                                                                                        code,
-                                                                                        phase: "admission",
-                                                                                        detail: ""
-                                                                                      };
-                                                                                        const presentation = OperationReporter.report(Registry.beginStoreOperation(kind, pluginId), outcome);
-                                                                                        root._reportPluginOperationFailure(Registry.getPluginManifest(pluginId)?.name || pluginId, presentation);
-                                                                                        if (callback)
-                                                                                        Qt.callLater(callback, false, presentation, {
-                                                                                        status: "failed",
-                                                                                        presentation
-                                                                                      });
-                                                                                        return false;
-                                                                                      }
-
-                                                                                        function _requestPluginReplacement(pluginId, kind, sourceUrl, callback, workingCopy = null, sourceSnapshot = null, stageTogether = null, advertisedVersion = null) {
-                                                                                        if (root._pluginReplacements[pluginId]) {
-                                                                                        if (workingCopy)
-                                                                                        return root._completeWorkingCopy(callback, "plugin-replacement-in-progress", workingCopy.request, "refused");
-                                                                                        return root._refusePluginOperation(pluginId, kind, "busy", function (success, presentation, result) {
-                                                                                        if (callback)
-                                                                                        callback(result);
-                                                                                      });
-                                                                                      }
-                                                                                        const manifest = Registry.getPluginManifest(pluginId);
-                                                                                        if (kind === "update" && (!sourceSnapshot || !manifest?.version || typeof advertisedVersion !== "string" || root.compareVersions(advertisedVersion, manifest.version) <= 0))
-                                                                                        return root._refusePluginOperation(pluginId, kind, "version-mismatch", function (_success, _presentation, result) {
-                                                                                        if (callback)
-                                                                                        callback(result);
-                                                                                      });
-                                                                                        const operation = {
-                                                                                        reporter: stageTogether ? null : Registry.beginStoreOperation(kind, pluginId),
-                                                                                        kind: kind,
-                                                                                        sourceUrl: sourceUrl,
-                                                                                        callback: callback,
-                                                                                        phase: "prepare",
-                                                                                        name: manifest?.name || pluginId,
-                                                                                        version: null,
-                                                                                        published: false,
-                                                                                        workingCopy: workingCopy
-                                                                                      };
-                                                                                        root._pluginReplacements[pluginId] = operation;
-                                                                                        root.pluginPresentationInvalidated(pluginId);
-                                                                                        if (kind === "disable" || kind === "remove") {
-                                                                                        root._releaseOwnedWorkingCopies(pluginId, operation, function () {
-                                                                                        if (kind === "disable") {
-                                                                                        root._disablePlugin(pluginId);
-                                                                                        root._finishPluginReplacement(pluginId, operation, {
-                                                                                        status: "completed"
-                                                                                      });
-                                                                                      } else {
-                                                                                        root._retirePluginPresentations(pluginId, operation);
-                                                                                      }
-                                                                                      });
-                                                                                        return true;
-                                                                                      }
-                                                                                        if (kind === "install") {
-                                                                                        var pending = Object.assign({}, root.installingPlugins);
-                                                                                        pending[pluginId] = true;
-                                                                                        root.installingPlugins = pending;
-                                                                                      }
-                                                                                        const developmentReload = kind === "reload" && sourceUrl?.startsWith("file://") && sourceUrl !== Registry.builtinSourceUrl;
-                                                                                        if (kind === "install" || kind === "update" || developmentReload) {
-                                                                                        function staged(outcome, sourcePresentation) {
-                                                                                        if (root._pluginReplacements[pluginId] !== operation)
-                                                                                        return;
-                                                                                        if (sourcePresentation) {
-                                                                                        root._finishPluginReplacement(pluginId, operation, {
-                                                                                        status: "failed",
-                                                                                        sourcePresentation
-                                                                                      });
-                                                                                        return;
-                                                                                      }
-                                                                                        if (!operation.reporter)
-                                                                                        operation.reporter = Registry.beginStoreOperation(kind, pluginId);
-                                                                                        if (!outcome.ok) {
-                                                                                        root._replacementFailed(pluginId, operation, outcome);
-                                                                                        return;
-                                                                                      }
-                                                                                        operation.reporter.outcomes.push(outcome);
-                                                                                        const candidate = outcome.value;
-                                                                                        if (kind === "update" && candidate.version !== advertisedVersion) {
-                                                                                        root._replacementFailed(pluginId, operation, {
-                                                                                        ok: false,
-                                                                                        code: "version-mismatch",
-                                                                                        phase: "stage",
-                                                                                        detail: "Expected catalog version " + advertisedVersion + ", got " + candidate.version
-                                                                                      });
-                                                                                        return;
-                                                                                      }
-                                                                                        const compatible = root.checkPluginCompatibility(candidate);
-                                                                                        if (!compatible.compatible) {
-                                                                                        root._replacementFailed(pluginId, operation, {
-                                                                                        ok: false,
-                                                                                        code: "incompatible-" + compatible.track,
-                                                                                        phase: "admission",
-                                                                                        detail: "",
-                                                                                        plugin: candidate.name,
-                                                                                        version: compatible.requiredVersion
-                                                                                      });
-                                                                                        return;
-                                                                                      }
-                                                                                        if (developmentReload && candidate.version === manifest?.version) {
-                                                                                        // An unchanged selection is a no-op only when it already has
-                                                                                        // a healthy runtime. Otherwise retry loading the selected bytes
-                                                                                        // through retirement, without publishing the same version again.
-                                                                                        const runtime = root.loadedPlugins[pluginId];
-                                                                                        if (runtime?.manifest === manifest && !root._pluginLoads[pluginId] && !root._retiringPlugins[pluginId] && !root.hasPluginError(pluginId)) {
-                                                                                        root._finishPluginReplacement(pluginId, operation, {
-                                                                                        status: "unchanged",
-                                                                                        version: candidate.version
-                                                                                      });
-                                                                                        return;
-                                                                                      }
-                                                                                        root._retirePluginPresentations(pluginId, operation);
-                                                                                      } else {
-                                                                                        operation.version = candidate.version;
-                                                                                        root._preparePluginVersionChange(pluginId, operation, candidate.version);
-                                                                                      }
-                                                                                      }
-                                                                                        if (stageTogether)
-                                                                                        stageTogether(staged);
-                                                                                        else
-                                                                                        Registry.stagePluginSource(sourceUrl, sourceSnapshot, [pluginId], function (rows, error) {
-                                                                                        staged(error || rows[0].outcome, null);
-                                                                                      }, operation.reporter);
-                                                                                      } else {
-                                                                                        root._preparePluginVersionChange(pluginId, operation, kind === "rollback" ? Registry.previousVersions[pluginId] : null);
-                                                                                      }
-                                                                                        return true;
-                                                                                      }
-
-                                                                                        function _preparePluginVersionChange(pluginId, operation, newVersion) {
-                                                                                        const claim = root._claimPluginUpdate(pluginId, newVersion);
-                                                                                        if (claim)
-                                                                                        root._publishPluginReplacement(pluginId, operation, claim);
-                                                                                        else
-                                                                                        root._retirePluginPresentations(pluginId, operation);
-                                                                                      }
-
-                                                                                        function _retirePluginPresentations(pluginId, operation) {
-                                                                                        operation.phase = "presentations";
-                                                                                        const close = (root._pluginPresentations[pluginId] || []).slice();
-                                                                                        if (!close.length)
-                                                                                        root._retirePluginRuntime(pluginId, operation);
-                                                                                        else
-                                                                                        close.forEach(closePresentation => closePresentation());
-                                                                                      }
-
-                                                                                        function _retirePluginRuntime(pluginId, operation) {
-                                                                                        if (root._pluginReplacements[pluginId] !== operation || operation.phase !== "presentations")
-                                                                                        return;
-                                                                                        operation.phase = "retire";
-                                                                                        BarService.destroyPluginWidgetInstances(pluginId);
-                                                                                        root.unloadPlugin(pluginId, true, function (result) {
-                                                                                        if (result.status === "failed") {
-                                                                                        root._finishPluginReplacement(pluginId, operation, result);
-                                                                                        return;
-                                                                                      }
-                                                                                        root._publishPluginReplacement(pluginId, operation, null);
-                                                                                      });
-                                                                                      }
-
-                                                                                        function _publishPluginReplacement(pluginId, operation, claim) {
-                                                                                        operation.phase = "publish";
-                                                                                        if (operation.kind === "reload" && !operation.version) {
-                                                                                        const copy = operation.workingCopy;
-                                                                                        if (copy)
-                                                                                        Registry.selectPluginWorkingCopy(pluginId, copy.dir, copy.owner);
-                                                                                        root._loadSelectedVersion(pluginId, operation);
-                                                                                        return;
-                                                                                      }
-                                                                                        const args = operation.version ? ["activate", pluginId, operation.version, operation.sourceUrl === Registry.builtinSourceUrl ? "builtin" : ""] : [operation.kind, pluginId];
-                                                                                        const capture = claim ? root._reservePluginCapture(pluginId, claim) : null;
-                                                                                        if (capture)
-                                                                                        args.push(capture.token, String(Quickshell.processId), claim.oldVersion, operation.version || Registry.previousVersions[pluginId]);
-                                                                                        Registry._runInstallStore(args, function (receipt, error) {
-                                                                                        if (error) {
-                                                                                        // A failed operation may already have changed the disk selection
-                                                                                        // (e.g. uninstall with pending data cleanup). Never restore or
-                                                                                        // load from a stale manifest. A claimed
-                                                                                        // operation still has its working-copy runtime and never reloads it.
-                                                                                        const readArgs = capture ? ["read", pluginId, capture.token] : ["read", pluginId];
-                                                                                        Registry._runInstallStore(readArgs, function (selected, readError) {
-                                                                                        if (readError) {
-                                                                                        root._replacementFailed(pluginId, operation, error);
-                                                                                        if (capture)
-                                                                                        capture.publishing = false; // Retry the unread receipt in the reserved slot.
-                                                                                        return;
-                                                                                      }
-                                                                                        if (selected.capture) {
-                                                                                        root._completePluginPublication(pluginId, operation, selected, capture);
-                                                                                        return;
-                                                                                      }
-                                                                                        root._publishPluginSelection(pluginId, operation, selected);
-                                                                                        const failure = {
-                                                                                        status: "failed",
-                                                                                        outcome: error,
-                                                                                        error: {
-                                                                                        code: error.code
-                                                                                      }
-                                                                                      };
-                                                                                        if (capture) {
-                                                                                        delete root._pluginCaptures[capture.token];
-                                                                                        root._finishPluginReplacement(pluginId, operation, failure);
-                                                                                      } else {
-                                                                                        root._loadSelectedVersion(pluginId, operation, failure);
-                                                                                      }
-                                                                                      }, operation.reporter);
-                                                                                        return;
-                                                                                      }
-                                                                                        root._completePluginPublication(pluginId, operation, receipt, capture);
-                                                                                      }, operation.reporter);
-                                                                                      }
-
-                                                                                        function _completePluginPublication(pluginId, operation, receipt, capture) {
-                                                                                        operation.published = true;
-                                                                                        root._publishPluginSelection(pluginId, operation, receipt);
-                                                                                        if (root.pluginErrors[pluginId]?.entryPoint !== "sourcePolicy")
-                                                                                        root.clearPluginError(pluginId);
-                                                                                        else
-                                                                                        root._clearPluginOperationError(pluginId);
-                                                                                        if (operation.kind === "update" && root.pluginUpdates[pluginId] && root.compareVersions(root.pluginUpdates[pluginId].availableVersion, receipt.manifest.version) <= 0) {
-                                                                                        var updates = Object.assign({}, root.pluginUpdates);
-                                                                                        delete updates[pluginId];
-                                                                                        root.pluginUpdates = updates;
-                                                                                      }
-                                                                                        if (capture) {
-                                                                                        // Release serialization before notifying so the owner can serve
-                                                                                        // a new working-copy directory with the normal replacement API.
-                                                                                        capture.publishing = false;
-                                                                                        capture.receipt = receipt.capture;
-                                                                                        if (!capture.receipt)
-                                                                                        delete root._pluginCaptures[capture.token];
-                                                                                        root._finishPluginReplacement(pluginId, operation, {
-                                                                                        status: "completed"
-                                                                                      });
-                                                                                      } else {
-                                                                                        root._loadSelectedVersion(pluginId, operation);
-                                                                                      }
-                                                                                      }
-
-                                                                                        function _publishPluginSelection(pluginId, operation, receipt) {
-                                                                                        if (!receipt.manifest)
-                                                                                        root._forgetPluginCaptures(pluginId);
-                                                                                        Registry.publishInstall(pluginId, receipt, operation.kind === "install" && receipt.manifest ? operation.sourceUrl : undefined);
-                                                                                      }
-
-                                                                                        function cancelPluginRetirement(pluginId) {
-                                                                                        const operation = root._pluginReplacements[pluginId];
-                                                                                        if (operation?.phase === "presentations")
-                                                                                        root._finishPluginReplacement(pluginId, operation, {
-                                                                                        status: "cancelled",
-                                                                                        error: {
-                                                                                        code: "cancelled"
-                                                                                      }
-                                                                                      });
-                                                                                      }
-
-                                                                                        function _loadSelectedVersion(pluginId, operation, failure, runtime = null) {
-                                                                                        operation.phase = "load";
-                                                                                        if (!Registry.isPluginDownloaded(pluginId) || !Registry.isPluginEnabled(pluginId)) {
-                                                                                        if (operation.workingCopy && !failure) {
-                                                                                        root._restoreWorkingCopy(pluginId, operation);
-                                                                                        root._replacementFailed(pluginId, operation, "plugin-not-enabled");
-                                                                                        return;
-                                                                                      }
-                                                                                        root._finishPluginReplacement(pluginId, operation, failure || {
-                                                                                        status: "completed"
-                                                                                      });
-                                                                                        return;
-                                                                                      }
-                                                                                        root.loadPlugin(pluginId, null, function (result) {
-                                                                                        if (result.status === "loaded") {
-                                                                                        root._finishPluginReplacement(pluginId, operation, failure || {
-                                                                                        status: "completed"
-                                                                                      });
-                                                                                        return;
-                                                                                      }
-                                                                                        // A partially loaded new version must not leave runtime surfaces up.
-                                                                                        // Installed versions retain the failed selection. Working copies
-                                                                                        // restore their previous selection before reporting failure.
-                                                                                        root.unloadPlugin(pluginId, true, function (retired) {
-                                                                                        if (operation.workingCopy && !failure) {
-                                                                                        root._restoreWorkingCopy(pluginId, operation);
-                                                                                        if (retired.status !== "failed") {
-                                                                                        root._loadSelectedVersion(pluginId, operation, result, operation.workingCopy.previousRuntime);
-                                                                                        return;
-                                                                                      }
-                                                                                      }
-                                                                                        root._finishPluginReplacement(pluginId, operation, failure || result);
-                                                                                      });
-                                                                                      }, false, operation, runtime, failure ? null : operation.workingCopy?.request);
-                                                                                      }
-
-                                                                                        function _restoreWorkingCopy(pluginId, operation) {
-                                                                                        const previous = operation.workingCopy.previous;
-                                                                                        Registry.selectPluginWorkingCopy(pluginId, previous?.dir || "", previous?.owner || "");
-                                                                                      }
-
-                                                                                        // Get plugin API for a loaded plugin
-                                                                                        function getPluginAPI(pluginId) {
-                                                                                        return root.lifecycleFor(pluginId).api ?? null;
-                                                                                      }
-
-                                                                                        // Check if plugin is loaded
-                                                                                        function isPluginLoaded(pluginId) {
-                                                                                        return !!root.loadedPlugins[pluginId];
-                                                                                      }
-
-                                                                                        // Entry point for every plugin panel operation. A base API is a service,
-                                                                                        // not a selection; a supplied instance API must still belong to this load.
-                                                                                        function invokePluginPanel(pluginId, operation, screen, buttonItem, instanceApi) {
-                                                                                        if (operation !== "close" && !root.canPresentPlugin(pluginId))
-                                                                                        return false;
-                                                                                        const record = root.lifecycleFor(pluginId);
-                                                                                        if (!record.runtime?.manifest?.entryPoints?.panel || !["open", "toggle", "close"].includes(operation))
-                                                                                        return false;
-
-                                                                                        const base = record.api;
-                                                                                        function dispatch(output) {
-                                                                                        if (!output || !root.isPluginCurrent(pluginId, record.generation))
-                                                                                        return false;
-                                                                                        var target = instanceApi;
-                                                                                        if (target) {
-                                                                                        if (!PluginInstances.ownsInvocationApi(base, target))
-                                                                                        return false;
-                                                                                      } else {
-                                                                                        target = PluginInstances.latestInvocationApi(base);
-                                                                                      }
-                                                                                        if (!target && operation === "close")
-                                                                                        return false;
-                                                                                        return root._presentPluginPanel(operation, output, buttonItem, base, target);
-                                                                                      }
-
-                                                                                        if (screen)
-                                                                                        return dispatch(screen);
-                                                                                        if (!root.screenDetector)
-                                                                                        return false;
-                                                                                        root.screenDetector.withCurrentScreen(dispatch);
-                                                                                        return true;
-                                                                                      }
-
-                                                                                        function _presentPluginPanel(operation, screen, buttonItem, base, target) {
-                                                                                        var slots = [PanelService.getPanel("pluginPanel1", screen, false), PanelService.getPanel("pluginPanel2", screen, false)].filter(Boolean);
-                                                                                        var matching = target ? slots.find(panel => panel.currentPluginApi === target) : null;
-                                                                                        var showing = matching?.isPanelOpen && !matching.isClosing;
-                                                                                        if (operation === "close" || (operation === "toggle" && showing))
-                                                                                        return !!showing && matching.close() !== false;
-                                                                                        if (showing)
-                                                                                        return true;
-
-                                                                                        // Examine every slot for an exact match before choosing any free slot.
-                                                                                        var slot = matching || slots.find(panel => panel.currentPluginId === "") || slots.find(panel => !panel.isPanelOpen) || slots[0];
-                                                                                        if (!slot)
-                                                                                        return false;
-
-                                                                                        // An instance can move to another output, but cannot own two hosts.
-                                                                                        var oldHost = target?.panelHost;
-                                                                                        if (oldHost && oldHost !== slot && oldHost.closeImmediately() === false)
-                                                                                        return false;
-                                                                                        if (slot.isPanelOpen && slot.closeImmediately() === false)
-                                                                                        return false;
-
-                                                                                        target = target || PluginInstances.createInvocationApi(base);
-                                                                                        if (!target)
-                                                                                        return false;
-                                                                                        return slot.presentInstance(target, buttonItem);
-                                                                                      }
-
-                                                                                        // ----- Error tracking functions -----
-
-                                                                                        function recordPluginOperationError(pluginId, entryPoint, presentation) {
-                                                                                        const errors = Object.assign({}, root._pluginOperationErrors);
-                                                                                        errors[pluginId] = {
-                                                                                        presentation,
-                                                                                        error: root.pluginOperationMessage(presentation),
-                                                                                        entryPoint,
-                                                                                        timestamp: new Date()
-                                                                                      };
-                                                                                        root._pluginOperationErrors = errors;
-                                                                                      }
-
-                                                                                        function recordPluginError(pluginId, entryPoint, errorMessage) {
-                                                                                        var errors = Object.assign({}, root.pluginErrors);
-                                                                                        errors[pluginId] = {
-                                                                                        error: errorMessage,
-                                                                                        entryPoint: entryPoint,
-                                                                                        timestamp: new Date()
-                                                                                      };
-                                                                                        root.pluginErrors = errors;
-                                                                                        root.pluginLoadError(pluginId, entryPoint, errorMessage);
-                                                                                        Logger.e("PluginService", "Plugin load error [" + pluginId + "/" + entryPoint + "]:", errorMessage);
-                                                                                      }
-
-                                                                                        function _clearPluginRuntimeError(pluginId) {
-                                                                                        if (pluginId in root.pluginErrors) {
-                                                                                        var errors = Object.assign({}, root.pluginErrors);
-                                                                                        delete errors[pluginId];
-                                                                                        root.pluginErrors = errors;
-                                                                                      }
-                                                                                      }
-
-                                                                                        function clearPluginError(pluginId) {
-                                                                                        root._clearPluginRuntimeError(pluginId);
-                                                                                        root._clearPluginOperationError(pluginId);
-                                                                                      }
-
-                                                                                        function _clearPluginOperationError(pluginId, entryPoint = null) {
-                                                                                        const error = root._pluginOperationErrors[pluginId];
-                                                                                        if (error && (entryPoint === null || error.entryPoint === entryPoint)) {
-                                                                                        const errors = Object.assign({}, root._pluginOperationErrors);
-                                                                                        delete errors[pluginId];
-                                                                                        root._pluginOperationErrors = errors;
-                                                                                      }
-                                                                                      }
-
-                                                                                        function getPluginError(pluginId) {
-                                                                                        return root.pluginErrors[pluginId] || root._pluginOperationErrors[pluginId] || null;
-                                                                                      }
-
-                                                                                        function hasPluginError(pluginId) {
-                                                                                        return !!root.getPluginError(pluginId);
-                                                                                      }
-
-                                                                                        // ----- Hot reload functions -----
-
-                                                                                        // Set up file watcher for a plugin directory
-                                                                                        function setupPluginFileWatcher(pluginId) {
-                                                                                        if (!isPluginHotReloadEnabled(pluginId)) {
-                                                                                        return;
-                                                                                      }
-
-                                                                                        // Don't create duplicate watchers
-                                                                                        if (root.pluginFileWatchers[pluginId]) {
-                                                                                        return;
-                                                                                      }
-
-                                                                                        var manifest = Registry.getPluginManifest(pluginId);
-                                                                                        if (!manifest) {
-                                                                                        return;
-                                                                                      }
-
-                                                                                        // Watch the install (or development catalog), not immutable revisions.
-                                                                                        var pluginDir = Registry.getInstalledPluginDir(pluginId);
-
-                                                                                        const source = Registry.getPluginSourceUrl(pluginId);
-                                                                                        if (source?.startsWith("file://"))
-                                                                                        pluginDir = source.substring(7) + "/" + manifest.id;
-
-                                                                                        // Create a debounce timer for this plugin
-                                                                                        var debounceTimer = Qt.createQmlObject(`
+                                                                                      }).concat(root.availablePlugins.filter(row => !row.downloaded).map(row => ({
+                                                                                        id: root._pluginTargetSelector(row.key),
+                                                                                        name: row.name || "",
+                                                                                        version: row.version || "",
+                                                                                        enabled: row.enabled,
+                                                                                        downloaded: row.downloaded
+                                                                                      })));
+                                                                                    }
+
+                                                                                      // Startup can notify/auto-update; a manual action always requests freshness.
+                                                                                      property bool _isStartupCheck: false
+
+                                                                                      function checkForUpdates() {
+                                                                                      root.updateCheckResult = null;
+                                                                                      root.refreshAvailablePlugins(true);
+                                                                                    }
+
+                                                                                      // Perform the actual update check
+                                                                                      function performUpdateCheck() {
+                                                                                      var updates = {};
+                                                                                      var pendingUpdates = {};
+                                                                                      var installedIds = Registry.getAllInstalledPluginIds();
+
+                                                                                      Logger.d("PluginService", "Checking", installedIds.length, "installed plugins against", root.availablePlugins.length, "available plugins");
+
+                                                                                      for (var i = 0; i < installedIds.length; i++) {
+                                                                                      var pluginId = installedIds[i];
+                                                                                      if (Registry.unsupportedPlugins[pluginId])
+                                                                                      continue;
+                                                                                      var installedManifest = Registry.getPluginManifest(pluginId);
+                                                                                      var availablePlugin = findAvailablePlugin(pluginId);
+
+                                                                                      if (installedManifest && availablePlugin) {
+                                                                                      var currentVersion = installedManifest.version;
+                                                                                      var availableVersion = availablePlugin.version;
+
+                                                                                      Logger.d("PluginService", "Comparing", pluginId + ":", currentVersion, "vs", availableVersion);
+
+                                                                                      // Compare versions
+                                                                                      if (compareVersions(availableVersion, currentVersion) > 0) {
+                                                                                      // Check if the available version is compatible via the single gate.
+                                                                                      // Pending records carry track + requiredVersion for messaging.
+                                                                                      var availCompat = root.checkPluginCompatibility(availablePlugin);
+                                                                                      if (!availCompat.compatible) {
+                                                                                      Logger.d("PluginService", "Pending update for", pluginId + ": requires", availCompat.track, "v" + availCompat.requiredVersion);
+                                                                                      pendingUpdates[pluginId] = {
+                                                                                      currentVersion: currentVersion,
+                                                                                      availableVersion: availableVersion,
+                                                                                      track: availCompat.track,
+                                                                                      requiredVersion: availCompat.requiredVersion
+                                                                                    };
+                                                                                      continue;
+                                                                                    }
+
+                                                                                      updates[pluginId] = {
+                                                                                      currentVersion: currentVersion,
+                                                                                      availableVersion: availableVersion
+                                                                                    };
+                                                                                      Logger.i("PluginService", "Update available for", pluginId + ":", currentVersion, "→", availableVersion);
+                                                                                    }
+                                                                                    } else if (installedManifest && !availablePlugin) {
+                                                                                      Logger.d("PluginService", "Plugin", pluginId, "not found in available plugins (might be from disabled source)");
+                                                                                    }
+                                                                                    }
+
+                                                                                      root.pluginUpdates = updates;
+                                                                                      root.pluginUpdatesPending = pendingUpdates;
+                                                                                      var updateCount = Object.keys(updates).length;
+                                                                                      var pendingCount = Object.keys(pendingUpdates).length;
+                                                                                      var updatesDescription = Object.keys(updates).map(function (pluginId) {
+                                                                                      return pluginId + ": " + updates[pluginId].currentVersion + " → " + updates[pluginId].availableVersion;
+                                                                                    }).join("\n");
+
+                                                                                      if (updateCount > 0) {
+                                                                                      Logger.i("PluginService", updateCount, "plugin update(s) available");
+
+                                                                                      if (Settings.data.plugins.notifyUpdates) {
+                                                                                      ToastService.showNotice(I18n.tr("panels.plugins.title"), I18n.trp("panels.plugins.update-available", updateCount) + "\n\n" + updatesDescription, "plugin", 5000, I18n.tr("panels.plugins.open-plugins-tab"), function () {
+                                                                                      // Open settings panel to Plugins tab on the screen where the cursor is
+                                                                                      if (root.screenDetector) {
+                                                                                      root.screenDetector.withCurrentScreen(function (screen) {
+                                                                                      var panel = PanelService.getPanel("settingsPanel", screen);
+                                                                                      if (panel) {
+                                                                                      panel.requestedTab = SettingsPanel.Tab.Plugins;
+                                                                                      panel.open();
+                                                                                    }
+                                                                                    });
+                                                                                    } else {
+                                                                                      // Fallback to primary screen if screen detector is not available
+                                                                                      var panel = PanelService.getPanel("settingsPanel", Quickshell.screens[0]);
+                                                                                      if (panel) {
+                                                                                      panel.requestedTab = SettingsPanel.Tab.Plugins;
+                                                                                      panel.open();
+                                                                                    }
+                                                                                    }
+                                                                                    });
+                                                                                    }
+                                                                                    } else if (pendingCount > 0) {
+                                                                                      Logger.i("PluginService", pendingCount, "plugin update(s) pending (require newer Noctalia)");
+                                                                                    } else {
+                                                                                      Logger.i("PluginService", "All installed plugins are up to date");
+                                                                                    }
+
+                                                                                      // Auto-update on startup if enabled
+                                                                                      if (root._isStartupCheck && Settings.data.plugins.autoUpdate && updateCount > 0) {
+                                                                                      Logger.i("PluginService", "Auto-updating", updateCount, "plugin(s)");
+                                                                                      updateAllPlugins();
+                                                                                    }
+
+                                                                                      root._isStartupCheck = false;
+                                                                                    }
+
+                                                                                      property bool updatingAllPlugins: false
+
+                                                                                      // Both Settings and startup run independent source lanes. All network work
+                                                                                      // for a lane settles before it can start replacing any of its plugins.
+                                                                                      function updateAllPlugins(callback) {
+                                                                                      if (root.updatingAllPlugins)
+                                                                                      return false;
+                                                                                      root.updatingAllPlugins = true;
+                                                                                      const pluginIds = Object.keys(root.pluginUpdates);
+                                                                                      const statuses = [];
+                                                                                      const report = Registry.beginStoreOperation("update-all", "");
+                                                                                      const bySource = new Map();
+                                                                                      function finish() {
+                                                                                      const summary = OperationReporter.batchSummary(statuses);
+                                                                                      root.updatingAllPlugins = false;
+                                                                                      OperationReporter.report(report, {
+                                                                                      ok: summary.failed === 0,
+                                                                                      code: summary.failed ? "batch-partial" : "ok",
+                                                                                      phase: "complete",
+                                                                                      detail: JSON.stringify(summary)
+                                                                                    });
+                                                                                      if (summary.failed)
+                                                                                      ToastService.showError(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.update-all-summary", summary));
+                                                                                      else
+                                                                                      ToastService.showNotice(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.update-all-summary", summary));
+                                                                                      if (callback)
+                                                                                      callback(summary);
+                                                                                    }
+                                                                                      function settle(status) {
+                                                                                      statuses.push(status);
+                                                                                      if (statuses.length === pluginIds.length)
+                                                                                      finish();
+                                                                                    }
+                                                                                      for (const key of pluginIds) {
+                                                                                      const row = root.findAvailablePlugin(key);
+                                                                                      if (!row) {
+                                                                                      root._refusePluginOperation(key, "update", "not-found", function (_success, _presentation, result) {
+                                                                                      settle(result.status);
+                                                                                    });
+                                                                                      continue;
+                                                                                    }
+                                                                                      const url = row.source.url;
+                                                                                      const laneKey = JSON.stringify([url, row.snapshot]);
+                                                                                      if (!bySource.has(laneKey))
+                                                                                      bySource.set(laneKey, {
+                                                                                      source: row.source,
+                                                                                      snapshot: row.snapshot,
+                                                                                      rows: []
+                                                                                    });
+                                                                                      bySource.get(laneKey).rows.push(row);
+                                                                                    }
+                                                                                      if (!pluginIds.length)
+                                                                                      finish();
+                                                                                      else
+                                                                                      bySource.forEach(lane => root._updateSourceLane(lane, settle));
+                                                                                      return true;
+                                                                                    }
+
+                                                                                      function _updateSourceLane(lane, settle) {
+                                                                                      const source = lane.source;
+                                                                                      const pending = new Map();
+                                                                                      for (const {
+                                                                                      key,
+                                                                                      version
+                                                                                    } of lane.rows) {
+                                                                                      const resume = callback => pending.set(key, callback);
+                                                                                      root._requestPluginReplacement(key, "update", source.url, function (result) {
+                                                                                      settle(result.status);
+                                                                                      if (pending.delete(key))
+                                                                                      Qt.callLater(updateNext);
+                                                                                    }, null, lane.snapshot, resume, version);
+                                                                                    }
+                                                                                      if (!pending.size)
+                                                                                      return;
+                                                                                      let rows = [];
+                                                                                      function updateNext() {
+                                                                                      const row = rows.shift();
+                                                                                      if (row)
+                                                                                      pending.get(row.key)(row.outcome, null);
+                                                                                    }
+                                                                                      const report = Registry.beginSourceStoreOperation("update-source", source.url);
+                                                                                      Registry.stagePluginSource(source.url, lane.snapshot, Array.from(pending.keys()), function (staged, error, outcome) {
+                                                                                      const presentation = OperationReporter.report(report, outcome);
+                                                                                      if (error) {
+                                                                                      root._reportPluginOperationFailure(source.name, presentation);
+                                                                                      pending.forEach(resume => resume(null, presentation));
+                                                                                      return;
+                                                                                    }
+                                                                                      rows = staged;
+                                                                                      updateNext();
+                                                                                    }, report);
+                                                                                    }
+
+                                                                                      // Simple version comparison (semantic versioning x.y.z)
+                                                                                      // Compare two PLUGIN MANIFEST versions. Both operands must be clean "x.y.z" —
+                                                                                      // guaranteed by Registry.validateManifest (/^\d+\.\d+\.\d+$/). Do NOT pass
+                                                                                      // shell/product versions: those come from git describe or the packaged VERSION file,
+                                                                                      // may carry a "v" prefix or git metadata, and `parseInt(x) || 0` silently substitutes
+                                                                                      // 0 for the unparseable segment. Use Version.compareVersions for those.
+                                                                                      function compareVersions(a, b) {
+                                                                                      var aParts = a.split('.').map(function (x) {
+                                                                                      return parseInt(x) || 0;
+                                                                                    });
+                                                                                      var bParts = b.split('.').map(function (x) {
+                                                                                      return parseInt(x) || 0;
+                                                                                    });
+
+                                                                                      for (var i = 0; i < 3; i++) {
+                                                                                      var aNum = aParts[i] || 0;
+                                                                                      var bNum = bParts[i] || 0;
+                                                                                      if (aNum > bNum)
+                                                                                      return 1;
+                                                                                      if (aNum < bNum)
+                                                                                      return -1;
+                                                                                    }
+                                                                                      return 0;
+                                                                                    }
+
+                                                                                      // Update a plugin to the latest version
+                                                                                      function updatePlugin(pluginId, callback) {
+                                                                                      var availablePlugin = findAvailablePlugin(pluginId);
+                                                                                      if (!availablePlugin) {
+                                                                                      return root._refusePluginOperation(pluginId, "update", "not-found", callback);
+                                                                                    }
+                                                                                      return root._requestPluginReplacement(pluginId, "update", availablePlugin.source.url, function (result) {
+                                                                                      if (typeof callback === "function")
+                                                                                      callback(result.status === "completed", result.status === "completed" ? null : result.presentation, result);
+                                                                                    }, null, availablePlugin.snapshot, null, availablePlugin.version);
+                                                                                    }
+
+                                                                                      function rollbackPlugin(pluginId) {
+                                                                                      if (!Registry.previousVersions[pluginId])
+                                                                                      return false;
+                                                                                      return root._requestPluginReplacement(pluginId, "rollback", null, null);
+                                                                                    }
+
+                                                                                      // Presentations own their close/dirty policy; a replacement waits until
+                                                                                      // each host releases its presentation before tearing down runtime APIs.
+                                                                                      property var _pluginPresentations: Object.create(null)
+
+                                                                                      function canPresentPlugin(pluginId) {
+                                                                                      return !root._retiringPlugins[pluginId] && !root._pluginReplacements[pluginId] && !!root.getPluginAPI(pluginId);
+                                                                                    }
+
+                                                                                      function registerPluginPresentation(pluginId, close) {
+                                                                                      if (!root.canPresentPlugin(pluginId))
+                                                                                      return null;
+                                                                                      var list = root._pluginPresentations[pluginId] || (root._pluginPresentations[pluginId] = []);
+                                                                                      list.push(close);
+                                                                                      return function () {
+                                                                                      var i = list.indexOf(close);
+                                                                                      if (i >= 0)
+                                                                                      list.splice(i, 1);
+                                                                                      if (!list.length) {
+                                                                                      delete root._pluginPresentations[pluginId];
+                                                                                      const op = root._pluginReplacements[pluginId];
+                                                                                      if (op?.phase === "presentations")
+                                                                                      Qt.callLater(root._retirePluginRuntime, pluginId, op);
+                                                                                    }
+                                                                                    };
+                                                                                    }
+
+                                                                                      function _finishPluginReplacement(pluginId, operation, result) {
+                                                                                      if (root._pluginReplacements[pluginId] !== operation)
+                                                                                      return;
+                                                                                      const outcome = OperationReporter.replacementOutcome(result, operation.phase);
+                                                                                      result.presentation = result.sourcePresentation || OperationReporter.report(operation.reporter, outcome);
+                                                                                      if (outcome.ok)
+                                                                                      root._clearPluginOperationError(pluginId, operation.kind);
+                                                                                      delete root._pluginReplacements[pluginId];
+                                                                                      Qt.callLater(root._drivePluginCaptures);
+                                                                                      if (operation.workingCopy)
+                                                                                      root._completeWorkingCopy(operation.callback, result.status === "completed" ? null : result.error?.code || "plugin-working-copy-failed", operation.workingCopy.request, Receipts.replacementOutcome(result));
+                                                                                      if (operation.kind === "install") {
+                                                                                      var pending = Object.assign({}, root.installingPlugins);
+                                                                                      delete pending[pluginId];
+                                                                                      root.installingPlugins = pending;
+                                                                                    }
+                                                                                      if (result.status === "failed") {
+                                                                                      if (!operation.workingCopy && !operation.teardownFailed && (!root.pluginErrors[pluginId] || !operation.published))
+                                                                                      root.recordPluginOperationError(pluginId, operation.kind, result.presentation);
+                                                                                      if (!result.sourcePresentation)
+                                                                                      root._reportPluginOperationFailure(operation.name, result.presentation);
+                                                                                    } else if (operation.kind === "reload" && result.status === "unchanged") {
+                                                                                      ToastService.showNotice(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.reload-unchanged", {
+                                                                                      name: operation.name,
+                                                                                      version: result.version
+                                                                                    }));
+                                                                                    } else if (operation.kind === "reload" && result.status === "completed") {
+                                                                                      root.pluginReloaded(pluginId);
+                                                                                      ToastService.showNotice(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.hot-reloaded", {
+                                                                                      name: operation.name
+                                                                                    }));
+                                                                                    }
+                                                                                      if (operation.callback && !operation.workingCopy)
+                                                                                      Qt.callLater(operation.callback, OperationReporter.publicResult(result.status, result.presentation));
+                                                                                    }
+
+                                                                                      function _replacementFailed(pluginId, operation, outcome) {
+                                                                                      root._finishPluginReplacement(pluginId, operation, {
+                                                                                      status: "failed",
+                                                                                      outcome: typeof outcome === "object" ? outcome : null,
+                                                                                      error: {
+                                                                                      code: typeof outcome === "object" ? outcome.code : outcome
+                                                                                    }
+                                                                                    });
+                                                                                    }
+
+                                                                                      function _reportPluginOperationFailure(name, presentation) {
+                                                                                      ToastService.showError(I18n.tr("panels.plugins.title"), I18n.tr("panels.plugins.operation-failed", {
+                                                                                      name,
+                                                                                      error: root.pluginOperationMessage(presentation)
+                                                                                    }));
+                                                                                    }
+
+                                                                                      function pluginOperationMessage(presentation) {
+                                                                                      return presentation?.messageKey ? I18n.tr(presentation.messageKey, presentation.params) : "";
+                                                                                    }
+
+                                                                                      function _refusePluginOperation(pluginId, kind, code, callback) {
+                                                                                      const outcome = {
+                                                                                      ok: false,
+                                                                                      code,
+                                                                                      phase: "admission",
+                                                                                      detail: ""
+                                                                                    };
+                                                                                      const presentation = OperationReporter.report(Registry.beginStoreOperation(kind, pluginId), outcome);
+                                                                                      root._reportPluginOperationFailure(Registry.getPluginManifest(pluginId)?.name || pluginId, presentation);
+                                                                                      if (callback)
+                                                                                      Qt.callLater(callback, false, presentation, {
+                                                                                      status: "failed",
+                                                                                      presentation
+                                                                                    });
+                                                                                      return false;
+                                                                                    }
+
+                                                                                      function _requestPluginReplacement(pluginId, kind, sourceUrl, callback, workingCopy = null, sourceSnapshot = null, stageTogether = null, advertisedVersion = null) {
+                                                                                      if (root._pluginReplacements[pluginId]) {
+                                                                                      if (workingCopy)
+                                                                                      return root._completeWorkingCopy(callback, "plugin-replacement-in-progress", workingCopy.request, "refused");
+                                                                                      return root._refusePluginOperation(pluginId, kind, "busy", function (success, presentation, result) {
+                                                                                      if (callback)
+                                                                                      callback(result);
+                                                                                    });
+                                                                                    }
+                                                                                      const manifest = Registry.getPluginManifest(pluginId);
+                                                                                      if (kind === "update" && (!sourceSnapshot || !manifest?.version || typeof advertisedVersion !== "string" || root.compareVersions(advertisedVersion, manifest.version) <= 0))
+                                                                                      return root._refusePluginOperation(pluginId, kind, "version-mismatch", function (_success, _presentation, result) {
+                                                                                      if (callback)
+                                                                                      callback(result);
+                                                                                    });
+                                                                                      const operation = {
+                                                                                      reporter: stageTogether ? null : Registry.beginStoreOperation(kind, pluginId),
+                                                                                      kind: kind,
+                                                                                      sourceUrl: sourceUrl,
+                                                                                      callback: callback,
+                                                                                      phase: "prepare",
+                                                                                      name: manifest?.name || pluginId,
+                                                                                      version: null,
+                                                                                      published: false,
+                                                                                      workingCopy: workingCopy
+                                                                                    };
+                                                                                      root._pluginReplacements[pluginId] = operation;
+                                                                                      root.pluginPresentationInvalidated(pluginId);
+                                                                                      if (kind === "disable" || kind === "remove") {
+                                                                                      root._releaseOwnedWorkingCopies(pluginId, operation, function () {
+                                                                                      if (kind === "disable") {
+                                                                                      root._disablePlugin(pluginId);
+                                                                                      root._finishPluginReplacement(pluginId, operation, {
+                                                                                      status: "completed"
+                                                                                    });
+                                                                                    } else {
+                                                                                      root._retirePluginPresentations(pluginId, operation);
+                                                                                    }
+                                                                                    });
+                                                                                      return true;
+                                                                                    }
+                                                                                      if (kind === "install") {
+                                                                                      var pending = Object.assign({}, root.installingPlugins);
+                                                                                      pending[pluginId] = true;
+                                                                                      root.installingPlugins = pending;
+                                                                                    }
+                                                                                      const developmentReload = kind === "reload" && sourceUrl?.startsWith("file://") && sourceUrl !== Registry.builtinSourceUrl;
+                                                                                      if (kind === "install" || kind === "update" || developmentReload) {
+                                                                                      function staged(outcome, sourcePresentation) {
+                                                                                      if (root._pluginReplacements[pluginId] !== operation)
+                                                                                      return;
+                                                                                      if (sourcePresentation) {
+                                                                                      root._finishPluginReplacement(pluginId, operation, {
+                                                                                      status: "failed",
+                                                                                      sourcePresentation
+                                                                                    });
+                                                                                      return;
+                                                                                    }
+                                                                                      if (!operation.reporter)
+                                                                                      operation.reporter = Registry.beginStoreOperation(kind, pluginId);
+                                                                                      if (!outcome.ok) {
+                                                                                      root._replacementFailed(pluginId, operation, outcome);
+                                                                                      return;
+                                                                                    }
+                                                                                      operation.reporter.outcomes.push(outcome);
+                                                                                      const candidate = outcome.value;
+                                                                                      if (kind === "update" && candidate.version !== advertisedVersion) {
+                                                                                      root._replacementFailed(pluginId, operation, {
+                                                                                      ok: false,
+                                                                                      code: "version-mismatch",
+                                                                                      phase: "stage",
+                                                                                      detail: "Expected catalog version " + advertisedVersion + ", got " + candidate.version
+                                                                                    });
+                                                                                      return;
+                                                                                    }
+                                                                                      const compatible = root.checkPluginCompatibility(candidate);
+                                                                                      if (!compatible.compatible) {
+                                                                                      root._replacementFailed(pluginId, operation, {
+                                                                                      ok: false,
+                                                                                      code: "incompatible-" + compatible.track,
+                                                                                      phase: "admission",
+                                                                                      detail: "",
+                                                                                      plugin: candidate.name,
+                                                                                      version: compatible.requiredVersion
+                                                                                    });
+                                                                                      return;
+                                                                                    }
+                                                                                      if (developmentReload && candidate.version === manifest?.version) {
+                                                                                      // An unchanged selection is a no-op only when it already has
+                                                                                      // a healthy runtime. Otherwise retry loading the selected bytes
+                                                                                      // through retirement, without publishing the same version again.
+                                                                                      const runtime = root.loadedPlugins[pluginId];
+                                                                                      if (runtime?.manifest === manifest && !root._pluginLoads[pluginId] && !root._retiringPlugins[pluginId] && !root.hasPluginError(pluginId)) {
+                                                                                      root._finishPluginReplacement(pluginId, operation, {
+                                                                                      status: "unchanged",
+                                                                                      version: candidate.version
+                                                                                    });
+                                                                                      return;
+                                                                                    }
+                                                                                      root._retirePluginPresentations(pluginId, operation);
+                                                                                    } else {
+                                                                                      operation.version = candidate.version;
+                                                                                      root._preparePluginVersionChange(pluginId, operation, candidate.version);
+                                                                                    }
+                                                                                    }
+                                                                                      if (stageTogether)
+                                                                                      stageTogether(staged);
+                                                                                      else
+                                                                                      Registry.stagePluginSource(sourceUrl, sourceSnapshot, [pluginId], function (rows, error) {
+                                                                                      staged(error || rows[0].outcome, null);
+                                                                                    }, operation.reporter);
+                                                                                    } else {
+                                                                                      root._preparePluginVersionChange(pluginId, operation, kind === "rollback" ? Registry.previousVersions[pluginId] : null);
+                                                                                    }
+                                                                                      return true;
+                                                                                    }
+
+                                                                                      function _preparePluginVersionChange(pluginId, operation, newVersion) {
+                                                                                      const claim = root._claimPluginUpdate(pluginId, newVersion);
+                                                                                      if (claim)
+                                                                                      root._publishPluginReplacement(pluginId, operation, claim);
+                                                                                      else
+                                                                                      root._retirePluginPresentations(pluginId, operation);
+                                                                                    }
+
+                                                                                      function _retirePluginPresentations(pluginId, operation) {
+                                                                                      operation.phase = "presentations";
+                                                                                      const close = (root._pluginPresentations[pluginId] || []).slice();
+                                                                                      if (!close.length)
+                                                                                      root._retirePluginRuntime(pluginId, operation);
+                                                                                      else
+                                                                                      close.forEach(closePresentation => closePresentation());
+                                                                                    }
+
+                                                                                      function _retirePluginRuntime(pluginId, operation) {
+                                                                                      if (root._pluginReplacements[pluginId] !== operation || operation.phase !== "presentations")
+                                                                                      return;
+                                                                                      operation.phase = "retire";
+                                                                                      BarService.destroyPluginWidgetInstances(pluginId);
+                                                                                      root.unloadPlugin(pluginId, true, function (result) {
+                                                                                      if (result.status === "failed") {
+                                                                                      root._finishPluginReplacement(pluginId, operation, result);
+                                                                                      return;
+                                                                                    }
+                                                                                      root._publishPluginReplacement(pluginId, operation, null);
+                                                                                    });
+                                                                                    }
+
+                                                                                      function _publishPluginReplacement(pluginId, operation, claim) {
+                                                                                      operation.phase = "publish";
+                                                                                      if (operation.kind === "reload" && !operation.version) {
+                                                                                      const copy = operation.workingCopy;
+                                                                                      if (copy)
+                                                                                      Registry.selectPluginWorkingCopy(pluginId, copy.dir, copy.owner);
+                                                                                      root._loadSelectedVersion(pluginId, operation);
+                                                                                      return;
+                                                                                    }
+                                                                                      const args = operation.version ? ["activate", pluginId, operation.version, operation.sourceUrl === Registry.builtinSourceUrl ? "builtin" : ""] : [operation.kind, pluginId];
+                                                                                      const capture = claim ? root._reservePluginCapture(pluginId, claim) : null;
+                                                                                      if (capture)
+                                                                                      args.push(capture.token, String(Quickshell.processId), claim.oldVersion, operation.version || Registry.previousVersions[pluginId]);
+                                                                                      Registry._runInstallStore(args, function (receipt, error) {
+                                                                                      if (error) {
+                                                                                      // A failed operation may already have changed the disk selection
+                                                                                      // (e.g. uninstall with pending data cleanup). Never restore or
+                                                                                      // load from a stale manifest. A claimed
+                                                                                      // operation still has its working-copy runtime and never reloads it.
+                                                                                      const readArgs = capture ? ["read", pluginId, capture.token] : ["read", pluginId];
+                                                                                      Registry._runInstallStore(readArgs, function (selected, readError) {
+                                                                                      if (readError) {
+                                                                                      root._replacementFailed(pluginId, operation, error);
+                                                                                      if (capture)
+                                                                                      capture.publishing = false; // Retry the unread receipt in the reserved slot.
+                                                                                      return;
+                                                                                    }
+                                                                                      if (selected.capture) {
+                                                                                      root._completePluginPublication(pluginId, operation, selected, capture);
+                                                                                      return;
+                                                                                    }
+                                                                                      root._publishPluginSelection(pluginId, operation, selected);
+                                                                                      const failure = {
+                                                                                      status: "failed",
+                                                                                      outcome: error,
+                                                                                      error: {
+                                                                                      code: error.code
+                                                                                    }
+                                                                                    };
+                                                                                      if (capture) {
+                                                                                      delete root._pluginCaptures[capture.token];
+                                                                                      root._finishPluginReplacement(pluginId, operation, failure);
+                                                                                    } else {
+                                                                                      root._loadSelectedVersion(pluginId, operation, failure);
+                                                                                    }
+                                                                                    }, operation.reporter);
+                                                                                      return;
+                                                                                    }
+                                                                                      root._completePluginPublication(pluginId, operation, receipt, capture);
+                                                                                    }, operation.reporter);
+                                                                                    }
+
+                                                                                      function _completePluginPublication(pluginId, operation, receipt, capture) {
+                                                                                      operation.published = true;
+                                                                                      root._publishPluginSelection(pluginId, operation, receipt);
+                                                                                      if (root.pluginErrors[pluginId]?.entryPoint !== "sourcePolicy")
+                                                                                      root.clearPluginError(pluginId);
+                                                                                      else
+                                                                                      root._clearPluginOperationError(pluginId);
+                                                                                      if (operation.kind === "update" && root.pluginUpdates[pluginId] && root.compareVersions(root.pluginUpdates[pluginId].availableVersion, receipt.manifest.version) <= 0) {
+                                                                                      var updates = Object.assign({}, root.pluginUpdates);
+                                                                                      delete updates[pluginId];
+                                                                                      root.pluginUpdates = updates;
+                                                                                    }
+                                                                                      if (capture) {
+                                                                                      // Release serialization before notifying so the owner can serve
+                                                                                      // a new working-copy directory with the normal replacement API.
+                                                                                      capture.publishing = false;
+                                                                                      capture.receipt = receipt.capture;
+                                                                                      if (!capture.receipt)
+                                                                                      delete root._pluginCaptures[capture.token];
+                                                                                      root._finishPluginReplacement(pluginId, operation, {
+                                                                                      status: "completed"
+                                                                                    });
+                                                                                    } else {
+                                                                                      root._loadSelectedVersion(pluginId, operation);
+                                                                                    }
+                                                                                    }
+
+                                                                                      function _publishPluginSelection(pluginId, operation, receipt) {
+                                                                                      if (!receipt.manifest)
+                                                                                      root._forgetPluginCaptures(pluginId);
+                                                                                      Registry.publishInstall(pluginId, receipt, operation.kind === "install" && receipt.manifest ? operation.sourceUrl : undefined);
+                                                                                    }
+
+                                                                                      function cancelPluginRetirement(pluginId) {
+                                                                                      const operation = root._pluginReplacements[pluginId];
+                                                                                      if (operation?.phase === "presentations")
+                                                                                      root._finishPluginReplacement(pluginId, operation, {
+                                                                                      status: "cancelled",
+                                                                                      error: {
+                                                                                      code: "cancelled"
+                                                                                    }
+                                                                                    });
+                                                                                    }
+
+                                                                                      function _loadSelectedVersion(pluginId, operation, failure, runtime = null) {
+                                                                                      operation.phase = "load";
+                                                                                      if (!Registry.isPluginDownloaded(pluginId) || !Registry.isPluginEnabled(pluginId)) {
+                                                                                      if (operation.workingCopy && !failure) {
+                                                                                      root._restoreWorkingCopy(pluginId, operation);
+                                                                                      root._replacementFailed(pluginId, operation, "plugin-not-enabled");
+                                                                                      return;
+                                                                                    }
+                                                                                      root._finishPluginReplacement(pluginId, operation, failure || {
+                                                                                      status: "completed"
+                                                                                    });
+                                                                                      return;
+                                                                                    }
+                                                                                      root.loadPlugin(pluginId, null, function (result) {
+                                                                                      if (result.status === "loaded") {
+                                                                                      root._finishPluginReplacement(pluginId, operation, failure || {
+                                                                                      status: "completed"
+                                                                                    });
+                                                                                      return;
+                                                                                    }
+                                                                                      // A partially loaded new version must not leave runtime surfaces up.
+                                                                                      // Installed versions retain the failed selection. Working copies
+                                                                                      // restore their previous selection before reporting failure.
+                                                                                      root.unloadPlugin(pluginId, true, function (retired) {
+                                                                                      if (operation.workingCopy && !failure) {
+                                                                                      root._restoreWorkingCopy(pluginId, operation);
+                                                                                      if (retired.status !== "failed") {
+                                                                                      root._loadSelectedVersion(pluginId, operation, result, operation.workingCopy.previousRuntime);
+                                                                                      return;
+                                                                                    }
+                                                                                    }
+                                                                                      root._finishPluginReplacement(pluginId, operation, failure || result);
+                                                                                    });
+                                                                                    }, false, operation, runtime, failure ? null : operation.workingCopy?.request);
+                                                                                    }
+
+                                                                                      function _restoreWorkingCopy(pluginId, operation) {
+                                                                                      const previous = operation.workingCopy.previous;
+                                                                                      Registry.selectPluginWorkingCopy(pluginId, previous?.dir || "", previous?.owner || "");
+                                                                                    }
+
+                                                                                      // Get plugin API for a loaded plugin
+                                                                                      function getPluginAPI(pluginId) {
+                                                                                      return root.lifecycleFor(pluginId).api ?? null;
+                                                                                    }
+
+                                                                                      // Check if plugin is loaded
+                                                                                      function isPluginLoaded(pluginId) {
+                                                                                      return !!root.loadedPlugins[pluginId];
+                                                                                    }
+
+                                                                                      // Entry point for every plugin panel operation. A base API is a service,
+                                                                                      // not a selection; a supplied instance API must still belong to this load.
+                                                                                      function invokePluginPanel(pluginId, operation, screen, buttonItem, instanceApi) {
+                                                                                      if (operation !== "close" && !root.canPresentPlugin(pluginId))
+                                                                                      return false;
+                                                                                      const record = root.lifecycleFor(pluginId);
+                                                                                      if (!record.runtime?.manifest?.entryPoints?.panel || !["open", "toggle", "close"].includes(operation))
+                                                                                      return false;
+
+                                                                                      const base = record.api;
+                                                                                      function dispatch(output) {
+                                                                                      if (!output || !root.isPluginCurrent(pluginId, record.generation))
+                                                                                      return false;
+                                                                                      var target = instanceApi;
+                                                                                      if (target) {
+                                                                                      if (!PluginInstances.ownsInvocationApi(base, target))
+                                                                                      return false;
+                                                                                    } else {
+                                                                                      target = PluginInstances.latestInvocationApi(base);
+                                                                                    }
+                                                                                      if (!target && operation === "close")
+                                                                                      return false;
+                                                                                      return root._presentPluginPanel(operation, output, buttonItem, base, target);
+                                                                                    }
+
+                                                                                      if (screen)
+                                                                                      return dispatch(screen);
+                                                                                      if (!root.screenDetector)
+                                                                                      return false;
+                                                                                      root.screenDetector.withCurrentScreen(dispatch);
+                                                                                      return true;
+                                                                                    }
+
+                                                                                      function _presentPluginPanel(operation, screen, buttonItem, base, target) {
+                                                                                      var slots = [PanelService.getPanel("pluginPanel1", screen, false), PanelService.getPanel("pluginPanel2", screen, false)].filter(Boolean);
+                                                                                      var matching = target ? slots.find(panel => panel.currentPluginApi === target) : null;
+                                                                                      var showing = matching?.isPanelOpen && !matching.isClosing;
+                                                                                      if (operation === "close" || (operation === "toggle" && showing))
+                                                                                      return !!showing && matching.close() !== false;
+                                                                                      if (showing)
+                                                                                      return true;
+
+                                                                                      // Examine every slot for an exact match before choosing any free slot.
+                                                                                      var slot = matching || slots.find(panel => panel.currentPluginId === "") || slots.find(panel => !panel.isPanelOpen) || slots[0];
+                                                                                      if (!slot)
+                                                                                      return false;
+
+                                                                                      // An instance can move to another output, but cannot own two hosts.
+                                                                                      var oldHost = target?.panelHost;
+                                                                                      if (oldHost && oldHost !== slot && oldHost.closeImmediately() === false)
+                                                                                      return false;
+                                                                                      if (slot.isPanelOpen && slot.closeImmediately() === false)
+                                                                                      return false;
+
+                                                                                      target = target || PluginInstances.createInvocationApi(base);
+                                                                                      if (!target)
+                                                                                      return false;
+                                                                                      return slot.presentInstance(target, buttonItem);
+                                                                                    }
+
+                                                                                      // ----- Error tracking functions -----
+
+                                                                                      function recordPluginOperationError(pluginId, entryPoint, presentation) {
+                                                                                      const errors = Object.assign({}, root._pluginOperationErrors);
+                                                                                      errors[pluginId] = {
+                                                                                      presentation,
+                                                                                      error: root.pluginOperationMessage(presentation),
+                                                                                      entryPoint,
+                                                                                      timestamp: new Date()
+                                                                                    };
+                                                                                      root._pluginOperationErrors = errors;
+                                                                                    }
+
+                                                                                      function recordPluginError(pluginId, entryPoint, errorMessage) {
+                                                                                      var errors = Object.assign({}, root.pluginErrors);
+                                                                                      errors[pluginId] = {
+                                                                                      error: errorMessage,
+                                                                                      entryPoint: entryPoint,
+                                                                                      timestamp: new Date()
+                                                                                    };
+                                                                                      root.pluginErrors = errors;
+                                                                                      root.pluginLoadError(pluginId, entryPoint, errorMessage);
+                                                                                      Logger.e("PluginService", "Plugin load error [" + pluginId + "/" + entryPoint + "]:", errorMessage);
+                                                                                    }
+
+                                                                                      function _clearPluginRuntimeError(pluginId) {
+                                                                                      if (pluginId in root.pluginErrors) {
+                                                                                      var errors = Object.assign({}, root.pluginErrors);
+                                                                                      delete errors[pluginId];
+                                                                                      root.pluginErrors = errors;
+                                                                                    }
+                                                                                    }
+
+                                                                                      function clearPluginError(pluginId) {
+                                                                                      root._clearPluginRuntimeError(pluginId);
+                                                                                      root._clearPluginOperationError(pluginId);
+                                                                                    }
+
+                                                                                      function _clearPluginOperationError(pluginId, entryPoint = null) {
+                                                                                      const error = root._pluginOperationErrors[pluginId];
+                                                                                      if (error && (entryPoint === null || error.entryPoint === entryPoint)) {
+                                                                                      const errors = Object.assign({}, root._pluginOperationErrors);
+                                                                                      delete errors[pluginId];
+                                                                                      root._pluginOperationErrors = errors;
+                                                                                    }
+                                                                                    }
+
+                                                                                      function getPluginError(pluginId) {
+                                                                                      return root.pluginErrors[pluginId] || root._pluginOperationErrors[pluginId] || null;
+                                                                                    }
+
+                                                                                      function hasPluginError(pluginId) {
+                                                                                      return !!root.getPluginError(pluginId);
+                                                                                    }
+
+                                                                                      // ----- Hot reload functions -----
+
+                                                                                      // Set up file watcher for a plugin directory
+                                                                                      function setupPluginFileWatcher(pluginId) {
+                                                                                      if (!isPluginHotReloadEnabled(pluginId)) {
+                                                                                      return;
+                                                                                    }
+
+                                                                                      // Don't create duplicate watchers
+                                                                                      if (root.pluginFileWatchers[pluginId]) {
+                                                                                      return;
+                                                                                    }
+
+                                                                                      var manifest = Registry.getPluginManifest(pluginId);
+                                                                                      if (!manifest) {
+                                                                                      return;
+                                                                                    }
+
+                                                                                      // Watch the install (or development catalog), not immutable revisions.
+                                                                                      var pluginDir = Registry.getInstalledPluginDir(pluginId);
+
+                                                                                      const source = Registry.getPluginSourceUrl(pluginId);
+                                                                                      if (source?.startsWith("file://"))
+                                                                                      pluginDir = source.substring(7) + "/" + manifest.id;
+
+                                                                                      // Create a debounce timer for this plugin
+                                                                                      var debounceTimer = Qt.createQmlObject(`
       import QtQuick
       Timer {
         property string targetPluginId: ""
@@ -3883,12 +3878,12 @@ Singleton {
       }
     `, root, "HotReloadDebounce_" + pluginId);
 
-                                                                                        // Set properties after creation to pass the callback
-                                                                                        debounceTimer.targetPluginId = pluginId;
-                                                                                        debounceTimer.reloadCallback = root.reloadPlugin;
+                                                                                      // Set properties after creation to pass the callback
+                                                                                      debounceTimer.targetPluginId = pluginId;
+                                                                                      debounceTimer.reloadCallback = root.reloadPlugin;
 
-                                                                                        // Watch the manifest file - changes here indicate plugin updates
-                                                                                        var manifestWatcher = Qt.createQmlObject(`
+                                                                                      // Watch the manifest file - changes here indicate plugin updates
+                                                                                      var manifestWatcher = Qt.createQmlObject(`
       import Quickshell.Io
       FileView {
         path: "${Registry.pluginFilePath(pluginId, "manifest.json", pluginDir)}"
@@ -3896,10 +3891,10 @@ Singleton {
       }
     `, root, "ManifestWatcher_" + pluginId);
 
-                                                                                        var watchers = [manifestWatcher];
+                                                                                      var watchers = [manifestWatcher];
 
-                                                                                        // Scan the installed directory (or local development source) for QML and JS, following symlinks.
-                                                                                        var qmlWatcher = Qt.createQmlObject(`
+                                                                                      // Scan the installed directory (or local development source) for QML and JS, following symlinks.
+                                                                                      var qmlWatcher = Qt.createQmlObject(`
         import QtQuick
         import Quickshell.Io
 
@@ -3933,17 +3928,17 @@ Singleton {
 
         }
     `, root, "QmlWatcher_" + pluginId);
-                                                                                        watchers.push(qmlWatcher);
+                                                                                      watchers.push(qmlWatcher);
 
-                                                                                        // Connect all watchers to the debounce timer
-                                                                                        for (var j = 0; j < watchers.length; j++) {
-                                                                                        watchers[j].fileChanged.connect(function () {
-                                                                                        debounceTimer.restart();
-                                                                                      });
-                                                                                      }
+                                                                                      // Connect all watchers to the debounce timer
+                                                                                      for (var j = 0; j < watchers.length; j++) {
+                                                                                      watchers[j].fileChanged.connect(function () {
+                                                                                      debounceTimer.restart();
+                                                                                    });
+                                                                                    }
 
-                                                                                        // Create a separate debounce timer for translation reloads (lighter weight)
-                                                                                        var translationDebounceTimer = Qt.createQmlObject(`
+                                                                                      // Create a separate debounce timer for translation reloads (lighter weight)
+                                                                                      var translationDebounceTimer = Qt.createQmlObject(`
       import QtQuick
       Timer {
         property string targetPluginId: ""
@@ -3956,28 +3951,28 @@ Singleton {
       }
     `, root, "TranslationReloadDebounce_" + pluginId);
 
-                                                                                        translationDebounceTimer.targetPluginId = pluginId;
-                                                                                        translationDebounceTimer.reloadCallback = root.reloadPluginTranslations;
+                                                                                      translationDebounceTimer.targetPluginId = pluginId;
+                                                                                      translationDebounceTimer.reloadCallback = root.reloadPluginTranslations;
 
-                                                                                        // Watch the current language's translation file
-                                                                                        var translationWatcher = createTranslationWatcher(pluginId, pluginDir, I18n.langCode, translationDebounceTimer);
+                                                                                      // Watch the current language's translation file
+                                                                                      var translationWatcher = createTranslationWatcher(pluginId, pluginDir, I18n.langCode, translationDebounceTimer);
 
-                                                                                        root.pluginFileWatchers[pluginId] = {
-                                                                                        watchers: watchers,
-                                                                                        debounceTimer: debounceTimer,
-                                                                                        translationWatcher: translationWatcher,
-                                                                                        translationDebounceTimer: translationDebounceTimer,
-                                                                                        pluginDir: pluginDir
-                                                                                      };
+                                                                                      root.pluginFileWatchers[pluginId] = {
+                                                                                      watchers: watchers,
+                                                                                      debounceTimer: debounceTimer,
+                                                                                      translationWatcher: translationWatcher,
+                                                                                      translationDebounceTimer: translationDebounceTimer,
+                                                                                      pluginDir: pluginDir
+                                                                                    };
 
-                                                                                        Logger.d("PluginService", "Set up hot reload watcher for plugin:", pluginId, "(including translations)");
-                                                                                      }
+                                                                                      Logger.d("PluginService", "Set up hot reload watcher for plugin:", pluginId, "(including translations)");
+                                                                                    }
 
-                                                                                        // Create a translation file watcher for a specific language
-                                                                                        function createTranslationWatcher(pluginId, pluginDir, language, debounceTimer) {
-                                                                                        var translationFile = Registry.pluginFilePath(pluginId, "i18n/" + language + ".json", pluginDir);
+                                                                                      // Create a translation file watcher for a specific language
+                                                                                      function createTranslationWatcher(pluginId, pluginDir, language, debounceTimer) {
+                                                                                      var translationFile = Registry.pluginFilePath(pluginId, "i18n/" + language + ".json", pluginDir);
 
-                                                                                        var watcher = Qt.createQmlObject(`
+                                                                                      var watcher = Qt.createQmlObject(`
       import Quickshell.Io
       FileView {
         path: "${translationFile}"
@@ -3985,124 +3980,124 @@ Singleton {
       }
     `, root, "TranslationWatcher_" + pluginId + "_" + language);
 
-                                                                                        watcher.fileChanged.connect(function () {
-                                                                                        if (language === I18n.langCode && root.pluginFileWatchers[pluginId]?.translationWatcher === watcher)
-                                                                                        debounceTimer.restart();
-                                                                                      });
+                                                                                      watcher.fileChanged.connect(function () {
+                                                                                      if (language === I18n.langCode && root.pluginFileWatchers[pluginId]?.translationWatcher === watcher)
+                                                                                      debounceTimer.restart();
+                                                                                    });
 
-                                                                                        Logger.d("PluginService", "Watching translation file:", translationFile);
-                                                                                        return watcher;
-                                                                                      }
+                                                                                      Logger.d("PluginService", "Watching translation file:", translationFile);
+                                                                                      return watcher;
+                                                                                    }
 
-                                                                                        // Update translation watchers when language changes
-                                                                                        function updateTranslationWatchers() {
-                                                                                        for (var pluginId in root.pluginFileWatchers) {
-                                                                                        var watcherData = root.pluginFileWatchers[pluginId];
-                                                                                        if (!watcherData || !watcherData.translationDebounceTimer)
-                                                                                        continue;
+                                                                                      // Update translation watchers when language changes
+                                                                                      function updateTranslationWatchers() {
+                                                                                      for (var pluginId in root.pluginFileWatchers) {
+                                                                                      var watcherData = root.pluginFileWatchers[pluginId];
+                                                                                      if (!watcherData || !watcherData.translationDebounceTimer)
+                                                                                      continue;
 
-                                                                                        watcherData.translationDebounceTimer.stop();
-                                                                                        // Destroy old translation watcher
-                                                                                        if (watcherData.translationWatcher) {
-                                                                                        watcherData.translationWatcher.destroy();
-                                                                                      }
+                                                                                      watcherData.translationDebounceTimer.stop();
+                                                                                      // Destroy old translation watcher
+                                                                                      if (watcherData.translationWatcher) {
+                                                                                      watcherData.translationWatcher.destroy();
+                                                                                    }
 
-                                                                                        // Create new watcher for current language
-                                                                                        watcherData.translationWatcher = createTranslationWatcher(pluginId, watcherData.pluginDir, I18n.langCode, watcherData.translationDebounceTimer);
-                                                                                      }
-                                                                                        Logger.d("PluginService", "Updated translation watchers for language:", I18n.langCode);
-                                                                                      }
+                                                                                      // Create new watcher for current language
+                                                                                      watcherData.translationWatcher = createTranslationWatcher(pluginId, watcherData.pluginDir, I18n.langCode, watcherData.translationDebounceTimer);
+                                                                                    }
+                                                                                      Logger.d("PluginService", "Updated translation watchers for language:", I18n.langCode);
+                                                                                    }
 
-                                                                                        // Remove file watcher for a plugin
-                                                                                        function removePluginFileWatcher(pluginId) {
-                                                                                        var watcherData = root.pluginFileWatchers[pluginId];
-                                                                                        if (!watcherData) {
-                                                                                        return;
-                                                                                      }
+                                                                                      // Remove file watcher for a plugin
+                                                                                      function removePluginFileWatcher(pluginId) {
+                                                                                      var watcherData = root.pluginFileWatchers[pluginId];
+                                                                                      if (!watcherData) {
+                                                                                      return;
+                                                                                    }
 
-                                                                                        // Destroy all watchers
-                                                                                        if (watcherData.watchers) {
-                                                                                        for (var i = 0; i < watcherData.watchers.length; i++) {
-                                                                                        if (watcherData.watchers[i]) {
-                                                                                        watcherData.watchers[i].destroy();
-                                                                                      }
-                                                                                      }
-                                                                                      }
+                                                                                      // Destroy all watchers
+                                                                                      if (watcherData.watchers) {
+                                                                                      for (var i = 0; i < watcherData.watchers.length; i++) {
+                                                                                      if (watcherData.watchers[i]) {
+                                                                                      watcherData.watchers[i].destroy();
+                                                                                    }
+                                                                                    }
+                                                                                    }
 
-                                                                                        // Destroy debounce timer
-                                                                                        if (watcherData.debounceTimer) {
-                                                                                        watcherData.debounceTimer.destroy();
-                                                                                      }
+                                                                                      // Destroy debounce timer
+                                                                                      if (watcherData.debounceTimer) {
+                                                                                      watcherData.debounceTimer.destroy();
+                                                                                    }
 
-                                                                                        // Destroy translation watcher
-                                                                                        if (watcherData.translationWatcher) {
-                                                                                        watcherData.translationWatcher.destroy();
-                                                                                      }
+                                                                                      // Destroy translation watcher
+                                                                                      if (watcherData.translationWatcher) {
+                                                                                      watcherData.translationWatcher.destroy();
+                                                                                    }
 
-                                                                                        // Destroy translation debounce timer
-                                                                                        if (watcherData.translationDebounceTimer) {
-                                                                                        watcherData.translationDebounceTimer.destroy();
-                                                                                      }
+                                                                                      // Destroy translation debounce timer
+                                                                                      if (watcherData.translationDebounceTimer) {
+                                                                                      watcherData.translationDebounceTimer.destroy();
+                                                                                    }
 
-                                                                                        delete root.pluginFileWatchers[pluginId];
-                                                                                        Logger.d("PluginService", "Removed hot reload watcher for plugin:", pluginId);
-                                                                                      }
+                                                                                      delete root.pluginFileWatchers[pluginId];
+                                                                                      Logger.d("PluginService", "Removed hot reload watcher for plugin:", pluginId);
+                                                                                    }
 
-                                                                                        // Reload a plugin (hot reload)
-                                                                                        function reloadPlugin(pluginId, callback) {
-                                                                                        if (!Registry.isPluginEnabled(pluginId)) {
-                                                                                        Logger.w("PluginService", "Cannot reload: plugin not loaded:", pluginId);
-                                                                                        if (typeof callback === "function")
-                                                                                        Qt.callLater(function () {
-                                                                                        callback({
-                                                                                        status: "failed",
-                                                                                        error: {
-                                                                                        code: "plugin-not-loaded"
-                                                                                      }
-                                                                                      });
-                                                                                      });
-                                                                                        return false;
-                                                                                      }
+                                                                                      // Reload a plugin (hot reload)
+                                                                                      function reloadPlugin(pluginId, callback) {
+                                                                                      if (!Registry.isPluginEnabled(pluginId)) {
+                                                                                      Logger.w("PluginService", "Cannot reload: plugin not loaded:", pluginId);
+                                                                                      if (typeof callback === "function")
+                                                                                      Qt.callLater(function () {
+                                                                                      callback({
+                                                                                      status: "failed",
+                                                                                      error: {
+                                                                                      code: "plugin-not-loaded"
+                                                                                    }
+                                                                                    });
+                                                                                    });
+                                                                                      return false;
+                                                                                    }
 
-                                                                                        var manifest = Registry.getPluginManifest(pluginId);
-                                                                                        if (!manifest) {
-                                                                                        Logger.e("PluginService", "Cannot reload: manifest not found for:", pluginId);
-                                                                                        if (typeof callback === "function")
-                                                                                        Qt.callLater(function () {
-                                                                                        callback({
-                                                                                        status: "failed",
-                                                                                        error: {
-                                                                                        code: "plugin-manifest"
-                                                                                      }
-                                                                                      });
-                                                                                      });
-                                                                                        return false;
-                                                                                      }
+                                                                                      var manifest = Registry.getPluginManifest(pluginId);
+                                                                                      if (!manifest) {
+                                                                                      Logger.e("PluginService", "Cannot reload: manifest not found for:", pluginId);
+                                                                                      if (typeof callback === "function")
+                                                                                      Qt.callLater(function () {
+                                                                                      callback({
+                                                                                      status: "failed",
+                                                                                      error: {
+                                                                                      code: "plugin-manifest"
+                                                                                    }
+                                                                                    });
+                                                                                    });
+                                                                                      return false;
+                                                                                    }
 
-                                                                                        return root._requestPluginReplacement(pluginId, "reload", Registry.getPluginSourceUrl(pluginId), callback);
-                                                                                      }
+                                                                                      return root._requestPluginReplacement(pluginId, "reload", Registry.getPluginSourceUrl(pluginId), callback);
+                                                                                    }
 
-                                                                                        // Hot reload only translations for a plugin (lightweight, no component reload)
-                                                                                        function reloadPluginTranslations(pluginId) {
-                                                                                        return root._refreshPluginTranslations(pluginId, true);
-                                                                                      }
+                                                                                      // Hot reload only translations for a plugin (lightweight, no component reload)
+                                                                                      function reloadPluginTranslations(pluginId) {
+                                                                                      return root._refreshPluginTranslations(pluginId, true);
+                                                                                    }
 
-                                                                                        // Check if a certain plugin has hot reload enabled
-                                                                                        function isPluginHotReloadEnabled(pluginId) {
-                                                                                        return root.pluginHotReloadEnabled.indexOf(pluginId) !== -1;
-                                                                                      }
+                                                                                      // Check if a certain plugin has hot reload enabled
+                                                                                      function isPluginHotReloadEnabled(pluginId) {
+                                                                                      return root.pluginHotReloadEnabled.indexOf(pluginId) !== -1;
+                                                                                    }
 
-                                                                                        // Toggle the hot reload state of a certain plugin
-                                                                                        function togglePluginHotReload(pluginId) {
-                                                                                        const index = root.pluginHotReloadEnabled.indexOf(pluginId);
-                                                                                        if (index === -1) {
-                                                                                        root.pluginHotReloadEnabled.push(pluginId);
-                                                                                        setupPluginFileWatcher(pluginId);
-                                                                                        Logger.i("PluginService", "Hot reload enabled for plugin:", pluginId);
-                                                                                      } else {
-                                                                                        root.pluginHotReloadEnabled.splice(index, 1);
-                                                                                        removePluginFileWatcher(pluginId);
-                                                                                        Logger.i("PluginService", "Hot reload disabled for plugin:", pluginId);
-                                                                                      }
-                                                                                      }
-                                                                                      }
+                                                                                      // Toggle the hot reload state of a certain plugin
+                                                                                      function togglePluginHotReload(pluginId) {
+                                                                                      const index = root.pluginHotReloadEnabled.indexOf(pluginId);
+                                                                                      if (index === -1) {
+                                                                                      root.pluginHotReloadEnabled.push(pluginId);
+                                                                                      setupPluginFileWatcher(pluginId);
+                                                                                      Logger.i("PluginService", "Hot reload enabled for plugin:", pluginId);
+                                                                                    } else {
+                                                                                      root.pluginHotReloadEnabled.splice(index, 1);
+                                                                                      removePluginFileWatcher(pluginId);
+                                                                                      Logger.i("PluginService", "Hot reload disabled for plugin:", pluginId);
+                                                                                    }
+                                                                                    }
+                                                                                    }

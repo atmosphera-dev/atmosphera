@@ -461,6 +461,48 @@ def _lab_distance_squared(a: Tuple[float, float, float], b: Tuple[float, float, 
     return dL * dL + da * da + db * db
 
 
+def build_cluster_candidates(
+    clusters: List[Tuple[float, float, float]],
+) -> List[List[Tuple[float, int]]]:
+    """For each cluster, every (squared distance, cluster index), nearest first."""
+    return [
+        sorted((_lab_distance_squared(origin, other), index) for index, other in enumerate(clusters))
+        for origin in clusters
+    ]
+
+
+def nearest_cluster(
+    point: Tuple[float, float, float],
+    previous: int,
+    clusters: List[Tuple[float, float, float]],
+    candidates: List[List[Tuple[float, int]]],
+) -> int:
+    """Closest cluster to point, keeping the previous one unless another is closer."""
+    previous_distance = _lab_distance_squared(point, clusters[previous])
+    best = (previous_distance, -1)
+    for separation, index in candidates[previous]:
+        # Triangle inequality: this cluster and all later ones are no closer.
+        if separation >= 4.0 * previous_distance:
+            break
+        distance = _lab_distance_squared(point, clusters[index])
+        if distance < previous_distance:
+            best = min(best, (distance, index))
+    return previous if best[1] == -1 else best[1]
+
+
+def cluster_populations(
+    clusters: List[Tuple[float, float, float]],
+    counts: List[int],
+) -> Dict[int, int]:
+    """Map centroid colors to pixel counts, adding up centroids that round alike."""
+    populations: Dict[int, int] = {}
+    for lab, count in zip(clusters, counts):
+        if count:
+            argb = _argb_from_rgb(*lab_to_rgb(*lab))
+            populations[argb] = populations.get(argb, 0) + count
+    return populations
+
+
 def quantize_wsmeans(
     pixels: List[Tuple[int, int, int]],
     max_colors: int,
@@ -499,7 +541,7 @@ def quantize_wsmeans(
 
     # Convert starting clusters from ARGB to Lab
     clusters: List[Tuple[float, float, float]] = []
-    for argb in starting_clusters:
+    for argb in starting_clusters[:cluster_count]:
         cr, cg, cb = _rgb_from_argb(argb)
         clusters.append(rgb_to_lab(cr, cg, cb))
 
@@ -519,50 +561,19 @@ def quantize_wsmeans(
     # Initialize assignments
     cluster_indices = [i % cluster_count for i in range(len(points))]
 
-    # Distance matrix and sorted index matrix
-    distance_to_index_matrix: List[List[List]] = [
-        [[0.0, j] for j in range(cluster_count)]
-        for _ in range(cluster_count)
-    ]
     pixel_count_sums = [0] * cluster_count
 
     for iteration in range(10):
         points_moved = 0
 
-        # Compute inter-cluster distance matrix
-        for i in range(cluster_count):
-            for j in range(i + 1, cluster_count):
-                dist = _lab_distance_squared(clusters[i], clusters[j])
-                distance_to_index_matrix[j][i][0] = dist
-                distance_to_index_matrix[j][i][1] = i
-                distance_to_index_matrix[i][j][0] = dist
-                distance_to_index_matrix[i][j][1] = j
-
-            # Sort row by distance
-            distance_to_index_matrix[i].sort(key=lambda x: x[0])
+        candidates = build_cluster_candidates(clusters)
 
         # Assignment step: find nearest cluster for each point
-        for i in range(len(points)):
-            point = points[i]
-            prev_idx = cluster_indices[i]
-            prev_dist = _lab_distance_squared(point, clusters[prev_idx])
-
-            min_dist = prev_dist
-            new_idx = -1
-
-            for j in range(cluster_count):
-                # Triangle inequality: skip if inter-cluster dist >= 4 * current dist
-                if distance_to_index_matrix[prev_idx][j][0] >= 4.0 * prev_dist:
-                    continue
-
-                dist = _lab_distance_squared(point, clusters[j])
-                if dist < min_dist:
-                    min_dist = dist
-                    new_idx = j
-
-            if new_idx != -1:
+        for i, point in enumerate(points):
+            nearest = nearest_cluster(point, cluster_indices[i], clusters, candidates)
+            if nearest != cluster_indices[i]:
                 points_moved += 1
-                cluster_indices[i] = new_idx
+                cluster_indices[i] = nearest
 
         # Early stop
         if points_moved == 0 and iteration > 0:
@@ -595,30 +606,7 @@ def quantize_wsmeans(
                     component_b[i] / count,
                 )
 
-    # Build result: convert cluster centroids from Lab to ARGB with populations
-    cluster_argbs: List[int] = []
-    cluster_populations: List[int] = []
-
-    for i in range(cluster_count):
-        count = pixel_count_sums[i]
-        if count == 0:
-            continue
-
-        lab = clusters[i]
-        cr, cg, cb = lab_to_rgb(lab[0], lab[1], lab[2])
-        argb = _argb_from_rgb(cr, cg, cb)
-
-        if argb in cluster_argbs:
-            continue
-
-        cluster_argbs.append(argb)
-        cluster_populations.append(count)
-
-    color_to_count: Dict[int, int] = {}
-    for i in range(len(cluster_argbs)):
-        color_to_count[cluster_argbs[i]] = cluster_populations[i]
-
-    return color_to_count
+    return cluster_populations(clusters, pixel_count_sums)
 
 
 # =============================================================================

@@ -161,7 +161,7 @@ Singleton {
     if (!tabName)
       return SettingsPanel.Tab.General;
     var key = tabName.toLowerCase().replace(/[-_]/g, "");
-    if (key in _settingsTabMap)
+    if (Object.prototype.hasOwnProperty.call(_settingsTabMap, key) && Number.isInteger(_settingsTabMap[key]))
       return _settingsTabMap[key];
     Logger.w("IPC", "Unknown settings tab: " + tabName);
     return SettingsPanel.Tab.General;
@@ -211,13 +211,26 @@ Singleton {
     }
   }
 
+  // False when no output has a history panel, as with a bar on another output only.
+  function _toggleNotificationHistory(screen) {
+    const panel = screen ? PanelService.getPanel("notificationHistoryPanel", screen) : null;
+    if (!panel)
+      return false;
+    // Will attempt to open the panel next to the bar button if any.
+    panel.toggle(null, "NotificationHistory");
+    return true;
+  }
+
+  // Without a screen argument, wallpaper queries answer for the first output.
+  function _firstScreenWallpaper(screens) {
+    return screens.length > 0 ? WallpaperService.getWallpaper(screens[0].name) ?? "" : "";
+  }
+
   IpcHandler {
     target: "notifications"
     function toggleHistory() {
-      // Will attempt to open the panel next to the bar button if any.
       root.screenDetector.withCurrentScreen(screen => {
-        var notificationHistoryPanel = PanelService.getPanel("notificationHistoryPanel", screen);
-        notificationHistoryPanel.toggle(null, "NotificationHistory");
+        root._toggleNotificationHistory(screen);
       });
     }
     function toggleDND() {
@@ -654,7 +667,7 @@ Singleton {
         if (Quickshell.screens.length > 1) {
           return JSON.stringify(WallpaperService.getWallpapersEffectiveMap());
         }
-        return WallpaperService.getWallpaper(Quickshell.screens[0].name) ?? "";
+        return root._firstScreenWallpaper(Quickshell.screens);
       } else {
         var found = Quickshell.screens.find(s => s.name === screen);
         if (!found) {

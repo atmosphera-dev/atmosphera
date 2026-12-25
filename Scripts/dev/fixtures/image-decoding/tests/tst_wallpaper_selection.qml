@@ -51,6 +51,39 @@ TestCase {
     compare(WallpaperSelection.directoryChangeScreens(screens, row.defaultOnly, name => config[name]), row.names);
   }
 
+  function test_changedDirectories() {
+    const screens = [
+            {
+              name: "A"
+            },
+            {
+              name: "B"
+            }
+          ];
+    const before = WallpaperSelection.screenDirectories(screens, name => "/" + name);
+    compare(before, {
+              A: "/A",
+              B: "/B"
+            });
+    compare(WallpaperSelection.changedDirectories(before, WallpaperSelection.screenDirectories(screens, name => "/" + name)), []);
+    compare(WallpaperSelection.changedDirectories(before, {
+                                                    A: "/A",
+                                                    B: ""
+                                                  }), ["B"]);
+    compare(WallpaperSelection.changedDirectories(before, {
+                                                    B: "/B",
+                                                    C: "/C"
+                                                  }), ["C"]);
+  }
+
+  function test_samePath() {
+    const normalize = path => path.replace("~", "/home/me");
+    verify(WallpaperSelection.samePath("~/a.png", "/home/me/a.png", normalize));
+    verify(!WallpaperSelection.samePath("/a.png", "/b.png", normalize));
+    verify(!WallpaperSelection.samePath("", "", normalize));
+    verify(!WallpaperSelection.samePath(undefined, "/a.png", normalize));
+  }
+
   function test_forgetBrowsePaths() {
     const previous = {
       default: "/main/inner/nested",

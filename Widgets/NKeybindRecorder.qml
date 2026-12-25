@@ -42,11 +42,60 @@ Item {
   property int recordingIndex: -1
   property bool hasConflict: false
 
-  onRecordingIndexChanged: {
-    PanelService.isKeybindRecording = recordingIndex !== -1;
-    if (recordingIndex !== -1) {
-      hasConflict = false;
-    }
+  // PanelService receipt for the recording in progress.
+  property var _receipt: null
+  // Set once the capture item has focus, so losing it ends the recording.
+  property bool _captureFocused: false
+  readonly property bool presented: isPresented()
+
+  function isPresented() {
+    return visible && enabled && !!Window.window && Window.window.visible;
+  }
+
+  onPresentedChanged: {
+    if (!presented)
+      endRecording();
+  }
+  Component.onDestruction: PanelService.endKeyRecording(_receipt)
+
+  function beginRecording(index) {
+    const receipt = PanelService.beginKeyRecording(_resetRecording);
+    if (!PanelService.isKeyRecordingCurrent(receipt))
+      return;
+    _receipt = receipt;
+    recordingIndex = index;
+    keybindInput.forceActiveFocus();
+  }
+
+  function endRecording() {
+    const receipt = _receipt;
+    _resetRecording();
+    PanelService.endKeyRecording(receipt);
+  }
+
+  function _resetRecording() {
+    conflictTimer.stop();
+    _receipt = null;
+    _captureFocused = false;
+    recordingIndex = -1;
+    hasConflict = false;
+  }
+
+  // Show the refusal on the slot; the timer then ends this same recording.
+  function _refuse(title, description) {
+    hasConflict = true;
+    conflictTimer.restart();
+    root.warn(title, description);
+  }
+
+  function _captureFocusChanged(focused) {
+    // While hiding, the input guard drops the focus; onPresentedChanged ends that one.
+    if (recordingIndex === -1 || hasConflict || !isPresented())
+      return;
+    if (focused)
+      _captureFocused = true;
+    else if (_captureFocused)
+      endRecording();
   }
 
   readonly property real _pillHeight: Style.baseWidgetSize * 1.1 * Style.uiScaleRatio
@@ -58,11 +107,9 @@ Item {
     // 1. Internal duplicate check (same action)
     for (let i = 0; i < root.currentKeybinds.length; i++) {
       if (i !== root.recordingIndex && String(root.currentKeybinds[i]).toLowerCase() === keyStr.toLowerCase()) {
-        hasConflict = true;
-        root.warn(I18n.tr("panels.general.keybinds-conflict-title"), I18n.tr("panels.general.keybinds-conflict-description", {
-                                                                               "action": root.label || "This action"
-                                                                             }));
-        conflictTimer.restart();
+        root._refuse(I18n.tr("panels.general.keybinds-conflict-title"), I18n.tr("panels.general.keybinds-conflict-description", {
+                                                                                  "action": root.label || "This action"
+                                                                                }));
         return;
       }
     }
@@ -70,20 +117,19 @@ Item {
     // 2. External conflict check (other actions)
     const conflict = Keybinds.getKeybindConflict(keyStr, root.settingsPath, Settings.data);
     if (conflict) {
-      hasConflict = true;
-      root.warn(I18n.tr("panels.general.keybinds-conflict-title"), I18n.tr("panels.general.keybinds-conflict-description", {
-                                                                             "action": conflict
-                                                                           }));
-      conflictTimer.restart();
+      root._refuse(I18n.tr("panels.general.keybinds-conflict-title"), I18n.tr("panels.general.keybinds-conflict-description", {
+                                                                                "action": conflict
+                                                                              }));
       return;
     }
 
     // 3. Caller's check (e.g. the owner's refusal of a combo)
+    const receipt = root._receipt;
     const refusal = root.conflictCheck ? root.conflictCheck(keyStr) : "";
+    if (root._receipt !== receipt)
+      return;
     if (refusal) {
-      hasConflict = true;
-      root.warn(I18n.tr("panels.general.keybinds-conflict-title"), refusal);
-      conflictTimer.restart();
+      root._refuse(I18n.tr("panels.general.keybinds-conflict-title"), refusal);
       return;
     }
 
@@ -93,17 +139,14 @@ Item {
     }
     // Ensure array is dense and limited to maxKeybinds
     newKeybinds = newKeybinds.filter(k => k !== undefined && k !== "").slice(0, root.maxKeybinds);
-    recordingIndex = -1;
+    endRecording();
     root.keybindsChanged(newKeybinds);
   }
 
   Timer {
     id: conflictTimer
     interval: 2000
-    onTriggered: {
-      hasConflict = false;
-      recordingIndex = -1;
-    }
+    onTriggered: root.endRecording()
   }
 
   RowLayout {
@@ -143,12 +186,10 @@ Item {
           readonly property string keybindText: isRecordingThis ? I18n.tr("placeholders.keybind-recording") : (isOccupied ? root.currentKeybinds[index] : I18n.tr("placeholders.add-new-keybind"))
 
           onClicked: {
-            if (isRecordingThis) {
-              root.recordingIndex = -1;
-            } else {
-              root.recordingIndex = index;
-              keybindInput.forceActiveFocus();
-            }
+            if (isRecordingThis)
+              root.endRecording();
+            else
+              root.beginRecording(index);
           }
 
           Rectangle {
@@ -232,6 +273,7 @@ Item {
       width: 0
       height: 0
       focus: true
+      onActiveFocusChanged: root._captureFocusChanged(activeFocus)
 
       Keys.onPressed: event => {
         if (root.recordingIndex === -1 || root.hasConflict)
@@ -262,9 +304,7 @@ Item {
           const hasModifier = (event.modifiers & Qt.ControlModifier) || (event.modifiers & Qt.AltModifier) || (root.superCountsAsModifier && (event.modifiers & Qt.MetaModifier));
 
           if (root.requireModifierForNormalKeys && !hasModifier && !isSpecialKey) {
-            hasConflict = true;
-            root.warn(I18n.tr("panels.general.keybinds-modifier-title"), I18n.tr("panels.general.keybinds-modifier-description"));
-            conflictTimer.restart();
+            root._refuse(I18n.tr("panels.general.keybinds-modifier-title"), I18n.tr("panels.general.keybinds-modifier-description"));
             return;
           }
 

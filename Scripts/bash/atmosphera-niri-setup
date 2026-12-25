@@ -10,7 +10,6 @@ set -euo pipefail
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 NIRI_DIR="${CONFIG_HOME}/niri"
 SESSION_FILE="${NIRI_DIR}/atmosphera-session.kdl"
-SETTINGS_FILE="${CONFIG_HOME}/atmosphera/settings.json"
 
 # Resolve shell dir (install tree or dev checkout): Scripts/bash/<this>
 SCRIPT_PATH="$(readlink -f "$0")"
@@ -18,39 +17,33 @@ SHELL_DIR="$(dirname "$(dirname "$(dirname "$SCRIPT_PATH")")")"
 ATMOSPHERA_KDL_SRC="${SHELL_DIR}/Configs/niri/atmosphera.kdl"
 ATMOSPHERA_I18N_SRC="${SHELL_DIR}/Configs/niri/atmosphera-i18n.kdl"
 SESSION_HELPER="${SHELL_DIR}/Scripts/python/src/niri/session-config.py"
+SETTINGS_HELPER="${SHELL_DIR}/Scripts/python/src/settings_profile.py"
+
+# Ask before touching anything: a failed query must not replace the way the
+# shell starts now.
+SYSTEMD_ROUTE=$(python3 -B "$SESSION_HELPER" --detect-systemd-route)
+if [ "$SYSTEMD_ROUTE" = unknown ]; then
+  echo "systemd did not say whether it can start the shell, so nothing was changed." >&2
+  echo "Run 'atmosphera setup niri' again; 'systemctl --user status' shows whether systemd answers." >&2
+  exit 1
+fi
 
 mkdir -p "$NIRI_DIR"
 
 # A subsequent shell start may migrate and retire the legacy i18n layer.
 # Do not resurrect it on a rerun or overwrite a user's existing copy.
 if [ ! -e "$SESSION_FILE" ] && [ ! -e "${NIRI_DIR}/atmosphera-i18n.kdl" ] && [ ! -L "${NIRI_DIR}/atmosphera-i18n.kdl" ]; then
-  retired=$(python3 -B - "${SETTINGS_FILE%/*}/settings/inputMethod.json" "$SETTINGS_FILE" <<'PY'
-import json
-import sys
-
-for path, section in zip(sys.argv[1:], (None, 'inputMethod')):
-    try:
-        with open(path) as stream:
-            data = json.load(stream)
-        data = data if section is None else data.get(section, {})
-        if 'legacyI18nChecked' in data:
-            print('yes' if data['legacyI18nChecked'] is True else 'no')
-            break
-    except (OSError, ValueError, TypeError, AttributeError):
-        continue
-PY
-)
+  retired=$(python3 -B "$SETTINGS_HELPER" legacy-i18n-checked)
   if [ "$retired" != yes ]; then
     install -m 0644 "$ATMOSPHERA_I18N_SRC" "${NIRI_DIR}/atmosphera-i18n.kdl"
   fi
 fi
-SYSTEMD_ROUTE=$(python3 -B "$SESSION_HELPER" --detect-systemd-route)
 GENERATION_ROUTE=no
 if [ "$SYSTEMD_ROUTE" = yes ]; then
   GENERATION_ROUTE=enroll
 fi
 python3 -B "$SESSION_HELPER" --directory "$NIRI_DIR" --baseline "$ATMOSPHERA_KDL_SRC" \
-  --systemd-route "$GENERATION_ROUTE" --setup "$CONFIG_HOME" --skip-invalid-snippets
+  --systemd-route "$GENERATION_ROUTE" --setup --skip-invalid-snippets
 echo "Installed: ${NIRI_DIR}/atmosphera.kdl"
 echo "Composed: ${SESSION_FILE}"
 

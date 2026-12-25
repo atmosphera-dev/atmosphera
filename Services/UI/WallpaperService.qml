@@ -245,7 +245,28 @@ Singleton {
     }
   }
 
+  // Folders the current lists were read from, by output name.
+  property var _directories: ({})
+
+  function _adoptDirectories() {
+    _directories = WallpaperSelection.screenDirectories(Quickshell.screens, root.getMonitorDirectory);
+  }
+
+  // Local and outside edits of the list both arrive here.
+  function _handleMonitorDirectoriesChange() {
+    const previous = _directories;
+    _adoptDirectories();
+    const names = WallpaperSelection.changedDirectories(previous, _directories);
+    if (!names.length)
+      return;
+    usedRandomWallpapers = WallpaperSelection.forgetBrowsePaths(usedRandomWallpapers, names);
+    WallpaperLibrary.reloadScreens(names);
+    for (const name of names)
+      wallpaperDirectoryChanged(name, getMonitorDirectory(name));
+  }
+
   function _handleDirectoryChange(modeChanged) {
+    _adoptDirectories();
     usedRandomWallpapers = {};
     const defaultOnly = !modeChanged && Settings.data.wallpaper.enableMultiMonitorDirectories;
     const names = WallpaperSelection.directoryChangeScreens(Quickshell.screens, defaultOnly, root.getMonitorConfig);
@@ -261,6 +282,9 @@ Singleton {
     }
     function onEnableMultiMonitorDirectoriesChanged() {
       root._handleDirectoryChange(true);
+    }
+    function onMonitorDirectoriesChanged() {
+      root._handleMonitorDirectoriesChange();
     }
     function onAutomationEnabledChanged() {
       root.toggleRandomWallpaper();
@@ -671,8 +695,6 @@ Singleton {
 
     // Update Settings with new array to ensure proper persistence
     Settings.data.wallpaper.monitorDirectories = newMonitors.slice();
-    WallpaperLibrary.navigateToRoot(screenName);
-    root.wallpaperDirectoryChanged(screenName, Settings.preprocessPath(directory));
   }
 
   // -------------------------------------------------------------------
@@ -1270,6 +1292,7 @@ Singleton {
   }
 
   function refreshWallpapersList() {
+    _adoptDirectories();
     WallpaperLibrary.refresh();
   }
 
@@ -1540,7 +1563,15 @@ Singleton {
   }
 
   // -------------------------------------------------------------------
+  // The current theme belongs to the wallpaper on the monitor that drives the colors.
+  function _drivesColors(path) {
+    const monitor = WallpaperSelection.colorMonitor(Settings.data.colorSchemes.monitorForColors, Quickshell.screens);
+    return WallpaperSelection.samePath(path, getColorWallpaper(monitor), Settings.preprocessPath);
+  }
+
   function updateFavoriteColorScheme(path, appearanceSlot) {
+    if (!_drivesColors(path))
+      return;
     var slot = _normalizeAppearanceSlot(appearanceSlot);
     var existingIndex = _findFavoriteIndex(path, slot);
     if (existingIndex === _favoriteNotFound) {

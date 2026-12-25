@@ -3,6 +3,8 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/OwnedProcess.js" as OwnedProcess
+import "FileChooserMemoryData.js" as Data
 import qs.Commons
 
 Singleton {
@@ -10,32 +12,42 @@ Singleton {
 
   readonly property bool ready: _ready
   readonly property var recentLocations: _recentLocations
-  readonly property var recentEntries: _recentLocations.map(path => ({path: path, lastUsed: Number((store.recentTimes || {})[path]) || 0}))
-  readonly property var preferences: store.preferences
+  readonly property var recentEntries: _recentLocations.map(path => ({
+    path: path,
+    lastUsed: _data.recentTimes[path] || 0
+  }))
+  readonly property var preferences: _data.preferences
   readonly property string home: Quickshell.env("HOME") || "/"
+  readonly property bool savePending: _unsaved !== ""
+  readonly property string saveError: _saveError
   property bool _ready: false
+  // The only authority after the first load. The file is written from it and
+  // never read back into it, so an older write cannot replace a newer choice.
+  property var _data: Data.admit("")
+  property bool _admitted: false
   property var _recentLocations: []
   property var _validPaths: []
   property int _generation: 0
+  property string _unsaved: ""
+  property var _saving: null
+  property string _saveError: ""
   signal refreshed
 
-  // Same FileView/JsonAdapter state transport as the other persistent services.
   // Merely opening a request never creates or rewrites this file.
   FileView {
     id: view
     path: Settings.cacheDir + "filechooser.json"
     printErrors: false
-    adapter: JsonAdapter {
-      id: store
-      property var appFolders: ({})
-      property string sharedFolder: ""
-      property var recent: []
-      property var recentTimes: ({})
-      property var preferences: ({view: "grid", sortKey: "name", sortDescending: false, showHidden: false})
-    }
-    onLoaded: root.refresh()
-    onLoadFailed: root.refresh()
-    onSaveFailed: Logger.w("FileChooserMemory", "Could not save chooser memory")
+    onLoaded: root._admit(text())
+    onLoadFailed: root._admit("")
+  }
+
+  function _admit(text) {
+    if (_admitted)
+      return;
+    _admitted = true;
+    _data = Data.admit(text);
+    refresh();
   }
 
   readonly property string _validateCode: `
@@ -44,77 +56,93 @@ paths = json.loads(sys.argv[1])
 print(json.dumps([p for p in paths if isinstance(p, str) and os.path.isabs(p) and os.path.isdir(p) and os.access(p, os.R_OK | os.X_OK)]))
 `
 
-  Component {
-    id: validatorFactory
-    Process {
-      id: validator
-      property int generation
-      property var paths
-      command: ["timeout", "5", "python3", "-c", root._validateCode, JSON.stringify(paths)]
-      stdout: StdioCollector { id: validationOutput }
-      onExited: function(code) {
-        if (generation === root._generation) {
-          var valid = [];
-          try {
-            valid = JSON.parse(validationOutput.text);
-          } catch (e) {
-            Logger.w("FileChooserMemory", "Could not validate remembered folders");
-          }
-          root._validPaths = valid;
-          root._recentLocations = store.recent.filter((p, i, paths) => valid.includes(p) && paths.indexOf(p) === i).slice(0, 10);
-          root._ready = true;
-          root.refreshed();
-        }
-        destroy();
-      }
-    }
+  function refresh() {
+    // The first load refreshes once there is something to validate.
+    if (!_admitted)
+      return;
+    var generation = ++_generation;
+    var paths = Data.candidates(_data);
+    OwnedProcess.run(root, ["timeout", "5", "python3", "-c", _validateCode, JSON.stringify(paths)], null, result => root._validated(generation, Data.validated(result, paths)));
   }
 
-  function refresh() {
-    var paths = store.recent.concat(Object.values(store.appFolders), [store.sharedFolder]);
-    var validator = validatorFactory.createObject(root, {generation: ++_generation, paths: paths});
-    validator.running = true;
+  function _validated(generation, valid) {
+    if (generation !== _generation)
+      return;
+    if (valid === null)
+      Logger.w("FileChooserMemory", "Could not validate remembered folders");
+    _validPaths = valid || [];
+    _recentLocations = _data.recent.filter(path => _validPaths.includes(path));
+    _ready = true;
+    refreshed();
   }
 
   function folderFor(appId) {
-    var path = appId ? store.appFolders[appId] : "";
+    var path = appId ? _data.appFolders[appId] : "";
     if (path && _validPaths.includes(path))
       return path;
-    return _validPaths.includes(store.sharedFolder) ? store.sharedFolder : home;
+    return _validPaths.includes(_data.sharedFolder) ? _data.sharedFolder : home;
   }
 
   function remember(appId, folder, prefs) {
-    if (!folder || folder[0] !== "/")
+    if (!Data.isFolderPath(folder))
       return;
     // The successful request has just validated this directory. Publish one
     // immutable snapshot, and filter old/missing entries on each refresh.
-    var apps = Object.assign({}, store.appFolders);
-    if (appId)
-      apps[appId] = folder;
-    store.appFolders = apps;
-    store.sharedFolder = folder;
-    store.recent = [folder].concat(store.recent.filter(p => p !== folder && _validPaths.includes(p))).slice(0, 10);
-    var times = {};
-    for (var path of store.recent)
-      times[path] = path === folder ? Date.now() : (Number((store.recentTimes || {})[path]) || 0);
-    store.recentTimes = times;
-    if (prefs)
-      store.preferences = Object.assign({}, prefs);
+    _admitted = true;
+    _data = Data.remember(_data, _validPaths, appId, folder, prefs, Date.now());
     _validPaths = _validPaths.concat([folder]);
-    _recentLocations = store.recent.filter(p => _validPaths.includes(p));
+    _recentLocations = _data.recent.filter(path => _validPaths.includes(path));
     refresh();
-    if (!makeDirectory.running)
-      makeDirectory.running = true;
+    _unsaved = Data.serialize(_data);
+    retrySave();
   }
 
-  Process {
-    id: makeDirectory
-    command: ["timeout", "5", "mkdir", "-p", Settings.cacheDir]
-    onExited: function(code) {
-      if (code === 0)
-        view.writeAdapter();
-      else
-        Logger.w("FileChooserMemory", "Could not create chooser state directory");
+  // One write at a time, always of the newest accepted state. A failed write
+  // keeps that state for the next accepted request or an explicit retry.
+  function retrySave() {
+    if (!_saving && _unsaved)
+      _saving = saveFactory.createObject(root, {
+                                           bytes: _unsaved
+                                         });
+  }
+
+  function _saved(save, error) {
+    if (save !== _saving)
+      return;
+    var superseded = save.bytes !== _unsaved;
+    _saving = null;
+    save.destroy();
+    _saveError = error;
+    if (error)
+      Logger.w("FileChooserMemory", "Could not save chooser memory:", error);
+    if (superseded)
+      retrySave();
+    else if (!error)
+      _unsaved = "";
+  }
+
+  // FileView creates missing parent folders. It reports a failed final rename
+  // only in the log, so the file itself is read back before this write settles.
+  Component {
+    id: saveFactory
+    Scope {
+      id: save
+      required property string bytes
+      FileView {
+        id: writer
+        preload: false
+        path: view.path
+        printErrors: false
+        onSaved: reader.path = view.path
+        onSaveFailed: error => root._saved(save, "write failed, code " + error)
+      }
+      FileView {
+        id: reader
+        printErrors: false
+        onLoaded: root._saved(save, text() === save.bytes ? "" : "the saved file differs")
+        onLoadFailed: error => root._saved(save, "read back failed, code " + error)
+      }
+      Component.onCompleted: writer.setText(bytes)
     }
   }
 }

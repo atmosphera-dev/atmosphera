@@ -24,12 +24,20 @@ FRAG_CONF_SRC="${SHELL_DIR}/Configs/hypr/atmosphera.conf"
 FRAG_LUA_SRC="${SHELL_DIR}/Configs/hypr/atmosphera.lua"
 
 source "${SHELL_DIR}/Scripts/bash/hypr-config-resolve.sh"
+source "${SHELL_DIR}/Scripts/bash/managed-block.sh"
 hypr_config_resolve
 HYPR_DIR=$HYPR_CONFIG_DIR
 USER_CONF=$HYPR_CONFIG_FILE
 USER_LUA=$HYPR_CONFIG_FILE
 LUA_MODE=false
 [ "$HYPR_CONFIG_LANGUAGE" != lua ] || LUA_MODE=true
+
+# Refuse a damaged user config before writing anything.
+if [ "$LUA_MODE" = true ]; then
+  managed_block_check "$USER_LUA" "$MARK_BEGIN_LUA" "$MARK_END_LUA"
+else
+  managed_block_check "$USER_CONF" "$MARK_BEGIN_CONF" "$MARK_END_CONF"
+fi
 mkdir -p "$HYPR_DIR"
 
 # --- Startup route probe: systemd user manager + session target + unit ---
@@ -89,17 +97,8 @@ if [ "$LUA_MODE" = true ]; then
 fi
 
 # --- Wire the marked source line into the user's config ---
-strip_block() {
-  local file="$1" begin="$2" end="$3"
-  [ -f "$file" ] || return 0
-  if grep -qF -- "$begin" "$file"; then
-    sed -i "\|${begin}|,\|${end}|d" "$file"
-    echo "Refreshed source line in: ${file}"
-  fi
-}
-
 if [ "$LUA_MODE" = true ]; then
-  strip_block "$USER_LUA" "$MARK_BEGIN_LUA" "$MARK_END_LUA"
+  managed_block_strip "$USER_LUA" "$MARK_BEGIN_LUA" "$MARK_END_LUA"
   {
     echo "$MARK_BEGIN_LUA"
     printf 'package.path = "%s/?.lua;" .. package.path\n' "$LUA_DIR"
@@ -107,7 +106,7 @@ if [ "$LUA_MODE" = true ]; then
     echo "$MARK_END_LUA"
   } >> "$USER_LUA"
 else
-  strip_block "$USER_CONF" "$MARK_BEGIN_CONF" "$MARK_END_CONF"
+  managed_block_strip "$USER_CONF" "$MARK_BEGIN_CONF" "$MARK_END_CONF"
   {
     echo "$MARK_BEGIN_CONF"
     echo "source = ${DROPIN}"

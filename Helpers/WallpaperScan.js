@@ -48,6 +48,33 @@ function scanPaths(output, showHidden, order, random = Math.random) {
     return files.map(file => file.path);
 }
 
+// One running find. A ticket settles once, by finishing or by being cancelled,
+// and from then on no longer reaches the process.
+function createTicket() {
+    return { process: null, settled: false };
+}
+
+// Whether this is the ticket's end; its result is only used then.
+function settleTicket(ticket) {
+    if (ticket.settled)
+        return false;
+    ticket.settled = true;
+    ticket.process = null;
+    return true;
+}
+
+// A process that already finished while it was started is not kept.
+function adoptProcess(ticket, process) {
+    if (!ticket.settled)
+        ticket.process = process;
+}
+
+function cancelTicket(ticket) {
+    const process = ticket.process;
+    if (settleTicket(ticket) && process)
+        process.running = false;
+}
+
 // null means the scan is obsolete or still has work; [] is a publishable result.
 function finishScan(scan, active) {
     if (active !== scan || --scan.pending)

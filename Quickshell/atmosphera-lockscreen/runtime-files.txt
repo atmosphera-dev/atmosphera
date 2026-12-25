@@ -21,6 +21,7 @@ Commons/SettingsStore.qml
 Commons/ShellState.qml
 Commons/Style.qml
 Commons/Time.qml
+Helpers/ActivationKey.js
 Helpers/AsyncLease.js
 Helpers/BatteryWarnings.js
 Helpers/BluetoothUtils.js
@@ -32,6 +33,7 @@ Helpers/I18nState.js
 Helpers/ImageBytes.js
 Helpers/ImageTextSources.js
 Helpers/ImageTypes.js
+Helpers/LocationData.js
 Helpers/LocationRetry.js
 Helpers/LockerEvents.js
 Helpers/LockerLifecycle.js
@@ -53,6 +55,7 @@ Helpers/StyleMath.js
 Helpers/sha256.js
 Helpers/PluginSourceIdentity.js
 Helpers/SwayWorkspace.js
+Helpers/TranslationInterpolation.js
 Helpers/WallpaperFavorites.js
 Helpers/WallpaperModelLabels.js
 Helpers/WallpaperOutput.js

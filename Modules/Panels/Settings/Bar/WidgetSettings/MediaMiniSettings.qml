@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../../../../../Helpers/MediaMiniVisibility.js" as MediaMiniVisibility
 import qs.Commons
 import qs.Widgets
 
@@ -16,9 +17,9 @@ ColumnLayout {
   signal settingsChanged(var settings)
 
   // Local state
-  property string valueHideMode: widgetData.hideMode !== undefined ? widgetData.hideMode : widgetMetadata.hideMode
   // Deprecated: hideWhenIdle now folded into hideMode = "idle"
-  property bool valueHideWhenIdle: widgetData.hideWhenIdle !== undefined ? widgetData.hideWhenIdle : widgetMetadata.hideWhenIdle
+  readonly property bool savedHideWhenIdle: widgetData.hideWhenIdle !== undefined ? widgetData.hideWhenIdle : widgetMetadata.hideWhenIdle
+  property string valueHideMode: MediaMiniVisibility.effectiveHideMode(widgetData.hideMode !== undefined ? widgetData.hideMode : widgetMetadata.hideMode, savedHideWhenIdle)
   property bool valueShowAlbumArt: widgetData.showAlbumArt !== undefined ? widgetData.showAlbumArt : widgetMetadata.showAlbumArt
   property bool valuePanelShowAlbumArt: widgetData.panelShowAlbumArt !== undefined ? widgetData.panelShowAlbumArt : widgetMetadata.panelShowAlbumArt
   property bool valueShowArtistFirst: widgetData.showArtistFirst !== undefined ? widgetData.showArtistFirst : widgetMetadata.showArtistFirst
@@ -30,12 +31,6 @@ ColumnLayout {
   property bool valueShowProgressRing: widgetData.showProgressRing !== undefined ? widgetData.showProgressRing : widgetMetadata.showProgressRing
   property bool valueCompactMode: widgetData.compactMode !== undefined ? widgetData.compactMode : widgetMetadata.compactMode
   property string valueTextColor: widgetData.textColor !== undefined ? widgetData.textColor : widgetMetadata.textColor
-
-  Component.onCompleted: {
-    if (widgetData && widgetData.hideMode !== undefined) {
-      valueHideMode = widgetData.hideMode;
-    }
-  }
 
   function saveSettings(fields) {
     if (fields)
@@ -67,7 +62,7 @@ ColumnLayout {
     currentKey: root.valueHideMode
     onSelected: key => {
       root.valueHideMode = key;
-      saveSettings({hideMode: root.valueHideMode});
+      saveSettings(MediaMiniVisibility.hideModeChoice(key));
     }
     defaultValue: widgetMetadata.hideMode
   }
@@ -78,7 +73,9 @@ ColumnLayout {
     checked: valueShowAlbumArt
     onToggled: checked => {
       valueShowAlbumArt = checked;
-      saveSettings({showAlbumArt: valueShowAlbumArt});
+      saveSettings({
+                     showAlbumArt: valueShowAlbumArt
+                   });
     }
     defaultValue: widgetMetadata.showAlbumArt
   }
@@ -89,7 +86,9 @@ ColumnLayout {
     checked: valueShowArtistFirst
     onToggled: checked => {
       valueShowArtistFirst = checked;
-      saveSettings({showArtistFirst: valueShowArtistFirst});
+      saveSettings({
+                     showArtistFirst: valueShowArtistFirst
+                   });
     }
     defaultValue: widgetMetadata.showArtistFirst
   }
@@ -100,7 +99,9 @@ ColumnLayout {
     checked: valueShowVisualizer
     onToggled: checked => {
       valueShowVisualizer = checked;
-      saveSettings({showVisualizer: valueShowVisualizer});
+      saveSettings({
+                     showVisualizer: valueShowVisualizer
+                   });
     }
     defaultValue: widgetMetadata.showVisualizer
   }
@@ -126,7 +127,9 @@ ColumnLayout {
     currentKey: valueVisualizerType
     onSelected: key => {
       valueVisualizerType = key;
-      saveSettings({visualizerType: valueVisualizerType});
+      saveSettings({
+                     visualizerType: valueVisualizerType
+                   });
     }
     minimumWidth: 200
     defaultValue: widgetMetadata.visualizerType
@@ -139,7 +142,9 @@ ColumnLayout {
     description: I18n.tr("bar.media-mini.max-width-description")
     placeholderText: widgetMetadata.maxWidth
     text: valueMaxWidth
-    onTextEdited: saveSettings({maxWidth: parseInt(text) || widgetMetadata.maxWidth})
+    onTextEdited: saveSettings({
+                                 maxWidth: parseInt(text) || widgetMetadata.maxWidth
+                               })
     defaultValue: String(widgetMetadata.maxWidth)
   }
 
@@ -149,7 +154,9 @@ ColumnLayout {
     checked: valueUseFixedWidth
     onToggled: checked => {
       valueUseFixedWidth = checked;
-      saveSettings({useFixedWidth: valueUseFixedWidth});
+      saveSettings({
+                     useFixedWidth: valueUseFixedWidth
+                   });
     }
     defaultValue: widgetMetadata.useFixedWidth
   }
@@ -160,7 +167,9 @@ ColumnLayout {
     checked: valueShowProgressRing
     onToggled: checked => {
       valueShowProgressRing = checked;
-      saveSettings({showProgressRing: valueShowProgressRing});
+      saveSettings({
+                     showProgressRing: valueShowProgressRing
+                   });
     }
     defaultValue: widgetMetadata.showProgressRing
   }
@@ -169,7 +178,9 @@ ColumnLayout {
     currentKey: valueTextColor
     onSelected: key => {
       valueTextColor = key;
-      saveSettings({textColor: valueTextColor});
+      saveSettings({
+                     textColor: valueTextColor
+                   });
     }
     defaultValue: widgetMetadata.textColor
   }
@@ -194,7 +205,9 @@ ColumnLayout {
     currentKey: valueScrollingMode
     onSelected: key => {
       valueScrollingMode = key;
-      saveSettings({scrollingMode: valueScrollingMode});
+      saveSettings({
+                     scrollingMode: valueScrollingMode
+                   });
     }
     minimumWidth: 200
     defaultValue: widgetMetadata.scrollingMode
@@ -217,7 +230,9 @@ ColumnLayout {
     checked: valuePanelShowAlbumArt
     onToggled: checked => {
       valuePanelShowAlbumArt = checked;
-      saveSettings({panelShowAlbumArt: valuePanelShowAlbumArt});
+      saveSettings({
+                     panelShowAlbumArt: valuePanelShowAlbumArt
+                   });
     }
     defaultValue: widgetMetadata.panelShowAlbumArt
   }
@@ -228,7 +243,9 @@ ColumnLayout {
     checked: valueCompactMode
     onToggled: checked => {
       valueCompactMode = checked;
-      saveSettings({compactMode: valueCompactMode});
+      saveSettings({
+                     compactMode: valueCompactMode
+                   });
     }
     defaultValue: widgetMetadata.compactMode
   }

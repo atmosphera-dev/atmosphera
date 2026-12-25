@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Effects
 import QtQuick.Layouts
+import "../Helpers/MarqueeState.js" as MarqueeState
 import qs.Commons
 
 /*
@@ -71,7 +72,8 @@ Item {
   enum ScrollState {
     None = 0,
     Scrolling = 1,
-    Resetting = 2
+    Resetting = 2,
+    Waiting = 3
   }
 
   property int scrollState: NScrollText.ScrollState.None
@@ -82,27 +84,38 @@ Item {
     if (loopingText.item)
       loopingText.item.text = text;
 
-    // reset state
-    resetState();
+    reconcile("content");
   }
-  onMaxWidthChanged: resetState()
-  onContentWidthChanged: root.updateState()
-  onForcedHoverChanged: updateState()
+  onMaxWidthChanged: reconcile("content")
+  onContentWidthChanged: reconcile("content")
+  onScrollModeChanged: reconcile("inputs")
+  onForcedHoverChanged: reconcile("inputs")
+  onPresentedChanged: reconcile("inputs")
 
-  function resetState() {
-    root.scrollState = NScrollText.ScrollState.None;
-    scrollContainer.x = 0;
-    scrollTimer.restart();
-    root.updateState();
+  readonly property bool presented: visible && !!Window.window && Window.window.visible
+
+  // The only place that moves the state. The timers and the reset animation run
+  // from scrollState, so leaving a state also stops the work it started.
+  function reconcile(event) {
+    const next = MarqueeState.nextState(scrollState, event, {
+                                          mode: scrollMode,
+                                          overflows: contentWidth > maxWidth,
+                                          presented: presented,
+                                          hovered: hoverArea.containsMouse,
+                                          forcedHover: forcedHover
+                                        });
+    if (event === "content" || next === NScrollText.ScrollState.None) {
+      scrollState = NScrollText.ScrollState.None;
+      scrollContainer.x = 0;
+    }
+    scrollState = next;
   }
 
   Timer {
     id: scrollTimer
     interval: root.waitBeforeScrolling
-    onTriggered: {
-      root.scrollState = NScrollText.ScrollState.Scrolling;
-      root.updateState();
-    }
+    running: root.scrollState === NScrollText.ScrollState.Waiting
+    onTriggered: root.reconcile("waited")
   }
 
   Timer {
@@ -126,33 +139,8 @@ Item {
     anchors.fill: parent
     hoverEnabled: true
     acceptedButtons: Qt.NoButton
-    onEntered: root.updateState()
-    onExited: root.updateState()
+    onContainsMouseChanged: root.reconcile("inputs")
     cursorShape: root.cursorShape
-  }
-
-  function ensureReset() {
-    if (scrollState === NScrollText.ScrollState.Scrolling)
-      scrollState = NScrollText.ScrollState.Resetting;
-  }
-
-  function updateState() {
-    if (contentWidth <= root.maxWidth || scrollMode === NScrollText.ScrollMode.Never) {
-      scrollState = NScrollText.ScrollState.None;
-      return;
-    }
-    if (scrollMode === NScrollText.ScrollMode.Always) {
-      if (hoverArea.containsMouse) {
-        ensureReset();
-      } else {
-        scrollTimer.restart();
-      }
-    } else if (scrollMode === NScrollText.ScrollMode.Hover) {
-      if (hoverArea.containsMouse || forcedHover)
-        scrollState = NScrollText.ScrollState.Scrolling;
-      else
-        ensureReset();
-    }
   }
 
   RowLayout {
@@ -176,7 +164,7 @@ Item {
       id: loopingText
       sourceComponent: root.delegate
       Layout.fillHeight: true
-      visible: root.scrollState !== NScrollText.ScrollState.None
+      visible: root.scrollState === NScrollText.ScrollState.Scrolling || root.scrollState === NScrollText.ScrollState.Resetting
       onLoaded: {
         this.item.text = root.text;
         this.item.height = Qt.binding(() => loopingText.height);
@@ -188,10 +176,7 @@ Item {
       to: 0
       duration: root.resettingDuration
       easing.type: Easing.OutQuad
-      onFinished: {
-        root.scrollState = NScrollText.ScrollState.None;
-        root.updateState();
-      }
+      onFinished: root.reconcile("reset")
     }
   }
 

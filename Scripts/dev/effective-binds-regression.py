@@ -160,6 +160,36 @@ binds {
         self.assertIn(target, result['watch']['files'])
         self.assertIn(str(self.dir), result['watch']['dirs'])
 
+    def test_niri_relative_include_follows_the_link_not_its_target(self):
+        self.file('store/shared.kdl', 'include optional=true "keys.kdl"\n')
+        self.file('linked/keys.kdl', 'binds { Alt+Space { spawn "beside-the-link"; }; }\n')
+        (self.dir / 'linked/shared.kdl').symlink_to(self.dir / 'store/shared.kdl')
+        result = self.niri('include "linked/shared.kdl"\n')
+        self.assertFalse(result['unknown'])
+        self.assertIn('beside-the-link', result['owners']['Alt+space'])
+
+    def test_niri_relative_include_of_a_linked_root(self):
+        self.file('store/config.kdl', 'include optional=true "keys.kdl"\n')
+        self.file('keys.kdl', 'binds { Alt+Space { spawn "beside-the-link"; }; }\n')
+        (self.dir / 'config.kdl').symlink_to(self.dir / 'store/config.kdl')
+        with patch.object(M, 'process_config', return_value=(self.dir / 'config.kdl', None)):
+            result = M.inventory('niri', self.dir)
+        self.assertFalse(result['unknown'])
+        self.assertIn('beside-the-link', result['owners']['Alt+space'])
+
+    def test_resolve_niri_include(self):
+        including = Path('/links/config.kdl')
+        with patch.dict(os.environ, HOME='/home/someone'):
+            for target, expected in (('a.kdl', '/links/a.kdl'), ('../b.kdl', '/links/../b.kdl'), ('/c.kdl', '/c.kdl'),
+                                     ('~/d.kdl', '/home/someone/d.kdl'), ('~', '/home/someone'),
+                                     ('~someone/e.kdl', '/links/~someone/e.kdl')):
+                with self.subTest(target=target):
+                    self.assertEqual(M.resolve_niri_include(including, Path(target)), Path(expected))
+
+    def test_niri_home_directory_include_is_a_read_error(self):
+        with patch.dict(os.environ, HOME=str(self.dir)):
+            self.assertIn('cannot read', self.niri('include "~" optional=true\n')['unknown'])
+
     def test_niri_reads_existing_optional_include(self):
         self.file('opt.kdl', 'binds { Alt+Space { spawn "optional-source"; }; }\n')
         result = self.niri('include "optional"=true "opt.kdl"\n')

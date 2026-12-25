@@ -1,4 +1,6 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#include "coverage.glsl"
 
 layout(location = 0) in vec2 qt_TexCoord0;
 layout(location = 0) out vec4 fragColor;
@@ -78,7 +80,6 @@ void main() {
     float dist = roundedBoxSDF(center, halfSize, ubuf.cornerRadius);
     float cornerMask = 1.0 - smoothstep(-1.0, 0.0, dist);
 
-    // Output with premultiplied alpha
-    float finalAlpha = col.a * ubuf.qt_Opacity * cornerMask;
-    fragColor = vec4(col.rgb * finalAlpha, finalAlpha);
+    // The sampled color is already premultiplied
+    fragColor = attenuatePremultiplied(col, ubuf.qt_Opacity * cornerMask);
 }
