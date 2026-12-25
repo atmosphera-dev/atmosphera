@@ -125,13 +125,14 @@ Singleton {
   Process {
     id: logProcess
     command: ["python3", "-B", root._loggerScript, root._logPath]
+    // Closed to end a logger, which then writes all it was sent before it exits.
     stdinEnabled: true
     running: false
-    onExited: {
-      if (historyTimer.running)
-        Logger.w("HardwareHealth", "Thermal history logger exited, restarting at the next line");
-    }
+    onExited: root._loggerEnded()
   }
+
+  // Lines that came while a logger was ending. The next one gets them.
+  property string _queuedLines: ""
 
   Timer {
     id: historyTimer
@@ -160,20 +161,42 @@ Singleton {
     if (want && !logProcess.running) {
       logProcess.running = true;
     } else if (!want && logProcess.running) {
-      logProcess.running = false;
+      logProcess.stdinEnabled = false;
     }
     historyTimer.running = want;
   }
 
-  function _writeHistoryLine() {
+  function _loggerEnded() {
+    const asked = !logProcess.stdinEnabled;
+    logProcess.stdinEnabled = true;
+    if (!asked && historyTimer.running)
+      Logger.w("HardwareHealth", "Thermal history logger exited, restarting at the next line");
+    const lines = root._queuedLines;
+    root._queuedLines = "";
+    if (lines !== "")
+      root._sendLines(lines);
+    // It may have been switched on again meanwhile.
+    if (asked)
+      root._syncLogger();
+  }
+
+  function _sendLines(lines) {
+    if (!logProcess.stdinEnabled) {
+      root._queuedLines += lines;
+      return;
+    }
     // Also starts a logger that exited. The first line waits in its input.
     if (!logProcess.running)
       logProcess.running = true;
+    logProcess.write(lines);
+  }
+
+  function _writeHistoryLine() {
     const battery = BatteryService.batteryReady ? {
                                                     percentage: BatteryService.batteryPercentage,
                                                     pluggedIn: BatteryService.batteryPluggedIn
                                                   } : null;
-    logProcess.write(ThermalHistory.line(new Date(), root._seen, battery) + "\n");
+    root._sendLines(ThermalHistory.line(new Date(), root._seen, battery) + "\n");
     root._seen = ThermalHistory.nothing();
   }
 

@@ -29,6 +29,10 @@ PROBE = probe('''
     function warnings(enabled: bool): void { Settings.data.hardwareHealth.thermalWarnings = enabled; }
     function log(enabled: bool): void { Settings.data.hardwareHealth.enableHistoryLog = enabled; }
     function line(): void { HardwareHealthService._writeHistoryLine(); }
+    function battery(percent: int): void {
+      BatteryService.batteryReady = true;
+      BatteryService.batteryPercentage = percent;
+    }
     function state(): string {
       return JSON.stringify({
         "polls": probe.polls,
@@ -165,11 +169,21 @@ class ThermalSensors(unittest.TestCase):
         state = fixture.state()
         self.assertEqual((state['warnings'], state['values']), (1, values))
 
+    def workers(self, fixture, name):
+        """The shell's own children of one kind."""
+        parent = fixture.child.pid
+        found = []
+        for pid in Path(f'/proc/{parent}/task/{parent}/children').read_text().split():
+            try:
+                if Path(f'/proc/{pid}/comm').read_text().strip().startswith(name):
+                    found.append(pid)
+            except (FileNotFoundError, ProcessLookupError):
+                pass  # It exited while we looked.
+        return found
+
     def stop_children(self, fixture, name):
         """Kill the shell's own workers of one kind, and wait until they are gone."""
-        parent = fixture.child.pid
-        children = Path(f'/proc/{parent}/task/{parent}/children').read_text().split()
-        workers = [pid for pid in children if Path(f'/proc/{pid}/comm').read_text().strip().startswith(name)]
+        workers = self.workers(fixture, name)
         self.assertTrue(workers, f'no {name} worker')
         for pid in workers:
             os.kill(int(pid), signal.SIGKILL)
@@ -195,6 +209,29 @@ class ThermalSensors(unittest.TestCase):
         self.stop_children(fixture, 'python')
         fixture.call('line')
         fixture.wait(lambda: len(fixture.lines('cache/thermal-history.log')) == 2, 'a line from the restarted logger')
+
+    def test_history_switched_off_and_on_loses_no_line(self):
+        fixture = system_stats(self)
+        self.begin(fixture, self.row(sensor_file(fixture, 'temp1', 40000)))
+        fixture.call('log', True)
+        self.written(fixture)
+        logger, = self.workers(fixture, 'python')
+        # Held still, it can't end between the two switches.
+        os.kill(int(logger), signal.SIGSTOP)
+        fixture.call('battery', 11)
+        fixture.call('line')
+        fixture.call('log', False)
+        fixture.call('log', True)
+        fixture.call('battery', 22)
+        fixture.call('line')
+        # Marks the lines that the service's own timer may add.
+        fixture.call('battery', 33)
+        os.kill(int(logger), signal.SIGCONT)
+        fixture.wait(lambda: len(fixture.lines('cache/thermal-history.log')) >= 3, 'two more lines')
+        marks = [line.split('bat=')[1] for line in fixture.lines('cache/thermal-history.log')]
+        self.assertEqual(marks[:3], ['', '11', '22'], 'the line before and the line after')
+        fixture.wait(lambda: self.workers(fixture, 'python') not in ([], [logger]), 'a logger for the next line')
+        self.assertEqual(len(self.workers(fixture, 'python')), 1)
 
     def test_warnings_need_nothing_on_screen(self):
         for covered in (False, True):
@@ -251,9 +288,8 @@ class ThermalSensors(unittest.TestCase):
         self.assertEqual(fixture.state()['graphs'], graphs, 'the graphs are for what is on screen')
 
         # Without the history nothing reads any more, so a value can only be an old one.
-        # The logger goes first: one that is told to stop can take a line with it.
-        self.stop_children(fixture, 'python')
         fixture.call('log', False)
+        fixture.wait(lambda: not self.workers(fixture, 'python'), 'the end of the logger')
         self.written(fixture)
         line = self.written(fixture)
         self.assertEqual((line['pkg'], line['hottest'], line['fan'], line['load']), ('', '', '', ''))
