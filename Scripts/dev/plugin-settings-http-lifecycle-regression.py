@@ -38,6 +38,8 @@ def run_with_endpoint(args, profile, plugin, resources):
     shutil.copytree(args.source, install, copy_function=link_or_copy, ignore=shutil.ignore_patterns('.git', '.envrc', '__pycache__', '.qmlls.ini'))
     dest = case / ('config/plugins/' + plugin) if plugin == 'habitica' else case / 'plugin'
     shutil.copytree(args.plugins / plugin, dest)
+    if plugin == 'habitica':
+        dest = runner.select_fixture_version(dest)
     requests = case / 'requests.jsonl'; requests.write_text(''); lock = threading.Lock()
 
     class Endpoint(BaseHTTPRequestHandler):

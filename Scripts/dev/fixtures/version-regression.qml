@@ -3,10 +3,12 @@ import QtQuick
 import Quickshell
 import qs.Commons
 import qs.Modules.MainScreen
+import qs.Modules.Panels.Changelog
 import qs.Modules.Panels.Settings.Tabs.About
 import qs.Services
 import qs.Services.Plugins as Plugins
 import qs.Services.UI
+import qs.Widgets
 
 ShellRoot {
   SettingsBootstrap {
@@ -51,6 +53,52 @@ ShellRoot {
               return result;
           }
         return null;
+      }
+
+      function findAll(item, predicate, found) {
+        for (const child of item?.children ?? []) {
+          if (predicate(child))
+            found.push(child);
+          findAll(child, predicate, found);
+        }
+        return found;
+      }
+      function words(text) {
+        return text.replace(/\ufffc/g, "").split(/\s+/).filter(word => word !== "").join(" ");
+      }
+      // The words of these notes, laid out by Qt alone.
+      TextEdit {
+        id: plainNotes
+        visible: false
+        textFormat: TextEdit.MarkdownText
+      }
+      function expectedWords(notes) {
+        plainNotes.text = notes;
+        return words(plainNotes.getText(0, plainNotes.length));
+      }
+      // The notes a host shows, read from the text laid out on screen.
+      function shownNotes(host) {
+        const contents = findAll(host, item => item instanceof ChangelogContent, []);
+        const texts = contents.length === 1 ? findAll(contents[0], item => item instanceof NImageText && item.visible, []) : [];
+        const text = texts.length === 1 ? texts[0] : null;
+        return {
+          contents: contents.length,
+          texts: texts.length,
+          source: contents[0]?.releaseContent ?? "",
+          width: text?.width ?? 0,
+          height: text?.contentHeight ?? 0,
+          words: text ? words(text.plainText()) : ""
+        };
+      }
+      function measured(shown) {
+        return Object.assign({}, shown, {
+                               source: shown.source.length,
+                               words: shown.words.length
+                             });
+      }
+      // Shown means laid out, visible and word for word the notes that are due.
+      function notesShown(shown) {
+        return shown.contents === 1 && shown.texts === 1 && shown.width > 0 && shown.height > 0 && shown.words !== "" && shown.words === expectedWords(shown.source);
       }
 
       Component.onCompleted: {
@@ -150,7 +198,12 @@ ShellRoot {
               const button = probe.find(probe.panel, item => item.text === I18n.tr("changelog.panel.buttons-dismiss") && typeof item.clicked === "function");
               if (!button || button.width <= 0 || button.height <= 0)
                 return;
-              probe.identity.dialogRendered = !!probe.find(probe.panel, item => item.textFormat === Text.MarkdownText && item.text && item.width > 0 && item.height > 0);
+              const dialog = probe.shownNotes(probe.panel);
+              probe.identity.dialogShown = probe.measured(dialog);
+              probe.identity.dialogRendered = probe.notesShown(dialog);
+              // The text is laid out a turn after its notes arrive.
+              if (!probe.identity.dialogRendered)
+                return;
               button.clicked();
               probe.identity.okClicked = true;
             }
@@ -159,12 +212,13 @@ ShellRoot {
             about.active = true;
             probe.stage = 3;
           } else if (probe.stage === 3 && about.item) {
-            const content = probe.find(about.item, item => item.releaseContent !== undefined);
-            if (!content)
+            const shown = probe.shownNotes(about.item);
+            if (shown.contents !== 1)
               return;
-            probe.identity.aboutNotes = content.releaseContent;
-            probe.identity.aboutRendered = !!probe.find(about.item, item => item.textFormat === Text.MarkdownText && item.text && item.width > 0 && item.height > 0);
-            if (content.releaseContent && !probe.identity.aboutRendered)
+            probe.identity.aboutNotes = shown.source;
+            probe.identity.aboutShown = probe.measured(shown);
+            probe.identity.aboutRendered = probe.notesShown(shown);
+            if (shown.source && !probe.identity.aboutRendered)
               return;
             finish.start();
             probe.stage = 4;
@@ -175,7 +229,14 @@ ShellRoot {
       Timer {
         interval: 15000
         running: true
-        onTriggered: Qt.exit(2)
+        onTriggered: {
+          console.log("VERSION_TIMEOUT|" + JSON.stringify({
+                                                            stage: probe.stage,
+                                                            dialog: probe.identity.dialogShown ?? null,
+                                                            about: probe.identity.aboutShown ?? null
+                                                          }));
+          Qt.exit(2);
+        }
       }
     }
   }

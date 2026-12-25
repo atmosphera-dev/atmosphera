@@ -553,7 +553,10 @@ Item {
       migration.destroy();
       return JSON.stringify({
                               rows: rows,
+                              // The version this shell declares, and what its store runs on.
+                              declaredVersion: Settings.settingsVersion,
                               version: Settings.data.settingsVersion,
+                              ready: Settings.isLoaded && Settings.store.ready,
                               remove: Settings.data.general.keybinds.keyRemove
                             });
     }

@@ -67,12 +67,12 @@ ShellRoot {
     }
   }
   Connections {
-    target: ToastService
-    function onNotify(title, description, icon, type, duration, actionLabel, actionCallback) {
+    target: ToastService.host
+    function onRequested(toast) {
       root.toasts = root.toasts.concat([
                                          {
-                                           title: title,
-                                           description: description
+                                           title: toast.title,
+                                           description: toast.description
                                          }
                                        ]);
     }
@@ -82,6 +82,7 @@ ShellRoot {
     QtObject {
       id: api
       property var manifest: root.data.manifest
+      readonly property var theme: Service.nativeTheme
       property string pluginDir: root.data.directory
       required property var pluginSettings
       property var mainInstance: root.main
@@ -94,8 +95,17 @@ ShellRoot {
       readonly property var settingsContext: Read.context(lifetime, function () {
         return api.pluginSettings;
       }, function () {
+        return api.pluginSettings;
+      }, function () {
         return api.alive;
       })
+      // No bar holds these views.
+      function layoutFor(item) {
+        return null;
+      }
+      function showToast(itemOrRequest, request) {
+        return ToastService.host.show(request ?? itemOrRequest, () => api.alive);
+      }
       function tr(key, params) {
         return key;
       }
@@ -126,6 +136,14 @@ ShellRoot {
     console.error(String(error) + "\n" + (error.stack || ""));
     Qt.exit(2);
   }
+  // Some native lists can only be added to; reading them throws.
+  function readable(list) {
+    try {
+      return list && typeof list !== "function" && typeof list.length === "number" ? Array.from(list) : [];
+    } catch (error) {
+      return [];
+    }
+  }
   function find(object, predicate, visited) {
     var seen = visited || new Set();
     if (!object || seen.has(object))
@@ -134,9 +152,7 @@ ShellRoot {
     if (predicate(object))
       return object;
     for (var list of [object.data, object.children]) {
-      if (!list || typeof list === "function" || typeof list.length !== "number")
-        continue;
-      for (var child of list) {
+      for (var child of readable(list)) {
         var result = find(child, predicate, seen);
         if (result)
           return result;

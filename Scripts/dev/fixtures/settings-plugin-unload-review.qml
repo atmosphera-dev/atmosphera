@@ -3,9 +3,9 @@ import Quickshell
 import Quickshell.Io
 import qs.Commons
 import qs.Modules.MainScreen
-import qs.Modules.Panels.Plugins
 import qs.Scripts.dev.fixtures as LifecycleFixtures
 import qs.Services.Plugins
+import qs.Services.UI
 import qs.Widgets
 
 ShellRoot {
@@ -24,7 +24,8 @@ ShellRoot {
         property var main: null
         property var panel: null
         property var instanceApi: null
-        readonly property var slot: slotLoader.item
+        property var slot: null
+        property bool slotRequested: false
         property bool ownerAtUnload: false
         property bool receipt: false
         property bool unloaded: false
@@ -75,10 +76,13 @@ ShellRoot {
           if (started || !Settings.isLoaded)
             return;
           started = true;
+          var manifest = JSON.parse(Quickshell.env("PLUGIN_UNLOAD_MANIFEST"));
+          Registry.installedPlugins = {
+            [name]: manifest
+          };
           Service._openSettingsOwner(name, function (owner) {
             guard(function () {
               check(owner && owner.status === "Ready", "actual native owner");
-              var manifest = JSON.parse(Quickshell.env("PLUGIN_UNLOAD_MANIFEST"));
               api = Service.createPluginAPI(name, manifest, owner, {}, {}, {});
               originalOwner = owner;
               var registered = Object.assign({}, Service.loadedPlugins);
@@ -143,9 +147,6 @@ ShellRoot {
                 return;
               }
               Service.pluginContainer = root;
-              var installed = Object.assign({}, Registry.installedPlugins);
-              installed[name] = manifest;
-              Registry.installedPlugins = installed;
               var component = Qt.createComponent("file://" + api.pluginDir + "/Main.qml");
               check(component.status === Component.Ready, component.errorString());
               main = PluginLoader.createObject(name, "main", component, root, api, {});
@@ -202,19 +203,15 @@ ShellRoot {
               if (["saved", "nothing_to_save"].indexOf(result.status) !== -1)
                 root.receipt = true;
             });
+          if (mode === "panel-slot") {
+            slotOpening.start();
+            return;
+          }
           var component = Qt.createComponent("file://" + api.pluginDir + "/Panel.qml");
           check(component.status === Component.Ready, component.errorString());
-          if (mode === "panel-slot") {
-            slot.currentPluginId = name;
-            slot.currentPluginApi = api;
-            slot.contentLoader = panelLoader;
-            slot.finalizePluginLoad(name, component, api);
-            panel = slot.pluginInstance;
-          } else {
-            panel = PluginLoader.createObject(name, "panel", component, mode === "destruction" || mode === "reload-held" || mode === "failed-save" ? main : root, selectedApi, {
-                                                screen: Quickshell.screens[0]
-                                              });
-          }
+          panel = PluginLoader.createObject(name, "panel", component, mode === "destruction" || mode === "reload-held" || mode === "failed-save" ? main : root, selectedApi, {
+                                              screen: Quickshell.screens[0]
+                                            });
           check(panel !== null, "actual scratchpad Panel");
           Qt.callLater(function () {
             guard(function () {
@@ -222,6 +219,42 @@ ShellRoot {
               retire();
             });
           });
+        }
+        // The shell's own route: the request picks a slot on this output, and
+        // the slot loads and shows the plugin's panel.
+        function openInSlot() {
+          var screen = Quickshell.screens[0];
+          if (!slot) {
+            slot = PanelService.exactPanel("pluginPanel1", screen);
+            return;
+          }
+          if (!slotRequested) {
+            check(Service.invokePluginPanel(name, "open", screen), "panel request accepted");
+            slotRequested = true;
+            return;
+          }
+          if (!slot.isPanelVisible || !slot.pluginInstance)
+            return;
+          slotOpening.stop();
+          check(slot.currentPluginId === name && slot.currentPluginApi.base === api && slot.currentPluginApi.panelHost === slot, "slot shows this plugin's panel");
+          panel = slot.pluginInstance;
+          panel.textContent = expected;
+          retire();
+        }
+        function enable() {
+          Service.initialized = true;
+          var states = Object.assign({}, Registry.pluginStates);
+          states[name] = {
+            enabled: true,
+            sourceUrl: Registry.officialSourceUrl
+          };
+          Registry.pluginStates = states;
+        }
+        Timer {
+          id: slotOpening
+          interval: 30
+          repeat: true
+          onTriggered: root.guard(root.openInSlot)
         }
         Component {
           id: popupFactory
@@ -386,9 +419,11 @@ ShellRoot {
             enableFile.setText("1");
             enableFile.waitForJob();
           }
-          if (mode === "reload-held")
+          if (mode === "reload-held") {
+            check(!Service.reloadPlugin(name) && Service.isPluginLoaded(name), "a plugin that is not enabled stays as it is");
+            enable();
             check(Service.reloadPlugin(name), "reload accepted");
-          else
+          } else
             Service.unloadPlugin(name, true, function (result) {
               guard(function () {
                 check(ownerAtUnload, "unload observers retain preferences");
@@ -461,7 +496,7 @@ ShellRoot {
             if (placement)
               check(instanceApi === null, "placement API destroyed last");
             if (mode === "panel-slot")
-              check(slot.currentPluginId === "" && panelLoader.item === null, "independent panel-slot content retired");
+              check(slot.currentPluginId === "" && slot.pluginInstance === null && !slot.isPanelOpen, "independent panel-slot content retired");
             persisted.reload();
             persisted.waitForJob();
             check(JSON.parse(persisted.text()).scratchpadContent === (placement || mode === "manual-unsaved" ? "original" : expected), "shared disk publication");
@@ -576,15 +611,9 @@ ShellRoot {
           })
         }
         Loader {
-          id: panelLoader
-          active: false
-        }
-        Loader {
-          id: slotLoader
-          active: Settings.isLoaded
-          sourceComponent: PluginPanelSlot {
+          active: Settings.isLoaded && root.mode === "panel-slot" && !root.cold
+          sourceComponent: MainScreen {
             screen: Quickshell.screens[0]
-            visible: false
           }
         }
         FileView {

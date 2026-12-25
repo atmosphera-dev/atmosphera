@@ -4,6 +4,7 @@ import Quickshell
 import Quickshell.Io
 import "Services/Plugins/PluginSettingsRead.js" as Read
 import qs.Commons
+import qs.Services.Plugins
 import qs.Services.UI
 
 ShellRoot {
@@ -40,12 +41,12 @@ ShellRoot {
     id: snapshot
   }
   Connections {
-    target: ToastService
-    function onNotify(title, description, icon, type, duration, actionLabel, actionCallback) {
+    target: ToastService.host
+    function onRequested(toast) {
       root.toasts = root.toasts.concat([
                                          {
-                                           title: title,
-                                           icon: icon
+                                           title: toast.title,
+                                           icon: toast.icon
                                          }
                                        ]);
     }
@@ -55,6 +56,7 @@ ShellRoot {
     QtObject {
       id: api
       property var manifest: root.data.manifest
+      readonly property var theme: Service.nativeTheme
       property string pluginDir: root.data.directory
       required property var pluginSettings
       property var mainInstance: root.main
@@ -67,8 +69,17 @@ ShellRoot {
       readonly property var settingsContext: Read.context(lifetime, function () {
         return api.pluginSettings;
       }, function () {
+        return api.pluginSettings;
+      }, function () {
         return api.alive;
       })
+      // No bar holds these views.
+      function layoutFor(item) {
+        return null;
+      }
+      function showToast(itemOrRequest, request) {
+        return ToastService.host.show(request ?? itemOrRequest, () => api.alive);
+      }
       function tr(key, params) {
         return key;
       }
@@ -266,7 +277,7 @@ ShellRoot {
         check(actions.length === 1 && actions[0].argv[4] === "/modules/kdeconnect/devices/phone-b/findmyphone", "selected device action reaches literal endpoint");
         if (!rows().some(row => row.argv.indexOf("shareUrl") >= 0) || !rows().some(row => row.argv.indexOf("sendCommand") >= 0))
           return;
-        check(rows().some(row => row.argv[4] === "/modules/kdeconnect/devices/phone-b/share" && row.argv[row.argv.length - 1] === "file://" + caseDir + "/literal ' file.txt"), "delayed file result preserves captured literal device/path");
+        check(rows().some(row => row.argv[4] === "/modules/kdeconnect/devices/phone-b/share" && row.argv[row.argv.length - 1] === "file://" + caseDir + "/literal%20'%20file.txt"), "delayed file result preserves captured literal device/path");
         check(client.mainDevice.id === "phone-a" && peerClient.mainDevice.id === "phone-b", "selection and shared observations do not replace peer device");
         client.observation.refreshTimer.stop();
         var original = Array.from(client.observation.devices);

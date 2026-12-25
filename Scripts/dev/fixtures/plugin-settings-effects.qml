@@ -127,6 +127,11 @@ ShellRoot {
     started = true;
     inputs.waitForJob();
     cases = JSON.parse(inputs.text());
+    // The shell finds a plugin's folder through its installed manifest.
+    var installed = {};
+    for (var item of cases)
+      installed[item.manifest.id] = item.manifest;
+    Registry.installedPlugins = installed;
     if (verifyOnly)
       verifyNext();
     else
@@ -137,6 +142,14 @@ ShellRoot {
     release = null;
     held = null;
     callback();
+  }
+  // A saved or unchanged receipt only starts the native readback. The popup
+  // stays busy, and no page may act, until that observation arrives.
+  function deliverAccepted(next) {
+    var before = main._i4EffectCount;
+    deliver();
+    check(popup.busy && main._i4EffectCount === before, "accepted receipt waits for the native readback");
+    phase = next;
   }
   function consumed(value) {
     var id = cases[index].manifest.id;
@@ -202,7 +215,8 @@ ShellRoot {
     } else if (phase === "saved-held" && release) {
       check(held.status === "saved" && held.refreshState === "current" && main._i4EffectCount === baseline, "held saved has no effect");
       page[item.field] = item.retryValue;
-      deliver();
+      deliverAccepted("saved-observed");
+    } else if (phase === "saved-observed" && !popup.busy) {
       check(main._i4EffectCount === baseline + 1, "one current action after repeated staging");
       check(page[item.field] === item.retryValue && popup.dirty, "newer local input retained");
       phase = "saved-consumer";
@@ -214,7 +228,8 @@ ShellRoot {
       phase = "noop-held";
     } else if (phase === "noop-held" && release) {
       check(held.status === "saved" && held.refreshState === "current" && main._i4EffectCount === baseline + 1, "held equal-choice publication");
-      deliver();
+      deliverAccepted("noop-observed");
+    } else if (phase === "noop-observed" && !popup.busy) {
       phase = "clean-noop";
       selectedEditor.apply(selectedEditor.values, function (result) {
         try {
@@ -254,7 +269,8 @@ ShellRoot {
       phase = "retry-held";
     } else if (phase === "retry-held" && release) {
       check(held.status === "saved" && held.refreshState === "current" && main._i4EffectCount === baseline + 2, "held Retry");
-      deliver();
+      deliverAccepted("retry-observed");
+    } else if (phase === "retry-observed" && !popup.busy) {
       phase = "retry-consumer";
     } else if (phase === "retry-consumer" && consumed(item.retryValue)) {
       check(main._i4EffectCount === baseline + 3, "one retained Retry action");

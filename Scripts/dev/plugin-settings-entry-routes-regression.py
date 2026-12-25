@@ -97,16 +97,7 @@ def seed(case, source, route, screen):
     return stages
 
 
-def select_fixture_version(plugin, version):
-    # Both the writer and independent cold readers can start the Registry.
-    # Seed its native selected layout so neither migrates away the other's input.
-    staging = plugin.with_name('payload')
-    plugin.rename(staging)
-    plugin.mkdir()
-    selected = plugin / version
-    staging.rename(selected)
-    runner.write_json(plugin / '.versions.json', dict(active=version, previous=None))
-    return selected
+select_fixture_version = runner.select_fixture_version
 
 
 @receipt_run

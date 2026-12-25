@@ -17,6 +17,14 @@ runner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runner)
 
 
+def admitted_injector(path, root):
+    """The injector's real path, or None unless it is an executable file inside root."""
+    resolved, root = path.resolve(), root.resolve()
+    if resolved == root or not resolved.is_relative_to(root) or not resolved.is_file() or not os.access(resolved, os.X_OK):
+        return None
+    return resolved
+
+
 @receipt_run
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -28,7 +36,8 @@ def main():
     for path, parent in ((args.work_root, profile.work_base), (args.output, profile.journal_base)):
         if path != path.resolve() or not path.is_relative_to(parent) or path == parent:
             parser.error('fresh work/output children must belong to the verified guest profile roots')
-    if not args.injector.resolve().is_relative_to(profile.work_base) or not args.injector.is_file() or not os.access(args.injector, os.X_OK):
+    injector = admitted_injector(args.injector, profile.work_base)
+    if injector is None:
         parser.error('injector must be an executable inside the guest work root')
     profile.prepare_roots()
     with (profile.work_base / '.plugin-settings-host-assets.lock').open('a+') as lock:
@@ -41,10 +50,10 @@ def main():
             (args.work_root / part).mkdir()
         fixture = args.source / 'Scripts/dev/fixtures/plugin-settings-host-input.qml'
         text = runner.run_fixture(profile, install, args.work_root, args.output, fixture,
-                                  extra_env=dict(PHA_INPUT_INJECTOR=str(args.injector)))
+                                  extra_env=dict(PHA_INPUT_INJECTOR=str(injector), PHA_WORK_BASE=str(profile.work_base.resolve())))
         if 'PLUGIN_SETTINGS_INPUT: PASS' not in text or any(marker in text for marker in ('TypeError:', 'ReferenceError:', 'SyntaxError:')):
             raise RuntimeError('real input canary failed; inspect runtime.log')
-        result = dict(status='PASS', injector=str(args.injector), sha256=hashlib.sha256(args.injector.read_bytes()).hexdigest(),
+        result = dict(status='PASS', injector=str(injector), sha256=hashlib.sha256(injector.read_bytes()).hexdigest(),
                       nativeTextField=True, nativeModalField=True, nativeButton=True, literalSlash=True,
                       shiftedPunctuationAndCase=True, namedEscape=True, namedSpace=True, controlA=True)
         stage_receipt(args.output / 'result.json', result)

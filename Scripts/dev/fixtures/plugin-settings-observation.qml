@@ -4,6 +4,7 @@ import Quickshell
 import Quickshell.Io
 import "Services/Plugins/PluginSettingsRead.js" as Read
 import qs.Commons
+import qs.Services.Plugins
 import qs.Services.UI
 
 ShellRoot {
@@ -96,13 +97,13 @@ ShellRoot {
     }
   }
   Connections {
-    target: ToastService
-    function onNotify(title, description, icon, type, duration, actionLabel, actionCallback) {
+    target: ToastService.host
+    function onRequested(toast) {
       root.toasts = root.toasts.concat([
                                          {
-                                           title: title,
-                                           description: description,
-                                           type: type
+                                           title: toast.title,
+                                           description: toast.description,
+                                           type: toast.type
                                          }
                                        ]);
     }
@@ -112,6 +113,7 @@ ShellRoot {
     QtObject {
       id: api
       property var manifest: root.data.manifest
+      readonly property var theme: Service.nativeTheme
       property string pluginDir: root.data.directory
       required property var pluginSettings
       property var mainInstance: root.main
@@ -124,8 +126,17 @@ ShellRoot {
       readonly property var settingsContext: Read.context(lifetime, function () {
         return api.pluginSettings;
       }, function () {
+        return api.pluginSettings;
+      }, function () {
         return api.alive;
       })
+      // No bar holds these views.
+      function layoutFor(item) {
+        return null;
+      }
+      function showToast(itemOrRequest, request) {
+        return ToastService.host.show(request ?? itemOrRequest, () => api.alive);
+      }
       function tr(key, params) {
         return key;
       }
@@ -295,7 +306,7 @@ ShellRoot {
         beginExtraLifetime();
         return true;
       }
-      client.connectTo("/controlled/failure");
+      client.connectTo("/controlled/failure", request => selected.showToast(request));
       phase = 3;
       return true;
     } else if (plugin === "amd-gpu-monitor") {
@@ -337,7 +348,7 @@ ShellRoot {
       selected.pluginSettings = Object.assign({}, selected.pluginSettings, {
                                                 showNotifications: false
                                               });
-      check(!client.showNotifications && main._connectProc.notifyErrors, "admitted action retains originating notification policy");
+      check(!client.showNotifications && typeof main._connectProc.notifyError === "function", "admitted action retains originating notification policy");
     }
     release.running = true;
     phase = 4;
@@ -402,7 +413,7 @@ ShellRoot {
                            height: 750
                          });
       check(client._panels.size === 2 && peerClient._panels.size === 1 && peerClient.pollInterval === 2250, "multiple actual Panels aggregate per-context demand without merging typed schedules");
-      client.connectTo("/controlled/failure");
+      client.connectTo("/controlled/failure", request => selected.showToast(request));
     }
     phase = 10;
   }
@@ -491,7 +502,7 @@ ShellRoot {
                                                   showNotifications: false
                                                 });
         selected.alive = false;
-        check(main._connectProc.running && main._connectProc.notifyErrors, "admitted shared action retains captured notification policy after originating retirement");
+        check(main._connectProc.running && typeof main._connectProc.notifyError === "function", "admitted shared action retains captured notification policy after originating retirement");
         peerPanel.visible = false;
         retirementProbe.command = ["python3", caseDir + "/bin/stage-retirement-probe", "log-held"];
         retirementStarted = Date.now();
@@ -505,7 +516,8 @@ ShellRoot {
       } else if (phase === 14) {
         if (main.isPending("/controlled/failure"))
           return;
-        check(toasts.filter(row => row.title === "errors.connect" && row.type === "error").length === 1, "captured originating notification reaches actual toast after shared action settlement");
+        // The shell shows nothing for an API that has gone, whoever kept its notifier.
+        check(toasts.length === 0, "shared action settles without a toast from its retired origin");
         peerApi.alive = false;
         phase = 2;
       }

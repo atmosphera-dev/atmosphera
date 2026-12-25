@@ -257,7 +257,8 @@ def main():
                         check(next_build["current"] != data["current"] and next_build["release"] == data["release"] and not next_build["prompt"],
                               "new packaged-git commit within the same release prompted")
                 else:
-                    check(not data.get("okClicked") and not data["aboutNotes"], "missing/empty notes remain empty without acknowledgment")
+                    check(not data.get("okClicked") and not data["aboutNotes"] and data["aboutShown"]["texts"] == 0,
+                          "missing/empty notes remain empty without acknowledgment")
                 check(data["manualTarget"] == "v" + base, "manual changelog target")
                 should_prompt = packaged and has_notes and name not in ("disabled", "downgrade")
                 check(data["prompt"] == should_prompt, f"automatic eligibility expected {should_prompt}")

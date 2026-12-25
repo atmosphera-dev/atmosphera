@@ -41,6 +41,7 @@ def main():
         runner.write_json(case / 'config/plugins.json', dict(version=6, states={}, sources=[]))
         plugin = 'battery-monitor-plus'; dest = case / 'config/plugins' / plugin
         shutil.copytree(args.plugins / plugin, dest)
+        dest = runner.select_fixture_version(dest)
         runner.write_json(out / 'source-inputs.json', {str(p.relative_to(args.plugins)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted((args.plugins / plugin).rglob('*')) if p.is_file()})
         runner.write_json(case / 'input.json', dict(directory=str(dest), manifest=json.loads((dest / 'manifest.json').read_text())))
         endpoint = case / 'bin/battery-endpoint'

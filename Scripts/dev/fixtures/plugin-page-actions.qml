@@ -15,6 +15,8 @@ ShellRoot {
   property int index: 0
   property var api: null
   property var held: null
+  property int priorCalls: 0
+  property int priorCloses: 0
   property var release: null
   property int calls: 0
   property int closes: 0
@@ -250,6 +252,11 @@ ShellRoot {
     started = true;
     inputs.waitForJob();
     cases = JSON.parse(inputs.text()).filter(item => item.action);
+    // The shell finds a plugin's folder through its installed manifest.
+    var installed = {};
+    for (var item of cases)
+      installed[item.manifest.id] = item.manifest;
+    Registry.installedPlugins = installed;
     if (verifyOnly)
       verifyNext();
     else
@@ -293,6 +300,15 @@ ShellRoot {
     release = null;
     held = null;
     callback();
+  }
+  // A saved or unchanged receipt only starts the native readback. The popup
+  // stays busy, and no page may act, until that observation arrives.
+  function deliverAccepted(next) {
+    priorCalls = calls;
+    priorCloses = closes;
+    deliver();
+    check(popup.busy && calls === priorCalls && closes === priorCloses, "accepted receipt waits for the native readback");
+    phase = next;
   }
   function expectedCalls(step) {
     return cases[index].action === "closePanel" ? 0 : step * (cases[index].actionCount || 1);
@@ -362,7 +378,8 @@ ShellRoot {
     } else if (phase === "saved" && release) {
       check(held.status === "saved" && calls === 0 && closes === 0, "held receipt has no action");
       page[row.field] = other(row.finalValue);
-      deliver();
+      deliverAccepted("saved-observed");
+    } else if (phase === "saved-observed" && !popup.busy) {
       check(calls === expectedCalls(1) && closes === expectedCloses(1), "coalesced current completion");
       check(consumed[row.key] === row.finalValue && page[row.field] === other(row.finalValue) && popup.dirty, "action sees accepted owner; newer local input retained");
       phase = "saved-consumer";
@@ -374,7 +391,8 @@ ShellRoot {
       phase = "noop";
     } else if (phase === "noop" && release) {
       check(held.status === "saved" && held.refreshState === "current", "real equal-choice receipt");
-      deliver();
+      deliverAccepted("noop-observed");
+    } else if (phase === "noop-observed" && !popup.busy) {
       var step = row.plugin === "air-quality" ? 1 : 2;
       check(calls === expectedCalls(step) && closes === expectedCloses(2), "existing conditional/no-op action policy");
       phase = "clean-noop";
@@ -408,9 +426,9 @@ ShellRoot {
       phase = "retried";
     } else if (phase === "retried" && release) {
       check(held.status === "saved" && held.refreshState === "current", "real repaired Retry");
-      var before = calls, beforeClose = closes;
-      deliver();
-      check(calls === before + expectedCalls(1) && closes === beforeClose + expectedCloses(1) && consumed[row.key] === other(row.finalValue), "one retained action sees Retry input");
+      deliverAccepted("retry-observed");
+    } else if (phase === "retry-observed" && !popup.busy) {
+      check(calls === priorCalls + expectedCalls(1) && closes === priorCloses + expectedCloses(1) && consumed[row.key] === other(row.finalValue), "one retained action sees Retry input");
       phase = "retry-consumer";
     } else if (phase === "retry-consumer" && settled(other(row.finalValue))) {
       stale = true;

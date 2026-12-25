@@ -150,6 +150,7 @@ def run(args, profile, plugin):
     runner.write_json(case / 'config/plugins.json', dict(version=6, states={}, sources=[]))
     dest = case / ('config/plugins/' + plugin)
     shutil.copytree(args.plugins / plugin, dest)
+    dest = runner.select_fixture_version(dest)
     manifest = json.loads((dest / 'manifest.json').read_text())
     shared, selected = DATA[plugin]
     if plugin == 'tailscale':

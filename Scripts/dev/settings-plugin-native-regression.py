@@ -5,7 +5,20 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
+
+
+def discard_every_reset(source):
+    """PluginInstanceApi.qml with a one-shot reset that also drops failed work."""
+    pattern = (rb'if\s*\(\s*result\.status\s*!==\s*"failed"\s*&&\s*result\.refreshState\s*===\s*"current"\s*\)'
+               rb'\s*(editor\.discard\(\);)')
+    start = source.index(b'function resetSettings(')
+    end = source.index(b'\n  function ', start)
+    body, count = re.subn(pattern, rb'\1', source[start:end])
+    if count != 1:
+        raise ValueError(f'expected one kept-on-failure discard in resetSettings; found {count}')
+    return source[:start] + body + source[end:]
 
 
 def main():
@@ -91,9 +104,7 @@ def main():
         assert identity(live/'plugin/code/settings.json') == before
         assert not (live/'plugin/user/settings.json').exists()
         cases.append(dict(id='live-save-cold', status='PASS', legacyIdentity=before))
-        needle = b'if (result.status !== "failed" && result.refreshState === "current") editor.discard();'
-        assert original.count(needle) == 1
-        api.write_bytes(original.replace(needle, b'editor.discard();'))
+        api.write_bytes(discard_every_reset(original))
         negative = seed('negative-reset-discard', override=True)
         roots.append(negative)
         try:

@@ -65,6 +65,7 @@ def main():
                                           settingsSchema=dict(version=1, fields=fields)))
             runner.write_json(directory / 'manifest.json', manifest)
             shutil.copy2(args.source / 'Scripts/dev/fixtures/plugin-preview-page.qml', directory / 'Preview.qml')
+            runner.select_fixture_version(directory)
         runner.write_json(config / 'settings/plugins/i4-preview.json', dict(label='base', other='old', opaque=dict(keep=True)))
         link = config / 'settings/plugins/i4-preview-fail.json'
         link.symlink_to(failure / 'settings.json')
@@ -112,7 +113,7 @@ def main():
                 output.mkdir()
                 text = runner.run_fixture(profile, install, case, output, fixture,
                                           extra_env=dict(env, I4_VERIFY='1' if mode == 'cold' else '0'),
-                                          extra_lint=(case / 'config/plugins/i4-preview/Preview.qml',), timeout=100)
+                                          extra_lint=(case / 'config/plugins/i4-preview/1.0.0/Preview.qml',), timeout=100)
                 marker = 'I4_PREVIEW: ' + ('RESTART_PASS' if mode == 'cold' else 'SAVED_PASS')
                 if marker not in text or any(error in text for error in ('TypeError:', 'ReferenceError:', 'SyntaxError:', 'Binding loop detected', '_ASSERT:')):
                     raise RuntimeError('retained preview native consumer failure; see ' + str(output / 'runtime.log'))

@@ -32,6 +32,20 @@ def write_json(path, value):
     path.write_text(json.dumps(value, indent=2) + '\n')
 
 
+def select_fixture_version(plugin, version=None):
+    """Move a copied plugin into the installed layout, <key>/<version>, and return that folder."""
+    # Both the writer and independent cold readers can start the Registry.
+    # Seed its native selected layout so neither migrates away the other's input.
+    version = version or json.loads((plugin / 'manifest.json').read_text())['version']
+    staging = plugin.with_name('payload')
+    plugin.rename(staging)
+    plugin.mkdir()
+    selected = plugin / version
+    staging.rename(selected)
+    write_json(plugin / '.versions.json', dict(active=version, previous=None))
+    return selected
+
+
 def input_fingerprints(args):
     def selected(root, names):
         return {name: hashlib.sha256((root / name).read_bytes()).hexdigest()
@@ -398,12 +412,13 @@ def input_case(args, profile):
     for part in ('config', 'cache', 'state'):
         (case / part).mkdir()
     fixture = args.source / 'Scripts/dev/fixtures/plugin-settings-host-input.qml'
-    text = run_fixture(profile, install, case, out, fixture)
+    injector = Path(os.environ['PHA_INPUT_INJECTOR']).resolve()
+    if not injector.is_relative_to(profile.work_base.resolve()):
+        raise RuntimeError('injector is outside the task workspace')
+    text = run_fixture(profile, install, case, out, fixture,
+                       extra_env=dict(PHA_INPUT_INJECTOR=str(injector), PHA_WORK_BASE=str(profile.work_base.resolve())))
     if 'PLUGIN_SETTINGS_INPUT: PASS' not in text or any(item in text for item in ('TypeError:', 'ReferenceError:', 'SyntaxError:')):
         raise RuntimeError('real input canary failed')
-    injector = Path(os.environ['PHA_INPUT_INJECTOR'])
-    if not injector.resolve().is_relative_to(profile.work_base):
-        raise RuntimeError('injector is outside the task workspace')
     result = dict(id='input', status='PASS', injector=str(injector), sha256=hashlib.sha256(injector.read_bytes()).hexdigest(),
                   literalSlash=True, nativeTextField=True, nativeModalField=True, shiftedPunctuationAndCase=True,
                   nativeButton=True, namedEscape=True, namedSpace=True, controlA=True)

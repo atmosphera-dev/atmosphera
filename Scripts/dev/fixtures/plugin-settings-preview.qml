@@ -49,6 +49,7 @@ ShellRoot {
           }
         ]
         property var preview: null
+        property var witness: null
         property var oldPreview: null
         property var captured: null
         property var release: null
@@ -64,6 +65,7 @@ ShellRoot {
         readonly property var manifest: ({
                                            id: "i4-preview",
                                            name: "Preview",
+                                           version: "1.0.0",
                                            entryPoints: {
                                              settings: "Preview.qml"
                                            },
@@ -154,6 +156,27 @@ ShellRoot {
             }
           }
         }
+        Component {
+          id: witnessFactory
+          LifecycleFixtures.PlacementRetirementWitness {}
+        }
+        // Follow this API through its retirement, with the open preview's
+        // answer to a late update.
+        function witnessRetirement(value) {
+          var pending = preview;
+          witness?.destroy();
+          witness = witnessFactory.createObject(root, {
+                                                  api: value,
+                                                  capture: function () {
+                                                    return {
+                                                      updateRefused: !pending.update({
+                                                                                       label: "wrong-owner"
+                                                                                     }),
+                                                      pending: pending.pending()
+                                                    };
+                                                  }
+                                                });
+        }
         function register(value) {
           api = Service.createPluginAPI("i4-preview", manifest, value, {}, {}, {});
           var plugins = Object.assign({}, Service.loadedPlugins);
@@ -174,6 +197,13 @@ ShellRoot {
           if (started || !Settings.isLoaded)
             return;
           started = true;
+          // The shell finds a plugin's folder through its installed manifest.
+          var installed = {};
+          for (var id of ["i4-preview", "i4-preview-fail", "i4-preview-fail-quarantine", "i4-dead-preview"])
+            installed[id] = Object.assign({}, manifest, {
+                                            id: id
+                                          });
+          Registry.installedPlugins = installed;
           Service._openSettingsOwner("i4-preview", function (owner) {
             try {
               check(owner !== null, "native preview preference owner opens");
@@ -399,6 +429,7 @@ ShellRoot {
               preview.update({
                                label: "captured-owner"
                              });
+              witnessRetirement(first);
               var rows = Settings.data.bar.widgets.left.slice();
               Settings.data.bar.widgets.left = [rows[1], rows[0], rows[2]];
               phase = "moved";
@@ -406,15 +437,12 @@ ShellRoot {
           } else if (phase === "moved") {
             // The original API is tied to its placement token. A replacement
             // consumer must resolve the address again after that token retires.
-            if (first.settingsError !== "overlay-identity")
+            if (!witness.complete())
               return;
-            check(first.pluginSettings === null && !first.settingsReady && first.createSettingsEditor() === null, "moved API is retired");
-            check(!preview.update({
-                                    label: "wrong-owner"
-                                  }) && preview.pending(), "moved/replaced row cannot receive old preview; work retained");
-            preview.close();
+            check(witness.captured.updateRefused && witness.captured.pending, "moved/replaced row cannot receive old preview; work retained");
+            check(preview.close(), "retained preview closes");
             replacement = PluginInstances.apiFor("i4-preview", placement);
-            check(replacement !== null && replacement !== first, "replacement resolves a different API");
+            check(replacement !== null && replacement.settingsContext !== witness.context, "replacement resolves a different API");
             phase = "moved-replacement";
           } else if (phase === "moved-replacement") {
             if (!replacement.settingsReady) {
@@ -481,18 +509,16 @@ ShellRoot {
               return;
             check(selectedText.text === "selected-family" && selected.pluginSettings.label === "foreign-family", "same placement foreign preference retains preview");
             var rows = familyRows().slice();
+            witnessRetirement(selected);
             replaceFamily([rows[1], rows[0]]);
             phase = "family-moved";
           } else if (phase === "family-moved") {
-            if (selected.settingsError !== "overlay-identity")
+            if (!witness.complete())
               return;
-            check(selected.pluginSettings === null && !selected.settingsReady && selected.createSettingsEditor() === null, "family API is retired");
-            check(!preview.update({
-                                    label: "wrong-placement"
-                                  }) && preview.pending(), "all placement families fence replacement");
-            preview.close();
+            check(witness.captured.updateRefused && witness.captured.pending, "all placement families fence replacement");
+            check(preview.close(), "retained family preview closes");
             replacement = PluginInstances.apiFor("i4-preview", placements[familyIndex]);
-            check(replacement !== null && replacement !== selected, "family replacement resolves a different API");
+            check(replacement !== null && replacement.settingsContext !== witness.context, "family replacement resolves a different API");
             phase = "family-replacement";
           } else if (phase === "family-replacement") {
             if (!replacement.settingsReady) {
@@ -589,14 +615,7 @@ ShellRoot {
               check(refused, "startup directory source refuses input without replacing sentinel");
               openOther("i4-preview-fail", function (value) {
                 failureApi = value;
-                popup.openPluginSettings({
-                                           id: "i4-preview-fail",
-                                           name: "Failure",
-                                           entryPoints: {
-                                             settings: "Preview.qml"
-                                           },
-                                           metadata: {}
-                                         }, "settings");
+                popup.openPluginSettings(Registry.getPluginManifest("i4-preview-fail"), "settings");
                 phase = "failure";
               });
             });

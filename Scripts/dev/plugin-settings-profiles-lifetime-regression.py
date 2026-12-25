@@ -35,6 +35,7 @@ def run(args, profile, mode):
     for part in ('config/settings/plugins', 'cache', 'state', 'bin', 'selected/_backups', 'later', 'shared', 'sibling'):
         (case/part).mkdir(parents=True)
     dest = case/'config/plugins/shell-profiles'; shutil.copytree(args.plugins/'shell-profiles', dest)
+    dest = runner.select_fixture_version(dest)
     wanted = None
     if args.control:
         name, old, new, wanted = {
@@ -61,7 +62,7 @@ def run(args, profile, mode):
     (case/'requests.jsonl').write_text('')
     script = case/'bin/sh'; script.write_text(SH); script.chmod(0o755)
     if mode == 'start-failure': script.write_text('#!/missing-profile-test-interpreter\n')
-    env = dict(PHA_PROFILES_CASE=str(case), PHA_PROFILES_LIFE_MODE=mode, PATH=str(case/'bin')+':'+os.environ['PATH'])
+    env = dict(PHA_PROFILES_CASE=str(case), PHA_PROFILES_PLUGIN=str(dest), PHA_PROFILES_LIFE_MODE=mode, PATH=str(case/'bin')+':'+os.environ['PATH'])
     output = out/'life'; output.mkdir()
     fixture = install/'plugin-settings-profiles-lifetime.qml'
     fixture.write_bytes((args.source/'Scripts/dev/fixtures/plugin-settings-profiles-lifetime.qml').read_bytes().replace(

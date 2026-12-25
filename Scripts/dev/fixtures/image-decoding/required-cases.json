@@ -313,6 +313,7 @@
     "image-icon-corrupt-failure-labelled",
     "image-icon-unprovided-failure-labelled",
     "image-icon-provider-never-reaches-cli",
+    "artwork-hosts-loaded-their-image",
     "bar-custom-icon-webp-presented",
     "app-options-theme-icon-webp-presented",
     "qualified-inputs-unchanged"
@@ -455,6 +456,7 @@
   "cache-clear": [
     "genuine-qt-webp-package-condition",
     "actual-clear-button-clicked",
+    "clear-toast-comes-from-the-open-settings",
     "clear-toast-reports-completed-owner-clear",
     "clear-evicts-populated-decoded-cache",
     "clear-keeps-live-pixels",

@@ -4,6 +4,7 @@ import Quickshell
 import Quickshell.Io
 import qs.Commons
 import qs.Modules.Panels.Settings.Tabs.Wallpaper
+import qs.Services.Plugins
 import qs.Services.UI
 import qs.Widgets
 
@@ -91,16 +92,18 @@ ShellRoot {
   }
 
   Connections {
-    target: ToastService
-    function onNotify(title, description, icon, type, duration, actionLabel, actionCallback) {
+    target: ToastService.host
+    function onRequested(toast) {
       root.toasts.push({
-                         title: title,
-                         type: type,
+                         title: toast.title,
+                         description: toast.description,
+                         type: toast.type,
+                         current: toast.current(),
                          phase: root.phase
                        });
       root.events.push({
                          event: "toast",
-                         type: type
+                         type: toast.type
                        });
       if (root.phase === 2 && !root.pending)
         root.probe("cleared");
@@ -160,7 +163,16 @@ ShellRoot {
     onTriggered: lock.write("release\n")
   }
   FloatingWindow {
+    id: window
     visible: true
+    // Settings reports through the window that shows it.
+    PluginViewFeedback {
+      id: settingsFeedback
+      view: settings
+      api: window
+      screen: window.screen
+      available: window.visible
+    }
     implicitWidth: 720
     implicitHeight: 720
     NImage {
@@ -183,7 +195,9 @@ ShellRoot {
       y: 100
       width: 600
       active: root.phase >= 1
-      sourceComponent: GeneralSubTab {}
+      sourceComponent: GeneralSubTab {
+        feedback: settingsFeedback
+      }
     }
   }
   Timer {
@@ -224,7 +238,8 @@ ShellRoot {
                                                          events: root.events,
                                                          probes: root.probes,
                                                          retained: root.retained,
-                                                         toasts: root.toasts
+                                                         toasts: root.toasts,
+                                                         clearedTitle: I18n.tr("panels.wallpaper.settings-clear-cache-toast")
                                                        }));
         Qt.quit();
       }

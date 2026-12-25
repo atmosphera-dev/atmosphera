@@ -13,6 +13,12 @@
     "main": "Main.qml",
     "barWidget": "BarWidget.qml"
   },
+  "metadata": {
+    "settingsSchema": {
+      "version": 1,
+      "fields": {}
+    }
+  },
   "dependencies": {
     "plugins": []
   }

@@ -11,7 +11,8 @@ import qs.Services.UI
 
 ShellRoot {
   id: root
-  property var saved: null
+  // Every change the settings page asked to save, in order.
+  property var edits: []
   property int accepts: 0
   property int cancels: 0
   property var picker: null
@@ -61,7 +62,7 @@ ShellRoot {
                        iconSource: "/original.svg",
                        customLabel: "Fixture"
                      })
-        onSettingsChanged: value => root.saved = value
+        onSettingsChanged: value => root.edits = root.edits.concat([JSON.parse(JSON.stringify(value))])
       }
     }
   }
@@ -100,7 +101,7 @@ ShellRoot {
                               requests: entries,
                               accepts: root.accepts,
                               cancels: root.cancels,
-                              saved: root.saved,
+                              edits: root.edits,
                               icon: settings.valueIconSource,
                               iconType: settings.valueIconType,
                               recent: FileChooserMemory.recentLocations
