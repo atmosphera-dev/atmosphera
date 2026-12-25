@@ -114,6 +114,7 @@ case "$2 $3" in
       done
       ln -s "$MOCK_SHELL_FILE" "$MOCK_WANTS_LINK"
     fi
+    if [ -n "$MOCK_ADOPTER" ]; then MOCK_RACED_FILE= MOCK_ADOPTER= sh -c "$MOCK_ADOPTER"; fi
     if [ -n "$MOCK_RACED_FILE" ]; then echo '// Edited during setup' >> "$MOCK_RACED_FILE"; fi ;;
   "daemon-reload "|"disable atmosphera.service") ;;
   *) exit 2 ;;
@@ -149,7 +150,8 @@ fi
                         MOCK_WANTS_LINK=str(self.wants_link), MOCK_GRAPHICAL_REQUIRES='',
                         MOCK_ADD_WANTS='no', MOCK_BASELINE=str(self.baseline),
                         MOCK_SHELL_FILE=str(shell), MOCK_UNIT_PATH=str(unit_path),
-                        MOCK_FAILURES=str(self.failures), MOCK_CALLS=str(self.calls), MOCK_RACED_FILE='')
+                        MOCK_FAILURES=str(self.failures), MOCK_CALLS=str(self.calls), MOCK_RACED_FILE='',
+                        MOCK_ADOPTER='')
 
     def mock_real_enrollment(self):
         """Let add-wants create the link that enrollment is read from."""
@@ -308,6 +310,33 @@ fi
                 self.assertEqual(self.wants_link.is_symlink(), enrolled)
                 self.assertTrue(other.is_symlink())
                 self.assertEqual((self.baseline.read_bytes(), self.wrapper.read_bytes()), previous)
+
+    def test_no_other_profile_relies_on_an_enrollment_that_can_be_withdrawn(self):
+        # Another profile runs right after this setup created the shared link,
+        # and before this setup fails and withdraws it.
+        self.mock_systemd()
+        self.mock_real_enrollment()
+        self.base.write_text('prefer-no-csd\n')
+        self.baseline_source.write_bytes(
+            b'spawn-at-startup "qs" "-n" "-c" "atmosphera"\nspawn-at-startup "atmosphera"\n')
+        self.assert_ok(self.generate('--systemd-route=no'))
+        spawn = b'spawn-at-startup "atmosphera"\n'
+        self.env['MOCK_RACED_FILE'] = str(self.base)
+        helper = f"python3 -B '{SOURCE}/Scripts/python/src/niri/session-config.py' --baseline '{self.baseline_source}'"
+        for name, command in (('setup', f"bash '{SOURCE}/Scripts/bash/atmosphera-niri-setup'"),
+                              ('shell', f"{helper} --directory '{self.home}/other-shell/niri'")):
+            with self.subTest(other=name):
+                config = self.home / f'other-{name}'
+                (config / 'niri').mkdir(parents=True)
+                (config / 'niri/config.kdl').write_text('prefer-no-csd\n')
+                output = self.home / f'{name}.log'
+                self.env['MOCK_ADOPTER'] = f"XDG_CONFIG_HOME='{config}' {command} > '{output}' 2>&1"
+                self.assertNotEqual(self.setup().returncode, 0)
+                self.assertFalse(self.wants_link.is_symlink())
+                baseline = config / 'niri/atmosphera.kdl'
+                self.assertTrue(not baseline.exists() or spawn in baseline.read_bytes(),
+                                f'nothing starts the shell in the other profile: {output.read_text()}')
+                self.assertIn('Another Atmosphera setup', output.read_text())
 
     def test_invalid_baseline_retains_both_live_files(self):
         self.base.write_text('prefer-no-csd\n')

@@ -213,10 +213,13 @@ def quote_path(value):
     return json.dumps(value, ensure_ascii=False)
 
 
+def user_runtime():
+    return Path(os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}')
+
+
 def user_manager_absent():
     """Without its control socket, no user manager can have started niri."""
-    runtime = Path(os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}')
-    return shutil.which('systemctl') is None or not (runtime / 'systemd/private').exists()
+    return shutil.which('systemctl') is None or not (user_runtime() / 'systemd/private').exists()
 
 
 def probe_systemd(query):
@@ -333,30 +336,42 @@ def remove_created_links(created, unit_paths):
         print(f'Could not fully withdraw the {SHELL} enrollment: {error}', file=sys.stderr)
 
 
-@contextmanager
-def systemd_enrollment(requested):
-    """Enroll the shell in niri.service, and withdraw that if the setup fails.
+def require_enrollment():
+    if enrolled_systemd_route() != 'yes':
+        raise ConfigError('Systemd does not have a persistent active niri route enrolled to start Atmosphera')
 
-    Setup may install the Wants link; ordinary regeneration may only read it.
+
+@contextmanager
+def systemd_enrollment(route):
+    """Confirm the route, enrolling the shell in niri.service when asked to.
+
+    Setup may install the Wants link; ordinary regeneration may only read it. A
+    setup that fails withdraws its own link, so nothing may rely on that link
+    before the setup that created it is over.
     """
-    if not requested:
+    if route != 'enroll':
+        if route == 'yes':
+            with enrollment_lock(fcntl.LOCK_SH):
+                require_enrollment()
         yield
         return
-    unit_paths = manager_unit_paths()
-    before = enrollment_links(unit_paths)
-    created = {}
-    try:
+    with enrollment_lock(fcntl.LOCK_EX):
+        unit_paths = manager_unit_paths()
+        before = enrollment_links(unit_paths)
+        created = {}
         try:
-            subprocess.run(['systemctl', '--user', 'add-wants', 'niri.service', SHELL],
-                           capture_output=True, text=True, check=True, timeout=10)
-        except subprocess.CalledProcessError as error:
-            raise ConfigError(f'Could not enroll {SHELL} in niri.service: {error.stderr.strip() or error}') from error
-        finally:
-            created = {link: identity for link, identity in enrollment_links(unit_paths).items() if link not in before}
-        yield
-    except BaseException:
-        remove_created_links(created, unit_paths)
-        raise
+            try:
+                subprocess.run(['systemctl', '--user', 'add-wants', 'niri.service', SHELL],
+                               capture_output=True, text=True, check=True, timeout=10)
+            except subprocess.CalledProcessError as error:
+                raise ConfigError(f'Could not enroll {SHELL} in niri.service: {error.stderr.strip() or error}') from error
+            finally:
+                created = {link: identity for link, identity in enrollment_links(unit_paths).items() if link not in before}
+            require_enrollment()
+            yield
+        except BaseException:
+            remove_created_links(created, unit_paths)
+            raise
 
 
 def confirm_requested_route(args):
@@ -578,17 +593,28 @@ def select_wrapper(active, required, skip_invalid, validate):
 
 
 @contextmanager
-def publication_lock(target):
-    lockfile = target.with_name('.' + target.name + '.atmosphera.lock')
+def file_lock(lockfile, operation, conflict):
+    """Hold a lock file, or fail at once when another operation holds it."""
     fd = os.open(lockfile, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, 0o600)
     with os.fdopen(fd, 'rb+') as lock:
         if not stat.S_ISREG(os.fstat(lock.fileno()).st_mode):
             raise ConfigError(f'Not a regular lock file: {lockfile}')
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(lock, operation | fcntl.LOCK_NB)
         except BlockingIOError as error:
-            raise ConfigError('Another Atmosphera operation is publishing the niri config; retry') from error
+            raise ConfigError(conflict) from error
         yield
+
+
+def publication_lock(target):
+    return file_lock(target.with_name('.' + target.name + '.atmosphera.lock'), fcntl.LOCK_EX,
+                     'Another Atmosphera operation is publishing the niri config; retry')
+
+
+def enrollment_lock(operation):
+    """The enrollment belongs to the user manager, so profiles share this lock."""
+    return file_lock(user_runtime() / 'atmosphera-niri-enrollment.lock', operation,
+                     'Another Atmosphera setup is changing how systemd starts the shell; retry')
 
 
 def validate_publication_inputs(seen, target, baseline_target):
@@ -708,9 +734,7 @@ def generate_locked(args, destination, target):
                                  (baseline_target, rendered_baseline), snippets)
 
     (rendered, seen), skipped = select_wrapper(active, args.required_snippet, args.skip_invalid_snippets, validate)
-    with systemd_enrollment(route == 'enroll'):
-        if route in ('yes', 'enroll') and enrolled_systemd_route() != 'yes':
-            raise ConfigError('Systemd does not have a persistent active niri route enrolled to start Atmosphera')
+    with systemd_enrollment(route):
         if wrapper_target(destination) != target or observed_file(target) != previous:
             raise ConfigError(f'The previous config changed during validation: {destination}')
         if wrapper_target(baseline) != linked_target or observed_file(baseline_target, link_ok=aliases_template) != previous_baseline:
