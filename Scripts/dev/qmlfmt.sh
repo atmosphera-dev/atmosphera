@@ -2,6 +2,8 @@
 set -euo pipefail
 
 # QML Formatter Script
+#
+# Usage: qmlfmt.sh [PATH...]   (default: the current directory)
 
 # Suppress Qt debug logging from qmlformat
 export QT_LOGGING_RULES="qt.qmldom.*=false"
@@ -41,11 +43,12 @@ format_file() {
 export -f format_file
 export QMLFORMAT EXTRA_FLAGS
 
-# Find all .qml files
-mapfile -d '' -t all_files < <(find "${1:-.}" -name "*.qml" -type f -print0)
-[ ${#all_files[@]} -eq 0 ] && { echo "No QML files found"; exit 0; }
+# shellcheck source=Scripts/dev/qml-inputs.sh
+source "$(dirname "${BASH_SOURCE[0]}")/qml-inputs.sh"
+collect_qml_inputs "$@" || { echo "Nothing was formatted." >&2; exit 1; }
+[ ${#QML_INPUTS[@]} -eq 0 ] && { echo "No QML files found"; exit 0; }
 
-echo "Formatting ${#all_files[@]} files..."
-printf '%s\0' "${all_files[@]}" | \
+echo "Formatting ${#QML_INPUTS[@]} files..."
+printf '%s\0' "${QML_INPUTS[@]}" | \
     xargs -0 -P "${QMLFMT_JOBS:-$(nproc)}" -I {} bash -c 'format_file "$@"' _ {} \
     && echo "Done" || { echo "Errors occurred" >&2; exit 1; }
