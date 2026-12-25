@@ -192,7 +192,7 @@ def case_source(ctx):
     ctx.check(mac.get("remap") == EXPECTED_MAC_REMAP, f"Mac copy-paste remap changed: {mac.get('remap')}")
     ctx.check((mac.get("application") or {}).get("not") == ["/zed/"],
               f"Mac copy-paste exclusions changed: {(mac.get('application') or {}).get('not')}")
-    for other in ("Mac text navigation", "Word navigation", "GUI App Actions"):
+    for other in ("Mac text navigation", "GUI App Actions"):
         ctx.check(other in keymaps, f"keymap missing after reorder: {other}")
 
     modmaps = doc.get("modmap", [])

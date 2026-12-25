@@ -15,6 +15,7 @@ import yaml
 
 SOURCE = Path(__file__).resolve().parents[2]
 MAPS = "Bindings/environments/macos/xremap/atmosphera-xremap.yml"
+NIRI_MAPS = "Bindings/environments/macos/xremap/atmosphera-xremap-niri.yml"
 TERMINALS = ["com.mitchellh.ghostty", "Alacritty", "kitty", "org.wezfurlong.wezterm", "foot"]
 FIREFOX = ["firefox", "org.mozilla.firefox", "zen", "org.zen_browser.zen"]
 CHROMIUM = ["chromium", "google-chrome", "brave-browser", "microsoft-edge"]
@@ -95,7 +96,8 @@ class LookupTests(unittest.TestCase):
 
 class ShippedMapTests(unittest.TestCase):
     def setUp(self):
-        self.keymaps = load(MAPS)["keymap"]
+        # On niri xremap gets both files, the second one's maps after the first one's.
+        self.keymaps = load(MAPS)["keymap"] + load(NIRI_MAPS)["keymap"]
 
     def assertMaps(self, apps, expected):
         for app in apps:
@@ -125,6 +127,20 @@ class ShippedMapTests(unittest.TestCase):
             for matcher in entry["application"]["only"]:
                 with self.subTest(matcher=matcher):
                     self.assertIn(exact_app(matcher), known)
+
+    def test_ctrl_arrows_navigate_niri_and_nothing_else_does(self):
+        actions = {"Ctrl-Left": "focus-column-left", "Ctrl-Right": "focus-column-right",
+                   "Ctrl-Up": "focus-workspace-up", "Ctrl-Down": "focus-workspace-down"}
+        self.assertMaps([EDITOR, "firefox", "foot", "dev.zed.Zed"],
+                        {chord: {"launch": ["niri", "msg", "action", action]} for chord, action in actions.items()})
+        arrows = ("Left", "Right", "Up", "Down")
+        self.assertMaps([EDITOR, "foot"], dict.fromkeys(
+            [f"{held}-{arrow}" for held in ("Ctrl-Shift", "Ctrl-Alt", "Alt", "Alt-Shift", "Shift") for arrow in arrows]))
+
+    def test_ctrl_arrows_stay_with_the_application_outside_niri(self):
+        for arrow in ("Left", "Right", "Up", "Down"):
+            with self.subTest(arrow=arrow):
+                self.assertIsNone(lookup(load(MAPS)["keymap"], EDITOR, "Ctrl-" + arrow))
 
     def test_existing_shortcuts_stay(self):
         self.assertMaps(TERMINALS, {"Super-C": "Ctrl-Shift-c", "Super-V": "Ctrl-Shift-v", "Ctrl-C": None, "Super-S": None})

@@ -1,11 +1,13 @@
 # xremap (macOS environment)
 
 User-level key remapping: modmap for the laptop keyboard bottom row, and keymaps
-for text navigation, word navigation, terminal fixes, and app switching.
+for text navigation, app shortcuts, terminal fixes, and niri navigation.
 
 ## Files
 
 - `atmosphera-xremap.yml` — deployed to `~/.config/xremap/atmosphera-xremap.yml`.
+- `atmosphera-xremap-niri.yml` — deployed next to it and used only on niri: Ctrl+arrows
+  focus columns and workspaces through `niri msg`.
 
 ## Service
 

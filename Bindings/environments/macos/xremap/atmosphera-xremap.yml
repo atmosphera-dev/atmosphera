@@ -7,14 +7,14 @@
 # system-wide — this is the session-level belt-and-braces duplicate,
 # device-scoped so it's inert once keyd holds the grab):
 #   Physical Alt  (next to Space) → Super  (WM actions / macOS Cmd position)
-#   Physical Win/Super (left of Alt) → Alt  (Option/word nav)
+#   Physical Win/Super (left of Alt) → Alt  (Option)
 #   Physical Ctrl (corner)        → Ctrl   (unchanged — terminals/readline
 #                                          rely on decades of Ctrl habits)
 #
 # So in niri binds (logical, post-remap):
 #   Super+ → WM actions / app actions (Save, Find, Paste) — press physical Alt
 #   Ctrl+  → terminal/readline                          — press corner Ctrl
-#   Alt+   → Option actions (word nav)                  — press physical Win
+#   Alt+   → Option actions                             — press physical Win
 #
 # Key name reference:
 #   https://github.com/emberian/evdev/blob/master/src/scancodes.rs
@@ -44,14 +44,6 @@ keymap:
       Super-Right: End
       Super-Up: Ctrl-Home
       Super-Down: Ctrl-End
-
-  # Word navigation: Option+arrows (physical Win+arrows) → Ctrl+arrows
-  - name: Word navigation
-    remap:
-      Alt-Left: Ctrl-Left
-      Alt-Right: Ctrl-Right
-      Alt-Shift-Left: Ctrl-Shift-Left
-      Alt-Shift-Right: Ctrl-Shift-Right
 
   # Specific application maps come first: xremap applies the FIRST matching
   # keymap, so terminal-scoped copy/paste must precede the generic Mac one.

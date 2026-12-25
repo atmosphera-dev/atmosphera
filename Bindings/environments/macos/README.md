@@ -9,7 +9,8 @@ macOS-style keyboard shortcuts for the atmoshera desktop.
   - Physical Super (Win) → Alt/Option
   - Physical Alt (next to Space) → Ctrl/Cmd
 - **Text navigation**: Cmd+arrows → Home/End/document extremes
-- **Word navigation**: Option+arrows → Ctrl+arrows
+- **Window navigation** (niri): Ctrl+Left/Right → column, Ctrl+Up/Down → workspace.
+  Option+arrows are not remapped.
 - **Terminal fixes**: Ctrl+C/V/X remapped to Ctrl+Shift+C/V/X in terminal apps
 - **App Switcher**: Cmd+Tab → niri's Super+Tab window switcher
 - **Window management**: Cmd+W/F/O/Space for close/fullscreen/overview/launcher

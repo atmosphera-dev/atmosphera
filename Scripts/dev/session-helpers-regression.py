@@ -76,11 +76,31 @@ esac
                     self.skipTest(f'cannot isolate the real /etc/keyd: {result.stderr.strip()}')
                 self.assertEqual(result.returncode == 0, succeed, result.stderr)
                 self.assertEqual(calls.read_text().splitlines(), commands)
-                for relative in ('niri/atmosphera-shortcuts-macos.kdl', 'xremap/atmosphera-xremap.yml'):
+                for relative in ('niri/atmosphera-shortcuts-macos.kdl', 'xremap/atmosphera-xremap.yml',
+                                 'xremap/atmosphera-xremap-niri.yml'):
                     self.assertTrue((config / relative).is_file(), result.stderr)
                 self.assertEqual((config / 'zed/keymap.json').is_file(), succeed)
                 if mode != 'offline':
                     self.assertFalse((root / 'caller').exists())
+
+    def test_xremap_gets_the_niri_maps_only_on_niri_and_only_deployed_files(self):
+        shared, niri = 'atmosphera-xremap.yml', 'atmosphera-xremap-niri.yml'
+        for compositor, deployed, expected in (
+                ('niri', [shared, niri], [shared, niri]), ('niri', [shared], [shared]), ('niri', [niri], []),
+                ('niri', [], []), ('Hyprland', [shared, niri], [shared])):
+            with self.subTest(compositor=compositor, deployed=deployed), tempfile.TemporaryDirectory() as config:
+                folder = Path(config) / 'xremap'
+                folder.mkdir()
+                for name in deployed:
+                    (folder / name).touch()
+                request = Request(replace(RouteTests.niri, name=compositor), 'managed')
+                profile = SessionProfile(request, ProfilePaths('/settings.json', '/overlays', config), {})
+                with (patch.object(entry, 'session_profile', return_value=profile),
+                      patch.object(entry.os, 'execve') as execute):
+                    entry.exec_xremap('/usr/bin/xremap')
+                arguments = [call.args[1] for call in execute.call_args_list]
+                self.assertEqual(arguments, [['/usr/bin/xremap', '--watch=device', '--watch=config',
+                                              *(str(folder / name) for name in expected)]] if expected else [])
 
     def test_graphical_apply_pins_generation_then_holds_lock_through_restart(self):
         request = Request(RouteTests.niri, 'managed')

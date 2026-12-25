@@ -1,0 +1,13 @@
+# Atmosphera: niri navigation for the macOS style, used in addition to
+# atmosphera-xremap.yml and only when the session's compositor is niri.
+#
+# Exactly Ctrl plus an arrow key; with Shift or another modifier the keys reach
+# the application unchanged, and so do Alt+arrows.
+keymap:
+  - name: Window and workspace navigation
+    exact_match: true
+    remap:
+      Ctrl-Left: { launch: ["niri", "msg", "action", "focus-column-left"] }
+      Ctrl-Right: { launch: ["niri", "msg", "action", "focus-column-right"] }
+      Ctrl-Up: { launch: ["niri", "msg", "action", "focus-workspace-up"] }
+      Ctrl-Down: { launch: ["niri", "msg", "action", "focus-workspace-down"] }

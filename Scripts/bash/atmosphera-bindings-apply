@@ -165,9 +165,11 @@ apply_macos() {
   # xremap: deploy config and restart only against an admitted profile.
   # With no shell profile, leave the files ready for the next admission.
   mkdir -p "$XREMAP_DIR"
-  install -m 0644 "$env_dir/xremap/atmosphera-xremap.yml" \
-    "$XREMAP_DIR/atmosphera-xremap.yml"
-  log "deployed xremap: atmosphera-xremap.yml"
+  local map
+  for map in atmosphera-xremap.yml atmosphera-xremap-niri.yml; do
+    install -m 0644 "$env_dir/xremap/$map" "$XREMAP_DIR/$map"
+    log "deployed xremap: $map"
+  done
   apply_xremap restart
 
   # zed
