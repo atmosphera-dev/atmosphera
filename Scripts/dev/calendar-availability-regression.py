@@ -2,6 +2,7 @@
 """The real CalendarService while events are switched and providers come and go."""
 from datetime import datetime
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -63,6 +64,8 @@ elif sys.argv[1] == "list":
     for day in ([three], [three, one, timed], [three]):
         print(json.dumps([{key: row[key] for key in row if key in fields} for row in day]))
 '''
+# What the shell keeps from its last run. Older versions didn't save allDay.
+SAVED = {'summary': 'Saved event', 'start': 1772956800, 'end': 1773039600}
 STUBBORN = '''import os, signal, time
 work = os.environ["WORK"]
 if os.path.exists(work + "/stall-khal"):
@@ -183,6 +186,26 @@ class Calendar(unittest.TestCase):
             self.started(True, prepare=prepare)
         self.shown('its days', events=['Three days', 'One day', 'Midnight to midnight'],
                    days=[[day(7), day(10), True], [day(8), day(9), True], [day(8), day(9), False]])
+
+    def started_with_saved(self, *events):
+        """No provider answers, so what is shown can only come from the last run."""
+        saved = {'cachedEvents': events, 'cachedCalendars': [{'name': 'Saved calendar'}], 'lastUpdate': '2026-12-24T12:00:00.000Z'}
+        self.started(True, prepare=lambda fixture: (fixture.work / 'calendar.json').write_text(json.dumps(saved)))
+        for name in ('khal', 'eds'):
+            self.checked(name, 1)
+
+    def test_events_of_the_last_run_are_shown_at_once(self):
+        self.started_with_saved({**SAVED, 'allDay': True})
+        self.shown('them', events=['Saved event'], calendars=['Saved calendar'],
+                   days=[[SAVED['start'], SAVED['end'], True]])
+
+    def test_events_saved_without_all_day_wait_for_a_refresh(self):
+        self.started_with_saved({**SAVED, 'allDay': True}, SAVED)
+        # The calendars come from the same file, after the events.
+        self.shown('no events', events=[], calendars=['Saved calendar'])
+        self.install('khal')
+        self.fixture.call('openCalendar')
+        self.shown('the refresh', events=['Khal event'], calendars=['Khal calendar'])
 
     def test_settings_that_are_read_later_turn_events_on(self):
         self.started('undefined', 'khal')

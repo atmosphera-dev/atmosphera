@@ -87,6 +87,12 @@ function isAllDay(event) {
   return event.allDay === true;
 }
 
+// Whether each event says if it lasts whole days. Rows saved by an older version
+// don't, and their times can't tell.
+function areComplete(events) {
+  return events.every(event => typeof event?.allDay === "boolean");
+}
+
 // An all-day event ends at the midnight after its last day.
 function isMultiDay(event) {
   const last = isAllDay(event) ? Math.max(event.start, event.end - 1) : event.end;
