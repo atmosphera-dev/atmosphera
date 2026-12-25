@@ -1,0 +1,80 @@
+  // A case supplies surfacesReady() and surfaceSteps(). A step acts once, then
+  // waits until actual() is what it expects. `settle` holds the first look back
+  // for steps that expect nothing to change. The wait only bounds a failure.
+  property var _steps: null
+  property int _step: 0
+  property int _looks: 0
+
+  readonly property var surfaceScreen: Quickshell.screens[0]
+
+  function _find(item, accept) {
+    if (!item)
+      return null;
+    if (accept(item))
+      return item;
+    for (const child of Array.from(item.children || [])) {
+      const found = _find(child, accept);
+      if (found)
+        return found;
+    }
+    return null;
+  }
+
+  function _pointerArea(item) {
+    return _find(item, candidate => candidate.pressedButtons !== undefined && candidate.containsMouse !== undefined);
+  }
+
+  function _click(area, button) {
+    pointer.mouseClick(area, area.width / 2, area.height / 2, button, Qt.NoModifier, -1);
+  }
+
+  function _wheel(area, x, y) {
+    pointer.mouseWheel(area, area.width / 2, area.height / 2, Qt.NoButton, Qt.NoModifier, x, y, -1);
+  }
+
+  function _look() {
+    if (!_steps) {
+      if (delayedInitTimer.running || !surfacesReady())
+        return;
+      if (PanelService.openedPanel)
+        PanelService.openedPanel.closeImmediately();
+      _steps = surfaceSteps();
+    }
+    if (_step >= _steps.length) {
+      console.log("SURFACE_DONE");
+      Qt.quit();
+      return;
+    }
+    const step = _steps[_step];
+    let actual;
+    try {
+      if (_looks === 0 && step.act)
+        step.act();
+      actual = step.actual();
+    } catch (error) {
+      actual = String(error);
+    }
+    const passed = JSON.stringify(actual) === JSON.stringify(step.expected);
+    _looks++;
+    if (_looks <= (step.settle || 0) || (!passed && _looks < 100))
+      return;
+    console.log("SURFACE_CASE " + JSON.stringify({
+                                                   name: step.name,
+                                                   passed: passed,
+                                                   actual: actual === undefined ? null : actual,
+                                                   expected: step.expected
+                                                 }));
+    _looks = 0;
+    _step++;
+  }
+
+  TestEvent {
+    id: pointer
+  }
+
+  Timer {
+    interval: 50
+    running: true
+    repeat: true
+    onTriggered: shellRoot._look()
+  }
