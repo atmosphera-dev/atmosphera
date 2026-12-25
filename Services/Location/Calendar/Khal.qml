@@ -94,34 +94,31 @@ Singleton {
         continue;
       const dayEvents = JSON.parse(line);
       for (const event of dayEvents) {
-        if (event["repeat-pattern"] !== "") {
-          // if there is a repeat pattern, the event must be included each time
-          result.push({
-                        uid: event.uid,
-                        calendar: event.calendar,
-                        summary: event.title,
-                        start: parseTimestamp(event["start-long-full"]),
-                        end: parseTimestamp(event["end-long-full"]),
-                        location: event.location,
-                        description: event.description
-                      });
-        } else if (!duplicates.has(event.uid)) {
-          // in any other cases, we must remove duplicates using the uid of the event
-          result.push({
-                        uid: event.uid,
-                        calendar: event.calendar,
-                        summary: event.title,
-                        start: parseTimestamp(event["start-long-full"]),
-                        end: parseTimestamp(event["end-long-full"]),
-                        location: event.location,
-                        description: event.description
-                      });
+        // An event is listed once for each of its days. Occurrences share the uid,
+        // so a repeating event has to be included each time.
+        if (event["repeat-pattern"] === "") {
+          if (duplicates.has(event.uid))
+            continue;
           duplicates.add(event.uid);
         }
+        result.push(eventRow(event));
       }
     }
 
     return result;
+  }
+
+  function eventRow(event) {
+    return {
+      uid: event.uid,
+      calendar: event.calendar,
+      summary: event.title,
+      start: parseTimestamp(event["start-long-full"]),
+      end: parseTimestamp(event["end-long-full"]),
+      allDay: event["all-day"] === true,
+      location: event.location,
+      description: event.description
+    };
   }
 
   function parseTimestamp(timeStr) {

@@ -1,6 +1,6 @@
 """Convert EDS components into Atmosphera calendar snapshots."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import gi
@@ -43,14 +43,22 @@ def event_time(value):
     return int(datetime(*day, value.get_hour(), value.get_minute(), value.get_second(), tzinfo=zone).timestamp())
 
 
+def event_end(start, ends, all_day):
+    """Epoch seconds at which an event ends. Without an end, an all-day event lasts its one day."""
+    end = event_time(ends)
+    if all_day and (end is None or end <= start):
+        return int((datetime.fromtimestamp(start) + timedelta(days=1)).timestamp())
+    return start + 3600 if end is None else end
+
+
 def serialize_event(component, calendar, starts, ends):
     start = event_time(starts)
     if start is None:
         return None
-    end = event_time(ends)
+    all_day = bool(starts.is_date())
     return {"calendar": calendar["name"], "calendar_uid": calendar["uid"],
             "uid": component.get_uid() or "", "summary": component.get_summary() or "(No title)",
-            "start": start, "end": start + 3600 if end is None else end,
+            "start": start, "end": event_end(start, ends, all_day), "allDay": all_day,
             "location": component.get_location() or "", "description": component.get_description() or ""}
 
 

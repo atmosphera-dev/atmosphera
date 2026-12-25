@@ -81,16 +81,16 @@ function eventsForDay(events, day) {
   return events.filter(event => eventOverlaps(event, range));
 }
 
-// One whole civil day, whatever its length in hours.
+// Whether the calendar gave the event dates instead of times. Only the provider
+// knows: an event from midnight to midnight can have either.
 function isAllDay(event) {
-  const start = new Date(event.start * 1000), midnight = startOfDay(start);
-  if (start.getTime() !== midnight.getTime())
-    return false;
-  return event.end * 1000 === localDate(start.getFullYear(), start.getMonth(), start.getDate() + 1).getTime();
+  return event.allDay === true;
 }
 
+// An all-day event ends at the midnight after its last day.
 function isMultiDay(event) {
-  return !isAllDay(event) && dateKey(new Date(event.start * 1000)) !== dateKey(new Date(event.end * 1000));
+  const last = isAllDay(event) ? Math.max(event.start, event.end - 1) : event.end;
+  return startOfDay(new Date(event.start * 1000)).getTime() !== startOfDay(new Date(last * 1000)).getTime();
 }
 
 // MM/DD/YY, as gnome-calendar --date takes it.

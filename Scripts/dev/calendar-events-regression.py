@@ -93,6 +93,33 @@ def check_units():
     rows = rows_for(None, [recurring], calendar, start, start + 3 * 86400)
     assert [row["start"] for row in rows] == expected, rows
     assert [row["end"] - row["start"] for row in rows] == [3600, 3600], rows
+    assert [row["allDay"] for row in rows] == [False, False], rows
+    check_all_day_rows(rows_for, ICalGLib, calendar)
+
+
+def check_all_day_rows(rows_for, ICalGLib, calendar):
+    """Only dates make an all-day event, and it ends at the midnight after its last day."""
+    def rows(*lines):
+        component = ICalGLib.Component.new_from_string(
+            "\r\n".join(("BEGIN:VEVENT", "UID:days", "SUMMARY:Days", *lines, "END:VEVENT", "")))
+        first, last = (int(datetime(2026, 3, day).timestamp()) for day in (1, 31))
+        return [(row["start"], row["end"], row["allDay"]) for row in rows_for(None, [component], calendar, first, last)]
+
+    def day(date):
+        return int(datetime(2026, 3, date).timestamp())
+
+    # America/Los_Angeles changes its clocks on March 8.
+    one, three = [(day(8), day(9), True)], [(day(7), day(10), True)]
+    for lines, expected in (
+        (("DTSTART;VALUE=DATE:20260308", "DTEND;VALUE=DATE:20260309"), one),
+        (("DTSTART;VALUE=DATE:20260308",), one),
+        (("DTSTART;VALUE=DATE:20260308", "DTEND;VALUE=DATE:20260308"), one),
+        (("DTSTART;VALUE=DATE:20260307", "DTEND;VALUE=DATE:20260310"), three),
+        (("DTSTART:20260308T000000", "DTEND:20260309T000000"), [(day(8), day(9), False)]),
+        (("DTSTART;VALUE=DATE:20260307", "DTEND;VALUE=DATE:20260308", "RRULE:FREQ=DAILY;COUNT=3"),
+         [(day(date), day(date + 1), True) for date in (7, 8, 9)]),
+    ):
+        assert rows(*lines) == expected, (lines, rows(*lines), expected)
 
 
 def verify_owner_eof():
