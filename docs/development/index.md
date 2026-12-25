@@ -13,7 +13,7 @@ sudo pacman -S quickshell qt6-multimedia qt6-imageformats imagemagick libwebp li
 Optional runtime:
 
 ```sh
-sudo pacman -S cliphist wlsunset power-profiles-daemon ddcutil
+sudo pacman -S cliphist wlsunset power-profiles-daemon ddcutil wtype
 ```
 
 `qt6-imageformats` decodes WebP natively; ImageMagick (with `libwebp` and

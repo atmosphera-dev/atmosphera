@@ -26,3 +26,6 @@ without touching upstream files. All binds here use explicit `Super+`, `Ctrl+`, 
 Requires the `atmosphera` CLI dispatcher on PATH (installed by `install/install_scripts.sh`
 or via the Nix package). The niri config uses `spawn "atmosphera" "close-tab"` which
 delegates to the close-tab helper.
+
+That helper and the special character binds also need `wtype`. It is an optional
+dependency of the AUR packages and not part of the Nix package.
