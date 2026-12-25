@@ -18,17 +18,23 @@ QtObject {
   property Item _resumeItem: null
   property bool _returnPending: false
   property bool _suppress: false
-  readonly property var _lifetime: ({alive: true, ready: false})
+  readonly property var _lifetime: ({
+                                      alive: true,
+                                      ready: false
+                                    })
 
   // The deferred turn belongs to this guard, so deleting a row cancels it.
+  // Use it by id: Qt's garbage collector can make the property read as null
+  // while the timer still exists.
   property Timer _focusTurn: Timer {
+    id: focusTurn
     interval: 0
     onTriggered: root.settleFocus()
   }
 
   function queueFocus() {
     if (_lifetime && _lifetime.alive && _lifetime.ready)
-      _focusTurn.restart();
+      focusTurn.restart();
   }
 
   function keyboardEligible() {
@@ -141,6 +147,6 @@ QtObject {
   Component.onDestruction: {
     _lifetime.alive = false;
     _lifetime.ready = false;
-    _focusTurn.stop();
+    focusTurn.stop();
   }
 }
