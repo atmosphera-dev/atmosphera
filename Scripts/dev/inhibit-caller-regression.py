@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Portal inhibitors and monitors end with the caller that made them (VM)."""
+"""Portal inhibitors and monitors end with the caller that made them, and never block each other (VM)."""
 from gi.repository import Gio, GLib
 
 import session_bus_driver as bus
@@ -102,7 +102,20 @@ def drive(work):
         bus.equal('it reports an unlocked running session', signals[:1],
                   [('/s/m', {'screensaver-active': False, 'session-state': 1})])
         bus.equal('a session in use is refused', monitor(second, '/r/n', '/s/m'), (2,))
-        bus.equal('a request in use is refused', monitor(second, '/r/m', '/s/n'), (2,))
+        # A monitor's request ended with its reply. Whoever guessed the handle can't hold it.
+        fifth = bus.connect()
+        bus.equal('a monitor leaves its request handle to an inhibit', inhibit(fifth, '/r/m'), ())
+        settled('that inhibit holds idle', 1)
+        bus.equal('a request handle in use is still refused', isinstance(inhibit(second, '/r/m'), str), True)
+        bus.equal('the inhibit is closed at that handle', close(fifth, '/r/m'), ())
+        settled('and it is over', 0)
+        bus.equal('the monitor goes on', close(second, '/s/m', 'Session'), DENIED)
+        bus.equal('a session on the path of a request is granted', monitor(second, '/r/x', '/r/y'), (0,))
+        bus.check('its first snapshot arrives', bus.wait(lambda: any(row[0] == '/r/y' for row in signals)))
+        bus.equal('and leaves the path to an inhibit', inhibit(fifth, '/r/y'), ())
+        bus.equal('which is closed there', close(fifth, '/r/y'), ())
+        settled('without ending the session', 0)
+        bus.equal('the session is closed by its owner', close(second, '/r/y', 'Session'), ())
         bus.equal('session version', bus.call(fourth, bus.FIXTURE, '/s/m', bus.PROPERTIES, 'Get',
                                               GLib.Variant('(ss)', (IMPL + 'Session', 'version'))), (1,))
         signals.clear()
@@ -124,6 +137,10 @@ def drive(work):
         shell.fixture('state')
         bus.wait(lambda: signals, 1)
         bus.equal('a closed session gets no more signals', signals, [])
+
+        bus.equal('one more monitor', monitor(second, '/r/m', '/s/m'), (0,))
+        shell.fixture('release')
+        bus.check('losing the backend name ends it', close(second, '/s/m', 'Session') not in ((), DENIED))
 
 
 if __name__ == '__main__':
