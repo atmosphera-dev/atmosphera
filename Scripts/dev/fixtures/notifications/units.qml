@@ -4,6 +4,7 @@ import "../../../../Helpers/NotificationActions.js" as Actions
 import "../../../../Helpers/NotificationDates.js" as Dates
 import "../../../../Helpers/NotificationIntents.js" as Intents
 import "../../../../Helpers/NotificationRules.js" as Rules
+import "../../../../Helpers/ViewportGeometry.js" as Viewport
 
 ShellRoot {
   function equal(actual, expected, name) {
@@ -59,6 +60,13 @@ ShellRoot {
     equal([Rules.parseRules(""), Rules.parseRules("{\"rules\": [")], [null, null], "an unfinished file");
   }
 
+  function testAvailableArea() {
+    equal([Viewport.availableExtent(1000, 40, 10, false), Viewport.availableExtent(1000, 40, 10, true)], [950, 920], "room at an edge and in the center");
+    equal([Viewport.availableExtent(undefined, 40, 10, false) === Infinity, Viewport.availableExtent(0, 0, 0, true) === Infinity], [true, true], "an unknown output limits nothing");
+    equal(Viewport.availableExtent(30, 40, 10, false), 1, "no room still leaves a valid size");
+    equal([Viewport.fitScale(320, 72, 320, Infinity), Viewport.fitScale(320, 72, 160, 720), Viewport.fitScale(80, 280, 800, 140)], [1, 0.5, 0.5], "only an oversized surface shrinks, by its worst axis");
+  }
+
   // The runner sets TZ=America/New_York.
   function testDates() {
     const range = (stamp, today) => Dates.rangeFor(stamp, Dates.dayContext(Dates.dayKey(today)));
@@ -81,6 +89,7 @@ ShellRoot {
       testUnread();
       testDates();
       testRules();
+      testAvailableArea();
       console.info("NOTIFICATION_PASS");
       finish(0);
     } catch (error) {

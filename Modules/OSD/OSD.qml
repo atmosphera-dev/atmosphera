@@ -3,6 +3,7 @@ import QtQuick.Effects
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Wayland
+import "../../Helpers/ViewportGeometry.js" as ViewportGeometry
 import qs.Commons
 import qs.Services.Hardware
 import qs.Services.Keyboard
@@ -557,8 +558,21 @@ Variants {
       margins.left: calculateMargin(anchors.left, "left")
       margins.right: calculateMargin(anchors.right, "right")
 
-      implicitWidth: verticalMode ? longVWidth : (isShortMode ? lockKeyHWidth : longHWidth)
-      implicitHeight: verticalMode ? (isShortMode ? lockKeyVHeight : longVHeight) : longHHeight
+      readonly property int naturalWidth: verticalMode ? longVWidth : (isShortMode ? lockKeyHWidth : longHWidth)
+      readonly property int naturalHeight: verticalMode ? (isShortMode ? lockKeyVHeight : longVHeight) : longHHeight
+
+      // What the bar or frame takes at an edge, plus this edge's own gap.
+      function edgeInset(anchored, position) {
+        return calculateMargin(true, position) - (anchored ? 0 : Style.marginM);
+      }
+
+      // The whole body shrinks together, so text and controls stay complete.
+      readonly property real availableWidth: ViewportGeometry.availableExtent(panel.screen?.width, edgeInset(isLeft, "left"), edgeInset(isRight, "right"), !isLeft && !isRight)
+      readonly property real availableHeight: ViewportGeometry.availableExtent(panel.screen?.height, edgeInset(isTop, "top"), edgeInset(isBottom, "bottom"), !isTop && !isBottom)
+      readonly property real fitScale: ViewportGeometry.fitScale(naturalWidth, naturalHeight, availableWidth, availableHeight)
+
+      implicitWidth: Math.max(1, Math.floor(naturalWidth * fitScale))
+      implicitHeight: Math.max(1, Math.floor(naturalHeight * fitScale))
       color: "transparent"
 
       WlrLayershell.namespace: "atmosphera-osd-" + (screen?.name || "unknown")
@@ -571,7 +585,15 @@ Variants {
 
       Item {
         id: osdItem
-        anchors.fill: parent
+        anchors.centerIn: parent
+        width: panel.naturalWidth
+        height: panel.naturalHeight
+        transform: Scale {
+          origin.x: osdItem.width / 2
+          origin.y: osdItem.height / 2
+          xScale: panel.fitScale
+          yScale: panel.fitScale
+        }
         visible: false
         opacity: 0
         scale: 0.85
