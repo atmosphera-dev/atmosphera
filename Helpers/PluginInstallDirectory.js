@@ -131,11 +131,6 @@ function installed(pluginsDir, keys, output) {
     }).filter(plugin => plugin !== null);
 }
 
-// The install store's rule for the files a manifest names.
-function isInnerPath(file) {
-    return typeof file === "string" && file.trim() !== "" && !file.includes("\0") && !file.startsWith("/") && !file.split("/").includes("..");
-}
-
 function readCommand(dir, file) {
     return ["sh", "-c", READ_SCRIPT, "sh", dir, file];
 }

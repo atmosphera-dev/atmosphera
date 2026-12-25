@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/PluginEntryPath.js" as EntryPath
 import qs.Commons
 
 Singleton {
@@ -58,7 +59,7 @@ Singleton {
     if (set.urlFor)
       return set.urlFor(relPath);
     // Standalone locker and fixture registrations use a local directory.
-    return "file://" + set.dir + "/" + relPath;
+    return EntryPath.fileUrl(set.dir + "/" + relPath);
   }
 
   // Unregister a plugin's icon set

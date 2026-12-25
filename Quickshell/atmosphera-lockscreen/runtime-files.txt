@@ -72,6 +72,7 @@ Helpers/ViewDemand.qml
 Helpers/SoundRequests.js
 Helpers/StyleMath.js
 Helpers/sha256.js
+Helpers/PluginEntryPath.js
 Helpers/PluginInstallDirectory.js
 Helpers/PluginSourceIdentity.js
 Helpers/SwayWorkspace.js

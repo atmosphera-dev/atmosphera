@@ -120,7 +120,7 @@ QtObject {
       _openingRefused("settings-entry-unavailable");
       return false;
     }
-    settingsUrl = Registry.pluginFileUrl(key, entry, directory);
+    settingsUrl = Registry.pluginEntryUrl(key, entry, directory);
     currentPlugin = api.manifest;
     _instanceSession = instanceApi !== null && instanceApi !== undefined;
     currentInstanceApi = instanceApi || null;

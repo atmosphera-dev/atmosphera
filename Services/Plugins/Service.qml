@@ -1661,6 +1661,11 @@ Singleton {
                 loadPluginState(pluginId, function (state) {
                   if (operation && !root._pluginLoadCurrent(pluginId, operation))
                     return;
+                  if (state === null) {
+                    root.recordPluginError(pluginId, "state", "Plugin state could not be read; file retained");
+                    callback(null, null, {});
+                    return;
+                  }
                   // Main is not registered yet. A language change supersedes this read
                   // rather than registering an API with a mixed or already stale bundle.
                   function readInitial() {
@@ -2246,7 +2251,7 @@ Singleton {
                   if (!root._pluginLoadCurrent(pluginId, operation))
                     return;
                   operation.parts++;
-                  var iconsPath = Registry.pluginFilePath(pluginId, manifest.entryPoints.icons, pluginDir);
+                  var iconsPath = Registry.pluginEntryPath(pluginId, manifest.entryPoints.icons, pluginDir);
                   Logger.i("PluginService", "Loading icon set for plugin:", pluginId, "from:", iconsPath);
                   OwnedProcess.run(root, ["cat", "--", iconsPath], null, function (result) {
                     if (!root._pluginLoadCurrent(pluginId, operation))
@@ -2883,10 +2888,12 @@ Singleton {
                                                                                     // Load the plugin's shared state (<stateDir>plugins/<key>/state.json). A missing
                                                                                     // file is an empty state. A file that is not a JSON object is renamed to
                                                                                     // state.json.corrupt-<ms> (kept, not deleted) and the state starts empty. The
-                                                                                    // rename finishes before the callback, so a save cannot race it.
+                                                                                    // rename finishes before the callback, so a save cannot race it. The state is
+                                                                                    // null when it is not known or a corrupt file could not be kept: a plugin that
+                                                                                    // started empty would save over it.
                                                                                     function loadPluginState(pluginId, callback) {
                                                                                       var stateFile = Registry.getPluginStateFile(pluginId);
-                                                                                      var readProcess = Qt.createQmlObject(`
+                                                                                      const buildRead = () => Qt.createQmlObject(`
       import QtQuick
       import Quickshell.Io
       Process {
@@ -2895,17 +2902,20 @@ Singleton {
       }
     `, root, "ReadState_" + Math.random().toString(36).substr(2, 9));
 
-                                                                                      readProcess.exited.connect(function (exitCode) {
-                                                                                        var text = readProcess.stdout.text;
-                                                                                        readProcess.destroy();
-                                                                                        if (exitCode !== 0) {
+                                                                                      OwnedProcess.runBuilt(buildRead, function (read) {
+                                                                                        if (!OwnedProcess.ranToEnd(read)) {
+                                                                                          Logger.e("PluginService", "Could not read the state of", pluginId + ":", read.error);
+                                                                                          callback(null);
+                                                                                          return;
+                                                                                        }
+                                                                                        if (!read.success) {
                                                                                           // No state yet (first run)
                                                                                           callback({});
                                                                                           return;
                                                                                         }
                                                                                         var parsed = null;
                                                                                         try {
-                                                                                          parsed = JSON.parse(text);
+                                                                                          parsed = JSON.parse(read.stdout);
                                                                                         } catch (e) {
                                                                                           parsed = null;
                                                                                         }
@@ -2916,21 +2926,19 @@ Singleton {
 
                                                                                         var corruptFile = stateFile + ".corrupt-" + Date.now();
                                                                                         Logger.w("PluginService", "Plugin state file is corrupt, starting empty; kept as", corruptFile, "for", pluginId);
-                                                                                        var moveProcess = Qt.createQmlObject(`
+                                                                                        const buildMove = () => Qt.createQmlObject(`
         import QtQuick
         import Quickshell.Io
         Process {
           command: ["mv", "${stateFile}", "${corruptFile}"]
         }
       `, root, "MoveState_" + Math.random().toString(36).substr(2, 9));
-                                                                                        moveProcess.exited.connect(function () {
-                                                                                          moveProcess.destroy();
-                                                                                          callback({});
+                                                                                        OwnedProcess.runBuilt(buildMove, function (move) {
+                                                                                          if (!move.success)
+                                                                                            Logger.e("PluginService", "Could not keep the corrupt state of", pluginId + ":", move.error);
+                                                                                          callback(move.success ? {} : null);
                                                                                         });
-                                                                                        moveProcess.running = true;
                                                                                       });
-
-                                                                                      readProcess.running = true;
                                                                                     }
 
                                                                                     // Save the plugin's shared state atomically: write a temp file, then rename it
@@ -3013,7 +3021,7 @@ Singleton {
 
                                                                                     // Load manifest from file
                                                                                     function loadManifest(manifestPath, callback) {
-                                                                                      var readProcess = Qt.createQmlObject(`
+                                                                                      const buildRead = () => Qt.createQmlObject(`
       import QtQuick
       import Quickshell.Io
       Process {
@@ -3022,10 +3030,10 @@ Singleton {
       }
     `, root, "ReadManifest_" + Date.now());
 
-                                                                                      readProcess.exited.connect(function (exitCode) {
-                                                                                        if (exitCode === 0) {
+                                                                                      OwnedProcess.runBuilt(buildRead, function (read) {
+                                                                                        if (read.success) {
                                                                                           try {
-                                                                                            var manifest = JSON.parse(readProcess.stdout.text);
+                                                                                            var manifest = JSON.parse(read.stdout);
                                                                                             callback(true, manifest);
                                                                                           } catch (e) {
                                                                                             Logger.e("PluginService", "Failed to parse manifest:", e);
@@ -3035,11 +3043,7 @@ Singleton {
                                                                                           Logger.e("PluginService", "Failed to read manifest at:", manifestPath);
                                                                                           callback(false, null);
                                                                                         }
-
-                                                                                        readProcess.destroy();
                                                                                       });
-
-                                                                                      readProcess.running = true;
                                                                                     }
 
                                                                                     function findAvailablePlugin(key) {

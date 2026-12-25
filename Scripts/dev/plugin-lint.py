@@ -15,7 +15,7 @@ from pathlib import Path
 
 import action_catalog
 import lease_owner_lint
-from plugin_entry_points import relative_path
+from plugin_entry_points import entry_file, relative_path
 
 VERSION = re.compile(r"^\d+\.\d+\.\d+$")
 MINIMUM_FIELDS = ("minAtmospheraVersion", "minNoctaliaVersion")
@@ -265,8 +265,31 @@ def source_policy_errors(root, plugin_id, files, retired_warnings=None):
     return [f"{root / path}:{line}: {message}" for path, line, message in sorted(findings)]
 
 
+def discover_inventory(root):
+    """The manifests of the plugins in root. A root without any is an input error, not a clean result."""
+    found = []
+    for folder in sorted(Path(root).iterdir()):  # raises for a missing, unreadable or non-directory root
+        try:
+            (folder / "manifest.json").lstat()
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        found.append(folder / "manifest.json")
+    if not found:
+        raise ValueError(f"no plugins in {root}")
+    return found
+
+
+def checked_scope(inventory, changes):
+    """How many plugins had their sources checked, and how many there are."""
+    if changes is None:
+        return f"{len(inventory)} plugin(s)"
+    selected = {path.parent.name for path in inventory}.intersection(changes["checked_plugins"])
+    return f"{len(selected)} changed of {len(inventory)} plugin(s)"
+
+
 def lint(root, shell=SHELL_ROOT, changes=None, qml_dir="/usr/lib/qt6/qml", paths=None, catalog=None, unchecked=None,
          *, retired_warnings=None):
+    inventory = discover_inventory(root)
     lexer = load_lexer(shell)
     foreign = lexer.ForeignModules(qml_dir)
     api = {name: root_members(shell / f"Commons/{name}.qml", lexer)
@@ -274,7 +297,7 @@ def lint(root, shell=SHELL_ROOT, changes=None, qml_dir="/usr/lib/qt6/qml", paths
     errors = []
     manifests = {}
     selected = None if changes is None else set(changes.get("checked_plugins", changes.get("previous_versions", {})))
-    for path in sorted(root.glob("*/manifest.json")):
+    for path in inventory:
         try:
             manifest = json.loads(path.read_text())
         except (ValueError, OSError) as exc:
@@ -298,7 +321,7 @@ def lint(root, shell=SHELL_ROOT, changes=None, qml_dir="/usr/lib/qt6/qml", paths
                 errors.append(f"{path}: unsafe {name} entry point {entry!r}")
             elif name == "wallpapers" and relative.suffix != ".qml":
                 errors.append(f"{path}: wallpapers entry point must name a QML view: {entry}")
-            elif not (path.parent / relative).is_file():
+            elif entry_file(path.parent, entry) is None:
                 errors.append(f"{path}: {name} entry point missing: {entry}")
         # Declarative action metadata is a full-catalog contract, including in a
         # changed-plugin run. Unchanged manifests cannot hide broken actions.
@@ -353,7 +376,7 @@ def lint(root, shell=SHELL_ROOT, changes=None, qml_dir="/usr/lib/qt6/qml", paths
 def changes_from_snapshot(root, base):
     """Compare plugin content, not mtimes, and ignore documentation-only edits."""
     selected, previous = set(), {}
-    for manifest in sorted(root.glob("*/manifest.json")):
+    for manifest in discover_inventory(root):
         plugin = manifest.parent.name
         def contents(directory):
             return {p.relative_to(directory).as_posix(): (p.read_bytes(), p.stat().st_mode & 0o111)
@@ -403,6 +426,7 @@ def main():
                         help="how to report retired plugin routes (default: %(default)s)")
     args = parser.parse_args()
     try:
+        inventory = discover_inventory(args.root)
         changes = (changes_from_snapshot(args.root, args.base_root) if args.base_root is not None else
                    changes_from_git(args.root, args.base_ref) if args.base_ref is not None else None)
         unchecked, warnings = [], []
@@ -418,7 +442,7 @@ def main():
     for warning in warnings:
         print(f"Warning: {warning}")
     warning_count = f", {len(warnings)} warning(s)" if warnings else ""
-    print(f"plugin compatibility: {len(errors)} problem(s){warning_count}")
+    print(f"plugin compatibility: {len(errors)} problem(s){warning_count} in {checked_scope(inventory, changes)}")
     return bool(errors)
 
 

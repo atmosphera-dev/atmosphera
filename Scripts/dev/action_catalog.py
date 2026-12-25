@@ -9,7 +9,7 @@ import math
 from pathlib import Path
 import re
 
-from plugin_entry_points import relative_path
+from plugin_entry_points import entry_file
 
 ID = re.compile(r"[a-z][a-z0-9-]*\Z")
 ARG_NAME = re.compile(r"[a-z][A-Za-z0-9]*\Z")
@@ -259,14 +259,6 @@ def check_core(shell):
     return action_checks(read_core(shell), "core", read_icons(shell), handlers)
 
 
-def entry_point_file(directory, entry):
-    relative = relative_path(entry)
-    if relative is None:
-        return None
-    path = directory / relative
-    return path if path.is_file() else None
-
-
 def check_plugin(manifest, directory, shell):
     if "actions" not in manifest:
         return []
@@ -279,10 +271,10 @@ def check_plugin(manifest, directory, shell):
         return ["entryPoints must be an object"]
     handlers = {}
     if any(isinstance(a, dict) and "panel" not in a for a in actions):
-        main = entry_point_file(directory, entries.get("main"))
+        main = entry_file(directory, entries.get("main"))
         if main is None:
             return ["declared command actions require entryPoints.main with a safe, existing file"]
         handlers = ipc_handlers(main, load_lexer(shell))
     core = [compose(a) for a in read_core(shell) if validate_action(a, "core")["valid"]]
     return action_checks(actions, "plugin", read_icons(shell), handlers, core,
-                         plugin_id=manifest.get("id"), panel=entry_point_file(directory, entries.get("panel")) is not None)
+                         plugin_id=manifest.get("id"), panel=entry_file(directory, entries.get("panel")) is not None)

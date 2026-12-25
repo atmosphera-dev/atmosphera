@@ -21,6 +21,8 @@ class ClosureTests(unittest.TestCase):
                     ('atmosphera-lockscreen', 'LockSession.qml', 'shell.qml -> LockSession.qml'),
                     ('atmosphera-lockscreen', 'Helpers/PluginInstallDirectory.js',
                      'Services/Plugins/InstalledPluginReader.qml -> ../../Helpers/PluginInstallDirectory.js'),
+                    ('atmosphera-lockscreen', 'Helpers/PluginEntryPath.js',
+                     'Services/UI/IconRegistry.qml -> ../../Helpers/PluginEntryPath.js'),
                     ('atmosphera-emergency-lock', 'EmergencyLock.qml', 'shell.qml -> EmergencyLock.qml'),
                     ('atmosphera/Quickshell/atmosphera-settings-query', 'Helpers/PluginSourceIdentity.js',
                      'Commons/SettingsStore.qml -> ../Helpers/PluginSourceIdentity.js'),
