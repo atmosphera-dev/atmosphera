@@ -3008,29 +3008,75 @@ Singleton {
                                                                                     function createPluginSettingsEditor(pluginId, api, fieldIntent) {
                                                                                       if (!api || !api.settingsHandle || root.getPluginAPI(pluginId) !== api)
                                                                                         return null;
+                                                                                      var fields = api.settingsOwner.store.settingsKeys;
+                                                                                      var editor = preferenceEditorFactory.createObject(root, {
+                                                                                                                                          fields: fields,
+                                                                                                                                          writable: fields.length !== 0,
+                                                                                                                                          inputScope: api.settingsHandle
+                                                                                                                                        });
+                                                                                      if (_pluginSettingsSettled(api)) {
+                                                                                        if (!_openPluginSettings(editor, api, fieldIntent)) {
+                                                                                          editor.destroy();
+                                                                                          return null;
+                                                                                        }
+                                                                                      } else {
+                                                                                        // A saved value is still on its way. The editor opens once it has landed;
+                                                                                        // whenReady() tells its user, as for the editor of one placement.
+                                                                                        editor.cancelOpen = _whenPluginSettingsSettle(api, function () {
+                                                                                          if (!editor.closed && (root.getPluginAPI(pluginId) !== api || !root._openPluginSettings(editor, api, fieldIntent)))
+                                                                                            editor.openError = "settings-editor-unavailable";
+                                                                                        });
+                                                                                      }
+                                                                                      root.retainPluginEditor(editor, api);
+                                                                                      return editor;
+                                                                                    }
+
+                                                                                    function _pluginSettingsSettled(api) {
+                                                                                      return api.settingsOwner.store.settingsKeys.every(function (key) {
+                                                                                        return Lists.settled(api.settingsHandle.info([key]));
+                                                                                      });
+                                                                                    }
+
+                                                                                    function _openPluginSettings(editor, api, fieldIntent) {
                                                                                       var capture = fieldIntent === true ? captureSharedSettingsFields(api) : null;
                                                                                       if (fieldIntent === true && !capture)
-                                                                                        return null;
-                                                                                      var fields = api.settingsOwner.store.settingsKeys;
-                                                                                      var writable = fields.length !== 0;
+                                                                                        return false;
                                                                                       var handle;
                                                                                       // Informational pages own a native read-only view, not an empty draft.
                                                                                       try {
-                                                                                        handle = writable ? api.settingsHandle.draft() : api.settingsHandle.scope([], false);
+                                                                                        handle = editor.writable ? api.settingsHandle.draft() : api.settingsHandle.scope([], false);
                                                                                       } catch (error) {
-                                                                                        return null;
+                                                                                        return false;
                                                                                       }
                                                                                       if (!handle)
-                                                                                        return null;
-                                                                                      var editor = preferenceEditorFactory.createObject(root, {
-                                                                                                                                          fields: fields,
-                                                                                                                                          writable: writable,
-                                                                                                                                          inputScope: api.settingsHandle
-                                                                                                                                        });
-                                                                                      root.retainPluginEditor(editor, api);
+                                                                                        return false;
                                                                                       editor.fieldCapture = capture;
                                                                                       editor.attach(handle);
-                                                                                      return editor;
+                                                                                      return true;
+                                                                                    }
+
+                                                                                    // Calls back once, when every setting of the plugin has settled or its store
+                                                                                    // has closed or failed. Returns a function that stops waiting.
+                                                                                    function _whenPluginSettingsSettle(api, callback) {
+                                                                                      var scope = api.settingsHandle;
+                                                                                      var waiting = true;
+                                                                                      function stop() {
+                                                                                        if (!waiting)
+                                                                                          return;
+                                                                                        waiting = false;
+                                                                                        scope.completed.disconnect(changed);
+                                                                                        scope.statusChanged.disconnect(changed);
+                                                                                      }
+                                                                                      function changed() {
+                                                                                        if (!waiting || (scope.ready && !root._pluginSettingsSettled(api)))
+                                                                                          return;
+                                                                                        stop();
+                                                                                        callback();
+                                                                                      }
+                                                                                      scope.completed.connect(changed);
+                                                                                      scope.statusChanged.connect(changed);
+                                                                                      Qt.callLater(changed);
+                                                                                      return stop;
                                                                                     }
 
                                                                                     // Load manifest from file
