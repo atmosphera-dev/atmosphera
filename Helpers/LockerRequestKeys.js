@@ -17,9 +17,16 @@ function get(map, key, fallback) {
 
 // A changed copy; published maps are never edited.
 function put(map, key, value) {
+    var change = empty();
+    change[key] = value;
+    return putAll(map, change);
+}
+
+// Copies once, however many entries change.
+function putAll(map, changes) {
     var next = empty();
-    for (var name of Object.keys(map || {}))
-        next[name] = map[name];
-    next[key] = value;
+    for (var source of [map || {}, changes])
+        for (var name of Object.keys(source))
+            next[name] = source[name];
     return next;
 }

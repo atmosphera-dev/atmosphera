@@ -93,21 +93,21 @@ Scope {
   // Native outcomes only: locked from the compositor, unlocked after this
   // client's own successful PAM and protocol unlock request.
   function notifyContract(event) {
-    var next = _contractRequests;
+    var changes = RequestKeys.empty();
     var emitted = [];
-    for (var requestId of Object.keys(next)) {
-      var state = next[requestId];
+    for (var requestId of Object.keys(_contractRequests)) {
+      var state = _contractRequests[requestId];
       if (event === "locked" && state === "pending") {
-        next = RequestKeys.put(next, requestId, "secure");
+        changes[requestId] = "secure";
         emitted.push(["secured", requestId]);
       } else if (event === "authenticated-unlock" && state === "secure") {
-        next = RequestKeys.put(next, requestId, "unlocked");
+        changes[requestId] = "unlocked";
         emitted.push(["unlocked", requestId]);
       } else if (event === "finished" && (state === "pending" || state === "secure")) {
-        next = RequestKeys.put(next, requestId, "failed");
+        changes[requestId] = "failed";
       }
     }
-    _contractRequests = next;
+    _contractRequests = RequestKeys.putAll(_contractRequests, changes);
     for (var i = 0; i < emitted.length; i++)
       emitContract(emitted[i][0], emitted[i][1]);
   }

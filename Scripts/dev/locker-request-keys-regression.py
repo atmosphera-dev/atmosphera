@@ -85,6 +85,12 @@ ShellRoot {
           sequence.equal("a false value is still present", Keys.get(Keys.put(null, "plain", false), "plain", true), false);
           const next = Keys.put(map, "plain", "changed");
           sequence.equal("a published map is not edited", [map.plain, next.plain], ["plain", "changed"]);
+          const changes = Keys.empty();
+          for (const id of ["__proto__", "plain", "new"])
+            changes[id] = "together";
+          const all = Keys.putAll(map, changes);
+          sequence.equal("several changes make one new map", [Keys.get(all, "__proto__"), Keys.get(all, "plain"), Keys.get(all, "new"), Keys.get(all, "constructor"), Keys.get(map, "plain"), Keys.has(map, "new")],
+                         ["together", "together", "together", "constructor", "plain", false]);
           sequence.equal("inherited names of a foreign object are not copied", Object.keys(Keys.put(Object.create({inherited: 1}), "own", 1)), ["own"]);
         }
       }
