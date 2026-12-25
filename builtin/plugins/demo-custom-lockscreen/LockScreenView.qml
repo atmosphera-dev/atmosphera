@@ -22,6 +22,7 @@ Item {
   property var lockScreenApi: null
 
   readonly property bool _mediaVisible: (lockScreenApi?.showMediaControls !== false) && (pluginApi?.pluginSettings?.showMediaControls !== false) && MediaService.currentPlayer && MediaService.canPlay
+  readonly property bool _sessionButtonsVisible: (lockScreenApi?.showSessionButtons !== false) && (pluginApi?.pluginSettings?.showSessionButtons !== false)
 
   // Wallpaper background
   AtmoWallpaperBackground {
@@ -226,9 +227,10 @@ Item {
         colorFg: "white"
         colorBgHover: Qt.rgba(1, 1, 1, 0.25)
         colorBorderHover: Qt.rgba(1, 1, 1, 0.4)
+        visible: root._sessionButtonsVisible
         onEntered: topRightRow.hoverLabel = "suspend session"
         onExited: topRightRow.hoverLabel = ""
-        onClicked: CompositorService.suspend()
+        onClicked: root.sessionAction(() => CompositorService.suspend())
       }
 
       AtmoIconButton {
@@ -240,10 +242,10 @@ Item {
         colorFg: "white"
         colorBgHover: Qt.rgba(1, 1, 1, 0.25)
         colorBorderHover: Qt.rgba(1, 1, 1, 0.4)
-        visible: lockScreenApi?.showHibernate === true
+        visible: root._sessionButtonsVisible && lockScreenApi?.showHibernate === true
         onEntered: topRightRow.hoverLabel = "hibernate session"
         onExited: topRightRow.hoverLabel = ""
-        onClicked: CompositorService.hibernate()
+        onClicked: root.sessionAction(() => CompositorService.hibernate())
       }
 
       AtmoIconButton {
@@ -255,9 +257,10 @@ Item {
         colorFg: "white"
         colorBgHover: Qt.rgba(1, 1, 1, 0.25)
         colorBorderHover: Qt.rgba(1, 1, 1, 0.4)
+        visible: root._sessionButtonsVisible
         onEntered: topRightRow.hoverLabel = "reboot laptop"
         onExited: topRightRow.hoverLabel = ""
-        onClicked: CompositorService.reboot()
+        onClicked: root.sessionAction(() => CompositorService.reboot())
       }
 
       AtmoIconButton {
@@ -269,9 +272,10 @@ Item {
         colorFg: "white"
         colorBgHover: Qt.rgba(1, 1, 1, 0.25)
         colorBorderHover: Qt.rgba(1, 1, 1, 0.4)
+        visible: root._sessionButtonsVisible
         onEntered: topRightRow.hoverLabel = "shut down laptop"
         onExited: topRightRow.hoverLabel = ""
-        onClicked: CompositorService.shutdown()
+        onClicked: root.sessionAction(() => CompositorService.shutdown())
       }
     }
 
@@ -436,6 +440,12 @@ Item {
         }
       }
     }
+  }
+
+  // The preview shows the session buttons, but they do nothing there.
+  function sessionAction(run) {
+    if (root.lockContext.preview !== true)
+      run();
   }
 
   function unlock() {

@@ -29,7 +29,7 @@ ColumnLayout {
         }
         readonly property string automaticOptionLabel: {
           var baseLabel = I18n.tr("panels.display.monitors-backlight-device-auto-option");
-          var autoDevicePath = (BrightnessService.availableBacklightDevices && BrightnessService.availableBacklightDevices.length > 0) ? BrightnessService.availableBacklightDevices[0] : "";
+          var autoDevicePath = BrightnessService.automaticBacklightDevice(modelData.name);
           if (autoDevicePath === "")
             return baseLabel;
 

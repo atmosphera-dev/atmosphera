@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
+import "../../../Helpers/TrayItems.js" as TrayItems
 import qs.Commons
 import qs.Services.UI
 import qs.Widgets
@@ -647,9 +648,9 @@ PopupWindow {
           if (!widgets || widgetIndex >= widgets.length)
             return false;
           var widgetSettings = widgets[widgetIndex];
-          if (!widgetSettings)
+          if (!widgetSettings || widgetSettings.id !== "Tray")
             return false;
-          return widgetSettings.drawerEnabled ?? false;
+          return TrayItems.policy(widgetSettings, BarWidgetRegistry.widgetMetadata["Tray"]).drawerEnabled;
         }
         Layout.preferredWidth: parent.width
         Layout.preferredHeight: 28

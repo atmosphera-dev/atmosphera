@@ -4,7 +4,6 @@ import QtQuick.Layouts
 import Quickshell
 import qs.Commons
 import qs.Helpers
-import qs.Services.Compositor
 import qs.Services.UI
 import qs.Widgets
 
@@ -92,11 +91,8 @@ ColumnLayout {
     text: "Preview"
     icon: Icon.eye
     outlined: true
-    onClicked: {
-      if (PanelService.lockScreen && !PanelService.lockScreen.active) {
-        CompositorService.lock();
-      }
-    }
+    enabled: PanelService.lockScreen?.canPreview ?? false
+    onClicked: PanelService.lockScreen?.showPreview()
   }
 
   function insertToken(token) {

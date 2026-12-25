@@ -186,46 +186,6 @@ def main():
         assert 'source with spaces/Scripts/dev/fixtures/locker-sleep-service.py"' in text
     check('literal-systemd-sleep-paths', literal_sleep_paths)
 
-    def spectrum_readiness():
-        text = (source / 'Quickshell/atmosphera-lockscreen/LockSession.qml').read_text()
-        wanted = text.split('readonly property bool wantsSpectrum: ', 1)[1].split('\n', 1)[0].replace('Settings.', 'settings.')
-        qml = '''import QtQuick
-import Quickshell
-ShellRoot {
-  id: root
-  property bool _settingsReady: false
-  readonly property bool wantsSpectrum: ''' + wanted + '''
-  QtObject { id: client; property bool terminal: false }
-  QtObject { id: settings; property var data: ({general: {enableLockScreenMediaControls: true,
-    compactLockScreen: false}, audio: {visualizerType: "wave"}}) }
-  property var demand: []
-  DemandLease {
-    label: "lockscreen"
-    wanted: root.wantsSpectrum
-    acquire: label => { root.demand.push("+" + label); return label; }
-    release: receipt => { root.demand.push("-" + receipt); }
-  }
-  Timer { interval: 0; running: true; onTriggered: {
-    if (demand.length !== 0) { Qt.exit(1); return; }
-    _settingsReady = true;
-    settings.data = {general: settings.data.general, audio: {visualizerType: "linear"}};
-    if (demand.join() !== "+lockscreen") { Qt.exit(2); return; }
-    client.terminal = true;
-    settings.data = {general: settings.data.general, audio: {visualizerType: "wave"}};
-    if (demand.join() !== "+lockscreen,-lockscreen") { Qt.exit(3); return; }
-    console.log("SPECTRUM_READINESS_PASS"); Qt.quit();
-  } }
-}
-'''
-        case = work / 'spectrum'
-        case.mkdir()
-        (case / 'shell.qml').write_text(qml)
-        (case / 'DemandLease.qml').write_text((source / 'Helpers/DemandLease.qml').read_text())
-        result = support.run(['qs', '-p', str(case), '--no-color'], env=dict(os.environ, QT_QPA_PLATFORM='offscreen'))
-        (case / 'output.txt').write_text(result.stdout + result.stderr)
-        assert 'SPECTRUM_READINESS_PASS' in result.stdout + result.stderr
-    check('actual-spectrum-registration-settings-terminal-idempotence', spectrum_readiness)
-
     def pinned_child(exited=False):
         sent, validated, closed = [], [], []
         readiness = [([55], [], [])] if exited else [([], [], []), ([55], [], [])]

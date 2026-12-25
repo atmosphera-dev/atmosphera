@@ -673,13 +673,22 @@ Singleton {
       LockOwnerService.requestLock("session-action", false);
       return true;
     }
+    const customAction = findCustomAction(action);
+    if (!customAction)
+      return false;
+    customAction();
+    return true;
+  }
+
+  // What runs the action's custom command, or null without one.
+  function findCustomAction(action) {
     const customCommand = getCustomCommand(action);
-    if (customCommand) {
+    if (!customCommand)
+      return null;
+    return () => {
       Logger.i("Compositor", `Executing custom command for action: ${action} Command: ${customCommand}`);
       Quickshell.execDetached(["sh", "-c", customCommand]);
-      return true;
-    }
-    return false;
+    };
   }
 
   // Session management
@@ -695,48 +704,29 @@ Singleton {
     }
   }
 
+  // HooksService keeps the order of these requests; the last one asked for wins.
+  function requestPowerAction(action, command) {
+    HooksService.runPowerRequest(action, () => findCustomAction(action), () => Quickshell.execDetached(["sh", "-c", command]));
+  }
+
   function shutdown() {
     Logger.i("Compositor", "Shutdown requested");
-    HooksService.runHandler("shutdownAction", () => {
-      if (executeSessionAction("shutdown"))
-        return;
-      HooksService.executeSessionHook("shutdown", () => {
-        Quickshell.execDetached(["sh", "-c", "systemctl poweroff || loginctl poweroff"]);
-      });
-    });
+    requestPowerAction("shutdown", "systemctl poweroff || loginctl poweroff");
   }
 
   function reboot() {
     Logger.i("Compositor", "Reboot requested");
-    HooksService.runHandler("rebootAction", () => {
-      if (executeSessionAction("reboot"))
-        return;
-      HooksService.executeSessionHook("reboot", () => {
-        Quickshell.execDetached(["sh", "-c", "systemctl reboot || loginctl reboot"]);
-      });
-    });
+    requestPowerAction("reboot", "systemctl reboot || loginctl reboot");
   }
 
   function userspaceReboot() {
     Logger.i("Compositor", "Userspace reboot requested");
-    HooksService.runHandler("userspaceRebootAction", () => {
-      if (executeSessionAction("userspaceReboot"))
-        return;
-      HooksService.executeSessionHook("userspaceReboot", () => {
-        Quickshell.execDetached(["sh", "-c", "systemctl soft-reboot"]);
-      });
-    });
+    requestPowerAction("userspaceReboot", "systemctl soft-reboot");
   }
 
   function rebootToUefi() {
     Logger.i("Compositor", "Reboot to UEFI firmware requested");
-    HooksService.runHandler("rebootToUefiAction", () => {
-      if (executeSessionAction("rebootToUefi"))
-        return;
-      HooksService.executeSessionHook("rebootToUefi", () => {
-        Quickshell.execDetached(["sh", "-c", "systemctl reboot --firmware-setup || loginctl reboot --firmware-setup"]);
-      });
-    });
+    requestPowerAction("rebootToUefi", "systemctl reboot --firmware-setup || loginctl reboot --firmware-setup");
   }
 
   function turnOffMonitors() {

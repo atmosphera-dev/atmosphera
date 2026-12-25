@@ -1,9 +1,9 @@
 import QtQuick
 import qs.Commons
-import qs.Services.UI
 import qs.Services.Compositor
 import qs.Services.Power
 import qs.Services.System
+import qs.Services.UI
 
 Item {
   id: root
@@ -25,42 +25,56 @@ Item {
   property var corpus: null
   Connections {
     target: I18n
-    function onTranslationsChanged() { root.corpus = null; }
-    function onFallbackTranslationsChanged() { root.corpus = null; }
-    function onIsLoadedChanged() { root.corpus = null; }
-    function onLangCodeChanged() { root.corpus = null; }
+    function onTranslationsChanged() {
+      root.corpus = null;
+    }
+    function onFallbackTranslationsChanged() {
+      root.corpus = null;
+    }
+    function onIsLoadedChanged() {
+      root.corpus = null;
+    }
+    function onLangCodeChanged() {
+      root.corpus = null;
+    }
   }
   function searchCorpus() {
     if (corpus === null) {
       corpus = SettingsSearchService.searchIndex.map(entry => ({
-                                                              "entry": entry,
-                                                              "item": {
-                                                                "labelKey": entry.labelKey,
-                                                                "descriptionKey": entry.descriptionKey,
-                                                                "widget": entry.widget,
-                                                                "tab": entry.tab,
-                                                                "tabLabel": entry.tabLabel,
-                                                                "subTab": entry.subTab,
-                                                                "subTabLabel": entry.subTabLabel || null,
-                                                                "label": I18n.tr(entry.labelKey),
-                                                                "description": entry.descriptionKey ? I18n.tr(entry.descriptionKey) : "",
-                                                                "subTabName": entry.subTabLabel ? I18n.tr(entry.subTabLabel) : ""
-                                                              }
-                                                            }));
+        "entry": entry,
+        "item": {
+          "labelKey": entry.labelKey,
+          "descriptionKey": entry.descriptionKey,
+          "widget": entry.widget,
+          "tab": entry.tab,
+          "tabLabel": entry.tabLabel,
+          "subTab": entry.subTab,
+          "subTabLabel": entry.subTabLabel || null,
+          "label": I18n.tr(entry.labelKey),
+          "description": entry.descriptionKey ? I18n.tr(entry.descriptionKey) : "",
+          "subTabName": entry.subTabLabel ? I18n.tr(entry.subTabLabel) : ""
+        }
+      }));
     }
     return corpus;
   }
   Connections {
     target: IdleService
-    function onNativeIdleMonitorAvailableChanged() { root.resultsChanged(); }
+    function onNativeIdleMonitorAvailableChanged() {
+      root.resultsChanged();
+    }
   }
   Connections {
     target: SoundService
-    function onMultimediaAvailableChanged() { root.resultsChanged(); }
+    function onMultimediaAvailableChanged() {
+      root.resultsChanged();
+    }
   }
   Connections {
     target: CompositorService
-    function onIsNiriChanged() { root.resultsChanged(); }
+    function onIsNiriChanged() {
+      root.resultsChanged();
+    }
   }
   property bool handleSearch: Settings.data.appLauncher.enableSettingsSearch
   property string supportedLayouts: "list"
@@ -89,6 +103,11 @@ Item {
             }
           }
         ];
+  }
+
+  // Several settings share a name, so a row is known by the place it opens.
+  function resultId(entry) {
+    return JSON.stringify([entry.tab, entry.subTab ?? null, entry.labelKey]);
   }
 
   function getResults(query) {
@@ -140,6 +159,7 @@ Item {
       const breadcrumb = subTabName ? (tabName + " › " + subTabName) : tabName;
 
       launcherItems.push({
+                           "id": resultId(entry),
                            "name": entry.label,
                            "description": breadcrumb,
                            "icon": iconMode === "tabler" ? "settings" : "preferences-system",
@@ -167,6 +187,7 @@ Item {
       var breadcrumb = subTabName ? (tabName + " › " + subTabName) : tabName;
 
       launcherItems.push({
+                           "id": resultId(entry),
                            "name": label,
                            "description": breadcrumb,
                            "icon": iconMode === "tabler" ? "settings" : "preferences-system",

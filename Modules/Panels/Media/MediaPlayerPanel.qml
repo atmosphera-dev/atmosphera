@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Effects
 import QtQuick.Layouts
 import Quickshell
+import "../../../Helpers/WidgetSettingValue.js" as WidgetSettingValue
 import qs.Commons
 import qs.Modules.MainScreen
 import qs.Services.Media
@@ -45,7 +46,8 @@ SmartPanel {
   readonly property string visualizerType: (mediaMiniSettings && mediaMiniSettings.visualizerType !== undefined) ? mediaMiniSettings.visualizerType : "linear"
   readonly property bool showArtistFirst: !!(mediaMiniSettings && mediaMiniSettings.showArtistFirst !== undefined ? mediaMiniSettings.showArtistFirst : true)
   readonly property bool showAlbumArt: !!(mediaMiniSettings && mediaMiniSettings.panelShowAlbumArt !== undefined ? mediaMiniSettings.panelShowAlbumArt : true)
-  readonly property bool showVisualizer: !!(mediaMiniSettings && mediaMiniSettings.showVisualizer !== undefined ? mediaMiniSettings.showVisualizer : true)
+  // Without a media widget on the bar there is no choice to follow, so the panel shows its visualizer.
+  readonly property bool showVisualizer: !mediaMiniSettings || WidgetSettingValue.value(mediaMiniSettings, BarWidgetRegistry.widgetMetadata["MediaMini"], "showVisualizer") === true
   readonly property bool compactMode: !!(mediaMiniSettings && mediaMiniSettings.compactMode !== undefined ? mediaMiniSettings.compactMode : false)
   readonly property string scrollingMode: (mediaMiniSettings && mediaMiniSettings.scrollingMode !== undefined) ? mediaMiniSettings.scrollingMode : "hover"
 

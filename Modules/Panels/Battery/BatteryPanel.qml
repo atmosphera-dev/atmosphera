@@ -4,7 +4,6 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
-import Quickshell.Services.UPower
 import qs.Commons
 import qs.Modules.MainScreen
 import qs.Services.Hardware
@@ -28,27 +27,28 @@ SmartPanel {
     readonly property var batteryWidgetSettings: batteryWidgetInstance ? batteryWidgetInstance.widgetSettings : null
     readonly property var batteryWidgetMetadata: BarWidgetRegistry.widgetMetadata["Battery"]
     readonly property bool powerProfileAvailable: PowerProfileService.available
-    readonly property var powerProfiles: [PowerProfile.PowerSaver, PowerProfile.Balanced, PowerProfile.Performance]
-    readonly property bool profilesAvailable: PowerProfileService.available
-    property int profileIndex: profileToIndex(PowerProfileService.profile)
+    readonly property var powerProfiles: PowerProfileService.supportedProfiles
+    // The profile under the slider while it is dragged, else the active one.
+    property int draggedProfile: -1
+    readonly property int shownProfile: draggedProfile !== -1 ? draggedProfile : PowerProfileService.profile
     readonly property bool showPowerProfiles: panelID ? panelID.showPowerProfiles : resolveWidgetSetting("showPowerProfiles", false)
     readonly property bool showAtmospheraPerformance: panelID ? panelID.showAtmospheraPerformance : resolveWidgetSetting("showAtmospheraPerformance", false)
     readonly property bool isLowBattery: BatteryService.isLowBattery
     readonly property bool isCriticalBattery: BatteryService.isCriticalBattery
     readonly property var primaryDevice: BatteryService.primaryDevice
 
-    function profileToIndex(p) {
-      return powerProfiles.indexOf(p) ?? 1;
+    // The slider position means a profile only while the choices stay the same.
+    onPowerProfilesChanged: draggedProfile = -1
+
+    function dragProfile(idx) {
+      draggedProfile = powerProfiles[idx] ?? -1;
     }
 
-    function indexToProfile(idx) {
-      return powerProfiles[idx] ?? PowerProfile.Balanced;
-    }
-
-    function setProfileByIndex(idx) {
-      var prof = indexToProfile(idx);
-      profileIndex = idx;
-      PowerProfileService.setProfile(prof);
+    function applyDraggedProfile() {
+      const chosen = draggedProfile;
+      draggedProfile = -1;
+      if (chosen !== -1)
+        PowerProfileService.setProfile(chosen);
     }
 
     function resolveWidgetSetting(key, defaultValue) {
@@ -57,13 +57,6 @@ SmartPanel {
       if (batteryWidgetMetadata && batteryWidgetMetadata[key] !== undefined)
         return batteryWidgetMetadata[key];
       return defaultValue;
-    }
-
-    Connections {
-      target: PowerProfileService
-      function onProfileChanged() {
-        panelContent.profileIndex = panelContent.profileToIndex(PowerProfileService.profile);
-      }
     }
 
     Connections {
@@ -320,7 +313,7 @@ SmartPanel {
               }
 
               NText {
-                text: PowerProfileService.getName(profileIndex)
+                text: PowerProfileService.getName(panelContent.shownProfile)
                 color: AtmoColor.mOnSurfaceVariant
               }
             }
@@ -328,43 +321,46 @@ SmartPanel {
             NValueSlider {
               Layout.fillWidth: true
               from: 0
-              to: 2
+              to: Math.max(1, panelContent.powerProfiles.length - 1)
               stepSize: 1
               snapAlways: true
               heightRatio: 0.5
-              value: profileIndex
-              enabled: profilesAvailable
+              value: Math.max(0, panelContent.powerProfiles.indexOf(panelContent.shownProfile))
+              enabled: panelContent.powerProfiles.length > 1
               onPressedChanged: (pressed, v) => {
-                if (!pressed) {
-                  setProfileByIndex(v);
-                }
+                if (!pressed)
+                  panelContent.applyDraggedProfile();
               }
-              onMoved: v => {
-                profileIndex = v;
-              }
+              onMoved: v => panelContent.dragProfile(v)
             }
 
             RowLayout {
               Layout.fillWidth: true
               spacing: Style.marginS
 
-              AtmoIcon {
-                icon: Icon.powersaver
-                pointSize: Style.fontSizeS
-                color: PowerProfileService.getIcon() === "powersaver" ? AtmoColor.mPrimary : AtmoColor.mOnSurfaceVariant
-              }
+              // One icon per position: the ends at the ends, any other between.
+              Repeater {
+                model: panelContent.powerProfiles
 
-              AtmoIcon {
-                icon: Icon.balanced
-                pointSize: Style.fontSizeS
-                color: PowerProfileService.getIcon() === "balanced" ? AtmoColor.mPrimary : AtmoColor.mOnSurfaceVariant
-                Layout.fillWidth: true
-              }
+                Item {
+                  id: position
+                  required property int modelData
+                  required property int index
+                  readonly property int last: panelContent.powerProfiles.length - 1
 
-              AtmoIcon {
-                icon: Icon.performance
-                pointSize: Style.fontSizeS
-                color: PowerProfileService.getIcon() === "performance" ? AtmoColor.mPrimary : AtmoColor.mOnSurfaceVariant
+                  implicitWidth: profileIcon.implicitWidth
+                  implicitHeight: profileIcon.implicitHeight
+                  Layout.fillWidth: index > 0 && (index < last || last === 1)
+
+                  AtmoIcon {
+                    id: profileIcon
+                    anchors.right: position.index === position.last ? parent.right : undefined
+                    anchors.horizontalCenter: position.index === position.last ? undefined : parent.horizontalCenter
+                    icon: PowerProfileService.getIcon(position.modelData)
+                    pointSize: Style.fontSizeS
+                    color: PowerProfileService.profile === position.modelData ? AtmoColor.mPrimary : AtmoColor.mOnSurfaceVariant
+                  }
+                }
               }
             }
           }

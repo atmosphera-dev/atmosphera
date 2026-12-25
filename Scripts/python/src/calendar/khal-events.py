@@ -5,7 +5,7 @@ import re
 import signal
 import subprocess
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 def get_khal_date_format():
@@ -35,9 +35,17 @@ def from_khal(date_str, khal_format):
     dt = datetime.strptime(date_str, khal_format)
     return dt.isoformat()
 
+def day_after(iso_date):
+    """The midnight that ends an all-day event. khal names its last day instead."""
+    return (datetime.fromisoformat(iso_date) + timedelta(days=1)).isoformat() if iso_date else ''
+
 def convert_event(event, khal_format):
+    # khal writes the boolean as text.
+    event['all-day'] = event.get('all-day') == 'True'
     event['start-long-full'] = from_khal(event.get('start-long-full', ''), khal_format)
     event['end-long-full'] = from_khal(event.get('end-long-full', ''), khal_format)
+    if event['all-day']:
+        event['end-long-full'] = day_after(event['end-long-full'])
     return event
 
 def main():
@@ -53,6 +61,7 @@ def main():
         '--json', 'title',
         '--json', 'start-long-full',
         '--json', 'end-long-full',
+        '--json', 'all-day',
         '--json', 'calendar',
         '--json', 'description',
         '--json', 'location',

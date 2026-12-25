@@ -3,6 +3,7 @@ import QtQuick.Effects
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Wayland
+import "../../Helpers/ViewportGeometry.js" as ViewportGeometry
 import qs.Commons
 import qs.Services.Hardware
 import qs.Services.Keyboard
@@ -428,6 +429,8 @@ Variants {
       id: panel
       screen: modelData
 
+      readonly property real surfaceAlpha: AtmoColor.effectiveOpacity(Settings.data.osd.backgroundOpacity)
+
       // Position configuration
       readonly property string location: Settings.data.osd?.location || "top_right"
       readonly property bool isTop: location === "top" || location.startsWith("top")
@@ -555,8 +558,21 @@ Variants {
       margins.left: calculateMargin(anchors.left, "left")
       margins.right: calculateMargin(anchors.right, "right")
 
-      implicitWidth: verticalMode ? longVWidth : (isShortMode ? lockKeyHWidth : longHWidth)
-      implicitHeight: verticalMode ? (isShortMode ? lockKeyVHeight : longVHeight) : longHHeight
+      readonly property int naturalWidth: verticalMode ? longVWidth : (isShortMode ? lockKeyHWidth : longHWidth)
+      readonly property int naturalHeight: verticalMode ? (isShortMode ? lockKeyVHeight : longVHeight) : longHHeight
+
+      // What the bar or frame takes at an edge, plus this edge's own gap.
+      function edgeInset(anchored, position) {
+        return calculateMargin(true, position) - (anchored ? 0 : Style.marginM);
+      }
+
+      // The whole body shrinks together, so text and controls stay complete.
+      readonly property real availableWidth: ViewportGeometry.availableExtent(panel.screen?.width, edgeInset(isLeft, "left"), edgeInset(isRight, "right"), !isLeft && !isRight)
+      readonly property real availableHeight: ViewportGeometry.availableExtent(panel.screen?.height, edgeInset(isTop, "top"), edgeInset(isBottom, "bottom"), !isTop && !isBottom)
+      readonly property real fitScale: ViewportGeometry.fitScale(naturalWidth, naturalHeight, availableWidth, availableHeight)
+
+      implicitWidth: Math.max(1, Math.floor(naturalWidth * fitScale))
+      implicitHeight: Math.max(1, Math.floor(naturalHeight * fitScale))
       color: "transparent"
 
       WlrLayershell.namespace: "atmosphera-osd-" + (screen?.name || "unknown")
@@ -569,7 +585,15 @@ Variants {
 
       Item {
         id: osdItem
-        anchors.fill: parent
+        anchors.centerIn: parent
+        width: panel.naturalWidth
+        height: panel.naturalHeight
+        transform: Scale {
+          origin.x: osdItem.width / 2
+          origin.y: osdItem.height / 2
+          xScale: panel.fitScale
+          yScale: panel.fitScale
+        }
         visible: false
         opacity: 0
         scale: 0.85
@@ -625,8 +649,8 @@ Variants {
           anchors.fill: parent
           anchors.margins: Style.marginM * 1.5
           radius: Style.radiusL
-          color: Qt.alpha(AtmoColor.mSurface, AtmoColor.adaptiveOpacity(Settings.data.osd.backgroundOpacity) || 1.0)
-          border.color: Qt.alpha(AtmoColor.mOutline, AtmoColor.adaptiveOpacity(Settings.data.osd.backgroundOpacity) || 1.0)
+          color: Qt.alpha(AtmoColor.mSurface, panel.surfaceAlpha)
+          border.color: Qt.alpha(AtmoColor.mOutline, panel.surfaceAlpha)
           border.width: {
             const bw = Math.max(2, Style.borderM);
             return bw % 2 === 0 ? bw : bw + 1;

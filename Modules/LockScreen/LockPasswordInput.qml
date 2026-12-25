@@ -6,7 +6,8 @@ import qs.Widgets
 TextInput {
   id: root
 
-  required property LockContext lockContext
+  // LockContext in the locker, LockPreviewContext in the preview.
+  required property var lockContext
   property bool ownsInput: true
   property bool countdownActive: false
   signal cancelCountdown

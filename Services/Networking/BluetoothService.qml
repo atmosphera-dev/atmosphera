@@ -21,6 +21,7 @@ Singleton {
   readonly property bool bluetoothAvailable: !!adapter
   readonly property bool enabled: !!adapter && (_observedPowered ?? adapter.enabled)
   readonly property bool blocked: adapter?.state === BluetoothAdapter.Blocked
+  readonly property bool powerChanging: adapter?.state === BluetoothAdapter.Enabling || adapter?.state === BluetoothAdapter.Disabling
 
   // Exposed scanning flag for UI button state; reflects adapter discovery when available
   readonly property bool scanningActive: adapter?.discovering ?? false
@@ -55,6 +56,8 @@ Singleton {
   property bool _pairingSuspended: false
   property var _observedPowered: null
   property int _powerReadRevision: 0
+  property var _powerRequest: null // The power change the user asked for last, until it settles
+  property var _powerSent: null // The one BlueZ hasn't answered yet
   readonly property string _adapterInterface: "org.bluez.Adapter1"
   readonly property string _deviceInterface: "org.bluez.Device1"
   readonly property bool _autoConnectAllowed: enabled && !!Settings.data.network.bluetoothAutoConnect && !NetworkService.airplaneModeEnabled
@@ -115,17 +118,6 @@ Singleton {
     onReceived: (member, args) => root.receiveConnectProperties(args)
   }
 
-  // Track adapter state changes
-  Connections {
-    target: adapter
-    function onStateChanged() {
-      if (!adapter || adapter.state === BluetoothAdapter.Enabling || adapter.state === BluetoothAdapter.Disabling) {
-        return;
-      }
-      checkAirplaneMode();
-    }
-  }
-
   on_AutoConnectAllowedChanged: syncAutoConnect()
   onAdapterPathChanged: resetAdapterPower()
 
@@ -143,12 +135,14 @@ Singleton {
   }
 
   function resetAdapterPower() {
+    root.dropPowerRequests();
     root._powerReadRevision++;
     root._observedPowered = null;
     Qt.callLater(root.refreshAdapterPower);
   }
 
   function bluezOwnerChanged(available) {
+    root.dropPowerRequests();
     root._powerReadRevision++;
     root._observedPowered = available ? null : false;
     root.rssi.ownerChanged(available);
@@ -199,101 +193,120 @@ Singleton {
     }
   }
 
-  // Adapter power changes are only sent for explicit user actions.
-  // Note: noctalia-qs lifted rfkill soft-blocks automatically in C++.
-  // Upstream quickshell does not — we shell out to rfkill as a fallback.
+  // Adapter power changes are only sent for explicit user actions. They go to BlueZ
+  // directly: Quickshell's setter only logs when the adapter is blocked or refuses.
   function setBluetoothEnabled(state) {
     if (!adapter) {
       Logger.d("Bluetooth", "Enable/Disable skipped: no adapter");
       return;
     }
-    try {
-      if (state === adapter.enabled && state !== root.enabled && !root.blocked)
-        root.requestPowerWithStaleAdapter(state);
-      else
-        adapter.enabled = state;
-      Logger.i("Bluetooth", "SetBluetoothEnabled", state);
-    } catch (e) {
-      // If enabling failed and the adapter is soft-blocked, try rfkill unblock first.
-      if (state && adapter.state === BluetoothAdapter.Blocked) {
-        Logger.d("Bluetooth", "Adapter soft-blocked, attempting rfkill unblock");
-        rfkillUnblockProcess.command = ["rfkill", "unblock", "bluetooth"];
-        rfkillUnblockProcess.running = true;
-        // Re-try enable after rfkill
-        retryEnableTimer.start();
-      } else {
-        Logger.w("Bluetooth", "Enable/Disable failed", e);
-        ToastService.showWarning(I18n.tr("common.bluetooth"), I18n.tr("toast.bluetooth.state-change-failed"));
-      }
+    // Everyone who asks comes through here: panels, control center and IPC.
+    if (state && NetworkService.airplaneModeWanted) {
+      Logger.w("Bluetooth", "Not turned on: airplane mode is on");
+      return;
     }
+    const request = {
+      path: root.adapterPath,
+      enabled: state,
+      ready: false // Only waits for BlueZ
+    };
+    root.retirePowerRequest();
+    root._powerRequest = request;
+    Logger.i("Bluetooth", "SetBluetoothEnabled", state);
+    if (state && root.blocked)
+      root.unblockAdapter(request);
+    else
+      root.sendPowerRequest(request);
   }
 
-  function requestPowerWithStaleAdapter(state) {
-    const path = root.adapterPath;
+  // Nothing that is still under way for the last request may act after this.
+  function retirePowerRequest() {
+    unblockWait.stop();
+    root._powerRequest = null;
+  }
+
+  // Another adapter or BlueZ process owes no answer for the last one.
+  function dropPowerRequests() {
+    root.retirePowerRequest();
+    root._powerSent = null;
+  }
+
+  function unblockAdapter(request) {
+    Logger.d("Bluetooth", "Adapter blocked, attempting rfkill unblock");
+    RfkillService.setBlocked("bluetooth", false, {
+                               wanted: () => request === root._powerRequest,
+                               complete: result => root.adapterUnblocked(request, result)
+                             });
+  }
+
+  function adapterUnblocked(request, result) {
+    if (request !== root._powerRequest)
+      return;
+    if (!result.success)
+      root.powerRequestFailed(request, result.stderr.trim() || result.error);
+    else if (root.blocked)
+      unblockWait.start();
+    else
+      root.sendPowerRequest(request);
+  }
+
+  // BlueZ hears about the unblock on its own and refuses power until then. A
+  // hardware switch keeps it blocked, so ask anyway in the end and report the answer.
+  Timer {
+    id: unblockWait
+    interval: 2000
+    repeat: false
+    onTriggered: root.sendPowerRequest(root._powerRequest)
+  }
+
+  onBlockedChanged: finishUnblockWait()
+
+  function finishUnblockWait() {
+    if (root.blocked || !unblockWait.running)
+      return;
+    unblockWait.stop();
+    root.sendPowerRequest(root._powerRequest);
+  }
+
+  // BlueZ refuses a change while it is busy with another, so the newest waits for that answer.
+  function sendPowerRequest(request) {
+    request.ready = true;
+    if (root._powerSent)
+      return;
+    root._powerSent = request;
     const reply = SystemBus.asyncCall({
                                         service: "org.bluez",
-                                        path: path,
+                                        path: request.path,
                                         iface: "org.freedesktop.DBus.Properties",
                                         member: "Set",
                                         signature: "ssv",
-                                        arguments: [root._adapterInterface, "Powered", new DBusQML.variant(state)]
+                                        arguments: [root._adapterInterface, "Powered", new DBusQML.variant(request.enabled)]
                                       });
-    reply.finished.connect(function () {
-      if (path !== root.adapterPath)
-        return;
-      if (reply.isError)
-        ToastService.showWarning(I18n.tr("common.bluetooth"), I18n.tr("toast.bluetooth.state-change-failed"));
-      else
-        root.refreshAdapterPower();
-    });
+    reply.finished.connect(() => root.powerRequestAnswered(request, reply.isError ? reply.error.message : ""));
   }
 
-  Process {
-    id: rfkillUnblockProcess
-    running: false
-    onExited: exitCode => {
-      if (exitCode !== 0) {
-        Logger.w("Bluetooth", "rfkill unblock failed, exit code:", exitCode);
-        ToastService.showWarning(I18n.tr("common.bluetooth"), I18n.tr("toast.bluetooth.state-change-failed"));
-      }
-    }
-  }
-
-  Timer {
-    id: retryEnableTimer
-    interval: 500
-    repeat: false
-    onTriggered: {
-      try {
-        root.adapter.enabled = true;
-        Logger.i("Bluetooth", "SetBluetoothEnabled after rfkill unblock");
-      } catch (e) {
-        Logger.w("Bluetooth", "Enable still failed after rfkill unblock", e);
-        ToastService.showWarning(I18n.tr("common.bluetooth"), I18n.tr("toast.bluetooth.state-change-failed"));
-      }
-    }
-  }
-
-  // Check if airplane mode has been toggled
-  function checkAirplaneMode() {
-    var isAirplaneModeActive = !NetworkService.wifiEnabled && adapter.state === BluetoothAdapter.Blocked;
-    if (isAirplaneModeActive && !NetworkService.airplaneModeEnabled) {
-      NetworkService.airplaneModeToggled = true;
-      NetworkService.airplaneModeEnabled = true;
-      ToastService.showNotice(I18n.tr("toast.airplane-mode.title"), I18n.tr("common.enabled"), "plane");
-      Logger.i("AirplaneMode", "Enabled");
-    } else if (!isAirplaneModeActive && NetworkService.airplaneModeEnabled) {
-      NetworkService.airplaneModeToggled = true;
-      NetworkService.airplaneModeEnabled = false;
-      ToastService.showNotice(I18n.tr("toast.airplane-mode.title"), I18n.tr("common.disabled"), "plane-off");
-      Logger.i("AirplaneMode", "Disabled");
-    } else if (root.enabled) {
-      ToastService.showNotice(I18n.tr("common.bluetooth"), I18n.tr("common.enabled"), "bluetooth");
-      Logger.d("Bluetooth", "Adapter enabled");
+  function powerRequestAnswered(request, error) {
+    if (request !== root._powerSent)
+      return;
+    root._powerSent = null;
+    if (request !== root._powerRequest) {
+      if (root._powerRequest?.ready)
+        root.sendPowerRequest(root._powerRequest);
+    } else if (error) {
+      root.powerRequestFailed(request, error);
     } else {
-      ToastService.showNotice(I18n.tr("common.bluetooth"), I18n.tr("common.disabled"), "bluetooth-off");
-      Logger.d("Bluetooth", "Adapter disabled");
+      root._powerRequest = null;
+      root.refreshAdapterPower();
     }
+  }
+
+  function powerRequestFailed(request, error) {
+    root._powerRequest = null;
+    // A refusal only matters while the adapter isn't where the user wants it.
+    if (root.enabled === request.enabled)
+      return;
+    Logger.w("Bluetooth", "Enable/Disable failed", error);
+    ToastService.showWarning(I18n.tr("common.bluetooth"), I18n.tr("toast.bluetooth.state-change-failed"));
   }
 
   Helpers.BusLease {

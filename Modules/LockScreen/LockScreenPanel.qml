@@ -72,6 +72,12 @@ Item {
   }
 
   function executeAction(action) {
+    // The preview shows the buttons and the countdown, but the session goes on.
+    if (lockControl?.preview === true) {
+      cancelTimer();
+      return;
+    }
+
     // Stop timer but don't reset other properties yet
     countdownTimer.stop();
 
@@ -253,6 +259,7 @@ Item {
         }
 
         Rectangle {
+          id: mediaBox
           Layout.preferredWidth: 220
           // Expand to take remaining space when weather is hidden
           Layout.fillWidth: !(Settings.data.location.weatherEnabled && LocationService.data.weather !== null)
@@ -262,7 +269,15 @@ Item {
           clip: true
           visible: MediaService.currentPlayer && MediaService.canPlay
 
+          // The bars below are read exactly while this box shows them.
+          SpectrumDemand {
+            label: "lockscreen"
+            needed: linearBars.active || mirroredBars.active || waveBars.active
+            view: mediaBox
+          }
+
           Loader {
+            id: linearBars
             anchors.fill: parent
             anchors.margins: 4
             active: Settings.data.audio.visualizerType === "linear"
@@ -277,6 +292,7 @@ Item {
           }
 
           Loader {
+            id: mirroredBars
             anchors.fill: parent
             anchors.margins: 4
             active: Settings.data.audio.visualizerType === "mirrored"
@@ -291,6 +307,7 @@ Item {
           }
 
           Loader {
+            id: waveBars
             anchors.fill: parent
             anchors.margins: 4
             active: Settings.data.audio.visualizerType === "wave"

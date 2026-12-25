@@ -12,9 +12,12 @@ and present errors/toasts. Widgets and panels retain their existing APIs.
 | 4 | NmDevice | Owns base and applicable wired/wireless interfaces. Linked active/AP/IP facts are injected inputs, never child-object reads. |
 | 5 | NmAccessPoint, NmIpConfig | Shared path/interface records, retained while referenced. Same-path changes reach both device details and facade projections. |
 
-The reusable `NmDevice.Interface` inline type is explicitly Unbound: it captures
-only its own IDs and must be constructible by sibling record files. It retains
-one dbusqml proxy plus explicit interface/Properties watchers. Automatic proxy
+`Helpers/DBusInterfaceRecord.qml` is the retained interface that this backend
+and other services (power profiles) share. It knows nothing about its peer. The
+`NmDevice.Interface` inline type adds NetworkManager's value normalization and is
+the only way the network records use it. The inline type is explicitly Unbound:
+it captures no outer IDs and must be constructible by sibling record files. A
+record retains one dbusqml proxy plus explicit interface/Properties watchers. Automatic proxy
 property/signal handling is disabled. The adapter attaches watchers before one
 GetAll and owns revisions and invalidation Gets itself. This avoids dbusqml
 1.1.2's signal-before-cache ordering and duplicate invalidation reads when both

@@ -543,6 +543,33 @@
     "subTabLabel": "common.monitors"
   },
   {
+    "labelKey": "panels.bar.appearance-position-label",
+    "descriptionKey": "panels.bar.appearance-position-description",
+    "widget": "NComboBox",
+    "tab": 2,
+    "tabLabel": "panels.bar.title",
+    "subTab": 3,
+    "subTabLabel": "common.monitors"
+  },
+  {
+    "labelKey": "panels.bar.appearance-density-label",
+    "descriptionKey": "panels.bar.appearance-density-description",
+    "widget": "NComboBox",
+    "tab": 2,
+    "tabLabel": "panels.bar.title",
+    "subTab": 3,
+    "subTabLabel": "common.monitors"
+  },
+  {
+    "labelKey": "common.display-mode",
+    "descriptionKey": "panels.bar.appearance-display-mode-description",
+    "widget": "NComboBox",
+    "tab": 2,
+    "tabLabel": "panels.bar.title",
+    "subTab": 3,
+    "subTabLabel": "common.monitors"
+  },
+  {
     "labelKey": "tooltips.switch-to-dark-mode",
     "descriptionKey": "panels.color-scheme.dark-mode-switch-description",
     "widget": "NToggle",
@@ -1001,6 +1028,18 @@
     "subTabLabel": "common.night-light"
   },
   {
+    "labelKey": "panels.display.night-light-manual-schedule-label",
+    "descriptionKey": "panels.display.night-light-manual-schedule-description",
+    "widget": "NLabel",
+    "tab": 8,
+    "tabLabel": "panels.display.title",
+    "subTab": 1,
+    "subTabLabel": "common.night-light",
+    "visibleWhen": [
+      "!Settings.data.nightLight.autoSchedule && !Settings.data.nightLight.forced"
+    ]
+  },
+  {
     "labelKey": "panels.display.night-light-force-activation-label",
     "descriptionKey": "panels.display.night-light-force-activation-description",
     "widget": "NToggle",
@@ -1334,6 +1373,15 @@
     "labelKey": "panels.general.fonts-monospace-scale-label",
     "descriptionKey": "panels.general.fonts-monospace-scale-description",
     "widget": "NValueSlider",
+    "tab": 10,
+    "tabLabel": "common.general",
+    "subTab": 0,
+    "subTabLabel": "panels.general.tab-basics"
+  },
+  {
+    "labelKey": "panels.general.reverse-scrolling-label",
+    "descriptionKey": "panels.general.reverse-scrolling-description",
+    "widget": "NToggle",
     "tab": 10,
     "tabLabel": "common.general",
     "subTab": 0,
@@ -1748,6 +1796,15 @@
     "subTabLabel": "common.execute"
   },
   {
+    "labelKey": "common.position",
+    "descriptionKey": "panels.launcher.settings-position-description",
+    "widget": "NComboBox",
+    "tab": 13,
+    "tabLabel": "panels.launcher.title",
+    "subTab": 0,
+    "subTabLabel": "common.general"
+  },
+  {
     "labelKey": "panels.launcher.settings-overlay-layer-label",
     "descriptionKey": "panels.launcher.settings-overlay-layer-description",
     "widget": "NToggle",
@@ -2081,9 +2138,27 @@
     "subTabLabel": "common.appearance"
   },
   {
+    "labelKey": "common.position",
+    "descriptionKey": "panels.notifications.settings-location-description",
+    "widget": "NComboBox",
+    "tab": 16,
+    "tabLabel": "common.notifications",
+    "subTab": 0,
+    "subTabLabel": "common.appearance"
+  },
+  {
     "labelKey": "panels.osd.always-on-top-label",
     "descriptionKey": "panels.notifications.settings-always-on-top-description",
     "widget": "NToggle",
+    "tab": 16,
+    "tabLabel": "common.notifications",
+    "subTab": 0,
+    "subTabLabel": "common.appearance"
+  },
+  {
+    "labelKey": "panels.osd.background-opacity-label",
+    "descriptionKey": "panels.notifications.settings-background-opacity-description",
+    "widget": "NValueSlider",
     "tab": 16,
     "tabLabel": "common.notifications",
     "subTab": 0,
@@ -2267,9 +2342,36 @@
     "subTabLabel": "common.toast"
   },
   {
+    "labelKey": "common.position",
+    "descriptionKey": "panels.osd.location-description",
+    "widget": "NComboBox",
+    "tab": 7,
+    "tabLabel": "panels.osd.title",
+    "subTab": 0,
+    "subTabLabel": "common.general"
+  },
+  {
     "labelKey": "panels.osd.enabled-label",
     "descriptionKey": "panels.osd.enabled-description",
     "widget": "NToggle",
+    "tab": 7,
+    "tabLabel": "panels.osd.title",
+    "subTab": 0,
+    "subTabLabel": "common.general"
+  },
+  {
+    "labelKey": "panels.osd.always-on-top-label",
+    "descriptionKey": "panels.osd.always-on-top-description",
+    "widget": "NToggle",
+    "tab": 7,
+    "tabLabel": "panels.osd.title",
+    "subTab": 0,
+    "subTabLabel": "common.general"
+  },
+  {
+    "labelKey": "panels.osd.background-opacity-label",
+    "descriptionKey": "panels.osd.background-opacity-description",
+    "widget": "NValueSlider",
     "tab": 7,
     "tabLabel": "panels.osd.title",
     "subTab": 0,
@@ -2489,6 +2591,18 @@
     ]
   },
   {
+    "labelKey": "common.position",
+    "descriptionKey": "panels.session-menu.position-description",
+    "widget": "NComboBox",
+    "tab": 18,
+    "tabLabel": "session-menu.title",
+    "subTab": 0,
+    "subTabLabel": "common.general",
+    "visibleWhen": [
+      "!Settings.data.sessionMenu.largeButtonsStyle"
+    ]
+  },
+  {
     "labelKey": "panels.session-menu.show-header-label",
     "descriptionKey": "panels.session-menu.show-header-description",
     "widget": "NToggle",
@@ -2508,6 +2622,27 @@
     "tabLabel": "session-menu.title",
     "subTab": 0,
     "subTabLabel": "common.general"
+  },
+  {
+    "labelKey": "panels.session-menu.enable-countdown-label",
+    "descriptionKey": "panels.session-menu.enable-countdown-description",
+    "widget": "NToggle",
+    "tab": 18,
+    "tabLabel": "session-menu.title",
+    "subTab": 0,
+    "subTabLabel": "common.general"
+  },
+  {
+    "labelKey": "panels.session-menu.countdown-duration-label",
+    "descriptionKey": "panels.session-menu.countdown-duration-description",
+    "widget": "NValueSlider",
+    "tab": 18,
+    "tabLabel": "session-menu.title",
+    "subTab": 0,
+    "subTabLabel": "common.general",
+    "visibleWhen": [
+      "Settings.data.sessionMenu.enableCountdown"
+    ]
   },
   {
     "labelKey": "panels.session-menu.use-shared-opacity-label",
@@ -2858,6 +2993,15 @@
     "labelKey": "tooltips.wallpaper-selector",
     "descriptionKey": "panels.wallpaper.settings-selector-description",
     "widget": "NLabel",
+    "tab": 21,
+    "tabLabel": "common.wallpaper",
+    "subTab": 0,
+    "subTabLabel": "common.general"
+  },
+  {
+    "labelKey": "common.position",
+    "descriptionKey": "panels.wallpaper.settings-selector-position-description",
+    "widget": "NComboBox",
     "tab": 21,
     "tabLabel": "common.wallpaper",
     "subTab": 0,

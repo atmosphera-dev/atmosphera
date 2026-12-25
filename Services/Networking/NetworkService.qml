@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import "../../Helpers/EnterpriseWifi.js" as EnterpriseWifi
+import "../../Helpers/RadioState.js" as RadioState
 import qs.Commons
 import qs.Services.Networking
 import qs.Services.UI
@@ -78,8 +79,20 @@ Singleton {
   property var existingProfiles: Object.create(null)
   property var _profileChoices: Object.create(null)
   property var _apPaths: Object.create(null)
-  property bool airplaneModeEnabled: false
-  property bool airplaneModeToggled: false
+  readonly property bool _wifiKnown: typeof NmState.manager.WirelessEnabled === "boolean"
+  readonly property var _radios: RadioState.observe(_wifiKnown, wifiEnabled, {
+                                                      adapter: BluetoothService.adapterPath,
+                                                      enabled: BluetoothService.enabled,
+                                                      blocked: BluetoothService.blocked,
+                                                      changing: BluetoothService.powerChanging
+                                                    })
+  property var _radiosSeen: RadioState.unknown()
+  // Only ever what the radios show, whoever switched them and in which order.
+  // While they can't be read, it stays as it was last seen.
+  readonly property bool airplaneModeEnabled: _radios.airplane ?? _lastAirplaneMode
+  property bool _lastAirplaneMode: false
+  // The same, but a switch counts from the moment it is asked for. If it fails, the radios decide again.
+  readonly property bool airplaneModeWanted: RfkillService.asked("all") ?? airplaneModeEnabled
   readonly property var _devices: NmState.devices
   property string _connectOperation: ""
   property string _scanOperation: ""
@@ -110,7 +123,9 @@ Singleton {
   }
   onWifiEnabledChanged: if (wifiInit)
                           wifiDebounce.restart()
+  on_RadiosChanged: _noteRadios()
   Component.onCompleted: {
+    _noteRadios();
     Logger.i("Network", "Service started (NetworkManager events)");
     _applyConnectivity();
     _projectProfiles();
@@ -126,27 +141,48 @@ Singleton {
       root.wifiInit = true;
       if (root.wifiEnabled)
         root.scan();
-      if (!root.wifiEnabled && BluetoothService.blocked)
-        root.airplaneModeEnabled = true;
+      root._showRadioChanges();
     }
   }
   Timer {
     id: wifiDebounce
     interval: 300
     repeat: false
-    onTriggered: {
-      if (!NmState.available)
-        return;
-      if (root.airplaneModeToggled) {
-        root.airplaneModeToggled = false;
-        if (root.wifiEnabled)
-          root.scan();
-        return;
-      }
-      ToastService.showNotice(I18n.tr("common.wifi"), I18n.tr(root.wifiEnabled ? "common.enabled" : "common.disabled"), root.wifiEnabled ? "wifi" : "wifi-off");
-      if (root.wifiEnabled)
-        root.scan();
-    }
+    onTriggered: root.scan()
+  }
+  // Airplane mode switches the radios one after the other. Look once they are done.
+  Timer {
+    id: radioDebounce
+    interval: 300
+    repeat: false
+    onTriggered: root._showRadioChanges()
+  }
+  // The state counts from when it is read. Only the notices wait for quiet.
+  function _noteRadios() {
+    if (_radios.airplane !== null)
+      _lastAirplaneMode = _radios.airplane;
+    if (wifiInit)
+      radioDebounce.restart();
+  }
+  function _showRadioChanges() {
+    var result = RadioState.compare(_radiosSeen, _radios);
+    _radiosSeen = result.seen;
+    for (var notice of result.notices)
+      _showRadioNotice(notice.radio, notice.on);
+  }
+  function _showRadioNotice(radio, on) {
+    var titles = {
+      airplane: "toast.airplane-mode.title",
+      wifi: "common.wifi",
+      bluetooth: "common.bluetooth"
+    };
+    var icons = {
+      airplane: on ? "plane" : "plane-off",
+      wifi: on ? "wifi" : "wifi-off",
+      bluetooth: on ? "bluetooth" : "bluetooth-off"
+    };
+    Logger.i("Network", "Radio changed:", radio, on ? "on" : "off");
+    ToastService.showNotice(I18n.tr(titles[radio]), I18n.tr(on ? "common.enabled" : "common.disabled"), icons[radio]);
   }
   function setWifiEnabled(enabled) {
     if (!NmState.available)
@@ -155,14 +191,27 @@ Singleton {
       if (!result.ok) {
         root.lastError = result.error;
         Logger.w("Network", "Set WirelessEnabled failed:", result.error);
-        ToastService.showWarning(I18n.tr("common.wifi"), I18n.tr("toast.wifi.toggle-failed", {
-                                                                   error: result.error
-                                                                 }), "wifi-off");
+        ToastService.showWarningRequest({
+                                          title: I18n.tr("common.wifi"),
+                                          description: I18n.tr("toast.wifi.toggle-failed", {
+                                                                 error: result.error
+                                                               })
+                                        });
       }
     });
   }
   function setAirplaneMode(state) {
-    Quickshell.execDetached(["rfkill", state ? "block" : "unblock", "all"]);
+    // An earlier request to turn Bluetooth on must not outlive this one.
+    if (state)
+      BluetoothService.retirePowerRequest();
+    RfkillService.setBlocked("all", state, {
+                               wanted: () => true,
+                               complete: _airplaneModeDone
+                             });
+  }
+  function _airplaneModeDone(result) {
+    if (!result.success)
+      Logger.w("Network", "Airplane mode failed:", result.stderr.trim() || result.error);
   }
   function scan() {
     if (!NmState.available || !wifiEnabled)
@@ -242,7 +291,10 @@ Singleton {
         lastError = I18n.tr("toast.wifi.connection-timeout");
       else
         lastError = I18n.tr("toast.wifi.connection-failed");
-      ToastService.showWarning(I18n.tr("common.wifi"), lastError, "wifi-exclamation");
+      ToastService.showWarningRequest({
+                                        title: I18n.tr("common.wifi"),
+                                        description: lastError
+                                      });
     }
   }
   function _activeWifiDevicePath() {
@@ -302,6 +354,11 @@ Singleton {
   }
   function refreshActiveEthernetDetails() {
     _refreshDetails(1, activeEthernetIf);
+  }
+  function refreshEthernetDetails(key) {
+    var device = Object.values(_devices).find(d => _ethernetKey(d) === key);
+    if (device)
+      NmState.reconcileDevice(device.path);
   }
   function _refreshDetails(type, ifname) {
     var candidates = Object.values(_devices).filter(d => d.ready && d.deviceType === type && d.connected);
@@ -401,12 +458,7 @@ Singleton {
     var activeWifi = wifi.find(d => d.connected && d.ifname === activeWifiIf) || wifi.find(d => d.connected);
     _ethernetAvailable = ethernet.length > 0;
     _wifiAvailable = wifi.length > 0;
-    ethernetInterfaces = ethernet.map(d => ({
-      ifname: d.ifname,
-      state: _nmStateName(d.nmState),
-      connected: d.connected,
-      connectionName: d.connectionName
-    }));
+    ethernetInterfaces = ethernet.map(_ethernetRow);
     ethernetConnected = !!activeEth;
     wifiConnected = !!activeWifi;
     activeEthernetIf = activeEth ? activeEth.ifname : "";
@@ -422,6 +474,20 @@ Singleton {
     }
     ethernetDetailsLoading = false;
     wifiDetailsLoading = false;
+  }
+  // NetworkManager counts its device paths from the start again when it restarts.
+  function _ethernetKey(device) {
+    return NmState.epoch + ":" + device.path;
+  }
+  function _ethernetRow(device) {
+    return {
+      key: _ethernetKey(device),
+      ifname: device.ifname,
+      state: _nmStateName(device.nmState),
+      connected: device.connected,
+      connectionName: device.connectionName,
+      details: _detailsFromDevice(device, false)
+    };
   }
   function _detailsFromDevice(device, wifi) {
     var details = {

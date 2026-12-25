@@ -8,6 +8,7 @@ import QtQuick.Window
 import Quickshell
 import Quickshell.Io
 import Quickshell.Widgets
+import "../../../Helpers/DesktopIdentity.js" as DesktopIdentity
 import qs.Commons
 import qs.Modules.Bar.Extras
 import qs.Services.Compositor
@@ -253,40 +254,14 @@ Item {
       CompositorService.switchToWorkspace(ws);
   }
 
-  // Helper function to normalize app IDs for case-insensitive matching
-  function normalizeAppId(appId) {
-    if (!appId || typeof appId !== 'string')
-      return "";
-    return appId.toLowerCase().trim();
-  }
-
-  // Helper function to check if an app is pinned
+  // The menu's label and its action resolve the app the same way.
   function isAppPinned(appId) {
-    if (!appId)
-      return false;
-    const pinnedApps = Settings.data.dock.pinnedApps || [];
-    const normalizedId = normalizeAppId(appId);
-    return pinnedApps.some(pinnedId => normalizeAppId(pinnedId) === normalizedId);
+    return DesktopIdentity.isPinned(Settings.data.dock.pinnedApps, appId, DesktopIdentity.resolver(DesktopEntries));
   }
 
-  // Helper function to toggle app pin/unpin
   function toggleAppPin(appId) {
-    if (!appId)
-      return;
-
-    const normalizedId = normalizeAppId(appId);
-    let pinnedApps = (Settings.data.dock.pinnedApps || []).slice();
-
-    const existingIndex = pinnedApps.findIndex(pinnedId => normalizeAppId(pinnedId) === normalizedId);
-    const isPinned = existingIndex >= 0;
-
-    if (isPinned) {
-      pinnedApps.splice(existingIndex, 1);
-    } else {
-      pinnedApps.push(appId);
-    }
-
-    Settings.data.dock.pinnedApps = pinnedApps;
+    if (appId)
+      Settings.data.dock.pinnedApps = DesktopIdentity.togglePin(Settings.data.dock.pinnedApps, appId, DesktopIdentity.resolver(DesktopEntries));
   }
 
   // Deferred via Qt.callLater to avoid synchronous ListModel mutations during
@@ -306,6 +281,7 @@ Item {
   onScreenChanged: scheduleRefresh()
   onScreenNameChanged: scheduleRefresh()
   onHideUnoccupiedChanged: scheduleRefresh()
+  onFollowFocusedScreenChanged: scheduleRefresh()
   onAppVisibleChanged: {
     if (appVisible) {
       scheduleRefresh();
@@ -315,6 +291,9 @@ Item {
   Connections {
     target: CompositorService
     function onWorkspacesChanged() {
+      scheduleRefresh();
+    }
+    function onGlobalWorkspacesChanged() {
       scheduleRefresh();
     }
     function onWindowListChanged() {

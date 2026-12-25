@@ -58,6 +58,10 @@ Discovery and IPC have finite deadlines. With no ready registered owner, IPC
 returns a clear error; an older running shell must be restarted after upgrading.
 `atmosphera run` starts the installed shell when no owner exists, or reuses a
 responsive owner; an unresponsive owner goes through the same retirement.
+`atmosphera session launch <name|path>` first finds the next shell, checks that
+its `shell.qml` can be read and that `qs` is on `PATH`, and only then stops the
+running one. The name means the installation `atmosphera run` would start. This
+doesn't prove that the next shell loads.
 A development-tree switch carrying the same `ShellId` stays
 inside Atmosphera and does not restore niri's base config. The switcher waits
 for the departing process as well as name release before starting its successor.
@@ -286,10 +290,10 @@ Qt/Quickshell toolchain, qualify it and update the exact version checks and
 [native metadata](Scripts/dev/native-metadata/README.md) together.
 
 The launcher builds a local image tagged `localhost/atmosphera-dev:<fingerprint>`,
-where the fingerprint covers the Dockerfile, its copied inputs (including the
-Arch installer), and the image's dev-account IDs. Editing those inputs yields a new
-tag on the next run; old images are left alone. Build and run always use the
-same selected engine.
+where the fingerprint covers everything in `.devcontainer` and the image's
+dev-account IDs. Editing any of it yields a new tag on the next run, built from
+cached layers where the image itself didn't change; old images are left alone.
+Build and run always use the same selected engine.
 
 - **Podman (rootless):** the image keeps the default `dev` account
   (UID/GID 1000); the launcher maps you onto it with

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Unit checks for DevMode paths, override bookkeeping and startup decisions."""
 
+import contextlib
 import errno
+import io
 import json
 import os
 from pathlib import Path
@@ -13,7 +15,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
 
-from src.devmode import controller, launcher, overlay, paths, state
+from src.devmode import controller, launcher, overlay, paths, state, successor
 from src.devmode.controller import parse_args
 
 
@@ -68,6 +70,62 @@ class PathTests(Fixture):
         self.assertEqual(paths.read_version_file(self.lower), "")
         (self.lower / "VERSION").write_text("0.15.5\n")
         self.assertEqual(paths.read_version_file(self.lower), "0.15.5")
+
+
+class SuccessorTests(Fixture):
+    def setUp(self):
+        super().setUp()
+        tools = self.root / "tools"
+        tools.mkdir()
+        (tools / "qs").write_text("#!/bin/sh\n")
+        (tools / "qs").chmod(0o755)
+        self.env = {"PATH": str(tools), "XDG_CONFIG_DIRS": f"{self.root / 'missing'}:{self.root / 'prefix'}"}
+        self.other = self.root / "other shell"
+        self.other.mkdir()
+
+    def resolve(self, target, **changes):
+        return successor.resolve_successor(str(target), {**self.env, **changes})
+
+    def test_the_installed_shell_is_managed_by_name_and_by_path(self):
+        self.assertEqual(self.resolve("atmosphera"), ("managed", self.lower))
+        self.assertEqual(self.resolve(self.lower), ("managed", self.lower))
+        self.assertEqual(self.resolve(f"{self.lower}/"), ("managed", self.lower))
+
+    def test_the_name_means_what_the_launcher_starts(self):
+        (self.other / "shell.qml").write_text("")
+        self.assertEqual(self.resolve("atmosphera", ATMOSPHERA_SYSTEM_SHELL_DIR=str(self.other)),
+                         ("managed", self.other))
+        self.assertEqual(self.resolve("atmosphera", XDG_CONFIG_DIRS=str(self.root / "missing")),
+                         ("managed", paths.SOURCE_DIR))
+
+    def test_another_directory_is_started_as_it_is(self):
+        (self.other / "shell.qml").write_text("")
+        self.assertEqual(self.resolve(self.other), ("direct", self.other))
+        self.assertEqual(self.resolve(self.lower, XDG_CONFIG_DIRS=str(self.root)), ("direct", self.lower))
+
+    def test_what_cannot_start_is_refused(self):
+        with self.assertRaisesRegex(successor.SuccessorError, "No shell.qml in .*other shell"):
+            self.resolve(self.other)
+        (self.other / "shell.qml").mkdir()
+        with self.assertRaisesRegex(successor.SuccessorError, "No shell.qml in .*other shell"):
+            self.resolve(self.other)
+        with patch.object(successor.shutil, "which", return_value="qs"), \
+             patch.object(successor.os, "access", return_value=False), \
+             self.assertRaisesRegex(successor.SuccessorError, "Cannot read"):
+            self.resolve("atmosphera")
+        for target in ("atmosphera", self.lower):
+            with self.assertRaisesRegex(successor.SuccessorError, "qs .* not on PATH"):
+                self.resolve(target, PATH=str(self.root))
+        with patch.object(successor, "SOURCE_DIR", self.other), self.assertRaisesRegex(RuntimeError, "Could not locate"):
+            self.resolve("atmosphera", XDG_CONFIG_DIRS=str(self.root))
+
+    def test_command_line_reports_the_result_or_the_reason(self):
+        for target, expected in ((self.lower, (0, f"managed {self.lower}\n", "")),
+                                 (self.other, (1, "", f"No shell.qml in {self.other}\n"))):
+            out, err = io.StringIO(), io.StringIO()
+            with patch.dict(os.environ, self.env), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = successor.main([str(target)])
+            self.assertEqual((code, out.getvalue(), err.getvalue()), expected)
 
 
 class StateTests(Fixture):

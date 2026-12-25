@@ -39,12 +39,12 @@ def main():
         for module in modules:
             assert vfs.joinpath(*module.split("."), "qmldir").is_file(), module
         env["QS_VFS"] = str(vfs)
-        qml = [Path("Services/Networking"), *[p.relative_to(SOURCE) for p in sorted((SOURCE / "Scripts/dev/fixtures").glob("nm-*.qml"))]]
+        qml = [Path("Services/Networking"), Path("Helpers/DBusInterfaceRecord.qml"), Path("Helpers/DBusReadRetry.qml"), *[p.relative_to(SOURCE) for p in sorted((SOURCE / "Scripts/dev/fixtures").glob("nm-*.qml"))]]
         result = run(["bash", shell / "Scripts/dev/qmllint.sh", *[shell / p for p in qml]], env=env, seconds=120, check=False)
         (owner.work / "qmllint.log").write_text(result.stdout + result.stderr)
         owner.check("project-qmllint", result.returncode == 0, exitCode=result.returncode)
         changed = {"NmState.qml", "NmDevice.qml", "NmProfile.qml", "NmActiveConnection.qml", "NmAccessPoint.qml", "NmIpConfig.qml",
-                   "NetworkService.qml", "VPNService.qml", "nm-backend.qml", "nm-protocol.qml"}
+                   "NetworkService.qml", "VPNService.qml", "DBusInterfaceRecord.qml", "DBusReadRetry.qml", "nm-backend.qml", "nm-protocol.qml"}
         diagnostics = [line for line in (result.stdout + result.stderr).splitlines()
                        if re.search(r"\[(?:missing-property|unresolved-type|import)\]", line)
                        and any("/" + name + ":" in line for name in changed)]

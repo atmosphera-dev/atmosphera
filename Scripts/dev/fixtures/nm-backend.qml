@@ -4,6 +4,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import "../../../Services/Networking/NmIpAddress.js" as IpAddress
+import qs.Helpers as Helpers
 import qs.Services.Networking
 
 ShellRoot {
@@ -56,7 +57,7 @@ ShellRoot {
   }
   Component {
     id: retryFactory
-    NmReadRetry {
+    Helpers.DBusReadRetry {
       live: true
       onRetryRequested: root.retryEvents.push({
                                                 pending: pending,

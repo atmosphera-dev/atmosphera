@@ -21,8 +21,9 @@ IDENTIFIERS = load("identifiers", "qml-identifiers.py")
 METADATA = load("metadata", "qml-native-metadata.py")
 
 
-def code(text):
-    _, spans = IDENTIFIERS.lex(text)
+def code(text, spans=None):
+    if spans is None:
+        _, spans = IDENTIFIERS.lex(text)
     result = list(text)
     for _, start, end in spans:
         result[start:end] = ['\n' if char == '\n' else ' ' for char in text[start:end]]
@@ -88,14 +89,17 @@ def check(root, paths, qml_dir):
     failures, checked = [], 0
     for path in paths:
         text = path.read_text()
-        clean = code(text)
+        _, spans = IDENTIFIERS.lex(text)
+        clean = code(text, spans)
         names = {}
-        for match in re.finditer(r'^\s*\.?import\s+(Quickshell(?:\.\w+)*)(?:\s+\d+\.\d+)?(?:\s+as\s+(\w+))?\s*$', clean, re.M):
-            prefix = match[2] + '.' if match[2] else ''
-            names.update({prefix + name: members for name, members in native.get(match[1], {}).items()})
         directories = [(path.parent, '')]
-        for match in re.finditer(r'^\s*\.?import\s+(qs(?:\.\w+)+)(?:\s+\d+\.\d+)?(?:\s+as\s+(\w+))?', clean, re.M):
-            directories.append((root.joinpath(*match[1].split('.')[1:]), (match[2] + '.') if match[2] else ''))
+        for item in IDENTIFIERS.import_declarations(text, spans):
+            if item.kind != 'module':
+                continue
+            prefix = item.alias + '.' if item.alias else ''
+            names.update({prefix + name: members for name, members in native.get(item.target, {}).items()})
+            if item.target.startswith('qs.'):
+                directories.append((root.joinpath(*item.target.split('.')[1:]), prefix))
         for directory, prefix in directories:
             for source, members in singletons.items():
                 if source.parent == directory.resolve():

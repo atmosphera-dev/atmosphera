@@ -4,6 +4,9 @@ import QtQuick.Layouts
 import Quickshell
 import Quickshell.Wayland
 import Quickshell.Widgets
+import "../../../Helpers/DesktopIdentity.js" as DesktopIdentity
+import "../../../Helpers/TaskbarNavigation.js" as TaskbarNavigation
+import "../../../Helpers/WidgetSettingValue.js" as WidgetSettingValue
 import qs.Commons
 import qs.Services.Compositor
 import qs.Services.System
@@ -45,6 +48,7 @@ Item {
 
   property bool hasWindow: false
   readonly property string hideMode: (widgetSettings.hideMode !== undefined) ? widgetSettings.hideMode : widgetMetadata.hideMode
+  readonly property bool colorizeIcons: WidgetSettingValue.value(widgetSettings, widgetMetadata, "colorizeIcons") === true
   readonly property bool onlySameOutput: (widgetSettings.onlySameOutput !== undefined) ? widgetSettings.onlySameOutput : widgetMetadata.onlySameOutput
   readonly property bool onlyActiveWorkspaces: (widgetSettings.onlyActiveWorkspaces !== undefined) ? widgetSettings.onlyActiveWorkspaces : widgetMetadata.onlyActiveWorkspaces
   readonly property bool showTitle: isVerticalBar ? false : (widgetSettings.showTitle !== undefined) ? widgetSettings.showTitle : widgetMetadata.showTitle
@@ -158,188 +162,27 @@ Item {
 
   function savePinnedOrder() {
     const currentPinned = Settings.data.dock.pinnedApps || [];
-    const newPinned = [];
-    const seen = new Set();
-
-    // Extract pinned apps in their current visual order
-    combinedModel.forEach(app => {
-      if (app.appId && !seen.has(app.appId)) {
-        const isPinned = currentPinned.some(p => normalizeAppId(p) === normalizeAppId(app.appId));
-
-        if (isPinned) {
-          newPinned.push(app.appId);
-          seen.add(app.appId);
-        }
-      }
-    });
-
-    // Check if any pinned apps were missed (e.g. filtered out by workspace)
-    currentPinned.forEach(p => {
-      if (!seen.has(p)) {
-        newPinned.push(p);
-        seen.add(p);
-      }
-    });
-
+    const newPinned = DesktopIdentity.orderPins(currentPinned, combinedModel, DesktopIdentity.resolver(DesktopEntries));
     if (JSON.stringify(currentPinned) !== JSON.stringify(newPinned)) {
       Settings.data.dock.pinnedApps = newPinned;
     }
   }
 
-  // Helper function to normalize app IDs for case-insensitive matching
-  function normalizeAppId(appId) {
-    if (!appId || typeof appId !== 'string')
-      return "";
-    return appId.toLowerCase().trim();
-  }
-
-  // Helper function to check if an app ID matches a pinned app (case-insensitive)
-  function isAppIdPinned(appId, pinnedApps) {
-    if (!appId || !pinnedApps || pinnedApps.length === 0)
-      return false;
-    const normalizedId = normalizeAppId(appId);
-    // Direct match
-    if (pinnedApps.some(pinnedId => normalizeAppId(pinnedId) === normalizedId))
-      return true;
-    // Resolve via desktop entry lookup (handles StartupWMClass != .desktop filename)
-    const resolved = resolveToDesktopEntryId(appId);
-    if (resolved !== appId) {
-      const normalizedResolved = normalizeAppId(resolved);
-      return pinnedApps.some(pinnedId => normalizeAppId(pinnedId) === normalizedResolved);
-    }
-    return false;
-  }
-
-  // Desktop entry ID resolution cache (cleared when DesktopEntries change)
-  property var _desktopEntryIdCache: ({})
-
-  // Resolve a toplevel appId to its canonical .desktop entry ID via heuristic lookup.
-  function resolveToDesktopEntryId(appId) {
-    if (!appId)
-      return appId;
-    if (_desktopEntryIdCache.hasOwnProperty(appId))
-      return _desktopEntryIdCache[appId];
-    try {
-      if (typeof DesktopEntries !== 'undefined' && DesktopEntries.heuristicLookup) {
-        const entry = DesktopEntries.heuristicLookup(appId);
-        if (entry && entry.id) {
-          _desktopEntryIdCache[appId] = entry.id;
-          return entry.id;
-        }
-      }
-    } catch (e) {}
-    _desktopEntryIdCache[appId] = appId;
-    return appId;
-  }
-
-  // Helper function to get app name from desktop entry
-  function getAppNameFromDesktopEntry(appId) {
-    if (!appId)
-      return appId;
-
-    try {
-      if (typeof DesktopEntries !== 'undefined' && DesktopEntries.heuristicLookup) {
-        const entry = DesktopEntries.heuristicLookup(appId);
-        if (entry && entry.name) {
-          return entry.name;
-        }
-      }
-
-      if (typeof DesktopEntries !== 'undefined' && DesktopEntries.byId) {
-        const entry = DesktopEntries.byId(appId);
-        if (entry && entry.name) {
-          return entry.name;
-        }
-      }
-    } catch (e)
-      // Fall through to return original appId
-    {}
-
-    // Return original appId if we can't find a desktop entry
-    return appId;
-  }
-
-  // Helper function to get desktop entry ID from an app ID
-  function getDesktopEntryId(appId) {
-    if (!appId)
-      return appId;
-
-    // Try to find the desktop entry using heuristic lookup
-    if (typeof DesktopEntries !== 'undefined' && DesktopEntries.heuristicLookup) {
-      try {
-        const entry = DesktopEntries.heuristicLookup(appId);
-        if (entry && entry.id) {
-          return entry.id;
-        }
-      } catch (e)
-        // Fall through to return original appId
-      {}
-    }
-
-    // Try direct lookup
-    if (typeof DesktopEntries !== 'undefined' && DesktopEntries.byId) {
-      try {
-        const entry = DesktopEntries.byId(appId);
-        if (entry && entry.id) {
-          return entry.id;
-        }
-      } catch (e)
-        // Fall through to return original appId
-      {}
-    }
-
-    // Return original appId if we can't find a desktop entry
-    return appId;
-  }
-
-  // Helper function to check if an app is pinned
+  // The menu's label and its action resolve the app the same way.
   function isAppPinned(appId) {
-    if (!appId)
-      return false;
-    const pinnedApps = Settings.data.dock.pinnedApps || [];
-    const normalizedId = normalizeAppId(appId);
-    if (pinnedApps.some(pinnedId => normalizeAppId(pinnedId) === normalizedId))
-      return true;
-    const resolved = resolveToDesktopEntryId(appId);
-    if (resolved !== appId) {
-      const normalizedResolved = normalizeAppId(resolved);
-      return pinnedApps.some(pinnedId => normalizeAppId(pinnedId) === normalizedResolved);
-    }
-    return false;
+    return DesktopIdentity.isPinned(Settings.data.dock.pinnedApps, appId, DesktopIdentity.resolver(DesktopEntries));
   }
 
-  // Helper function to toggle app pin/unpin
   function toggleAppPin(appId) {
-    if (!appId)
-      return;
-
-    // Get the desktop entry ID for consistent pinning
-    const desktopEntryId = getDesktopEntryId(appId);
-    const normalizedId = normalizeAppId(desktopEntryId);
-
-    let pinnedApps = (Settings.data.dock.pinnedApps || []).slice(); // Create a copy
-
-    // Find existing pinned app with case-insensitive matching
-    const existingIndex = pinnedApps.findIndex(pinnedId => normalizeAppId(pinnedId) === normalizedId);
-    const isPinned = existingIndex >= 0;
-
-    if (isPinned) {
-      // Unpin: remove from array
-      pinnedApps.splice(existingIndex, 1);
-    } else {
-      // Pin: add desktop entry ID to array
-      pinnedApps.push(desktopEntryId);
-    }
-
-    // Update the settings
-    Settings.data.dock.pinnedApps = pinnedApps;
+    if (appId)
+      Settings.data.dock.pinnedApps = DesktopIdentity.togglePin(Settings.data.dock.pinnedApps, appId, DesktopIdentity.resolver(DesktopEntries));
   }
 
   // Function to update the combined model
   function updateCombinedModel() {
     const runningWindows = [];
     const pinnedApps = Settings.data.dock.pinnedApps || [];
-    const processedAppIds = new Set();
+    const resolveId = DesktopIdentity.resolver(DesktopEntries);
 
     // First pass: Add all running windows
     try {
@@ -355,19 +198,14 @@ Item {
         var passOutput = (!onlySameOutput) || (w.output == screen?.name);
         var passWorkspace = (!onlyActiveWorkspaces) || (activeIds.includes(w.workspaceId));
         if (passOutput && passWorkspace) {
-          const isPinned = isAppIdPinned(w.appId, pinnedApps);
+          const isPinned = DesktopIdentity.isPinned(pinnedApps, w.appId, resolveId);
           runningWindows.push({
                                 "id": w.id,
                                 "type": isPinned ? "pinned-running" : "running",
                                 "window": w,
                                 "appId": w.appId,
-                                "title": w.title || getAppNameFromDesktopEntry(w.appId)
+                                "title": w.title || DesktopIdentity.displayName(w.appId, DesktopEntries)
                               });
-          processedAppIds.add(normalizeAppId(w.appId));
-          // Also track the resolved desktop entry ID so pinned app matching works
-          const resolvedId = resolveToDesktopEntryId(w.appId);
-          if (resolvedId !== w.appId)
-            processedAppIds.add(normalizeAppId(resolvedId));
         }
       }
     } catch (e)
@@ -377,9 +215,9 @@ Item {
     // Second pass: Add non-running pinned apps (only if showPinnedApps is enabled)
     if (showPinnedApps) {
       pinnedApps.forEach(pinnedAppId => {
-        const normalizedPinnedId = normalizeAppId(pinnedAppId);
-        if (!processedAppIds.has(normalizedPinnedId)) {
-          const appName = getAppNameFromDesktopEntry(pinnedAppId);
+        const isShown = runningWindows.some(row => row.window && DesktopIdentity.sameApp(row.appId, pinnedAppId, resolveId));
+        if (!isShown) {
+          const appName = DesktopIdentity.displayName(pinnedAppId, DesktopEntries);
           runningWindows.push({
                                 "id": pinnedAppId,
                                 "type": "pinned",
@@ -468,6 +306,9 @@ Item {
     updateCombinedModel();
   }
   onScreenChanged: updateCombinedModel()
+  onOnlySameOutputChanged: updateCombinedModel()
+  onOnlyActiveWorkspacesChanged: updateCombinedModel()
+  onShowPinnedAppsChanged: updateCombinedModel()
 
   // Debounce timer for wheel interactions
   Timer {
@@ -496,32 +337,12 @@ Item {
       var step = 120;
       if (Math.abs(root.wheelAccumulatedDelta) >= step) {
         var direction = root.wheelAccumulatedDelta > 0 ? -1 : 1;
-        // Find the focused window or first running window
-        var currentIndex = -1;
-        for (var i = 0; i < root.combinedModel.length; i++) {
-          if (root.combinedModel[i].window && root.combinedModel[i].window.isFocused) {
-            currentIndex = i;
-            break;
-          }
-        }
-        if (currentIndex < 0) {
-          // No focused window, find first running window
-          for (var j = 0; j < root.combinedModel.length; j++) {
-            if (root.combinedModel[j].window) {
-              currentIndex = j;
-              break;
-            }
-          }
-        }
-        if (currentIndex >= 0) {
-          var nextIndex = (currentIndex + direction + root.combinedModel.length) % root.combinedModel.length;
-          var nextItem = root.combinedModel[nextIndex];
-          if (nextItem && nextItem.window) {
-            try {
-              CompositorService.focusWindow(nextItem.window);
-            } catch (error) {
-              Logger.e("Taskbar", "Failed to focus window: " + error);
-            }
+        var nextWindow = TaskbarNavigation.nextWindow(root.combinedModel, direction);
+        if (nextWindow) {
+          try {
+            CompositorService.focusWindow(nextWindow);
+          } catch (error) {
+            Logger.e("Taskbar", "Failed to focus window: " + error);
           }
         }
         root.wheelCooldown = true;
@@ -773,7 +594,7 @@ Item {
                     smooth: true
 
                     // Apply dock shader to all taskbar icons
-                    layer.enabled: widgetSettings.colorizeIcons !== false
+                    layer.enabled: root.colorizeIcons
                     layer.effect: ShaderEffect {
                       property color targetColor: Settings.data.colorSchemes.darkMode ? root.pluginApi.theme.mOnSurface : root.pluginApi.theme.mSurfaceVariant
                       property real colorizeMode: 0.0 // Dock mode (grayscale)

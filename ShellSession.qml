@@ -38,6 +38,7 @@ import qs.Services.Hardware
 import qs.Services.Keyboard
 import qs.Services.Location
 import qs.Services.Locker
+import qs.Services.Media
 import qs.Services.Networking
 import qs.Services.Plugins
 import qs.Services.Power
@@ -165,6 +166,13 @@ ShellRoot {
 
           LockScreen {}
           FadeOverlay {}
+
+          // As in SystemStatService: only a lock that is seen right now.
+          Binding {
+            target: SpectrumService
+            property: "paused"
+            value: LockObservationService.active
+          }
 
           // Settings window mode (single window across all monitors)
           SettingsPanelWindow {}

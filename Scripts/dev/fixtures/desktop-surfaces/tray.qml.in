@@ -1,0 +1,177 @@
+  property var surfaceCalls: []
+  Process {
+    id: surfaceItems
+    running: true
+    stdinEnabled: true
+    command: ["python3", "-B", Quickshell.shellDir + "/surface-tray-items.py", "bar-app", "bar-menu!", "drawer-app", "drawer-menu!", "blocked-app"]
+    stdout: SplitParser {
+      onRead: line => shellRoot.surfaceCalls = shellRoot.surfaceCalls.concat([JSON.parse(line)])
+    }
+  }
+
+  function changeItem(id, status, tooltipTitle) {
+    surfaceItems.write(JSON.stringify([id, status, tooltipTitle]) + "\n");
+  }
+
+  function barTray() {
+    return BarService.lookupWidget("Tray", surfaceScreen.name);
+  }
+
+  function drawer() {
+    return PanelService.getPanel("trayDrawerPanel", surfaceScreen, false);
+  }
+
+  function popup() {
+    return PanelService.getPopupMenuWindow(surfaceScreen);
+  }
+
+  function ids(items) {
+    return Array.from(items).map(item => item.id).sort();
+  }
+
+  // The item's own input area in the bar or in the drawer.
+  function itemArea(owner, id) {
+    return _pointerArea(_find(owner, candidate => candidate.modelData?.id === id));
+  }
+
+  // The bar's items, the drawer's items and whether the bar shows a button for the drawer.
+  function split() {
+    const button = _find(barTray(), candidate => typeof candidate.icon === "string" && candidate.icon.startsWith("caret-") && candidate.visible && candidate.width > 0);
+    return [ids(barTray().filteredItems), ids(barTray().dropdownItems), !!button];
+  }
+
+  // The item whose menu is open, and whether the drawer is still there.
+  function openMenu() {
+    const menu = popup().trayMenuLoader.item;
+    return [popup().visible && menu.visible ? menu.trayItem?.id ?? "" : "", drawer().isPanelOpen && !drawer().isClosing];
+  }
+
+  function closeMenu() {
+    popup().close();
+    surfaceCalls = [];
+  }
+
+  function surfacesReady() {
+    return SystemTray.items.values.length === 5 && !!barTray() && !!drawer() && !!popup()?.trayMenuLoader?.item;
+  }
+
+  function surfaceSteps() {
+    const both = ["drawer-app", "drawer-menu"];
+    return [
+      {
+        name: "the bar shows its pinned items",
+        actual: () => ids(barTray().filteredItems),
+        expected: ["bar-app", "bar-menu"]
+      },
+      {
+        name: "the bar leaves the rest to the drawer, without the excluded item",
+        actual: () => ids(barTray().dropdownItems),
+        expected: both
+      },
+      {
+        name: "the drawer shows the same items",
+        act: () => barTray().toggleDrawer(barTray()),
+        actual: () => ids(drawer().trayValues),
+        expected: both
+      },
+      {
+        name: "an item turning passive leaves the open drawer",
+        act: () => changeItem("drawer-app", "Passive", ""),
+        actual: () => [ids(drawer().trayValues), ids(barTray().dropdownItems)],
+        expected: [["drawer-menu"], ["drawer-menu"]]
+      },
+      {
+        name: "it returns when it is active again",
+        act: () => changeItem("drawer-app", "Active", ""),
+        actual: () => [ids(drawer().trayValues), ids(barTray().dropdownItems)],
+        expected: [both, both]
+      },
+      {
+        name: "a title that matches an exclusion removes the item",
+        act: () => changeItem("drawer-app", "Active", "Blocked by title"),
+        actual: () => [ids(drawer().trayValues), ids(barTray().dropdownItems)],
+        expected: [["drawer-menu"], ["drawer-menu"]]
+      },
+      {
+        name: "an allowed title brings it back",
+        act: () => changeItem("drawer-app", "Active", "Allowed"),
+        actual: () => [ids(drawer().trayValues), ids(barTray().dropdownItems)],
+        expected: [both, both]
+      },
+      {
+        name: "wheel steps reach the item with their sign and axis",
+        act: () => {
+          const area = itemArea(drawer(), "drawer-app");
+          _wheel(area, 0, 120);
+          _wheel(area, 0, -120);
+          _wheel(area, 120, 0);
+        },
+        actual: () => surfaceCalls,
+        expected: [["Scroll", "drawer-app", 120, "vertical"], ["Scroll", "drawer-app", -120, "vertical"], ["Scroll", "drawer-app", 120, "horizontal"]]
+      },
+      {
+        name: "a primary click on a menu-only item opens its menu from the drawer",
+        act: () => {
+          closeMenu();
+          _click(itemArea(drawer(), "drawer-menu"), Qt.LeftButton);
+        },
+        actual: openMenu,
+        expected: ["drawer-menu", true]
+      },
+      {
+        name: "a primary click on an ordinary item activates it and closes the drawer",
+        act: () => {
+          closeMenu();
+          _click(itemArea(drawer(), "drawer-app"), Qt.LeftButton);
+        },
+        actual: () => [surfaceCalls, openMenu()],
+        expected: [[["Activate", "drawer-app"]], ["", false]]
+      },
+      {
+        name: "a primary click on a menu-only item opens its menu from the bar",
+        act: () => {
+          closeMenu();
+          _click(itemArea(barTray(), "bar-menu"), Qt.LeftButton);
+        },
+        actual: openMenu,
+        expected: ["bar-menu", false]
+      },
+      {
+        name: "a primary click on an ordinary bar item activates it",
+        act: () => {
+          closeMenu();
+          _click(itemArea(barTray(), "bar-app"), Qt.LeftButton);
+        },
+        actual: () => [surfaceCalls, openMenu()],
+        expected: [[["Activate", "bar-app"]], ["", false]]
+      },
+      {
+        name: "a secondary click still opens the menu",
+        act: () => {
+          closeMenu();
+          _click(itemArea(barTray(), "bar-app"), Qt.RightButton);
+        },
+        actual: () => [surfaceCalls, openMenu()],
+        expected: [[], ["bar-app", false]]
+      },
+      {
+        name: "turning the drawer off puts every item in the bar and takes the button away",
+        act: () => {
+          closeMenu();
+          save("right", {
+                 drawerEnabled: false
+               });
+        },
+        actual: split,
+        expected: [["bar-app", "bar-menu", "drawer-app", "drawer-menu"], [], false]
+      },
+      {
+        name: "turning it on again brings back the drawer's items and its button",
+        act: () => save("right", {
+                          drawerEnabled: true
+                        }),
+        actual: split,
+        expected: [["bar-app", "bar-menu"], both, true]
+      }
+    ];
+  }

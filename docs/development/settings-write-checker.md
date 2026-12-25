@@ -83,6 +83,13 @@ no signature because there is nothing to coalesce. Multi-alternative equality,
 conservative join semantics, scan coverage and the shared runner's 300-second
 deadline are unchanged.
 
+A path of an `if`, `?:`, `&&`, `||`, `??` or logical assignment runs once per
+distinct incoming state. A condition can have several results that differ only
+in their value, and a path can't see that value. Running it for each of them
+doubled the work at every level of an `else if` chain: files with one long
+`drive()` chain took minutes. The `counts` in a report count visits, so they
+are lower than before that change; findings are the same.
+
 Saved lexical bindings are immutable owned snapshots. Block entry constructs
 their restore-order entries and canonical mapping key once; a complexity-limit
 join creates a new snapshot. No caller-owned mutable map is retained. Forks
@@ -99,11 +106,13 @@ noise. Exceeding that budget fails the test. Imports are outside that measured
 fixture interval. This small regression guard does not replace or increase the
 full scanner's 300-second deadline or reduce its input coverage.
 
-`--timings` emits flushed per-file start/finish JSON records to stderr, including
-completed/total file counts and cumulative elapsed seconds. The full contract
-runner enables it so an actual CI timeout identifies its last completed file
-and the unfinished file's start time. Default CLI stdout, stderr and report
-bytes are unchanged; timings are opt-in diagnostics, not another optimization.
+`--timings` emits flushed per-file JSON records to stderr, including completed/total
+file counts and cumulative elapsed seconds. The worker writes `started` when it takes
+a file and `finished` or `failed` when it is done with it, so records of different
+files interleave and their order varies. The full contract runner enables it so an
+actual CI timeout identifies the files that were started and not finished. Default
+CLI stdout, stderr and report bytes are unchanged; timings are opt-in diagnostics,
+not another optimization.
 
 In the assigned VM, use a disk-backed venv with
 `.devcontainer/settings-check-requirements.txt`, then bounded commands through

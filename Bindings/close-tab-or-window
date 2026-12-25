@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Close tab (if the app supports tabs) or close the window.
 # macOS-like Cmd+W behavior for niri.
+# Closing a tab needs wtype, an optional dependency.
 
 set -euo pipefail
 

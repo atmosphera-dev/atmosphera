@@ -10,7 +10,6 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -29,12 +28,8 @@ def qs_imports(paths):
     spec.loader.exec_module(identifiers)
     modules = set()
     for path in paths:
-        text = path.read_text()
-        _tokens, spans = identifiers.lex(text)
-        code = list(text)
-        for _kind, start, end in spans:
-            code[start:end] = ['\n' if char == '\n' else ' ' for char in text[start:end]]
-        modules.update(re.findall(r'(?:^|;)\s*import\s+(qs(?:\.[A-Za-z_]\w*)+)\b', ''.join(code), re.M))
+        modules.update(item.target for item in identifiers.import_declarations(path.read_text())
+                       if item.kind == 'module' and item.target.startswith('qs.'))
     return sorted(modules)
 
 
@@ -116,6 +111,7 @@ def main():
     env['QS_VFS'] = str(vfs)
     print(f'Quickshell generated {len(modules)} qs modules for {len(qml_files)} QML inputs', flush=True)
     run_step('native-contracts', ['python3', '-B', 'Scripts/dev/qml-native-metadata-selftest.py'], shell, env, logs)
+    run_step('import-contracts', ['python3', '-B', 'Scripts/dev/qml-imports-selftest.py'], shell, env, logs)
     run_step('singleton-call-contracts', ['python3', '-B', 'Scripts/dev/qml-singleton-calls-selftest.py'], shell, env, logs)
     run_step('lease-owner-contracts', ['python3', '-B', 'Scripts/dev/lease-owner-lint-selftest.py'], shell, env, logs)
     canaries = work / 'canaries'

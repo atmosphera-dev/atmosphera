@@ -13,6 +13,7 @@ build
 
 # Upstream patch artifacts (ephemeral — generated and deleted)
 patches/*.patch
+patches/*/
 
 # Rejects from partial patch application
 *.rej

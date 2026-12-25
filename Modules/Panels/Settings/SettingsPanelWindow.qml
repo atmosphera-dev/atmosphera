@@ -48,10 +48,7 @@ FloatingWindow {
     if (isInitialized) {
       settingsContent.navigateToTab(tabId, subTabId);
     } else {
-      settingsContent.requestedTab = tabId;
-      if (subTabId >= 0)
-        settingsContent._pendingSubTab = subTabId;
-      settingsContent.initialize();
+      settingsContent.initialize(tabId, subTabId);
       isInitialized = true;
       // Tab content persists in window mode; if no subtab specified and the
       // tab content is still loaded (same tab), reset to first subtab
@@ -70,8 +67,7 @@ FloatingWindow {
       navigationTimer.entry = entry;
       navigationTimer.restart();
     } else {
-      settingsContent.requestedTab = entry.tab;
-      settingsContent.initialize();
+      settingsContent.initialize(entry.tab);
       navigationTimer.entry = entry;
       navigationTimer.restart();
       isInitialized = true;

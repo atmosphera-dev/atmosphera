@@ -150,8 +150,8 @@ PANEL_PROBE = r'''
     target: "nmPanel"
     function configure(mode: string, ifname: string) {
       root.panelViewMode = mode;
-      root.ethernetInfoExpanded = true;
-      if (ifname) NetworkService.activeEthernetIf = ifname;
+      var row = NetworkService.ethernetInterfaces.find(row => row.ifname === ifname);
+      root.expandedEthernetKey = row ? row.key : "";
     }
     function ipVersion(version: int) { root.ipVersion = version; }
     function request(): int { return ++mainColumn.nmTestRequested; }
@@ -300,8 +300,8 @@ class LiveShell:
         inject("Modules/Panels/Settings/Tabs/Connections/WifiSubTab.qml", r'''
   function nmTestNetworkRow() { return {ssid: modelData.ssid, connected: modelData.connected}; }
 ''', root_id="networkItem")
-        self.mark_dns_value("Modules/Panels/Network/NetworkPanel.qml", "activeEthernetDetails")
-        self.mark_dns_value("Modules/Panels/Settings/Tabs/Connections/WifiSubTab.qml", "activeWifiDetails")
+        self.mark_dns_value("Modules/Panels/Network/NetworkPanel.qml", "ethItem.details")
+        self.mark_dns_value("Modules/Panels/Settings/Tabs/Connections/WifiSubTab.qml", "NetworkService.activeWifiDetails")
         nm_path = self.shell / "Services/Networking/NmState.qml"
         text = inject_probe(nm_path.read_text(), "property int nmTestSeeds: 0", root_id="root")
         anchor = "function _listProfiles() {"
@@ -337,7 +337,7 @@ class LiveShell:
         """Label the DNS Text in the disposable shell so only its hitbox is tested."""
         file = self.shell / path
         text = file.read_text()
-        anchor = f'text: root.ipVersion === 4 ? ((NetworkService.{details}.dns4'
+        anchor = f'text: root.ipVersion === 4 ? (({details}.dns4'
         assert text.count(anchor) == 1, path
         file.write_text(text.replace(anchor, 'objectName: "nm-test-dns-value"\n' + anchor))
 

@@ -4,6 +4,7 @@ import QtQuick.Effects
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Services.SystemTray
+import "../../../Helpers/TrayItems.js" as TrayItems
 import qs.Commons
 import qs.Modules.Bar.Extras
 import qs.Services.UI
@@ -65,14 +66,11 @@ Item {
   readonly property real capsuleHeight: layout?.capsuleHeight ?? root.pluginApi.theme.getCapsuleHeightForScreen(screenName)
   readonly property int iconSize: root.pluginApi.theme.toOdd(capsuleHeight * 0.65)
 
-  property var blacklist: widgetSettings.blacklist || widgetMetadata.blacklist || [] // Read from settings
-  property var pinned: widgetSettings.pinned || widgetMetadata.pinned || [] // Pinned items (shown inline)
-  property bool drawerEnabled: widgetSettings.drawerEnabled !== undefined ? widgetSettings.drawerEnabled : (widgetMetadata.drawerEnabled !== undefined ? widgetMetadata.drawerEnabled : true) // Enable drawer panel
-  property bool hidePassive: widgetSettings.hidePassive !== undefined ? widgetSettings.hidePassive : true // Hide passive status items
+  readonly property var policy: TrayItems.policy(widgetSettings, widgetMetadata)
   readonly property string chevronColorKey: widgetSettings.chevronColor !== undefined ? widgetSettings.chevronColor : widgetMetadata.chevronColor
   readonly property color chevronColor: root.pluginApi.theme.resolveColorKey(chevronColorKey)
   property var filteredItems: [] // Items to show inline (pinned)
-  property var dropdownItems: [] // Items to show in drawer (unpinned)
+  property var dropdownItems: [] // Items to show in drawer (unpinned); none when it is turned off
   property int hoveredItemIndex: -1 // Track hovered item for dot indicator
 
   Timer {
@@ -83,167 +81,23 @@ Item {
     onTriggered: _performFilteredItemsUpdate()
   }
 
-  readonly property var statusSignature: {
-    if (!SystemTray.items || !SystemTray.items.values) {
-      return "";
-    }
-    var sig = "";
-    var items = SystemTray.items.values;
-    for (var i = 0; i < items.length; i++) {
-      var item = items[i];
-      if (item) {
-        // Direct property access creates reactive binding
-        var s = item.status;
-        sig += (item.id || i) + ":" + (s !== undefined ? s : -1);
-      }
-    }
-    // Trigger update when signature changes (status changed)
-    if (root.hidePassive) {
-      Qt.callLater(root.updateFilteredItems);
-    }
-    return sig;
-  }
-  Repeater {
-    id: statusConnectionsRepeater
-    model: SystemTray.items && SystemTray.items.values ? SystemTray.items.values : []
-
-    delegate: Item {
-      Connections {
-        target: modelData
-        enabled: modelData !== null && modelData !== undefined
-        function onStatusChanged() {
-          if (root.hidePassive) {
-            root.updateFilteredItems();
-          }
-        }
-      }
-    }
-  }
+  // Items change status and title while they stay registered.
+  readonly property string itemSignature: TrayItems.signature(SystemTray.items.values)
+  onItemSignatureChanged: root.updateFilteredItems()
 
   function _performFilteredItemsUpdate() {
-    // Force a fresh read of settings to ensure we have the latest blacklist
-    var currentSettings = {};
-    if (section && sectionWidgetIndex >= 0 && screenName) {
-      var w = Settings.getBarWidgetsForScreen(screenName)[section];
-      if (w && sectionWidgetIndex < w.length) {
-        currentSettings = w[sectionWidgetIndex];
-      }
-    }
-
-    // Update local properties with fresh data
-    if (currentSettings.blacklist !== undefined)
-      root.blacklist = currentSettings.blacklist;
-    if (currentSettings.pinned !== undefined)
-      root.pinned = currentSettings.pinned;
-
-    let newItems = [];
-    if (SystemTray.items && SystemTray.items.values) {
-      const trayItems = SystemTray.items.values;
-      for (var i = 0; i < trayItems.length; i++) {
-        const item = trayItems[i];
-        if (!item) {
-          continue;
-        }
-
-        const title = item.tooltipTitle || item.name || item.id || "";
-
-        // Skip passive items if hidePassive is enabled
-        if (root.hidePassive && item.status !== undefined && (item.status === SystemTray.Passive || item.status === 0)) {
-          continue;
-        }
-
-        // Check if blacklisted
-        let isBlacklisted = false;
-        if (root.blacklist && root.blacklist.length > 0) {
-          for (var j = 0; j < root.blacklist.length; j++) {
-            const rule = root.blacklist[j];
-            if (wildCardMatch(title, rule)) {
-              isBlacklisted = true;
-              break;
-            }
-          }
-        }
-
-        if (!isBlacklisted) {
-          newItems.push(item);
-        }
-      }
-    }
-
-    // If drawer is disabled, show all items inline
-    if (!root.drawerEnabled) {
-      filteredItems = newItems;
-      dropdownItems = [];
-    } else {
-      // Build inline (pinned) and drawer (unpinned) lists
-      // If pinned list is empty, all items go to drawer (none inline)
-      // If pinned list has items, pinned items are inline, rest go to drawer
-      if (pinned && pinned.length > 0) {
-        let pinnedItems = [];
-        for (var k = 0; k < newItems.length; k++) {
-          const item2 = newItems[k];
-          const title2 = item2.tooltipTitle || item2.name || item2.id || "";
-          for (var m = 0; m < pinned.length; m++) {
-            const rule2 = pinned[m];
-            if (wildCardMatch(title2, rule2)) {
-              pinnedItems.push(item2);
-              break;
-            }
-          }
-        }
-        filteredItems = pinnedItems;
-
-        // Unpinned items go to drawer
-        let unpinnedItems = [];
-        for (var v = 0; v < newItems.length; v++) {
-          const cand = newItems[v];
-          let isPinned = false;
-          for (var f = 0; f < filteredItems.length; f++) {
-            if (filteredItems[f] === cand) {
-              isPinned = true;
-              break;
-            }
-          }
-          if (!isPinned)
-            unpinnedItems.push(cand);
-        }
-        dropdownItems = unpinnedItems;
-      } else {
-        // No pinned items: all items go to drawer (none inline)
-        filteredItems = [];
-        dropdownItems = newItems;
-      }
-    }
+    // Read the placed widget again: a save can change its fields in place.
+    const placed = Settings.getBarWidgetsForScreen(screenName)?.[section]?.[sectionWidgetIndex];
+    const projection = TrayItems.project(SystemTray.items.values, TrayItems.policy(placed ?? widgetSettings, widgetMetadata));
+    // Keep the delegates, and any menu opening from one, when nothing moved.
+    if (!TrayItems.sameItems(filteredItems, projection.inline))
+      filteredItems = projection.inline;
+    if (!TrayItems.sameItems(dropdownItems, projection.drawer))
+      dropdownItems = projection.drawer;
   }
 
   function updateFilteredItems() {
     updateDebounceTimer.restart();
-  }
-
-  function wildCardMatch(str, rule) {
-    if (!str || !rule) {
-      return false;
-    }
-
-    // First, convert '*' to a placeholder to preserve it, then escape other special regex characters
-    // Use a unique placeholder that won't appear in normal strings
-    const placeholder = '\uE000'; // Private use character
-    let processedRule = rule.replace(/\*/g, placeholder);
-    // Escape all special regex characters (but placeholder won't match this)
-    let escapedRule = processedRule.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
-    // Convert placeholder back to '.*' for wildcard matching
-    let pattern = escapedRule.replace(new RegExp(placeholder, 'g'), '.*');
-    // Add ^ and $ to match the entire string
-    pattern = '^' + pattern + '$';
-
-    try {
-      const regex = new RegExp(pattern, 'i');
-      // 'i' for case-insensitive
-      return regex.test(str);
-    } catch (e) {
-      Logger.w("Tray", "Invalid regex pattern for wildcard match:", rule, e.message);
-      return false; // If regex is invalid, it won't match
-    }
   }
 
   function toggleDrawer(button) {
@@ -273,7 +127,6 @@ Item {
     target: SystemTray.items
     function onValuesChanged() {
       root.updateFilteredItems();
-      // Repeater will automatically update when items change
     }
   }
 
@@ -285,17 +138,14 @@ Item {
     }
   }
 
-  // Watch for hidePassive changes to update filtering immediately
-  onHidePassiveChanged: {
-    root.updateFilteredItems();
-  }
+  onPolicyChanged: root.updateFilteredItems()
 
   Component.onCompleted: {
     root.updateFilteredItems(); // Initial update
   }
 
   // Content dimensions for implicit sizing
-  readonly property int visibleItemCount: (root.drawerEnabled && dropdownItems.length > 0 ? 1 : 0) + filteredItems.length
+  readonly property int visibleItemCount: (dropdownItems.length > 0 ? 1 : 0) + filteredItems.length
   readonly property real capsulePadding: 0
   readonly property real capsuleWidth: isVertical ? capsuleHeight : Math.round(trayFlow.implicitWidth + capsulePadding * 2)
   readonly property real capsuleContentHeight: isVertical ? Math.round(trayFlow.implicitHeight + capsulePadding * 2) : capsuleHeight
@@ -330,7 +180,7 @@ Item {
     AtmoIconButton {
       id: chevronIconBefore
       tooltipApi: root.pluginApi
-      visible: root.drawerEnabled && dropdownItems.length > 0 && (root.layout?.pillOppositeDirection ?? BarService.getPillDirection(root))
+      visible: dropdownItems.length > 0 && (root.layout?.pillOppositeDirection ?? BarService.getPillDirection(root))
       width: isVertical ? barHeight : capsuleHeight
       height: isVertical ? capsuleHeight : barHeight
       tooltipText: {
@@ -469,7 +319,7 @@ Item {
             return icon;
           }
           // NImageIcon owns both image readiness and the unavailable badge.
-          layer.enabled: widgetSettings.colorizeIcons !== false
+          layer.enabled: root.policy.colorizeIcons
           layer.effect: ShaderEffect {
             property color targetColor: Settings.data.colorSchemes.darkMode ? root.pluginApi.theme.mOnSurface : root.pluginApi.theme.mSurfaceVariant
             property real colorizeMode: 1.0
@@ -520,15 +370,15 @@ Item {
               return;
             }
 
-            if (mouse.button === Qt.LeftButton) {
+            if (mouse.button === Qt.LeftButton && TrayItems.primaryAction(modelData) === "menu") {
+              trayDelegate.requestMenu();
+            } else if (mouse.button === Qt.LeftButton) {
               // Close any open menu first
               if (popupMenuWindow) {
                 popupMenuWindow.close();
               }
 
-              if (!modelData.onlyMenu) {
-                modelData.activate();
-              }
+              modelData.activate();
             } else if (mouse.button === Qt.MiddleButton) {
               // Close the menu if it was visible
               if (popupMenuWindow && popupMenuWindow.visible) {
@@ -549,7 +399,7 @@ Item {
     AtmoIconButton {
       id: chevronIconAfter
       tooltipApi: root.pluginApi
-      visible: root.drawerEnabled && dropdownItems.length > 0 && !(root.layout?.pillOppositeDirection ?? BarService.getPillDirection(root))
+      visible: dropdownItems.length > 0 && !(root.layout?.pillOppositeDirection ?? BarService.getPillDirection(root))
       width: isVertical ? barHeight : capsuleHeight
       height: isVertical ? capsuleHeight : barHeight
       tooltipText: I18n.tr("tooltips.open-tray-dropdown")

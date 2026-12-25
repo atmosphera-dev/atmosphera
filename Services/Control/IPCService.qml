@@ -13,6 +13,7 @@ import qs.Services.Compositor
 import qs.Services.Hardware
 import qs.Services.Keyboard
 import qs.Services.Location
+import qs.Services.Locker
 import qs.Services.Media
 import qs.Services.Networking
 import qs.Services.Plugins
@@ -326,7 +327,11 @@ Singleton {
 
         switch (type) {
         case "warning":
-          ToastService.showWarning(title, body, duration ?? 4000);
+          ToastService.showWarningRequest({
+                                            title: title,
+                                            description: body,
+                                            durationMs: duration ?? 4000
+                                          });
           break;
         case "error":
           ToastService.showError(title, body, duration ?? 6000);
@@ -875,7 +880,9 @@ Singleton {
                                                        atmospheraPerformanceMode: PowerProfileService.atmospheraPerformanceMode,
                                                        barVisible: BarService.isVisible,
                                                        openedPanel: PanelService.openedPanel?.objectName || "",
-                                                       lockScreenActive: PanelService.lockScreen?.active || false,
+                                                       lockScreenActive: LockObservationService.active,
+                                                       lockScreenPreviewActive: PanelService.lockScreen?.active || false,
+                                                       lockScreenObservation: LockObservationService.snapshot,
                                                        wallpapers: WallpaperService.getWallpapersEffectiveMap(),
                                                        desktopWidgetsEditMode: DesktopWidgetRegistry.editMode || false
                                                      });

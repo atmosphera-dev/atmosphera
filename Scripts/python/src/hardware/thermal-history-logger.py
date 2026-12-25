@@ -9,6 +9,7 @@ import argparse
 import errno
 import os
 from pathlib import Path
+import select
 import signal
 import sys
 import tempfile
@@ -94,6 +95,31 @@ def _trim_log(path: Path, keep_bytes: int) -> None:
                 pass
 
 
+def _received_lines(source: int, stopped: int):
+    """Yield each complete line from `source` until it ends or `stopped` is readable.
+
+    What has arrived by then is still yielded. Unfinished text counts as a line
+    only when the source ended, because nothing can complete it any more.
+    """
+    pending = b""
+    stopping = False
+    while True:
+        waiting = [source] if stopping else [source, stopped]
+        ready, _, _ = select.select(waiting, [], [], 0 if stopping else None)
+        stopping = stopping or stopped in ready
+        if source in ready:
+            chunk = os.read(source, 65536)
+            if not chunk:
+                if pending:
+                    yield pending + b"\n"
+                return
+            *lines, pending = (pending + chunk).split(b"\n")
+            for line in lines:
+                yield line + b"\n"
+        elif stopping:
+            return
+
+
 def run_logger(
     log_path: Path,
     max_bytes: int = DEFAULT_MAX_BYTES,
@@ -105,31 +131,18 @@ def run_logger(
     if check_every <= 0:
         raise ValueError("check_every must be positive")
 
-    stop = False
-
-    def _handle_stop(_signum, _frame):
-        nonlocal stop
-        stop = True
-
-    signal.signal(signal.SIGTERM, _handle_stop)
-    signal.signal(signal.SIGINT, _handle_stop)
+    # Python repeats a read that a signal interrupted, so a handler alone can't end
+    # the wait for a line. Each signal also arrives here, where the wait sees it.
+    stopped, stop = os.pipe()
+    os.set_blocking(stop, False)
+    signal.set_wakeup_fd(stop)
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(signum, lambda _signum, _frame: None)
 
     fd: int | None = None
     count = 0
-    stdin = sys.stdin.buffer
     try:
-        while not stop:
-            try:
-                raw = stdin.readline()
-            except InterruptedError:
-                if stop:
-                    break
-                continue
-            if not raw:
-                break
-            if not raw.endswith(b"\n"):
-                raw += b"\n"
-
+        for raw in _received_lines(sys.stdin.fileno(), stopped):
             if fd is None or not _same_file(fd, log_path):
                 if fd is not None:
                     os.close(fd)
@@ -147,6 +160,9 @@ def run_logger(
                     _trim_log(log_path, keep_bytes)
                     fd = _open_append(log_path)
     finally:
+        signal.set_wakeup_fd(-1)
+        os.close(stop)
+        os.close(stopped)
         if fd is not None:
             os.close(fd)
 

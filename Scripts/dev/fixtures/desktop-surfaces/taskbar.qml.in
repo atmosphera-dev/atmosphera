@@ -1,0 +1,160 @@
+  property var surfaceFocused: []
+  Loader {
+    id: surfaceSettingsPage
+    active: Settings.isLoaded
+    sourceComponent: TaskbarSettings {
+      screen: shellRoot.surfaceScreen
+      widgetData: ({
+                     id: "Taskbar",
+                     showTitle: true
+                   })
+      widgetMetadata: BarWidgetRegistry.widgetMetadata["Taskbar"]
+    }
+  }
+
+  function taskbar() {
+    return BarService.lookupWidget("Taskbar", surfaceScreen.name);
+  }
+
+  function workspaces() {
+    return BarService.lookupWidget("Workspace", surfaceScreen.name);
+  }
+
+  function rowIds() {
+    return Array.from(taskbar().combinedModel).map(row => row.id);
+  }
+
+  function workspaceIds() {
+    const list = workspaces().localWorkspaces, ids = [];
+    for (let i = 0; i < list.count; i++)
+      ids.push(list.get(i).id);
+    return ids;
+  }
+
+  // From here on only the case changes windows and workspaces.
+  function takeOverCompositor() {
+    const here = surfaceScreen.name;
+    const windowRow = (id, output, workspaceId, isFocused) => ({
+          id: id,
+          appId: "app-" + id,
+          title: id,
+          output: output,
+          workspaceId: workspaceId,
+          isFocused: isFocused
+        });
+    const windows = [windowRow("a", here, "here-1", true), windowRow("b", here, "here-2", false), windowRow("c", "elsewhere", "there-1", false)];
+    CompositorService.backend = {
+      windows: windows,
+      focusWindow: window => surfaceFocused = surfaceFocused.concat([window.id])
+    };
+    CompositorService.workspaces.clear();
+    for (const [id, output, isFocused] of [["here-1", here, false], ["there-1", "elsewhere", true]])
+      CompositorService.workspaces.append({
+                                            id: id,
+                                            idx: 1,
+                                            name: "",
+                                            output: output,
+                                            isFocused: isFocused,
+                                            isActive: true,
+                                            isUrgent: false,
+                                            isOccupied: true
+                                          });
+    CompositorService.workspaces.append({
+                                          id: "here-2",
+                                          idx: 2,
+                                          name: "",
+                                          output: here,
+                                          isFocused: false,
+                                          isActive: false,
+                                          isUrgent: false,
+                                          isOccupied: true
+                                        });
+    CompositorService.windows.clear();
+    windows.forEach(window => CompositorService.windows.append(window));
+    CompositorService.workspacesChanged();
+    CompositorService.windowListChanged();
+  }
+
+  function surfacesReady() {
+    return !!taskbar() && !!workspaces() && !!surfaceSettingsPage.item;
+  }
+
+  function surfaceSteps() {
+    const page = surfaceSettingsPage.item;
+    return [
+      {
+        name: "the taskbar starts with this output's windows",
+        act: takeOverCompositor,
+        actual: () => [rowIds(), workspaceIds()],
+        expected: [["a", "b"], ["here-1", "here-2"]]
+      },
+      {
+        name: "with no icon coloring saved, the shell fills in no and the icons keep their colors",
+        actual: () => [Settings.getBarWidgetsForScreen(surfaceScreen.name).left[0].colorizeIcons, _find(taskbar(), item => item.fallbackName !== undefined)?.layer.enabled],
+        expected: [false, false]
+      },
+      {
+        name: "showing pinned apps adds them without a window event",
+        act: () => save("left", {
+                          showPinnedApps: true
+                        }),
+        actual: rowIds,
+        expected: ["a", "b", "pinned"]
+      },
+      {
+        name: "a wheel step passes the pinned app",
+        act: () => {
+          CompositorService.windows.setProperty(0, "isFocused", false);
+          CompositorService.windows.setProperty(1, "isFocused", true);
+          _wheel(taskbar(), 0, -120);
+        },
+        actual: () => surfaceFocused,
+        expected: ["a"]
+      },
+      {
+        name: "limiting to active workspaces removes the others' windows",
+        act: () => save("left", {
+                          onlyActiveWorkspaces: true
+                        }),
+        actual: rowIds,
+        expected: ["a", "pinned"]
+      },
+      {
+        name: "showing every output adds its windows",
+        act: () => save("left", {
+                          onlySameOutput: false
+                        }),
+        actual: rowIds,
+        expected: ["a", "pinned", "c"]
+      },
+      {
+        name: "following the focused output shows its workspaces",
+        act: () => save("center", {
+                          followFocusedScreen: true
+                        }),
+        actual: workspaceIds,
+        expected: ["there-1"]
+      },
+      {
+        name: "global workspaces show on every output",
+        act: () => CompositorService.globalWorkspaces = true,
+        actual: workspaceIds,
+        expected: ["here-1", "there-1", "here-2"]
+      },
+      {
+        name: "the settings page follows this output's vertical bar and keeps the stored title choice",
+        act: () => Settings.setScreenOverride(surfaceScreen.name, "position", "left"),
+        actual: () => [Settings.data.bar.position, page.isVerticalBar, page.valueShowTitle],
+        expected: ["top", true, true]
+      },
+      {
+        name: "a horizontal override under a vertical default allows titles",
+        act: () => {
+          Settings.data.bar.position = "left";
+          Settings.setScreenOverride(surfaceScreen.name, "position", "top");
+        },
+        actual: () => [Settings.data.bar.position, page.isVerticalBar, page.valueShowTitle],
+        expected: ["left", false, true]
+      }
+    ];
+  }

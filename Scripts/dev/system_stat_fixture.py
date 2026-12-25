@@ -27,14 +27,22 @@ def system_stats(test):
     context = service_fixture('system-stats')
     fixture = context.__enter__()
     test.addCleanup(context.__exit__, None, None, None)
-    if (ROOT / 'Services/System/DiskUsageSampler.qml').exists():
-        fixture.copy('Services/System/DiskUsageSampler.qml')
+    for name in ('DiskUsageSampler', 'SystemStatDemand'):
+        if (ROOT / f'Services/System/{name}.qml').exists():
+            fixture.copy(f'Services/System/{name}.qml')
     fixture.copy('Services/System/SystemStatService.qml', 'Services/Hardware/HardwareHealthService.qml',
                  'Scripts/python/src/hardware/thermal-history-logger.py')
     fixture.write('Commons/Settings.qml', singleton(SETTINGS, 'import QtQuick\nimport Quickshell'))
     fixture.write('Commons/Time.qml', singleton('signal resumed'))
     fixture.write('Commons/AtmoColor.qml', singleton(
         'property color mPrimary: "blue"\nproperty color mTertiary: "yellow"\nproperty color mError: "red"'))
+    # The real observation over controlled evidence of a lock. Older trees have none.
+    if (ROOT / 'Services/Locker/LockObservationService.qml').exists():
+        fixture.copy('Services/Locker/LockObservationService.qml')
+    fixture.write('Services/Locker/LockOwnerService.qml', singleton('property bool secure: false\nproperty string state: "unlocked"'))
+    fixture.write('Services/Locker/LockerService.qml', singleton(
+        'property string observedSession: "3"\nproperty bool observedSessionEnded: false\nproperty var lockedHint: false'))
+    fixture.write('Services/Compositor/NiriIpcStatus.qml', singleton('property bool isNiriSession: true'))
     fixture.write('Services/UI/PanelService.qml', singleton('property var lockScreen: null'))
     fixture.write('Services/UI/ToastService.qml', singleton('''property var warnings: []
         function showWarning(title, text, duration, action, callback) {
