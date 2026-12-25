@@ -35,7 +35,8 @@ Variants {
       return shouldLoad;
     }
 
-    property bool windowLoaded: false
+    readonly property bool windowLoaded: windowLoader.status === Loader.Ready
+    readonly property bool hasConfiguredBar: windowLoaded && shouldBeActive && BarService.isBarConfigured(modelData?.name ?? "")
 
     // Hot corners: one Overlay surface per configured corner, on every screen
     // whether or not it shows a bar. Nothing is created for empty corners.
@@ -56,11 +57,6 @@ Variants {
 
       property ShellScreen loaderScreen: modelData
 
-      onLoaded: {
-        // Signal that window is loaded so exclusion zone can be created
-        parent.windowLoaded = true;
-      }
-
       sourceComponent: MainScreen {
         screen: windowLoader.loaderScreen
       }
@@ -71,22 +67,13 @@ Variants {
     // rapid Wayland surface destruction/creation that can crash compositors.
     // Content is debounce-unloaded inside BarContentWindow.
     Loader {
-      active: {
-        if (!parent.windowLoaded || !parent.shouldBeActive)
-          return false;
-
-        // Position "none": bar has no edge to attach to — skip rendering
-        if (Settings.getBarPositionForScreen(modelData?.name) === "none")
-          return false;
-
-        // Check if bar is configured for this screen
-        var monitors = Settings.data.bar.monitors || [];
-        return monitors.length === 0 || monitors.includes(modelData?.name);
-      }
+      id: barContentLoader
+      active: windowItem.hasConfiguredBar
       asynchronous: false
 
       sourceComponent: BarContentWindow {
         screen: modelData
+        allowed: BarService.isBarAllowed(modelData?.name ?? "")
       }
 
       onLoaded: {
@@ -97,22 +84,12 @@ Variants {
     // BarTriggerZone - thin invisible zone to reveal hidden bar
     // Always loaded when auto-hide is enabled (it's just 1px, no performance impact)
     Loader {
-      active: {
-        if (!parent.windowLoaded || !parent.shouldBeActive)
-          return false;
-        if (!BarService.effectivelyVisible)
-          return false;
-        if (Settings.getBarDisplayModeForScreen(modelData?.name) !== "auto_hide")
-          return false;
-
-        // Check if bar is configured for this screen
-        var monitors = Settings.data.bar.monitors || [];
-        return monitors.length === 0 || monitors.includes(modelData?.name);
-      }
+      active: windowItem.hasConfiguredBar && BarService.isBarAllowed(modelData?.name ?? "") && Settings.getBarDisplayModeForScreen(modelData?.name) === "auto_hide"
       asynchronous: false
 
       sourceComponent: BarTriggerZone {
         screen: modelData
+        barToken: (barContentLoader.item as BarContentWindow)?.barToken ?? 0
       }
 
       onLoaded: {
@@ -135,14 +112,7 @@ Variants {
       delegate: Loader {
         id: exclusionLoader
         required property string modelData
-        active: {
-          if (!windowItem.windowLoaded || !windowItem.shouldBeActive)
-            return false;
-
-          // Check if bar is configured for this screen
-          var monitors = Settings.data.bar.monitors || [];
-          return monitors.length === 0 || monitors.includes(windowItem.modelData?.name);
-        }
+        active: windowItem.hasConfiguredBar
         asynchronous: false
 
         sourceComponent: BarExclusionZone {

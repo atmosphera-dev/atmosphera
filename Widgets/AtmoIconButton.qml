@@ -74,7 +74,8 @@ Item {
     AtmoIcon {
       icon: root.icon
       pointSize: Style.toOdd(visualButton.width * 0.48)
-      applyUiScale: root.applyUiScale
+      // The button width already carries the UI scale.
+      applyUiScale: false
       color: root.enabled && root.hovering ? colorFgHover : colorFg
       // Pixel-perfect centering
       x: Style.pixelAlignCenter(visualButton.width, width)

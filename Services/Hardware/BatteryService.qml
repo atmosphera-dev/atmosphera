@@ -5,6 +5,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import Quickshell.Services.UPower
+import "../../Helpers/BatteryWarnings.js" as BatteryWarnings
 import qs.Commons
 import qs.Services.Networking
 import qs.Services.UI
@@ -55,11 +56,11 @@ Singleton {
 
   property var deviceModel: {
     var model = [
-      {
-        "key": "__default__",
-        "name": I18n.tr("bar.battery.device-default")
-      }
-    ];
+          {
+            "key": "__default__",
+            "name": I18n.tr("bar.battery.device-default")
+          }
+        ];
     const devices = UPower.devices?.values || [];
     for (let d of devices) {
       if (!d || d.type === UPowerDeviceType.LinePower) {
@@ -334,36 +335,15 @@ Singleton {
     const level = isLowBattery(device) ? "low" : (isCriticalBattery(device) ? "critical" : "");
     var deviceKey = device.nativePath;
 
-    if (!_hasNotified[deviceKey]) {
-      _hasNotified[deviceKey] = {
-        low: false,
-        critical: false
-      };
-    }
-
-    if (charging || isCharged(device)) {
-      _hasNotified[deviceKey].low = false;
-      _hasNotified[deviceKey].critical = false;
-    }
-
-    if (percentage > warningThreshold) {
-      _hasNotified[deviceKey].low = false;
-      _hasNotified[deviceKey].critical = false;
-    } else if (percentage > criticalThreshold) {
-      _hasNotified[deviceKey].critical = false;
-    }
-
-    if (level) {
-      if (!_hasNotified[deviceKey][level]) {
-        notify(device, level);
-        _hasNotified[deviceKey][level] = true;
-      }
-    }
+    _hasNotified[deviceKey] = BatteryWarnings.afterReading(_hasNotified[deviceKey], percentage, charging, isCharged(device), warningThreshold, criticalThreshold);
+    if (level && !_hasNotified[deviceKey][level] && notify(device, level))
+      _hasNotified[deviceKey] = BatteryWarnings.record(_hasNotified[deviceKey], level);
   }
 
+  // Returns whether the warning was sent. One held back by the setting stays due.
   function notify(device, level) {
     if (!Settings.data.notifications.enableBatteryToast) {
-      return;
+      return false;
     }
     var name = getDeviceName(device);
     var titleKey = level === "critical" ? "toast.battery.critical" : "toast.battery.low";
@@ -381,6 +361,7 @@ Singleton {
 
     // Only 'showNotice' supports custom icons
     ToastService.showNotice(title, desc, icon, 6000);
+    return true;
   }
 
   Instantiator {

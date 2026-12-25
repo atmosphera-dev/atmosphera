@@ -3,7 +3,7 @@
   "sourceSelectionFiles": {
     "shell:Modules/Cards/WeatherCard.qml": "dfdcf22ea46fa06f108bc3e1f88878117c006b26b8416be7af4cbe785509549a",
     "shell:Modules/DesktopWidgets/Widgets/DesktopWeather.qml": "5464d4820e53923736107d8deb9e9844ba6541138fedd2d17c10beec6137b77b",
-    "shell:Modules/LockScreen/LockScreenPanel.qml": "70438162e6fafb79d3632fe24d8daf93e34f084869e450c0f6777ba0d54e6a1c",
+    "shell:Modules/LockScreen/LockScreenPanel.qml": "36d8ceca602d5f99ee50e6f225f33d7e97580bad144fa9e5cf1347e3d898eece",
     "plugins:catwalk/BarWidget.qml": "7656c9365a5f60cd7503c4eddbecf8eb21c51a4baa470a442c5e4694a2f11d97",
     "plugins:catwalk/DesktopWidget.qml": "e4cba1ed20be6baf55c4001eabd2822448935d46c8b48f9360049f4d59328344",
     "plugins:catwalk/Panel.qml": "44b1de8ddc5afccb2cea01b68f37be386090b57d92f637fea5864b01859dbc62",
@@ -41,19 +41,6 @@
       "disposition": "reviewed-construction",
       "reason": "generated QML with interpolated values: injection class parked by the user, tracked in todos/command-injection-findings.md",
       "key": "shell:Commons/Icons.qml:dynamic-qml:createQmlObject:1"
-    },
-    {
-      "repository": "shell",
-      "path": "Quickshell/atmosphera-lockscreen/LockSession.qml",
-      "rule": "dynamic-qml",
-      "node": "createQmlObject",
-      "nodeSha256": "7e6697b917612e70787f03f076fdfddbe140a9fd6ee9021491ea98b32558e26f",
-      "line": 186,
-      "constructor": "\"iconRead_\" + pluginId",
-      "expressionSha256": "a5186726681cebe3b564e661831a84c145aa43e428c97c0297a6867ee8c2c8b1",
-      "disposition": "reviewed-construction",
-      "reason": "generated QML with interpolated values: injection class parked by the user, tracked in todos/command-injection-findings.md",
-      "key": "shell:Quickshell/atmosphera-lockscreen/LockSession.qml:dynamic-qml:createQmlObject:1"
     },
     {
       "repository": "shell",
@@ -230,7 +217,7 @@
       "rule": "dynamic-qml",
       "node": "createQmlObject",
       "nodeSha256": "85adf7972bd89ad172e254b4b94ed3aeebc68f9a4cbca623f5e54cc4a142dd42",
-      "line": 417,
+      "line": 427,
       "disposition": "reviewed-construction",
       "reason": "Builds a Process object from a QML string assembled in this file; no image or text nodes.",
       "key": "shell:Modules/Bar/Bar.qml:dynamic-qml:createQmlObject:1"
@@ -373,7 +360,7 @@
       "rule": "native-image",
       "node": "Image",
       "nodeSha256": "fdf654beb8c29d52cab7988172c0711384d1891266a3777a39893b23781c5178",
-      "line": 509,
+      "line": 510,
       "disposition": "finite-asset-set",
       "reason": "Weather mascot: LocationService.taliaWeatherImageFromCode returns one of six packaged PNGs.",
       "assets": [
@@ -416,8 +403,8 @@
       "path": "Modules/LockScreen/LockScreenPanel.qml",
       "rule": "native-image",
       "node": "Image",
-      "nodeSha256": "e7a527af9c8d5a2c5068c9ea3403050952eb49768dd7162242251a365fb4b941",
-      "line": 623,
+      "nodeSha256": "028c78c04996b4a56abf501485012c3ae0d4f2dd242f020f26b489ddce80092a",
+      "line": 628,
       "disposition": "finite-asset-set",
       "reason": "Weather mascot: LocationService.taliaWeatherImageFromCode returns one of six packaged PNGs.",
       "assets": [
@@ -512,17 +499,6 @@
     },
     {
       "repository": "shell",
-      "path": "Services/System/SoundService.qml",
-      "rule": "dynamic-qml",
-      "node": "createQmlObject",
-      "nodeSha256": "7f1a9dfb503d2cbb4606aaf622f0e8a43456492d55b1e4adea79905ef567f173",
-      "line": 136,
-      "disposition": "reviewed-construction",
-      "reason": "Builds a MediaPlayer/SoundEffect from a QML string assembled in this file; no image or text nodes.",
-      "key": "shell:Services/System/SoundService.qml:dynamic-qml:createQmlObject:1"
-    },
-    {
-      "repository": "shell",
       "path": "Widgets/NImageText.qml",
       "rule": "text-markup",
       "node": "Text",
@@ -548,8 +524,8 @@
       "path": "Widgets/NText.qml",
       "rule": "text-markup",
       "node": "Text",
-      "nodeSha256": "d43dc12e3334e23ec91d6e7d8b1ec578075f475f54525b523bd42f9165b8b44c",
-      "line": 6,
+      "nodeSha256": "4d9defc239e6973a34b3661115c31b55ce5ad1211971723d34a3ac9294175244",
+      "line": 7,
       "disposition": "wrapper-definition",
       "reason": "NText is plain unless a caller sets richTextEnabled/markdownTextEnabled; each such caller is a gated site.",
       "key": "shell:Widgets/NText.qml:text-markup:Text:1"
@@ -1489,19 +1465,19 @@
     },
     {
       "key": "shell:Services/Theming/TemplateProcessor.qml:imv-boundary:ImvImageJob:1",
-      "line": 151,
+      "line": 203,
       "repository": "shell",
       "path": "Services/Theming/TemplateProcessor.qml",
       "rule": "imv-boundary",
       "node": "ImvImageJob",
-      "nodeSha256": "abfa27ad4b8688c2a566065344bc26afb9763f6e8d58f7dbfda72b7d3d65525f",
+      "nodeSha256": "43a2642fc850b34b37fcbb1eef4d6715f1006ab49825887bd885196523779d1d",
       "disposition": "imv-entrypoint",
       "reason": "Sample owned RGBA for the palette algorithm without passing the original file to it.",
       "definitions": [
         {
           "path": "Services/Theming/TemplateProcessor.qml",
           "name": "*",
-          "sha256": "e67b39d301cbec27aa69efc4976138f1cc1fe08cf58f0a531cb160b724fa60d5"
+          "sha256": "6b56ed3bc4d83de75b38becb27edfdfb1cd7ed3d4337190731bfd93cf0b7e886"
         }
       ]
     },
@@ -10810,7 +10786,7 @@
       "site": null,
       "reconciliation": "audited-pdf-not-raster-image",
       "reason": "PdfDocument/PdfPageImage operate on PDFs; no arbitrary raster input",
-      "fileSha256": "ac4dd1147f55151fb3a036dc9e8075923790c23a2894788321ab39fc1dabad2c"
+      "fileSha256": "b26dbdd440d913ddf87e8e2bac3194dba53b7c48758a3ffc448b4b0639a93917"
     },
     {
       "id": 29,

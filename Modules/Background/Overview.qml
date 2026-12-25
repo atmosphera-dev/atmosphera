@@ -29,7 +29,15 @@ Loader {
       Component.onCompleted: {
         if (modelData) {
           Logger.d("Overview", "Loading overview for Niri on", modelData.name);
+          const presented = WallpaperService.presentedWallpaper(modelData.name);
+          if (presented)
+            showWallpaper(presented.path, presented.cachedPath);
         }
+      }
+
+      function showWallpaper(path, cachedPath) {
+        preprocessedWallpaper = cachedPath || "";
+        wallpaper = path;
       }
 
       Component.onDestruction: {
@@ -41,10 +49,8 @@ Loader {
       Connections {
         target: WallpaperService
         function onWallpaperProcessingComplete(screenName, path, cachedPath) {
-          if (screenName === modelData.name) {
-            preprocessedWallpaper = cachedPath || "";
-            wallpaper = path;
-          }
+          if (screenName === modelData.name)
+            showWallpaper(path, cachedPath);
         }
       }
 

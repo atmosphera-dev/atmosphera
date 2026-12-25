@@ -47,7 +47,7 @@ def copy_shell_tree(source, work):
     return shell
 
 
-def run_probe(source, work, output, fixture, env, replacements=None, *, config=None):
+def run_probe(source, work, output, fixture, env, replacements=None, *, config=None, limit=30):
     shell = copy_shell_tree(source, work)
     config = config if config is not None else work / "config"
     for destination, fixture_source in (replacements or {}).items():
@@ -77,9 +77,9 @@ def run_probe(source, work, output, fixture, env, replacements=None, *, config=N
                        ATMOSPHERA_DEBUG="0", QT_FORCE_STDERR_LOGGING="1", **env)
     with (output / "run.log").open("w", encoding="utf-8") as log:
         result = subprocess.run(
-            ["timeout", "--kill-after=5s", "30s", "dbus-run-session",
+            ["timeout", "--kill-after=5s", f"{limit}s", "dbus-run-session",
              "--config-file=" + str(bus), "--", "qs", "--no-color", "-n", "-p", str(probe)],
-            env=environment, stdout=log, stderr=subprocess.STDOUT, timeout=40,
+            env=environment, stdout=log, stderr=subprocess.STDOUT, timeout=limit + 10,
         )
     return result.returncode, (output / "run.log").read_text(errors="replace")
 

@@ -4,6 +4,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 import Quickshell.Services.Mpris
+import "../../Helpers/MediaSelection.js" as MediaSelection
 import qs.Commons
 
 Singleton {
@@ -30,7 +31,10 @@ Singleton {
   property string playerIdentity: currentPlayer ? (currentPlayer.identity || "") : ""
   property real currentPosition: 0
   property bool isSeeking: false
-  property int selectedPlayerIndex: 0
+  // The seek in progress, as returned by beginSeek().
+  property var activeSeek: null
+  property var _shownTarget: null
+  readonly property int selectedPlayerIndex: Math.max(0, MediaSelection.indexOf(getAvailablePlayers(), currentPlayer))
   property bool isPlaying: currentPlayer ? (currentPlayer.playbackState === MprisPlaybackState.Playing || currentPlayer.isPlaying) : false
   property string trackTitle: currentPlayer ? (currentPlayer.trackTitle !== undefined ? currentPlayer.trackTitle.replace(/(\r\n|\n|\r)/g, "") : "") : ""
   property string trackArtist: currentPlayer ? (currentPlayer.trackArtist || "") : ""
@@ -157,41 +161,7 @@ Singleton {
   }
 
   function findActivePlayer(availablePlayers) {
-    availablePlayers = availablePlayers ?? getAvailablePlayers();
-    if (availablePlayers.length === 0) {
-      //Logger.i("Media", "No active player found")
-      return null;
-    }
-
-    // Prioritize the actively playing player ---
-    for (var i = 0; i < availablePlayers.length; i++) {
-      if (availablePlayers[i] && availablePlayers[i].playbackState === MprisPlaybackState.Playing) {
-        Logger.d("Media", "Found actively playing player: " + availablePlayers[i].identity);
-        selectedPlayerIndex = i;
-        return availablePlayers[i];
-      }
-    }
-
-    // fallback if nothing is playing)
-    const preferred = (Settings.data.audio.preferredPlayer || "");
-    if (preferred !== "") {
-      for (var i = 0; i < availablePlayers.length; i++) {
-        const p = availablePlayers[i];
-        const identity = String(p.identity || "").toLowerCase();
-        const pref = preferred.toLowerCase();
-        if (identity.includes(pref)) {
-          selectedPlayerIndex = i;
-          return p;
-        }
-      }
-    }
-
-    if (selectedPlayerIndex < availablePlayers.length) {
-      return availablePlayers[selectedPlayerIndex];
-    } else {
-      selectedPlayerIndex = 0;
-      return availablePlayers[0];
-    }
+    return MediaSelection.choose(availablePlayers ?? getAvailablePlayers(), currentPlayer, Settings.data.audio.preferredPlayer, MprisPlaybackState.Playing);
   }
 
   property bool autoSwitchingPaused: false
@@ -200,17 +170,24 @@ Singleton {
       refreshPlayerState();
   }
 
+  // Show the player the user picked. `player` is an entry they were offered; it
+  // is refused when it is gone by now, never replaced by its neighbor.
+  function selectPlayer(player): bool {
+    const available = getAvailablePlayers();
+    const index = MediaSelection.indexOf(available, player);
+    if (index < 0)
+      return false;
+    publishPlayer(available[index]);
+    Logger.d("Media", "Manually switched to player " + currentPlayer.identity);
+    return true;
+  }
+
+  function isCurrentPlayer(player): bool {
+    return player && MediaSelection.controlTarget(player) === MediaSelection.controlTarget(currentPlayer);
+  }
+
   function switchToPlayer(index) {
-    let availablePlayers = getAvailablePlayers();
-    if (index >= 0 && index < availablePlayers.length) {
-      let newPlayer = availablePlayers[index];
-      if (newPlayer !== currentPlayer) {
-        currentPlayer = newPlayer;
-        selectedPlayerIndex = index;
-        currentPosition = currentPlayer ? currentPlayer.position : 0;
-        Logger.d("Media", "Manually switched to player " + currentPlayer.identity);
-      }
-    }
+    selectPlayer(getAvailablePlayers()[index]);
   }
 
   // Switch to the most recently active player
@@ -219,27 +196,21 @@ Singleton {
   }
 
   function publishPlayer(player) {
-    if (player === currentPlayer)
-      return;
-    const sameSelection = (player?._controlTarget ?? player) === (currentPlayer?._controlTarget ?? currentPlayer);
-    currentPlayer = player;
-    if (!root.isSeeking || !sameSelection)
-      currentPosition = player?.position ?? 0;
-    Logger.d("Media", "Switching player");
+    if (player !== currentPlayer) {
+      currentPlayer = player;
+      Logger.d("Media", "Switching player");
+    }
+    retireStaleSeek();
   }
 
   function refreshPlayerState() {
     const available = getAvailablePlayers();
-    const target = currentPlayer?._controlTarget ?? currentPlayer;
-    const index = available.findIndex(player => (player._controlTarget ?? player) === target);
-    const selected = available[index];
-    if (selected && (autoSwitchingPaused || selected.playbackState === MprisPlaybackState.Playing)) {
-      // Rebuild a browser pairing even when the user's selection stays put.
-      selectedPlayerIndex = index;
+    const selected = available[MediaSelection.indexOf(available, currentPlayer)];
+    // Rebuild a browser pairing even when the user's selection stays put.
+    if (selected && (autoSwitchingPaused || selected.playbackState === MprisPlaybackState.Playing))
       publishPlayer(selected);
-    } else if (!autoSwitchingPaused || index < 0) {
+    else
       updateCurrentPlayer(available);
-    }
   }
 
   function playPause() {
@@ -316,6 +287,48 @@ Singleton {
     }
   }
 
+  // A seek made with a slider belongs to the player and track it started on. When
+  // either changes, the seek is over and the rest of the gesture moves nothing.
+  function beginSeek() {
+    if (!currentPlayer)
+      return null;
+    activeSeek = MediaSelection.captureTracks(currentPlayer);
+    isSeeking = true;
+    return activeSeek;
+  }
+
+  function moveSeek(seek, ratio): bool {
+    retireStaleSeek();
+    if (seek === null || seek !== activeSeek)
+      return false;
+    seekByRatio(ratio);
+    return true;
+  }
+
+  function endSeek(seek, ratio): bool {
+    if (!moveSeek(seek, ratio))
+      return false;
+    activeSeek = null;
+    isSeeking = false;
+    return true;
+  }
+
+  function cancelSeek(seek): void {
+    if (seek !== null && seek === activeSeek)
+      _dropSeek();
+  }
+
+  function retireStaleSeek(): void {
+    if (activeSeek !== null && !MediaSelection.stillOnTracks(activeSeek, currentPlayer))
+      _dropSeek();
+  }
+
+  function _dropSeek(): void {
+    activeSeek = null;
+    isSeeking = false;
+    currentPosition = currentPlayer?.position ?? 0;
+  }
+
   // Update progress bar every second while playing
   Timer {
     id: positionTimer
@@ -346,10 +359,14 @@ Singleton {
     }
   }
 
-  // Reset position when switching to inactive player
+  // Position and seek follow the shown player, whoever changed it.
   onCurrentPlayerChanged: {
-    if (!isSeeking && (!currentPlayer || !currentPlayer.isPlaying || currentPlayer.playbackState !== MprisPlaybackState.Playing)) {
-      currentPosition = 0;
+    const target = MediaSelection.controlTarget(currentPlayer);
+    if (target !== _shownTarget) {
+      _shownTarget = target;
+      _dropSeek();
+    } else if (!isSeeking) {
+      currentPosition = currentPlayer?.position ?? 0;
     }
   }
 
@@ -395,7 +412,7 @@ Singleton {
     target: Mpris.players
     function onValuesChanged() {
       Logger.d("Media", "Players changed");
-      updateCurrentPlayer();
+      refreshPlayerState();
     }
   }
 }

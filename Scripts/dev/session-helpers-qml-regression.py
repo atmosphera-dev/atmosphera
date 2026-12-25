@@ -32,10 +32,10 @@ class SessionQmlTests(unittest.TestCase):
                      'Services/Compositor/NiriIpcStatus.qml', 'Services/Keyboard/InputMethodBinds.qml',
                      'Helpers/OwnedProcess.js', 'Helpers/OwnedProcessChild.qml', 'Helpers/OwnedProcessStream.qml',
                      'Helpers/CompositorEnvironment.js',
-                     'Scripts/python/src/niri', 'Scripts/python/src/session/helper_session.py',
-                     'Configs/niri/atmosphera.kdl'):
+                     'Scripts/python/src/niri', 'Scripts/python/src/settings_profile.py',
+                     'Scripts/python/src/session/helper_session.py', 'Configs/niri/atmosphera.kdl'):
             source = ROOT / name
-            if name == 'Helpers/CompositorEnvironment.js' and not source.is_file():
+            if name in ('Helpers/CompositorEnvironment.js', 'Scripts/python/src/settings_profile.py') and not source.is_file():
                 continue  # Also run this regression against the pre-fix tree.
             dest = self.sandbox / name
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -54,7 +54,19 @@ property var settings: QtObject {
   property var nextKeys: []
 }''')
         self.singleton('Commons/I18n.qml', 'function tr(key, params) { return key; }')
-        self.singleton('Commons/Logger.qml', '\n'.join(f'function {method}(a, b, c, d, e) {{}}' for method in 'i w d e'.split()))
+        self.singleton('Commons/Logger.qml', 'property var warnings: []\nfunction w(...parts) { warnings.push(parts.join(" ")); }\n'
+                       + '\n'.join(f'function {method}(a, b, c, d, e) {{}}' for method in 'i d e'.split()))
+        # A stream is destroyed after its exit was handled; bin/lose-worker waits for that.
+        stream = self.sandbox / 'Helpers/OwnedProcessStream.qml'
+        stream.write_text(stream.read_text().replace('import Quickshell.Io\n', 'import Quickshell\nimport Quickshell.Io\n')
+                          .replace('  id: root\n', '''  id: root
+  property var workerPid: null
+  onStarted: workerPid = processId
+  Component.onDestruction: {
+    if (root.command.join(" ").includes("session-config.py"))
+      Quickshell.execDetached(["touch", Quickshell.env("XDG_CONFIG_HOME") + "/worker-exited-" + workerPid]);
+  }
+'''))
         self.singleton('Services/UI/ToastService.qml', 'function showNotice(title, text) {}')
         self.singleton('Services/Compositor/CompositorService.qml', '''readonly property bool isNiri: true
 readonly property bool isHyprland: false
@@ -74,7 +86,7 @@ Item {
   function activate(path, done) {
     if (Quickshell.env("SESSION_PROBE_MODE") === "migration-race")
       Settings.data.inputMethod.switches = [{keys: ["mod1+SPACEBAR"], target: "edited"}];
-    OwnedProcess.run(root, ["sh", "-c", 'if [ -e "$2/reject" ]; then exit 1; fi; cp "$1" "$2/accepted"', "sh", path, Quickshell.env("XDG_CONFIG_HOME")], null,
+    OwnedProcess.run(root, ["sh", "-c", 'if [ -e "$2/lose-before-accept" ]; then /usr/bin/rm "$2/lose-before-accept"; lose-worker || exit 1; fi; if [ -e "$2/reject" ]; then exit 1; fi; cp "$1" "$2/accepted"', "sh", path, Quickshell.env("XDG_CONFIG_HOME")], null,
                      function (result) { done(result.success, result.error); });
   }
 }''')
@@ -90,9 +102,23 @@ if '--niri-config' in sys.argv:
         self.write('config/niri/config.kdl', 'include "nested.kdl"\n')
         self.write('config/niri/nested.kdl', '// Initially no startup conflict.\n')
         self.write('bin/niri', '#!/bin/sh\nif [ "$2" = "--config" ]; then exit 0; fi\nexit 3\n').chmod(0o700)
+        self.write('bin/lose-worker', '''#!/bin/sh
+# Stop the running worker, and return once the shell has handled its exit.
+worker=$(pgrep -o -f -- "--directory $XDG_CONFIG_HOME/niri") || exit 1
+kill -TERM "$worker"
+for attempt in $(seq 200); do
+  [ ! -e "$XDG_CONFIG_HOME/worker-exited-$worker" ] || exit 0
+  sleep 0.05
+done
+exit 1
+''').chmod(0o700)
         self.write('bin/rm', '''#!/bin/sh
 case "$*" in
-  *atmosphera-i18n.kdl) if [ -e "$XDG_CONFIG_HOME/fail-remove" ]; then
+  *atmosphera-i18n.kdl)
+  if [ -e "$XDG_CONFIG_HOME/lose-worker" ]; then lose-worker || exit 1; fi
+  if [ -e "$XDG_CONFIG_HOME/reinstate" ]; then echo 'include "atmosphera-i18n.kdl"' >> "$XDG_CONFIG_HOME/niri/atmosphera-session.kdl"; fi
+  if [ -e "$XDG_CONFIG_HOME/reject-recovery" ]; then touch "$XDG_CONFIG_HOME/reject"; fi
+  if [ -e "$XDG_CONFIG_HOME/fail-remove" ]; then
     /usr/bin/rm "$XDG_CONFIG_HOME/fail-remove"
     exit 42
   fi;;
@@ -135,6 +161,34 @@ exec /usr/bin/rm "$@"
         self.write('config/niri/atmosphera-i18n.kdl', original)
         self.write('config/fail-remove', '')
         self.run_probe('migration', niri=True)
+
+    def test_removal_outlives_the_worker(self):
+        # First the late removal fails and the include returns; then it succeeds
+        # and the conversion is published although its worker is gone.
+        original = (ROOT / 'Configs/niri/atmosphera-i18n.kdl').read_text()
+        for name in ('config/original', 'config/niri/atmosphera-i18n.kdl'):
+            self.write(name, original)
+        for name in ('config/fail-remove', 'config/lose-worker'):
+            self.write(name, '')
+        self.run_probe('migration', niri=True)
+
+    def test_worker_lost_before_the_removal_started_brings_the_include_back(self):
+        original = (ROOT / 'Configs/niri/atmosphera-i18n.kdl').read_text()
+        for name in ('config/original', 'config/niri/atmosphera-i18n.kdl'):
+            self.write(name, original)
+        self.write('config/lose-before-accept', '')
+        self.run_probe('migration-not-started', niri=True)
+
+    def test_retirement_reports_a_config_that_is_not_applied(self):
+        self.write('config/niri/atmosphera-i18n.kdl', (ROOT / 'Configs/niri/atmosphera-i18n.kdl').read_text())
+        for name in ('config/lose-worker', 'config/reject-recovery'):
+            self.write(name, '')
+        self.run_probe('migration-unapplied', niri=True)
+
+    def test_retirement_reports_an_include_the_user_put_back(self):
+        self.write('config/niri/atmosphera-i18n.kdl', (ROOT / 'Configs/niri/atmosphera-i18n.kdl').read_text())
+        self.write('config/reinstate', '')
+        self.run_probe('migration-reinstated', niri=True)
 
     def test_shortcuts_edit_during_retirement_keeps_user_switch_and_counts_only_new_chord(self):
         original = (ROOT / 'Configs/niri/atmosphera-i18n.kdl').read_text()

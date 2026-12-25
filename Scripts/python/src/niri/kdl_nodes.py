@@ -50,6 +50,32 @@ def niri_include_path_index(tokens, strict_properties=True):
     return path_index, optional
 
 
+def live_arguments(tokens):
+    """The decoded arguments of a node, without the ones /- comments out."""
+    values, index = [], 0
+    while index < len(tokens):
+        disabled = tokens[index] == '/-'
+        index += disabled
+        if index == len(tokens):
+            break  # The comment is for the children block.
+        token, is_property = tokens[index], tokens[index + 1:index + 2] == ['=']
+        index += 3 if is_property else 1
+        if not disabled and not is_property:
+            values.append(json.loads(token) if token.startswith('"') else token)
+    return values
+
+
+def resolve_niri_include(including, target):
+    """Join an include as niri does: to the including path as written.
+
+    The including path must not have its symlinks resolved first; a linked file's
+    relative includes belong to the directory of the link.
+    """
+    if target.parts[:1] == ('~',):
+        return Path.home().joinpath(*target.parts[1:])
+    return including.parent / target
+
+
 def quoted_value(token):
     def decode(match):
         if match[1] is not None:

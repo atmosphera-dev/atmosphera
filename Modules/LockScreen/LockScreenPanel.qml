@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
+import "../../Helpers/LocationData.js" as LocationData
 import qs.Commons
 import qs.Services.Compositor
 import qs.Services.Hardware
@@ -528,6 +529,8 @@ Item {
 
               NText {
                 text: {
+                  if (!weatherReady)
+                    return "";
                   var temp = LocationService.data.weather.current_weather.temperature;
                   var suffix = "C";
                   if (Settings.data.location.useFahrenheit) {
@@ -544,6 +547,8 @@ Item {
 
               NText {
                 text: {
+                  if (!weatherReady)
+                    return "";
                   var wind = LocationService.data.weather.current_weather.windspeed;
                   var unit = "km/h";
                   if (Settings.data.location.useFahrenheit) {
@@ -570,7 +575,7 @@ Item {
               }
 
               NText {
-                text: (LocationService.data.weather.current && LocationService.data.weather.current.relativehumidity_2m) ? LocationService.data.weather.current.relativehumidity_2m + "% humidity" : ""
+                text: LocationData.humidityText(LocationService.data.weather)
                 pointSize: Style.fontSizeM
                 color: AtmoColor.mOnSurfaceVariant
               }
@@ -586,14 +591,14 @@ Item {
           spacing: Style.marginXS
 
           Repeater {
-            model: MediaService.currentPlayer && MediaService.canPlay ? 2 : 4
+            model: LocationData.forecastRows(LocationService.data.weather, MediaService.currentPlayer && MediaService.canPlay ? 2 : 4)
             delegate: ColumnLayout {
               Layout.fillWidth: true
               spacing: Style.marginXXS + 1
 
               NText {
                 text: {
-                  var weatherDate = new Date(LocationService.data.weather.daily.time[index].replace(/-/g, "/"));
+                  var weatherDate = new Date(modelData.day.replace(/-/g, "/"));
                   return I18n.locale.toString(weatherDate, "ddd");
                 }
                 pointSize: Style.fontSizeM
@@ -611,7 +616,7 @@ Item {
                 AtmoIcon {
                   visible: !LocationService.taliaWeatherMascotActive
                   anchors.centerIn: parent
-                  icon: LocationService.weatherSymbolFromCode(LocationService.data.weather.daily.weathercode[index])
+                  icon: LocationService.weatherSymbolFromCode(modelData.code)
                   pointSize: Style.fontSizeXL
                   color: AtmoColor.mOnSurfaceVariant
                 }
@@ -626,7 +631,7 @@ Item {
                       smooth: true
                       mipmap: true
                       asynchronous: true
-                      source: Qt.resolvedUrl(LocationService.taliaWeatherImageFromCode(LocationService.data.weather.daily.weathercode[index]))
+                      source: Qt.resolvedUrl(LocationService.taliaWeatherImageFromCode(modelData.code))
                     }
                   }
                 }
@@ -634,8 +639,8 @@ Item {
 
               NText {
                 text: {
-                  var max = LocationService.data.weather.daily.temperature_2m_max[index];
-                  var min = LocationService.data.weather.daily.temperature_2m_min[index];
+                  var max = modelData.max;
+                  var min = modelData.min;
                   if (Settings.data.location.useFahrenheit) {
                     max = LocationService.celsiusToFahrenheit(max);
                     min = LocationService.celsiusToFahrenheit(min);

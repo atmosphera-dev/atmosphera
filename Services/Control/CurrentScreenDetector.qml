@@ -18,13 +18,15 @@ import qs.Services.Compositor
 *       // screen is the ShellScreen where cursor is
 *     })
 *   }
+*
+* The callback always receives a screen. When none is connected the request ends
+* without calling it; pass a third argument to be told.
 */
 Item {
   id: root
 
-  // Pending callback to execute once screen is detected
-  property var pendingCallback: null
-  property bool pendingSkipBarCheck: false
+  // The one request waiting for a screen: {callback, skipBarCheck, failed}
+  property var pendingRequest: null
 
   // Detected screen
   property var detectedScreen: null
@@ -33,6 +35,9 @@ Item {
   signal screenDetected(var detectedScreen)
 
   onScreenDetected: function (detectedScreen) {
+    // A closing detection window must not answer the next request.
+    if (!root.pendingRequest)
+      return;
     root.detectedScreen = detectedScreen;
     screenDetectorDebounce.restart();
   }
@@ -42,122 +47,147 @@ Item {
   * Prioritizes the screen at position 0x0 (likely the primary screen).
   */
   function findScreenWithBar(): var {
-  const monitors = Settings.data.bar.monitors || [];
-  let primaryCandidate = null;
-  let firstWithBar = null;
+    const monitors = Settings.data.bar.monitors || [];
+    let primaryCandidate = null;
+    let firstWithBar = null;
 
-  for (let i = 0; i < Quickshell.screens.length; i++) {
-    const s = Quickshell.screens[i];
-    const hasBar = monitors.length === 0 || monitors.includes(s.name);
+    for (let i = 0; i < Quickshell.screens.length; i++) {
+      const s = Quickshell.screens[i];
+      const hasBar = monitors.length === 0 || monitors.includes(s.name);
 
-    if (hasBar) {
-      // Check if this is at 0x0 (primary position)
-      if (s.x === 0 && s.y === 0) {
-        primaryCandidate = s;
-      }
+      if (hasBar) {
+        // Check if this is at 0x0 (primary position)
+        if (s.x === 0 && s.y === 0) {
+          primaryCandidate = s;
+        }
         // Track first screen with bar as fallback
         if (!firstWithBar) {
           firstWithBar = s;
         }
-        }
-        }
+      }
+    }
 
-          // Prefer primary (0x0), then first with bar, then just first screen
-          return primaryCandidate || firstWithBar || Quickshell.screens[0];
-        }
+    // Prefer primary (0x0), then first with bar, then just first screen
+    return primaryCandidate || firstWithBar || Quickshell.screens[0] || null;
+  }
 
-          /**
-          * Execute callback with the screen where the cursor currently is.
-          * On single-monitor setups, executes immediately.
-          * On multi-monitor setups, briefly opens an invisible window to detect the screen.
-          */
-          function withCurrentScreen(callback: var, skipBarCheck: bool) {
-          if (root.pendingCallback) {
-            Logger.w("CurrentScreenDetector", "Another detection is pending, ignoring new call");
-            return;
-          }
+  /**
+  * The connected screen a request should use, or null when there is none.
+  * If panels are not allowed on a screen without a bar, use one that has it.
+  */
+  function resolveScreen(screen: var, skipBarCheck: bool): var {
+    const connected = Quickshell.screens.find(s => s.name === screen?.name);
+    if (!connected)
+      return findScreenWithBar();
+    if (skipBarCheck || Settings.data.general.allowPanelsOnScreenWithoutBar)
+      return connected;
+    const monitors = Settings.data.bar.monitors || [];
+    return monitors.length === 0 || monitors.includes(connected.name) ? connected : findScreenWithBar();
+  }
 
-            // Single monitor setup can execute immediately
-            if (Quickshell.screens.length === 1) {
-              callback(Quickshell.screens[0]);
-              return;
-            }
+  /**
+  * End the pending request with a screen, or as failed without one.
+  * The request is cleared first, so the next one is accepted whatever happens.
+  */
+  function settleRequest(screen: var) {
+    const request = root.pendingRequest;
+    root.pendingRequest = null;
+    root.detectedScreen = null;
+    screenDetectorDebounce.stop();
+    screenDetectorLoader.active = false;
+    if (!request)
+      return;
+    try {
+      deliver(request, screen);
+    } catch (e) {
+      Logger.e("CurrentScreenDetector", "Callback failed:", e);
+    }
+  }
 
-              // Try compositor-specific focused monitor detection first
-              let screen = CompositorService.getFocusedScreen();
+  function deliver(request: var, screen: var) {
+    if (screen) {
+      Logger.d("CurrentScreenDetector", "Executing callback on screen:", screen.name);
+      request.callback(screen);
+      return;
+    }
+    Logger.w("CurrentScreenDetector", "No screen is connected, request failed");
+    request.failed?.();
+  }
 
-              if (screen) {
-                // Apply the bar check if configured (skip for overlay launcher etc.)
-                if (!skipBarCheck && !Settings.data.general.allowPanelsOnScreenWithoutBar) {
-                  const monitors = Settings.data.bar.monitors || [];
-                  const hasBar = monitors.length === 0 || monitors.includes(screen.name);
-                  if (!hasBar) {
-                    screen = findScreenWithBar();
-                  }
-                  }
-                    Logger.d("CurrentScreenDetector", "Using compositor-detected screen:", screen.name);
-                    callback(screen);
-                    return;
-                  }
+  /**
+  * Execute callback with the screen where the cursor currently is.
+  * On single-monitor setups, executes immediately.
+  * On multi-monitor setups, briefly opens an invisible window to detect the screen.
+  * Without any screen, executes failed instead, if given.
+  */
+  function withCurrentScreen(callback: var, skipBarCheck: bool, failed: var) {
+    if (root.pendingRequest) {
+      Logger.w("CurrentScreenDetector", "Another detection is pending, ignoring new call");
+      return;
+    }
 
-                    // Fallback: Multi-monitor setup needs async detection via invisible PanelWindow
-                    root.detectedScreen = null;
-                    root.pendingCallback = callback;
-                    root.pendingSkipBarCheck = !!skipBarCheck;
-                    screenDetectorLoader.active = true;
-                  }
+    const request = {
+      "callback": callback,
+      "skipBarCheck": !!skipBarCheck,
+      "failed": failed
+    };
 
-                    Timer {
-                      id: screenDetectorDebounce
-                      running: false
-                      interval: 40
-                      onTriggered: {
-                        Logger.d("CurrentScreenDetector", "Screen debounced to:", root.detectedScreen?.name || "null");
+    // Without a choice of screens there is nothing to detect
+    if (Quickshell.screens.length <= 1) {
+      deliver(request, Quickshell.screens[0]);
+      return;
+    }
 
-                        // Execute pending callback if any
-                        if (root.pendingCallback) {
-                          if (!root.pendingSkipBarCheck && !Settings.data.general.allowPanelsOnScreenWithoutBar) {
-                            // If we explicitly disabled panels on screen without bar, check if bar is configured
-                            // for this screen, and fallback to primary screen if necessary
-                            var monitors = Settings.data.bar.monitors || [];
-                            const hasBar = monitors.length === 0 || monitors.includes(root.detectedScreen?.name);
-                            if (!hasBar) {
-                              root.detectedScreen = findScreenWithBar();
-                            }
-                          }
+    // Try compositor-specific focused monitor detection first
+    const focused = CompositorService.getFocusedScreen();
+    if (focused) {
+      deliver(request, resolveScreen(focused, request.skipBarCheck));
+      return;
+    }
 
-                          Logger.d("CurrentScreenDetector", "Executing callback on screen:", root.detectedScreen.name);
-                          // Store callback locally and clear pendingCallback first to prevent deadlock
-                          // if the callback throws an error
-                          var callback = root.pendingCallback;
-                          root.pendingCallback = null;
-                          root.pendingSkipBarCheck = false;
-                          try {
-                            callback(root.detectedScreen);
-                          } catch (e) {
-                            Logger.e("CurrentScreenDetector", "Callback failed:", e);
-                          }
-                        }
+    // Fallback: Multi-monitor setup needs async detection via invisible PanelWindow
+    root.detectedScreen = null;
+    root.pendingRequest = request;
+    screenDetectorLoader.active = true;
+  }
 
-                        // Clean up
-                        screenDetectorLoader.active = false;
-                      }
-                    }
+  // The detection window may report nothing when its screen goes away.
+  Connections {
+    target: Quickshell
+    function onScreensChanged() {
+      if (!root.pendingRequest)
+        return;
+      if (Quickshell.screens.length === 0)
+        root.settleRequest(null);
+      else
+        screenDetectorDebounce.restart();
+    }
+  }
 
-                    // Invisible dummy PanelWindow to detect which screen should receive the action
-                    Loader {
-                      id: screenDetectorLoader
-                      active: false
+  Timer {
+    id: screenDetectorDebounce
+    running: false
+    interval: 40
+    onTriggered: {
+      Logger.d("CurrentScreenDetector", "Screen debounced to:", root.detectedScreen?.name || "null");
+      root.settleRequest(root.resolveScreen(root.detectedScreen, root.pendingRequest?.skipBarCheck ?? false));
+    }
+  }
 
-                      sourceComponent: PanelWindow {
-                        implicitWidth: 0
-                        implicitHeight: 0
-                        color: "transparent"
-                        WlrLayershell.exclusionMode: ExclusionMode.Ignore
-                        WlrLayershell.namespace: "atmosphera-screen-detector"
-                        mask: Region {}
+  // Invisible dummy PanelWindow to detect which screen should receive the action
+  Loader {
+    id: screenDetectorLoader
+    active: false
 
-                        onScreenChanged: root.screenDetected(screen)
-                      }
-                    }
-                  }
+    sourceComponent: PanelWindow {
+      implicitWidth: 0
+      implicitHeight: 0
+      color: "transparent"
+      WlrLayershell.exclusionMode: ExclusionMode.Ignore
+      WlrLayershell.namespace: "atmosphera-screen-detector"
+      mask: Region {}
+
+      onScreenChanged: root.screenDetected(screen)
+    }
+  }
+}

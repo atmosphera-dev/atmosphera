@@ -126,9 +126,8 @@ binds {
     Print { screenshot-screen; }
     // Super+Print { spawn-sh "pkill hyprpicker || hyprpicker -a"; }
     // Super+Shift+5 → screen recording toggle
-    //   Invokes noctalia screen-recorder plugin via Quickshell IPC
-    //   Plugin: ~/.config/noctalia/plugins/screen-recorder/
-    Super+Shift+5 { spawn-sh "qs -c noctalia-shell ipc call plugin:screen-recorder toggle"; }
+    //   Needs the screen-recorder plugin enabled in the running Atmosphera
+    Super+Shift+5 { spawn "atmosphera" "ipc" "plugin:screen-recorder" "toggle"; }
 
     // Window drag/resize — niri handles this natively:
     //   Super+drag = move window, Super+right-drag = resize window

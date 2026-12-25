@@ -4,8 +4,8 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
-import qs.Services.Power
 import qs.Services.Locker
+import qs.Services.Power
 import qs.Services.Theming
 import qs.Services.UI
 
@@ -18,10 +18,23 @@ Singleton {
     function onDarkModeChanged() {
       executeDarkModeHook(Settings.data.colorSchemes.darkMode);
     }
+    function onUseWallpaperColorsChanged() {
+      // The colors a held hook waits for are no longer generated.
+      // Later, so that the hook sees the other settings changed along with this one.
+      if (!Settings.data.colorSchemes.useWallpaperColors)
+        Qt.callLater(root.runPendingWallpaperHook);
+    }
   }
 
   // Pending wallpaper hook when waiting for color generation
   property var pendingWallpaperHook: null
+
+  function runPendingWallpaperHook() {
+    const hook = pendingWallpaperHook;
+    pendingWallpaperHook = null;
+    if (hook)
+      executeWallpaperHook(hook.path, hook.screenName);
+  }
 
   Connections {
     target: WallpaperService
@@ -51,11 +64,7 @@ Singleton {
     target: TemplateProcessor
     function onColorsGenerated() {
       // Execute pending wallpaper hook after colors are ready
-      if (root.pendingWallpaperHook) {
-        const hook = root.pendingWallpaperHook;
-        root.pendingWallpaperHook = null;
-        executeWallpaperHook(hook.path, hook.screenName);
-      }
+      root.runPendingWallpaperHook();
       executeColorGenerationHook();
     }
   }
@@ -242,7 +251,7 @@ Singleton {
 
   Process {
     id: handlerProcess
-    onExited: (exitCode) => {
+    onExited: exitCode => {
       handlerTimeoutTimer.stop();
       if (exitCode !== 0) {
         Logger.w("HooksService", `Handler exited with code ${exitCode}`);
@@ -284,7 +293,8 @@ Singleton {
     }
     const handler = handlerFor(name);
     if (!handler) {
-      if (builtinCallback) builtinCallback();
+      if (builtinCallback)
+        builtinCallback();
       return;
     }
 
@@ -302,7 +312,7 @@ Singleton {
 
   Process {
     id: powerHookProcess
-    onExited: (exitCode) => {
+    onExited: exitCode => {
       if (exitCode !== 0) {
         Logger.w("HooksService", `Power hook failed with exit code ${exitCode}`);
       }

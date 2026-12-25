@@ -14,13 +14,15 @@ Supports:
   saturate, desaturate, auto_lightness, blend, harmonize, to_color
 - String filters: replace, lower_case, camel_case, pascal_case,
   snake_case, kebab_case
+- json: a complete quoted JSON string, e.g. "wallpaper": {{ image | json }}
 - Custom colors: [config.custom_colors] in TOML config generates
   {name}, on_{name}, {name}_container, on_{name}_container tokens
 """
 
+import json
 import re
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Optional, Tuple, Union
 
@@ -92,6 +94,32 @@ KNOWN_FORMATS = frozenset({
 })
 
 
+def parse_color(value: Any) -> Optional[Color]:
+    """Read a "#RRGGBB" or "#AARRGGBB" template color; None for anything else."""
+    if not isinstance(value, str) or not value.startswith('#'):
+        return None
+    try:
+        return Color.from_hex(value)
+    except ValueError:
+        return None
+
+
+# A quoted or bare color, then optionally a comma and one more argument.
+_COLOR_ARGUMENT = re.compile(r"""(?:"([^"]*)"|'([^']*)'|([^\s,"']+))\s*(?:,\s*(\S.*))?""")
+
+
+def parse_color_argument(arg: str) -> Optional[Tuple[Color, Optional[str]]]:
+    """Split a color filter's argument into its color and the rest."""
+    match = _COLOR_ARGUMENT.fullmatch(arg.strip())
+    color = parse_color(match[1] or match[2] or match[3]) if match else None
+    return (color, match[4]) if color else None
+
+
+def decode_literal_text(text: str) -> str:
+    """Resolve escapes in text the template author wrote (matugen-compatible)."""
+    return text.replace('\\\\', '\\')
+
+
 class TemplateRenderer:
     """
     Renders templates using the generated theme colors.
@@ -133,6 +161,9 @@ class TemplateRenderer:
         "desaturate": 1,
         "auto_lightness": 1,
     }
+
+    # Filters that work on formatted text
+    STRING_FILTERS = {"replace", "lower_case", "camel_case", "pascal_case", "snake_case", "kebab_case", "json"}
 
     # Filters that take a hex color argument (+ optional numeric)
     COLOR_ARG_FILTERS = {"blend", "harmonize"}
@@ -491,12 +522,18 @@ class TemplateRenderer:
     # --- Expression Resolution ---
 
     def _resolve_text(self, text: str, scope: VariableScope) -> str:
-        """Resolve all {{ expr }} tags in a text segment."""
-        def replace(match):
-            expr = match.group(1).strip()
-            return str(self._resolve_expression(expr, scope))
+        """Resolve all {{ expr }} tags in a text segment.
 
-        return self._EXPR_RE.sub(replace, text)
+        Only the authored text around the tags is unescaped. Inserted values are data.
+        """
+        parts = []
+        end = 0
+        for match in self._EXPR_RE.finditer(text):
+            parts.append(decode_literal_text(text[end:match.start()]))
+            parts.append(str(self._resolve_expression(match.group(1).strip(), scope)))
+            end = match.end()
+        parts.append(decode_literal_text(text[end:]))
+        return ''.join(parts)
 
     def _resolve_expression(self, expr: str, scope: VariableScope) -> Any:
         """Resolve an expression, checking scope variables first, then colors."""
@@ -527,6 +564,13 @@ class TemplateRenderer:
         # Handle {{image}} tag - resolves to source image path
         if base == 'image':
             result_str = self.image_path or ""
+            for filter_str in filters:
+                result_str = self._apply_string_or_color_filter(result_str, filter_str, expr)
+            return result_str
+
+        # Handle {{closest_color}} when the template configures a comparison
+        if base == 'closest_color' and self.closest_color:
+            result_str = self.closest_color
             for filter_str in filters:
                 result_str = self._apply_string_or_color_filter(result_str, filter_str, expr)
             return result_str
@@ -581,9 +625,8 @@ class TemplateRenderer:
         for i, part in enumerate(parts[1:], 1):
             if isinstance(val, dict) and part in val:
                 val = val[part]
-            elif isinstance(val, str) and val.startswith('#') and part in KNOWN_FORMATS:
+            elif part in KNOWN_FORMATS and (color := parse_color(val)):
                 # It's a hex color string and remaining part is a format specifier
-                color = Color.from_hex(val)
                 return self._format_color(color, part)
             else:
                 return None
@@ -605,27 +648,28 @@ class TemplateRenderer:
         if not hex_color:
             return f"{{{{UNKNOWN:{color_name}.{mode}}}}}"
 
-        color = Color.from_hex(hex_color)
+        color = parse_color(hex_color)
+        if not color:
+            self._log_error(f"Color '{color_name}' has invalid hex: '{hex_color}'", raw_expr)
+            return f"{{{{UNKNOWN:{color_name}.{mode}}}}}"
 
         # Apply color filters
-        for filter_str in filters:
+        for position, filter_str in enumerate(filters):
             filter_name, arg = self._parse_filter(filter_str)
             if filter_name:
-                if filter_name == "replace":
-                    # Replace works on the formatted string, apply after formatting
+                if filter_name in self.STRING_FILTERS:
+                    # The remaining filters apply to formatted output
                     formatted = self._format_color(color, format_type)
-                    return self._apply_replace(formatted, arg, raw_expr)
+                    for text_filter in filters[position:]:
+                        formatted = self._apply_string_or_color_filter(formatted, text_filter, raw_expr)
+                    return formatted
                 elif filter_name in self.COLOR_ARG_FILTERS:
                     hex_result = self._apply_color_arg_filter(color.to_hex(), filter_name, arg, raw_expr)
-                    color = Color.from_hex(hex_result)
+                    color = replace(Color.from_hex(hex_result), alpha=color.alpha)
                 elif filter_name == "to_color":
                     pass  # Already a color, no-op
                 elif filter_name in self.SUPPORTED_FILTERS:
                     color = self._apply_filter(color, filter_name, arg, raw_expr)
-                elif filter_name in ("lower_case", "camel_case", "pascal_case", "snake_case", "kebab_case"):
-                    # String case filters apply to formatted output
-                    formatted = self._format_color(color, format_type)
-                    return self._apply_string_or_color_filter(formatted, filter_str, raw_expr)
                 else:
                     self._log_warning(f"Unknown filter '{filter_name}'")
 
@@ -664,15 +708,13 @@ class TemplateRenderer:
         elif format_type == "rgb_csv":
             return f"{color.r},{color.g},{color.b}"
         elif format_type == "rgba":
-            alpha = getattr(color, 'alpha', 1.0)
-            return f"rgba({color.r}, {color.g}, {color.b}, {alpha})"
+            return f"rgba({color.r}, {color.g}, {color.b}, {color.alpha})"
         elif format_type == "hsl":
             h, s, l = color.to_hsl()
             return f"hsl({int(h)}, {int(s * 100)}%, {int(l * 100)}%)"
         elif format_type == "hsla":
             h, s, l = color.to_hsl()
-            alpha = getattr(color, 'alpha', 1.0)
-            return f"hsla({int(h)}, {int(s * 100)}%, {int(l * 100)}%, {alpha})"
+            return f"hsla({int(h)}, {int(s * 100)}%, {int(l * 100)}%, {color.alpha})"
         elif format_type == "hue":
             h, _, _ = color.to_hsl()
             return str(int(h))
@@ -689,7 +731,7 @@ class TemplateRenderer:
         elif format_type == "blue":
             return str(color.b)
         elif format_type == "alpha":
-            return str(getattr(color, 'alpha', 1.0))
+            return str(color.alpha)
         else:
             self._log_error(f"Unknown format '{format_type}'")
             return color.to_hex()
@@ -725,6 +767,12 @@ class TemplateRenderer:
         if name == "replace":
             return self._apply_replace(value, arg, raw_expr)
 
+        if name == "json":
+            if arg is not None:
+                self._log_error(f"Filter 'json' takes no argument, got '{arg}'", raw_expr)
+                return value
+            return json.dumps(value, ensure_ascii=False)
+
         # String case transforms (work on any string)
         if name == "lower_case":
             return value.lower()
@@ -739,23 +787,24 @@ class TemplateRenderer:
 
         # to_color: treat value as color string (pass-through, validates hex)
         if name == "to_color":
-            if value.startswith('#') and len(value) in (7, 9):
+            if parse_color(value):
                 return value
             self._log_error(f"to_color: value '{value}' is not a valid hex color", raw_expr)
             return value
 
         # Color-arg filters (blend, harmonize) - need hex color argument
         if name in self.COLOR_ARG_FILTERS:
-            if not (value.startswith('#') and len(value) == 7):
+            if not parse_color(value):
                 self._log_error(f"Filter '{name}' requires a hex color value", raw_expr)
                 return value
             return self._apply_color_arg_filter(value, name, arg, raw_expr)
 
         # Try as color filter if value looks like a hex color
-        if name in self.SUPPORTED_FILTERS and value.startswith('#') and len(value) == 7:
-            color = Color.from_hex(value)
-            color = self._apply_filter(color, name, arg, raw_expr)
-            return color.to_hex()
+        source = parse_color(value)
+        if name in self.SUPPORTED_FILTERS and source:
+            color = self._apply_filter(source, name, arg, raw_expr)
+            # Opaque text stays #RRGGBB; text that has alpha keeps it
+            return color.to_hex() if source.alpha == 1.0 else color.to_encoded_hex()
 
         self._log_warning(f"Cannot apply filter '{name}' to non-color value")
         return value
@@ -767,17 +816,13 @@ class TemplateRenderer:
             return value
 
         # Parse arguments: "#hexcolor", amount (for blend) or just "#hexcolor" (for harmonize)
-        # Support both quoted and unquoted hex
-        hex_match = re.match(r'["\']?(#[0-9a-fA-F]{6})["\']?\s*(?:,\s*(.+))?', arg)
-        if not hex_match:
+        parsed = parse_color_argument(arg)
+        if not parsed:
             self._log_error(f"Filter '{name}' requires a hex color argument, got '{arg}'", raw_expr)
             return value
 
-        target_hex = hex_match.group(1)
-        extra_arg = hex_match.group(2)
-
+        target, extra_arg = parsed
         src = Color.from_hex(value)
-        target = Color.from_hex(target_hex)
 
         src_hct = Hct.from_rgb(src.r, src.g, src.b)
         target_hct = Hct.from_rgb(target.r, target.g, target.b)
@@ -804,6 +849,9 @@ class TemplateRenderer:
             result_hct = Hct(new_hue, src_hct.chroma, src_hct.tone)
 
         elif name == "harmonize":
+            if extra_arg:
+                self._log_error(f"harmonize takes only a color argument, got '{arg}'", raw_expr)
+                return value
             # M3 harmonize: rotate hue toward target by min(diff * 0.5, 15°)
             diff = target_hct.hue - src_hct.hue
             if diff > 180.0:
@@ -820,7 +868,7 @@ class TemplateRenderer:
             return value
 
         r, g, b = result_hct.to_rgb()
-        return Color(r, g, b).to_hex()
+        return Color(r, g, b, src.alpha).to_encoded_hex()
 
     @staticmethod
     def _split_words(s: str) -> list[str]:
@@ -860,13 +908,13 @@ class TemplateRenderer:
         match = re.match(r'"([^"]*?)"\s*,\s*"([^"]*?)"', args)
         if match:
             find_str, replace_str = match.groups()
-            return value.replace(find_str, replace_str)
+            return value.replace(find_str, decode_literal_text(replace_str))
 
         # Try single-quoted: 'search', 'replacement'
         match = re.match(r"'([^']*?)'\s*,\s*'([^']*?)'", args)
         if match:
             find_str, replace_str = match.groups()
-            return value.replace(find_str, replace_str)
+            return value.replace(find_str, decode_literal_text(replace_str))
 
         self._log_error(f"replace filter syntax: replace: \"find\", \"replacement\"", raw_expr)
         return value
@@ -902,8 +950,7 @@ class TemplateRenderer:
         elif filter_name == "invert":
             result = Color(255 - color.r, 255 - color.g, 255 - color.b)
         elif filter_name == "set_alpha":
-            result = Color(color.r, color.g, color.b)
-            result.alpha = max(0.0, min(1.0, num_arg))
+            return Color(color.r, color.g, color.b, max(0.0, min(1.0, num_arg)))
         elif filter_name == "set_lightness":
             new_l = max(0.0, min(1.0, num_arg / 100.0))
             result = Color.from_hsl(h, s, new_l)
@@ -941,10 +988,7 @@ class TemplateRenderer:
         else:
             result = color
 
-        if hasattr(color, 'alpha') and not hasattr(result, 'alpha'):
-            result.alpha = color.alpha
-
-        return result
+        return replace(result, alpha=color.alpha)
 
     # --- Main Render Methods ---
 
@@ -958,12 +1002,6 @@ class TemplateRenderer:
         # Evaluate with empty scope
         scope = VariableScope()
         result = self._evaluate_nodes(nodes, scope)
-
-        if self.closest_color:
-            result = self._substitute_closest_color(result)
-
-        # Process escape sequences (matugen-compatible)
-        result = result.replace('\\\\', '\\')
 
         if self._error_count > 0:
             print(f"Template rendering completed with {self._error_count} error(s)", file=sys.stderr)
@@ -1070,15 +1108,14 @@ class TemplateRenderer:
                 continue
 
             # Validate hex color
-            if not (color_hex.startswith('#') and len(color_hex) == 7):
+            original_color = parse_color(color_hex)
+            if not original_color:
                 self._log_error(f"Custom color '{name}' has invalid hex: '{color_hex}'")
                 continue
 
-            original_color = Color.from_hex(color_hex)
-
             # Optionally harmonize toward source color
             if blend and source_hex:
-                src = Color.from_hex(color_hex)
+                src = original_color
                 target = Color.from_hex(source_hex)
                 src_hct = Hct.from_rgb(src.r, src.g, src.b)
                 target_hct = Hct.from_rgb(target.r, target.g, target.b)
@@ -1112,8 +1149,8 @@ class TemplateRenderer:
                     continue
 
                 # Source/value tokens (always the original unharmonized color)
-                self.theme_data[mode][f"{name}_source"] = original_color.to_hex()
-                self.theme_data[mode][f"{name}_value"] = original_color.to_hex()
+                self.theme_data[mode][f"{name}_source"] = original_color.to_encoded_hex()
+                self.theme_data[mode][f"{name}_value"] = original_color.to_encoded_hex()
 
                 # Primary role tokens from the tonal palette
                 self.theme_data[mode][name] = palette.get_hex(tones["color"])
@@ -1123,10 +1160,6 @@ class TemplateRenderer:
 
         # Invalidate colors map cache so new colors appear in iterations
         self._colors_map = None
-
-    def _substitute_closest_color(self, text: str) -> str:
-        """Substitute {{closest_color}} in text."""
-        return re.sub(r"\{\{\s*closest_color\s*\}\}", self.closest_color, text)
 
     def _kitty_needs_current_theme_link(self, atmosphera_theme_path: Path) -> bool:
         """True if generated kitty theme exists but ~/.config/kitty/current-theme.conf is absent.
@@ -1198,8 +1231,6 @@ class TemplateRenderer:
                     pre_hook = template.get("pre_hook")
                     if pre_hook:
                         import subprocess
-                        if self.closest_color:
-                            pre_hook = self._substitute_closest_color(pre_hook)
                         pre_hook = self.render(pre_hook)
                         try:
                             subprocess.run(pre_hook, shell=True, check=False)
@@ -1210,8 +1241,6 @@ class TemplateRenderer:
                 post_hook = template.get("post_hook")
                 if post_hook:
                     import subprocess
-                    if self.closest_color:
-                        post_hook = self._substitute_closest_color(post_hook)
                     post_hook = self.render(post_hook)
                     try:
                         subprocess.run(post_hook, shell=True, check=False)

@@ -2,41 +2,34 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
+import "../../Helpers/SolarSchedule.js" as Schedule
 import qs.Commons
 
 Singleton {
   id: root
 
-  property bool initComplete: false
-  property bool nextDarkModeState: false
+  // What the schedule last asked for, null while there is no schedule. A new
+  // forecast for the same place leaves a mode the user chose since then alone.
+  property var _scheduledMode: null
 
   Connections {
     target: LocationService.data
-    enabled: Settings.data.colorSchemes.schedulingMode == "location"
     function onWeatherChanged() {
-      if (LocationService.data.weather !== null) {
-        const changes = root.collectWeatherChanges(LocationService.data.weather);
-        if (!root.initComplete) {
-          root.initComplete = true;
-          root.applyCurrentMode(changes);
-        }
-        root.scheduleNextMode(changes);
-      }
+      root.placeChanged();
     }
   }
 
+  // The place itself decides while there is no forecast
   Connections {
-    target: Settings.data.colorSchemes
-    enabled: Settings.data.colorSchemes.schedulingMode == "manual"
-    function onManualSunriseChanged() {
-      const changes = root.collectManualChanges();
-      root.applyCurrentMode(changes);
-      root.scheduleNextMode(changes);
+    target: LocationService
+    function onCoordinatesReadyChanged() {
+      root.placeChanged();
     }
-    function onManualSunsetChanged() {
-      const changes = root.collectManualChanges();
-      root.applyCurrentMode(changes);
-      root.scheduleNextMode(changes);
+    function onStableLatitudeChanged() {
+      Qt.callLater(root.placeChanged);
+    }
+    function onStableLongitudeChanged() {
+      Qt.callLater(root.placeChanged);
     }
   }
 
@@ -45,23 +38,26 @@ Singleton {
     function onSchedulingModeChanged() {
       root.update();
     }
+    function onManualSunriseChanged() {
+      root.manualTimesChanged();
+    }
+    function onManualSunsetChanged() {
+      root.manualTimesChanged();
+    }
   }
 
   Connections {
     target: Time
     function onResumed() {
       Logger.i("DarkModeService", "System resumed - re-evaluating dark mode");
-      root.update();
       resumeRetryTimer.restart();
+      root.update();
     }
   }
 
   Timer {
     id: timer
-    onTriggered: {
-      Settings.data.colorSchemes.darkMode = root.nextDarkModeState;
-      root.update();
-    }
+    onTriggered: root.reconcile()
   }
 
   Timer {
@@ -79,117 +75,55 @@ Singleton {
     root.update();
   }
 
+  // Applies the schedule even where the user chose another mode since
   function update() {
-    if (Settings.data.colorSchemes.schedulingMode == "manual") {
-      const changes = collectManualChanges();
-      initComplete = true;
-      applyCurrentMode(changes);
-      scheduleNextMode(changes);
-    } else if (Settings.data.colorSchemes.schedulingMode == "location" && LocationService.data.weather) {
-      const changes = collectWeatherChanges(LocationService.data.weather);
-      initComplete = true;
-      applyCurrentMode(changes);
-      scheduleNextMode(changes);
+    _scheduledMode = null;
+    reconcile();
+  }
+
+  function manualTimesChanged() {
+    if (Settings.data.colorSchemes.schedulingMode === "manual")
+      update();
+  }
+
+  function placeChanged() {
+    if (Settings.data.colorSchemes.schedulingMode === "location")
+      reconcile();
+  }
+
+  function scheduledChanges(now) {
+    switch (Settings.data.colorSchemes.schedulingMode) {
+    case "manual":
+      return Schedule.manualChanges(Settings.data.colorSchemes.manualSunrise, Settings.data.colorSchemes.manualSunset, now);
+    case "location":
+      return LocationService.coordinatesReady ? Schedule.placeChanges(LocationService.data.weather, LocationService.stableLatitude, LocationService.stableLongitude, now) : [];
+    default:
+      return [];
     }
   }
 
-  function parseTime(timeString) {
-    const parts = timeString.split(":").map(Number);
-    return {
-      "hour": parts[0],
-      "minute": parts[1]
-    };
-  }
-
-  function collectManualChanges() {
-    const sunriseTime = parseTime(Settings.data.colorSchemes.manualSunrise);
-    const sunsetTime = parseTime(Settings.data.colorSchemes.manualSunset);
-
-    const now = new Date();
-    const year = now.getFullYear();
-    const month = now.getMonth();
-    const day = now.getDate();
-
-    const yesterdaysSunset = new Date(year, month, day - 1, sunsetTime.hour, sunsetTime.minute);
-    const todaysSunrise = new Date(year, month, day, sunriseTime.hour, sunriseTime.minute);
-    const todaysSunset = new Date(year, month, day, sunsetTime.hour, sunsetTime.minute);
-    const tomorrowsSunrise = new Date(year, month, day + 1, sunriseTime.hour, sunriseTime.minute);
-
-    return [
-          {
-            "time": yesterdaysSunset.getTime(),
-            "darkMode": true
-          },
-          {
-            "time": todaysSunrise.getTime(),
-            "darkMode": false
-          },
-          {
-            "time": todaysSunset.getTime(),
-            "darkMode": true
-          },
-          {
-            "time": tomorrowsSunrise.getTime(),
-            "darkMode": false
-          }
-        ];
-  }
-
-  function collectWeatherChanges(weather) {
-    const changes = [];
-
-    if (Date.now() < Date.parse(weather.daily.sunrise[0])) {
-      // The sun has not risen yet
-      changes.push({
-                     "time": Date.now() - 1,
-                     "darkMode": true
-                   });
-    }
-
-    for (var i = 0; i < weather.daily.sunrise.length; i++) {
-      changes.push({
-                     "time": Date.parse(weather.daily.sunrise[i]),
-                     "darkMode": false
-                   });
-      changes.push({
-                     "time": Date.parse(weather.daily.sunset[i]),
-                     "darkMode": true
-                   });
-    }
-
-    return changes;
-  }
-
-  function applyCurrentMode(changes) {
+  // The only place that sets the mode or the timer. It always starts from the
+  // schedule and the clock as they are now, so nothing planned earlier can act.
+  function reconcile() {
     const now = Date.now();
-    Logger.i("DarkModeService", `Applying mode at ${new Date(now).toLocaleString()} (${now})`);
+    const found = Schedule.at(scheduledChanges(now), now);
+    const current = found.current, next = found.next;
 
-    // changes.findLast(change => change.time < now) // not available in QML...
-    let lastChange = null;
-    for (var i = 0; i < changes.length; i++) {
-      Logger.d("DarkModeService", `Checking change: time=${changes[i].time} (${new Date(changes[i].time).toLocaleString()}), darkMode=${changes[i].darkMode}`);
-      if (changes[i].time < now) {
-        lastChange = changes[i];
-      }
+    timer.stop();
+    if (next) {
+      timer.interval = Schedule.delayUntil(next.time, now);
+      timer.start();
+      Logger.d("DarkModeService", `Scheduled: darkmode=${next.darkMode} at ${new Date(next.time).toLocaleString()}`);
     }
+    if (!current && !next)
+      resumeRetryTimer.stop();
 
-    if (lastChange) {
-      Logger.i("DarkModeService", `Selected change: time=${lastChange.time}, darkMode=${lastChange.darkMode}`);
-      Settings.data.colorSchemes.darkMode = lastChange.darkMode;
-      Logger.d("DarkModeService", `Reset: darkmode=${lastChange.darkMode}`);
-    } else {
-      Logger.w("DarkModeService", "No suitable change found for current time!");
-    }
-  }
-
-  function scheduleNextMode(changes) {
-    const now = Date.now();
-    const nextChange = changes.find(change => change.time > now);
-    if (nextChange) {
-      root.nextDarkModeState = nextChange.darkMode;
-      timer.interval = nextChange.time - now;
-      timer.restart();
-      Logger.d("DarkModeService", `Scheduled: darkmode=${nextChange.darkMode} in ${timer.interval} ms`);
+    const mode = current ? current.darkMode : null;
+    const changed = mode !== _scheduledMode;
+    _scheduledMode = mode;
+    if (changed && mode !== null) {
+      Logger.i("DarkModeService", `Applying mode: darkmode=${mode}`);
+      Settings.data.colorSchemes.darkMode = mode;
     }
   }
 }

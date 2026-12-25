@@ -36,6 +36,7 @@ def mock_module(work):
         'Trace': '''property var busCalls: []
                     property var processCalls: []
                     property QtObject retryTimer
+                    property QtObject manualTimer
                     function expect(actual, expected) {
                         if (JSON.stringify(actual) !== JSON.stringify(expected))
                             throw new Error(`Expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
@@ -225,6 +226,7 @@ QtObject {
 
 
 def night_light(work, source):
+    write(work, 'Helpers/NightLightPosition.js', (ROOT / 'Helpers/NightLightPosition.js').read_text())
     mock_singletons(work, {
         'Time': 'signal resumed()',
         'LocationService': '''property bool coordinatesReady: false
@@ -245,27 +247,29 @@ def night_light(work, source):
     # Deliver retry expiry by event, not by waiting for the production delay.
     write(work, 'Mocks/RetryTimer.qml', '''import QtQuick
 QtObject {
+    property bool manual: false
     property int interval
     property bool repeat
     property bool running: false
     signal triggered()
     function start() { running = true; }
+    function restart() { running = true; }
     function stop() { running = false; }
     function expire() {
         if (!running) return;
         running = repeat;
         triggered();
     }
-    Component.onCompleted: Trace.retryTimer = this
+    Component.onCompleted: manual ? Trace.manualTimer = this : Trace.retryTimer = this
 }
 ''')
     with (work / 'Mocks/qmldir').open('a') as qmldir:
         qmldir.write('RetryTimer RetryTimer.qml\n')
     source = replace_once(source, 'Timer {\n    id: restartTimer', 'RetryTimer {\n    id: restartTimer')
+    source = replace_once(source, 'Timer {\n    id: manualScheduleTimer',
+                          'RetryTimer {\n    manual: true\n    id: manualScheduleTimer')
     # The manual-schedule case moves sunset while staying in the night phase.
-    source = source.replace('var now = new Date();', 'var now = new Date(2026, 0, 1, 20, 0, 0);')
-    # Stub the legacy startup sweep: no fixture may signal an unrelated child.
-    return replace_once(source, 'command: ["pkill", "-x", "wlsunset"]', 'command: ["/usr/bin/true"]')
+    return source.replace('var now = new Date();', 'var now = new Date(2026, 0, 1, 20, 0, 0);')
 
 
 if __name__ == '__main__':

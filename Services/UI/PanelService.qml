@@ -32,8 +32,32 @@ Singleton {
   // This allows text inputs to receive focus, then switches to OnDemand for click-to-close
   property bool isInitializingKeyboard: false
 
-  // Global state for keybind recording components to block global shortcuts
-  property bool isKeybindRecording: false
+  // The key recording in progress, if any. Global shortcuts stay off while it lasts.
+  property var _keyRecording: null
+  readonly property bool isKeybindRecording: _keyRecording !== null
+
+  // One recorder owns the keyboard at a time. Taking over tells the previous
+  // owner, which may itself start another recording: check the returned receipt.
+  function beginKeyRecording(onRetired) {
+    const receipt = {
+      onRetired: onRetired
+    };
+    const previous = _keyRecording;
+    _keyRecording = receipt;
+    if (previous)
+      previous.onRetired();
+    return receipt;
+  }
+
+  function isKeyRecordingCurrent(receipt) {
+    return !!receipt && _keyRecording === receipt;
+  }
+
+  // Only the current owner can release; a stale receipt changes nothing.
+  function endKeyRecording(receipt) {
+    if (isKeyRecordingCurrent(receipt))
+      _keyRecording = null;
+  }
 
   signal willOpen
   signal didClose
@@ -54,7 +78,8 @@ Singleton {
   }
 
   // Popup menu windows (one per screen) - used for both tray menus and context menus
-  property var popupMenuWindows: ({})
+  // No prototype, so an output's name can only find a registered window.
+  property var popupMenuWindows: Object.create(null)
   signal popupMenuWindowRegistered(var screen)
 
   // Register this panel (called after panel is loaded)
@@ -68,17 +93,22 @@ Singleton {
     if (!screen || !window)
       return;
     var key = screen.name;
-    popupMenuWindows[key] = window;
+    popupMenuWindows = Object.assign(Object.create(null), popupMenuWindows, {
+                                       [key]: window
+                                     });
     Logger.d("PanelService", "Registered popup menu window for screen:", key);
     popupMenuWindowRegistered(screen);
   }
 
-  // Unregister popup menu window for a screen (called on destruction)
-  function unregisterPopupMenuWindow(screen) {
-    if (!screen)
+  // Unregister popup menu window for a screen (called on destruction). A window
+  // that has already been replaced leaves its replacement registered.
+  function unregisterPopupMenuWindow(screen, window) {
+    if (!screen || popupMenuWindows[screen.name] !== window)
       return;
     var key = screen.name;
-    delete popupMenuWindows[key];
+    const remaining = Object.assign(Object.create(null), popupMenuWindows);
+    delete remaining[key];
+    popupMenuWindows = remaining;
     Logger.d("PanelService", "Unregistered popup menu window for screen:", key);
   }
 

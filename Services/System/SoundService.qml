@@ -2,13 +2,14 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
+import "../../Helpers/SoundRequests.js" as Requests
 import qs.Commons
 
 Singleton {
   id: root
 
-  // Map to track active sound players: resolvedPath -> MediaPlayer instance
-  property var activePlayers: ({})
+  readonly property var _requests: Requests.create()
+  property Component _playerComponent: null
 
   // Check if QtMultimedia is available
   property bool multimediaAvailable: false
@@ -58,148 +59,109 @@ Singleton {
     return resolvedPath;
   }
 
+  // Returns a handle for stopPlayback(), or 0 if nothing will play. The option
+  // `ended` is called once when the sound finishes, fails or is stopped.
   function playSound(soundPath, options) {
     if (!soundPath || soundPath === "") {
       Logger.w("SoundService", "No sound path provided");
-      return;
+      return 0;
     }
 
     if (!multimediaAvailable) {
       Logger.d("SoundService", "QtMultimedia not available, cannot play sound:", soundPath);
-      return;
+      return 0;
     }
 
     const opts = options || {};
-    const volume = opts.volume !== undefined ? opts.volume : 1.0;
-    const fallback = opts.fallback !== undefined ? opts.fallback : false;
-    const repeat = opts.repeat !== undefined ? opts.repeat : false;
-
-    // Resolve path
     const resolvedPath = resolvePath(soundPath);
+    const repeat = opts.repeat ?? false;
 
-    // Stop any existing player for this path if it's looping
-    if (repeat && activePlayers[resolvedPath]) {
-      stopSound(soundPath);
+    // A repeating sound replaces an earlier repeat of the same file only.
+    if (repeat)
+      Requests.matching(_requests, resolvedPath, true).forEach(request => _end(request));
+
+    const request = Requests.add(_requests, resolvedPath, {
+                                   "url": soundPath.startsWith("file://") ? soundPath : Requests.fileUrl(resolvedPath),
+                                   "volume": Math.max(0, Math.min(1, opts.volume ?? 1.0)),
+                                   "repeat": repeat,
+                                   "ended": opts.ended,
+                                   "fallback": opts.fallback ? Quickshell.shellDir + "/Assets/Sounds/notification.mp3" : ""
+                                 });
+    _start(request);
+    return Requests.find(_requests, request.id) ? request.id : 0;
+  }
+
+  function _createPlayer(request) {
+    if (!_playerComponent)
+      _playerComponent = Qt.createComponent("SoundPlayer.qml");
+    const player = _playerComponent.createObject(playersContainer, {
+                                                   "sound": request.url,
+                                                   "repeat": request.repeat,
+                                                   "volume": request.volume
+                                                 });
+    if (!player)
+      Logger.w("SoundService", "Failed to create MediaPlayer:", _playerComponent.errorString());
+    return player;
+  }
+
+  function _start(request) {
+    const attempt = ++request.attempt;
+    const player = _createPlayer(request);
+    if (!player) {
+      _fail(request, attempt, "no player");
+      return;
     }
+    request.player = player;
+    player.failed.connect(error => _fail(request, attempt, error));
+    player.ended.connect(() => {
+      if (Requests.isCurrent(_requests, request, attempt))
+        _end(request);
+    });
+    Logger.d("SoundService", "Playing sound:", request.url, `(volume: ${Math.round(request.volume * 100)}%)`, request.repeat ? "(repeat)" : "");
+    player.begin();
+  }
 
-    // Create MediaPlayer instance dynamically with QtMultimedia import
-    const loopsValue = repeat ? "MediaPlayer.Infinite" : "1";
-    const escapedPath = resolvedPath.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-    const playerQml = `
-      import QtQuick
-      import QtMultimedia
-      import Quickshell
-      import qs.Commons
-      import qs.Services.System
-      MediaPlayer {
-        id: mediaPlayer
-        property string resolvedPath: "${escapedPath}"
-        property bool shouldFallback: ${fallback && !repeat}
-        property real soundVolume: ${Math.max(0, Math.min(1, volume))}
-        source: "file://${escapedPath}"
-        loops: ${loopsValue}
-        audioOutput: AudioOutput {
-          volume: soundVolume
-        }
-        onErrorOccurred: {
-          Logger.w("SoundService", "Error playing sound:", source, error, errorString);
-          if (shouldFallback) {
-            const fallbackPath = Quickshell.shellDir + "/Assets/Sounds/notification.mp3";
-            if (fallbackPath !== resolvedPath) {
-              SoundService.playSound(fallbackPath, {
-                volume: soundVolume,
-                fallback: false,
-                repeat: false
-              });
-            }
-          }
-          if (SoundService.activePlayers[resolvedPath]) {
-            delete SoundService.activePlayers[resolvedPath];
-          }
-          destroy();
-        }
-        onPlaybackStateChanged: function (state) {
-          if (state === MediaPlayer.StoppedState && loops === 1) {
-            if (SoundService.activePlayers[resolvedPath]) {
-              delete SoundService.activePlayers[resolvedPath];
-            }
-            destroy();
-          }
-        }
-        Component.onCompleted: {
-          play();
-        }
-      }
-    `;
-
-    try {
-      const player = Qt.createQmlObject(playerQml, playersContainer, "MediaPlayer_" + resolvedPath.replace(/[^a-zA-Z0-9]/g, "_"));
-
-      if (!player) {
-        Logger.w("SoundService", "Failed to create MediaPlayer for:", resolvedPath);
-        // Try fallback if requested
-        if (fallback && !repeat) {
-          const defaultSound = Quickshell.shellDir + "/Assets/Sounds/notification.mp3";
-          if (defaultSound !== resolvedPath) {
-            playSound(defaultSound, {
-                        volume: volume,
-                        fallback: false,
-                        repeat: false
-                      });
-          }
-        }
-        return;
-      }
-
-      // Store player in activePlayers map
-      activePlayers[resolvedPath] = player;
-
-      Logger.d("SoundService", "Playing sound:", resolvedPath, `(volume: ${Math.round(volume * 100)}%)`, repeat ? "(repeat)" : "");
-    } catch (e) {
-      Logger.w("SoundService", "Failed to create MediaPlayer:", e);
-      // Try fallback if requested
-      if (fallback && !repeat) {
-        const defaultSound = Quickshell.shellDir + "/Assets/Sounds/notification.mp3";
-        if (defaultSound !== resolvedPath) {
-          playSound(defaultSound, {
-                      volume: volume,
-                      fallback: false,
-                      repeat: false
-                    });
-        }
-      }
+  function _fail(request, attempt, error) {
+    if (!Requests.isCurrent(_requests, request, attempt))
+      return;
+    Logger.w("SoundService", "Error playing sound:", request.url, error);
+    if (Requests.useFallback(request)) {
+      _retire(request);
+      _start(request);
+    } else {
+      _end(request);
     }
   }
 
-  function stopSound(soundPath) {
-    if (!multimediaAvailable) {
-      // If multimedia isn't available, there are no active players to stop
+  // Forget the player before stopping it, because stopping it emits signals.
+  function _retire(request) {
+    const player = request.player;
+    request.player = null;
+    request.attempt++;
+    if (player) {
+      player.stop();
+      player.destroy();
+    }
+  }
+
+  function _end(request) {
+    if (!Requests.remove(_requests, request))
       return;
-    }
+    _retire(request);
+    request.ended?.();
+  }
 
-    if (soundPath) {
-      // Resolve path the same way as playSound
-      const resolvedPath = resolvePath(soundPath);
+  // Stops the one sound that playSound() returned this handle for.
+  function stopPlayback(handle) {
+    const request = Requests.find(_requests, handle);
+    if (request)
+      _end(request);
+  }
 
-      // Stop and remove the player for this specific sound
-      if (activePlayers[resolvedPath]) {
-        const player = activePlayers[resolvedPath];
-        player.stop();
-        delete activePlayers[resolvedPath];
-        player.destroy();
-        Logger.d("SoundService", "Stopped sound:", resolvedPath);
-      }
-    } else {
-      // Stop all active players (typically used for repeating sounds)
-      const paths = Object.keys(activePlayers);
-      for (let i = 0; i < paths.length; i++) {
-        const path = paths[i];
-        const player = activePlayers[path];
-        player.stop();
-        player.destroy();
-      }
-      activePlayers = {};
-      Logger.d("SoundService", "Stopped all sounds");
-    }
+  // Stops every sound playing this file, or every sound without a path.
+  function stopSound(soundPath) {
+    const path = soundPath ? resolvePath(soundPath) : "";
+    Requests.matching(_requests, path, false).forEach(request => _end(request));
+    Logger.d("SoundService", soundPath ? "Stopped sound: " + path : "Stopped all sounds");
   }
 }

@@ -56,9 +56,9 @@ in
         PATH = lib.mkForce null;
       };
 
-      serviceConfig = {
-        ExecStart = lib.getExe cfg.package;
-        Restart = "on-failure";
+      serviceConfig = import ./session-service-options.nix {
+        inherit lib;
+        inherit (cfg) package;
       };
     };
 

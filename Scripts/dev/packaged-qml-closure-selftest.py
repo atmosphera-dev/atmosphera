@@ -19,6 +19,8 @@ class ClosureTests(unittest.TestCase):
             self.assertEqual(CHECK.check_assembly(SOURCE, configs), [])
             for entry, file, expected in (
                     ('atmosphera-lockscreen', 'LockSession.qml', 'shell.qml -> LockSession.qml'),
+                    ('atmosphera-lockscreen', 'Helpers/PluginInstallDirectory.js',
+                     'Services/Plugins/InstalledPluginReader.qml -> ../../Helpers/PluginInstallDirectory.js'),
                     ('atmosphera-emergency-lock', 'EmergencyLock.qml', 'shell.qml -> EmergencyLock.qml'),
                     ('atmosphera/Quickshell/atmosphera-settings-query', 'Helpers/PluginSourceIdentity.js',
                      'Commons/SettingsStore.qml -> ../Helpers/PluginSourceIdentity.js'),

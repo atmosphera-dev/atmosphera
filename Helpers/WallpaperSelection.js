@@ -44,6 +44,10 @@ function colorMonitor(configured, screens) {
     return configured || screens[0]?.name || "";
 }
 
+function samePath(path, other, normalize) {
+    return !!path && !!other && normalize(path) === normalize(other);
+}
+
 function refreshWallpaperTheme(name, monitor, useWallpaperColors, lastScheme, refresh) {
     if (name !== monitor)
         return;
@@ -74,6 +78,18 @@ function directoryChangeScreens(screens, defaultOnly, monitorConfig) {
     return names;
 }
 
+// The folder each connected output reads, by output name.
+function screenDirectories(screens, directoryOf) {
+    const directories = {};
+    for (const screen of screens)
+        directories[screen.name] = directoryOf(screen.name);
+    return directories;
+}
+
+function changedDirectories(previous, next) {
+    return Object.keys(next).filter(name => previous[name] !== next[name]);
+}
+
 function forgetBrowsePaths(paths, screenNames) {
     const remaining = Object.assign({}, paths);
     for (const name of screenNames)
@@ -92,6 +108,31 @@ function initialSelection(selection, paths, screenName, currentPath) {
         return selection;
     const current = currentPath(screenName);
     return paths.includes(current) ? current : paths[0];
+}
+
+// The automatic choice stands while it is shown, once its picture has loaded,
+// and only for the folder it came from.
+function acceptedSuggestion(suggested, shown, validated, directory) {
+    return suggested === shown && suggested === validated && isInside(suggested, directory) ? suggested : "";
+}
+
+// Whether any output, connected or not, already has a wallpaper of its own.
+function wallpaperChosen(entries, solidColor, perWorkspace) {
+    return solidColor || perWorkspace || Object.values(entries).some(entry => !!(entry.light || entry.dark));
+}
+
+// What setup applies. A pick always counts, a suggestion only when it is allowed.
+function setupChoice(selected, suggested, allowed) {
+    const automatic = !selected && !!suggested && allowed;
+    return { path: selected || (automatic ? suggested : ""), automatic };
+}
+
+// Why a setup wallpaper was not applied everywhere, or null.
+function setupError(outcome) {
+    if (outcome.state === "ready" && outcome.names.length === outcome.targets.length)
+        return null;
+    const code = outcome.state === "ready" ? "superseded" : outcome.state === "cancelled" ? outcome.detail.code : "unavailable";
+    return { code: "setup-wallpaper-" + code, imageCode: outcome.detail.code || "", reason: outcome.detail.reason || "" };
 }
 
 function apply(entry, target, darkMode, service) {

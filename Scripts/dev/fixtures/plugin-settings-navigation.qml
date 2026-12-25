@@ -124,7 +124,7 @@ ShellRoot {
   }
   function request(name) {
     var entry = {
-      tab: 0,
+      tab: SettingsPanel.Tab.General,
       subTab: 0,
       labelKey: "common.general"
     };

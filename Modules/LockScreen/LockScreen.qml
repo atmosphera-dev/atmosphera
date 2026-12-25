@@ -46,12 +46,6 @@ Loader {
       root._preview = null;
     }
 
-    if (root.active && root.needsSpectrum) {
-      SpectrumService.registerComponent("lockscreen");
-    } else {
-      SpectrumService.unregisterComponent("lockscreen");
-    }
-
     if (root.active) {
       LockKeysService.registerComponent("lockscreen");
     } else {
@@ -59,12 +53,9 @@ Loader {
     }
   }
 
-  onNeedsSpectrumChanged: {
-    if (root.needsSpectrum) {
-      SpectrumService.registerComponent("lockscreen");
-    } else {
-      SpectrumService.unregisterComponent("lockscreen");
-    }
+  SpectrumDemand {
+    label: "lockscreen"
+    needed: root.needsSpectrum
   }
 
   Component.onCompleted: {
@@ -73,7 +64,6 @@ Loader {
 
   Component.onDestruction: {
     InputMethodService.exitSecureMode();
-    SpectrumService.unregisterComponent("lockscreen");
     LockKeysService.unregisterComponent("lockscreen");
   }
 
