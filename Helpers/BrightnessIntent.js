@@ -43,3 +43,14 @@ function settleWrite(state, write) {
     state.writing = null;
     return true;
 }
+
+// Forget an unsent request, for example because it was meant for another device.
+function discard(state) {
+    state.pending = null;
+    state.serial++;
+}
+
+// A reading may only be shown if nothing was requested since it was taken.
+function idle(state) {
+    return !state.pending && !state.writing;
+}

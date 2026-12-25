@@ -3,8 +3,9 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/BrightnessBackend.js" as Backend
 import "../../Helpers/BrightnessIntent.js" as Intent
-import "../../Helpers/OwnedProcess.js" as OwnedProcess
+import "../../Helpers" as Helpers
 import qs.Commons
 
 Singleton {
@@ -180,11 +181,6 @@ Singleton {
     }
     function onBacklightDeviceMappingsChanged() {
       scanBacklightDevices();
-      for (var i = 0; i < monitors.length; i++) {
-        var m = monitors[i];
-        if (m && !m.isDdc && !m.isAppleDisplay)
-          m.initBrightness();
-      }
     }
   }
 
@@ -269,6 +265,7 @@ Singleton {
     readonly property string busNum: root.ddcMonitors.find(m => m.connector === modelData.name)?.busNum ?? ""
     readonly property bool isAppleDisplay: root.appleDisplayPresent && modelData.model.startsWith("StudioDisplay")
     readonly property string method: isAppleDisplay ? "apple" : (isDdc ? "ddcutil" : "internal")
+    readonly property string backendKey: Backend.key(method, busNum, root.getMappedBacklightDevice(modelData.name))
 
     // Check if brightness control is available for this monitor
     readonly property bool brightnessControlAvailable: {
@@ -291,76 +288,108 @@ Singleton {
     property string brightnessPath: ""
     property string maxBrightnessPath: ""
     property int maxBrightness: 100
-    property bool initInProgress: false
+    readonly property bool initInProgress: !_probed
+    // Counts the ways this display has been controlled. Readings and requests
+    // from before a change belong to the old way and are dropped.
+    property int backendEpoch: 0
+    property bool _ready: false
+    property bool _probed: false
+    property bool _readWanted: false
+
+    readonly property Helpers.BoundedProcess reader: Helpers.BoundedProcess {}
+    readonly property Helpers.BoundedProcess writer: Helpers.BoundedProcess {}
 
     // Signal for brightness changes
     signal brightnessUpdated(real newBrightness)
 
-    // Execute a system command to get the current brightness value directly
-    readonly property Process refreshProc: Process {
-      stdout: StdioCollector {
-        onStreamFinished: {
-          var dataText = text.trim();
-          if (dataText === "") {
-            return;
-          }
+    function currentBackend(): var {
+      return {
+        epoch: backendEpoch,
+        method: method,
+        bus: busNum,
+        mapped: root.getMappedBacklightDevice(modelData.name),
+        device: backlightDevice
+      };
+    }
 
-          var newBrightness = NaN;
+    function useDevice(device: string): void {
+      backlightDevice = device;
+      brightnessPath = device !== "" ? device + "/brightness" : "";
+      maxBrightnessPath = device !== "" ? device + "/max_brightness" : "";
+    }
 
-          if (monitor.isAppleDisplay) {
-            // Apple display format: single integer (0-101)
-            var val = parseInt(dataText);
-            if (!isNaN(val)) {
-              newBrightness = val / 101;
-            }
-          } else if (monitor.isDdc) {
-            // DDC format: "VCP 10 C 100 100" (space-separated)
-            var parts = dataText.split(" ");
-            if (parts.length >= 4) {
-              var current = parseInt(parts[3]);
-              var max = parseInt(parts[4]);
-              if (!isNaN(current) && !isNaN(max) && max > 0) {
-                monitor.maxBrightness = max;
-                newBrightness = current / max;
-              }
-            }
-          } else {
-            // Internal display format: two lines (current\nmax)
-            var lines = dataText.split("\n");
-            if (lines.length >= 2) {
-              var current = parseInt(lines[0].trim());
-              var max = parseInt(lines[1].trim());
-              if (!isNaN(current) && !isNaN(max) && max > 0) {
-                newBrightness = current / max;
-              }
-            }
-          }
+    // Start over with the current way of controlling this display. A write that
+    // is already running finishes first; it cannot be redirected or undone.
+    function changeBackend(): void {
+      backendEpoch++;
+      timer.stop();
+      Intent.discard(intent);
+      commandError = "";
+      // Only a reading from before the change is stopped; the new one follows it.
+      const reading = reader.running;
+      findDevice();
+      if (reading)
+        reader.stop("The display is controlled another way now");
+    }
 
-          // Update if we got a valid brightness value
-          if (!isNaN(newBrightness) && (Math.abs(newBrightness - monitor.brightness) > 0.001 || monitor.brightness === 0)) {
-            monitor.brightness = newBrightness;
-            monitor.brightnessUpdated(monitor.brightness);
-            root.monitorBrightnessChanged(monitor, monitor.brightness);
-            Logger.d("Brightness", "Refreshed brightness from system:", monitor.modelData.name, monitor.brightness);
-          }
-        }
-      }
+    function findDevice(): void {
+      _probed = false;
+      maxBrightness = 100;
+      useDevice("");
+      refreshBrightnessFromSystem();
     }
 
     // Function to actively refresh the brightness from system
-    function refreshBrightnessFromSystem() {
-      if (!monitor.isDdc && !monitor.isAppleDisplay) {
-        // For internal displays, query the system directly
-        refreshProc.command = ["sh", "-c", "cat " + monitor.brightnessPath + " && " + "cat " + monitor.maxBrightnessPath];
-        refreshProc.running = true;
-      } else if (monitor.isDdc && monitor.busNum !== "") {
-        // For DDC displays, get the current value
-        refreshProc.command = ["ddcutil", "-b", monitor.busNum, "--enable-dynamic-sleep", "--sleep-multiplier=0.05", "getvcp", "10", "--brief"];
-        refreshProc.running = true;
-      } else if (monitor.isAppleDisplay) {
-        // For Apple displays, get the current value
-        refreshProc.command = ["asdbctl", "get"];
-        refreshProc.running = true;
+    function refreshBrightnessFromSystem(): void {
+      const probing = !_probed;
+      const settled = Intent.idle(intent);
+      // Requests made meanwhile are covered by one more reading afterwards.
+      _readWanted = reader.running || (!probing && !settled);
+      if (_readWanted)
+        return;
+      const backend = currentBackend();
+      const serial = intent.serial;
+      const command = probing ? Backend.probeCommand(backend) : Backend.readCommand(backend);
+      if (command)
+        reader.run(command, result => finishReading(backend, probing, settled ? serial : -1, result));
+      else
+        finishReading(backend, probing, -1, null);
+    }
+
+    function finishReading(backend, probing, serial, result): void {
+      if (backend.epoch === backendEpoch) {
+        const parse = probing ? Backend.parseProbe : Backend.parseReading;
+        const reading = result?.success ? parse(backend, result.stdout) : null;
+        if (probing) {
+          _probed = true;
+          useDevice(reading?.device ?? "");
+        }
+        if (reading) {
+          maxBrightness = reading.maximum;
+          if (serial === intent.serial && Intent.idle(intent))
+            showReading(reading.value, probing);
+          else
+            _readWanted = true;
+        } else if (!probing && backend.method === "internal") {
+          // The backlight is gone. Look for one again.
+          findDevice();
+          return;
+        }
+      }
+      sendLatest();
+      if (_readWanted)
+        refreshBrightnessFromSystem();
+    }
+
+    function showReading(value: real, first: bool): void {
+      if (first) {
+        brightness = value;
+        Logger.d("Brightness", "First brightness reading:", modelData.name, method, value);
+      } else if (Math.abs(value - brightness) > 0.001 || brightness === 0) {
+        brightness = value;
+        brightnessUpdated(brightness);
+        root.monitorBrightnessChanged(monitor, brightness);
+        Logger.d("Brightness", "Refreshed brightness from system:", modelData.name, brightness);
       }
     }
 
@@ -376,64 +405,6 @@ Singleton {
         Qt.callLater(() => {
           monitor.refreshBrightnessFromSystem();
         });
-      }
-    }
-
-    // Initialize brightness
-    readonly property Process initProc: Process {
-      stdout: StdioCollector {
-        onStreamFinished: {
-          var dataText = text.trim();
-          if (dataText === "") {
-            return;
-          }
-
-          //Logger.i("Brightness", "Raw brightness data for", monitor.modelData.name + ":", dataText)
-          if (monitor.isAppleDisplay) {
-            var val = parseInt(dataText);
-            if (!isNaN(val)) {
-              monitor.brightness = val / 101;
-              Logger.d("Brightness", "Apple display brightness:", monitor.brightness);
-            }
-          } else if (monitor.isDdc) {
-            var parts = dataText.split(" ");
-            if (parts.length >= 4) {
-              var current = parseInt(parts[3]);
-              var max = parseInt(parts[4]);
-              if (!isNaN(current) && !isNaN(max) && max > 0) {
-                monitor.maxBrightness = max;
-                monitor.brightness = current / max;
-                Logger.d("Brightness", "DDC brightness:", current + "/" + max + " =", monitor.brightness);
-              }
-            }
-          } else {
-            // Internal backlight - parse the response which includes device path
-            var lines = dataText.split("\n");
-            if (lines.length >= 3) {
-              monitor.backlightDevice = lines[0];
-              monitor.brightnessPath = monitor.backlightDevice + "/brightness";
-              monitor.maxBrightnessPath = monitor.backlightDevice + "/max_brightness";
-
-              var current = parseInt(lines[1]);
-              var max = parseInt(lines[2]);
-              if (!isNaN(current) && !isNaN(max) && max > 0) {
-                monitor.maxBrightness = max;
-                monitor.brightness = current / max;
-                Logger.d("Brightness", "Internal brightness:", current + "/" + max + " =", monitor.brightness);
-                Logger.d("Brightness", "Using backlight device:", monitor.backlightDevice);
-              }
-            } else {
-              monitor.backlightDevice = "";
-              monitor.brightnessPath = "";
-              monitor.maxBrightnessPath = "";
-            }
-          }
-
-          monitor.initInProgress = false;
-        }
-      }
-      onExited: exitCode => {
-        monitor.initInProgress = false;
       }
     }
 
@@ -484,61 +455,43 @@ Singleton {
       root.monitorBrightnessChanged(monitor, monitor.brightness);
     }
 
-    function writeCommand(value: real): var {
-      const percent = Math.round(value * 100);
-      if (isAppleDisplay)
-        return ["asdbctl", "set", String(percent)];
-      if (isDdc)
-        return busNum === "" ? null : ["ddcutil", "-b", busNum, "--noverify", "--async", "--enable-dynamic-sleep", "--sleep-multiplier=0.05", "setvcp", "10", String(Math.round(value * monitor.maxBrightness))];
-      const device = root.getBacklightDeviceName(monitor.backlightDevice);
-      return ["brightnessctl"].concat(device !== "" ? ["-d", device] : [], ["s", percent + "%"], Settings.data.brightness.enforceMinimum ? ["-n"] : []);
-    }
-
     function sendLatest(): void {
+      // The first reading finds the device and its range.
+      if (!_probed || writer.running)
+        return;
       const write = Intent.takeReadyWrite(intent);
       if (!write)
         return;
-      const command = writeCommand(write.value);
-      if (!command) {
-        settleWrite(write, "No brightness control for this display");
-        return;
-      }
-      OwnedProcess.run(monitor, command, null, result => settleWrite(write, result.error));
+      const epoch = backendEpoch;
+      const command = Backend.writeCommand(currentBackend(), write.value, maxBrightness, Settings.data.brightness.enforceMinimum);
+      if (command)
+        writer.run(command, result => settleWrite(write, epoch, result.error));
+      else
+        settleWrite(write, epoch, "No brightness control for this display");
     }
 
     // Every way a command can end comes here, so none can block the next one.
-    function settleWrite(write, error): void {
+    function settleWrite(write, epoch: int, error: string): void {
       if (!Intent.settleWrite(intent, write))
         return;
-      commandError = error;
-      if (error)
-        Logger.w("Brightness", "Could not set brightness for", monitor.modelData.name + ":", error);
-      sendLatest();
-    }
-
-    function initBrightness(): void {
-      monitor.initInProgress = true;
-      if (isAppleDisplay) {
-        initProc.command = ["asdbctl", "get"];
-        initProc.running = true;
-      } else if (isDdc && busNum !== "") {
-        initProc.command = ["ddcutil", "-b", busNum, "--enable-dynamic-sleep", "--sleep-multiplier=0.05", "getvcp", "10", "--brief"];
-        initProc.running = true;
-      } else if (!isDdc) {
-        // Internal backlight: first try explicit output mapping, then fall back to first available.
-        var preferredDevicePath = root.getMappedBacklightDevice(modelData.name);
-        var probeScript = ["preferred=\"$1\"", "if [ -n \"$preferred\" ] && [ ! -d \"$preferred\" ]; then preferred=\"/sys/class/backlight/$preferred\"; fi", "selected=\"\"",
-                           "if [ -n \"$preferred\" ] && [ -f \"$preferred/brightness\" ] && [ -f \"$preferred/max_brightness\" ]; then selected=\"$preferred\"; else for dev in /sys/class/backlight/*; do if [ -f \"$dev/brightness\" ] && [ -f \"$dev/max_brightness\" ]; then selected=\"$dev\"; break; fi; done; fi",
-                           "if [ -n \"$selected\" ]; then echo \"$selected\"; cat \"$selected/brightness\"; cat \"$selected/max_brightness\"; fi"].join("; ");
-        initProc.command = ["sh", "-c", probeScript, "sh", preferredDevicePath];
-        initProc.running = true;
-      } else {
-        monitor.initInProgress = false;
+      if (epoch === backendEpoch) {
+        commandError = error;
+        if (error) {
+          Logger.w("Brightness", "Could not set brightness for", monitor.modelData.name + ":", error);
+          // The control shows a value the device never took.
+          _readWanted = true;
+        }
       }
+      sendLatest();
+      if (_readWanted)
+        refreshBrightnessFromSystem();
     }
 
-    onBusNumChanged: initBrightness()
-    onIsDdcChanged: initBrightness()
-    Component.onCompleted: initBrightness()
+    onBackendKeyChanged: if (_ready)
+                           changeBackend()
+    Component.onCompleted: {
+      _ready = true;
+      changeBackend();
+    }
   }
 }

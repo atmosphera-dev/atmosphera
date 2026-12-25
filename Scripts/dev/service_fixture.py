@@ -141,13 +141,14 @@ def service_fixture(name):
             fixture.stop()
 
 
-def probe(functions, imports=''):
+def probe(functions, imports='', objects=''):
     return f'''import QtQuick
 import Quickshell
 import Quickshell.Io
 {imports}
 ShellRoot {{
   id: probe
+{objects}
   IpcHandler {{
     target: "fixture"
     function ping(): string {{ return "pong"; }}
