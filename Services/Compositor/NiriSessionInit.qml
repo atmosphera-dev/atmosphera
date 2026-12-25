@@ -82,13 +82,14 @@ Singleton {
     });
   }
 
-  function _generate(environment, snippets, excludeI18n, complete, requiredSnippet, afterAccepted) {
+  function _generate(environment, snippets, excludeI18n, complete, requiredSnippet, afterAccepted, recover) {
     var terminal = false;
     let worker = null;
     let accepted = false;
     let committed = false;
     let awaitingCaller = false;
     let workerLost = false;
+    let publication = null;
     let problem = "";
     let skipped = {};
     function finish(success, error) {
@@ -126,13 +127,14 @@ Singleton {
     }
     // The worker ended without hearing the caller's outcome, so its files are not
     // what the caller settled on. That outcome stands: an empty error is a success
-    // even when niri cannot be brought in line with it now.
+    // even when niri cannot be brought in line with it now. Files that changed
+    // since the lost publication are kept.
     function republishSaved(error) {
       terminal = true;
       root._generate(environment, root._savedSnippets(), false, function (success, failure) {
         const unapplied = success ? "" : "The saved niri config is not applied yet: " + failure;
         complete(!error, [error, unapplied].filter(text => text !== "").join("; "));
-      });
+      }, "", null, publication);
     }
     function restoreActivatedConfig(report) {
       if (!accepted || !report.hasWrapper) {
@@ -157,6 +159,7 @@ Singleton {
         restoreActivatedConfig(report);
       } else if (report.event === "published") {
         skipped = report.skipped;
+        publication = report.publication;
         root._bridge.activate(root.sessionConfig, function (success, error) {
           if (terminal)
             return;
@@ -189,6 +192,8 @@ Singleton {
           command.push("--required-snippet=" + requiredSnippet);
         if (excludeI18n)
           command.push("--exclude-i18n");
+        if (recover)
+          command.push("--recover=" + JSON.stringify(recover));
         worker = OwnedProcess.open(root, command, receive, workerExited);
       } catch (error) {
         finish(false, "Session preparation failed: " + error);

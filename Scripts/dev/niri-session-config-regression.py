@@ -595,6 +595,105 @@ fi
                 output, error = worker.communicate('done\n', timeout=30)
                 self.assertEqual(worker.returncode, 0, output + error)
 
+    def edit_during_handoff(self, file, kind):
+        """Change a managed file as its user would; return where the edit is."""
+        edit = b'// Edited by the user\nprefer-no-csd\n'
+        target = file
+        if kind == 'link':
+            target = self.home / f'dotfiles-{file.name}'
+            file.unlink()
+            file.symlink_to(target)
+        target.write_bytes(edit)
+        return target, edit
+
+    def test_refused_handoff_keeps_a_newer_baseline(self):
+        self.base.write_text('prefer-no-csd\n')
+        (self.snippets / 'saved.kdl').write_text('prefer-no-csd\n')
+        legacy = self.niri / 'atmosphera-i18n.kdl'
+        for replaced in (True, False):
+            for kind in ('edit', 'link'):
+                for retiring in (False, True):
+                    with self.subTest(replaced=replaced, kind=kind, retiring=retiring):
+                        self.baseline.unlink(missing_ok=True)
+                        self.baseline_source.write_text('prefer-no-csd\n')
+                        if retiring:
+                            legacy.write_text('prefer-no-csd\n')
+                        self.assert_ok(self.generate())
+                        if replaced:
+                            self.baseline_source.write_text('hotkey-overlay { skip-at-startup; }\n')
+                        if not retiring:
+                            self.wrapper.unlink()
+                        worker = self.open_handoff(self.candidate(), '--saved-snippet=saved.kdl',
+                                                   *(['--exclude-i18n'] if retiring else []))
+                        self.event(worker, 'published')
+                        target, edit = self.edit_during_handoff(self.baseline, kind)
+                        legacy.unlink(missing_ok=True)
+                        output, error = worker.communicate('rollback\ndone\n', timeout=30)
+                        self.assertEqual(target.read_bytes(), edit, output + error)
+                        self.assertEqual(self.baseline.is_symlink(), kind == 'link')
+                        self.assertEqual(worker.returncode, 0, output + error)
+                        self.assertIn('preserved', output)
+                        self.assertIn('"hasWrapper": true', output)
+                        wrapper = self.wrapper.read_text()
+                        self.assertIn('saved.kdl', wrapper)
+                        self.assertNotIn('candidate.kdl', wrapper)
+                        self.assert_valid()
+
+    def test_retargeted_wrapper_is_not_reported_as_restored(self):
+        self.base.write_text('prefer-no-csd\n')
+        first, second = self.home / 'first.kdl', self.home / 'second.kdl'
+        first.write_text('// First\n')
+        self.wrapper.symlink_to(first)
+        self.assert_ok(self.generate())
+        previous = first.read_bytes()
+        worker = self.open_handoff(self.candidate())
+        self.event(worker, 'published')
+        self.assertNotEqual(first.read_bytes(), previous)
+        second.write_text('// Second\n')
+        self.wrapper.unlink()
+        self.wrapper.symlink_to(second)
+        self.answer(worker, 'rollback')
+        self.event(worker, 'preserved')
+        self.assertFalse(self.event(worker, 'restored')['hasWrapper'])
+        worker.communicate('done\n', timeout=30)
+        self.assertEqual(first.read_bytes(), previous)
+        self.assertEqual(second.read_text(), '// Second\n')
+
+    def test_recovery_replaces_only_the_lost_publication(self):
+        self.base.write_text('prefer-no-csd\n')
+        (self.snippets / 'saved.kdl').write_text('prefer-no-csd\n')
+        for prior in (True, False):
+            for lost in ('stopped', 'killed'):
+                for file, kind in ((None, ''), (self.baseline, 'edit'), (self.baseline, 'link'),
+                                   (self.wrapper, 'edit'), (self.wrapper, 'link')):
+                    with self.subTest(prior=prior, lost=lost, file=file and file.name, kind=kind):
+                        for path in (self.baseline, self.wrapper):
+                            path.unlink(missing_ok=True)
+                        self.baseline_source.write_text('prefer-no-csd\n')
+                        if prior:
+                            self.assert_ok(self.generate())
+                        self.baseline_source.write_text('hotkey-overlay { skip-at-startup; }\n')
+                        worker = self.open_handoff(self.candidate())
+                        publication = self.event(worker, 'published').get('publication')
+                        if file:
+                            target, edit = self.edit_during_handoff(file, kind)
+                        worker.terminate() if lost == 'stopped' else worker.kill()
+                        worker.communicate(timeout=30)
+                        recover = [f'--recover={json.dumps(publication)}'] if publication else []
+                        result = self.generate('--enabled-snippet=saved.kdl', *recover)
+                        if file:
+                            self.assertEqual(target.read_bytes(), edit, result.stdout + result.stderr)
+                            self.assertEqual(file.is_symlink(), kind == 'link')
+                        if file == self.wrapper:
+                            self.assertIn('the newer file was kept', result.stderr)
+                            continue
+                        self.assert_ok(result)
+                        self.assertIn('saved.kdl', self.wrapper.read_text())
+                        self.assertNotIn('candidate.kdl', self.wrapper.read_text())
+                        if not file:
+                            self.assertEqual(self.baseline.read_bytes(), self.baseline_source.read_bytes())
+                        self.assert_valid()
+
     def test_cancellation_after_each_replacement_restores_own_files(self):
         # Stop the worker the moment a managed file has been replaced.
         driver = """

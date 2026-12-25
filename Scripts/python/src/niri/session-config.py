@@ -4,6 +4,7 @@ import argparse
 from contextlib import contextmanager
 from copy import copy
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -124,6 +125,12 @@ def wrapper_target(destination):
     if destination.is_symlink() and not target.is_file():
         raise ConfigError(f'Generated config link must point to an existing regular file: {destination}')
     return target
+
+
+def managed_baseline(baseline, template):
+    """The file to write; a link to the installed template is itself replaced."""
+    linked = wrapper_target(baseline)
+    return baseline if same_path(linked, template) else linked
 
 
 def user_base(destination, configured, previous):
@@ -409,50 +416,92 @@ def cancellation_deferred():
         signal.pthread_sigmask(signal.SIG_SETMASK, previous)
 
 
-class Publication:
-    """The files one operation replaced, so undoing it never touches newer ones."""
+def content_digest(observed):
+    """Name a file's content, so a later process can recognize it."""
+    if observed is None:
+        return None
+    kind = 'link' if stat.S_ISLNK(observed[2]) else 'file'
+    return f'{kind}:{hashlib.sha256(observed[-1]).hexdigest()}'
 
-    def __init__(self):
-        self.replaced = []
-        self.settled = False  # Its outcome is decided; a later failure must not undo it.
 
-    def replace(self, path, content, previous, default_mode):
-        """Atomically replace a file, preserving its existing mode."""
-        regular = previous is not None and stat.S_ISREG(previous[2])
-        if regular and previous[-1] == content:
+class ManagedFile:
+    """One generated file: where it is, what was there and what replaces it."""
+
+    def __init__(self, locate, previous, content, default_mode, kept=False):
+        self.locate = locate  # The path can be a link that someone points elsewhere.
+        self.path = locate()
+        self.previous = previous
+        self.content = content
+        self.default_mode = default_mode
+        self.kept = kept  # Someone else's newer content: use it, never replace it.
+        self.written = False
+
+    def publish(self):
+        """Atomically replace the file, preserving its existing mode."""
+        regular = self.previous is not None and stat.S_ISREG(self.previous[2])
+        if self.kept or (regular and self.previous[-1] == self.content):
             return
         with cancellation_deferred():
-            self.replaced.append((path, previous, content))
-            write_regular(path, content, stat.S_IMODE(previous[2]) if regular else default_mode)
+            self.written = True
+            write_regular(self.path, self.content, stat.S_IMODE(self.previous[2]) if regular else self.default_mode)
 
-    def newer_files(self):
-        """Replaced files that now hold neither our bytes nor the earlier file."""
-        newer = []
-        for path, previous, content in self.replaced:
-            try:
-                current = observed_file(path, link_ok=True)
-            except ConfigError:
-                newer.append(path)
-                continue
-            if current != previous and not holds_bytes(current, content):
-                newer.append(path)
-        return newer
+    def holds_content(self):
+        try:
+            current = observed_file(self.path, link_ok=True)
+        except (ConfigError, OSError):
+            return False
+        return current is not None and stat.S_ISREG(current[2]) and current[-1] == self.content
+
+    def is_newer(self):
+        """Whether someone else changed the file or where it is since we read it."""
+        try:
+            return self.locate() != self.path or (
+                observed_file(self.path, link_ok=True) != self.previous and not self.holds_content())
+        except (ConfigError, OSError):
+            return True
+
+    def identity(self):
+        """What a recovery may replace; nothing when the file is not ours."""
+        ours = [] if self.kept or self.is_newer() else [
+            content_digest(self.previous), f'file:{hashlib.sha256(self.content).hexdigest()}']
+        return dict(path=str(self.path), digests=ours)
+
+
+def is_foreign(identity, path, observed):
+    """Whether a file changed since the publication that recorded this identity."""
+    return identity is not None and observed is not None and (
+        identity['path'] != str(path) or content_digest(observed) not in identity['digests'])
+
+
+class Publication:
+    """The files of one operation, so undoing it never touches newer ones."""
+
+    def __init__(self, baseline, wrapper):
+        self.baseline = baseline
+        self.wrapper = wrapper
+        self.settled = False  # Its outcome is decided; a later failure must not undo it.
+
+    def publish(self):
+        self.baseline.publish()
+        self.wrapper.publish()
+
+    def has_newer_files(self):
+        return self.baseline.is_newer() or self.wrapper.is_newer()
+
+    def identity(self):
+        return dict(baseline=self.baseline.identity(), wrapper=self.wrapper.identity())
 
     def rollback(self):
         if self.settled:
             return
         with cancellation_deferred():
-            newer = self.newer_files()
-            for path, previous, content in reversed(self.replaced):
-                if path in newer or not holds_bytes(observed_file(path, link_ok=True), content):
+            newer = self.has_newer_files()
+            for file in (self.wrapper, self.baseline):
+                if not file.written or not file.holds_content():
                     continue
-                if previous is None and newer:
+                if file.previous is None and newer:
                     continue  # A newer wrapper may include the baseline we created.
-                restore_file(path, previous)
-
-
-def holds_bytes(observed, content):
-    return observed is not None and stat.S_ISREG(observed[2]) and observed[-1] == content
+                restore_file(file.path, file.previous)
 
 
 def write_regular(path, content, mode):
@@ -640,10 +689,10 @@ def handoff_answer():
     return sys.stdin.readline().strip()
 
 
-def restore_prior_wrapper(args, destination, target, publication, previous):
+def restore_prior_wrapper(args, destination, target, publication):
     """Leave a wrapper that niri can load again after the caller refused ours."""
     legacy_removed = args.exclude_i18n and not (destination.parent / 'atmosphera-i18n.kdl').is_file()
-    if target in publication.newer_files() or (previous is not None and not legacy_removed):
+    if publication.wrapper.is_newer() or (publication.wrapper.previous is not None and not legacy_removed):
         publication.rollback()
         return
     # There is no earlier wrapper to return to, or it names the removed legacy
@@ -652,25 +701,28 @@ def restore_prior_wrapper(args, destination, target, publication, previous):
     fallback.exclude_i18n = fallback.handoff = False
     fallback.enabled_snippet, fallback.required_snippet = args.saved_snippet, None
     fallback.skip_invalid_snippets = True
+    fallback.recover = publication.identity()
     publication.settled = legacy_removed  # If this fails, keep the wrapper without the removed layer.
     generate_locked(fallback, destination, target)
 
 
-def settle_handoff(args, destination, target, publication, previous, skipped):
+def settle_handoff(args, destination, target, publication, skipped):
     # A caller retiring the legacy i18n layer may be removing the file from here
     # on. Without its answer, the wrapper that does not include the file stays.
     publication.settled = args.exclude_i18n
-    send_handoff('published', skipped=skipped)
+    send_handoff('published', skipped=skipped, publication=publication.identity())
     answer = handoff_answer()
     if answer not in ('commit', 'rollback'):
         raise ConfigError('Niri configuration handoff ended before it was confirmed')
     publication.settled = answer == 'commit'
-    if publication.newer_files():
+    if publication.has_newer_files():
         send_handoff('preserved', message='The niri config changed before the handoff settled; the newer files were kept')
     if answer == 'rollback':
-        restore_prior_wrapper(args, destination, target, publication, previous)
+        ours = not publication.wrapper.is_newer()
+        restore_prior_wrapper(args, destination, target, publication)
         publication.settled = True
-        send_handoff('restored', hasWrapper=target.is_file())
+        # Only a wrapper this operation restored may be activated again.
+        send_handoff('restored', hasWrapper=ours and target.is_file())
         handoff_answer()  # Retain ownership while the caller reactivates the prior wrapper.
 
 
@@ -707,20 +759,24 @@ def generate_locked(args, destination, target):
     if not have_base and (base != directory / 'config.kdl' or configured == base):
         raise ConfigError(f'Niri base config does not exist: {base}')
 
+    earlier = args.recover or {}
+    if is_foreign(earlier.get('wrapper'), target, previous):
+        raise ConfigError(f'{destination.name} changed since Atmosphera published it; the newer file was kept')
+
     baseline = directory / 'atmosphera.kdl'
-    linked_target = wrapper_target(baseline)
-    aliases_template = same_path(linked_target, args.baseline)
-    baseline_target = baseline if aliases_template else linked_target
+    baseline_target = managed_baseline(baseline, args.baseline)
     if any(same_path(baseline, path) for path in (base, destination)) or same_path(destination, args.baseline):
         raise ConfigError(f'Managed files alias the user base, one another or the installed template: {baseline}')
     if baseline == args.baseline.resolve():
         raise ConfigError(f'Cannot replace the installed template: {baseline}')
-    previous_baseline = observed_file(baseline_target, link_ok=aliases_template)
+    previous_baseline = observed_file(baseline_target, link_ok=baseline_target == baseline)
+    keep_baseline = is_foreign(earlier.get('baseline'), baseline_target, previous_baseline)
     route = enrolled_systemd_route() if args.systemd_route == 'auto' else args.systemd_route
     if route == 'unknown':
         print('Systemd did not answer; keeping the current way the shell starts.', file=sys.stderr)
     strip_spawn = select_strip_spawn(route, previous_baseline)
-    rendered_baseline = render_baseline(args.baseline.read_bytes(), strip_spawn)
+    rendered_baseline = (baseline.read_bytes() if keep_baseline
+                         else render_baseline(args.baseline.read_bytes(), strip_spawn))
     enabled = args.enabled_snippet
     if args.setup:
         profile = settings_profile()
@@ -737,17 +793,20 @@ def generate_locked(args, destination, target):
     with systemd_enrollment(route):
         if wrapper_target(destination) != target or observed_file(target) != previous:
             raise ConfigError(f'The previous config changed during validation: {destination}')
-        if wrapper_target(baseline) != linked_target or observed_file(baseline_target, link_ok=aliases_template) != previous_baseline:
+        if (managed_baseline(baseline, args.baseline) != baseline_target
+                or observed_file(baseline_target, link_ok=baseline_target == baseline) != previous_baseline):
             raise ConfigError(f'The managed baseline changed during validation: {baseline}')
         validate_publication_inputs(seen, target, baseline_target)
-        publication = Publication()
+        publication = Publication(
+            ManagedFile(lambda: managed_baseline(baseline, args.baseline), previous_baseline, rendered_baseline, 0o644,
+                        kept=keep_baseline),
+            ManagedFile(lambda: wrapper_target(destination), previous, rendered, 0o600))
         try:
-            publication.replace(baseline_target, rendered_baseline, previous_baseline, 0o644)
-            publication.replace(target, rendered, previous, 0o600)
+            publication.publish()
             for snippet_id, reason in skipped.items():
                 print(f'Skipped niri snippet {snippet_id}: {reason}', file=sys.stderr)
             if args.handoff:
-                settle_handoff(args, destination, target, publication, previous, skipped)
+                settle_handoff(args, destination, target, publication, skipped)
         except BaseException:
             publication.rollback()
             raise
@@ -783,6 +842,8 @@ if __name__ == '__main__':
     parser.add_argument('--enabled-snippet', action='append', default=[])
     parser.add_argument('--saved-snippet', action='append', default=[],
                         help='the selection to return to when a handoff is refused')
+    parser.add_argument('--recover', type=json.loads, metavar='PUBLICATION',
+                        help='replace only files that an interrupted handoff published, as it reported them')
     parser.add_argument('--skip-invalid-snippets', action='store_true')
     parser.add_argument('--required-snippet')
     operation = parser.add_mutually_exclusive_group()

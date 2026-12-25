@@ -82,9 +82,15 @@ ShellRoot {
       wrapperCheck.running = true;
       return;
     }
+    if (phase === "late-edit") {
+      check(!success && error.includes("fixture-write-failed"), "late failure was not reported: " + error);
+      check(Receipt.loads === 11, "saved selection was not restored around the edit");
+      wrapperCheck.running = true;
+      return;
+    }
     check(phase === "no-wrapper", "unexpected phase " + phase);
     check(!success && error.includes("fixture-write-failed"), "failed save was acknowledged: " + error);
-    check(Receipt.loads === 11, "the saved selection was not reactivated without a prior wrapper");
+    check(Receipt.loads === 13, "the saved selection was not reactivated without a prior wrapper");
     wrapperCheck.running = true;
   }
 
@@ -94,6 +100,10 @@ ShellRoot {
       Receipt.failSave = true;
       NiriSnippetsService.reset(receive);
     } else if (phase === "late-failure") {
+      phase = "late-edit";
+      Receipt.editBaseline = true;
+      NiriSnippetsService.reset(receive);
+    } else if (phase === "late-edit") {
       phase = "no-wrapper";
       Receipt.loseWorker = false;
       removeWrapper.running = true;
@@ -103,12 +113,13 @@ ShellRoot {
     }
   }
 
-  // After each late case, the wrapper on disk has the saved selection.
+  // After each late case, the wrapper on disk has the saved selection, and an
+  // edit made while the save was pending is still there.
   Process {
     id: wrapperCheck
-    command: ["grep", "-Fq", "luch-picker.kdl", NiriSessionInit.sessionConfig]
+    command: ["sh", "-c", "grep -Fq luch-picker.kdl \\"$1\\" && { [ \\"$3\\" != late-edit ] || grep -Fq 'Edited by the user' \\"$2\\"; }", "check", NiriSessionInit.sessionConfig, NiriSessionInit.niriDir + "/atmosphera.kdl", root.phase]
     onExited: (code, status) => {
-      root.check(code === 0 && status === 0, "wrapper differs from the saved selection after " + root.phase);
+      root.check(code === 0 && status === 0, "files differ from the saved selection or the edit after " + root.phase);
       root.nextLateCase();
     }
   }
@@ -166,14 +177,18 @@ SETTINGS = r'''readonly property var data: ({
   compositor: { niri: niri }, bindings: { environment: "none" }
 })
 property QtObject values: QtObject { id: niri; property var enabledSnippets: [] }
-// Hold the save until the worker is gone when the case asks for that.
+// Hold the save until the shell has handled the worker's exit when the case asks for that.
 property var held: null
-property Process stopWorker: Process {
-  command: ["sh", "-c", "pkill -TERM -f -- \"--directory $1\"; while pgrep -f -- \"--directory $1\" >/dev/null; do sleep 0.05; done", "stop-worker", Quickshell.env("XDG_CONFIG_HOME") + "/niri"]
-  onExited: settleHeld.start()
+property int workerExits: Receipt.workerExits
+onWorkerExitsChanged: {
+  const save = held;
+  held = null;
+  if (save)
+    save();
 }
-// The shell must observe the worker's exit before the save answers.
-property Timer settleHeld: Timer { interval: 500; onTriggered: { const save = held; held = null; save(); } }
+property Process stopWorker: Process {
+  command: ["sh", "-c", "[ \"$2\" != true ] || echo '// Edited by the user' >> \"$1/atmosphera.kdl\"; pkill -TERM -f -- \"--directory $1\"", "stop-worker", Quickshell.env("XDG_CONFIG_HOME") + "/niri", String(Receipt.editBaseline)]
+}
 function afterWorker(save) {
   if (!Receipt.loseWorker) {
     Qt.callLater(save);
@@ -252,7 +267,18 @@ class ServiceTest(unittest.TestCase):
 property int regenerations: 0
 property bool refuse: false
 property bool failSave: false
-property bool loseWorker: false''')
+property bool loseWorker: false
+property bool editBaseline: false
+property int workerExits: 0''')
+            # A stream is destroyed after its exit was handled.
+            stream = root / 'Helpers/OwnedProcessStream.qml'
+            stream.write_text(stream.read_text().replace('import Quickshell.Io\n', 'import Quickshell.Io\nimport qs.Commons\n')
+                              .replace('  id: root\n', '''  id: root
+  Component.onDestruction: {
+    if (root.command.join(" ").includes("session-config.py"))
+      Receipt.workerExits += 1;
+  }
+'''))
             singleton('Services/Keyboard/InputMethodBinds.qml', 'function regenerate() { Receipt.regenerations += 1; }')
             write('Services/Compositor/NiriSessionIpc.qml', BRIDGE)
             write('shell.qml', SHELL)
