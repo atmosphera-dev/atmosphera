@@ -23,84 +23,154 @@ var constants = {
     SQRT2: Math.SQRT2
 };
 
-// Safe evaluation function that handles advanced math
+// The names an expression may use. Functions list how many arguments they take.
+var expressionConstants = new Map([["pi", Math.PI], ["e", Math.E]]);
+var expressionFunctions = new Map([
+    ["sin", { min: 1, max: 1, apply: Math.sin }],
+    ["cos", { min: 1, max: 1, apply: Math.cos }],
+    ["tan", { min: 1, max: 1, apply: Math.tan }],
+    ["asin", { min: 1, max: 1, apply: Math.asin }],
+    ["acos", { min: 1, max: 1, apply: Math.acos }],
+    ["atan", { min: 1, max: 1, apply: Math.atan }],
+    ["atan2", { min: 2, max: 2, apply: Math.atan2 }],
+    ["sind", { min: 1, max: 1, apply: x => Math.sin(toRadians(x)) }],
+    ["cosd", { min: 1, max: 1, apply: x => Math.cos(toRadians(x)) }],
+    ["tand", { min: 1, max: 1, apply: x => Math.tan(toRadians(x)) }],
+    ["sinh", { min: 1, max: 1, apply: Math.sinh }],
+    ["cosh", { min: 1, max: 1, apply: Math.cosh }],
+    ["tanh", { min: 1, max: 1, apply: Math.tanh }],
+    ["asinh", { min: 1, max: 1, apply: Math.asinh }],
+    ["acosh", { min: 1, max: 1, apply: Math.acosh }],
+    ["atanh", { min: 1, max: 1, apply: Math.atanh }],
+    ["log", { min: 1, max: 1, apply: Math.log10 }],
+    ["ln", { min: 1, max: 1, apply: Math.log }],
+    ["exp", { min: 1, max: 1, apply: Math.exp }],
+    ["pow", { min: 2, max: 2, apply: Math.pow }],
+    ["sqrt", { min: 1, max: 1, apply: Math.sqrt }],
+    ["cbrt", { min: 1, max: 1, apply: Math.cbrt }],
+    ["abs", { min: 1, max: 1, apply: Math.abs }],
+    ["floor", { min: 1, max: 1, apply: Math.floor }],
+    ["ceil", { min: 1, max: 1, apply: Math.ceil }],
+    ["round", { min: 1, max: 1, apply: Math.round }],
+    ["trunc", { min: 1, max: 1, apply: Math.trunc }],
+    ["min", { min: 1, max: Infinity, apply: Math.min }],
+    ["max", { min: 1, max: Infinity, apply: Math.max }],
+    ["random", { min: 0, max: 0, apply: Math.random }]
+]);
+
+// [{type: "number" | "name" | "symbol", value}]. "**" is another way to write "^".
+function tokenize(expression) {
+    var tokens = [];
+    var rest = expression.toLowerCase().trim();
+    while (rest !== "") {
+        var match;
+        if ((match = /^(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?/.exec(rest)))
+            tokens.push({ type: "number", value: parseFloat(match[0]) });
+        else if ((match = /^[a-z][a-z0-9]*/.exec(rest)))
+            tokens.push({ type: "name", value: match[0] });
+        else if ((match = /^(?:\*\*|[-+*\/%^(),])/.exec(rest)))
+            tokens.push({ type: "symbol", value: match[0] === "**" ? "^" : match[0] });
+        else
+            throw new Error("Unexpected character");
+        rest = rest.slice(match[0].length).trim();
+    }
+    return tokens;
+}
+
+// Each parse function reads its part of cursor.tokens and returns its value.
+//   sum     = product (("+" | "-") product)*
+//   product = signed (("*" | "/" | "%") signed)*
+//   signed  = ("+" | "-") signed | power
+//   power   = primary ("^" signed)?
+//   primary = number | constant | function "(" arguments ")" | "(" sum ")"
+// So powers group from the right and bind tighter than a sign: -2^2 is -4.
+function takeSymbol(cursor, symbols) {
+    var token = cursor.tokens[cursor.position];
+    if (!token || token.type !== "symbol" || symbols.indexOf(token.value) === -1)
+        return "";
+    cursor.position++;
+    return token.value;
+}
+
+function expectSymbol(cursor, symbol) {
+    if (!takeSymbol(cursor, [symbol]))
+        throw new Error("Expected " + symbol);
+}
+
+function parseSum(cursor) {
+    var value = parseProduct(cursor);
+    var operator;
+    while ((operator = takeSymbol(cursor, ["+", "-"]))) {
+        var operand = parseProduct(cursor);
+        value = operator === "+" ? value + operand : value - operand;
+    }
+    return value;
+}
+
+function parseProduct(cursor) {
+    var value = parseSigned(cursor);
+    var operator;
+    while ((operator = takeSymbol(cursor, ["*", "/", "%"]))) {
+        var operand = parseSigned(cursor);
+        value = operator === "*" ? value * operand : operator === "/" ? value / operand : value % operand;
+    }
+    return value;
+}
+
+function parseSigned(cursor) {
+    var sign = takeSymbol(cursor, ["+", "-"]);
+    if (!sign)
+        return parsePower(cursor);
+    var value = parseSigned(cursor);
+    return sign === "-" ? -value : value;
+}
+
+function parsePower(cursor) {
+    var base = parsePrimary(cursor);
+    return takeSymbol(cursor, ["^"]) ? Math.pow(base, parseSigned(cursor)) : base;
+}
+
+function parsePrimary(cursor) {
+    if (takeSymbol(cursor, ["("])) {
+        var value = parseSum(cursor);
+        expectSymbol(cursor, ")");
+        return value;
+    }
+    var token = cursor.tokens[cursor.position++];
+    if (token && token.type === "number")
+        return token.value;
+    if (token && token.type === "name") {
+        if (expressionConstants.has(token.value))
+            return expressionConstants.get(token.value);
+        if (expressionFunctions.has(token.value))
+            return parseCall(cursor, expressionFunctions.get(token.value));
+    }
+    throw new Error("Expected a value");
+}
+
+function parseCall(cursor, definition) {
+    var values = [];
+    expectSymbol(cursor, "(");
+    if (!takeSymbol(cursor, [")"])) {
+        do {
+            values.push(parseSum(cursor));
+        } while (takeSymbol(cursor, [","]));
+        expectSymbol(cursor, ")");
+    }
+    if (values.length < definition.min || values.length > definition.max)
+        throw new Error("Wrong number of arguments");
+    return definition.apply.apply(null, values);
+}
+
+// Evaluate a whole expression to a finite number, or throw.
 function evaluate(expression) {
     try {
-        // Fixes decimal arithmetic
-        var cleanExpr = expression.replace(/\s+/g, '').toLowerCase();
-        
-        // Allows numbers (including decimals), basic operators, and explicitly permitted math terms only
-        var safeRegex = /^(\d*\.?\d+|[+\-*/()^%,]|sin|cos|tan|asin|acos|atan|atan2|sinh|cosh|tanh|asinh|acosh|atanh|log|ln|exp|pow|sqrt|cbrt|abs|floor|ceil|round|trunc|min|max|random|pi|e|sind|cosd|tand)+$/;
-
-        if (!safeRegex.test(cleanExpr)) {
-            throw new Error("Invalid characters or unauthorized functions in expression");
-        }
-
-        // Replace mathematical constants (Original Structure)
-        var processed = cleanExpr
-            .replace(/\bpi\b/gi, Math.PI)
-            .replace(/\be\b/gi, Math.E);
-
-        // Replace function calls with Math object equivalents
-        processed = processed
-            // Trigonometric functions
-            .replace(/\bsin\s*\(/g, 'Math.sin(')
-            .replace(/\bcos\s*\(/g, 'Math.cos(')
-            .replace(/\btan\s*\(/g, 'Math.tan(')
-            .replace(/\basin\s*\(/g, 'Math.asin(')
-            .replace(/\bacos\s*\(/g, 'Math.acos(')
-            .replace(/\batan\s*\(/g, 'Math.atan(')
-            .replace(/\batan2\s*\(/g, 'Math.atan2(')
-
-            // Hyperbolic functions
-            .replace(/\bsinh\s*\(/g, 'Math.sinh(')
-            .replace(/\bcosh\s*\(/g, 'Math.cosh(')
-            .replace(/\btanh\s*\(/g, 'Math.tanh(')
-            .replace(/\basinh\s*\(/g, 'Math.asinh(')
-            .replace(/\bacosh\s*\(/g, 'Math.acosh(')
-            .replace(/\batanh\s*\(/g, 'Math.atanh(')
-
-            // Logarithmic and exponential functions
-            .replace(/\blog\s*\(/g, 'Math.log10(')
-            .replace(/\bln\s*\(/g, 'Math.log(')
-            .replace(/\bexp\s*\(/g, 'Math.exp(')
-            .replace(/\bpow\s*\(/g, 'Math.pow(')
-
-            // Root functions
-            .replace(/\bsqrt\s*\(/g, 'Math.sqrt(')
-            .replace(/\bcbrt\s*\(/g, 'Math.cbrt(')
-
-            // Rounding and absolute
-            .replace(/\babs\s*\(/g, 'Math.abs(')
-            .replace(/\bfloor\s*\(/g, 'Math.floor(')
-            .replace(/\bceil\s*\(/g, 'Math.ceil(')
-            .replace(/\bround\s*\(/g, 'Math.round(')
-            .replace(/\btrunc\s*\(/g, 'Math.trunc(')
-
-            // Min/Max
-            .replace(/\bmin\s*\(/g, 'Math.min(')
-            .replace(/\bmax\s*\(/g, 'Math.max(')
-
-            // Random
-            .replace(/\brandom\s*\(\s*\)/g, 'Math.random()');
-
-        // Handle degree versions of trig functions
-        processed = processed
-            .replace(/\bsind\s*\(/g, '(function(x) { return Math.sin(' + (Math.PI / 180) + ' * x); })(')
-            .replace(/\bcosd\s*\(/g, '(function(x) { return Math.cos(' + (Math.PI / 180) + ' * x); })(')
-            .replace(/\btand\s*\(/g, '(function(x) { return Math.tan(' + (Math.PI / 180) + ' * x); })(');
-
-        // Handle ^ for exponentiation: convert 2^3 to Math.pow(2,3)
-        processed = processed.replace(/([\d.]+|\))\^([\d.]+|\([^)]*\))/g, 'Math.pow($1,$2)');
-
-        // Replacing eval() with a scoped function constructor
-        // This is safe because the strict whitelist guarantees only math reaches this point
-        var result = new Function('return ' + processed)();
-
-        if (!isFinite(result) || isNaN(result)) {
+        var cursor = { tokens: tokenize(expression), position: 0 };
+        var result = parseSum(cursor);
+        if (cursor.position !== cursor.tokens.length)
+            throw new Error("Unexpected text after the expression");
+        if (!isFinite(result))
             throw new Error("Invalid result");
-        }
-
         return result;
     } catch (error) {
         throw new Error("Evaluation failed: " + error.message);
