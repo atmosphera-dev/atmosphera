@@ -13,7 +13,7 @@ Singleton {
 
   readonly property var atmoColorContract: ({
                                               "properties": ["mPrimary", "mOnPrimary", "mSecondary", "mSurface", "mOnSurface", "mSurfaceVariant", "mOnSurfaceVariant", "mOutline", "mError"],
-                                              "functions": ["resolveColorKey", "resolveOnColorKey", "resolveColorKeyOptional", "adaptiveOpacity", "smartAlpha"]
+                                              "functions": ["resolveColorKey", "resolveOnColorKey", "resolveColorKeyOptional", "adaptiveOpacity", "effectiveOpacity", "smartAlpha"]
                                             })
 
   // `service` is whatever the CALLER's imports resolved the name to.

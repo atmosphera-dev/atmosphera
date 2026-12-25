@@ -428,6 +428,8 @@ Variants {
       id: panel
       screen: modelData
 
+      readonly property real surfaceAlpha: AtmoColor.effectiveOpacity(Settings.data.osd.backgroundOpacity)
+
       // Position configuration
       readonly property string location: Settings.data.osd?.location || "top_right"
       readonly property bool isTop: location === "top" || location.startsWith("top")
@@ -625,8 +627,8 @@ Variants {
           anchors.fill: parent
           anchors.margins: Style.marginM * 1.5
           radius: Style.radiusL
-          color: Qt.alpha(AtmoColor.mSurface, AtmoColor.adaptiveOpacity(Settings.data.osd.backgroundOpacity) || 1.0)
-          border.color: Qt.alpha(AtmoColor.mOutline, AtmoColor.adaptiveOpacity(Settings.data.osd.backgroundOpacity) || 1.0)
+          color: Qt.alpha(AtmoColor.mSurface, panel.surfaceAlpha)
+          border.color: Qt.alpha(AtmoColor.mOutline, panel.surfaceAlpha)
           border.width: {
             const bw = Math.max(2, Style.borderM);
             return bw % 2 === 0 ? bw : bw + 1;

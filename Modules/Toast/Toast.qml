@@ -20,6 +20,7 @@ Item {
 
   signal hidden
 
+  readonly property real surfaceAlpha: AtmoColor.effectiveOpacity(Settings.data.notifications.backgroundOpacity)
   readonly property bool isCompact: Settings.data.notifications?.density === "compact"
   readonly property int notificationWidth: Math.round((isCompact ? 320 : 440) * Style.uiScaleRatio)
   readonly property int shadowPadding: Style.shadowBlurMax + Style.marginL
@@ -97,7 +98,7 @@ Item {
     anchors.fill: parent
     anchors.margins: shadowPadding
     radius: Style.radiusL
-    color: Qt.alpha(AtmoColor.mSurface, AtmoColor.adaptiveOpacity(Settings.data.notifications.backgroundOpacity) || 1.0)
+    color: Qt.alpha(AtmoColor.mSurface, root.surfaceAlpha)
 
     // Colored border based on type
     border.width: Style.borderS
@@ -111,7 +112,7 @@ Item {
         baseColor = AtmoColor.mOutline;
         break;
       }
-      return Qt.alpha(baseColor, AtmoColor.adaptiveOpacity(Settings.data.notifications.backgroundOpacity) || 1.0);
+      return Qt.alpha(baseColor, root.surfaceAlpha);
     }
 
     // Progress bar
@@ -143,7 +144,7 @@ Item {
             baseColor = AtmoColor.mPrimary; // Match standard notification color
             break;
           }
-          return Qt.alpha(baseColor, AtmoColor.adaptiveOpacity(Settings.data.notifications.backgroundOpacity) || 1.0);
+          return Qt.alpha(baseColor, root.surfaceAlpha);
         }
       }
     }
