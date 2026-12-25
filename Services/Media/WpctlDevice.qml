@@ -6,8 +6,8 @@ import qs.Commons
 // Volume and mute of one default device, read and written with wpctl. One write
 // runs at a time; changes made meanwhile merge into one that follows it. A change
 // belongs to the device that was the default when it was accepted, and still goes
-// there when the default moves on. Every command is bounded, so a stalled one
-// cannot hold back a newer change.
+// there when the default moves on. A mute goes first and stops a write in its way.
+// Every command is bounded, so a stalled one cannot hold back a newer change.
 QtObject {
   id: root
 
@@ -24,6 +24,7 @@ QtObject {
   property var _level: null
   property var _knownNode: null
   property var _queue: []
+  // `change` of the work being sent is what wpctl has not confirmed yet.
   property var _sending: null
   readonly property var _unfinished: _sending === null ? _queue : [_sending, ..._queue]
   // A read started under an older revision is about a level that is gone.
@@ -42,6 +43,7 @@ QtObject {
     if (node === _knownNode)
       return;
     _knownNode = node;
+    _nameDevice();
     _startOver();
   }
 
@@ -55,10 +57,12 @@ QtObject {
     _queue = WpctlVolume.enqueue(_queue, {
                                    node: device,
                                    id: device?.id ?? null,
-                                   change: WpctlVolume.mergeChange(null, change)
+                                   change: WpctlVolume.accept(change)
                                  });
     _revision++;
     _level = Object.assign(_nodeLevel(), _level, WpctlVolume.changeFor(_queue, device));
+    if (_mustYield())
+      _writer.stop("a mute goes first");
     _sendNext();
     return true;
   }
@@ -102,47 +106,99 @@ QtObject {
     refresh();
   }
 
-  // True when this work can no longer reach its device: a known one is gone, and
-  // its id may already name another, or an unnamed default may be another by now.
+  // True when the device of this work is gone. Its id may already name another.
   function _lost(work): bool {
-    return work.id === null ? (node ?? null) !== null : work.node?.id !== work.id;
+    return work.node !== null && work.node?.id !== work.id;
+  }
+
+  // Work accepted before PipeWire named its device belongs to that node from now on.
+  function _nameDevice(): void {
+    if (_sending !== null && _sending.node === null && _sending.id !== null && _sending.id === node?.id)
+      _sending = Object.assign({}, _sending, {
+                                 node: node
+                               });
+  }
+
+  // A waiting mute doesn't wait for anything but another mute.
+  function _mustYield(): bool {
+    return _sending !== null && !WpctlVolume.mutes(_sending) && _queue.some(WpctlVolume.mutes);
   }
 
   function _sendNext(): void {
     while (_sending === null && _queue.length > 0) {
-      const work = _queue[0];
+      const work = WpctlVolume.nextWork(_queue);
+      _queue = _queue.filter(waiting => waiting !== work);
       if (_lost(work)) {
-        _queue = _queue.slice(1);
         Logger.w("AudioService", "The " + label + " device went away before its change was made");
         continue;
       }
       _sending = work;
-      _queue = _queue.slice(1);
-      _runSteps(work, WpctlVolume.commands(_target(work.id), work.change));
+      _runNextStep();
     }
   }
 
-  function _runSteps(work, steps): void {
-    if (steps.length === 0) {
-      _settle(work, "");
+  function _runNextStep(): void {
+    if (_sending.id === null) {
+      _findDefault();
       return;
     }
-    if (_lost(work)) {
-      _settle(work, "the device went away");
+    if (_mustYield()) {
+      _yield();
       return;
     }
-    _writer.run(steps[0], result => {
-      if (result.success)
-        root._runSteps(work, steps.slice(1));
-      else
-        root._settle(work, result.error);
+    const step = WpctlVolume.nextStep(String(_sending.id), _sending.change);
+    if (step === null) {
+      _settle("");
+      return;
+    }
+    if (_lost(_sending)) {
+      _settle("the device went away");
+      return;
+    }
+    _writer.run(step.command, result => root._stepEnded(step.field, result));
+  }
+
+  // Without a node, wpctl says which device is the default. Every step then names
+  // that one, so none can land on another default.
+  function _findDefault(): void {
+    _writer.run(["wpctl", "inspect", defaultTarget], result => {
+      const id = result.success ? WpctlVolume.parseId(result.stdout) : null;
+      if (id === null) {
+        root._settle(result.error || "no default device");
+        return;
+      }
+      root._sending = Object.assign({}, root._sending, {
+                                      id: id
+                                    });
+      root._nameDevice();
+      root._runNextStep();
     });
   }
 
-  function _settle(work, error): void {
+  function _stepEnded(field, result): void {
+    if (result.success) {
+      _sending = Object.assign({}, _sending, {
+                                 change: WpctlVolume.without(_sending.change, field)
+                               });
+      _runNextStep();
+    } else if (_mustYield()) {
+      _yield();
+    } else {
+      _settle(result.error);
+    }
+  }
+
+  function _yield(): void {
+    _queue = WpctlVolume.putBack(_queue, _sending);
+    _sending = null;
+    _sendNext();
+  }
+
+  function _settle(error): void {
+    const work = _sending;
     if (error !== "") {
       Logger.w("AudioService", "wpctl did not change the default " + label + ":", error);
-      // Nothing of it is known to have arrived, so a write that waits repeats it.
+      // A write that waits for the same device repeats what is not confirmed.
       const repeated = WpctlVolume.requeue(_queue, work);
       if (repeated !== null) {
         _queue = repeated;

@@ -1,10 +1,20 @@
 .pragma library
 
-// A change is {volume}, {muted} or both. The later one wins, field by field, and
-// a new volume also unmutes.
+// A change is {volume}, {muted} or both. Asked for alone, a new volume also unmutes.
+function accept(change) {
+    const implied = change.volume !== undefined && change.muted === undefined ? {"muted": false} : {};
+    return Object.assign({}, change, implied);
+}
+
+// The later change wins, field by field.
 function mergeChange(earlier, later) {
-    const implied = later.volume !== undefined && later.muted === undefined ? {"muted": false} : {};
-    return Object.assign({}, earlier, later, implied);
+    return Object.assign({}, earlier, later);
+}
+
+function without(change, field) {
+    const rest = Object.assign({}, change);
+    delete rest[field];
+    return rest;
 }
 
 // Work is {node, id, change}: a change and the device it was made for. A queue has
@@ -25,19 +35,39 @@ function requeue(queue, failed) {
                      : Object.assign({}, waiting, {"change": mergeChange(failed.change, waiting.change)}));
 }
 
+// Unfinished work that makes room for other work: still the next one for its device.
+function putBack(queue, work) {
+    return requeue(queue, work) ?? [work].concat(queue);
+}
+
+function mutes(work) {
+    return work.change.muted === true;
+}
+
+// The work to send next: a mute goes before everything else.
+function nextWork(queue) {
+    return queue.find(mutes) ?? queue[0] ?? null;
+}
+
 // Everything still on its way to one device as a single change, or null.
 function changeFor(works, node) {
     return works.filter(work => work.node === node).reduce((change, work) => mergeChange(change, work.change), null);
 }
 
+// The first field of a change to write, and its command; null when nothing is left.
 // One program per step, so that stopping a step stops wpctl itself.
-function commands(target, change) {
-    const steps = [];
+function nextStep(target, change) {
     if (change.muted !== undefined)
-        steps.push(["wpctl", "set-mute", target, change.muted ? "1" : "0"]);
+        return {"field": "muted", "command": ["wpctl", "set-mute", target, change.muted ? "1" : "0"]};
     if (change.volume !== undefined)
-        steps.push(["wpctl", "set-volume", target, Math.round(change.volume * 10000) / 100 + "%"]);
-    return steps;
+        return {"field": "volume", "command": ["wpctl", "set-volume", target, Math.round(change.volume * 10000) / 100 + "%"]};
+    return null;
+}
+
+// "id 57, type PipeWire:Interface:Node" as printed first by wpctl inspect, or null.
+function parseId(text) {
+    const match = String(text || "").match(/^\s*id (\d+),/);
+    return match ? Number(match[1]) : null;
 }
 
 // "Volume: 0.40 [MUTED]" as printed by wpctl get-volume, or null.

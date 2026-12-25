@@ -61,24 +61,52 @@ Item {
       compare(control.reconcile(null, 12, 0.3), null);
     }
 
-    function test_commands_name_the_captured_device() {
-      compare(WpctlVolume.commands("42", {
-                                     volume: 0.65,
-                                     muted: false
-                                   }), [["wpctl", "set-mute", "42", "0"], ["wpctl", "set-volume", "42", "65%"]]);
-      compare(WpctlVolume.commands("@DEFAULT_AUDIO_SOURCE@", {
+    function test_steps_name_the_device_and_end() {
+      const change = WpctlVolume.accept({
+                                          volume: 0.65
+                                        });
+      const first = WpctlVolume.nextStep("42", change);
+      compare(first, {
+                field: "muted",
+                command: ["wpctl", "set-mute", "42", "0"]
+              });
+      const rest = WpctlVolume.without(change, first.field);
+      compare(WpctlVolume.nextStep("42", rest), {
+                field: "volume",
+                command: ["wpctl", "set-volume", "42", "65%"]
+              });
+      compare(WpctlVolume.nextStep("42", WpctlVolume.without(rest, "volume")), null);
+      compare(change, {
+                volume: 0.65,
+                muted: false
+              });
+      compare(WpctlVolume.nextStep("7", {
                                      muted: true
-                                   }), [["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "1"]]);
-      compare(WpctlVolume.commands("42", {}), []);
+                                   }).command, ["wpctl", "set-mute", "7", "1"]);
     }
 
-    function test_later_change_wins_field_by_field() {
-      compare(WpctlVolume.mergeChange(null, {
-                                        volume: 0.4
-                                      }), {
+    function test_only_a_volume_asked_for_alone_unmutes() {
+      compare(WpctlVolume.accept({
+                                   volume: 0.4
+                                 }), {
                 volume: 0.4,
                 muted: false
               });
+      compare(WpctlVolume.accept({
+                                   volume: 0.4,
+                                   muted: true
+                                 }), {
+                volume: 0.4,
+                muted: true
+              });
+      compare(WpctlVolume.accept({
+                                   muted: true
+                                 }), {
+                muted: true
+              });
+    }
+
+    function test_later_change_wins_field_by_field() {
       compare(WpctlVolume.mergeChange({
                                         volume: 0.4,
                                         muted: false
@@ -88,14 +116,43 @@ Item {
                 volume: 0.4,
                 muted: true
               });
-      compare(WpctlVolume.mergeChange({
-                                        muted: true
-                                      }, {
+      // What is left of a volume change says nothing about mute any more.
+      compare(WpctlVolume.mergeChange(null, {
                                         volume: 0.7
                                       }), {
-                volume: 0.7,
-                muted: false
+                volume: 0.7
               });
+    }
+
+    function test_default_device_is_parsed_or_unknown() {
+      compare(WpctlVolume.parseId("id 57, type PipeWire:Interface:Node\n    node.name = \"id 3, x\"\n"), 57);
+      compare(WpctlVolume.parseId("Translate ID error"), null);
+      compare(WpctlVolume.parseId(undefined), null);
+    }
+
+    function test_a_mute_goes_first_and_the_rest_keeps_its_turn() {
+      const restA = work("A", {
+                           volume: 0.4
+                         });
+      const volumeB = work("B", {
+                             volume: 0.5,
+                             muted: false
+                           });
+      const muteB = work("B", {
+                           muted: true
+                         });
+      const muteA = work("A", {
+                           muted: true
+                         });
+      compare(WpctlVolume.nextWork([]), null);
+      compare(WpctlVolume.nextWork([volumeB, restA]), volumeB);
+      compare(WpctlVolume.nextWork([volumeB, muteA]), muteA);
+      compare(WpctlVolume.putBack([muteB], restA), [restA, muteB]);
+      compare(WpctlVolume.nextWork(WpctlVolume.putBack([muteB], restA)), muteB);
+      compare(WpctlVolume.putBack([muteA], restA), [work("A", {
+                                                           volume: 0.4,
+                                                           muted: true
+                                                         })]);
     }
 
     function work(node, change) {

@@ -14,6 +14,16 @@ ShellRoot {
     sourceComponent: Item {
       id: probe
       property var outputChanges: []
+      property bool named: false
+
+      // An input that PipeWire has not named yet, until `named` is set.
+      WpctlDevice {
+        id: unnamed
+        label: "unnamed input"
+        defaultTarget: "@DEFAULT_AUDIO_SOURCE@"
+        available: true
+        node: probe.named ? AudioService.source : null
+      }
 
       function stream(id) {
         return AudioService.appStreams.find(node => node.id === id) ?? null;
@@ -59,6 +69,20 @@ ShellRoot {
         }
         function muteInput(muted: bool): string {
           return String(AudioService.setInputMuted(muted));
+        }
+        function setUnnamed(level: real): string {
+          return String(unnamed.request({
+                                          volume: level
+                                        }));
+        }
+        function nameDevice(): void {
+          probe.named = true;
+        }
+        function unnamedState(): string {
+          return JSON.stringify({
+                                  level: unnamed.level,
+                                  busy: unnamed.settingVolume
+                                });
         }
         function increaseOutput(): void {
           AudioService.increaseVolume();
