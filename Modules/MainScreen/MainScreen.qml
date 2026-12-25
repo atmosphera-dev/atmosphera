@@ -523,16 +523,7 @@ PanelWindow {
 
       // Auto-hide properties (read by AllBackgrounds for background fade)
       readonly property bool autoHide: Settings.getBarDisplayModeForScreen(screen?.name) === "auto_hide"
-      property bool isHidden: autoHide
-
-      Connections {
-        target: BarService
-        function onBarAutoHideStateChanged(screenName, hidden) {
-          if (screenName === barPlaceholder.screen?.name) {
-            barPlaceholder.isHidden = hidden;
-          }
-        }
-      }
+      readonly property bool isHidden: BarService.barState(BarService.barTokenForScreen(screen?.name ?? ""))?.hidden ?? autoHide
 
       // Expose bar dimensions directly on this Item for BarBackground
       // Use screen dimensions directly
