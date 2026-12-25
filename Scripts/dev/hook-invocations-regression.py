@@ -183,6 +183,26 @@ SERVICE = HARNESS + r'''
         then: () => sequence.equal("a handler that ignores the request is killed first", root.log, "gone")
       },
       {
+        name: "exclusive handlers",
+        run: () => {
+          root.events = [];
+          root.read = false;
+          const stuck = "while :; do sleep 0.1; done";
+          root.configure({shutdownAction: {command: "exit 0", exclusive: true}, rebootAction: {command: "exit 1", exclusive: true},
+                          suspendAction: {command: stuck, exclusive: true}, hibernateAction: {command: stuck}});
+          for (const name of ["shutdownAction", "rebootAction", "suspendAction", "hibernateAction"])
+            HooksService.runHandler(name, () => root.note(name));
+        },
+        // Started last with the same deadline, so the exclusive one has timed out too.
+        until: () => root.seen("hibernateAction"),
+        then: () => sequence.shell("sleep 0.5", () => root.read = true)
+      },
+      {
+        name: "exclusive outcomes",
+        until: () => root.read,
+        then: () => sequence.equal("no built-in follows an exclusive success, failure or timeout", root.events, ["hibernateAction"])
+      },
+      {
         name: "no handler",
         run: () => {
           root.events = [];
@@ -287,9 +307,7 @@ ShellRoot {
           const ended = (timedOut, code, status) => HookCompletion.exited(timedOut, code, status).state;
           sequence.equal("states", [ended(false, 0, 0), ended(false, 2, 0), ended(false, 0, 1), ended(true, 0, 0)],
                          ["succeeded", "failed", "failed", "timed-out"]);
-          const all = [HookCompletion.exited(false, 0, 0), HookCompletion.exited(false, 1, 0), HookCompletion.failedToStart(), HookCompletion.exited(true, 0, 0)];
-          sequence.equal("a non-exclusive hook always continues", all.map(o => HookCompletion.shouldContinue(false, o)), [true, true, true, true]);
-          sequence.check("a failed exclusive hook does not continue", !HookCompletion.shouldContinue(true, all[1]));
+          sequence.equal("only a non-exclusive hook continues", [HookCompletion.shouldContinue(false), HookCompletion.shouldContinue(true)], [true, false]);
         }
       },
       {

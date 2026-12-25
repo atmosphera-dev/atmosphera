@@ -263,7 +263,7 @@ Singleton {
     run.invocation.destroy();
     if (outcome.state !== HookCompletion.SUCCEEDED)
       Logger.w("HooksService", `Hook '${run.label}' ${outcome.state}` + (outcome.exitCode === null ? "" : ` (exit code ${outcome.exitCode})`));
-    if (!run.proceed || !HookCompletion.shouldContinue(run.exclusive, outcome))
+    if (!run.proceed || !HookCompletion.shouldContinue(run.exclusive))
       return;
     try {
       run.proceed();

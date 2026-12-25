@@ -16,6 +16,7 @@ function failedToStart() {
 }
 
 // Whether the action behind a handler still runs once the handler has ended.
-function shouldContinue(exclusive, outcome) {
-    return !exclusive || outcome.state === SUCCEEDED || outcome.state === TIMED_OUT;
+// An exclusive handler replaces it, whatever became of the handler.
+function shouldContinue(exclusive) {
+    return !exclusive;
 }
