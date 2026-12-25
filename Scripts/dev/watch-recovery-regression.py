@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Guest-only: a watching helper that can't be started or that ends is started again, for every service that has one."""
+"""Guest-only: a watching helper that can't be started or that ends, and a read that fails, are tried again."""
 import shutil
 
 from qml_tree import TreeTest, main
@@ -124,6 +124,43 @@ SNIPPETS = STEPS + r'''
   ]
 '''
 
+# The watch works throughout and has nothing to report, so only a retry can bring the list.
+PLACES_READ = STEPS + r'''
+  property var results: []
+  property int seen: 0
+  Connections {
+    target: FilePlaces
+    function onRefreshed() {
+      root.results = root.results.concat([warned("Invalid places response") === root.seen]);
+      root.seen = warned("Invalid places response");
+    }
+  }
+  property var steps: [
+    [() => true, () => FilePlaces.init()],
+    [() => warned("Invalid places response") > 0 && !FilePlaces.loading, () => {
+      check("a failed scan publishes nothing", FilePlaces.places, []);
+      run("rm broken");
+    }],
+    [() => FilePlaces.places.some(place => place.kind === "home") && !FilePlaces.loading, () => {
+      check("a published scan ends the retries", results[results.length - 1], true);
+      run("mv bin/timeout later/timeout", () => FilePlaces.refresh());
+    }],
+    [() => results[results.length - 1] === false, () => {
+      check("a scan that can't start is not left running", FilePlaces.loading, false);
+      run("mv later/timeout bin/timeout");
+    }],
+    [() => results[results.length - 1] === true && !FilePlaces.loading, () => {}]
+  ]
+'''
+
+SNIPPETS_READ = STEPS + r'''
+  property var steps: [
+    [() => true, () => NiriSnippetsService.init()],
+    [() => warned("Could not discover snippets") > 1 && !NiriSnippetsService._listing, () => run("rm broken")],
+    [() => NiriSnippetsService.entries.length === 1, () => {}]
+  ]
+'''
+
 CLIPBOARD = STEPS + r'''
   property int lists: 0
   Connections {
@@ -137,6 +174,9 @@ CLIPBOARD = STEPS + r'''
 '''
 
 PYTHON = r'''case "$*" in
+  -c*|*/snippets.py*) [ ! -e "$TREE/broken" ] || exit 1 ;;
+esac
+case "$*" in
   *watch-binds.py*|*watch-snippets.py*) echo '{"event":"ready"}'; exec /usr/bin/cat > /dev/null ;;
   *watch-cliphist.py*) echo changed; exec /usr/bin/cat > /dev/null ;;
   *effective-binds.py*)
@@ -213,6 +253,15 @@ class WatchRecoveryTest(TreeTest):
         tree = self.snippets()
         tree.shell(IMPORTS + "import qs.Services.Compositor", SNIPPETS)
         self.assertRecovers(tree)
+
+    def test_a_failed_read_is_repeated(self):
+        for tree, imports, body in ((self.places(), "import qs.Services.Files", PLACES_READ),
+                                    (self.snippets(), "import qs.Services.Compositor", SNIPPETS_READ)):
+            with self.subTest(imports):
+                (tree.root / "later/python3").rename(tree.root / "bin/python3")
+                tree.write("broken", "")
+                tree.shell(IMPORTS + imports, body)
+                self.assertRecovers(tree)
 
     def test_clipboard(self):
         tree = self.service("Services/Keyboard/ClipboardService.qml")

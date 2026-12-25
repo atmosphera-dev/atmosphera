@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import "../../Helpers/PortalPaths.js" as PortalPaths
 import "../../Helpers" as Helpers
 import qs.Commons
@@ -18,7 +19,7 @@ Singleton {
   readonly property var recentFiles: _recentFiles
   readonly property var recentFolders: _recentFolders
   readonly property var xdgFolders: _xdgFolders
-  readonly property bool loading: _scanning || scan.running || _refreshPending || editing
+  readonly property bool loading: _scanning || _refreshPending || editing
   property var _places: []
   property var _favorites: []
   property var _recentFiles: []
@@ -107,12 +108,46 @@ print(json.dumps({'places': places + favorites, 'favorites': favorites, 'recent'
 `
 
   function refresh() {
-    if (!_scanning && !scan.running) {
-      _scanning = true;
-      scan.editRevision = _editRevision;
-      scan.running = true;
-    } else
+    if (_scanning) {
       _refreshPending = true;
+      return;
+    }
+    _scanning = true;
+    scanRetry.stop();
+    const editRevision = _editRevision;
+    const command = ["timeout", "5", "python3", "-c", _scanCode, JSON.stringify(FileChooserMemory.recentEntries)].concat(_inputs);
+    OwnedProcess.run(root, command, null, result => root._scanFinished(result, editRevision));
+  }
+
+  function _scanFinished(result, editRevision) {
+    try {
+      if (!result.success)
+        throw new Error("places scan failed");
+      var data = JSON.parse(result.stdout);
+      root._places = data.places;
+      root._favorites = data.favorites;
+      root._recentFiles = data.recent;
+      root._recentFolders = data.recentFolders;
+      root._xdgFolders = data.xdg;
+      scanRetry.reset();
+    } catch (e) {
+      Logger.w("FilePlaces", "Invalid places response");
+      if (root._editing)
+        root.errorText = I18n.tr("widgets.file-picker.bookmark-error");
+      // The watch reports a change once, so its scan is repeated until one is published.
+      scanRetry.schedule(60000);
+    } finally {
+      // Completion belongs to the published filesystem snapshot, not the
+      // worker's running edge. An older in-flight scan cannot finish an edit.
+      if (editRevision === root._editRevision && !bookmarkEdit.running)
+        root._editing = false;
+      root._scanning = false;
+      if (root._refreshPending) {
+        root._refreshPending = false;
+        Qt.callLater(root.refresh);
+      }
+      root.refreshed();
+    }
   }
 
   function init() {
@@ -213,39 +248,8 @@ print(json.dumps({'places': places + favorites, 'favorites': favorites, 'recent'
     onTriggered: root.refresh()
   }
 
-  Process {
-    id: scan
-    property int editRevision: 0
-    command: ["timeout", "5", "python3", "-c", root._scanCode, JSON.stringify(FileChooserMemory.recentEntries)].concat(root._inputs)
-    stdout: StdioCollector {
-      id: output
-    }
-    onExited: function (code) {
-      try {
-        if (code !== 0)
-          throw new Error("places scan failed");
-        var data = JSON.parse(output.text);
-        root._places = data.places;
-        root._favorites = data.favorites;
-        root._recentFiles = data.recent;
-        root._recentFolders = data.recentFolders;
-        root._xdgFolders = data.xdg;
-      } catch (e) {
-        Logger.w("FilePlaces", "Invalid places response");
-        if (root._editing)
-          root.errorText = I18n.tr("widgets.file-picker.bookmark-error");
-      } finally {
-        // Completion belongs to the published filesystem snapshot, not the
-        // worker's running edge. An older in-flight scan cannot finish an edit.
-        if (editRevision === root._editRevision && !bookmarkEdit.running)
-          root._editing = false;
-        root._scanning = false;
-        if (root._refreshPending) {
-          root._refreshPending = false;
-          Qt.callLater(root.refresh);
-        }
-        root.refreshed();
-      }
-    }
+  Helpers.RetryTimer {
+    id: scanRetry
+    onTriggered: root.refresh()
   }
 }

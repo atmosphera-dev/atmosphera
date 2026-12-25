@@ -56,6 +56,7 @@ Singleton {
       return;
     }
     root._listing = true;
+    listRetry.stop();
     const command = ["python3", "-B", Quickshell.shellDir + "/Scripts/python/src/niri/snippets.py", "--list"];
     OwnedProcess.run(root, command, null, root._listingFinished);
   }
@@ -67,8 +68,10 @@ Singleton {
       if (!result.success)
         throw new Error(result.stderr.trim() || result.error);
       root._discovered = JSON.parse(result.stdout);
+      listRetry.reset();
     } catch (error) {
       Logger.w("NiriSnippets", "Could not discover snippets: " + error);
+      listRetry.schedule(60000);
     }
     root._listing = false;
     if (root._refreshQueued) {
@@ -157,6 +160,11 @@ Singleton {
     stderr: SplitParser {
       onRead: line => Logger.w("NiriSnippets", line)
     }
+  }
+
+  Helpers.RetryTimer {
+    id: listRetry
+    onTriggered: root.refresh()
   }
 
   Component.onDestruction: root._active = false
