@@ -136,8 +136,22 @@ Singleton {
   // Also sent without a change of hover, to start an unhovered bar's hide delay.
   signal barHoverStateChanged(int token, bool hovered)
 
-  // Track if a popup menu is open from the bar (prevents auto-hide)
-  property bool popupOpen: false
+  // Whether any popup menu window is presenting content (prevents auto-hide)
+  readonly property bool popupOpen: _popupDemands.length > 0
+  property var _popupDemands: []
+  property int _lastPopupDemand: 0
+
+  // Each presentation holds its own demand, so closing one never ends another's.
+  function acquirePopupDemand(): int {
+    const demand = ++_lastPopupDemand;
+    _popupDemands = _popupDemands.concat(demand);
+    return demand;
+  }
+
+  function releasePopupDemand(demand: int): void {
+    if (_popupDemands.includes(demand))
+      _popupDemands = _popupDemands.filter(other => other !== demand);
+  }
 
   function setBarHovered(token: int, hovered: bool): void {
     if (_updateBarState(token, {
