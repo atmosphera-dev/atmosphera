@@ -21,6 +21,10 @@ ColumnLayout {
 
   property string selectedDirectory: ""
   property string selectedWallpaper: ""
+  // The automatic choice made while nothing was picked.
+  property string suggestedWallpaper: ""
+  property string _validatedPath: ""
+  readonly property string acceptedSuggestion: WallpaperSelection.acceptedSuggestion(suggestedWallpaper, selectedWallpaper, _validatedPath, WallpaperLibrary.currentPath(Screen.name))
   property string previewCachedPath: ""
   property var _previewRequest: null
   property int _previewGeneration: 0
@@ -29,7 +33,10 @@ ColumnLayout {
 
   signal directoryChanged(string directory)
   signal wallpaperChanged(string wallpaper)
+  // The automatic choice Finish may apply, or nothing.
+  signal suggestionChanged(string wallpaper)
 
+  onAcceptedSuggestionChanged: suggestionChanged(acceptedSuggestion)
   onSelectedWallpaperChanged: {
     if (selectedWallpaper !== previewCachedPath) {
       requestPreview(selectedWallpaper, false);
@@ -75,10 +82,13 @@ ColumnLayout {
       root.previewState = outcome.state;
       if (success) {
         root.previewCachedPath = outcome.cachedPath;
+        root._validatedPath = path;
         if (userSelection) {
           root.selectedWallpaper = path;
           root.wallpaperChanged(path);
         }
+      } else if (path === root._validatedPath) {
+        root._validatedPath = "";
       }
     });
   }
@@ -367,13 +377,28 @@ ColumnLayout {
 
   readonly property var filteredWallpapers: WallpaperLibrary.configuredWallpaperPaths(selectedDirectory, Screen.name)
 
-  function initializeSelection() {
-    const path = WallpaperSelection.initialSelection(selectedWallpaper, filteredWallpapers, Screen.name, WallpaperLibrary.currentPath);
-    if (path !== selectedWallpaper)
-      selectedWallpaper = path;
+  // Forget what was chosen and offer a picture from this folder.
+  function restart(directory) {
+    selectedDirectory = directory;
+    selectedWallpaper = "";
+    // Also ends a pick that is still loading.
+    requestPreview("", false);
+    Qt.callLater(initializeSelection);
   }
 
-  onFilteredWallpapersChanged: initializeSelection()
+  function initializeSelection() {
+    // Until the scan ends, the rows can still belong to the previous folder.
+    if (WallpaperLibrary.scanning)
+      return;
+    const path = WallpaperSelection.initialSelection(selectedWallpaper, filteredWallpapers, Screen.name, WallpaperLibrary.currentPath);
+    if (path !== selectedWallpaper) {
+      suggestedWallpaper = path;
+      selectedWallpaper = path;
+    }
+  }
+
+  // A refresh announces the old rows once more just before it scans.
+  onFilteredWallpapersChanged: Qt.callLater(initializeSelection)
   Component.onCompleted: initializeSelection()
 
   PortalFilePicker {

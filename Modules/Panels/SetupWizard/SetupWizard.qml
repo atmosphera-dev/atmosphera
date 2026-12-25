@@ -5,6 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Wayland
+import "../../../Helpers/WallpaperSelection.js" as WallpaperSelection
 import qs.Commons
 import qs.Modules.MainScreen
 import qs.Services
@@ -29,6 +30,8 @@ SmartPanel {
   property string selectedBindingEnvironment: "none"
   property string selectedWallpaperDirectory: Settings.defaultWallpapersDirectory
   property string selectedWallpaper: ""
+  // The automatic choice the wallpaper step shows. Only Finish applies it.
+  property string suggestedWallpaper: ""
   property real selectedScaleRatio: 1.0
   property string selectedBarPosition: "top"
   property string _submittedId: ""
@@ -38,7 +41,10 @@ SmartPanel {
   readonly property var submittedStatus: BindingsService.requestStatus(root._submittedId)
   readonly property bool workOutstanding: root.submittedStatus && root.submittedStatus.status !== "Succeeded"
 
+  signal wallpaperReset
+
   function restoreSelection() {
+    root.suggestedWallpaper = "";
     var existing = BindingsService.latestRequestForContext(root.submissionContext);
     var status = existing ? BindingsService.requestStatus(existing) : null;
     if (status && status.status !== "Succeeded") {
@@ -85,7 +91,7 @@ SmartPanel {
     BindingsService.retryHead();
   }
 
-  function completeSetup() {
+  function completeSetup(skipped = false) {
     if (root.workOutstanding) {
       root.retryRetainedHead();
       return;
@@ -95,7 +101,7 @@ SmartPanel {
       "scaleRatio": root.selectedScaleRatio,
       "barPosition": root.selectedBarPosition,
       "wallpaperDirectory": root.selectedWallpaperDirectory,
-      "wallpaper": root.selectedWallpaper
+      "wallpaper": WallpaperSelection.submittedWallpaper(root.selectedWallpaper, root.suggestedWallpaper, skipped)
     };
     root._submittedId = BindingsService.requestEnvironment(root.selectedBindingEnvironment, null, {
                                                              "context": root.submissionContext,
@@ -114,6 +120,18 @@ SmartPanel {
       WallpaperLibrary.apply(WallpaperLibrary.entry(root.selectedWallpaper), {
                                restoreFavoriteTheme: false
                              });
+  }
+
+  // Settings publishes a reset later, so its result cannot be read back here.
+  function resetWallpaper() {
+    if (root.workOutstanding)
+      return;
+    Settings.resetSection("wallpaper");
+    root.selectedWallpaper = "";
+    root.selectedWallpaperDirectory = Settings.getDefaultValue("wallpaper.directory") || Settings.defaultWallpapersDirectory;
+    // The gallery lists the configured folder.
+    Settings.data.wallpaper.directory = root.selectedWallpaperDirectory;
+    root.wallpaperReset();
   }
 
   function applyUISettings() {
@@ -161,6 +179,7 @@ SmartPanel {
             "label": I18n.tr("setup.wallpaper.header"),
             "description": I18n.tr("setup.wallpaper.subheader"),
             "resetKey": "wallpaper",
+            "reset": root.resetWallpaper,
             "content": wallpaperContent
           },
           {
@@ -197,7 +216,7 @@ SmartPanel {
         ]
 
         onFinished: root.completeSetup()
-        onSkipped: root.completeSetup()
+        onSkipped: root.completeSetup(true)
       }
       NBindingsQueueStatus {
         Layout.fillWidth: true
@@ -215,6 +234,7 @@ SmartPanel {
     Component {
       id: wallpaperContent
       SetupWallpaperStep {
+        id: wallpaperStep
         feedback: root.panelFeedback
         selectedDirectory: root.selectedWallpaperDirectory
         selectedWallpaper: root.selectedWallpaper
@@ -225,6 +245,16 @@ SmartPanel {
         onWallpaperChanged: function (w) {
           root.selectedWallpaper = w;
           root.applyWallpaperSettings();
+        }
+        onSuggestionChanged: function (w) {
+          root.suggestedWallpaper = w;
+        }
+
+        Connections {
+          target: root
+          function onWallpaperReset() {
+            wallpaperStep.restart(root.selectedWallpaperDirectory);
+          }
         }
       }
     }

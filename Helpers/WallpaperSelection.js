@@ -94,6 +94,17 @@ function initialSelection(selection, paths, screenName, currentPath) {
     return paths.includes(current) ? current : paths[0];
 }
 
+// The automatic choice counts while it is shown and once its picture has loaded.
+// The wallpaper in use needs no change, and other outputs may have their own.
+function acceptedSuggestion(suggested, shown, validated, current) {
+    return suggested === shown && suggested === validated && suggested !== current ? suggested : "";
+}
+
+// Skipping keeps what the user picked, but takes no suggestion.
+function submittedWallpaper(selected, suggested, skipped) {
+    return selected || (skipped ? "" : suggested);
+}
+
 function apply(entry, target, darkMode, service) {
     if (!entry || entry.isDirectory || !entry.path)
         return null;

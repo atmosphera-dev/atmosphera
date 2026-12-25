@@ -144,106 +144,126 @@ TestCase {
     compare(lookups, row.lookups);
   }
 
-  function test_apply_data() {
-    return [
-          {
-            tag: "local-ready",
-            path: "/main/local.jpg",
-            status: "ready",
-            themes: ["/main/local.jpg"]
-          },
-          {
-            tag: "local-failed",
-            path: "/main/local.jpg",
-            status: "failed",
-            themes: []
-          },
-          {
-            tag: "remote-ready",
-            path: "https://example.invalid/a.jpg",
-            retention: "/saved",
-            kept: "/saved/a.jpg",
-            status: "ready",
-            themes: ["/saved/a.jpg"]
-          },
-          {
-            tag: "remote-failed",
-            path: "https://example.invalid/a.jpg",
-            retention: "/saved",
-            status: "failed",
-            themes: []
-          },
-          {
-            tag: "theme-disabled",
-            path: "/main/local.jpg",
-            status: "ready",
-            restore: false,
-            themes: []
-          }
-        ];
+  function test_acceptedSuggestion_data() {
+    // suggested, shown, validated, current, accepted
+    return [["/a", "/a", "/a", "/b", "/a"], ["/a", "/c", "/a", "/b", ""], ["/a", "/a", "/c", "/b", ""], ["/a", "/a", "/a", "/a", ""], ["", "", "", "/b", ""]].map(row => ({
+      tag: row.join(),
+      row: row
+    }));
   }
 
-  function test_apply(row) {
+    function test_acceptedSuggestion(data) {
+    const [suggested, shown, validated, current, accepted] = data.row;
+    compare(WallpaperSelection.acceptedSuggestion(suggested, shown, validated, current), accepted);
+  }
+
+    function test_submittedWallpaper() {
+    compare(WallpaperSelection.submittedWallpaper("/picked", "/offered", false), "/picked");
+    compare(WallpaperSelection.submittedWallpaper("/picked", "/offered", true), "/picked");
+    compare(WallpaperSelection.submittedWallpaper("", "/offered", false), "/offered");
+    compare(WallpaperSelection.submittedWallpaper("", "/offered", true), "");
+  }
+
+    function test_apply_data() {
+    return [
+    {
+    tag: "local-ready",
+    path: "/main/local.jpg",
+    status: "ready",
+    themes: ["/main/local.jpg"]
+  },
+    {
+    tag: "local-failed",
+    path: "/main/local.jpg",
+    status: "failed",
+    themes: []
+  },
+    {
+    tag: "remote-ready",
+    path: "https://example.invalid/a.jpg",
+    retention: "/saved",
+    kept: "/saved/a.jpg",
+    status: "ready",
+    themes: ["/saved/a.jpg"]
+  },
+    {
+    tag: "remote-failed",
+    path: "https://example.invalid/a.jpg",
+    retention: "/saved",
+    status: "failed",
+    themes: []
+  },
+    {
+    tag: "theme-disabled",
+    path: "/main/local.jpg",
+    status: "ready",
+    restore: false,
+    themes: []
+  }
+    ];
+  }
+
+    function test_apply(row) {
     const calls = [];
     const ticket = {
-      id: 17
-    };
+    id: 17
+  };
     const names = row.status === "ready" ? ["Virtual-1", "Virtual-2"] : [];
     const detail = {
-      status: row.status,
-      originalPath: row.kept
-    };
+    status: row.status,
+    originalPath: row.kept
+  };
     let complete;
     function onSettled() {
-      fail("Caller owns the settlement observer; apply must forward it unchanged");
-    }
+    fail("Caller owns the settlement observer; apply must forward it unchanged");
+  }
     function onComplete(success, screens, result) {
-      calls.push(["complete", success, screens, result]);
-    }
+    calls.push(["complete", success, screens, result]);
+  }
     const service = {
-      changeWallpaper(path, screen, slot, callback, retention, settled) {
-        compare([path, screen, slot, retention], [row.path, "Virtual-1", "dark", row.retention]);
-        verify(settled === onSettled);
-        complete = callback;
-        return ticket;
-      },
-      applyFavoriteTheme(path, screen, slot) {
-        calls.push(["theme", path, screen, slot]);
-      }
-    };
+    changeWallpaper(path, screen, slot, callback, retention, settled) {
+    compare([path, screen, slot, retention], [row.path, "Virtual-1", "dark", row.retention]);
+    verify(settled === onSettled);
+    complete = callback;
+    return ticket;
+  },
+    applyFavoriteTheme(path, screen, slot) {
+    calls.push(["theme", path, screen, slot]);
+  }
+  };
     const target = {
-      screenName: "Virtual-1",
-      appearance: "invalid",
-      restoreFavoriteTheme: row.restore,
-      onSettled,
-      onComplete
-    };
+    screenName: "Virtual-1",
+    appearance: "invalid",
+    restoreFavoriteTheme: row.restore,
+    onSettled,
+    onComplete
+  };
     const entry = {
-      path: row.path,
-      retentionDirectory: row.retention
-    };
+    path: row.path,
+    retentionDirectory: row.retention
+  };
     verify(WallpaperSelection.apply(entry, target, true, service) === ticket);
     compare(calls, []);
     const success = row.status === "ready";
     complete(success, names, detail);
     const expected = [];
     for (const path of row.themes) {
-      for (const name of names)
-        expected.push(["theme", path, name, "dark"]);
-    }
+    for (const name of names)
+    expected.push(["theme", path, name, "dark"]);
+  }
     expected.push(["complete", success, names, detail]);
     compare(calls, expected);
   }
 
-  function test_applyRejectsInvalidEntriesWithoutStartingTicket() {
+    function test_applyRejectsInvalidEntriesWithoutStartingTicket() {
     const service = {};
     compare(WallpaperSelection.apply(null, {}, false, service), null);
     compare(WallpaperSelection.apply({
-                                       path: "/main",
-                                       isDirectory: true
-                                     }, {}, false, service), null);
+    path: "/main",
+    isDirectory: true
+  }, {}, false, service), null);
     compare(WallpaperSelection.apply({
-                                       path: ""
-                                     }, {}, false, service), null);
+    path: ""
+  }, {}, false, service), null);
   }
-}
+  }
