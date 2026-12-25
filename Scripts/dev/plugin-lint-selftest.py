@@ -4,6 +4,7 @@ import argparse
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -258,6 +259,64 @@ NPluginSettingsField {
         self.assertEqual(self.errors({"checked_plugins": [], "previous_versions": {}}), [])
 
 
+class InventoryRegression(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.work = Path(self.tmp.name)
+        self.plugins = self.work / "plugins"
+        for name in ("one", "two"):
+            (self.plugins / name).mkdir(parents=True)
+            (self.plugins / name / "manifest.json").write_text(json.dumps({"id": name, "version": "1.0.0"}))
+            (self.plugins / name / "Main.qml").write_text("import QtQml\nQtObject {}\n")
+        (self.plugins / "README.md").write_text("not a plugin")
+        (self.plugins / "assets").mkdir()
+
+    def run_checker(self, *arguments):
+        result = subprocess.run([sys.executable, "-B", str(CHECKER), "--qml-dir", "/not-installed", *map(str, arguments)],
+                                text=True, capture_output=True)
+        return result.returncode, result.stdout.splitlines()[-1:], result.stderr
+
+    def test_a_root_without_plugins_is_an_error(self):
+        empty, file, locked = self.work / "empty", self.work / "file", self.work / "locked"
+        empty.mkdir()
+        (empty / "assets").mkdir()
+        file.write_text("")
+        locked.mkdir()
+        locked.chmod(0)
+        self.addCleanup(locked.chmod, 0o700)
+        base = self.work / "base"
+        base.mkdir()
+        roots = {"missing": self.work / "missing", "empty": empty, "file": file}
+        if os.geteuid() != 0:
+            roots["unreadable"] = locked
+        for name, root in roots.items():
+            for options in ((), ("--base-root", base)):
+                with self.subTest(root=name, options=options):
+                    status, summary, stderr = self.run_checker("--root", root, *options)
+                    self.assertEqual((status, stderr), (2, ""), summary)
+                    self.assertTrue(summary[0].startswith("plugin lint: configuration/input error: "), summary)
+                    self.assertIn(str(root), summary[0])
+            with self.subTest(root=name, call="lint"), self.assertRaises((OSError, ValueError)):
+                lint.lint(root)
+
+    def test_inventory_lists_every_manifest(self):
+        (self.plugins / "two/manifest.json").write_text("{")
+        self.assertEqual([path.parent.name for path in lint.discover_inventory(self.plugins)], ["one", "two"])
+        self.assertTrue(any("two/manifest.json: cannot read manifest" in error for error in lint.lint(self.plugins)))
+
+    def test_summary_tells_what_was_checked(self):
+        self.assertEqual(self.run_checker("--root", self.plugins),
+                         (0, ["plugin compatibility: 0 problem(s) in 2 plugin(s)"], ""))
+        base = self.work / "base"
+        shutil.copytree(self.plugins, base)
+        self.assertEqual(self.run_checker("--root", self.plugins, "--base-root", base),
+                         (0, ["plugin compatibility: 0 problem(s) in 0 changed of 2 plugin(s)"], ""))
+        shutil.rmtree(base / "two")
+        self.assertEqual(self.run_checker("--root", self.plugins, "--base-root", base),
+                         (0, ["plugin compatibility: 0 problem(s) in 1 changed of 2 plugin(s)"], ""))
+
+
 class SourcePolicyRegression(unittest.TestCase):
     FIXTURES = CHECKER.parent / "fixtures/plugin-source-policy"
 
@@ -278,8 +337,8 @@ class SourcePolicyRegression(unittest.TestCase):
                 self.assertEqual(result.stderr, "")
                 self.assertEqual(result.returncode, int(mode == "enforce"))
                 expected = ([f"Warning: {line}" for line in diagnostics] +
-                            ["plugin compatibility: 0 problem(s), 2 warning(s)"] if mode == "warn" else
-                            [*diagnostics, "plugin compatibility: 2 problem(s)"])
+                            ["plugin compatibility: 0 problem(s), 2 warning(s) in 1 plugin(s)"] if mode == "warn" else
+                            [*diagnostics, "plugin compatibility: 2 problem(s) in 1 plugin(s)"])
                 self.assertEqual(result.stdout.splitlines(), expected)
                 if mode == lint.RETIRED_ROUTE_MODE:
                     default = subprocess.run(command, text=True, capture_output=True)
@@ -292,7 +351,7 @@ class SourcePolicyRegression(unittest.TestCase):
         self.assertEqual(result.stdout.splitlines(), [
             f"{self.root}/example/BadImport.js:1: Quickshell import Quickshell.Services.Pam is not allowed for example",
             *(f"Warning: {line}" for line in diagnostics),
-            "plugin compatibility: 1 problem(s), 2 warning(s)",
+            "plugin compatibility: 1 problem(s), 2 warning(s) in 1 plugin(s)",
         ])
 
     def test_checked_fixture_roots(self):
@@ -756,6 +815,7 @@ class RegistryRegression(unittest.TestCase):
         self.assert_problem("minNoctaliaVersion major 5 exceeds 4", self.manifest)
 
     def test_explicit_catalog_cannot_be_missing(self):
+        (self.root / "example/manifest.json").write_text(json.dumps(self.manifest))
         result = subprocess.run([sys.executable, "-B", str(CHECKER), "--root", str(self.root),
                                  "--catalog", str(self.catalog)], capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
