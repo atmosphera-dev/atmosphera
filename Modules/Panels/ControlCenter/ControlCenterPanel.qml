@@ -34,51 +34,12 @@ SmartPanel {
   panelAnchorTop: !shouldCenter && controlCenterPosition !== "close_to_bar_button" && controlCenterPosition.startsWith("top_")
 
   preferredWidth: Math.round(440 * Style.uiScaleRatio)
-  preferredHeight: {
-    var height = 0;
-    var count = 0;
-    for (var i = 0; i < Settings.data.controlCenter.cards.length; i++) {
-      const card = Settings.data.controlCenter.cards[i];
-      if (!card.enabled)
-        continue;
-      const contributes = (card.id !== "weather-card" || Settings.data.location.weatherEnabled);
-      if (!contributes)
-        continue;
-      count++;
-      switch (card.id) {
-      case "profile-card":
-        height += profileHeight;
-        break;
-      case "shortcuts-card":
-        height += shortcutsHeight;
-        break;
-      case "audio-card":
-        height += audioHeight;
-        break;
-      case "brightness-card":
-        height += brightnessHeight;
-        break;
-      case "weather-card":
-        height += weatherHeight;
-        break;
-      case "media-sysmon-card":
-        height += mediaSysMonHeight;
-        break;
-      default:
-        break;
-      }
-    }
-    return height + (count + 1) * Style.marginL;
-  }
 
   readonly property int profileHeight: Math.round(64 * Style.uiScaleRatio)
   readonly property int shortcutsHeight: Math.round(52 * Style.uiScaleRatio)
   readonly property int audioHeight: Math.round(60 * Style.uiScaleRatio)
   readonly property int brightnessHeight: Math.round(60 * Style.uiScaleRatio)
   readonly property int mediaSysMonHeight: Math.round(260 * Style.uiScaleRatio)
-
-  // We keep a dynamic weather height due to a more complex layout and font scaling
-  property int weatherHeight: Math.round(210 * Style.uiScaleRatio)
 
   onOpened: {
     MediaService.autoSwitchingPaused = true;
@@ -90,6 +51,7 @@ SmartPanel {
 
   panelContent: Item {
     id: panelContent
+    readonly property real contentPreferredHeight: Math.ceil(layout.implicitHeight + Style.margin2L)
 
     ColumnLayout {
       id: layout
@@ -116,7 +78,7 @@ SmartPanel {
             case "brightness-card":
               return brightnessHeight;
             case "weather-card":
-              return weatherHeight;
+              return -1; // As high as its content, which changes with the forecast and the font
             case "media-sysmon-card":
               return mediaSysMonHeight;
             default:
@@ -177,11 +139,7 @@ SmartPanel {
 
     Component {
       id: weatherCard
-      WeatherCard {
-        Component.onCompleted: {
-          root.weatherHeight = this.height;
-        }
-      }
+      WeatherCard {}
     }
 
     Component {
