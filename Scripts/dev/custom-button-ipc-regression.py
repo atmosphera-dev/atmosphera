@@ -172,8 +172,8 @@ class CustomButtonIpc(unittest.TestCase):
         self.fixture.call('load', bar, shown)
         self.fixture.wait(lambda: bool(self.fixture.state()['texts'][bar]) == shown, 'the bar changes')
 
-    def cb(self, action, name):
-        result = subprocess.run(['qs', '-p', str(self.fixture.shell), 'ipc', 'call', 'cb', action, name],
+    def cb(self, action, name, target='cb'):
+        result = subprocess.run(['qs', '-p', str(self.fixture.shell), 'ipc', 'call', target, action, name],
                                 env=self.fixture.environment(), text=True, capture_output=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
 
@@ -239,6 +239,22 @@ class CustomButtonIpc(unittest.TestCase):
         self.cb('left', 'alpha')
         self.ran('left')
         self.assertEqual(self.log().count('Executing command: echo left'), 1)
+
+    def test_custom_is_a_second_name_for_every_command(self):
+        self.started(button(wheelMode='separate', textCommand=TEXT,
+                            **{field: f'echo {name} >> "$WORK/ran"' for name, field in
+                               (('left', 'leftClickExec'), ('right', 'rightClickExec'), ('middle', 'middleClickExec'),
+                                ('up', 'wheelUpExec'), ('down', 'wheelDownExec'))}),
+                     button(ipcIdentifier='other'))
+        expected = []
+        for action in ('left', 'right', 'middle', 'up', 'down'):
+            for target in ('cb', 'custom'):
+                self.cb(action, 'alpha', target)
+                expected.append(action)
+                self.ran(*expected)
+        self.cb('wheel', 'alpha', 'custom')
+        self.cb('refresh', 'alpha', 'custom')
+        self.fixture.wait(lambda: "'wheel' action" in self.log() and 'Triggered refresh' in self.log(), 'wheel and refresh answer')
 
     def test_click_without_a_command_opens_settings_once(self):
         fixture = self.with_text()

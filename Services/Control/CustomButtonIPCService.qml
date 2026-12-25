@@ -157,4 +157,39 @@ Singleton {
       root.refreshText(identifier);
     }
   }
+
+  // The same commands under the name `atmosphera custom` calls.
+  IpcHandler {
+    target: "custom"
+
+    function left(identifier: string) {
+      root.perform("left", identifier);
+    }
+
+    function right(identifier: string) {
+      root.perform("right", identifier);
+    }
+
+    function middle(identifier: string) {
+      root.perform("middle", identifier);
+    }
+
+    // Separate wheel mode
+    function up(identifier: string) {
+      root.perform("up", identifier);
+    }
+
+    function down(identifier: string) {
+      root.perform("down", identifier);
+    }
+
+    // Unified wheel mode
+    function wheel(identifier: string) {
+      root.perform("wheel", identifier);
+    }
+
+    function refresh(identifier: string) {
+      root.refreshText(identifier);
+    }
+  }
 }
