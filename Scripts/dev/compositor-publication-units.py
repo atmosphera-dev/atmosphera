@@ -7,7 +7,9 @@ step changes the scripted backend's windows and focused id, then emits its
 notifications list-first or focus-first. Every facade notification callback
 (and a focused-title binding) must read one coherent state: focused id, index,
 row flags, getFocusedWindow() and the title all describing the same window,
-and a focus the window list does not contain is never published.
+and a focus the window list does not contain is never published. Rows handed
+to a grouped view must still focus and close their own window. Reported display
+scales are followed, and saved without losing the state file.
 """
 import argparse
 import importlib.util
@@ -20,6 +22,8 @@ import subprocess
 from launcher_workspace import ROOT
 from launcher_paste_support import profile_environment
 from workspace_guard import require_disk_backed_paths
+
+CASES = 22
 
 
 def main():
@@ -58,8 +62,8 @@ def main():
     for row in steps:
         bad = sorted({r['signal'] for r in row['records'] if not r['coherent']})
         print(row['name'], 'PASS' if row['passed'] else 'FAIL', 'settled' if row['settled'] else 'unsettled', bad, flush=True)
-    result = dict(passed=process.returncode == 0 and len(steps) == 17 and all(r['passed'] for r in steps),
-                  complete=len(steps) == 17, exit=process.returncode, cases=steps)
+    result = dict(passed=process.returncode == 0 and len(steps) == CASES and all(r['passed'] for r in steps),
+                  complete=len(steps) == CASES, exit=process.returncode, cases=steps)
     (output / 'result.json').write_text(json.dumps(result, indent=2))
     shutil.rmtree(runtime)
     return 0 if result['passed'] else 1

@@ -1,4 +1,6 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#include "coverage.glsl"
 
 layout(location = 0) in vec2 qt_TexCoord0;
 layout(location = 0) out vec4 fragColor;
@@ -74,9 +76,7 @@ void main() {
 
   // Antialiased edge (~1px smooth transition)
   float edge = fwidth(crossPos) * 1.5;
-  float mask = smoothstep(halfAmp + edge, halfAmp - edge, distFromMid);
+  float mask = inverseCoverage(halfAmp - edge, halfAmp + edge, distFromMid);
 
-  // Premultiplied alpha output
-  float a = mask * fillColor.a;
-  fragColor = vec4(fillColor.rgb * a, a) * qt_Opacity;
+  fragColor = attenuatePremultiplied(fillColor, mask * qt_Opacity);
 }

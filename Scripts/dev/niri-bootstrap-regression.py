@@ -86,7 +86,13 @@ QtObject {
   function windows() { return request("windows"); }
   function workspaces() { return request("workspaces"); }
   function keyboardLayouts() { return request("keyboardLayouts"); }
-  function outputs() { return request("outputs"); }
+  property var beforeOutputs: null
+  function outputs() {
+    const hook = beforeOutputs;
+    beforeOutputs = null;
+    if (hook) hook();
+    return request("outputs");
+  }
   function deliver(domain, value, failed, last) {
     const index = last ? pending.map(p => p.domain).lastIndexOf(domain) : pending.findIndex(p => p.domain === domain);
     if (index < 0) throw new Error("No pending " + domain);
@@ -97,7 +103,16 @@ QtObject {
     reply.completed = true;
     reply.finished();
   }
-  function reset() { pending = []; counts = ({}); }
+  // A result that was already on its way when its request was cancelled.
+  function deliverCancelled(domain, value) {
+    const index = pending.findIndex(p => p.domain === domain && p.reply.completed);
+    if (index < 0) throw new Error("No cancelled " + domain);
+    const reply = pending.splice(index, 1)[0].reply;
+    reply.value = value;
+    reply.isError = false;
+    reply.finished();
+  }
+  function reset() { pending = []; counts = ({}); beforeOutputs = null; }
 }
 """
 
@@ -130,14 +145,14 @@ def main():
     write('Commons/qmldir', 'singleton Logger 1.0 Logger.qml\n')
     write('Services/Keyboard/KeyboardLayoutService.qml', 'pragma Singleton\nimport QtQml\nQtObject { function setCurrentLayout(current, fallback) {} }\n')
     write('Services/Keyboard/qmldir', 'singleton KeyboardLayoutService 1.0 KeyboardLayoutService.qml\n')
-    write('Services/Compositor/CompositorService.qml', 'pragma Singleton\nimport QtQml\nQtObject { property int forwardCount: 0; property var forwardedOutputs: ({}); function onDisplayScalesUpdated(outputs) { forwardedOutputs=outputs; forwardCount++; } }\n')
+    write('Services/Compositor/CompositorService.qml', 'pragma Singleton\nimport QtQml\nQtObject { function onDisplayScalesUpdated(outputs) {} }\n')
     session = tree / 'Services/Compositor/NiriSessionIpc.qml'
     shutil.copy2(source / 'Services/Compositor/NiriSessionIpc.qml', session)
     write('Services/Compositor/qmldir', 'NiriIpcBackend 1.0 NiriIpcBackend.qml\nNiriSessionIpc 1.0 NiriSessionIpc.qml\nsingleton CompositorService 1.0 CompositorService.qml\n')
     write('Niri/NiriEvents.qml', EVENTS)
     write('Niri/NiriState.qml', STATE)
     write('Niri/NiriRequests.qml', REQUESTS)
-    write('Niri/NiriConnection.qml', 'pragma Singleton\nimport QtQml\nQtObject { property bool isConnected: true; property var peerInfo: null; signal connectedChanged(); onIsConnectedChanged: connectedChanged() }\n')
+    write('Niri/NiriConnection.qml', 'pragma Singleton\nimport QtQml\nQtObject { property bool isConnected: true; property var peerInfo: null; signal connectedChanged(); signal socketPathChanged(); signal endpointSourceChanged(); onIsConnectedChanged: connectedChanged() }\n')
     write('Niri/NiriActions.qml', '''pragma Singleton
 import QtQml
 QtObject {
@@ -160,7 +175,7 @@ QtObject {
                                 env=env, cwd=tree, stdout=log, stderr=subprocess.STDOUT, timeout=40)
     lines = [line.split('BOOTSTRAP_RESULT|', 1)[1] for line in (output / 'shell.log').read_text().splitlines() if 'BOOTSTRAP_RESULT|' in line]
     cases = json.loads(lines[-1]) if lines else []
-    complete = len(cases) == 15
+    complete = len(cases) == 21
     if args.widget:
         cases.append(workspace_widget(source, output))
     passed = result.returncode == 0 and complete and all(c['passed'] for c in cases)

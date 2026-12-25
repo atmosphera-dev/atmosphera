@@ -4,10 +4,18 @@
 
 set -euo pipefail
 
-log="/tmp/atmosphera-close.log"
+# Diagnostics are optional: without a temporary directory there is no log, and a
+# log that cannot be written never stops the shortcut.
+log_dir="${TMPDIR:-${XDG_RUNTIME_DIR:-}}"
+log="${log_dir:+$log_dir/atmosphera-close.log}"
 
-echo "--- $(date) ---" >> "$log"
-echo "args: $*" >> "$log"
+log_message() {
+    [ -n "$log" ] || return 0
+    { printf '%s\n' "$1" >> "$log"; } 2>/dev/null || return 0
+}
+
+log_message "--- $(date) ---"
+log_message "args: $*"
 
 tabbed_apps=(
     # Browsers
@@ -34,24 +42,24 @@ tabbed_apps=(
 )
 
 window_info=$(niri msg focused-window 2>/dev/null || true)
-echo "window_info: $window_info" >> "$log"
+log_message "window_info: $window_info"
 
 app_id=$(echo "$window_info" | grep -oP 'App ID: "\K[^"]+' || true)
-echo "app_id: $app_id" >> "$log"
+log_message "app_id: $app_id"
 
 if [ -z "$app_id" ]; then
-    echo "result: no window, closing" >> "$log"
+    log_message "result: no window, closing"
     niri msg action close-window
     exit 0
 fi
 
 for tabbed in "${tabbed_apps[@]}"; do
     if [ "$app_id" = "$tabbed" ]; then
-        echo "result: tabbed app ($app_id), sending Ctrl+W" >> "$log"
+        log_message "result: tabbed app ($app_id), sending Ctrl+W"
         wtype -M ctrl w -m ctrl
         exit 0
     fi
 done
 
-echo "result: non-tabbed app ($app_id), closing window" >> "$log"
+log_message "result: non-tabbed app ($app_id), closing window"
 niri msg action close-window

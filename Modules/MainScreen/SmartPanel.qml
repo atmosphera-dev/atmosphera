@@ -239,6 +239,10 @@ Item {
   // Leave panel-level commands active, but let the focused content navigate.
   property bool contentOwnsNavigation: false
 
+  // Whether a request made in this panel may still act. False from the moment
+  // a close is accepted, while the exit animation is still on screen.
+  readonly property bool interactionActive: _requestedOpen && isPanelOpen && !isClosing
+
   // Closing and coexisting panels must not retain focus-based key handlers.
   readonly property bool keyboardActive: isPanelOpen && !isClosing && (exclusiveOpen ? PanelService.openedPanel === root : PanelService.coexistingPanel === root)
 

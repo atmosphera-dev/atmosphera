@@ -1,5 +1,6 @@
 pragma Singleton
 
+import DBus 1.0
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -19,6 +20,9 @@ Singleton {
   property var calendars: ([])
 
   property var dataProvider: null
+  // Not set at all until the settings are read
+  readonly property bool _wanted: Settings.data.location.showCalendarEvents === true
+  on_WantedChanged: Qt.callLater(root.checkAvailability)
   readonly property bool polling: available && dataProvider !== null && dataProvider.eventDriven !== true
   readonly property string _localDate: Qt.formatDate(Time.now, "yyyy-MM-dd")
   property var _ranges: new Map()
@@ -132,15 +136,59 @@ Singleton {
     onTriggered: loadEvents()
   }
 
-  // Core functions
+  // Evolution Data Server announces itself, also when it was installed after the
+  // shell started. Khal can't, so opening a calendar looks for it again.
+  DBusServiceWatcher {
+    connection: SessionBus
+    service: "org.gnome.evolution.dataserver.Sources5"
+    onOwnerChanged: (oldOwner, newOwner) => {
+      if (newOwner)
+        root.checkAvailability();
+    }
+  }
+
+  // Looks for a provider unless one is in use. A check already running is not
+  // started twice.
   function checkAvailability() {
-    if (!Settings.data.location.showCalendarEvents) {
-      root.available = false;
+    if (!_wanted) {
+      withdrawProvider();
       return;
     }
+    if (root.available)
+      return;
 
     Khal.init();
     EvolutionDataServer.init();
+  }
+
+  // The query of a withdrawn provider must not hold up the next one
+  function releaseQuery() {
+    _activeQuery = null;
+    _subscriptionQuery = null;
+    loading = false;
+  }
+
+  function withdrawProvider() {
+    releaseQuery();
+    root.available = false;
+    root.dataProvider = null;
+    root.events = ([]);
+    root.calendars = ([]);
+  }
+
+  // The first provider found is used. Returns whether that is this one, so a
+  // late answer neither replaces it nor turns events back on.
+  function providerFound(provider): bool {
+    if (!_wanted)
+      return false;
+    root.dataProvider = root.dataProvider || provider;
+    root.available = true;
+    return root.dataProvider === provider;
+  }
+
+  function providerMissing(message) {
+    if (_wanted && !root.available)
+      root.lastError = message;
   }
 
   function loadCalendars() {
@@ -164,6 +212,8 @@ Singleton {
                   end: end
                 });
     ++_revision;
+    if (_wanted)
+      checkAvailability();
     loadEvents();
   }
 

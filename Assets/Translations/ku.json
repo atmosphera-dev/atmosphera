@@ -335,7 +335,7 @@
       "released": "Di {date} de hat weşandin",
       "subtitle-fresh": "Spas ji bo sazkirina Atmosphera! Ev tiştên ku di vê çêkirinê de hene.",
       "subtitle-updated": "Nûkirin ji {previousVersion}",
-      "title": "Çi nû di {versiyon} de heye",
+      "title": "Çi nû di {version} de heye",
       "version": "Goherto {version}",
       "version-new-user": "Sazkirina nû"
     }
@@ -932,7 +932,7 @@
       "monitors-external-brightness-description": "Piştgiriya DDCUtil ji bo kontrolkirina ronîbûnê li ser dîmenderên derveyî bi riya protokola DDC/CI çalak bike.",
       "monitors-external-brightness-label": "Piştgiriya ronahiya derve",
       "monitors-title": "Sazkariyê bo her dîmender",
-      "night-light-auto-schedule-description": "Li gorî dema rojavabûn û rohilatbûna rojê li <i>{cih}</i> — pêşniyarkirî.",
+      "night-light-auto-schedule-description": "Li gorî dema rojavabûn û rohilatbûna rojê li <i>{location}</i> — pêşniyarkirî.",
       "night-light-auto-schedule-label": "Bernamekirina otomatîk",
       "night-light-desc": "Kêmkirina belavbûna ronahiya şîn ji bo ku hûn çêtir razên û zexta çavan kêm bikin.",
       "night-light-enable-description": "Fîltreyeke rengê germ bikar bîne da ku belavbûna ronahiya şîn kêm bike.",
@@ -1535,7 +1535,7 @@
   "system": {
     "cpu-temperature": "{temp}°C",
     "disk-usage": "%{percent}",
-    "location-display": "{nav} ({koordinat})",
+    "location-display": "{name} ({coordinates})",
     "monitor-description": "{model} ({width}x{height} @ {scale}x)",
     "no-media-player-detected": "Tu lîstikvanen medyayê nehatin dîtin",
     "scaling-percentage": "%{percentage}",
@@ -1612,7 +1612,7 @@
     },
     "power-profile": {
       "changed": "Profîla hêzê hate guhertin",
-      "profile-name": "{profîl}"
+      "profile-name": "{profile}"
     },
     "theming-processor-failed": {
       "desc-generic": "Şaşetiyek di dema pêvajoykirina şablonan de rû da",

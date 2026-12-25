@@ -33,9 +33,13 @@ def main():
     (tree / 'shell.qml').write_text(bootstrap_fixture((Path(__file__).parent / 'fixtures/launcher-paste-held.qml').read_text()))
     clipboard = tree / 'Services/Keyboard/ClipboardService.qml'
     text = clipboard.read_text()
-    marker = '    id: pasteProc\n'
+    marker = '  function finishPaste(problem): void {\n'
+    report = '    console.info("HELD_PASTE_EXIT|" + JSON.stringify({at: Date.now(), code: problem ? 1 : 0}));\n'
+    if args.legacy:  # An older source pastes in one process.
+        marker = '    id: pasteProc\n'
+        report = '    onExited: code => console.info("HELD_PASTE_EXIT|" + JSON.stringify({at: Date.now(), code: code}))\n'
     assert text.count(marker) == 1
-    clipboard.write_text(text.replace(marker, marker + '    onExited: code => console.info("HELD_PASTE_EXIT|" + JSON.stringify({at: Date.now(), code: code}))\n'))
+    clipboard.write_text(text.replace(marker, marker + report))
     target = output / 'target'
     target.mkdir()
     def target_state():
