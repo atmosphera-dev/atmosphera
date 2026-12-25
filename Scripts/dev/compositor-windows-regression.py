@@ -186,5 +186,27 @@ class Generic(SwaySession):
         eventually(self.native, lambda rows: [row[1] for row in rows] == ['first'], 'sway closes the second window')
 
 
+class Sway(SwaySession):
+    def test_windows_stay_with_their_workspace(self):
+        # The two unnumbered workspaces hold windows with the same app and title.
+        for workspace, title in (('web', 'page'), ('mail', 'page'), ('mail', 'letter'), ('3', 'numbered')):
+            self.open_window(workspace, title)
+        self.sway('[title="^letter$"]', 'floating', 'enable')
+        self.start_shell()
+        eventually(self.groups, lambda groups: groups == {'web': ['page'], 'mail': ['letter', 'page'], '3': ['numbered']},
+                   'every window on its own workspace')
+        self.sway('[title="^letter$"]', 'focus')
+        self.sway('move', 'container', 'to', 'workspace', 'web')
+        self.sway('workspace', 'web')
+        eventually(self.groups, lambda groups: groups == {'web': ['letter', 'page'], 'mail': ['page'], '3': ['numbered']},
+                   'a moved window follows')
+        self.act('focus', 'letter')
+        eventually(self.focused, lambda titles: titles == ['letter'], 'sway focuses the grouped window')
+        self.act('close', 'letter')
+        eventually(self.native, lambda rows: all(title != 'letter' for _, title, _ in rows), 'sway closes it')
+        eventually(self.groups, lambda groups: groups == {'web': ['page'], 'mail': ['page'], '3': ['numbered']},
+                   'the closed window leaves its group')
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
