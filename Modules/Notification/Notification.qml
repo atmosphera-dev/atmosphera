@@ -199,8 +199,8 @@ Variants {
           }
 
           try {
-            if (delegate && typeof delegate.animateOut === "function" && !delegate.isRemoving) {
-              delegate.animateOut();
+            if (delegate && typeof delegate.expire === "function" && !delegate.isRemoving) {
+              delegate.expire();
             }
           } catch (e) {
             // Service fallback if delegate is already invalid
@@ -252,6 +252,8 @@ Variants {
             property var notificationData: model
             property bool isHovered: false
             property bool isRemoving: false
+            // Leaving because its time ran out, not because somebody closed it.
+            property bool isExpiring: false
 
             readonly property int animationDelay: index * 100
             readonly property int slideDistance: 300
@@ -307,6 +309,7 @@ Variants {
               removalTimer.stop();
               resumeTimer.stop();
               isRemoving = false;
+              isExpiring = false;
               isHovered = false;
               isSwiping = false;
               swipeOffset = 0;
@@ -329,6 +332,16 @@ Variants {
 
             onNotificationIdChanged: triggerEntryAnimation()
 
+            // A card that somebody closed stays closed, also for a replacement:
+            // otherwise one that is updated all the time could not be closed.
+            Connections {
+              target: NotificationService
+              function onPopupRenewed(id) {
+                if (id === card.notificationId && card.isExpiring)
+                  card.triggerEntryAnimation();
+              }
+            }
+
             Timer {
               id: animInDelayTimer
               interval: 0
@@ -340,6 +353,13 @@ Variants {
                 scaleValue = 1.0;
                 opacityValue = 1.0;
               }
+            }
+
+            function expire() {
+              if (isRemoving)
+                return;
+              isExpiring = true;
+              animateOut();
             }
 
             function animateOut() {
