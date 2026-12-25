@@ -69,12 +69,26 @@ TestCase {
             airplane: null
           },
           {
+            tag: "no adapter, Wi-Fi on",
+            wifi: true,
+            bluetooth: {
+              adapter: ""
+            },
+            airplane: false
+          },
+          {
             tag: "adapter changing",
             wifi: false,
             bluetooth: {
               changing: true
             },
-            airplane: null
+            airplane: false
+          },
+          {
+            tag: "Wi-Fi not known, Bluetooth not blocked",
+            wifi: null,
+            bluetooth: {},
+            airplane: false
           }
         ];
   }

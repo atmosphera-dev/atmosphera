@@ -4,13 +4,20 @@
 // NetworkManager is away, there is no adapter, or the adapter is between on and off.
 function observe(wifiKnown, wifiEnabled, bluetooth) {
     const wifi = wifiKnown ? wifiEnabled : null;
-    const settled = bluetooth.adapter !== "" && !bluetooth.changing;
+    const present = bluetooth.adapter !== "";
     return {
         wifi: wifi,
         adapter: bluetooth.adapter,
-        bluetooth: settled ? bluetooth.enabled : null,
-        airplane: wifi !== null && settled ? !wifi && bluetooth.blocked : null
+        bluetooth: present && !bluetooth.changing ? bluetooth.enabled : null,
+        airplane: airplaneMode(wifi, present ? bluetooth.blocked : null)
     };
+}
+
+// One radio that may send is enough to know that it isn't airplane mode.
+function airplaneMode(wifi, blocked) {
+    if (wifi === true || blocked === false)
+        return false;
+    return wifi === false && blocked === true ? true : null;
 }
 
 function unknown() {

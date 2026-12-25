@@ -98,6 +98,36 @@ Scope {
       wifi(true);
       Trace.expect(told(), []);
     },
+    "it stays on while NetworkManager restarts": () => {
+      begin();
+      wifi(false);
+      bluetooth(4);
+      told();
+      wifi(null);
+      Trace.expect(NetworkService.airplaneModeEnabled, true);
+      Trace.expect(told(), []);
+      Trace.expect(NetworkService.airplaneModeEnabled, true);
+      wifi(false);
+      Trace.expect(NetworkService.airplaneModeEnabled, true);
+      Trace.expect(told(), []);
+      wifi(null);
+      bluetooth(0);
+      Trace.expect(NetworkService.airplaneModeEnabled, false);
+      Trace.expect(told(), [airplaneOff]);
+    },
+    "it stays off while Bluetooth turns on": () => {
+      begin();
+      wifi(false);
+      bluetooth(4);
+      told();
+      const seen = [];
+      const watch = () => seen.push(NetworkService.airplaneModeEnabled);
+      NetworkService.airplaneModeEnabledChanged.connect(watch);
+      for (const state of [0, 2, 1])
+        bluetooth(state);
+      NetworkService.airplaneModeEnabledChanged.disconnect(watch);
+      Trace.expect(seen, [false]);
+    },
     "Wi-Fi that comes back is scanned": () => {
       begin();
       wifi(false);

@@ -87,7 +87,8 @@ Singleton {
                                                     })
   property var _radiosSeen: RadioState.unknown()
   // Only ever what the radios show, whoever switched them and in which order.
-  readonly property bool airplaneModeEnabled: _radios.airplane === true
+  // While they can't be read, it stays as it was last seen.
+  readonly property bool airplaneModeEnabled: (_radios.airplane ?? _radiosSeen.airplane) === true
   readonly property var _devices: NmState.devices
   property string _connectOperation: ""
   property string _scanOperation: ""
