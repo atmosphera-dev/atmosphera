@@ -106,6 +106,67 @@ class Snippets(unittest.TestCase):
                 if process.poll() is None:
                     process.kill()
 
+    def start_watcher(self, command):
+        process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                   env=os.environ | {'XDG_CONFIG_HOME': str(self.config), 'XDG_DATA_DIRS': self.data})
+        self.addCleanup(self.stop_watcher, process)
+        self.assertEqual(self.read_event(process), 'ready')
+        return process
+
+    def stop_watcher(self, process):
+        if process.poll() is None:
+            process.kill()
+        process.communicate()
+
+    def test_watcher_follows_the_targets_of_dangling_links(self):
+        folder = self.config / 'atmosphera/niri.d'
+        folder.mkdir(parents=True)
+        referent = self.work / 'elsewhere/later/actual.kdl'
+        (folder / 'linked.kdl').symlink_to(referent)
+        (folder / 'loop.kdl').symlink_to('loop.kdl')
+        process = self.start_watcher([sys.executable, '-Bu', str(NIRI / 'watch-snippets.py')])
+        referent.parent.mkdir(parents=True)
+        self.assertEqual(self.read_event(process), 'changed')
+        self.settle(process)
+        referent.write_text('// name: Created later\n')
+        self.assertEqual(self.read_event(process), 'changed')
+        from snippets import discover_snippets
+        self.assertEqual([entry['name'] for entry in discover_snippets(self.config, self.data)], ['Created later'])
+        self.settle(process)
+        referent.write_text('// name: Edited later\n')
+        self.assertEqual(self.read_event(process), 'changed')
+
+    def test_watcher_covers_a_file_created_while_it_was_installing(self):
+        folder = self.config / 'atmosphera/niri.d'
+        folder.mkdir(parents=True)
+        created = folder / 'raced.kdl'
+        # Create the file after the first listing and before the first watch.
+        driver = """
+import importlib.util, pathlib, sys
+helper, created = sys.argv[1:]
+sys.path.insert(0, str(pathlib.Path(helper).parent))
+spec = importlib.util.spec_from_file_location('watch_snippets', helper)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+real = module.replace_watches
+def replace_watches(*args):
+    pathlib.Path(created).touch()
+    module.replace_watches = real
+    return real(*args)
+module.replace_watches = replace_watches
+module.watch()
+"""
+        process = self.start_watcher([sys.executable, '-Bu', '-c', driver, str(NIRI / 'watch-snippets.py'), str(created)])
+        self.assertTrue(created.exists())
+        with created.open('w') as stream:
+            stream.write('// name: Edited in place\n')
+        self.assertEqual(self.read_event(process), 'changed')
+
+    def settle(self, process):
+        """Drain events of one edit; a write can straddle the debounce."""
+        while select.select([process.stdout], [], [], 0.5)[0]:
+            self.read_event(process)
+
     def read_event(self, process):
         self.assertTrue(select.select([process.stdout], [], [], 5)[0], 'missing inotify event')
         line = process.stdout.readline()

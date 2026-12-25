@@ -39,11 +39,17 @@ def is_snippet_id(value):
             and '/' not in value and all(ord(char) >= 32 and char != '\x7f' for char in value))
 
 
-def snippet_files(directory):
+def snippet_paths(directory):
+    """Entries that are snippets now, or links that become one with their target."""
     try:
-        return [path for path in directory.iterdir() if is_snippet_id(path.name) and path.is_file()]
+        return [path for path in directory.iterdir()
+                if is_snippet_id(path.name) and (path.is_symlink() or path.is_file())]
     except (FileNotFoundError, NotADirectoryError, PermissionError):
         return []
+
+
+def snippet_files(directory):
+    return [path for path in snippet_paths(directory) if path.is_file()]
 
 
 def discover_snippets(xdg_config_home=None, xdg_data_dirs=None):
