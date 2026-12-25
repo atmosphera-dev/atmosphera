@@ -66,8 +66,8 @@ ShellRoot {
   function power(action, custom, carry) {
     HooksService.runPowerRequest(action, () => custom || null, carry || (() => note(action)));
   }
-  // No child is left and no request is in its turn, so nothing can follow any more.
-  function quiet() { return HooksService._runs.length === 0 && !HooksService._powerRequests.running; }
+  // No handler or hook is left, so nothing can follow any more.
+  function quiet() { return HooksService._runs.length === 0; }
   function readSessions(command) {
     read = false;
     sequence.shell(`${command}; cat "$CASE_WORK/sessions"`, text => { log = text; read = true; });
@@ -245,6 +245,41 @@ SERVICE = HARNESS + r'''
         },
         until: () => root.quiet(),
         then: () => sequence.equal("the exclusive handler replaces the older run too", root.events, [])
+      },
+      {
+        name: "custom command for the action whose hook runs",
+        run: () => {
+          root.events = [];
+          root.configure({}, root.session);
+          root.power("shutdown");
+          root.power("shutdown", () => root.note("custom shutdown"));
+          root.release("shutdown");
+        },
+        until: () => root.quiet(),
+        then: () => sequence.equal("the repeat is carried out its own way", root.events, ["custom shutdown"])
+      },
+      {
+        name: "hook that ends before the repeat's handler",
+        run: () => {
+          root.events = [];
+          root.configure({}, root.session);
+          root.power("shutdown", null, () => root.note("first"));
+          root.configure({shutdownAction: {command: root.held("a", 0)}}, root.session);
+          root.power("shutdown", null, () => root.note("repeat"));
+          root.readSessions(`: > "$CASE_WORK/sessions"; echo go > "$CASE_WORK/shutdown"; until grep -q end "$CASE_WORK/sessions"; do sleep 0.05; done; sleep 0.5; : > "$CASE_WORK/sessions"`);
+        },
+        until: () => root.read,
+        then: () => { sequence.equal("nothing is carried out during the handler", root.events, []); root.release("a"); }
+      },
+      {
+        name: "repeat after its handler",
+        until: () => root.quiet(),
+        then: () => root.readSessions("true")
+      },
+      {
+        name: "hooks of the repeat",
+        until: () => root.read,
+        then: () => sequence.equal("it goes on without a second hook run", [root.log, root.events], ["", ["repeat"]])
       },
       {
         name: "power request without a hook during a session hook",
@@ -489,43 +524,81 @@ ShellRoot {
       {
         name: "session hook queue",
         then: () => {
-          const names = next => [next.start?.action ?? null, next.proceed?.action ?? null, next.dropped.map(request => request.action)];
-          // Each step is "ask", "arrive" or "settle"; the outcome is that of the last one.
-          const play = (...steps) => {
-            let queue = Queue.idle(), last = null;
-            for (const [step, action, exclusive] of steps) {
-              if (step === "ask")
-                queue = Queue.ask(queue, action, exclusive).queue;
-              else
-                queue = (last = step === "arrive" ? Queue.arrived(queue, {action: action}) : Queue.settled(queue)).queue;
-            }
-            return last ? names(last) : queue;
+          // Requests by number: action, and whether it has an exclusive handler or a custom command.
+          // Steps: a1 asks request 1, e1 ends its handler, h ends the running hook, * all that still run.
+          const off = {action: "shutdown"}, on = {action: "reboot"};
+          const exclusive = request => Object.assign({exclusive: true}, request), custom = request => Object.assign({custom: true}, request);
+          const take = (state, next, seen) => {
+            const now = {queue: next.queue, running: state.running, trace: state.trace.concat(seen)};
+            if (next.start?.custom) // no hook of its own, as in HooksService
+              return take(now, Queue.settled(now.queue), []);
+            if (next.start)
+              return Object.assign(now, {running: next.start.serial, trace: now.trace.concat("hook" + next.start.serial)});
+            return next.proceed ? Object.assign(now, {trace: now.trace.concat("do" + next.proceed.serial)}) : now;
           };
-          const off = "shutdown", on = "reboot", uefi = "rebootToUefi", settle = ["settle"];
-          const now = action => [["ask", action], ["arrive", action]];
-          sequence.equal("a request starts and its action follows", [play(...now(off)), play(...now(off), settle)], [[off, null, []], [null, off, []]]);
-          sequence.equal("a newer one waits, replaces another and is carried out alone",
-                         [play(...now(off), ...now(on)), play(...now(off), ...now(on), ...now(uefi)), play(...now(off), ...now(on), ...now(uefi), settle), play(...now(off), ...now(on), ...now(uefi), settle, settle)],
-                         [[null, null, []], [null, null, [on]], [uefi, null, [off]], [null, uefi, []]]);
-          sequence.equal("the running action asked for again clears the waiting one and follows its one hook",
-                         [play(...now(off), ...now(on), ...now(off)), play(...now(off), ...now(on), ...now(off), settle)], [[null, null, [on]], [null, off, []]]);
-          sequence.equal("a repeat of the waiting action keeps one entry", [play(...now(off), ...now(on), ...now(on)), play(...now(off), ...now(on), ...now(on), settle)], [[null, null, []], [on, null, [off]]]);
-          sequence.equal("a late older request is dropped, before, during and after the newer one's hook",
-                         [play(["ask", off], ["ask", on], ["arrive", off]), play(["ask", off], ...now(on), ["arrive", off]), play(["ask", off], ...now(on), settle, ["arrive", off])],
-                         [[null, null, [off]], [null, null, [off]], [null, null, [off]]]);
-          sequence.equal("a hook that ends while a newer choice is on its way carries out nothing", play(...now(off), ["ask", on], settle), [null, null, [off]]);
-          sequence.equal("nor starts a waiting one that is outdated", play(...now(off), ...now(on), ["ask", uefi], settle), [null, null, [off, on]]);
-          sequence.equal("and the newer choice starts when it arrives", play(...now(off), ["ask", on], settle, ["arrive", on]), [on, null, []]);
-          sequence.equal("a return to the running action counts before it arrives, and is not done twice",
-                         [play(...now(off), ...now(on), ["ask", off], settle), play(...now(off), ...now(on), ["ask", off], settle, ["arrive", off])], [[null, off, [on]], [null, null, [off]]]);
-          sequence.equal("the same choice can be made again later", play(...now(off), settle, ...now(off)), [off, null, []]);
-          sequence.equal("an exclusive last request leaves nothing to carry out, not even its own action",
-                         [play(...now(off), ["ask", off, true], settle), play(...now(off), ...now(on), ["ask", off, true], settle), play(["ask", off], ["ask", off, true], ["arrive", off])],
-                         [[null, null, [off]], [null, null, [off, on]], [null, null, [off]]]);
-          sequence.equal("until something else is asked for", play(...now(off), ["ask", off, true], ...now(off), settle), [null, off, []]);
-          const first = Queue.ask(Queue.idle(), off), second = Queue.ask(first.queue, on);
-          sequence.equal("requests are numbered and queues replaced", [first.request.serial, second.request.serial, first.queue.asked.action, Queue.idle().asked], [1, 2, off, null]);
-          sequence.equal("only the last one is wanted, and only until it is carried out", [Queue.wanted(second.queue, second.request), Queue.wanted(Queue.carriedOut(second.queue), second.request), Queue.wanted(second.queue, first.request)], [true, false, false]);
+          const step = (state, requests, name) => {
+            const serial = Number(name[1]), request = requests[serial - 1];
+            if (name[0] === "a")
+              return take(state, Queue.ask(state.queue, request.action, request.exclusive), []);
+            if (name[0] === "e") // an exclusive handler ends without arriving
+              return request.exclusive ? state : take(state, Queue.arrived(state.queue, Object.assign({serial: serial}, request)), []);
+            if (name === "*")
+              return state.running ? step(step(state, requests, "h"), requests, "*") : state;
+            return state.running ? take(Object.assign({}, state, {running: 0}), Queue.settled(state.queue), ["end" + state.running]) : state;
+          };
+          const start = {queue: Queue.idle(), running: 0, trace: []};
+          const play = (order, ...requests) => order.split(" ").reduce((state, name) => step(state, requests, name), start).trace.join(" ");
+
+          // Every order of a first shutdown with its hook and a second request.
+          const seconds = {same: off, other: on, "exclusive same": exclusive(off), "exclusive other": exclusive(on), "custom same": custom(off), "custom other": custom(on)};
+          const late = "hook2 end2 do2";
+          const table = {
+            "a1 e1 h a2 e2 *": ["hook1 end1 do1 " + late, "hook1 end1 do1 " + late, "hook1 end1 do1", "hook1 end1 do1", "hook1 end1 do1 do2", "hook1 end1 do1 do2"],
+            "a1 e1 a2 h e2 *": ["hook1 end1 do2", "hook1 end1 " + late, "hook1 end1", "hook1 end1", "hook1 end1 do2", "hook1 end1 do2"],
+            "a1 e1 a2 e2 h *": ["hook1 end1 do2", "hook1 end1 " + late, "hook1 end1", "hook1 end1", "hook1 end1 do2", "hook1 end1 do2"],
+            "a1 a2 e1 e2 *": [late, late, "", "", "do2", "do2"],
+            "a1 a2 e2 e1 *": [late, late, "", "", "do2", "do2"],
+            "a1 a2 e2 * e1": [late, late, "", "", "do2", "do2"]
+          };
+          for (const order in table)
+            sequence.equal(order + " with a second request " + Object.keys(seconds).join(", "), Object.values(seconds).map(second => play(order, off, second)), table[order]);
+
+          sequence.equal("a return to the running action waits for its own handler, and its hook is not run again",
+                         [play("a1 e1 a2 e2 a3 h", off, on, off), play("a1 e1 a2 e2 a3 h e3", off, on, off)], ["hook1 end1", "hook1 end1 do3"]);
+          sequence.equal("an older custom command that waited is replaced by the new one", play("a1 e1 a2 e2 a3 h e3 *", on, custom(off), custom(off)), "hook1 end1 do3");
+          sequence.equal("a finished hook is forgotten once another action is asked for", play("a1 e1 a2 h a3 a4 e4 *", off, off, on, off), "hook1 end1 hook4 end4 do4");
+          sequence.equal("or an exclusive handler took over", play("a1 e1 a2 h a3 a4 e4 *", off, off, exclusive(off), off), "hook1 end1 hook4 end4 do4");
+          sequence.equal("each replaced request is reported once", [Queue.ask(Queue.arrived(Queue.ask(Queue.idle(), "shutdown").queue, {serial: 1, action: "shutdown"}).queue, "reboot").dropped,
+                                                                    Queue.arrived(Queue.ask(Queue.ask(Queue.idle(), "shutdown").queue, "reboot").queue, {serial: 1, action: "shutdown"}).dropped].map(list => list?.map(request => request.serial)),
+                         [[1], [1]]);
+
+          // The rule itself, for every order of three requests of every kind.
+          const kinds = [off, on, exclusive(off), exclusive(on), custom(off), custom(on)];
+          const broken = [];
+          let orders = 0;
+          const explore = (state, requests, asked, pending, path) => {
+            const choices = (asked < 3 ? ["a" + (asked + 1)] : []).concat(pending.map(serial => "e" + serial), state.running ? ["h"] : []);
+            if (choices.length === 0) {
+              orders++;
+              const done = state.trace.filter(event => event.startsWith("do"));
+              if (requests[2].exclusive ? done.includes("do3") : done.filter(event => event === "do3").length !== 1 || done[done.length - 1] !== "do3")
+                broken.push(path.join(" ") + ": " + state.trace.join(" "));
+              return;
+            }
+            for (const name of choices) {
+              const next = step(state, requests, name), serial = Number(name[1]);
+              const newest = name[0] === "a" ? serial : asked;
+              for (const event of next.trace.slice(state.trace.length))
+                if (event.startsWith("do") && (next.running || event !== "do" + newest) || event.startsWith("hook") && state.running && name !== "h")
+                  broken.push(path.concat(name).join(" ") + ": " + next.trace.join(" "));
+              explore(next, requests, newest, name[0] === "a" ? pending.concat(serial) : pending.filter(other => name !== "e" + other), path.concat(name));
+            }
+          };
+          for (const first of kinds)
+            for (const second of kinds)
+              for (const third of kinds)
+                explore(start, [first, second, third], 0, [], []);
+          sequence.equal("in every order only the newest request is carried out, once, and never beside a hook", [orders > 1000, broken.length, broken.slice(0, 3)], [true, 0, []]);
         }
       },
       {

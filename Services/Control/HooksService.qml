@@ -326,19 +326,20 @@ Singleton {
   function runPowerRequest(action, findCustomAction, machineAction) {
     const name = action + "Action";
     const asked = SessionHookQueue.ask(root._powerRequests, action, handlerFor(name)?.exclusive);
-    root._powerRequests = asked.queue;
+    advancePowerRequests(asked);
     runHandler(name, () => root.continuePowerRequest(asked.request, findCustomAction(), machineAction));
   }
 
   function continuePowerRequest(asked, customAction, machineAction) {
     const script = !customAction && Settings.data.hooks?.enabled ? Settings.data.hooks?.session : "";
     const next = SessionHookQueue.arrived(root._powerRequests, {
+                                            serial: asked.serial,
                                             action: asked.action,
                                             script: script || "",
                                             proceed: customAction || machineAction
                                           });
-    if (next.queue.waiting)
-      Logger.i("HooksService", `Request for ${next.queue.waiting.action} waits for the session hook for ${next.queue.running.action}`);
+    if (next.queue.ready && !next.start)
+      Logger.i("HooksService", `Request for ${asked.action} waits for the session hook for ${next.queue.hook.action}`);
     advancePowerRequests(next);
   }
 
