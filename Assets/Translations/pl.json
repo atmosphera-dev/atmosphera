@@ -1640,7 +1640,7 @@
       "update-pending": "v{current} → v{new} (wymaga Noctalii v{required})",
       "update-success": "Zaktualizowano {plugin} do v{version}",
       "update-version": "v{current} → v{new}",
-      "updating": "Aktualizowanie {plugin}..."
+      "updating": "Aktualizowanie..."
     },
     "region": {
       "title": "Region"
@@ -2022,7 +2022,7 @@
     "manage-wifi": "Wi-Fi",
     "max-widgets-reached": "Osiągnięto maksymalną liczbę widżetów",
     "microphone-volume-at": "Głośność mikrofonu: {volume}%",
-    "move-to-section": "Przejdź do {sekcja}",
+    "move-to-section": "Przejdź do {section}",
     "mute": "Wycisz",
     "next-media": "Następny utwór",
     "next-month": "Następny miesiąc",

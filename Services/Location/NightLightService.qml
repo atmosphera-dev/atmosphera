@@ -2,7 +2,7 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
-import Quickshell.Io
+import "../../Helpers/NightLightPosition.js" as Position
 import "../../Helpers" as Helpers
 import qs.Commons
 import qs.Services.UI
@@ -17,25 +17,16 @@ Singleton {
   // Crash tracking for auto-restart
   property int _crashCount: 0
   property int _maxCrashes: 5
-  property bool _retryDue: false
+  // The command whose failures are being counted
+  property string _crashCommand: ""
+  // Where the sunset schedule was last calculated for
+  property var _position: null
 
-  // Kill any stale wlsunset processes on startup to prevent issues after shell restart
-  Component.onCompleted: {
-    killStaleProcess.running = true;
-  }
-
-  Process {
-    id: killStaleProcess
-    running: false
-    command: ["pkill", "-x", "wlsunset"]
-    onExited: function (code, status) {
-      if (code === 0) {
-        Logger.i("NightLight", "Killed stale wlsunset process from previous session");
-      }
-      // Now apply the settings after cleanup
-      root.apply();
-    }
-  }
+  // Only the process started here is ever stopped. Another wlsunset may belong
+  // to the user or to another session. Ours ends with this shell, even after a
+  // crash, because a survivor would keep the gamma control from the next one.
+  readonly property var _endWithShell: ["setpriv", "--pdeathsig", "TERM"]
+  Component.onCompleted: apply()
 
   Timer {
     id: restartTimer
@@ -49,7 +40,7 @@ Singleton {
     repeat: false
     onTriggered: {
       Logger.i("NightLight", "Manual schedule: phase boundary reached");
-      root.applyManualSchedule();
+      root.apply();
     }
   }
 
@@ -91,12 +82,7 @@ Singleton {
     return diffMin * 60 * 1000 - now.getSeconds() * 1000 - now.getMilliseconds();
   }
 
-  function applyManualSchedule() {
-    if (!params.enabled) {
-      disableRunner();
-      return;
-    }
-
+  function applyManualSchedule(force) {
     var night = isCurrentlyNight();
 
     if (night) {
@@ -106,7 +92,7 @@ Singleton {
       cmd.push("-s", "00:00");
       cmd.push("-d", 1);
 
-      setRunnerCommand(cmd);
+      setRunnerCommand(cmd, force);
       Logger.i("NightLight", "Manual schedule: night phase - wlsunset forced on");
     } else {
       setRunnerCommand(null);
@@ -125,57 +111,62 @@ Singleton {
       return;
     }
 
-    // If using LocationService, wait for it to be ready
-    if (!readyToStart()) {
-      return;
-    }
-
-    // Manual mode: handle scheduling ourselves
     if (isManualMode()) {
-      applyManualSchedule();
+      applyManualSchedule(force);
       return;
     }
 
-    // Not in manual mode - clean up manual timer
+    // Leaving manual mode ends its schedule and process at once, also while the
+    // location is still unknown.
     manualScheduleTimer.stop();
-
-    setRunnerCommand(buildCommand(), force);
+    updatePosition();
+    setRunnerCommand(params.forced || _position ? buildCommand() : null, force);
   }
 
-  function readyToStart() {
-    return params.forced || !params.autoSchedule || LocationService.coordinatesReady;
+  // The location is unknown from the moment the user changes it until it has been
+  // looked up, which can take long offline. The last position stays in use.
+  function updatePosition() {
+    if (LocationService.coordinatesReady)
+      _position = Position.follow(_position, LocationService.stableLatitude, LocationService.stableLongitude);
+  }
+
+  function followLocation() {
+    if (params.autoSchedule && !params.forced)
+      apply();
   }
 
   function setRunnerCommand(command, replace = false) {
-    // Retry belongs to the failed command. Reapplying the same command
-    // preserves backoff, but replacing or withdrawing it cancels recovery.
-    if (replace || JSON.stringify(command || []) !== JSON.stringify(lastCommand)) {
+    const different = command && JSON.stringify(command) !== _crashCommand;
+    if (replace || different)
       restartTimer.stop();
-      _retryDue = false;
+    // Starting is not proof that wlsunset works, so failures add up until a
+    // different command is wanted.
+    if (different) {
+      _crashCommand = JSON.stringify(command);
+      _crashCount = 0;
     }
     lastCommand = command || [];
-    runner.setCommand(command, replace);
-    if (_retryDue) {
-      _retryDue = false;
-      Logger.w("NightLight", "Restarting after crash...");
-      runner.retry();
-    }
+    // A failed command waits for its retry, also when it was withdrawn and
+    // wanted again in the meantime.
+    if (!command || !restartTimer.running)
+      runner.setCommand(command ? _endWithShell.concat(command) : null, replace);
   }
 
   function disableRunner() {
     manualScheduleTimer.stop();
     resumeRetryTimer.stop();
+    restartTimer.stop();
     _crashCount = 0;
+    _crashCommand = "";
     setRunnerCommand(null);
   }
 
   function retryCurrentCommand() {
     if (!params.enabled || lastCommand.length === 0)
       return;
-    // Keep the retry due if apply() is waiting for coordinates; the next
-    // ready apply will consume it only if this is still the wanted command.
-    _retryDue = true;
+    Logger.w("NightLight", "Restarting after crash...");
     apply();
+    runner.retry();
   }
 
   function buildCommand() {
@@ -191,7 +182,7 @@ Singleton {
       cmd.push("-d", 1);
     } else if (params.autoSchedule) {
       cmd.push("-t", `${params.nightTemp}`, "-T", `${params.dayTemp}`);
-      cmd.push("-l", `${LocationService.stableLatitude}`, "-L", `${LocationService.stableLongitude}`);
+      cmd.push("-l", _position.latitude, "-L", _position.longitude);
       cmd.push("-d", 60 * 15); // 15min progressive fade at sunset/sunrise
     }
     return cmd;
@@ -231,10 +222,16 @@ Singleton {
 
   Connections {
     target: LocationService
+    // Latitude, longitude and readiness change one after another. Wait for the
+    // whole position instead of starting wlsunset for half of it.
     function onCoordinatesReadyChanged() {
-      if (LocationService.coordinatesReady) {
-        root.apply();
-      }
+      Qt.callLater(root.followLocation);
+    }
+    function onStableLatitudeChanged() {
+      Qt.callLater(root.followLocation);
+    }
+    function onStableLongitudeChanged() {
+      Qt.callLater(root.followLocation);
     }
   }
 
@@ -265,7 +262,6 @@ Singleton {
 
   function runnerStarted(command) {
     Logger.i("NightLight", "Wlsunset started:", command);
-    _crashCount = 0;
   }
 
   function runnerFailed(error) {
@@ -273,7 +269,7 @@ Singleton {
       return;
     _crashCount++;
     if (_crashCount <= _maxCrashes) {
-      Logger.w("NightLight", error + ", restarting in 2s... (attempt " + _crashCount + "/" + _maxCrashes + ")");
+      Logger.w("NightLight", "wlsunset failed: " + error + ", restarting in 2s... (attempt " + _crashCount + "/" + _maxCrashes + ")");
       restartTimer.start();
     } else {
       Logger.e("NightLight", "Wlsunset crashed too many times (" + _maxCrashes + "), giving up");

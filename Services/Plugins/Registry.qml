@@ -5,6 +5,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
+import "../../Helpers/PluginInstallDirectory.js" as InstallDirectory
 import "../../Helpers/PluginProfileMigration.js" as PluginProfileMigration
 import "../../Helpers/PluginSourceIdentity.js" as SourceIdentity
 import "PluginOperationReporter.js" as OperationReporter
@@ -1649,7 +1650,7 @@ Singleton {
   // The install store remains the authority for the selected version and manifest.
   function getInstalledPluginDir(pluginId) {
     const manifest = root.getPluginManifest(pluginId);
-    return manifest ? root.pluginsDir + "/" + pluginId + "/" + manifest.version : "";
+    return manifest ? InstallDirectory.versionDirectory(root.pluginsDir, pluginId, manifest.version) : "";
   }
 
   function getPluginDataDir(pluginId) {

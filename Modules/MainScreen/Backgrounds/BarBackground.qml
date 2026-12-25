@@ -31,19 +31,7 @@ ShapePath {
   required property color backgroundColor
 
   // Check if bar should be visible on this screen
-  readonly property bool shouldShow: {
-    // Check global bar visibility (includes overview state)
-    if (!BarService.effectivelyVisible)
-      return false;
-
-    // Check screen-specific configuration
-    var monitors = Settings.data.bar.monitors || [];
-    var screenName = windowRoot?.screen?.name || "";
-
-    // If no monitors specified, show on all screens
-    // If monitors specified, only show if this screen is in the list
-    return monitors.length === 0 || monitors.includes(screenName);
-  }
+  readonly property bool shouldShow: BarService.isBarAllowed(windowRoot?.screen?.name ?? "")
 
   // Corner radius (from Style)
   readonly property real radius: Style.radiusL
@@ -121,8 +109,9 @@ ShapePath {
   readonly property real leftEdgeOvs: (!isFramed && shouldShow && bar && bar.topLeftCornerState === -1 && bar.bottomLeftCornerState === -1 && barMappedPos.x <= 0) ? -screenEdgeOvershoot : 0
   readonly property real rightEdgeOvs: (!isFramed && shouldShow && bar && bar.topRightCornerState === -1 && bar.bottomRightCornerState === -1 && (barMappedPos.x + barWidth) >= screenWidth) ? screenEdgeOvershoot : 0
 
-  // Auto-hide opacity factor for background fade
-  property real opacityFactor: (bar && bar.isHidden) ? 0 : 1
+  // Fades the background with an auto-hidden bar. A frame outlines the screen
+  // rather than the bar, so it stays.
+  property real opacityFactor: (bar && bar.isHidden && !isFramed) ? 0 : 1
 
   Behavior on opacityFactor {
     enabled: bar && bar.autoHide
@@ -134,7 +123,7 @@ ShapePath {
 
   // ShapePath configuration
   strokeWidth: -1 // No stroke, fill only
-  fillColor: isRenderable ? Qt.rgba(backgroundColor.r, backgroundColor.g, backgroundColor.b, 1.0) : "transparent"
+  fillColor: isRenderable ? Qt.rgba(backgroundColor.r, backgroundColor.g, backgroundColor.b, opacityFactor) : "transparent"
   fillRule: isFramed ? ShapePath.OddEvenFill : ShapePath.WindingFill
 
   // Starting position — falls back to off-screen when not renderable so that

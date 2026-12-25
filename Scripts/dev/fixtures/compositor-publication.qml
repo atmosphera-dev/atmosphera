@@ -4,6 +4,7 @@
 // notification callback can read at that moment.
 import QtQuick
 import Quickshell
+import qs.Commons
 import qs.Services.Compositor
 
 ShellRoot {
@@ -36,10 +37,72 @@ ShellRoot {
     property var focusedWorkspaceId: null
     property bool overviewActive: false
     property bool ready: false
+    property var outputSnapshot: ({
+                                    available: false,
+                                    outputs: {}
+                                  })
     signal statePublished
+    signal displayScalesChanged
     signal workspaceChanged
     signal activeWindowChanged
     signal windowListChanged
+  }
+
+  // Real backends whose windows are acted on through their Wayland toplevel.
+  ExtWorkspaceService {
+    id: genericBackend
+  }
+  LabwcService {
+    id: labwcBackend
+  }
+  property var toplevelCalls: []
+  Component {
+    id: toplevelComponent
+    QtObject {
+      property string label: ""
+      function activate() {
+        root.toplevelCalls = root.toplevelCalls.concat(["focus " + label]);
+      }
+      function close() {
+        root.toplevelCalls = root.toplevelCalls.concat(["close " + label]);
+      }
+    }
+  }
+
+  // A grouped icon holds the row it was given. Acting on it must reach the
+  // window that has that id now, and nothing once that window has closed.
+  function groupedActionCase(name, service) {
+    const row = (id, label) => ({
+      id: id,
+      title: label,
+      appId: "fixture.same",
+      output: "",
+      workspaceId: "7",
+      toplevel: toplevelComponent.createObject(root, {
+                                                 label: label
+                                               })
+    });
+    toplevelCalls = [];
+    service.windows = [row(101, "one"), row(102, "two")];
+    CompositorService.backend = service;
+    CompositorService.setupBackendConnections();
+    const group = CompositorService.getWindowsForWorkspace("7");
+    CompositorService.focusWindow(group[1]);
+    CompositorService.closeWindow(group[0]);
+    const live = toplevelCalls;
+    service.windows = [row(101, "one"), row(103, "three")];
+    service.windowListChanged();
+    CompositorService.focusWindow(group[1]);
+    CompositorService.closeWindow(group[1]);
+    CompositorService.focusWindow(null);
+    const passed = group.length === 2 && JSON.stringify(live) === JSON.stringify(["focus two", "close one"]) && toplevelCalls.length === 2;
+    return {
+      name: name,
+      passed: passed,
+      settled: passed,
+      records: [],
+      calls: toplevelCalls
+    };
   }
 
   function view(signalName) {
@@ -222,10 +285,28 @@ ShellRoot {
     }
   ]
 
+  // A case that throws has failed; the others still run and get reported.
+  function attempt(name, test) {
+    try {
+      return test();
+    } catch (error) {
+      return {
+        name: name,
+        passed: false,
+        settled: false,
+        records: [],
+        error: String(error)
+      };
+    }
+  }
+
   function run() {
+    const results = [["generic", genericBackend], ["labwc", labwcBackend]].map(([label, service]) => {
+      const name = "grouped rows act on their window, " + label;
+      return attempt(name, () => groupedActionCase(name, service));
+    });
     CompositorService.backend = fake;
     CompositorService.setupBackendConnections();
-    const results = [];
     for (const s of steps) {
       step = s.name;
       records = [];
@@ -253,7 +334,7 @@ ShellRoot {
                      passed: settled && records.every(r => r.coherent)
                    });
     }
-    results.push(snapshotCase());
+    results.push(snapshotCase(), attempt("late state file", earlyScalesCase), attempt("followed outputs", followedScalesCase), attempt("unknown display", unknownDisplayCase));
     console.info("PUBLICATION_RESULT|" + JSON.stringify(results));
     Qt.exit(0);
   }
@@ -311,6 +392,87 @@ ShellRoot {
       })),
     publications: publications
   };
+  }
+
+    function scales(name, scale) {
+    const records = {};
+    records[name] = {
+    name: name,
+    scale: scale
+  };
+    return records;
+  }
+    function verdict(name, checks) {
+    const failed = checks.filter(check => JSON.stringify(check[1]) !== JSON.stringify(check[2]));
+    return {
+    name: name,
+    passed: failed.length === 0,
+    settled: failed.length === 0,
+    records: [],
+    failed: failed
+  };
+  }
+
+    // The state file is read late. Its older scales must not replace reported
+    // ones, and nothing may be saved over it before it has been read.
+    function earlyScalesCase() {
+    const checks = [];
+    ShellState.isLoaded = false;
+    ShellState.data.display = scales("A", 1);
+    ShellState.isLoaded = true;
+    checks.push(["saved scale stands in until one is reported", CompositorService.getDisplayScale("A"), 1]);
+    ShellState.isLoaded = false;
+    CompositorService.onDisplayScalesUpdated(scales("A", 1.5));
+    CompositorService.onDisplayScalesUpdated(scales("A", 2));
+    checks.push(["not saved before loading", ShellState.getDisplay().A.scale, 1]);
+    ShellState.data.launcherUsage = {
+    kept: 3
+  };
+    ShellState.isLoaded = true;
+    checks.push(["reported scale stays", CompositorService.getDisplayScale("A"), 2]);
+    checks.push(["saved after loading", ShellState.getDisplay().A?.scale, 2]);
+    checks.push(["other state stays", ShellState.getLauncherUsageCount("kept"), 3]);
+    return verdict("reported scales outlive a late state file", checks);
+  }
+
+    function publishOutputs(available, outputs) {
+    niri.outputSnapshot = {
+    available: available,
+    outputs: outputs
+  };
+    niri.displayScalesChanged();
+  }
+    function followedScalesCase() {
+    const checks = [];
+    let saves = 0;
+    const count = () => saves++;
+    ShellState.displayStateChanged.connect(count);
+    niri.outputSnapshot = {
+    available: true,
+    outputs: scales("B", 1.5)
+  };
+    CompositorService.backend = niri;
+    CompositorService.setupBackendConnections();
+    checks.push(["present outputs", CompositorService.getDisplayScale("B"), 1.5]);
+    publishOutputs(true, scales("B", 1.25));
+    checks.push(["changed scale", CompositorService.getDisplayScale("B"), 1.25]);
+    const saved = saves;
+    publishOutputs(true, scales("B", 1.25));
+    checks.push(["same scales are not saved again", saves, saved]);
+    publishOutputs(false, {});
+    checks.push(["last scales stay while niri is away", CompositorService.displayScales, scales("B", 1.25)]);
+    checks.push(["and stay saved", ShellState.getDisplay().B?.scale, 1.25]);
+    publishOutputs(true, scales("C", 2));
+    checks.push(["the next niri replaces them all", CompositorService.displayScales, scales("C", 2)]);
+    checks.push(["also in the saved state", Object.keys(ShellState.getDisplay()), ["C"]]);
+    CompositorService.backend = fake;
+    publishOutputs(true, scales("D", 3));
+    checks.push(["a replaced backend is ignored", CompositorService.displayScales, scales("C", 2)]);
+    ShellState.displayStateChanged.disconnect(count);
+    return verdict("niri outputs are followed, and kept while it is away", checks);
+  }
+    function unknownDisplayCase() {
+    return verdict("an unknown display has no record", ["constructor", "", null].map(name => [String(name), [CompositorService.getDisplayInfo(name) === null, CompositorService.getDisplayScale(name)], [true, 1]]));
   }
 
     Component.onCompleted: Qt.callLater(run)

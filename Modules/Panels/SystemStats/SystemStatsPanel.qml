@@ -443,9 +443,10 @@ SmartPanel {
 
             NText {
               text: {
-                const usedGb = SystemStatService.diskUsedGb[panelContent.diskPath] || 0;
-                const sizeGb = SystemStatService.diskSizeGb[panelContent.diskPath] || 0;
-                const percent = SystemStatService.diskPercents[panelContent.diskPath] || 0;
+                const disks = SystemStatService.diskSnapshot;
+                const usedGb = disks.usedGb[panelContent.diskPath] || 0;
+                const sizeGb = disks.sizeGb[panelContent.diskPath] || 0;
+                const percent = disks.percents[panelContent.diskPath] || 0;
                 return `${percent}% (${usedGb.toFixed(1)} / ${sizeGb.toFixed(1)} GB)`;
               }
               pointSize: Style.fontSizeXS

@@ -1602,7 +1602,7 @@
       "installed-label": "Yüklü eklentiler",
       "installed-no-plugins-description": "\"Mevcut\" bölümünden eklentileri kurun.",
       "installed-no-plugins-label": "Eklenti kurulu değil",
-      "installing": "{eklenti} kuruluyor...",
+      "installing": "{plugin} kuruluyor...",
       "notify-updates": "Eklenti güncelleme bildirimleri",
       "notify-updates-description": "Yeni eklenti güncellemeleri olduğunda bir bildirim penceresi göster.",
       "open-plugin-page": "Eklenti sayfasını aç",
@@ -1884,7 +1884,7 @@
   "system": {
     "cpu-temperature": "{temp}°C",
     "disk-usage": "{percent}%",
-    "location-display": "{name} ({koordinatlar})",
+    "location-display": "{name} ({coordinates})",
     "monitor-description": "{model} ({width}x{height} @ {scale}x)",
     "no-media-player-detected": "Hiçbir medya oynatıcı algılanmadı",
     "scaling-percentage": "{percentage}%",

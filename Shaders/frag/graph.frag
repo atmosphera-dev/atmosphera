@@ -1,4 +1,6 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#include "coverage.glsl"
 
 layout(location = 0) in vec2 qt_TexCoord0;
 layout(location = 0) out vec4 fragColor;
@@ -109,8 +111,7 @@ void main() {
 
     // Fill below curve (gradient: opaque at top, transparent at bottom)
     if (graphFillOpacity > 0.0 && normY <= cy) {
-      float a = graphFillOpacity * normY * lineColor1.a;
-      result = blendOver(vec4(lineColor1.rgb * a, a), result);
+      result = blendOver(attenuatePremultiplied(lineColor1, graphFillOpacity * normY), result);
     }
 
     // Multi-segment distance for accurate AA at peaks and steep sections.
@@ -119,8 +120,8 @@ void main() {
     float dist = curveDistance(di, pixStep, normY, 0);
     float slope1 = (cyNext - cy) * resY;
     float aa = (abs(slope1) + 1.0) * inversesqrt(slope1 * slope1 + 1.0) * aaSize * 2.0;
-    float sa = smoothstep(halfW + aa, halfW, dist) * lineColor1.a;
-    result = blendOver(vec4(lineColor1.rgb * sa, sa), result);
+    float stroke = inverseCoverage(halfW, halfW + aa, dist);
+    result = blendOver(attenuatePremultiplied(lineColor1, stroke), result);
   }
 
   // Secondary line
@@ -132,15 +133,14 @@ void main() {
     float cyNext = evalCurve(di + pixStep, 1);
 
     if (graphFillOpacity > 0.0 && normY <= cy) {
-      float a = graphFillOpacity * normY * lineColor2.a;
-      result = blendOver(vec4(lineColor2.rgb * a, a), result);
+      result = blendOver(attenuatePremultiplied(lineColor2, graphFillOpacity * normY), result);
     }
 
     float dist = curveDistance(di, pixStep, normY, 1);
     float slope2 = (cyNext - cy) * resY;
     float aa = (abs(slope2) + 1.0) * inversesqrt(slope2 * slope2 + 1.0) * aaSize * 2.0;
-    float sa = smoothstep(halfW + aa, halfW, dist) * lineColor2.a;
-    result = blendOver(vec4(lineColor2.rgb * sa, sa), result);
+    float stroke = inverseCoverage(halfW, halfW + aa, dist);
+    result = blendOver(attenuatePremultiplied(lineColor2, stroke), result);
   }
 
   fragColor = result * qt_Opacity;

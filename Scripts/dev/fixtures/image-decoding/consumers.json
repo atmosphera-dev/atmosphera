@@ -44,19 +44,6 @@
     },
     {
       "repository": "shell",
-      "path": "Quickshell/atmosphera-lockscreen/LockSession.qml",
-      "rule": "dynamic-qml",
-      "node": "createQmlObject",
-      "nodeSha256": "7e6697b917612e70787f03f076fdfddbe140a9fd6ee9021491ea98b32558e26f",
-      "line": 186,
-      "constructor": "\"iconRead_\" + pluginId",
-      "expressionSha256": "a5186726681cebe3b564e661831a84c145aa43e428c97c0297a6867ee8c2c8b1",
-      "disposition": "reviewed-construction",
-      "reason": "generated QML with interpolated values: injection class parked by the user, tracked in todos/command-injection-findings.md",
-      "key": "shell:Quickshell/atmosphera-lockscreen/LockSession.qml:dynamic-qml:createQmlObject:1"
-    },
-    {
-      "repository": "shell",
       "path": "Services/Keyboard/InputMethodService.qml",
       "rule": "dynamic-qml",
       "node": "createQmlObject",
@@ -230,7 +217,7 @@
       "rule": "dynamic-qml",
       "node": "createQmlObject",
       "nodeSha256": "85adf7972bd89ad172e254b4b94ed3aeebc68f9a4cbca623f5e54cc4a142dd42",
-      "line": 417,
+      "line": 427,
       "disposition": "reviewed-construction",
       "reason": "Builds a Process object from a QML string assembled in this file; no image or text nodes.",
       "key": "shell:Modules/Bar/Bar.qml:dynamic-qml:createQmlObject:1"
@@ -509,17 +496,6 @@
       "disposition": "reviewed-construction",
       "reason": "Builds IdleMonitor objects from a QML string assembled in this file; no image or text nodes.",
       "key": "shell:Services/Power/IdleService.qml:dynamic-qml:createQmlObject:3"
-    },
-    {
-      "repository": "shell",
-      "path": "Services/System/SoundService.qml",
-      "rule": "dynamic-qml",
-      "node": "createQmlObject",
-      "nodeSha256": "7f1a9dfb503d2cbb4606aaf622f0e8a43456492d55b1e4adea79905ef567f173",
-      "line": 136,
-      "disposition": "reviewed-construction",
-      "reason": "Builds a MediaPlayer/SoundEffect from a QML string assembled in this file; no image or text nodes.",
-      "key": "shell:Services/System/SoundService.qml:dynamic-qml:createQmlObject:1"
     },
     {
       "repository": "shell",
