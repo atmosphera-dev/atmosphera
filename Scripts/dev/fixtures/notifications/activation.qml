@@ -11,6 +11,8 @@ import qs.Services.System
 ShellRoot {
   id: root
   property int focused: 0
+  // Where a row is clicked.
+  readonly property point rowPoint: Qt.point(150, 15)
   readonly property var popupHost: popups.instances[0]?.item ?? null
 
   function row(summary) {
@@ -23,8 +25,13 @@ ShellRoot {
     return id ? probe.find(popupHost?.contentItem, item => item.notificationId === id && "swipeOffsetY" in item) : null;
   }
 
+  // A panel is open before its rows have their places, so the click has to land in the list.
   function rowShown(summary) {
-    return panel.isPanelVisible && panel.interactionActive && row(summary)?.visible && row(summary).width > 0;
+    const item = row(summary);
+    const list = probe.find(window.contentItem, child => "expandedId" in child);
+    if (!panel.isPanelVisible || !panel.interactionActive || !item?.visible || !list)
+      return false;
+    return list.contains(list.mapFromItem(item, rowPoint.x, rowPoint.y));
   }
 
   // The windows focused by one click.
@@ -35,7 +42,7 @@ ShellRoot {
   }
 
   function clickRow(summary) {
-    return click(row(summary), 150, 15);
+    return click(row(summary), rowPoint.x, rowPoint.y);
   }
 
   function clickCard(summary) {
