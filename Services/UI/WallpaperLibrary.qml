@@ -65,13 +65,6 @@ Singleton {
     refreshScreen(screenName);
   }
 
-  function navigateToRoot(screenName) {
-    if (!screenName)
-      return;
-    var rootPath = WallpaperService.getMonitorDirectory(screenName);
-    setBrowsePath(screenName, rootPath);
-  }
-
   // Scan directory with optional directory listing (for browse mode)
   // callback receives { files: [], directories: [] }
   function scanDirectoryWithDirs(screenName, directory, callback) {
@@ -202,6 +195,15 @@ Singleton {
   function refreshAfterDirectoryChange(screenNames) {
     _browsePaths = WallpaperSelection.forgetBrowsePaths(_browsePaths, screenNames);
     refresh();
+  }
+
+  // Outputs whose own folder changed. The old rows go first, so nothing can
+  // pick from them while the new folder is being read.
+  function reloadScreens(screenNames) {
+    _browsePaths = WallpaperSelection.forgetBrowsePaths(_browsePaths, screenNames);
+    _lists = WallpaperSelection.forgetBrowsePaths(_lists, screenNames);
+    for (const name of screenNames)
+      refreshScreen(name);
   }
 
   function refresh() {
