@@ -251,6 +251,8 @@ class ThermalSensors(unittest.TestCase):
         self.assertEqual(fixture.state()['graphs'], graphs, 'the graphs are for what is on screen')
 
         # Without the history nothing reads any more, so a value can only be an old one.
+        # The logger goes first: one that is told to stop can take a line with it.
+        self.stop_children(fixture, 'python')
         fixture.call('log', False)
         self.written(fixture)
         line = self.written(fixture)
