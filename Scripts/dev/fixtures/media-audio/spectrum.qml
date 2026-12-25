@@ -96,6 +96,16 @@ ShellRoot {
                                      until: runs
                                    },
                                    {
+                                     name: "it waits while a lock hides the shell",
+                                     act: () => SpectrumService.paused = true,
+                                     until: () => !runs()
+                                   },
+                                   {
+                                     name: "and goes on after it",
+                                     act: () => SpectrumService.paused = false,
+                                     until: runs
+                                   },
+                                   {
                                      name: "the last card ends it",
                                      act: () => opening.active = false,
                                      until: () => !runs()

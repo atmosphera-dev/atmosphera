@@ -7,6 +7,7 @@ import "../../Helpers/SensorReadings.js" as SensorReadings
 import "../../Helpers/ThermalHistory.js" as ThermalHistory
 import "../../Helpers/ThermalWarnings.js" as ThermalWarnings
 import qs.Commons
+import qs.Services.Locker
 import qs.Services.System
 import qs.Services.UI
 
@@ -25,7 +26,7 @@ import qs.Services.UI
 Singleton {
   id: root
 
-  // Per-sensor warning state: { id: { strikes, active, mutedUntil, lastWarnedAt } }
+  // Per-sensor warning state: { id: { strikes, active, pending, mutedUntil, lastWarnedAt } }
   property var _warnState: ({})
   property bool _uncleanNotified: false
 
@@ -88,15 +89,22 @@ Singleton {
                                               "sustained": Settings.data.hardwareHealth.sustainedPolls,
                                               "hysteresis": root.hysteresisC,
                                               "rateLimit": root.rateLimitMs,
-                                              "now": Date.now()
+                                              "now": Date.now(),
+                                              // A notice behind a lock is gone before anyone can see it.
+                                              "unseen": LockObservationService.active
                                             });
     root._warnState = result.state;
+    result.withheld.forEach(warning => root._logWarning("Thermal warning, shown after the unlock:", warning.sensor));
     result.warnings.forEach(warning => root._warn(warning.sensor, warning.threshold));
+  }
+
+  function _logWarning(text, sensor) {
+    Logger.w("HardwareHealth", text, sensor.label || sensor.chip, sensor.temp + "°C", "(crit", sensor.crit + "°C)");
   }
 
   function _warn(sensor, threshold) {
     var label = sensor.label || sensor.chip;
-    Logger.w("HardwareHealth", "Thermal warning:", label, sensor.temp + "°C", "(crit", sensor.crit + "°C)");
+    root._logWarning("Thermal warning:", sensor);
     ToastService.showWarning(I18n.tr("toast.hardware.thermal-title"), I18n.tr("toast.hardware.thermal-warning", {
                                                                                 "sensor": label,
                                                                                 "temp": sensor.temp,
@@ -125,13 +133,14 @@ Singleton {
   Process {
     id: logProcess
     command: ["python3", "-B", root._loggerScript, root._logPath]
+    // Closed to end a logger, which then writes all it was sent before it exits.
     stdinEnabled: true
     running: false
-    onExited: {
-      if (historyTimer.running)
-        Logger.w("HardwareHealth", "Thermal history logger exited, restarting at the next line");
-    }
+    onExited: root._loggerEnded()
   }
+
+  // Lines that came while a logger was ending. The next one gets them.
+  property string _queuedLines: ""
 
   Timer {
     id: historyTimer
@@ -160,20 +169,42 @@ Singleton {
     if (want && !logProcess.running) {
       logProcess.running = true;
     } else if (!want && logProcess.running) {
-      logProcess.running = false;
+      logProcess.stdinEnabled = false;
     }
     historyTimer.running = want;
   }
 
-  function _writeHistoryLine() {
+  function _loggerEnded() {
+    const asked = !logProcess.stdinEnabled;
+    logProcess.stdinEnabled = true;
+    if (!asked && historyTimer.running)
+      Logger.w("HardwareHealth", "Thermal history logger exited, restarting at the next line");
+    const lines = root._queuedLines;
+    root._queuedLines = "";
+    if (lines !== "")
+      root._sendLines(lines);
+    // It may have been switched on again meanwhile.
+    if (asked)
+      root._syncLogger();
+  }
+
+  function _sendLines(lines) {
+    if (!logProcess.stdinEnabled) {
+      root._queuedLines += lines;
+      return;
+    }
     // Also starts a logger that exited. The first line waits in its input.
     if (!logProcess.running)
       logProcess.running = true;
+    logProcess.write(lines);
+  }
+
+  function _writeHistoryLine() {
     const battery = BatteryService.batteryReady ? {
                                                     percentage: BatteryService.batteryPercentage,
                                                     pluggedIn: BatteryService.batteryPluggedIn
                                                   } : null;
-    logProcess.write(ThermalHistory.line(new Date(), root._seen, battery) + "\n");
+    root._sendLines(ThermalHistory.line(new Date(), root._seen, battery) + "\n");
     root._seen = ThermalHistory.nothing();
   }
 
