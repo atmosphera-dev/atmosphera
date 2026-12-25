@@ -66,7 +66,7 @@ def emit(line):
 
 def parse_args(argv):
     if len(argv) < 4:
-        raise ValueError("Usage: bluetooth-pair.py <addr> <pairWaitSeconds> <attempts> <intervalSec>")
+        raise ValueError("Usage: bluetooth-pair.py <addr> <pairWaitSeconds> <attempts> <intervalSec> [devicePath]")
     address = argv[0]
     if len(address) < 17:
         raise ValueError(f"Invalid Bluetooth address: '{address}'")
@@ -77,10 +77,14 @@ def parse_args(argv):
     if wait < 30:
         log(f"Warning: pairWaitSeconds ({wait}s) is too short. Enforcing 45s minimum.")
         wait = 45
-    return address.upper(), wait, attempts, interval
+    return address.upper(), wait, attempts, interval, argv[4] if len(argv) > 4 else ""
 
 
-def find_device(objects, address):
+def find_device(objects, address, selected=""):
+    """Return the selected device object. Only without one does the address decide."""
+    if selected:
+        props = objects.get(selected, {}).get(DEVICE)
+        return (selected, props) if props else None
     matching = [(path, interfaces[DEVICE]) for path, interfaces in objects.items()
                 if interfaces.get(DEVICE, {}).get("Address", "").upper() == address]
     if not matching:
@@ -141,9 +145,10 @@ def open_system_bus():
 
 
 class Pairing:
-    def __init__(self, bus, address, wait, attempts, interval, input_fd):
+    def __init__(self, bus, address, wait, attempts, interval, input_fd, selected=""):
         self.bus = bus
         self.address = address
+        self.selected = selected
         self.wait_ms = math.ceil(wait * 1000)
         self.attempts = attempts
         self.interval_ms = math.ceil(interval * 1000)
@@ -214,7 +219,7 @@ class Pairing:
     def select_device(self):
         if self.phase != "discovering":
             return
-        match = find_device(self.objects, self.address)
+        match = find_device(self.objects, self.address, self.selected)
         if match is None:
             return
         self.device, self.props = match
@@ -519,7 +524,7 @@ class Pairing:
 
 def main(argv):
     try:
-        options = parse_args(argv)
+        *options, selected = parse_args(argv)
     except ValueError as error:
         log(error)
         return 2
@@ -528,7 +533,7 @@ def main(argv):
     except GLib.Error as error:
         log(error.message)
         return 1
-    return Pairing(bus, *options, sys.stdin.fileno()).run()
+    return Pairing(bus, *options, sys.stdin.fileno(), selected).run()
 
 
 if __name__ == "__main__":

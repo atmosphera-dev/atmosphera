@@ -95,7 +95,7 @@ Scope {
     expectPrompt(0);
     say('PROMPT {"id": 3, "kind": "pin"}');
     // The helper of a replaced attempt can still speak until it exits.
-    BluetoothService.pairWithBluetoothctl({ address: "01:23:45:67:89:AC" });
+    BluetoothService.pairWithBluetoothctl({ address: "01:23:45:67:89:AC", dbusPath: "/org/bluez/hci1/dev" });
     expectPrompt(0);
     say('PROMPT {"id": 3, "kind": "confirm", "code": "012345"}');
     expectPrompt(0);
@@ -103,6 +103,8 @@ Scope {
     Hardware.pairing.finish();
     BluetoothService.reconcilePairing();
     Trace.expect(Hardware.pairing.command[2], "01:23:45:67:89:AC");
+    // The helper pairs the object the user picked, not one with the same address.
+    Trace.expect(Hardware.pairing.command[6], "/org/bluez/hci1/dev");
     Trace.expect(Hardware.pairing.alive, true);
     say('PROMPT {"id": 1, "kind": "passkey"}');
     expectPrompt(1, "passkey");

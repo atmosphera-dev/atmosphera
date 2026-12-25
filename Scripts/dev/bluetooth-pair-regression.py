@@ -69,7 +69,8 @@ def load_helper():
 
 def check_units():
     helper = load_helper()
-    assert helper.parse_args([ADDRESS.lower(), "30", "4", "1.5"]) == (ADDRESS, 30, 4, 1.5)
+    assert helper.parse_args([ADDRESS.lower(), "30", "4", "1.5"]) == (ADDRESS, 30, 4, 1.5, "")
+    assert helper.parse_args([ADDRESS, "30", "4", "1.5", "/first"])[4] == "/first"
     assert helper.parse_args([ADDRESS, "10", "4", "1"])[1] == 45
     assert helper.pin_reply("RequestPinCode", "0123").unpack() == ("0123",)
     assert helper.pin_reply("RequestPasskey", "001234").unpack() == (1234,)
@@ -95,6 +96,9 @@ def check_units():
     }
     assert helper.find_device(devices, ADDRESS)[0] == "/second"
     assert helper.find_device(devices, "00:00:00:00:00:00") is None
+    assert helper.find_device(devices, ADDRESS, "/first")[0] == "/first"
+    assert helper.find_device(devices, ADDRESS, "/gone") is None
+    assert helper.find_device(devices, ADDRESS, "/hci1") is None
 
 
 def check_prompt_units(helper):
@@ -173,6 +177,11 @@ class MockBlueZ:
             if self.case == "late-device":
                 GLib.idle_add(self.add_device)
                 objects = {}
+            elif self.case == "same-address":
+                # Another adapter knows a device with this address, and only that adapter is on.
+                objects["/org/bluez/hci1"] = {"org.bluez.Adapter1": {"Powered": GLib.Variant("b", True)}}
+                objects["/org/bluez/hci1/other"] = {DEVICE: dict(self.properties,
+                                                                 Adapter=GLib.Variant("o", "/org/bluez/hci1"))}
             invocation.return_value(GLib.Variant("(a{oa{sa{sv}}})", (objects,)))
         elif method == "RegisterAgent":
             self.trail.append(method)
@@ -417,6 +426,8 @@ class MockBlueZ:
 
     def run(self, env, stderr, fixture=None):
         command = [sys.executable, "-B", str(HELPER), ADDRESS, "30", "2", "0.05"]
+        if self.case == "same-address":
+            command.append(DEVICE_PATH)
         if self.case in ("timeout", "timely-bond") or self.action == "timeout":
             command = [sys.executable, "-B", __file__, "--short-deadline"]
         elif fixture is not None:
@@ -492,7 +503,7 @@ def check_prompts(service, stdout):
         progress = [{"id": 2, "kind": "display", "code": "271828", "entered": entered} for entered in range(3)]
         assert prompts == [{"id": 1, "kind": "display", "code": "31415"}, *progress], prompts
         assert cleared == [1, 2], cleared
-    elif service.case in ("success", "late-device"):
+    elif service.case in ("success", "late-device", "same-address"):
         assert [prompt["kind"] for prompt in prompts] == ["confirm", "pin", "passkey"], prompts
         assert cleared == [1, 2, 3], cleared
     elif service.case in ("closed-pin", "cancel", "invalid-pin"):
@@ -544,6 +555,7 @@ def run_cases(selected):
         cases = [
             ("success", 0, normal),
             ("late-device", 0, normal),
+            ("same-address", 0, normal),
             ("retry", 0, short + ["Trusted", "Connect", "Connect", "UnregisterAgent"]),
             ("timely-bond", 0, ["RegisterAgent", "Pair", "Trusted", "Connect", "UnregisterAgent"]),
             ("retry-pair", 0, ["RegisterAgent", "Pair", "Pair", "RequestConfirmation", "Trusted", "Connect", "UnregisterAgent"]),

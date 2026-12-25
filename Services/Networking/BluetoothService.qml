@@ -559,7 +559,7 @@ Singleton {
     root._pairingSuspended = true;
 
     const scriptPath = Quickshell.shellDir + "/Scripts/python/src/network/bluetooth-pair.py";
-    root._pairingCommand = ["python3", scriptPath, String(addr), String(pairWait), String(attempts), String(intervalSec)];
+    root._pairingCommand = ["python3", scriptPath, String(addr), String(pairWait), String(attempts), String(intervalSec), device.dbusPath || ""];
     pairingProcess.running = false;
     reconcilePairing();
   }
