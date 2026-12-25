@@ -7,7 +7,6 @@ guest-local wlr virtual pointer over the whole output layout.
 """
 import argparse
 import json
-import os
 from pathlib import Path
 import re
 import select
@@ -16,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import time
+from fixture_profile import isolated_profile
 from presentation_harness import check_execution_paths, run_harness, write_receipt
 from qml_probe import inject_probe, probe_owner_path
 
@@ -534,16 +534,12 @@ def main():
     shutil.copytree(source, shell, ignore=shutil.ignore_patterns('.git', '.envrc', '.qmlls.ini', '__pycache__', '*.bak'))
     owner = probe_owner_path(shell)
     owner.write_text('import Quickshell.Io\nimport qs.Services.Actions\n' + inject_probe(owner.read_text(), PROBE))
-    env = dict(os.environ, QT_QPA_PLATFORM='wayland', DISPLAY='', ATMOSPHERA_UPGRADELOG_URL='http://127.0.0.1:9')
+    env = dict(isolated_profile(work, home=True), QT_QPA_PLATFORM='wayland', DISPLAY='', ATMOSPHERA_UPGRADELOG_URL='http://127.0.0.1:9')
     # The default (GL) scene graph, as in the action-picker captures: the
     # software backend does not draw the colourised icons.
     env.pop('QT_QUICK_BACKEND', None)
     # Corner commands such as "atmosphera ipc ..." reach this instance.
     env['PATH'] = str(shell / 'Scripts/bash') + ':' + env['PATH']
-    for key, leaf in [('HOME', 'home'), ('XDG_CONFIG_HOME', 'config'), ('XDG_DATA_HOME', 'data'),
-                      ('XDG_CACHE_HOME', 'cache'), ('XDG_STATE_HOME', 'state')]:
-        (work / leaf).mkdir()
-        env[key] = str(work / leaf)
     settings = work / 'config/atmosphera/settings'
     settings.mkdir(parents=True)
     commands = {corner: f"printf '%s\\n' {corner} >> {shlex.quote(str(work / 'fired.log'))}" for corner in CORNERS}

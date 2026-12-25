@@ -58,8 +58,8 @@ Transient user units, all named after the output basename: imreg-<name>-fcitx5,
 imreg-<name>-focus, imreg-<name>-shell, imreg-<name>-fixture, and imreg-<name>-legacy-<tag>
 (the legacy import fixture, M24b). Each is stopped in
 a finally block, as is any qs or fcitx5 left running, including D-Bus-activated
-fcitx5 units (dbus-*org.fcitx.Fcitx5*). The fcitx5 profile is
-~/.config/fcitx5/profile.
+fcitx5 units (dbus-*org.fcitx.Fcitx5*). fcitx5 reads its profile from
+WORK/fcitx5-config; the guest's ~/.config/fcitx5 is not used.
 
 Compositors (M27). The compositor is detected from its running instance (niri socket,
 Hyprland instance with a live .socket.sock, mangowc socket); exactly one must run. niri
@@ -294,8 +294,13 @@ def setup_work(ctx):
     shutil.copyfile(LEGACY_FIXTURE, ctx.work / 'shell' / LEGACY_FIXTURE_NAME)
 
 
-def write_fcitx5_profile(groups=PROFILE_B):
-    path = Path(HOME) / '.config/fcitx5/profile'
+def fcitx5_config_home(ctx):
+    """The run's own fcitx5 configuration, so the guest's ~/.config/fcitx5 is never written."""
+    return ctx.work / 'fcitx5-config'
+
+
+def write_fcitx5_profile(ctx, groups):
+    path = fcitx5_config_home(ctx) / 'fcitx5/profile'
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(fcitx5_profile(groups))
 
@@ -403,8 +408,9 @@ def fcitx5_running():
 
 def start_fcitx5(ctx, groups):
     first = groups[0][0]
-    write_fcitx5_profile(groups)
-    systemd_run(ctx, ctx.fcitx_unit, ['/usr/bin/fcitx5'], base_env())
+    write_fcitx5_profile(ctx, groups)
+    systemd_run(ctx, ctx.fcitx_unit, ['/usr/bin/fcitx5'],
+                dict(base_env(), XDG_CONFIG_HOME=str(fcitx5_config_home(ctx))))
     ok, took = wait_for(lambda: gvalue(ctx, 'CurrentInputMethodGroup') == first, 30)
     if not ok:
         raise SetupError(f'fcitx5 did not answer on org.fcitx.Fcitx5 with group {first}')
@@ -1879,8 +1885,6 @@ def run(args):
         if args.profile in PROFILE_GROUPS:
             start_fcitx5(ctx, PROFILE_GROUPS[args.profile])
             start_focus(ctx)
-        else:
-            write_fcitx5_profile()
         start_shell(ctx)
         if args.keys:
             ok, route = cli_route(ctx)

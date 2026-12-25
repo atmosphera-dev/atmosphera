@@ -2,9 +2,10 @@
 """Mandatory seven-leaf retained fixture on the production ConfigQml owner."""
 import argparse
 import json
-import os
 from pathlib import Path
 import subprocess
+
+from fixture_profile import without_shell_overrides
 
 
 def main():
@@ -28,7 +29,7 @@ def main():
         return root
 
     def run(name, root, restart=False, failure=None):
-        env = dict(os.environ, I4_SETTINGS_OWNER='configqml', I4_VERIFY='1' if restart else '0',
+        env = dict(without_shell_overrides(), I4_SETTINGS_OWNER='configqml', I4_VERIFY='1' if restart else '0',
                    ATMOSPHERA_CONFIG_DIR=str(root/'c'), ATMOSPHERA_CACHE_DIR=str(root/'cache'),
                    ATMOSPHERA_STATE_DIR=str(root/'state'), QML_DISABLE_DISK_CACHE='1')
         result = subprocess.run(['timeout', '40', 'qs', '-p', str(probe), '--no-color'],

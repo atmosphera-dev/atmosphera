@@ -5,11 +5,11 @@ so steps wait for the state they need instead of for elapsed time. A step
 reports outcomes with probeCheck(name, passed, detail). Guest only.
 """
 import json
-import os
 from pathlib import Path
 import re
 import shutil
 
+from fixture_profile import isolated_profile
 from presentation_harness import add_execution_arguments, check_execution_paths, run_harness, write_receipt
 from qml_probe import inject_probe, probe_owner_path
 
@@ -91,11 +91,7 @@ def run_probe(args, steps, expected, *, members='', imports='', edit=None):
     entry = probe_owner_path(shell)
     probe = f'{DRIVER}\n{members}\n  readonly property var probeSteps: [\n{steps}\n  ]\n'
     entry.write_text(inject_probe(imports + entry.read_text(), probe))
-    env = dict(os.environ, QT_QPA_PLATFORM='wayland', QT_QUICK_BACKEND='software')
-    for key, leaf in (('HOME', 'home'), ('XDG_CONFIG_HOME', 'config'), ('XDG_DATA_HOME', 'data'),
-                      ('XDG_CACHE_HOME', 'cache'), ('XDG_STATE_HOME', 'state')):
-        (work / leaf).mkdir()
-        env[key] = str(work / leaf)
+    env = dict(isolated_profile(work, home=True), QT_QPA_PLATFORM='wayland', QT_QUICK_BACKEND='software')
     env['ATMOSPHERA_CONFIG_DIR'] = str(work / 'config/atmosphera') + '/'
     execution = run_harness(['dbus-run-session', '--', 'qs', '-p', str(shell), '--no-color'], work, env, args.budget)
     text = (work / 'shell.log').read_text(errors='replace')

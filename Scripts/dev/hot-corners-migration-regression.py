@@ -9,7 +9,6 @@ after every start. Nothing outside --workspace is written.
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import shutil
@@ -17,6 +16,7 @@ import stat
 import subprocess
 import sys
 
+from fixture_profile import profile_paths, without_shell_overrides
 from presentation_harness import check_execution_paths, run_harness, write_receipt
 from qml_probe import inject_probe, probe_owner_path
 
@@ -165,10 +165,7 @@ class Profile:
         self.starts += 1
         log = self.root / f'start-{self.starts}'
         log.mkdir()
-        env = dict(base_env)
-        for key, leaf in [('HOME', 'home'), ('XDG_CONFIG_HOME', 'config'), ('XDG_DATA_HOME', 'data'),
-                          ('XDG_CACHE_HOME', 'cache'), ('XDG_STATE_HOME', 'state')]:
-            env[key] = str(self.root / leaf)
+        env = dict(base_env, **profile_paths(self.root))
         execution = run_harness(['dbus-run-session', '--', 'qs', '-p', str(shell), '--no-color'], log, env, 120)
         text = (log / 'shell.log').read_text(errors='replace')
         state = next((json.loads(line.split('HOT_CORNERS_V6|', 1)[1]) for line in text.splitlines()
@@ -336,7 +333,7 @@ def main():
     shutil.copytree(args.source, shell, ignore=shutil.ignore_patterns('.git', '.envrc', '.qmlls.ini', '__pycache__', '*.bak'))
     owner = probe_owner_path(shell)
     owner.write_text('import qs.Services.Plugins\n' + inject_probe(owner.read_text(), PROBE))
-    env = dict(os.environ, QT_QPA_PLATFORM='wayland', QT_QUICK_BACKEND='software', DISPLAY='',
+    env = dict(without_shell_overrides(), QT_QPA_PLATFORM='wayland', QT_QUICK_BACKEND='software', DISPLAY='',
                ATMOSPHERA_UPGRADELOG_URL='http://127.0.0.1:9')
     rows = run_planner(shell, work, env)
     executions = []

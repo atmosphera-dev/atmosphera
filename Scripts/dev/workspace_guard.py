@@ -15,6 +15,7 @@ MEMORY_BACKED_ROOTS = ('/tmp', '/dev/shm', '/run', '/var/run')
 MEMORY_FILESYSTEMS = frozenset({'tmpfs', 'ramfs', 'devtmpfs', 'hugetlbfs'})
 MESSAGE = 'use disk-backed workspace and TMPDIR'
 MOUNTINFO = '/proc/self/mountinfo'
+SHELL_PATHS = ('ATMOSPHERA_CONFIG_DIR', 'ATMOSPHERA_CACHE_DIR', 'ATMOSPHERA_STATE_DIR', 'ATMOSPHERA_SETTINGS_FILE')
 
 
 def _unescape(field):
@@ -49,6 +50,13 @@ def require_disk_backed_paths(*paths):
             raise ValueError(MESSAGE)
         if backing_filesystem(resolved) in MEMORY_FILESYSTEMS:
             raise ValueError(MESSAGE)
+
+
+def require_own_profile(env):
+    """Reject a child environment that still names the caller's own shell files."""
+    inherited = [name for name in SHELL_PATHS if env.get(name) and env[name] == os.environ.get(name)]
+    if inherited:
+        raise ValueError('the child would use the caller\'s own shell files: ' + ', '.join(inherited))
 
 
 def check_execution_paths(parser, workspace, *, source=None):

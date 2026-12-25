@@ -14,6 +14,7 @@ import tempfile
 import time
 from xml.sax.saxutils import escape
 
+from fixture_profile import without_shell_overrides
 from qml_probe import inject_probe, probe_owner_path
 from plugin_core_probe import store_diagnostic
 from workspace_guard import check_execution_paths
@@ -218,7 +219,7 @@ class Probe:
         owner.write_text(inject_probe(owner.read_text(), "  VersionProbe {}"))
         runtime = Path(os.environ["XDG_RUNTIME_DIR"])
         socket = next(runtime.glob("niri.wayland-*.sock"))
-        self.env = dict(os.environ, GEN_CATALOG=str(self.catalog), GEN_HOST_WIDGET="1", QT_QPA_PLATFORM="wayland",
+        self.env = dict(without_shell_overrides(), GEN_CATALOG=str(self.catalog), GEN_HOST_WIDGET="1", QT_QPA_PLATFORM="wayland",
                         WAYLAND_DISPLAY=re.match(r"niri\.(wayland-\d+)\.", socket.name)[1], NIRI_SOCKET=str(socket),
                         XDG_CONFIG_HOME=str(self.config), XDG_STATE_HOME=str(workspace / "state"),
                         XDG_CACHE_HOME=str(workspace / "cache"), XDG_DATA_HOME=str(workspace / "data"))

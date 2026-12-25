@@ -3,10 +3,11 @@
 import argparse
 import base64
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
+
+from fixture_profile import without_shell_overrides
 
 
 def main():
@@ -46,7 +47,7 @@ def main():
             image.write_bytes(base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3ioAAAAASUVORK5CYII='))
             negative = name.endswith('failure')
             for mode in ((name,) if negative else (name, 'cold')):
-                env = dict(os.environ, I5_PROFILE_MODE=mode, I5_PROFILE_IMAGE=str(image),
+                env = dict(without_shell_overrides(), I5_PROFILE_MODE=mode, I5_PROFILE_IMAGE=str(image),
                            ATMOSPHERA_CONFIG_DIR=str(config), ATMOSPHERA_CACHE_DIR=str(root/'cache'),
                            ATMOSPHERA_STATE_DIR=str(root/'state'), QML_DISABLE_DISK_CACHE='1')
                 result = subprocess.run(['timeout', '50', 'qs', '-p', str(probe), '--no-color'],

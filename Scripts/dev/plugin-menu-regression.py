@@ -12,6 +12,7 @@ import subprocess as sp
 import tempfile
 import time
 
+from fixture_profile import without_shell_overrides
 from plugin_core_probe import FIXTURES, copy_shell_tree, manifest, parse_guest_args, put_json, require
 
 
@@ -464,7 +465,7 @@ def check(source, output, work, session_env):
 
 if __name__ == "__main__":
     source, output, env = parse_guest_args(__doc__)
-    env = dict(os.environ, **env)
+    env = dict(without_shell_overrides(), **env)
     env.update(XDG_RUNTIME_DIR="/run/user/1000", WAYLAND_DISPLAY="wayland-1", QT_QPA_PLATFORM="wayland",
                DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/1000/bus")
     with tempfile.TemporaryDirectory(prefix="menu-") as work:

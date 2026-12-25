@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import time
+from fixture_profile import isolated_profile
 from presentation_harness import check_execution_paths, run_harness, write_receipt
 from qml_probe import inject_probe, probe_owner_path
 
@@ -426,10 +427,7 @@ def main():
         controller = shell / 'Services/UI/EdgeScrollController.qml'
         text = controller.read_text().replace('function buttonsChanged(buttons) {', 'function buttonsChanged(buttons) { console.log("EDGE_BUTTONS", buttons);')
         controller.write_text(text)
-    env = dict(os.environ, QT_QPA_PLATFORM='wayland', QT_QUICK_BACKEND='software', DISPLAY='')
-    for key, leaf in [('HOME', 'home'), ('XDG_CONFIG_HOME', 'config'), ('XDG_DATA_HOME', 'data'),
-                      ('XDG_CACHE_HOME', 'cache'), ('XDG_STATE_HOME', 'state')]:
-        (work / leaf).mkdir(); env[key] = str(work / leaf)
+    env = dict(isolated_profile(work, home=True), QT_QPA_PLATFORM='wayland', QT_QUICK_BACKEND='software', DISPLAY='')
     settings = work / 'config/atmosphera/settings'; settings.mkdir(parents=True)
     (settings / 'general.json').write_text(json.dumps({'showChangelogOnStartup': False}))
     build = work / 'pointer-build'; build.mkdir()
