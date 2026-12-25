@@ -1408,7 +1408,8 @@ Singleton {
 
             // Selection is captured before any delayed submit; all local targets share
             // one batch, so a missing/stale target cannot leave partial placement changes.
-            function _capturePlacementBatch(targets, onChanged) {
+            // It may wait for an earlier edit; stillMeant is asked again at its turn.
+            function _capturePlacementBatch(targets, onChanged, stillMeant) {
               if (!targets.length)
                 return null;
               var first = targets[0];
@@ -1439,7 +1440,7 @@ Singleton {
                       onChanged();
                     if (typeof callback === "function")
                       callback(result);
-                  });
+                  }, stillMeant);
                 },
                 detach: function () {
                   commands.detach();
@@ -1475,8 +1476,9 @@ Singleton {
               };
             }
 
-            function createBarWidgetInsertion(widgetId, section) {
-              section = section || "right";
+            // Where a new widget goes: the shared bar, and every monitor with its own
+            // widgets. Null when the shared bar has it already.
+            function _barInsertionTargets(widgetId, section) {
               var sections = ["left", "center", "right"];
               if (sections.indexOf(section) === -1)
                 return null;
@@ -1521,7 +1523,19 @@ Singleton {
                     ];
                 targets.push(target);
               });
-              return root._capturePlacementBatch(targets);
+              return targets;
+            }
+
+            function _samePlacementLists(first, second) {
+              const lists = targets => JSON.stringify(targets.map(target => [target.path, target.listAddress]));
+              return first !== null && second !== null && lists(first) === lists(second);
+            }
+
+            function createBarWidgetInsertion(widgetId, section) {
+              const list = section || "right";
+              const targets = root._barInsertionTargets(widgetId, list);
+              // Two quick requests must not add the widget twice.
+              return targets ? root._capturePlacementBatch(targets, null, () => root._samePlacementLists(root._barInsertionTargets(widgetId, list), targets)) : null;
             }
 
             function addWidgetToBar(widgetId, section) {
@@ -2978,29 +2992,75 @@ Singleton {
                                                                                     function createPluginSettingsEditor(pluginId, api, fieldIntent) {
                                                                                       if (!api || !api.settingsHandle || root.getPluginAPI(pluginId) !== api)
                                                                                         return null;
+                                                                                      var fields = api.settingsOwner.store.settingsKeys;
+                                                                                      var editor = preferenceEditorFactory.createObject(root, {
+                                                                                                                                          fields: fields,
+                                                                                                                                          writable: fields.length !== 0,
+                                                                                                                                          inputScope: api.settingsHandle
+                                                                                                                                        });
+                                                                                      if (_pluginSettingsSettled(api)) {
+                                                                                        if (!_openPluginSettings(editor, api, fieldIntent)) {
+                                                                                          editor.destroy();
+                                                                                          return null;
+                                                                                        }
+                                                                                      } else {
+                                                                                        // A saved value is still on its way. The editor opens once it has landed;
+                                                                                        // whenReady() tells its user, as for the editor of one placement.
+                                                                                        editor.cancelOpen = _whenPluginSettingsSettle(api, function () {
+                                                                                          if (!editor.closed && (root.getPluginAPI(pluginId) !== api || !root._openPluginSettings(editor, api, fieldIntent)))
+                                                                                            editor.openError = "settings-editor-unavailable";
+                                                                                        });
+                                                                                      }
+                                                                                      root.retainPluginEditor(editor, api);
+                                                                                      return editor;
+                                                                                    }
+
+                                                                                    function _pluginSettingsSettled(api) {
+                                                                                      return api.settingsOwner.store.settingsKeys.every(function (key) {
+                                                                                        return Lists.settled(api.settingsHandle.info([key]));
+                                                                                      });
+                                                                                    }
+
+                                                                                    function _openPluginSettings(editor, api, fieldIntent) {
                                                                                       var capture = fieldIntent === true ? captureSharedSettingsFields(api) : null;
                                                                                       if (fieldIntent === true && !capture)
-                                                                                        return null;
-                                                                                      var fields = api.settingsOwner.store.settingsKeys;
-                                                                                      var writable = fields.length !== 0;
+                                                                                        return false;
                                                                                       var handle;
                                                                                       // Informational pages own a native read-only view, not an empty draft.
                                                                                       try {
-                                                                                        handle = writable ? api.settingsHandle.draft() : api.settingsHandle.scope([], false);
+                                                                                        handle = editor.writable ? api.settingsHandle.draft() : api.settingsHandle.scope([], false);
                                                                                       } catch (error) {
-                                                                                        return null;
+                                                                                        return false;
                                                                                       }
                                                                                       if (!handle)
-                                                                                        return null;
-                                                                                      var editor = preferenceEditorFactory.createObject(root, {
-                                                                                                                                          fields: fields,
-                                                                                                                                          writable: writable,
-                                                                                                                                          inputScope: api.settingsHandle
-                                                                                                                                        });
-                                                                                      root.retainPluginEditor(editor, api);
+                                                                                        return false;
                                                                                       editor.fieldCapture = capture;
                                                                                       editor.attach(handle);
-                                                                                      return editor;
+                                                                                      return true;
+                                                                                    }
+
+                                                                                    // Calls back once, when every setting of the plugin has settled or its store
+                                                                                    // has closed or failed. Returns a function that stops waiting.
+                                                                                    function _whenPluginSettingsSettle(api, callback) {
+                                                                                      var scope = api.settingsHandle;
+                                                                                      var waiting = true;
+                                                                                      function stop() {
+                                                                                        if (!waiting)
+                                                                                          return;
+                                                                                        waiting = false;
+                                                                                        scope.completed.disconnect(changed);
+                                                                                        scope.statusChanged.disconnect(changed);
+                                                                                      }
+                                                                                      function changed() {
+                                                                                        if (!waiting || (scope.ready && !root._pluginSettingsSettled(api)))
+                                                                                          return;
+                                                                                        stop();
+                                                                                        callback();
+                                                                                      }
+                                                                                      scope.completed.connect(changed);
+                                                                                      scope.statusChanged.connect(changed);
+                                                                                      Qt.callLater(changed);
+                                                                                      return stop;
                                                                                     }
 
                                                                                     // Load manifest from file

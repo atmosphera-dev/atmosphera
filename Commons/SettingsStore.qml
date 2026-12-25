@@ -53,7 +53,8 @@ ConfigStore {
       projectionId: "settings-diagnostics"
       sourceIds: mainSchema.sourceIds
       metadata: ({
-                   groups: mainSchema.groupFields
+                   groups: mainSchema.groupFields,
+                   consumed: MigrationSource.consumed
                  })
       transform: DiagnosticsSource.transform
     }

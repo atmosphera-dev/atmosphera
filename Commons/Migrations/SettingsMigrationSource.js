@@ -1,5 +1,24 @@
 .pragma library
 
+// Old settings the transform below reads, so that they are not reported as unknown.
+// before: the first version that ignores them, or 0 when they are always handled.
+// The old file is never rewritten, so they stay in it.
+var consumed = [
+    {before: 27, paths: [["ui", "settingsPanelAttachToBar"]]},
+    {before: 32, paths: [["systemMonitor", "enableNvidiaGpu"]]},
+    {before: 35, paths: [["bar", "transparent"]]},
+    {before: 40, paths: ["gtk", "qt", "kcolorscheme", "alacritty", "kitty", "ghostty", "foot", "wezterm", "fuzzel", "discord", "pywalfox",
+                         "vicinae", "walker", "code", "spicetify", "telegram", "cava", "yazi", "emacs", "niri", "hyprland", "mango", "zed",
+                         "helix", "zenBrowser"].map(function (id) { return ["templates", id]; })},
+    {before: 42, paths: [["wallpaper", "randomEnabled"]]},
+    {before: 43, paths: [["wallpaper", "recursiveSearch"]]},
+    {before: 45, paths: [["bar", "floating"]]},
+    {before: 48, paths: [["notifications", "batteryWarningThreshold"], ["notifications", "batteryCriticalThreshold"]]},
+    {before: 55, paths: [["controlCenter", "openAtMouseOnBarRightClick"]]},
+    {before: 57, paths: [["audio", "cavaFrameRate"]]},
+    {before: 0, paths: [["bar", "edgeScrolling"], ["wallpaper", "transitionEdgeSmoothness"], ["wallpaper", "useWallhaven"], ["wallpaper", "monitorPools"]]}
+];
+
 // A standalone worker function, not a stringified QML closure. Historical
 // compatibility never changes writable raw data or stamps the legacy file.
 var transform = `function(input) {

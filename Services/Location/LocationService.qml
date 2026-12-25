@@ -29,16 +29,20 @@ Singleton {
   readonly property bool _forecastWanted: Settings.data.location.weatherEnabled
   readonly property string _locationWanted: JSON.stringify([Settings.data.location.name, Settings.data.location.autoLocate])
 
-  property string _lastName: ""
+  // No place is wanted. The name is also empty while the settings are read, which
+  // clears nothing, and while an address is looked up.
+  readonly property bool _cleared: Settings.isLoaded && !Settings.data.location.name && !Settings.data.location.autoLocate
+  // Set when the saved place was cleared before its file was read
+  property bool _dropCache: false
+
+  on_ClearedChanged: {
+    if (_cleared)
+      forget();
+  }
 
   on_LocationWantedChanged: {
     retireRequest();
     _geocodeRetry = Retry.initial();
-    const name = Settings.data.location.name ?? "";
-    // The name is also empty while the settings are read, which clears nothing.
-    if (_lastName && !name && !Settings.data.location.autoLocate)
-      forget();
-    _lastName = name;
     publish();
     Qt.callLater(update);
   }
@@ -155,6 +159,16 @@ Singleton {
 
   function cacheSettled(place) {
     _cacheRead = true;
+    if (_cleared || _dropCache) {
+      _dropCache = false;
+      // Keep an answer that has already replaced what was cleared.
+      if (_place)
+        save(_place);
+      else
+        forget();
+      update();
+      return;
+    }
     // An answer that arrived first is newer than the cache.
     if (!_place) {
       _place = place;
@@ -171,12 +185,15 @@ Singleton {
 
   // Nothing of a place whose name was cleared is kept, here or on disk
   function forget() {
+    _dropCache = !_cacheRead;
     _place = null;
     publish();
     root.stableLatitude = "";
     root.stableLongitude = "";
     root.stableName = "";
-    save(null);
+    // A lock screen can run with other settings than the shell that shares this file.
+    if (!Settings.readOnly)
+      save(null);
   }
 
   function save(place) {

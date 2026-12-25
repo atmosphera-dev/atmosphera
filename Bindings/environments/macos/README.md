@@ -5,14 +5,18 @@ macOS-style keyboard shortcuts for the atmoshera desktop.
 ## What it does
 
 - **Modifier swap** on the internal laptop keyboard (via keyd and/or xremap modmap):
-  - Physical Ctrl (corner) → Super/Cmd
+  - Physical Alt (next to Space) → Super/Cmd
   - Physical Super (Win) → Alt/Option
-  - Physical Alt (next to Space) → Ctrl/Cmd
+  - Physical Ctrl (corner) stays Ctrl
 - **Text navigation**: Cmd+arrows → Home/End/document extremes
-- **Word navigation**: Option+arrows → Ctrl+arrows
-- **Terminal fixes**: Ctrl+C/V/X remapped to Ctrl+Shift+C/V/X in terminal apps
+- **Window navigation** (niri): Ctrl+Left/Right → column, Ctrl+Up/Down → workspace.
+  Option+arrows are not remapped.
+- **Terminal fixes**: Cmd+C/V/X → Ctrl+Shift+C/V/X in terminal apps; Ctrl+C stays as it is
+- **Reload**: Cmd+R → Ctrl+R, except in terminals
+- **Browsers**: Cmd+T/W/N, with Shift to reopen a tab or open a private window, and
+  Cmd+Shift+[ and ] for the previous and next tab
 - **App Switcher**: Cmd+Tab → niri's Super+Tab window switcher
-- **Window management**: Cmd+W/F/O/Space for close/fullscreen/overview/launcher
+- **Window management**: Cmd+F/O/Space for maximize/overview/launcher, Ctrl+W to close a tab or window
 - **Screenshots**: Print/Super+Shift+5 for screen and recording
 - **Typographic characters**: Alt+key emits macOS Option-key symbols via wtype
 - **Zed editor**: full macOS keymap including terminal context forwarding

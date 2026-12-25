@@ -25,7 +25,7 @@ Bindings/
 ```
 Physical keyboard
     → keyd            (Alt↔Super hardware swap; needs root)
-    → xremap          (text nav, word nav, terminal fixes; user)
+    → xremap          (text nav, app shortcuts, niri navigation; user)
     → niri            (WM binds; user)
     → apps            (Zed and others; user)
 ```
