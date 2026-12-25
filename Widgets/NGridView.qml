@@ -140,6 +140,7 @@ Item {
                                                                    cellHeight: gridView.cellHeight,
                                                                    contentY: gridView.contentY,
                                                                    originY: gridView.originY,
+                                                                   itemY: gridView.highlightRangeMode === GridView.StrictlyEnforceRange ? (gridView.itemAtIndex(trackedSelectionIndex)?.y ?? null) : undefined,
                                                                    leftMargin: gridView.leftMargin,
                                                                    rightMargin: gridView.rightMargin,
                                                                    topMargin: gridView.topMargin,
