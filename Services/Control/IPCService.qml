@@ -326,7 +326,11 @@ Singleton {
 
         switch (type) {
         case "warning":
-          ToastService.showWarning(title, body, duration ?? 4000);
+          ToastService.showWarningRequest({
+                                            title: title,
+                                            description: body,
+                                            durationMs: duration ?? 4000
+                                          });
           break;
         case "error":
           ToastService.showError(title, body, duration ?? 6000);
