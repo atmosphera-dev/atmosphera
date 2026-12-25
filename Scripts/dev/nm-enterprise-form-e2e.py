@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 import shutil
+import sys
 
 from nm_test_support import GuestRun, PrivateBus, SOURCE, run, wait_for
 from qml_probe import bootstrap_fixture, inject_probe
@@ -294,6 +295,21 @@ def saved(forms):
                       and len(forms.calls("AddAndActivateConnection")) == added, state=state, requests=requests)
 
 
+def finish(owner, bus):
+    """Keep the peer's call log, then stop everything this run started, whatever fails."""
+    primary = sys.exception()
+    try:
+        if bus:
+            (owner.work / "fixture-calls.json").write_text(json.dumps(bus.control("calls"), indent=2))
+    except Exception as error:
+        if primary is None:
+            owner.receipt["error"] = repr(error)
+            raise
+        primary.add_note("the peer's call log was not kept: " + repr(error))
+    finally:
+        owner.complete()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--guest-profile", type=Path, required=True)
@@ -323,9 +339,7 @@ def main():
         owner.receipt["error"] = repr(error)
         raise
     finally:
-        if forms:
-            (owner.work / "fixture-calls.json").write_text(json.dumps(forms.bus.control("calls"), indent=2))
-        owner.complete()
+        finish(owner, forms and forms.bus)
 
 
 if __name__ == "__main__":
