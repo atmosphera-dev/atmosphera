@@ -161,6 +161,9 @@ Singleton {
     });
   }
   function setAirplaneMode(state) {
+    // An earlier request to turn Bluetooth on must not outlive this one.
+    if (state)
+      BluetoothService.retirePowerRequest();
     Quickshell.execDetached(["rfkill", state ? "block" : "unblock", "all"]);
   }
   function scan() {

@@ -1,0 +1,150 @@
+import QtQuick
+import Quickshell
+import "Helpers/OwnedProcess.js" as Children
+import "Services/Networking"
+import "Mocks"
+
+// What happens to a request to turn Bluetooth on or off, up to the call BlueZ gets.
+Scope {
+  id: test
+  readonly property string adapterInterface: "org.bluez.Adapter1"
+  readonly property var failure: [["common.bluetooth", "toast.bluetooth.state-change-failed", "warning"]]
+
+  // As in Quickshell: turning a blocked adapter on is logged and ignored.
+  component Adapter: QtObject {
+    property string dbusPath
+    property int state: 0
+    property bool enabled: false
+    property var devices: null
+    onEnabledChanged: if (enabled && state === 4)
+                        enabled = false
+  }
+  Adapter { id: first; dbusPath: "/org/bluez/hci0" }
+  Adapter { id: second; dbusPath: "/org/bluez/hci1" }
+
+  function sent(path) {
+    return SystemBus.calls.filter(call => call.request.member === "Set" && call.request.path === path)
+        .map(call => call.request.arguments[2].value);
+  }
+
+  function failures() {
+    return ToastService.take().filter(toast => toast[2] === "warning");
+  }
+
+  function powered(adapter, value) {
+    SystemBus.deliver(adapter.dbusPath, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+                      [adapterInterface, {Powered: value}, []]);
+  }
+
+  // Bluetooth is off, and nothing is left from the case before.
+  function begin(state) {
+    BluetoothService.retirePowerRequest?.();
+    Hardware.adapter = first;
+    first.enabled = false;
+    first.state = state;
+    powered(first, false);
+    SystemBus.calls = [];
+    Children.started.length = 0;
+    ToastService.take();
+  }
+
+  function clickWhileBlocked() {
+    begin(4);
+    BluetoothService.setBluetoothEnabled(true);
+    return Children.take();
+  }
+
+  readonly property var cases: ({
+    "a blocked adapter is unblocked, then turned on": () => {
+      const unblock = clickWhileBlocked();
+      Trace.expect(unblock.command.slice(-3), ["rfkill", "unblock", "bluetooth"]);
+      Trace.expect(sent(first.dbusPath), []);
+      Children.finish(unblock);
+      Trace.expect(sent(first.dbusPath), []);
+      first.state = 0;
+      Trace.expect(sent(first.dbusPath), [true]);
+      Clock.expire();
+      Trace.expect(sent(first.dbusPath), [true]);
+      SystemBus.take(first.dbusPath, "Set").complete(null);
+      SystemBus.take(first.dbusPath, "Get").complete(true);
+      Trace.expect(BluetoothService.enabled, true);
+      Trace.expect(failures(), []);
+    },
+    "BlueZ may hear about the unblock before the program ends": () => {
+      const unblock = clickWhileBlocked();
+      first.state = 0;
+      Trace.expect(sent(first.dbusPath), []);
+      Children.finish(unblock);
+      Trace.expect(sent(first.dbusPath), [true]);
+    },
+    "an unblock that fails is reported and goes no further": () => {
+      Children.finish(clickWhileBlocked(), "Child failed to start");
+      Trace.expect(failures(), failure);
+      first.state = 0;
+      Clock.expire();
+      Trace.expect(sent(first.dbusPath), []);
+    },
+    "a hardware switch is reported once": () => {
+      Children.finish(clickWhileBlocked());
+      Clock.expire();
+      SystemBus.take(first.dbusPath, "Set").complete(null, true);
+      Trace.expect(failures(), failure);
+      Clock.expire();
+      Trace.expect(sent(first.dbusPath), []);
+    },
+    "turning it off again wins over an unblock under way": () => {
+      const unblock = clickWhileBlocked();
+      BluetoothService.setBluetoothEnabled(false);
+      Children.finish(unblock);
+      first.state = 0;
+      Clock.expire();
+      Trace.expect(sent(first.dbusPath), [false]);
+      SystemBus.take(first.dbusPath, "Set").complete(null, true);
+      Trace.expect(failures(), []);
+    },
+    "the wait after an unblock ends with its request": () => {
+      Children.finish(clickWhileBlocked());
+      BluetoothService.retirePowerRequest();
+      first.state = 0;
+      Clock.expire();
+      Trace.expect(sent(first.dbusPath), []);
+    },
+    "another adapter doesn't get the request": () => {
+      const unblock = clickWhileBlocked();
+      Hardware.adapter = second;
+      Children.finish(unblock);
+      Clock.expire();
+      Trace.expect(sent(first.dbusPath), []);
+      Trace.expect(sent(second.dbusPath), []);
+    },
+    "an adapter that isn't blocked needs no unblock": () => {
+      begin(0);
+      BluetoothService.setBluetoothEnabled(true);
+      Trace.expect(Children.started.length, 0);
+      const older = SystemBus.take(first.dbusPath, "Set");
+      BluetoothService.setBluetoothEnabled(false);
+      const newer = SystemBus.take(first.dbusPath, "Set");
+      powered(first, true);
+      older.complete(null, true);
+      Trace.expect(failures(), []);
+      newer.complete(null, true);
+      Trace.expect(failures(), failure);
+    }
+  })
+
+  Component.onCompleted: Qt.callLater(function () {
+    let failed = 0;
+    for (const name in cases) {
+      try {
+        cases[name]();
+        console.info("ok:", name);
+      } catch (error) {
+        failed++;
+        console.error("FAILED:", name, "-", String(error));
+      }
+    }
+    if (!failed)
+      console.info("PASS lease-radio-power");
+    Qt.exit(failed ? 1 : 0);
+  })
+}

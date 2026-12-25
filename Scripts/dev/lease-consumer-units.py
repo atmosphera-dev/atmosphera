@@ -147,6 +147,7 @@ QtObject {
     Component.onCompleted: Hardware.pairing = this
 }
 ''')
+    write(work, 'Helpers/OwnedProcess.js', (ROOT / 'Helpers/OwnedProcess.js').read_text())
     source = replace_once(source, 'property BluetoothAdapter adapter: Bluetooth.defaultAdapter',
                           'property QtObject adapter: Hardware.adapter')
     return replace_once(source, 'Process {\n    id: pairingProcess', 'PairingStub {\n    id: pairingProcess')
