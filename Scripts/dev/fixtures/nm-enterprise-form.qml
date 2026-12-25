@@ -124,6 +124,24 @@ ShellRoot {
     function tab() {
       input.keyClick(Qt.Key_Tab, Qt.NoModifier, 0);
     }
+    function backtab() {
+      input.keyClick(Qt.Key_Backtab, Qt.ShiftModifier, 0);
+    }
+    function look(name: string): string {
+      // The visible frame around a row field, and the field's accessible name.
+      const item = root.field("inline", name);
+      let frame = item;
+      while (frame.radius === undefined || frame.border === undefined)
+        frame = frame.parent;
+      const top = frame.mapToItem(forms, 0, 0);
+      return JSON.stringify({
+                              left: top.x,
+                              top: top.y,
+                              height: frame.height,
+                              radius: frame.radius,
+                              name: item.Accessible.name
+                            });
+    }
     function pressConnect(form: string): bool {
       const button = root.buttonIn(forms.nmTestFields(form).content, I18n.tr("common.connect"));
       // A valid submit disables the button, so read its state before the click.

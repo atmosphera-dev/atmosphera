@@ -21,8 +21,9 @@ ROW_PROBE = r'''
   Component.onCompleted: root.nmTestRow = networkItem
   function nmTestFields() {
     return {open: root.passwordSsid === modelData.ssid && !networkItem.isBusy, content: passwordLayout, row: deviceLayout, bounds: networkItem,
-      ca: caCertInput, server: typeof serverNameInput === "undefined" ? null : serverNameInput.inputItem,
-      anonymous: anonIdentityInput, identity: identityInput, password: pwdInput};
+      ca: caCertInput.inputItem || caCertInput, server: typeof serverNameInput === "undefined" ? null : serverNameInput.inputItem,
+      anonymous: anonIdentityInput.inputItem || anonIdentityInput, identity: identityInput.inputItem || identityInput,
+      password: pwdInput.inputItem || pwdInput};
   }
 '''
 FORM_PROBE = r'''
@@ -166,17 +167,33 @@ class Forms:
         return requests[0]
 
 
+def row_fields(forms, case):
+    """The row's text fields are one kind of field, in one keyboard order."""
+    # Qt gives a password field no accessible name, whatever is set.
+    names = {"ca": forms.messages["ca-cert"], "server": forms.messages["server-name"],
+             "anonymous": forms.messages["anonymous-identity"], "identity": forms.messages["username"], "password": ""}
+    looks = {name: json.loads(forms.ipc("look", name)) for name in names}
+    first, tops = looks["ca"], [look["top"] for look in looks.values()]
+    gaps = [below - above - first["height"] for above, below in zip(tops, tops[1:])]
+    forms.owner.check(case + "-fields-look-alike", all((look["left"], look["height"], look["radius"]) == (first["left"], first["height"], first["radius"])
+                      for look in looks.values()) and max(gaps) - min(gaps) < 0.5, looks=looks, gaps=gaps)
+    forms.owner.check(case + "-fields-are-named", {name: look["name"] for name, look in looks.items()} == names, looks=looks)
+    for field, key, focus in (("anonymous", "enter", ["identity"]), ("anonymous", "tab", ["identity"]), ("identity", "enter", ["password"]),
+                              ("identity", "tab", ["password"]), ("server", "enter", ["server"]), ("ca", "enter", ["ca"]),
+                              ("ca", "backtab", ["server"]), ("anonymous", "backtab", ["server"]), ("identity", "backtab", ["server"]),
+                              ("password", "backtab", ["server"]), ("server", "tab", [])):
+        forms.ipc("clickField", "inline", field)
+        forms.ipc(key)
+        state = forms.state("inline")
+        forms.owner.check(f"{case}-{key}-in-{field}", state["focus"] == focus and state["open"], state=state)
+
+
 def enterprise(forms, form, path):
     name = f"{form}-{path}"
     ssid = forms.open(form, "wpa2-eap", hidden=form == "popup")
     before = len(forms.calls("AddAndActivateConnection"))
     if form == "inline":
-        for field, following in (("anonymous", "identity"), ("identity", "password")):
-            for key in ("enter", "tab"):
-                forms.ipc("clickField", form, field)
-                forms.ipc(key)
-                focus = forms.state(form)["focus"]
-                forms.owner.check(f"{name}-{key}-in-{field}-moves-on", focus == [following], focus=focus)
+        row_fields(forms, name)
     for field, text in VALUES.items():
         forms.fill(form, field, text)
     # Leaving the filled password field is not a submission.

@@ -1301,35 +1301,11 @@ Item {
                   Layout.fillWidth: true
                   spacing: Style.marginS
 
-                  Rectangle {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: Style.baseWidgetSize * 0.9
-                    radius: Style.iRadiusXS
-                    color: AtmoColor.mSurface
-                    border.color: caCertInput.activeFocus ? AtmoColor.mSecondary : AtmoColor.mOutline
-                    border.width: Style.borderS
-
-                    TextInput {
-                      id: caCertInput
-                      anchors.left: parent.left
-                      anchors.right: parent.right
-                      anchors.verticalCenter: parent.verticalCenter
-                      anchors.margins: Style.marginS
-                      font.family: Settings.data.ui.fontFixed
-                      font.pointSize: Style.fontSizeS
-                      color: AtmoColor.mOnSurface
-                      selectByMouse: true
-                      text: root.enterpriseCaCert
-                      onTextChanged: root.enterpriseCaCert = text
-
-                      NText {
-                        visible: parent.text.length === 0
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: I18n.tr("wifi.enterprise.ca-cert")
-                        color: AtmoColor.mOnSurfaceVariant
-                        pointSize: Style.fontSizeS
-                      }
-                    }
+                  RowField {
+                    id: caCertInput
+                    placeholder: I18n.tr("wifi.enterprise.ca-cert")
+                    text: root.enterpriseCaCert
+                    onTextChanged: root.enterpriseCaCert = text
                   }
 
                   AtmoIconButton {
@@ -1339,133 +1315,57 @@ Item {
                   }
                 }
 
-                NTextInput {
+                RowField {
                   id: serverNameInput
-                  Layout.fillWidth: true
-                  placeholderText: I18n.tr("wifi.enterprise.server-name-placeholder")
-                  label: I18n.tr("wifi.enterprise.server-name")
+                  placeholder: I18n.tr("wifi.enterprise.server-name")
+                  tabStop: true
                   text: root.enterpriseServerName
                   onTextChanged: root.enterpriseServerName = text
                 }
               }
 
               // Anonymous Identity field (Enterprise only)
-              Rectangle {
+              RowField {
+                id: anonIdentityInput
                 visible: networkItem.isEnterprise
-                Layout.fillWidth: true
-                Layout.preferredHeight: Style.baseWidgetSize * 0.9
-                radius: Style.iRadiusXS
-                color: AtmoColor.mSurface
-                border.color: anonIdentityInput.activeFocus ? AtmoColor.mSecondary : AtmoColor.mOutline
-                border.width: Style.borderS
-
-                TextInput {
-                  id: anonIdentityInput
-                  anchors.left: parent.left
-                  anchors.right: parent.right
-                  anchors.verticalCenter: parent.verticalCenter
-                  anchors.margins: Style.marginS
-                  font.family: Settings.data.ui.fontFixed
-                  font.pointSize: Style.fontSizeS
-                  color: AtmoColor.mOnSurface
-                  selectByMouse: true
-                  text: root.enterpriseAnonIdentity
-                  onTextChanged: root.enterpriseAnonIdentity = text
-                  onAccepted: identityInput.forceActiveFocus()
-                  Keys.onTabPressed: identityInput.forceActiveFocus()
-
-                  NText {
-                    visible: parent.text.length === 0
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: I18n.tr("wifi.enterprise.anonymous-identity")
-                    color: AtmoColor.mOnSurfaceVariant
-                    pointSize: Style.fontSizeS
-                  }
-                }
+                placeholder: I18n.tr("wifi.enterprise.anonymous-identity")
+                nextField: identityInput
+                text: root.enterpriseAnonIdentity
+                onTextChanged: root.enterpriseAnonIdentity = text
               }
 
               // Identity field (Enterprise only)
-              Rectangle {
+              RowField {
+                id: identityInput
                 visible: networkItem.isEnterprise
-                Layout.fillWidth: true
-                Layout.preferredHeight: Style.baseWidgetSize * 0.9
-                radius: Style.iRadiusXS
-                color: AtmoColor.mSurface
-                border.color: identityInput.activeFocus ? AtmoColor.mSecondary : AtmoColor.mOutline
-                border.width: Style.borderS
-
-                TextInput {
-                  id: identityInput
-                  anchors.left: parent.left
-                  anchors.right: parent.right
-                  anchors.verticalCenter: parent.verticalCenter
-                  anchors.margins: Style.marginS
-                  font.family: Settings.data.ui.fontFixed
-                  font.pointSize: Style.fontSizeS
-                  color: AtmoColor.mOnSurface
-                  selectByMouse: true
-                  onVisibleChanged: {
-                    if (visible) {
-                      forceActiveFocus();
-                    }
-                  }
-                  onAccepted: pwdInput.forceActiveFocus()
-                  Keys.onTabPressed: pwdInput.forceActiveFocus()
-
-                  NText {
-                    visible: parent.text.length === 0
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: I18n.tr("wifi.enterprise.username")
-                    color: AtmoColor.mOnSurfaceVariant
-                    pointSize: Style.fontSizeS
+                placeholder: I18n.tr("wifi.enterprise.username")
+                nextField: pwdInput
+                onVisibleChanged: {
+                  if (visible) {
+                    focusInput();
                   }
                 }
               }
 
               // Password field
-              Rectangle {
-                Layout.fillWidth: true
-                Layout.preferredHeight: Style.baseWidgetSize * 0.9
-                radius: Style.iRadiusXS
-                color: AtmoColor.mSurface
-                border.color: pwdInput.activeFocus ? AtmoColor.mSecondary : AtmoColor.mOutline
-                border.width: Style.borderS
-
-                TextInput {
-                  id: pwdInput
-                  anchors.left: parent.left
-                  anchors.right: parent.right
-                  anchors.verticalCenter: parent.verticalCenter
-                  anchors.margins: Style.marginS
-                  font.family: Settings.data.ui.fontFixed
-                  font.pointSize: Style.fontSizeS
-                  color: AtmoColor.mOnSurface
-                  echoMode: TextInput.Password
-                  selectByMouse: true
-                  passwordCharacter: "●"
-                  onVisibleChanged: {
-                    if (visible && !networkItem.isEnterprise) {
-                      forceActiveFocus();
-                    }
+              RowField {
+                id: pwdInput
+                placeholder: networkItem.isEnterprise ? I18n.tr("wifi.enterprise.password") : I18n.tr("wifi.panel.enter-password")
+                echoMode: TextInput.Password
+                onVisibleChanged: {
+                  if (visible && !networkItem.isEnterprise) {
+                    focusInput();
                   }
-                  onAccepted: {
-                    if (networkItem.isEnterprise && text && !NetworkService.connecting) {
-                      root.submitPassword(modelData, text, identityInput.text);
-                    }
+                }
+                onAccepted: {
+                  if (networkItem.isEnterprise && text && !NetworkService.connecting) {
+                    root.submitPassword(modelData, text, identityInput.text);
                   }
-                  onEditingFinished: {
-                    // Leaving a field of the longer enterprise form is not a submission.
-                    if (!networkItem.isEnterprise && text && !NetworkService.connecting) {
-                      root.submitPassword(modelData, text);
-                    }
-                  }
-
-                  NText {
-                    visible: parent.text.length === 0
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: networkItem.isEnterprise ? I18n.tr("wifi.enterprise.password") : I18n.tr("wifi.panel.enter-password")
-                    color: AtmoColor.mOnSurfaceVariant
-                    pointSize: Style.fontSizeS
+                }
+                onEditingFinished: {
+                  // Leaving a field of the longer enterprise form is not a submission.
+                  if (!networkItem.isEnterprise && text && !NetworkService.connecting) {
+                    root.submitPassword(modelData, text);
                   }
                 }
               }
@@ -1580,6 +1480,64 @@ Item {
         } else {
           root.enterpriseCaCert = paths[0];
         }
+      }
+    }
+  }
+
+  // The compact text field of a network row. Its placeholder is also its name.
+  component RowField: Rectangle {
+    id: rowField
+    property alias inputItem: rowInput
+    property alias text: rowInput.text
+    property alias echoMode: rowInput.echoMode
+    property alias tabStop: rowInput.activeFocusOnTab
+    property string placeholder: ""
+    // Where Enter and Tab go; without it both keep their usual meaning.
+    property RowField nextField: null
+    signal accepted
+    signal editingFinished
+
+    function focusInput() {
+      rowInput.forceActiveFocus();
+    }
+
+    Layout.fillWidth: true
+    Layout.preferredHeight: Style.baseWidgetSize * 0.9
+    radius: Style.iRadiusXS
+    color: AtmoColor.mSurface
+    border.color: rowInput.activeFocus ? AtmoColor.mSecondary : AtmoColor.mOutline
+    border.width: Style.borderS
+
+    TextInput {
+      id: rowInput
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      anchors.margins: Style.marginS
+      font.family: Settings.data.ui.fontFixed
+      font.pointSize: Style.fontSizeS
+      color: AtmoColor.mOnSurface
+      selectByMouse: true
+      passwordCharacter: "●"
+      Accessible.role: Accessible.EditableText
+      Accessible.name: rowField.placeholder
+      Accessible.passwordEdit: echoMode !== TextInput.Normal
+      onAccepted: {
+        rowField.nextField?.focusInput();
+        rowField.accepted();
+      }
+      onEditingFinished: rowField.editingFinished()
+      Keys.onTabPressed: event => {
+        event.accepted = rowField.nextField !== null;
+        rowField.nextField?.focusInput();
+      }
+
+      NText {
+        visible: parent.text.length === 0
+        anchors.verticalCenter: parent.verticalCenter
+        text: rowField.placeholder
+        color: AtmoColor.mOnSurfaceVariant
+        pointSize: Style.fontSizeS
       }
     }
   }
