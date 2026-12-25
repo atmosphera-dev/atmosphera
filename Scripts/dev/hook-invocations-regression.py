@@ -64,12 +64,10 @@ ShellRoot {
   readonly property string session: `sh "$CASE_WORK/session.sh"`
   // One power request as CompositorService makes it.
   function power(action, custom, carry) {
-    const customAction = custom || (() => false), machineAction = carry || (() => note(action));
-    if (HooksService.runPowerRequest)
-      HooksService.runPowerRequest(action, customAction, machineAction);
-    else // CompositorService used to put these together itself
-      HooksService.runHandler(action + "Action", () => customAction() || HooksService.executeSessionHook(action, machineAction));
+    HooksService.runPowerRequest(action, () => custom || null, carry || (() => note(action)));
   }
+  // No child is left and no request is in its turn, so nothing can follow any more.
+  function quiet() { return HooksService._runs.length === 0 && !HooksService._powerRequests.running; }
   function readSessions(command) {
     read = false;
     sequence.shell(`${command}; cat "$CASE_WORK/sessions"`, text => { log = text; read = true; });
@@ -137,7 +135,7 @@ SERVICE = HARNESS + r'''
       {
         name: "last power request",
         run: () => { root.release("shutdown"); root.release("rebootToUefi"); },
-        until: () => root.seen("rebootToUefi"),
+        until: () => root.seen("rebootToUefi") && root.quiet(),
         then: () => {
           sequence.check("a request in between is dropped with a log line", Logger.lines.some(line => line.includes("reboot dropped, rebootToUefi was asked for last")));
           root.readSessions("true");
@@ -157,7 +155,7 @@ SERVICE = HARNESS + r'''
             root.power(action);
           root.release("shutdown");
         },
-        until: () => root.seen("shutdown"),
+        until: () => root.seen("shutdown") && root.quiet(),
         then: () => root.readSessions("sleep 0.5")
       },
       {
@@ -179,7 +177,7 @@ SERVICE = HARNESS + r'''
       },
       {
         name: "action after the slow handler",
-        until: () => root.seen("reboot"),
+        until: () => root.seen("reboot") && root.quiet(),
         then: () => sequence.equal("the last choice counts, not the last handler to end", root.events, ["reboot"])
       },
       {
@@ -196,7 +194,7 @@ SERVICE = HARNESS + r'''
       },
       {
         name: "newer request after its handler",
-        until: () => root.seen("reboot"),
+        until: () => root.seen("reboot") && root.quiet(),
         then: () => sequence.equal("the newer one follows", root.events, ["reboot"])
       },
       {
@@ -205,13 +203,48 @@ SERVICE = HARNESS + r'''
           root.events = [];
           root.read = false;
           root.configure({shutdownAction: {command: root.held("a", 0)}, rebootToUefiAction: {command: root.held("b", 0)}, rebootAction: {command: "exit 0", exclusive: true}});
-          root.power("shutdown", () => { root.note("custom shutdown"); return true; });
+          root.power("shutdown", () => root.note("custom shutdown"));
           root.power("rebootToUefi");
           root.power("reboot");
-          sequence.shell(`echo go > "$CASE_WORK/a"; echo go > "$CASE_WORK/b"; sleep 0.5`, () => root.read = true);
+          sequence.shell(`echo go > "$CASE_WORK/a"; echo go > "$CASE_WORK/b"`, () => root.read = true);
+        },
+        until: () => root.read && root.quiet(),
+        then: () => sequence.equal("an exclusive handler is the last choice, so no older command or action runs", root.events, [])
+      },
+      {
+        name: "custom command during a session hook",
+        run: () => {
+          root.events = [];
+          root.configure({}, root.session);
+          root.power("shutdown");
+          root.power("reboot", () => root.note("custom reboot"));
+          root.readSessions(`until [ "$(tail -n 1 "$CASE_WORK/sessions")" = "start shutdown" ]; do sleep 0.05; done; sleep 0.5; : > "$CASE_WORK/sessions"`);
         },
         until: () => root.read,
-        then: () => sequence.equal("an exclusive handler is the last choice, so no older command or action runs", root.events, [])
+        then: () => { sequence.equal("it waits for the hook", root.events, []); root.release("shutdown"); }
+      },
+      {
+        name: "custom command after the session hook",
+        until: () => root.seen("custom reboot") && root.quiet(),
+        then: () => root.readSessions("true")
+      },
+      {
+        name: "hooks of the custom command",
+        until: () => root.read,
+        then: () => sequence.equal("it runs alone, without a session hook of its own", [root.log, root.events], ["end shutdown\n", ["custom reboot"]])
+      },
+      {
+        name: "running action asked for again with an exclusive handler",
+        run: () => {
+          root.events = [];
+          root.power("shutdown");
+          root.power("reboot");
+          root.configure({shutdownAction: {command: "exit 1", exclusive: true}}, root.session);
+          root.power("shutdown");
+          root.release("shutdown");
+        },
+        until: () => root.quiet(),
+        then: () => sequence.equal("the exclusive handler replaces the older run too", root.events, [])
       },
       {
         name: "power request without a hook during a session hook",
@@ -460,9 +493,9 @@ ShellRoot {
           // Each step is "ask", "arrive" or "settle"; the outcome is that of the last one.
           const play = (...steps) => {
             let queue = Queue.idle(), last = null;
-            for (const [step, action] of steps) {
+            for (const [step, action, exclusive] of steps) {
               if (step === "ask")
-                queue = Queue.ask(queue, action).queue;
+                queue = Queue.ask(queue, action, exclusive).queue;
               else
                 queue = (last = step === "arrive" ? Queue.arrived(queue, {action: action}) : Queue.settled(queue)).queue;
             }
@@ -486,9 +519,13 @@ ShellRoot {
           sequence.equal("a return to the running action counts before it arrives, and is not done twice",
                          [play(...now(off), ...now(on), ["ask", off], settle), play(...now(off), ...now(on), ["ask", off], settle, ["arrive", off])], [[null, off, [on]], [null, null, [off]]]);
           sequence.equal("the same choice can be made again later", play(...now(off), settle, ...now(off)), [off, null, []]);
+          sequence.equal("an exclusive last request leaves nothing to carry out, not even its own action",
+                         [play(...now(off), ["ask", off, true], settle), play(...now(off), ...now(on), ["ask", off, true], settle), play(["ask", off], ["ask", off, true], ["arrive", off])],
+                         [[null, null, [off]], [null, null, [off, on]], [null, null, [off]]]);
+          sequence.equal("until something else is asked for", play(...now(off), ["ask", off, true], ...now(off), settle), [null, off, []]);
           const first = Queue.ask(Queue.idle(), off), second = Queue.ask(first.queue, on);
           sequence.equal("requests are numbered and queues replaced", [first.request.serial, second.request.serial, first.queue.asked.action, Queue.idle().asked], [1, 2, off, null]);
-          sequence.equal("a custom command counts as carried out", [Queue.wanted(second.queue, second.request), Queue.wanted(Queue.carriedOut(second.queue), second.request), Queue.wanted(second.queue, first.request)], [true, false, false]);
+          sequence.equal("only the last one is wanted, and only until it is carried out", [Queue.wanted(second.queue, second.request), Queue.wanted(Queue.carriedOut(second.queue), second.request), Queue.wanted(second.queue, first.request)], [true, false, false]);
         }
       },
       {

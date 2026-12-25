@@ -320,24 +320,22 @@ Singleton {
 
   property var _powerRequests: SessionHookQueue.idle()
 
-  // The whole way of one power request: its handler, then customAction, which
-  // returns true if it did the work, or else the session hook and machineAction.
-  function runPowerRequest(action, customAction, machineAction) {
-    const asked = SessionHookQueue.ask(root._powerRequests, action);
+  // The whole way of one power request: its handler, the session hook, then
+  // machineAction. If findCustomAction returns a function, that one runs in its
+  // turn instead of the hook and the machine action.
+  function runPowerRequest(action, findCustomAction, machineAction) {
+    const name = action + "Action";
+    const asked = SessionHookQueue.ask(root._powerRequests, action, handlerFor(name)?.exclusive);
     root._powerRequests = asked.queue;
-    runHandler(action + "Action", () => root.continuePowerRequest(asked.request, customAction, machineAction));
+    runHandler(name, () => root.continuePowerRequest(asked.request, findCustomAction(), machineAction));
   }
 
   function continuePowerRequest(asked, customAction, machineAction) {
-    if (SessionHookQueue.wanted(root._powerRequests, asked) && customAction()) {
-      root._powerRequests = SessionHookQueue.carriedOut(root._powerRequests);
-      return;
-    }
-    const script = Settings.data.hooks?.enabled ? Settings.data.hooks?.session : "";
+    const script = !customAction && Settings.data.hooks?.enabled ? Settings.data.hooks?.session : "";
     const next = SessionHookQueue.arrived(root._powerRequests, {
                                             action: asked.action,
                                             script: script || "",
-                                            proceed: machineAction
+                                            proceed: customAction || machineAction
                                           });
     if (next.queue.waiting)
       Logger.i("HooksService", `Request for ${next.queue.waiting.action} waits for the session hook for ${next.queue.running.action}`);
@@ -346,8 +344,9 @@ Singleton {
 
   function advancePowerRequests(next) {
     root._powerRequests = next.queue;
+    const last = next.queue.asked;
     for (const request of next.dropped)
-      Logger.i("HooksService", `Request for ${request.action} dropped, ${next.queue.asked.action} was asked for last`);
+      Logger.i("HooksService", `Request for ${request.action} dropped, ${last.action} was asked for last` + (last.exclusive ? " (exclusive)" : ""));
     if (next.start)
       startSessionHook(next.start);
     else if (next.proceed)

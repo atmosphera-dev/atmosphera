@@ -673,13 +673,22 @@ Singleton {
       LockOwnerService.requestLock("session-action", false);
       return true;
     }
+    const customAction = findCustomAction(action);
+    if (!customAction)
+      return false;
+    customAction();
+    return true;
+  }
+
+  // What runs the action's custom command, or null without one.
+  function findCustomAction(action) {
     const customCommand = getCustomCommand(action);
-    if (customCommand) {
+    if (!customCommand)
+      return null;
+    return () => {
       Logger.i("Compositor", `Executing custom command for action: ${action} Command: ${customCommand}`);
       Quickshell.execDetached(["sh", "-c", customCommand]);
-      return true;
-    }
-    return false;
+    };
   }
 
   // Session management
@@ -697,7 +706,7 @@ Singleton {
 
   // HooksService keeps the order of these requests; the last one asked for wins.
   function requestPowerAction(action, command) {
-    HooksService.runPowerRequest(action, () => executeSessionAction(action), () => Quickshell.execDetached(["sh", "-c", command]));
+    HooksService.runPowerRequest(action, () => findCustomAction(action), () => Quickshell.execDetached(["sh", "-c", command]));
   }
 
   function shutdown() {

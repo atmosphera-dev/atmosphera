@@ -3,6 +3,7 @@
 // Power requests, in the order the user asked, whatever their handlers and hooks
 // take. Only the action asked for last is carried out, and once. Session hooks run
 // one at a time: a hook may still be saving something, so nothing runs beside it.
+// An exclusive handler does the work itself, so then no request is carried out.
 function idle() {
     return {asked: null, carried: 0, running: null, waiting: null};
 }
@@ -12,14 +13,15 @@ function changed(queue, changes) {
 }
 
 // To call when the user asks, before any handler starts.
-function ask(queue, action) {
-    var asked = {serial: (queue.asked ? queue.asked.serial : 0) + 1, action: action};
+function ask(queue, action, exclusive) {
+    var asked = {serial: (queue.asked ? queue.asked.serial : 0) + 1, action: action, exclusive: exclusive === true};
     return {queue: changed(queue, {asked: asked}), request: asked};
 }
 
 // Whether this action is still the last one asked for and not carried out yet.
 function wanted(queue, request) {
-    return !!queue.asked && queue.asked.action === request.action && queue.asked.serial > queue.carried;
+    var asked = queue.asked;
+    return !!asked && !asked.exclusive && asked.action === request.action && asked.serial > queue.carried;
 }
 
 function carriedOut(queue) {
