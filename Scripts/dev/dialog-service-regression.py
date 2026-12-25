@@ -146,6 +146,25 @@ ABANDONED = r'''
   }
 '''
 
+# More text than a pipe holds, for a reader that opens the pipe and then takes its time.
+SLOW = r'''
+  readonly property string reply: "x".repeat(100000)
+  Component.onCompleted: {
+    DialogService.sendReply(Quickshell.env("TREE") + "/slow", reply);
+    reader.running = true;
+  }
+  Process {
+    id: reader
+    // Longer than a reply waits for its reader.
+    command: ["sh", "-c", "exec 3< \"$TREE/slow\"; sleep 7; cat <&3"]
+    stdout: StdioCollector { id: text }
+    onExited: {
+      check("a reader that has started gets the whole reply", text.text.length, reply.length);
+      finish();
+    }
+  }
+'''
+
 # The real IPC service and dialog. Each request makes the call a script makes, and reads its reply.
 DIRECT = r'''import QtQuick
 import Quickshell
@@ -312,6 +331,14 @@ class DialogServiceTest(TreeTest):
         while self.writers(tree) and time.monotonic() < deadline:
             time.sleep(.1)
         self.assertEqual(self.writers(tree), [], "a reply still waits for a reader")
+
+    def test_a_slow_reader_gets_the_whole_reply(self):
+        tree = self.service()
+        tree.singleton("Services/UI/PanelService.qml", "function getPanel() { return null; }")
+        os.mkfifo(tree.root / "slow")
+        self.addCleanup(self.stop_writers, tree)
+        tree.shell(IMPORTS, SLOW)
+        self.assertShellPasses(tree, seconds=30)
 
     def survey_payload(self, tree, *title):
         tree.product("Scripts/bash", "Scripts/python/src/dialog")

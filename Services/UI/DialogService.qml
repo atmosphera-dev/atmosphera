@@ -57,8 +57,11 @@ Singleton {
   }
 
   // Opening a caller's pipe blocks until somebody reads it, and a caller that
-  // gave up never will. One that starts reading a moment late still gets it.
+  // gave up never will. Only that wait is limited: once a reader is there, the
+  // whole reply is written, as a cut one would look like a complete answer.
+  readonly property string _replyScript: "(sleep 5; kill $$) & { kill $!; printf '%s' \"$1\"; } > \"$2\" || kill $!"
+
   function sendReply(replyPath: string, text: string) {
-    Quickshell.execDetached(["timeout", "5", "sh", "-c", "printf '%s' \"$1\" > \"$2\"", "dialog-reply", text, replyPath]);
+    Quickshell.execDetached(["sh", "-c", _replyScript, "dialog-reply", text, replyPath]);
   }
 }
