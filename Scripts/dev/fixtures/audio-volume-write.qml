@@ -15,6 +15,10 @@ ShellRoot {
       id: probe
       property var outputChanges: []
 
+      function stream(id) {
+        return AudioService.appStreams.find(node => node.id === id) ?? null;
+      }
+
       Connections {
         target: AudioService
         function onVolumeChanged() {
@@ -58,7 +62,24 @@ ShellRoot {
         function refreshOutput(): void {
           AudioService.refreshWpctlOutputState();
         }
-      }
-    }
-  }
-}
+
+        function streams(): string {
+          return JSON.stringify(AudioService.appStreams.filter(node => node.ready).map(node => ({
+            id: node.id,
+            volume: node.audio.volume
+          })));
+        }
+          function setStream(id: int, level: real): void {
+          AudioService.setPanelAppStreamVolume(probe.stream(id), level);
+        }
+          function muteStream(id: int, muted: bool): void {
+          AudioService.setPanelAppStreamMuted(probe.stream(id), muted);
+        }
+          // The periodic pass, without waiting for it.
+          function enforceStreams(): void {
+          AudioService._applyAppOverrides();
+        }
+        }
+        }
+        }
+        }

@@ -4,6 +4,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import Quickshell.Services.Pipewire
+import "../../Helpers/AudioStreamState.js" as AudioStreamState
 import qs.Commons
 import qs.Services.Media
 import qs.Services.System
@@ -317,16 +318,9 @@ Singleton {
     objects: [...root.sinks, ...root.sources]
   }
 
-  // Per-stream volume overrides (app + media identity) so concurrent streams do not share one entry.
+  // Volume and mute kept per live stream, by getAppKey(); see AudioStreamState.js.
   property var appVolumeOverrides: ({})
-  // Panel sticky: single stream per process base → store by base (survives track / node churn).
-  // Multiple streams same base → store by full stream key; base-only locks migrate when n grows.
-  property var panelAppVolumeByBase: ({})
-  property var panelAppMutedByBase: ({})
-  property var panelAppVolumeByStreamKey: ({})
-  property var panelAppMutedByStreamKey: ({})
-  property var _knownAppStreamIds: ({})
-  property bool _isApplyingAppOverride: false
+  readonly property var _streams: AudioStreamState.create()
 
   PwObjectTracker {
     objects: root.streamNodes
@@ -348,29 +342,11 @@ Singleton {
           target: modelData?.audio ?? null
 
           function onVolumeChanged() {
-            if (root._isApplyingAppOverride || !modelData?.audio) {
-              return;
-            }
-            if (root._skipPipewireVolumeSyncForNode(modelData)) {
-              return;
-            }
-            var key = root.getAppKey(modelData);
-            if (key) {
-              root.setAppStreamVolume(key, modelData.audio.volume);
-            }
+            root._observeStream(modelData, "volume");
           }
 
           function onMutedChanged() {
-            if (root._isApplyingAppOverride || !modelData?.audio) {
-              return;
-            }
-            if (root._skipPipewireMuteSyncForNode(modelData)) {
-              return;
-            }
-            var key = root.getAppKey(modelData);
-            if (key) {
-              root.setAppStreamMuted(key, modelData.audio.muted);
-            }
+            root._observeStream(modelData, "muted");
           }
         }
       }
@@ -403,322 +379,69 @@ Singleton {
     return base;
   }
 
-  function _concurrentStreamsForSameBase(base: string): int {
-    if (!base) {
-      return 0;
-    }
-    var streams = root.appStreams;
-    if (!streams) {
-      return 0;
-    }
-    var n = 0;
-    for (var i = 0; i < streams.length; i++) {
-      var s = streams[i];
-      if (s && getAppBaseKey(s) === base) {
-        n++;
-      }
-    }
-    return n;
-  }
-
+  // Names one live stream; empty for a stream that is gone.
   function getAppKey(node): string {
-    if (!node || !node.properties) {
-      return "";
-    }
-    var props = node.properties;
-    var base = root.getAppBaseKey(node);
-    if (!base) {
-      return "";
-    }
-
-    var mediaName = (props["media.name"] || "").trim().toLowerCase();
-    var mediaRole = (props["media.role"] || "").trim().toLowerCase();
-    var tagParts = [];
-    if (mediaName) {
-      tagParts.push(mediaName);
-    }
-    if (mediaRole) {
-      tagParts.push(mediaRole);
-    }
-    if (tagParts.length > 0) {
-      return base + "\u001f" + tagParts.join("\u001e");
-    }
-    return base + "\u001f" + String(node.id);
+    root._updateStreams();
+    return root._streams.keyOf(node);
   }
 
-  function setPanelAppStreamVolume(node, volume: real): void {
-    _writePanelStickyVolume(node, volume);
-    var key = getAppKey(node);
-    if (key) {
-      setAppStreamVolume(key, volume);
-    }
+  // An edit made in the panel. False when that stream is gone.
+  function setPanelAppStreamVolume(node, volume: real): bool {
+    return root._editStream(node, "volume", volume);
   }
 
-  function setPanelAppStreamMuted(node, muted: bool): void {
-    _writePanelStickyMute(node, muted);
-    var key = getAppKey(node);
-    if (key) {
-      setAppStreamMuted(key, muted);
-    }
-  }
-
-  function setAppStreamVolume(appKey: string, volume: real): void {
-    if (!appKey) {
-      return;
-    }
-    var o = appVolumeOverrides;
-    if (!o[appKey]) {
-      o[appKey] = {};
-    }
-
-    o[appKey].volume = volume;
-    appVolumeOverrides = o;
-  }
-
-  function setAppStreamMuted(appKey: string, muted: bool): void {
-    if (!appKey) {
-      return;
-    }
-    var o = appVolumeOverrides;
-    if (!o[appKey]) {
-      o[appKey] = {};
-    }
-    o[appKey].muted = muted;
-    appVolumeOverrides = o;
+  function setPanelAppStreamMuted(node, muted: bool): bool {
+    return root._editStream(node, "muted", muted);
   }
 
   function getAppVolumeOverride(appKey: string) {
     return appKey ? (appVolumeOverrides[appKey] || null) : null;
   }
 
-  function _cloneStrMap(m) {
-    var d = {};
-    for (var k in m) {
-      if (Object.prototype.hasOwnProperty.call(m, k)) {
-        d[k] = m[k];
-      }
-    }
-    return d;
+  function _updateStreams(): void {
+    root._streams.update(root.streamNodes, root.appStreams, root.getAppBaseKey);
   }
 
-  function _cloneOverrideMap(ovSrc) {
-    var out = {};
-    for (var ok in ovSrc) {
-      if (!Object.prototype.hasOwnProperty.call(ovSrc, ok)) {
-        continue;
-      }
-      var inner = ovSrc[ok];
-      out[ok] = inner ? {
-                          "volume": inner.volume,
-                          "muted": inner.muted
-                        } : {};
-    }
-    return out;
+  function _publishOverrides(): void {
+    const overrides = root._streams.overrides();
+    if (JSON.stringify(overrides) !== JSON.stringify(root.appVolumeOverrides))
+      root.appVolumeOverrides = overrides;
   }
 
-  function _ensureOverrideSlot(o, key) {
-    if (!o[key]) {
-      o[key] = {};
-    }
-    return o[key];
+  function _editStream(node, field: string, value): bool {
+    root._updateStreams();
+    if (!node?.audio || !root._streams.edit(node, field, value))
+      return false;
+    root._writeStream(node, field, value);
+    root._publishOverrides();
+    return true;
   }
 
-  function _panelStickyVolume(key, base) {
-    if (key && panelAppVolumeByStreamKey[key] !== undefined) {
-      return panelAppVolumeByStreamKey[key];
-    }
-    if (base && panelAppVolumeByBase[base] !== undefined) {
-      return panelAppVolumeByBase[base];
-    }
-    return undefined;
-  }
-
-  function _panelStickyMute(key, base) {
-    if (key && panelAppMutedByStreamKey[key] !== undefined) {
-      return panelAppMutedByStreamKey[key];
-    }
-    if (base && panelAppMutedByBase[base] !== undefined) {
-      return panelAppMutedByBase[base];
-    }
-    return undefined;
-  }
-
-  function _writePanelStickyVolume(node, volume: real): void {
-    var base = getAppBaseKey(node);
-    var key = getAppKey(node);
-    if (_concurrentStreamsForSameBase(base) > 1 && key) {
-      var psk = panelAppVolumeByStreamKey;
-      psk[key] = volume;
-      panelAppVolumeByStreamKey = psk;
-    } else if (base) {
-      var pvb = panelAppVolumeByBase;
-      pvb[base] = volume;
-      panelAppVolumeByBase = pvb;
-    }
-  }
-
-  function _writePanelStickyMute(node, muted: bool): void {
-    var base = getAppBaseKey(node);
-    var key = getAppKey(node);
-    if (_concurrentStreamsForSameBase(base) > 1 && key) {
-      var msk = panelAppMutedByStreamKey;
-      msk[key] = muted;
-      panelAppMutedByStreamKey = msk;
-    } else if (base) {
-      var pmb = panelAppMutedByBase;
-      pmb[base] = muted;
-      panelAppMutedByBase = pmb;
-    }
-  }
-
-  function _skipPipewireVolumeSyncForNode(node): bool {
-    var base = getAppBaseKey(node);
-    var key = getAppKey(node);
-    if (key && panelAppVolumeByStreamKey[key] !== undefined) {
-      return true;
-    }
-    return !!(base && panelAppVolumeByBase[base] !== undefined && _concurrentStreamsForSameBase(base) <= 1);
-  }
-
-  function _skipPipewireMuteSyncForNode(node): bool {
-    var base = getAppBaseKey(node);
-    var key = getAppKey(node);
-    if (key && panelAppMutedByStreamKey[key] !== undefined) {
-      return true;
-    }
-    return !!(base && panelAppMutedByBase[base] !== undefined && _concurrentStreamsForSameBase(base) <= 1);
-  }
-
-  function _migrateBasePanelLocksToPerStreamIfNeeded(): void {
-    var streams = root.appStreams;
-    if (!streams || streams.length === 0) {
+  function _observeStream(node, field: string): void {
+    if (!node?.audio)
       return;
-    }
-
-    var bases = {};
-    for (var i = 0; i < streams.length; i++) {
-      var b = getAppBaseKey(streams[i]);
-      if (b) {
-        bases[b] = true;
-      }
-    }
-
-    var psk = _cloneStrMap(panelAppVolumeByStreamKey);
-    var msk = _cloneStrMap(panelAppMutedByStreamKey);
-    var pvb = _cloneStrMap(panelAppVolumeByBase);
-    var pmb = _cloneStrMap(panelAppMutedByBase);
-    var oNew = _cloneOverrideMap(appVolumeOverrides);
-    var changed = false;
-
-    for (var base in bases) {
-      if (!Object.prototype.hasOwnProperty.call(bases, base)) {
-        continue;
-      }
-      if (_concurrentStreamsForSameBase(base) <= 1) {
-        continue;
-      }
-      var volB = pvb[base];
-      var muteB = pmb[base];
-      if (volB === undefined && muteB === undefined) {
-        continue;
-      }
-
-      for (var j = 0; j < streams.length; j++) {
-        var s = streams[j];
-        if (!s || getAppBaseKey(s) !== base) {
-          continue;
-        }
-        var key = getAppKey(s);
-        if (!key) {
-          continue;
-        }
-        if (volB !== undefined && psk[key] === undefined) {
-          psk[key] = volB;
-          _ensureOverrideSlot(oNew, key).volume = volB;
-          changed = true;
-        }
-        if (muteB !== undefined && msk[key] === undefined) {
-          msk[key] = muteB;
-          _ensureOverrideSlot(oNew, key).muted = muteB;
-          changed = true;
-        }
-      }
-      if (volB !== undefined) {
-        delete pvb[base];
-        changed = true;
-      }
-      if (muteB !== undefined) {
-        delete pmb[base];
-        changed = true;
-      }
-    }
-
-    if (!changed) {
-      return;
-    }
-    panelAppVolumeByStreamKey = psk;
-    panelAppMutedByStreamKey = msk;
-    panelAppVolumeByBase = pvb;
-    panelAppMutedByBase = pmb;
-    appVolumeOverrides = oNew;
+    root._updateStreams();
+    if (root._streams.observe(node, field, node.audio[field]))
+      root._publishOverrides();
   }
 
-  function _seedNewStreamOverride(key, base, audio) {
-    var seeded = appVolumeOverrides;
-    if (!seeded[key]) {
-      seeded[key] = {};
-    }
-    var pv = _panelStickyVolume(key, base);
-    var pm = _panelStickyMute(key, base);
-    seeded[key].volume = (pv !== undefined) ? pv : audio.volume;
-    seeded[key].muted = (pm !== undefined) ? pm : audio.muted;
-    appVolumeOverrides = seeded;
-    return seeded[key];
+  function _writeStream(node, field: string, value): void {
+    root._streams.write(node, field, () => node.audio[field] = value);
   }
 
   function _applyAppOverrides(): void {
-    var streams = root.appStreams;
-    if (!streams) {
-      return;
-    }
-
-    root._migrateBasePanelLocksToPerStreamIfNeeded();
-
-    var prevKnown = root._knownAppStreamIds;
-    var currentIds = {};
-    _isApplyingAppOverride = true;
-    for (var i = 0; i < streams.length; i++) {
-      var s = streams[i];
-      if (!s) {
+    root._updateStreams();
+    for (const node of root.appStreams) {
+      if (!node?.audio)
         continue;
-      }
-
-      currentIds[s.id] = true;
-      var key = getAppKey(s);
-      var base = getAppBaseKey(s);
-      var ov = key ? appVolumeOverrides[key] : null;
-
-      if (key && s.audio && !prevKnown[s.id]) {
-        ov = _seedNewStreamOverride(key, base, s.audio);
-      }
-
-      if (!s.audio) {
-        continue;
-      }
-
-      var panelVol = _panelStickyVolume(key, base);
-      var panelMute = _panelStickyMute(key, base);
-      var targetVol = (panelVol !== undefined) ? panelVol : (ov && ov.volume !== undefined ? ov.volume : undefined);
-      var targetMuted = (panelMute !== undefined) ? panelMute : (ov && ov.muted !== undefined ? ov.muted : undefined);
-      if (targetVol !== undefined && Math.abs(s.audio.volume - targetVol) > root.epsilon) {
-        s.audio.volume = targetVol;
-      }
-      if (targetMuted !== undefined && s.audio.muted !== targetMuted) {
-        s.audio.muted = targetMuted;
-      }
+      const volume = root._streams.target(node, "volume");
+      if (volume !== undefined && Math.abs(node.audio.volume - volume) > root.epsilon)
+        root._writeStream(node, "volume", volume);
+      const muted = root._streams.target(node, "muted");
+      if (muted !== undefined && node.audio.muted !== muted)
+        root._writeStream(node, "muted", muted);
     }
-    _knownAppStreamIds = currentIds;
-    _isApplyingAppOverride = false;
+    root._publishOverrides();
   }
 
   Connections {

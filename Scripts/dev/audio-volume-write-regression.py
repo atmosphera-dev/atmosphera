@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+import wave
 
 
 SOURCE = Path(__file__).resolve().parents[2]
@@ -269,6 +270,51 @@ class AudioWrites(unittest.TestCase):
         self.wait_for(lambda: self.state()['volume'] == other_level, 'the new device shows its own volume')
         self.assertEqual(self.level(second_sink), other_level)
         self.assertRegex((self.root / 'qs.log').read_text(), 'wpctl did not change the default output')
+
+    def play(self, name):
+        """One silent stream; every one looks the same to PipeWire. WirePlumber must
+        not give it the last one's volume."""
+        path = self.root / 'silence.wav'
+        if not path.exists():
+            with wave.open(str(path), 'wb') as silence:
+                silence.setnchannels(1)
+                silence.setsampwidth(2)
+                silence.setframerate(8000)
+                silence.writeframes(bytes(2 * 8000 * 300))
+        with (self.root / (name + '.log')).open('wb') as output:
+            process = subprocess.Popen(
+                ['pw-cat', '--playback', '--properties',
+                 '{ application.name = "Same app" media.name = "Same track" media.role = "Music" state.restore-props = false }', str(path)],
+                env=self.env, stdout=output, stderr=subprocess.STDOUT)
+        self.addCleanup(self.stop, process)
+        return process
+
+    def streams(self):
+        reply = self.call('streams')
+        return json.loads(reply) if reply.startswith('[') else []
+
+    def wait_for_streams(self, count):
+        self.wait_for(lambda: len(self.streams()) == count, f'{count} streams listed')
+        return [stream['id'] for stream in self.streams()]
+
+    def test_equal_streams_of_one_app_are_told_apart(self):
+        first = self.play('first')
+        one, = self.wait_for_streams(1)
+        self.play('second')
+        two, = set(self.wait_for_streams(2)) - {one}
+        self.call('setStream', one, 0.2)
+        self.call('setStream', two, 0.8)
+        self.call('muteStream', one, 'true')
+        self.call('enforceStreams')
+        self.wait_for(lambda: self.level(one) == 0.2 and self.level(two) == 0.8, 'both streams keep their own volume')
+        self.assertEqual((self.muted(one), self.muted(two)), (True, False))
+        first.terminate()
+        self.wait_for_streams(1)
+        self.play('third')
+        three, = set(self.wait_for_streams(2)) - {two}
+        self.call('enforceStreams')
+        self.wait_for(lambda: self.level(three) == 1.0 and self.level(two) == 0.8, 'a new stream starts from its own volume')
+        self.assertFalse(self.muted(three))
 
 
 if __name__ == '__main__':
