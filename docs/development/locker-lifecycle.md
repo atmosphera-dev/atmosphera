@@ -25,6 +25,12 @@ reads: owner recovery, sleep and authentication never use it.
 A lost bus, logind restart, removed session, invalidated or malformed value
 makes the hint unknown until a new read succeeds. Only a true value followed by
 a false one from the same attachment reaches the owner as `sessionUnlocked`.
+logind doesn't save the hint, and niri sets it only when its own lock state
+changes. So a restarted logind says false, also behind a lock. While a lock seen
+earlier is held, that false is doubted: the state is `unknown` and `held` stays
+true until this logind has known of a lock itself, that is until the next lock
+and unlock, or until the session or our own lock ends. After an unlock that was
+missed this way the portal, input method and hot corners stay closed until then.
 
 Only successful PAM in the actual holder may request protocol unlock. Cancelling
 a candidate, retiring an emergency holder for takeover, losing a protocol request

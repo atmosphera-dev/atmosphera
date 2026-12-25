@@ -23,8 +23,9 @@ Singleton {
 
   readonly property bool contractAvailable: _contractAvailable
   readonly property bool locked: logind.locked
-  // The hint itself: true, false, or null while it is unknown.
-  readonly property var lockedHint: logind.hint
+  // The hint itself, or null while it is unknown: {locked, witnessed}. Without
+  // "witnessed", a false one does not end a lock that was seen before.
+  readonly property var lockedHintSample: logind.sample
   // Corroborating session state only, never a candidate's secure ack.
   readonly property bool lockedHintAvailable: logind.available
 

@@ -26,6 +26,7 @@ PROBE = probe('''
       LockOwnerService.secure = by === "own lock";
       LockOwnerService.state = by === "own lock" ? "engaged" : "unlocked";
       LockerService.lockedHint = by === "lost evidence" ? null : by === "other lock";
+      LockerService.lockedHintSample = by === "lost evidence" ? null : {"locked": by === "other lock", "witnessed": by !== "new logind"};
     }
     function cpu(directory: string): void {
       SystemStatService.cpuTempSensorName = "k10temp";
@@ -339,6 +340,17 @@ class ThermalSensors(unittest.TestCase):
         fixture.wait(lambda: fixture.state()['warnings'] == 2, 'the warning for whoever unlocked')
         self.polled(fixture)
         self.assertEqual(fixture.state()['warnings'], 2)
+
+    def test_a_restarted_logind_settles_no_warning(self):
+        fixture = self.warned_behind_a_lock('other lock')
+        fixture.call('cover', 'lost evidence')
+        fixture.wait(lambda: fixture.state()['warnings'] == 1, 'the warning')
+        fixture.call('cover', 'new logind')
+        self.polled(fixture)
+        self.assertEqual(fixture.state()['warnings'], 1, 'its false is no unlock')
+        fixture.call('cover', 'other lock')
+        fixture.call('cover', 'nothing')
+        fixture.wait(lambda: fixture.state()['warnings'] == 2, 'the warning after a real unlock')
 
     def test_a_warning_is_dropped_when_it_cools_behind_the_lock(self):
         fixture = self.warned_behind_a_lock('other lock')

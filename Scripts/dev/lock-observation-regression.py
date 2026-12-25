@@ -98,6 +98,33 @@ ShellRoot {
           sequence.equal("the end of the session ends it too", Lock.holdAfter(Lock.holdAfter(Lock.noHold(), Lock.project(facts(...hinted))), Lock.project(over)).held, false);
           const other = Object.assign(facts(...lost), {session: "4"});
           sequence.equal("another session does not inherit it", Lock.holdAfter(Lock.holdAfter(Lock.noHold(), Lock.project(facts(...hinted))), Lock.project(other)).held, false);
+          // One logind lifetime after another: a new one has witnessed nothing and says false.
+          const row = (secure, state, value, witnessed, more) => Object.assign(facts(secure, state, true, value !== null, value === true), {hintWitnessed: witnessed, session: "3"}, more);
+          const told = (value, more) => row(false, "unlocked", value, true, more), fresh = more => row(false, "unlocked", false, false, more), gone = row(false, "unlocked", null, false);
+          const ownLock = (value, witnessed) => row(true, "engaged", value, witnessed), ownFading = (value, witnessed) => row(false, "engaged", value, witnessed);
+          const story = (...rows) => {
+            let hold = Lock.noHold();
+            return rows.map(now => { const next = Lock.observe(hold, now); hold = next.hold; return next.snapshot.state + (hold.held ? " held" : ""); }).join(", ");
+          };
+          for (const [name, rows, expected] of [
+            ["a lock and its unlock", [fresh(), told(true), told(false)], "unlocked, locked held, unlocked"],
+            ["lock, restart, false", [told(true), gone, fresh()], "locked held, unknown held, unknown held"],
+            ["a second restart changes nothing", [told(true), gone, fresh(), gone, fresh()], "locked held, unknown held, unknown held, unknown held, unknown held"],
+            ["restart while unlocked", [told(true), told(false), gone, fresh()], "locked held, unlocked, unknown, unlocked"],
+            ["restart without any lock", [fresh(), gone, fresh()], "unlocked, unknown, unlocked"],
+            ["lock, restart, new lock, unlock", [told(true), gone, fresh(), told(true), told(false)], "locked held, unknown held, unknown held, locked held, unlocked"],
+            ["the new logind announces the unlock", [told(true), gone, told(false)], "locked held, unknown held, unlocked"],
+            ["our own lock over a restart ends through its owner", [ownLock(true, true), ownLock(null, false), ownLock(false, false), ownFading(false, false), fresh()], "locked held, locked held, locked held, unknown held, unlocked"],
+            ["our own lock after a foreign one that was lost", [told(true), gone, fresh(), ownLock(false, false), fresh()], "locked held, unknown held, unknown held, locked held, unlocked"],
+            ["our own lock before its hint", [fresh(), ownLock(false, false), ownFading(false, false), ownLock(true, true), fresh()], "unlocked, locked held, unknown held, locked held, unlocked"],
+            ["the session ends", [told(true), gone, fresh({sessionEnded: true}), fresh()], "locked held, unknown held, unlocked, unlocked"],
+            ["another session", [told(true), gone, fresh({session: "4"})], "locked held, unknown held, unlocked"],
+            ["not niri any more", [told(true), gone, fresh({hintQualified: false})], "locked held, unknown held, unknown"]])
+            sequence.equal(name, story(...rows), expected);
+          const doubted = Lock.observe(Lock.observe(Lock.noHold(), told(true)).hold, fresh()).snapshot;
+          sequence.equal("a doubted hint is still reported as it is", [doubted.hintAvailable, doubted.hintValue, doubted.hintDoubted], [true, false, true]);
+          sequence.equal("only an unproven false is doubted, and only behind a lock", [Lock.hintDoubted(Lock.noHold(), fresh()), Lock.hintDoubted(Lock.observe(Lock.noHold(), told(true)).hold, told(false)), Lock.hintDoubted(Lock.observe(Lock.noHold(), told(true)).hold, gone)], [false, false, false]);
+          sequence.equal("nothing is known at first", story(Lock.noFacts()), "unknown");
           sequence.equal("nothing is held without a lock", [hold(lost), hold([false, "starting", true, false, false]), hold(hinted, elsewhere)], [false, false, false]);
         }
       },
@@ -116,6 +143,8 @@ ShellRoot {
           const dropped = Logind.signalled(locked, iface, {}, ["LockedHint"]);
           sequence.equal("an invalidated value is unknown", [dropped.available, dropped.read], [false, true]);
           sequence.check("a later read can complete the unlock", Logind.answered(dropped, dropped.sequence, true, false).unlocked);
+          const readFalse = Logind.answered(start, start.sequence, true, false), readTrue = Logind.answered(start, start.sequence, true, true);
+          sequence.equal("a logind knows of a lock by a true value or a change", [start, readFalse, readTrue, Logind.signalled(start, iface, {LockedHint: false}, []), dropped, Logind.answered(dropped, dropped.sequence, true, false), Logind.withdrawn(readFalse, 1)].map(seen => seen.witnessed), [false, false, true, true, true, true, false]);
           sequence.equal("an older read loses to a newer signal", Logind.answered(locked, start.sequence, true, false), null);
           sequence.equal("a failed read is unknown", [Logind.answered(locked, locked.sequence, false, undefined).available, Logind.answered(locked, locked.sequence, false, undefined).unlocked], [false, false]);
         }
@@ -236,21 +265,37 @@ def drive(work):
         logind.stop()
         expect('a lost logind is unknown, not an unlock', hint=None, seen=['unknown', 'none'], unlocks=3, **locked)
         logind = Logind(False)
-        expect('a new logind starts a new history', hint=False, unlocks=3, **unlocked)
+        expect('a new logind knows nothing about that lock', hint=False, seen=['unknown', 'none'], unlocks=3, **locked)
+        logind.hint(True)
+        expect('it sees the next lock', hint=True, seen=['locked', 'logind-hint'], unlocks=3, **locked)
+        logind.hint(False)
+        expect('and can end that one', hint=False, seen=['unlocked', 'none'], unlocks=4, **unlocked)
+        logind.stop()
+        expect('a logind lost while unlocked is unknown', hint=None, seen=['unknown', 'none'], unlocks=4, **unlocked)
+        logind = Logind(False)
+        expect('the next one can say unlocked', hint=False, seen=['unlocked', 'none'], unlocks=4, **unlocked)
+        shell.fixture('owner', dict(state='engaged(real)', secure=True))
+        logind.hint(True)
+        expect('our own lock', hint=True, seen=['locked', 'both'], **locked)
+        logind.stop()
+        logind = Logind(False)
+        expect('it is still locked after a restart', hint=False, seen=['locked', 'managed'], unlocks=4, **locked)
+        shell.fixture('owner', dict(state='unlocked', secure=False))
+        expect('and ends through its owner', hint=False, seen=['unlocked', 'none'], unlocks=4, **unlocked)
         logind.hint(True)
         logind.removed('c9', '/org/freedesktop/login1/session/c9')
         bus.wait(lambda: False, .3)
-        expect('another session ending changes nothing', hint=True, unlocks=3)
+        expect('another session ending changes nothing', hint=True, unlocks=4)
         logind.known = False
         logind.removed('c1', PATH)
-        expect('a session that ended holds nothing', hint=None, seen=['unknown', 'none'], unlocks=3, **unlocked)
+        expect('a session that ended holds nothing', hint=None, seen=['unknown', 'none'], unlocks=4, **unlocked)
         logind.locked, logind.known = False, True
-        expect('a replaced session object is no unlock, but its value counts', hint=False, unlocks=3, **unlocked)
+        expect('a replaced session object is no unlock, but its value counts', hint=False, unlocks=4, **unlocked)
 
         shell.fixture('owner', dict(state='starting', secure=False))
         expect('a lock under way is not reported as unlocked', seen=['unknown', 'none'])
         shell.fixture('owner', dict(state='engaged(real)', secure=True))
-        expect('a confirmed lock is reported without the hint', seen=['locked', 'managed'], unlocks=3, **locked)
+        expect('a confirmed lock is reported without the hint', seen=['locked', 'managed'], unlocks=4, **locked)
         shell.fixture('owner', dict(state='engaged(real)', secure=False))
         expect('an older false hint does not end it', hint=False, **locked)
         shell.fixture('owner', dict(state='engaged(real)', secure=True))
@@ -258,14 +303,14 @@ def drive(work):
         shell.fixture('preview', False)
         expect('closing a preview keeps the lock', **locked)
         shell.fixture('owner', dict(state='unlocked', secure=False))
-        expect('the end of the lock is no hint event', unlocks=3, **unlocked)
+        expect('the end of the lock is no hint event', unlocks=4, **unlocked)
         shell.fixture('preview', True)
         expect('a preview is not a lock', portal=False, corners=False, input=True)
         shell.fixture('preview', False)
         logind.hint(True)
         expect('another locker on niri is reported', **locked)
         shell.fixture('observe', 'c2')
-        expect('a lock does not carry over to another session', unlocks=3, **unlocked)
+        expect('a lock does not carry over to another session', unlocks=4, **unlocked)
         shell.fixture('observe', 'c1')
         expect('and is seen again on return', hint=True, **locked)
         shell.fixture('niri', False)
