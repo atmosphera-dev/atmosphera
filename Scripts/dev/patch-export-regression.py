@@ -5,7 +5,8 @@ import unittest
 
 from patch_tool_fixture import PatchToolTest
 
-UPDATED = 'upstream branch updated'
+CREATED, UPDATED = 'created, oldest commit first', 'upstream branch updated'
+EMPTY = '(empty commit, nothing to apply)'
 # Fails one Git command and passes the others on.
 GIT = '''#!/bin/bash
 for word in "$@"; do
@@ -52,10 +53,11 @@ class PatchExportTest(PatchToolTest):
         return sorted(path for path in patches.iterdir() if path.is_dir()) if patches.exists() else []
 
     def exported(self, directory):
-        """Commits of the patch files, in the order of their names; the list must agree."""
+        """Commits of the patch files, in the order of their names; the list must agree, empty commits aside."""
         files = sorted(directory.glob('*.patch'))
         commits = [path.read_text().split()[1] for path in files]
-        self.assertEqual((directory / 'export.txt').read_text().splitlines(),
+        listed = (directory / 'export.txt').read_text().splitlines()
+        self.assertEqual([line for line in listed if not line.endswith(EMPTY)],
                          [f'{commit}  {path.name}' for commit, path in zip(commits, files)])
         return commits
 
@@ -64,7 +66,7 @@ class PatchExportTest(PatchToolTest):
 
     def assert_failed(self, result, exports=0):
         self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertNotIn('Patches created', result.stdout)
+        self.assertNotIn(CREATED, result.stdout)
         self.assertNotIn(UPDATED, result.stdout)
         self.assertEqual(self.branch(), self.base_commit)
         self.assertEqual(len(self.exports()), exports)
@@ -76,6 +78,7 @@ class PatchExportTest(PatchToolTest):
         self.assertEqual(self.exported(self.exports()[0]), commits)
         self.assertEqual(self.branch(), commits[-1])
         self.assertIn(UPDATED, result.stdout)
+        self.assertIn(f'git push origin {commits[-1]}:refs/heads/upstream', result.stdout)
         self.assertEqual(self.git('status', '--porcelain'), '')
         result = self.export()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -152,8 +155,15 @@ class PatchExportTest(PatchToolTest):
         result = self.export(answers='y\n')
         self.assertEqual(result.returncode, 0, result.stderr)
         new, = set(self.exports()) - earlier
-        self.assertEqual(set(self.exported(new)), {side, empty})
+        # The empty commit is named as such and has no file that apply-patch.sh would fail on.
+        self.assertEqual(self.exported(new), [side])
+        self.assertIn(f'{empty}  {EMPTY}', (new / 'export.txt').read_text().splitlines())
+        self.assertIn(f'{empty}  {EMPTY}', result.stdout)
+        self.assertIn(f'1 patch(es) {CREATED}', result.stdout)
         self.assertEqual(self.branch(), merge)
+        result = self.export(empty)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f'0 patch(es) {CREATED}', result.stdout)
 
     def test_a_failed_export_moves_nothing(self):
         self.upstream_commits('one', 'two')
@@ -184,17 +194,36 @@ class PatchExportTest(PatchToolTest):
                 (tools / 'find').chmod(0o755)
                 result = self.export(answers='y\n', path=tools)
                 self.assertNotEqual(result.returncode, 0, result.stdout)
-                self.assertIn('Patches created', result.stdout)
+                self.assertIn(CREATED, result.stdout)
                 self.assertNotIn(UPDATED, result.stdout)
                 self.assertEqual(self.branch(), one if ref == 'refs/heads/upstream' else self.base_commit)
 
-    def test_a_checked_out_branch_is_left_alone(self):
+    def test_a_branch_checked_out_at_the_last_moment_is_left_alone(self):
+        """The checkout comes after every earlier look at the worktrees, right before Git updates the ref."""
         self.upstream_commits('one')
+        tree = self.base / 'linked'
+        self.git('worktree', 'add', '-q', '--detach', tree)
+        tools = self.base / 'bin'
+        tools.mkdir()
+        (tools / 'git').write_text('#!/bin/bash\nif [ "$1" = update-ref ]; then\n'
+                                   f'  /usr/bin/git -C "{tree}" switch -q upstream\nfi\nexec /usr/bin/git "$@"\n')
+        (tools / 'git').chmod(0o755)
+        result = self.export(answers='y\n', path=tools)
+        self.assertEqual(self.git('symbolic-ref', 'HEAD', cwd=tree), 'refs/heads/upstream')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn(UPDATED, result.stdout)
+        self.assertEqual(self.branch(), self.base_commit)
+        self.assertEqual(self.git('status', '--porcelain', cwd=tree), '')
+        self.git('update-ref', 'refs/heads/upstream', self.base_commit)  # No lock is left.
+
+    def test_a_checked_out_branch_is_left_alone(self):
+        commit, = self.upstream_commits('one')
         tree = self.base / 'linked'
         self.git('worktree', 'add', '-q', tree, 'upstream')
         result = self.export(answers='y\n')
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn(UPDATED, result.stdout)
+        self.assertIn(f'git merge --ff-only {commit}', result.stderr)
         self.assertEqual(self.head(tree), self.base_commit)
         self.assertEqual(self.git('status', '--porcelain', cwd=tree), '')
 

@@ -57,10 +57,17 @@ select_commits() {
   done
 }
 
+# Whether a commit changes no file. Such a commit has nothing that could be applied.
+is_empty() {
+  local changes
+  changes="$(git diff-tree --root --no-commit-id --name-only -r "$1")" || fail "Could not read $1; the export is incomplete."
+  [ -z "$changes" ]
+}
+
 # export_commit NUMBER COMMIT: writes one patch and prints its path.
 export_commit() {
   local file
-  file="$(git -c log.showRoot=true format-patch -1 --always --no-cover-letter --suffix=.patch \
+  file="$(git -c log.showRoot=true format-patch -1 --no-cover-letter --suffix=.patch \
     --start-number="$1" -o "$EXPORT_DIR" "$2")" || return 1
   # One existing file, and of this commit.
   [ -s "$file" ] && [ "$(head -n 1 -- "$file" | cut -d ' ' -f 2)" = "$2" ] || return 1
@@ -75,16 +82,20 @@ export_commits() {
   mkdir -p -- "$patches"
   EXPORT_DIR="$(mktemp -d -- "$patches/$(date +%Y-%m-%d_%H%M%S).XXXXXX")"
   for commit in "${COMMITS[@]}"; do
+    if is_empty "$commit"; then
+      printf -v listing '%s%s  (empty commit, nothing to apply)\n' "$listing" "$commit"
+      continue
+    fi
     number=$((number + 1))
     file="$(export_commit "$number" "$commit")" \
-      || fail "Could not export $commit. $((number - 1)) of ${#COMMITS[@]} patches are in $EXPORT_DIR; the export is incomplete."
+      || fail "Could not export $commit. The export in $EXPORT_DIR is incomplete."
     printf -v listing '%s%s  %s\n' "$listing" "$commit" "${file##*/}"
   done
   files="$(find "$EXPORT_DIR" -type f -name '*.patch' -printf x)"
-  [ "${#files}" -eq "${#COMMITS[@]}" ] || fail "Expected ${#COMMITS[@]} patches in $EXPORT_DIR, found ${#files}; the export is incomplete."
+  [ "${#files}" -eq "$number" ] || fail "Expected $number patches in $EXPORT_DIR, found ${#files}; the export is incomplete."
   printf '%s' "$listing" > "$EXPORT_DIR/export.txt"
   echo ""
-  echo "Patches created, oldest first:"
+  echo "$number patch(es) created, oldest commit first:"
   printf '%s' "$listing" | sed 's/^/  /'
   echo ""
   echo "Patches in: $EXPORT_DIR"
@@ -101,22 +112,43 @@ show_in_sync() {
   echo "  ./Scripts/dev/get-patches-from-commits.sh <commit1> <commit2>"
 }
 
+# Whether the upstream branch is checked out in any worktree.
+is_checked_out() {
+  local worktrees
+  worktrees="$(git worktree list --porcelain)" || fail "Could not list the worktrees. The upstream branch is unchanged."
+  grep -Fxq "branch $LOCAL_REF" <<< "$worktrees"
+}
+
+# move_branch OLD NEW: moves the upstream branch if it is still at OLD and not checked
+# out. Git takes the lock and compares OLD first ("prepare"), and the worktrees are read
+# last, because moving a checked-out branch makes its worktree look like it reverts NEW.
+move_branch() {
+  local replies start="" prepare="" commit=""
+  coproc UPDATE { git update-ref -m "get-patches-from-commits: fast-forward" --stdin; }
+  exec {replies}<&"${UPDATE[0]}"
+  printf 'start\nupdate %s %s %s\nprepare\n' "$LOCAL_REF" "$2" "$1" >&"${UPDATE[1]}"
+  { read -r start && read -r prepare; } <&"$replies" || true
+  [ "$start $prepare" = "start: ok prepare: ok" ] || fail "The upstream branch has changed since the export and was left alone."
+  if is_checked_out; then
+    printf 'abort\n' >&"${UPDATE[1]}"
+    read -r commit <&"$replies" || true  # Git has let go of the lock.
+    fail "The upstream branch is checked out in a worktree and was left alone. Update it there with: git merge --ff-only $2"
+  fi
+  printf 'commit\n' >&"${UPDATE[1]}"
+  read -r commit <&"$replies" || true
+  [ "$commit" = "commit: ok" ] || fail "Git did not update the upstream branch."
+}
+
 # fast_forward OLD NEW: moves the local upstream branch, only from OLD and only to
 # the commits that were exported.
 fast_forward() {
-  local old="$1" new="$2" worktrees
+  local old="$1" new="$2"
   [ "$(commit_id "$REMOTE_REF")" = "$new" ] || fail "upstream/main has moved since the export. Run this again; the upstream branch is unchanged."
   is_ancestor "$old" "$new" || fail "upstream/main no longer contains the upstream branch, which is unchanged."
-  worktrees="$(git worktree list --porcelain)" || fail "Could not list the worktrees. The upstream branch is unchanged."
-  # Moving a checked-out branch would make its worktree look like it reverts the new commits.
-  if grep -Fxq "branch $LOCAL_REF" <<< "$worktrees"; then
-    fail "The upstream branch is checked out in a worktree. Update it there with: git merge --ff-only upstream/main"
-  fi
-  git update-ref -m "get-patches-from-commits: fast-forward" "$LOCAL_REF" "$new" "$old" \
-    || fail "The upstream branch has changed since the export and was left alone."
+  move_branch "$old" "$new"
   [ "$(commit_id "$LOCAL_REF")" = "$new" ] || fail "The upstream branch is not at $new after the update."
   echo "✅ Local upstream branch updated to $new."
-  echo "To publish it: git push origin upstream"
+  echo "To publish it: git push origin $new:$LOCAL_REF"
 }
 
 export_new_commits() {
