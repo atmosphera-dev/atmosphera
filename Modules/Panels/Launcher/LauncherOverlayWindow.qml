@@ -3,6 +3,7 @@ import QtQuick.Shapes
 import Quickshell
 import Quickshell.Wayland
 
+import "../../../Helpers/ViewportGeometry.js" as ViewportGeometry
 import "Helpers/LauncherSelection.js" as LauncherSelection
 import qs.Commons
 import qs.Modules.MainScreen.Backgrounds
@@ -77,9 +78,14 @@ Variants {
       }
 
       // Positioning logic (respects settings but doesn't attach to bar)
-      readonly property string barPosition: Settings.data.bar.position
+      readonly property string barPosition: Settings.getBarPositionForScreen(screen?.name)
       readonly property bool barIsVertical: barPosition === "left" || barPosition === "right"
-      readonly property int barThickness: Math.round(Style.barHeight + Style.marginL)
+      readonly property int barThickness: Math.round(Style.getBarHeightForScreen(screen?.name) + Style.marginL)
+
+      // Only the bar's own edge is kept clear.
+      function barInset(edge) {
+        return barPosition === edge ? barThickness : 0;
+      }
 
       readonly property string panelPosition: {
         var pos = Settings.data.appLauncher.position;
@@ -92,11 +98,19 @@ Variants {
         }
         return pos;
       }
+      readonly property bool centeredHorizontally: panelPosition === "center" || panelPosition.endsWith("_center")
+      readonly property bool centeredVertically: panelPosition === "center" || panelPosition.startsWith("center_")
+      readonly property real availableWidth: ViewportGeometry.availableExtent(width, barInset("left"), barInset("right"), centeredHorizontally)
+      readonly property real availableHeight: ViewportGeometry.availableExtent(height, barInset("top"), barInset("bottom"), centeredVertically)
 
       // Preview panel support
       readonly property int listPanelWidth: Math.round(500 * Style.uiScaleRatio)
       readonly property int previewPanelWidth: Math.round(400 * Style.uiScaleRatio)
       readonly property bool previewActive: LauncherSelection.previewable(launcherCore.selection, Settings.data.appLauncher.enableClipPreview)
+      readonly property bool previewBefore: panelPosition.endsWith("_right")
+      readonly property real previewGap: ViewportGeometry.gapBeside(previewBefore, launcherPanel.x, launcherPanel.width, previewPanelWidth, Style.marginM, width)
+      // Without room beside the body there is no preview.
+      readonly property bool previewShown: previewActive && previewGap >= 0
 
       // Dimmer background (click to close)
       Rectangle {
@@ -121,8 +135,8 @@ Variants {
       Item {
         id: launcherPanel
         visible: launcherWindow.launcherOpen
-        width: Math.round(Math.max(parent.width * 0.25, launcherWindow.listPanelWidth + Style.margin2L * 2))
-        height: Math.round(Math.max(parent.height * 0.5, 600 * Style.uiScaleRatio))
+        width: Math.min(Math.round(Math.max(parent.width * 0.25, launcherWindow.listPanelWidth + Style.margin2L * 2)), launcherWindow.availableWidth)
+        height: Math.min(Math.round(Math.max(parent.height * 0.5, 600 * Style.uiScaleRatio)), launcherWindow.availableHeight)
         clip: false
 
         // Entrance animation
@@ -159,20 +173,20 @@ Variants {
         }
 
         // Horizontal positioning
-        anchors.horizontalCenter: (panelPosition === "center" || panelPosition.endsWith("_center")) ? parent.horizontalCenter : undefined
+        anchors.horizontalCenter: launcherWindow.centeredHorizontally ? parent.horizontalCenter : undefined
         anchors.left: panelPosition.endsWith("_left") ? parent.left : undefined
         anchors.right: panelPosition.endsWith("_right") ? parent.right : undefined
 
         // Vertical positioning
-        anchors.verticalCenter: (panelPosition === "center" || panelPosition.startsWith("center_")) ? parent.verticalCenter : undefined
+        anchors.verticalCenter: launcherWindow.centeredVertically ? parent.verticalCenter : undefined
         anchors.top: panelPosition.startsWith("top_") ? parent.top : undefined
         anchors.bottom: panelPosition.startsWith("bottom_") ? parent.bottom : undefined
 
         // Margins - only add bar clearance on the bar's edge
-        anchors.leftMargin: barPosition === "left" ? barThickness : 0
-        anchors.rightMargin: barPosition === "right" ? barThickness : 0
-        anchors.topMargin: barPosition === "top" ? barThickness : 0
-        anchors.bottomMargin: barPosition === "bottom" ? barThickness : 0
+        anchors.leftMargin: launcherWindow.barInset("left")
+        anchors.rightMargin: launcherWindow.barInset("right")
+        anchors.topMargin: launcherWindow.barInset("top")
+        anchors.bottomMargin: launcherWindow.barInset("bottom")
 
         // Edge detection - based on position setting and bar location
         readonly property bool touchingLeft: panelPosition.endsWith("_left") && barPosition !== "left"
@@ -354,15 +368,11 @@ Variants {
 
       NBox {
         id: previewBox
-        visible: launcherWindow.launcherOpen && launcherWindow.previewActive
+        visible: launcherWindow.launcherOpen && launcherWindow.previewShown
         width: launcherWindow.previewPanelWidth
-        height: Math.round(400 * Style.uiScaleRatio)
+        height: Math.min(Math.round(400 * Style.uiScaleRatio), ViewportGeometry.availableExtent(launcherPanel.height, Style.marginL, Style.marginL, false))
         forceOpaque: true
-        x: {
-          if (panelPosition.endsWith("_right"))
-            return launcherPanel.x - launcherWindow.previewPanelWidth - Style.marginM;
-          return launcherPanel.x + launcherPanel.width + Style.marginM;
-        }
+        x: launcherWindow.previewBefore ? launcherPanel.x - width - launcherWindow.previewGap : launcherPanel.x + launcherPanel.width + launcherWindow.previewGap
         y: {
           var view = launcherCore.resultsView;
           if (!view)
@@ -390,7 +400,7 @@ Variants {
 
         LauncherPreview {
           anchors.fill: parent
-          active: launcherWindow.previewActive
+          active: launcherWindow.previewShown
           selection: launcherCore.selection
         }
       }

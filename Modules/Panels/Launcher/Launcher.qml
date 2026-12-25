@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import Quickshell
 
+import "../../../Helpers/ViewportGeometry.js" as ViewportGeometry
 import "Helpers/LauncherSelection.js" as LauncherSelection
 import qs.Commons
 import qs.Modules.MainScreen
@@ -38,6 +39,10 @@ SmartPanel {
   // Preview panel support
   readonly property bool previewActive: !!launcherCoreRef && LauncherSelection.previewable(launcherCoreRef.selection, Settings.data.appLauncher.enableClipPreview)
   readonly property int previewPanelWidth: Math.round(400 * Style.uiScaleRatio)
+  // Follows from the size and place the body has after its animation.
+  readonly property real previewGap: panelRegion ? ViewportGeometry.gapBeside(panelAnchorRight, panelRegion.targetX, panelRegion.targetWidth, previewPanelWidth, Style.marginM, root.width) : 0
+  // Without room beside the body there is no preview.
+  readonly property bool previewShown: previewActive && previewGap >= 0
 
   // Panel sizing
   readonly property int listPanelWidth: Math.round(500 * Style.uiScaleRatio)
@@ -107,11 +112,11 @@ SmartPanel {
 
     NBox {
       id: previewBox
-      visible: root.previewActive
+      visible: root.previewShown
       width: root.previewPanelWidth
-      height: Math.round(400 * Style.uiScaleRatio)
+      height: Math.min(Math.round(400 * Style.uiScaleRatio), ViewportGeometry.availableExtent(root.panelRegion.targetHeight, Style.marginL, Style.marginL, false))
       forceOpaque: true // no blur for now
-      x: root.panelAnchorRight ? -(root.previewPanelWidth + Style.marginM) : ui.width + Style.marginM
+      x: root.panelAnchorRight ? -(root.previewPanelWidth + root.previewGap) : ui.width + root.previewGap
       y: {
         var view = launcherCore.resultsView;
         if (!view)
@@ -140,7 +145,7 @@ SmartPanel {
 
       LauncherPreview {
         anchors.fill: parent
-        active: root.previewActive
+        active: root.previewShown
         selection: launcherCore.selection
       }
     }

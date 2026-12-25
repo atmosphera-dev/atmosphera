@@ -113,7 +113,7 @@ def main():
         "safe-edits": ["atmosphera ipc plugin:example number 900", "atmosphera ipc plugin:example number 9007199254740991", "", ""],
         "space": {"command": "atmosphera ipc plugin:example show 'hello world'", "values": {"message": "hello world"}, "label": "Message: hello world"},
         "apostrophe": {"command": "atmosphera ipc plugin:example show 'it'\\''s here'", "values": {"message": "it's here"}, "label": "Message: it's here"},
-        "availability": [True, False, True, False],
+        "availability": [True, False, True, False, True, False],
         **{f"reject:{i}": True for i in range(5)}})
 
     unit = work / "unit"
@@ -166,7 +166,7 @@ def main():
     merged = observed.get("registry:merge", [])
     lookup = {row["key"]: row for row in merged}
     check("registry:core-rows", [row["key"] for row in merged if row["section"] == "Atmosphera"],
-          ["core/" + action["id"] for action in catalog if "group" in action])
+          ["core/" + action["id"] for action in catalog if "group" in action and shutil.which(action.get("requiresProgram", "sh"))])
     check("registry:plugin-groups", [(row["key"], row["group"]) for row in merged if row["section"] == "Plugins"],
           [("fx-actions/show", "Fixture Actions"), ("fx-bad/show", "Mixed Fixture"), ("niri-windows-map/toggle", "Niri Windows Map")])
     check("registry:panel-command", lookup.get("niri-windows-map/toggle", {}).get("command"),

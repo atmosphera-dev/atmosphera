@@ -302,6 +302,9 @@ Item {
   visible: isPanelVisible
   width: parent ? parent.width : 0
   height: parent ? parent.height : 0
+  // An open panel also has to fit an output whose size changes.
+  onWidthChanged: _repositionIfOpen()
+  onHeightChanged: _repositionIfOpen()
 
   // Panel control functions
   function toggle(buttonItem, buttonName) {

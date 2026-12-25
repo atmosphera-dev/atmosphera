@@ -118,6 +118,116 @@ PANEL = r'''
   }
 '''
 
+# Real controls and real keys. A step is [name, keys, reply]; the dialog opens before it.
+KEYBOARD = r'''import QtQuick
+import QtTest
+import Quickshell
+import Quickshell.Io
+import qs.Commons
+import qs.Modules.Dialog
+
+ShellRoot {
+  id: root
+''' + REPORT + r'''
+  readonly property var steps: [
+    ["Return confirms", confirm, [Qt.Key_Return], "true"],
+    ["Tab reaches Cancel, and Return presses it", confirm, [Qt.Key_Tab, Qt.Key_Return], ""],
+    ["the next dialog starts without that focus", confirm, [Qt.Key_Return], "true"],
+    ["OK comes after Cancel", confirm, [Qt.Key_Tab, Qt.Key_Tab, Qt.Key_Return], "true"],
+    ["Shift+Tab goes back to Cancel", confirm, [Qt.Key_Backtab, Qt.Key_Backtab, Qt.Key_Return], ""],
+    ["Space presses the focused button", confirm, [Qt.Key_Tab, Qt.Key_Space], ""],
+    ["Enter presses the focused button", confirm, [Qt.Key_Tab, Qt.Key_Tab, Qt.Key_Enter], "true"],
+    ["Escape cancels, whatever has the focus", confirm, [Qt.Key_Tab, Qt.Key_Tab, Qt.Key_Escape], ""],
+    ["a dialog that replaces another one starts without its focus", replaced, [Qt.Key_Return], "true"],
+    ["Return in the text field sends the text", prompt, [Qt.Key_Return], "typed"],
+    ["Cancel is next after the text field", prompt, [Qt.Key_Tab, Qt.Key_Return], ""],
+    ["and then OK", prompt, [Qt.Key_Tab, Qt.Key_Tab, Qt.Key_Return], "typed"],
+    ["Return confirms an alert", alert, [Qt.Key_Return], ""]
+  ]
+  property int step: 0
+  property bool waiting: true
+  function confirm(path) { dialog.showFor(1, "Question", "", path); }
+  function prompt(path) { dialog.showFor(2, "Question", "typed", path); }
+  function alert(path) { dialog.showFor(0, "Question", "", path); }
+  function replaced(path) {
+    confirm(Quickshell.env("TREE") + "/unused");
+    find("Cancel").forceActiveFocus();
+    confirm(path);
+  }
+  function survey(path) { dialog.showFor(3, "Question", JSON.stringify([{label: "a", default: "1"}, {label: "b", default: "2"}]), path); }
+  function collect(item, test, found) {
+    if (test(item))
+      found.push(item);
+    for (const child of item.children || [])
+      collect(child, test, found);
+    return found;
+  }
+  function find(text) { return collect(dialog.contentItem, item => item.text === text && item.outlined !== undefined, [])[0]; }
+  function inputs() { return collect(dialog.contentItem, item => item.inputItem !== undefined && item.visible, []); }
+  // What a user would call the thing with the focus.
+  function focused() {
+    const field = inputs().findIndex(input => input.inputItem.activeFocus);
+    if (field >= 0)
+      return "field " + (field + 1);
+    return ["Cancel", "OK"].find(text => find(text).activeFocus) ?? "";
+  }
+  function open(show) {
+    waiting = true;
+    show(Quickshell.env("TREE") + "/step-" + step);
+  }
+  function units() {
+    const button = (name, active) => ({name: name, activeFocus: active});
+    const pressed = (first, second) => dialog.returnButton([button("first", first), button("second", second)], button("OK", false)).name;
+    check("the button Return presses", [pressed(false, false), pressed(true, false), pressed(false, true)], ["OK", "first", "second"]);
+  }
+  DialogPanel { id: dialog }
+  TestEvent { id: input }
+  Component.onCompleted: Qt.callLater(() => open(steps[0][1]))
+  // Keys go in once the dialog has the keyboard and a text field, if any, has the focus.
+  Timer {
+    interval: 20
+    repeat: true
+    running: true
+    onTriggered: {
+      if (!root.waiting || !dialog.visible || !dialog.contentItem.Window.active || (dialog.dialogType > 1 && root.focused() !== "field 1"))
+        return;
+      root.waiting = false;
+      if (root.step === root.steps.length)
+        return root.tour();
+      for (const key of root.steps[root.step][2])
+        input.keyClick(key, Qt.NoModifier, 0);
+      reader.running = true;
+    }
+  }
+  Process {
+    id: reader
+    command: ["sh", "-c", "until [ -e \"$TREE/step-$1\" ]; do sleep .05; done; cat \"$TREE/step-$1\"", "sh", String(root.step)]
+    stdout: StdioCollector { id: reply }
+    onExited: {
+      const [name, , , expected] = root.steps[root.step];
+      check(name, reply.text, expected);
+      root.step++;
+      root.open(root.step < root.steps.length ? root.steps[root.step][1] : root.survey);
+    }
+  }
+  // Tab once around a survey, then the look of the focused buttons.
+  function tour() {
+    const order = [focused()];
+    for (let i = 0; i < 12 && focused() !== "OK"; i++) {
+      input.keyClick(Qt.Key_Tab, Qt.NoModifier, 0);
+      if (focused() && focused() !== order[order.length - 1])
+        order.push(focused());
+    }
+    check("reading order", order, ["field 1", "field 2", "Cancel", "OK"]);
+    const border = text => collect(find(text), item => item.border !== undefined, [])[0].border.width;
+    check("the focused button shows it", [border("OK") === Style.borderM, border("Cancel") === Style.borderS], [true, true]);
+    check("in a color that stands out", [String(find("OK").focusBorderColor) !== String(find("OK").backgroundColor), String(find("Cancel").focusBorderColor) !== String(AtmoColor.mSurface)], [true, true]);
+    units();
+    finish();
+  }
+}
+'''
+
 # Three replies to pipes without a reader. The last one is read once all three are waiting.
 ABANDONED = r'''
   function collect(item, test, found) {
@@ -283,23 +393,35 @@ class DialogServiceTest(TreeTest):
         tree.write("shell.qml", bootstrap_fixture(DIRECT))
         self.assertShellPasses(tree, seconds=90, session=True)
 
-    def panel(self):
-        """The real panel in a plain window, with stand-ins for its controls."""
-        tree = self.service()
-        tree.product("Modules/Dialog/DialogPanel.qml")
+    def plain_window(self, tree):
+        """A layer surface gets no keyboard here, and none at all without a compositor."""
         panel = tree.root / "Modules/Dialog/DialogPanel.qml"
         text = panel.read_text()
         lines = [line for line in text.splitlines() if "WlrLayershell." not in line]
         panel.write_text("\n".join(lines).replace("\nPanelWindow {", "\nFloatingWindow {") + "\n")
+
+    def test_buttons_by_keyboard(self):
+        tree = self.tree()
+        tree.product_shell()
+        self.plain_window(tree)
+        tree.write("shell.qml", bootstrap_fixture(KEYBOARD))
+        self.assertShellPasses(tree, seconds=60, session=True)
+
+    def panel(self):
+        """The real panel in a plain window, with stand-ins for its controls."""
+        tree = self.service()
+        tree.product("Modules/Dialog/DialogPanel.qml")
+        self.plain_window(tree)
         tree.singleton("Services/UI/PanelService.qml", "function registerPanel() {} function getPanel() { return null; }")
         tree.singleton("Commons/AtmoColor.qml", "\n".join(
-            f'readonly property color {name}: "white"' for name in ("mSurface", "mOutline", "mOnSurface", "mOnSurfaceVariant")))
+            f'readonly property color {name}: "white"' for name in ("mSurface", "mOutline", "mOnSurface", "mOnSurfaceVariant", "mOnPrimary")))
         tree.singleton("Commons/Style.qml", "\n".join(
             f"readonly property int {name}: 4" for name in ("radiusS", "borderS", "marginL", "marginM", "marginXS",
                                                            "fontSizeL", "fontSizeXS", "fontWeightMedium")))
         tree.write("Widgets/NTextInput.qml", "import QtQuick\nItem { property alias text: input.text; property Item inputItem: input; "
                    "signal accepted; implicitHeight: 20; TextInput { id: input } }")
-        tree.write("Widgets/NButton.qml", "import QtQuick\nItem { property string text; property string icon; property bool outlined; signal clicked }")
+        tree.write("Widgets/NButton.qml", "import QtQuick\nItem { property string text; property string icon; property bool outlined; "
+                   "property bool keyboardAccessible; property color focusBorderColor; signal clicked }")
         tree.write("Widgets/NImageText.qml", "import QtQuick\nText { property string format; property real pointSize; property bool applyUiScale }")
         tree.write("Widgets/NScopedShortcut.qml", "import QtQuick\nQtObject { property var scope; property string sequence; signal activated }")
         return tree

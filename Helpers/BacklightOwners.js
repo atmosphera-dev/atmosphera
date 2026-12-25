@@ -58,27 +58,27 @@ function panelFallback(outputs, backlights) {
     return backlights.find(backlight => backlight.connector === "") || backlights.find(backlight => unused(backlight.connector));
 }
 
-// Returns {output: backlight}. `chosenFor(output)` is the name of the backlight
-// the user picked, or "". The user's choice wins, then the connector.
+// Returns {output: backlight}. `usesBacklight(output)` is false for an output that
+// is controlled another way: it owns none, also not one the user picked for it.
+// `chosenFor(output)` is the name of the backlight the user picked, or "". The
+// user's choice wins, then the connector. Of two outputs with the same choice
+// the internal panel gets it, else the first.
 // Only a single internal panel has a fallback. Every other output has none;
 // another output's backlight is never used.
-function assign(outputs, backlights, chosenFor) {
+function assign(outputs, backlights, usesBacklight, chosenFor) {
     const owned = {};
-    const free = () => backlights.filter(backlight => !Object.values(owned).includes(backlight));
-    for (const output of outputs) {
-        const chosen = chosenFor(output);
-        const backlight = chosen && backlights.find(candidate => deviceName(candidate.device) === chosen);
-        if (backlight)
-            owned[output] = backlight;
-    }
-    for (const output of outputs) {
-        const backlight = !owned[output] && free().find(candidate => candidate.connector === output);
-        if (backlight)
-            owned[output] = backlight;
-    }
     const internal = outputs.filter(isInternal);
-    const fallback = panelFallback(outputs, free());
-    if (internal.length === 1 && fallback && !owned[internal[0]])
-        owned[internal[0]] = fallback;
+    const users = internal.concat(outputs.filter(output => !isInternal(output))).filter(usesBacklight);
+    const free = () => backlights.filter(backlight => !Object.values(owned).includes(backlight));
+    const claim = (output, backlight) => {
+        if (backlight && !owned[output])
+            owned[output] = backlight;
+    };
+    for (const output of users)
+        claim(output, free().find(candidate => deviceName(candidate.device) === chosenFor(output)));
+    for (const output of users)
+        claim(output, free().find(candidate => candidate.connector === output));
+    if (internal.length === 1 && users.includes(internal[0]))
+        claim(internal[0], panelFallback(outputs, free()));
     return owned;
 }

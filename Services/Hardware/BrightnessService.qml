@@ -19,7 +19,7 @@ Singleton {
   property var backlights: null
   readonly property list<var> availableBacklightDevices: (backlights ?? []).map(backlight => backlight.device)
   // The backlight of each output that has one, by output name.
-  readonly property var backlightOwners: Backlights.assign(Quickshell.screens.map(screen => screen.name), backlights ?? [], chosenBacklightName)
+  readonly property var backlightOwners: Backlights.assign(Quickshell.screens.map(screen => screen.name), backlights ?? [], usesBacklight, chosenBacklightName)
   readonly property Helpers.BoundedProcess backlightScanner: Helpers.BoundedProcess {}
   property bool _scanWanted: false
 
@@ -111,10 +111,26 @@ Singleton {
     return getBacklightDeviceName(getMappedBacklightDevice(outputName));
   }
 
+  function ddcMonitorFor(outputName): var {
+    return Settings.data.brightness.enableDdcSupport ? ddcMonitors.find(monitor => monitor.connector === outputName) ?? null : null;
+  }
+
+  // How an output is controlled: "apple", "ddcutil" or "internal", by a backlight.
+  function methodFor(outputName): string {
+    const screen = Quickshell.screens.find(candidate => candidate.name === outputName);
+    if (appleDisplayPresent && screen?.model.startsWith("StudioDisplay"))
+      return "apple";
+    return ddcMonitorFor(outputName) ? "ddcutil" : "internal";
+  }
+
+  function usesBacklight(outputName): bool {
+    return methodFor(outputName) === "internal";
+  }
+
   // The backlight this output has while the user picks none for it, or "".
   function automaticBacklightDevice(outputName): string {
     const outputs = Quickshell.screens.map(screen => screen.name);
-    const owners = Backlights.assign(outputs, backlights ?? [], output => output === outputName ? "" : chosenBacklightName(output));
+    const owners = Backlights.assign(outputs, backlights ?? [], usesBacklight, output => output === outputName ? "" : chosenBacklightName(output));
     return owners[outputName]?.device ?? "";
   }
 
@@ -263,10 +279,10 @@ Singleton {
     id: monitor
 
     required property ShellScreen modelData
-    readonly property bool isDdc: Settings.data.brightness.enableDdcSupport && root.ddcMonitors.some(m => m.connector === modelData.name)
+    readonly property bool isDdc: root.ddcMonitorFor(modelData.name) !== null
     readonly property string busNum: root.ddcMonitors.find(m => m.connector === modelData.name)?.busNum ?? ""
-    readonly property bool isAppleDisplay: root.appleDisplayPresent && modelData.model.startsWith("StudioDisplay")
-    readonly property string method: isAppleDisplay ? "apple" : (isDdc ? "ddcutil" : "internal")
+    readonly property bool isAppleDisplay: method === "apple"
+    readonly property string method: root.methodFor(modelData.name)
     // The backlight that belongs to this output; null when it has none.
     readonly property var backlight: root.backlightOwners[modelData.name] ?? null
     readonly property string backendKey: Backend.key(method, busNum, backlight?.identity ?? "")
@@ -301,6 +317,9 @@ Singleton {
     property bool _readWanted: false
     // A scan has to say which backlight this is before anything is asked of it.
     property bool _awaitsScan: false
+    // The newest request made before a backlight could no longer be read. The
+    // scan says whether it is still for the right one.
+    property int _doubtedRequest: 0
 
     readonly property Helpers.BoundedProcess reader: Helpers.BoundedProcess {}
     readonly property Helpers.BoundedProcess writer: Helpers.BoundedProcess {}
@@ -326,11 +345,14 @@ Singleton {
     // Start over with the current way of controlling this display. A write that
     // is already running finishes first; it cannot be redirected or undone.
     function changeBackend(): void {
-      // Requests made during a scan are for the backlight it finds.
-      if (_awaitsScan && method === "internal")
+      // Requests made during a scan are for the backlight it finds, older ones are not.
+      if (_awaitsScan && method === "internal") {
         backendEpoch++;
-      else
+        commandError = "";
+        Intent.discardThrough(intent, _doubtedRequest);
+      } else {
         endRequests();
+      }
       _awaitsScan = method === "internal" && !root.backlights;
       // Only a reading from before the change is stopped; the new one follows it.
       const reading = reader.running;
@@ -347,9 +369,10 @@ Singleton {
       commandError = "";
     }
 
-    // The backlight is gone, or there was none. See what is there now.
+    // The backlight is gone, was busy, or there was none. See what is there now.
+    // If it is the same one, what was asked of it goes on.
     function lookForBacklight(): void {
-      endRequests();
+      _doubtedRequest = intent.serial;
       _probed = false;
       useDevice("");
       _awaitsScan = true;

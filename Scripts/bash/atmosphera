@@ -101,7 +101,7 @@ case "$SUBCMD" in
     echo "  ipc <target> <fn> [args...]   Generic IPC"
     echo "  fire <event> [json]           Fire a hook event"
     echo "  custom <name> <method>        Trigger custom widget"
-    echo "  plugin <name> <method>        Trigger bar plugin"
+    echo "  plugin <method> <name>        Trigger bar plugin"
     echo "  lock [action]                 Lock screen"
     echo "  session <subcmd>              Shell version switcher"
     echo "  dev <subcmd>                  Manage Developer Mode and shell overrides"
@@ -190,6 +190,10 @@ case "$SUBCMD" in
     ;;
 
   custom)
+    # The name comes first here, and last in the IPC call.
+    if (( $# == 2 )); then
+      set -- "$2" "$1"
+    fi
     exec "$SELF_DIR/atmosphera" ipc custom "$@"
     ;;
 

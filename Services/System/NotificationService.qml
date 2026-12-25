@@ -418,6 +418,7 @@ Singleton {
     if (!entry.metadata.expired || !entry.popupWanted || NotificationIntents.sameContent(previous, entry.data))
       return;
     entry.metadata.expired = false;
+    entry.metadata.paused = false;
     entry.metadata.timestamp = Date.now();
     entry.data.progress = 1.0;
     popupRenewed(entry.data.id);

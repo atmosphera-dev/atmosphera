@@ -155,11 +155,12 @@ def main():
           [(short_args, SHORT, 0), (short_args + [''], SHORT, 0)], SHORT, False)
     for name, command, params in (
         ('fire', ['fire', 'event-name'], ['event', 'fire', 'event-name']),
-        ('custom', ['custom', 'widget', 'method'], ['custom', 'widget', 'method']),
+        ('custom', ['custom', 'a widget', 'left'], ['custom', 'left', 'a widget']),
         ('plugin', ['plugin', 'widget', 'method'], ['plugin', 'widget', 'method']),
     ):
         check(f'{name}-padding', command, [(params, SHORT, 0), (params + [''], 'ok\n', 0)], 'ok\n')
         check(f'{name}-failure', command, [(params, ERRORS[2], 0)], ERRORS[2], False)
+    check('custom-without-a-method', ['custom', 'widget'], [(['custom', 'widget'], ERRORS[2], 0)], ERRORS[2], False)
     for mode in ('absent', 'waiting'):
         env['S10_OWNER_MODE'] = mode
         p = subprocess.run(['bash', str(args.cli), 'ipc', 'launcher', 'toggle'], capture_output=True, text=True, env=env, timeout=10)

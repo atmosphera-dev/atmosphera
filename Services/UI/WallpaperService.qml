@@ -166,13 +166,17 @@ Singleton {
   signal wallpaperProcessingComplete(string screenName, string path, string cachedPath)
   // Emitted when wallpaper processing (resize/cache) is complete. cachedPath is the resized version.
 
-  // The last wallpaper each output really showed, for surfaces that open later.
+  // The wallpaper that each output's background shows, for surfaces that open later.
   property var _presentedWallpapers: ({})
-  onWallpaperProcessingComplete: (screenName, path, cachedPath) => {
+  onWallpaperProcessingComplete: (screenName, path, cachedPath) => recordPresented(screenName, path, cachedPath)
+  function recordPresented(screenName, path, cachedPath) {
     _presentedWallpapers[screenName] = {
       path,
       cachedPath
     };
+  }
+  function forgetPresented(screenName) {
+    delete _presentedWallpapers[screenName];
   }
   function presentedWallpaper(screenName) {
     return _presentedWallpapers[screenName] ?? null;

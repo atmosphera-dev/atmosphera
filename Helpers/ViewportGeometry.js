@@ -74,6 +74,14 @@ function availableExtent(total, startInset, endInset, centered) {
     return Math.max(1, Math.floor(total - taken));
 }
 
+// The gap between a body and a surface that stands before its start or after its
+// end: the wanted one, or what the output leaves of it. Negative without room.
+function gapBeside(before, bodyStart, bodyExtent, extent, gap, total) {
+    if (!(total > 0))
+        return gap;
+    return Math.min(gap, before ? bodyStart - extent : total - bodyStart - bodyExtent - extent);
+}
+
 // Uniform reduction that brings a whole surface into its available area.
 function fitScale(width, height, availableWidth, availableHeight) {
     return Math.min(1, width > 0 ? availableWidth / width : 1, height > 0 ? availableHeight / height : 1);

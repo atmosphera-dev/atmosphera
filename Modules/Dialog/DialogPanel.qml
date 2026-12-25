@@ -55,6 +55,7 @@ PanelWindow {
 
     if (inputField)
       inputField.text = defaultText;
+    releaseButtons();
 
     if (screen) {
       width = screen.width;
@@ -91,6 +92,17 @@ PanelWindow {
     }
   }
 
+  // The button that Return presses: the one with the focus, else OK.
+  function returnButton(buttons, fallback) {
+    return buttons.find(button => button.activeFocus) ?? fallback;
+  }
+
+  // The panel is reused, so a button can still have the focus from the last dialog.
+  function releaseButtons() {
+    cancelBtn.focus = false;
+    okBtn.focus = false;
+  }
+
   function _registerInput(index, input) {
     _surveyInputs[index] = input;
   }
@@ -116,7 +128,7 @@ PanelWindow {
   NScopedShortcut {
     scope: root.contentItem
     sequence: "Return"
-    onActivated: okBtn.clicked()
+    onActivated: root.returnButton([cancelBtn, okBtn], okBtn).clicked()
   }
 
   NScopedShortcut {
@@ -229,7 +241,9 @@ PanelWindow {
           Layout.alignment: Qt.AlignRight
 
           NButton {
+            id: cancelBtn
             text: "Cancel"
+            keyboardAccessible: true
             visible: root.dialogType !== 0
             outlined: true
             onClicked: root.visible = false
@@ -238,6 +252,8 @@ PanelWindow {
           NButton {
             id: okBtn
             text: "OK"
+            keyboardAccessible: true
+            focusBorderColor: AtmoColor.mOnPrimary
             icon: root.dialogType === 1 ? "check" : ""
             onClicked: {
               root.responded = true;

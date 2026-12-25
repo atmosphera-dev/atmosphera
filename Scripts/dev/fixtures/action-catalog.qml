@@ -106,7 +106,11 @@ Item {
                                                                                                                                           }, {
                                                                                                                                             compositor: "niri",
                                                                                                                                             loadedPluginIds: []
-                                                                                                                                          })]);
+                                                                                                                                          })].concat([["wlsunset"], []].map(programs => ActionCommand.available({
+                                                                                                                                                                                                                  requiresProgram: "wlsunset"
+                                                                                                                                                                                                                }, {
+                                                                                                                                                                                                                  programs: programs
+                                                                                                                                                                                                                }))));
     console.log("ACTION_DONE");
     Qt.quit();
   }

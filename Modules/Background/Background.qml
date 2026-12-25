@@ -33,6 +33,8 @@ Variants {
       property bool _animateCandidate: false
       property bool _pictureCandidate: false
       property string _displayedPath: ""
+      // Kept, because the screen can be gone before this window is.
+      property string _outputName: ""
       property var _acknowledgment: null
       property var _presentationConnection: null
       readonly property var _presentationWindow: drawer.Window.window
@@ -57,11 +59,15 @@ Variants {
       readonly property bool parallaxActive: WallpaperWorkspace.parallaxActive(parallax.enabled, CompositorService.isNiri, Settings.data.wallpaper.useSolidColor)
       readonly property real parallaxOffset: WallpaperWorkspace.parallaxOffset(parallaxActive, CompositorService.snapshot, modelData.name, parallax.amount, parallax.invert)
 
-      Component.onCompleted: setWallpaperInitial()
+      Component.onCompleted: {
+        _outputName = modelData.name;
+        setWallpaperInitial();
+      }
       on_PresentationWindowChanged: _bindPresentation()
       onFillModeChanged: _applyFillMode()
 
       Component.onDestruction: {
+        WallpaperService.forgetPresented(_outputName);
         _clearAcknowledgment();
         transitionAnimation.stop();
         startupTransitionTimer.stop();
@@ -318,6 +324,9 @@ Variants {
         _nextLayer.reset();
         isStartupTransition = false;
         transitioningToOriginalPath = "";
+        // Also a picture that stays only because its fade was interrupted, which is never announced.
+        if (_pictureCandidate)
+          WallpaperService.recordPresented(_outputName, path, _currentLayer.solid ? "" : currentWallpaper.outputUrl);
         const acknowledgment = WallpaperDrawer.pictureAcknowledgment(acknowledge, _pictureCandidate, generation, path, _currentLayer.solid, currentWallpaper.outputUrl);
         if (acknowledgment) {
           _acknowledgment = acknowledgment;

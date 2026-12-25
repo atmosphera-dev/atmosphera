@@ -65,6 +65,12 @@ function selectedScale(configured) {
     return scale > 10 ? scale / 100 : scale;
 }
 
+// The room a centered tile takes once it is scaled and slanted. The slant moves
+// one side farther from the center than the other, so the farther one counts twice.
+function tileFootprint(width, height, scale, skew) {
+    return { width: scale * width + Math.abs(skew) * height * (1 + scale), height: scale * height };
+}
+
 function distance(index, current, infinite, count) {
     const distance = Math.abs(index - current);
     return infinite ? (count <= 1 ? 0 : Math.min(distance, count - distance)) : distance;
