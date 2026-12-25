@@ -120,6 +120,16 @@ class ImageIdentityTest(unittest.TestCase):
                 self.assertNotIn(tag, seen)
                 seen.add(tag)
 
+    def test_the_contents_of_a_linked_dockerfile_count(self):
+        recipe = self.context.parent / 'Dockerfile.dev'
+        (self.context / 'Dockerfile').rename(recipe)
+        (self.context / 'Dockerfile').symlink_to('../Dockerfile.dev')
+        first, _ = self.tag()
+        recipe.write_text(recipe.read_text() + '\n')
+        second, built = self.tag()
+        self.assertTrue(built)
+        self.assertNotEqual(second, first)
+
     def test_same_content_keeps_the_tag(self):
         tag, built = self.tag()
         self.assertTrue(built)

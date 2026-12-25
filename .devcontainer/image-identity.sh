@@ -40,6 +40,8 @@ image_fingerprint() (
     shopt -s dotglob nullglob
     context="$1"
     shift
-    sum="$({ context_inventory "$context" && printf 'argument\0%s\0' "$@"; } | sha256sum)" || exit 1
+    # The build follows a linked Dockerfile, so what it says counts, not only where it is.
+    recipe="$(sha256sum < "$context/Dockerfile")" || exit 1
+    sum="$({ context_inventory "$context" && printf 'argument\0%s\0' "$recipe" "$@"; } | sha256sum)" || exit 1
     printf '%s\n' "${sum:0:16}"
 )
