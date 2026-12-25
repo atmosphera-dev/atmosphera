@@ -183,33 +183,25 @@ ShellRoot {
     pluginsDir: Settings.configDir + "plugins"
     onListed: plugins => {
       for (const plugin of plugins) {
-        const icons = plugin.manifest.entryPoints.icons;
-        if (typeof icons !== "string" || icons === "")
-          continue;
-        try {
-          root._loadIconSet(plugin.key, plugin.dir, icons);
-        } catch (error) {
-          Logger.w("LockScreen", "Failed to load icon set for plugin:", plugin.key);
-        }
+        if (plugin.manifest.entryPoints.icons)
+          root._loadIconSet(plugin, plugin.manifest.entryPoints.icons);
       }
     }
   }
 
-  function _loadIconSet(pluginId, pluginDir, iconsFile) {
-    // The standalone locker cannot import the plugin Registry; keep reading the installed path here.
-    var proc = Qt.createQmlObject('import QtQuick; import Quickshell.Io; Process { command: ["cat", "' + pluginDir + "/" + iconsFile + '"]; stdout: StdioCollector {} }', root, "iconRead_" + pluginId);
-    proc.exited.connect(function () {
+  function _loadIconSet(plugin, iconsFile) {
+    iconManifestProc.readFile(plugin, iconsFile, text => {
       try {
-        IconRegistry.register(pluginId, JSON.parse(proc.stdout.text), pluginDir);
-      } catch (e) {
-        Logger.w("LockScreen", "Failed to load icon set for plugin:", pluginId);
+        if (text === null)
+          throw new Error("unreadable");
+        IconRegistry.register(plugin.key, JSON.parse(text), plugin.dir);
+      } catch (error) {
+        Logger.w("LockScreen", "Failed to load icon set for plugin:", plugin.key);
         // A damaged set that stays registered would stop the others from resolving.
-        if (IconRegistry.iconSets[pluginId])
-          IconRegistry.unregister(pluginId);
+        if (IconRegistry.iconSets[plugin.key])
+          IconRegistry.unregister(plugin.key);
       }
-      proc.destroy();
     });
-    proc.running = true;
   }
 
   // Which bundled UI to render. lockScreenPlugin selects: "default" (or

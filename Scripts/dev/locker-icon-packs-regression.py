@@ -69,6 +69,14 @@ class Profile:
         self.states[key] = {'enabled': True}
         return write_payload(self.plugins / key, key.split(':')[-1], version)
 
+    def name_icons(self, key, icons):
+        """An installed pack whose manifest was edited afterwards; the store only checks it on install."""
+        folder = self.install(key, '1.0.0')
+        manifest = json.loads((folder / 'manifest.json').read_text())
+        manifest['entryPoints']['icons'] = icons
+        (folder / 'manifest.json').write_text(json.dumps(manifest))
+        return folder
+
     def shell_dirs(self, action='scan'):
         """Where the shell runs each plugin from (Registry.getInstalledPluginDir)."""
         rows = STORE.main(action, str(self.plugins), str(self.work / 'builtin'))
@@ -193,16 +201,34 @@ class IconPackTests(unittest.TestCase):
         # These have a folder, but no icon set that can be used.
         (self.profile.install('icons', '1.0.0') / 'icons.json').unlink()
         self.profile.install('entry', '1.0.0', {'entry': None})
-        quoted = self.profile.install('quoted', '1.0.0') / 'manifest.json'
-        quoted.write_text(json.dumps(json.loads(quoted.read_text()) | {'entryPoints': {'icons': 'a"b.json'}}))
-        self.assertEqual(set(self.profile.shell_dirs()), {'good', 'icons', 'entry', 'quoted'})
+        self.assertEqual(set(self.profile.shell_dirs()), {'good', 'icons', 'entry'})
 
         locker = self.locker()
-        for name in ('icons', 'entry', 'quoted'):
+        for name in ('icons', 'entry'):
             locker.wait(lambda: f'Failed to load icon set for plugin: {name}' in locker.text(), f'a warning about {name}')
         locker.wait_dirs({'good': str(good)})
         self.assertEqual(locker.state()['icons'], {'good': f'file://{good}/mark.svg'})
         locker.wait_ready()
+
+    def test_icons_path_is_data(self):
+        good = self.profile.install('good', '1.0.0')
+        self.profile.name_icons('quoted', 'a"]; Component.onCompleted: console.warn("ICON_PACK_" + "RAN"); property var rest: ["')
+        locker = self.locker()
+        locker.wait(lambda: 'Failed to load icon set for plugin: quoted' in locker.text(), 'a warning about quoted')
+        locker.wait_dirs({'good': str(good)})
+        self.assertNotIn('ICON_PACK_RAN', locker.text())
+        locker.wait_ready()
+
+    def test_icons_path_stays_inside_the_pack(self):
+        good = self.profile.install('good', '1.0.0')
+        outside = write_payload(self.profile.work / 'outside', 'outside', '1.0.0') / 'icons.json'
+        self.profile.name_icons('absolute', str(outside))
+        self.profile.name_icons('above', os.path.relpath(outside, self.profile.plugins / 'above/1.0.0'))
+        (self.profile.name_icons('linked', 'link.json') / 'link.json').symlink_to(outside)
+        locker = self.locker()
+        for name in ('absolute', 'above', 'linked'):
+            locker.wait(lambda: f'Failed to load icon set for plugin: {name}' in locker.text(), f'a warning about {name}')
+        locker.wait_dirs({'good': str(good)})
 
     def test_no_plugins_at_all(self):
         shutil.rmtree(self.profile.plugins)

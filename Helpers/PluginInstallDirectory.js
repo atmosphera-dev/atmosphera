@@ -32,6 +32,15 @@ for key do
 done
 `;
 
+// Prints a file of a plugin, unless links lead it out of the plugin's folder.
+const READ_SCRIPT = `
+root=$(realpath -e -- "$1") || exit 1
+file=$(realpath -e -- "$1/$2") || exit 1
+case $file in "$root"/*) ;; *) exit 1 ;; esac
+[ -f "$file" ] || exit 1
+exec cat -- "$file"
+`;
+
 function versionDirectory(pluginsDir, key, version) {
     return pluginsDir + "/" + key + "/" + version;
 }
@@ -110,4 +119,13 @@ function installed(pluginsDir, output) {
         plugins.get(key)[record.substring(slash + 1, end)] = record.substring(end + 1);
     }
     return Array.from(plugins.keys()).map(key => inUse(pluginsDir, key, plugins.get(key))).filter(plugin => plugin !== null);
+}
+
+// The install store's rule for the files a manifest names.
+function isInnerPath(file) {
+    return typeof file === "string" && file.trim() !== "" && !file.includes("\0") && !file.startsWith("/") && !file.split("/").includes("..");
+}
+
+function readCommand(dir, file) {
+    return ["sh", "-c", READ_SCRIPT, "sh", dir, file];
 }

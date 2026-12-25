@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell.Io
+import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import "../../Helpers/PluginInstallDirectory.js" as InstallDirectory
 
 // Read-only view of installed plugins for a process that does not start the
@@ -13,6 +14,16 @@ Process {
   function read(keys) {
     root.command = InstallDirectory.listCommand(root.pluginsDir, keys);
     root.running = true;
+  }
+
+  // Hands over the text of a file that the plugin's manifest names, or null
+  // when it can't be read or is not inside the plugin's folder.
+  function readFile(plugin, file, complete) {
+    if (!InstallDirectory.isInnerPath(file)) {
+      complete(null);
+      return;
+    }
+    OwnedProcess.run(root, InstallDirectory.readCommand(plugin.dir, file), null, result => complete(result.success ? result.stdout : null));
   }
 
   stdout: StdioCollector {

@@ -129,4 +129,13 @@ TestCase {
     compare(InstallDirectory.installed("/p", undefined), []);
     compare(InstallDirectory.installed("/p", "\n@@PLUGIN_FILE@@cut"), []);
   }
+
+  function test_isInnerPath() {
+    for (const file of ["icons.json", "sub/icons.json", "./icons.json", "a..b", 'a"b', "icons "])
+      verify(InstallDirectory.isInnerPath(file), file);
+    for (const file of ["", " ", "/etc/passwd", "..", "../x", "sub/../x", "sub/..", "a\0b", null, undefined, 7, ["x"],
+                        {}
+         ])
+      verify(!InstallDirectory.isInnerPath(file), String(file));
+  }
 }
