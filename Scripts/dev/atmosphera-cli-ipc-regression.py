@@ -10,6 +10,8 @@ import atexit
 import json
 import os
 from pathlib import Path
+import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -77,6 +79,13 @@ ERRORS = [
 ]
 
 
+def bind_argv(source, chord):
+    """What niri runs for a one-line spawn bind in the shipped macOS layer."""
+    layer = (source / 'Bindings/environments/macos/niri/atmosphera-shortcuts-macos.kdl').read_text()
+    action, words = re.search(rf'^ *{re.escape(chord)} +{{ (spawn(?:-sh)?) (.+); }}$', layer, re.M).groups()
+    return (['sh', '-c'] if action == 'spawn-sh' else []) + shlex.split(words)
+
+
 def main():
     global OWNER_PID, PREFIX
     ap = argparse.ArgumentParser(description=__doc__)
@@ -99,14 +108,14 @@ def main():
     failures = []
     count = 0
 
-    def check(name, command, calls, output, success=True, prefix=None, stderr='', program=None):
+    def check(name, command, calls, output, success=True, prefix=None, stderr='', program=None, argv=None):
         nonlocal count
         count += 1
         spec = [{'args': (PREFIX if prefix is None else prefix) + params, 'output': text, 'rc': rc} for params, text, rc in calls]
         (args.work / 'spec.json').write_text(json.dumps(spec))
         log = args.work / 'calls.jsonl'
         log.unlink(missing_ok=True)
-        p = subprocess.run(['bash', str(program or args.cli), *command], capture_output=True, text=True, env=env, timeout=15)
+        p = subprocess.run(argv or ['bash', str(program or args.cli), *command], capture_output=True, text=True, env=env, timeout=15)
         seen = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
         passed = ((p.returncode == 0) == success and p.stdout == output and p.stderr == stderr
                   and seen == [row['args'] for row in spec])
@@ -196,6 +205,12 @@ def main():
     check('lock-help', ['help'], [], usage, program=direct)
     check('lock-unknown-action', ['wrong'], [], 'Unknown action: wrong\n' + usage, False, program=direct)
     env.pop('S10_OWNER_MODE')
+    launcher = args.work / 'atmosphera'
+    launcher.write_text(f'#!/bin/sh\nexec bash {shlex.quote(str(args.cli.resolve()))} "$@"\n')
+    launcher.chmod(0o755)
+    recorder = ['plugin:screen-recorder', 'toggle']
+    check('recording-shortcut-registered-owner', [], [(recorder, 'ok\n', 0)], 'ok\n',
+          argv=bind_argv(args.cli.resolve().parents[2], 'Super+Shift+5'))
     check('run-reuses-owner', ['run'], [], f'Atmosphera is already running (PID {OWNER_PID}).\n')
     target = args.work.resolve() / 'development-tree'
     target.mkdir()
