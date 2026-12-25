@@ -15,8 +15,21 @@ Singleton {
   Connections {
     target: LocationService.data
     function onWeatherChanged() {
-      if (Settings.data.colorSchemes.schedulingMode === "location")
-        root.reconcile();
+      root.placeChanged();
+    }
+  }
+
+  // The place itself decides while there is no forecast
+  Connections {
+    target: LocationService
+    function onCoordinatesReadyChanged() {
+      root.placeChanged();
+    }
+    function onStableLatitudeChanged() {
+      Qt.callLater(root.placeChanged);
+    }
+    function onStableLongitudeChanged() {
+      Qt.callLater(root.placeChanged);
     }
   }
 
@@ -73,12 +86,17 @@ Singleton {
       update();
   }
 
+  function placeChanged() {
+    if (Settings.data.colorSchemes.schedulingMode === "location")
+      reconcile();
+  }
+
   function scheduledChanges(now) {
     switch (Settings.data.colorSchemes.schedulingMode) {
     case "manual":
       return Schedule.manualChanges(Settings.data.colorSchemes.manualSunrise, Settings.data.colorSchemes.manualSunset, now);
     case "location":
-      return Schedule.forecastChanges(LocationService.data.weather, now);
+      return LocationService.coordinatesReady ? Schedule.placeChanges(LocationService.data.weather, LocationService.stableLatitude, LocationService.stableLongitude, now) : [];
     default:
       return [];
     }

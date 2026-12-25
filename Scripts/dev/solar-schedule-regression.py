@@ -42,7 +42,25 @@ PROBE = probe('''
       Settings.data.colorSchemes.manualSunrise = sunrise;
       Settings.data.colorSchemes.manualSunset = sunset;
     }
-    function forecast(text: string): void { LocationService.data.weather = JSON.parse(text); }
+    // As in the real service, a forecast is there only for a known place.
+    function forecast(text: string): void {
+      const weather = JSON.parse(text);
+      if (!weather)
+        LocationService.coordinatesReady = false;
+      LocationService.data.weather = weather;
+      if (weather)
+        LocationService.coordinatesReady = true;
+    }
+    function forecastEnds(): void { LocationService.data.weather = null; }
+    function place(text: string): void {
+      LocationService.coordinatesReady = false;
+      const place = JSON.parse(text);
+      if (!place)
+        return;
+      LocationService.stableLatitude = String(place.latitude);
+      LocationService.stableLongitude = String(place.longitude);
+      LocationService.coordinatesReady = true;
+    }
     function expire(): void {
       if (Deadline.timer.running) {
         Deadline.timer.running = false;
@@ -80,6 +98,14 @@ def night(offset=0):
     return forecast(now - 8 * HOUR, now - 2 * HOUR, offset)
 
 
+def under_the_sun(side=1):
+    """A place where it is about noon now, or midnight on the other side of the earth."""
+    longitude = 180 - time.time() % (24 * HOUR) / (24 * HOUR) * 360
+    if side < 0:
+        longitude += 180 if longitude < 0 else -180
+    return json.dumps({'latitude': 0, 'longitude': longitude})
+
+
 class Rules(unittest.TestCase):
     def test_in_several_time_zones(self):
         runner = shutil.which('qmltestrunner') or '/usr/lib/qt6/bin/qmltestrunner'
@@ -101,7 +127,10 @@ class DarkMode(unittest.TestCase):
         fixture.write('Services/Location/DeadlineTimer.qml', TIMER)
         fixture.write('Commons/Deadline.qml', singleton('property var timer: null'))
         fixture.write('Services/Location/LocationService.qml',
-                      singleton('property QtObject data: QtObject { property var weather: null }'))
+                      singleton('''property bool coordinatesReady: false
+property string stableLatitude: ""
+property string stableLongitude: ""
+property QtObject data: QtObject { property var weather: null }'''))
         fixture.write('Commons/Settings.qml', singleton(SETTINGS))
         fixture.write('Commons/Time.qml', singleton('signal resumed'))
         with patch.dict(os.environ, TZ='UTC'):
@@ -150,6 +179,25 @@ class DarkMode(unittest.TestCase):
         self.fixture.call('forecast', 'null')
         self.fixture.call('forecast', night())
         self.assert_state(dark=True, waiting=True)
+
+    def test_a_known_place_needs_no_forecast(self):
+        self.started()
+        self.fixture.call('choose', 'true')
+        self.fixture.call('schedule', 'location')
+        self.assert_state(dark=True, waiting=False)
+        self.fixture.call('place', under_the_sun())
+        self.assert_state(dark=False, waiting=True)
+        self.fixture.call('forecast', day())
+        self.fixture.call('choose', 'true')
+        self.fixture.call('forecastEnds')
+        self.assert_state(dark=True, waiting=True)
+        self.fixture.call('place', 'null')
+        self.assert_state(dark=True, waiting=False)
+        self.fixture.call('choose', 'false')
+        self.fixture.call('place', under_the_sun(-1))
+        self.assert_state(dark=True, waiting=True)
+        self.fixture.call('schedule', 'off')
+        self.assert_state(waiting=False)
 
     def test_sunset_turns_it_dark_and_an_early_deadline_does_not(self):
         self.started()

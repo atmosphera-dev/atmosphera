@@ -71,6 +71,119 @@ TestCase {
     compare(Schedule.forecastChanges(null, now), []);
   }
 
+  // Times of the U.S. Naval Observatory, in UTC and to the minute
+  function test_calculated_sunrise_and_sunset_data() {
+    return [
+          {
+            tag: "London, summer",
+            place: [51.51, -0.13],
+            sunrise: Date.UTC(2026, 5, 21, 3, 43),
+            sunset: Date.UTC(2026, 5, 21, 20, 22)
+          },
+          {
+            tag: "London, winter",
+            place: [51.51, -0.13],
+            sunrise: Date.UTC(2026, 11, 21, 8, 4),
+            sunset: Date.UTC(2026, 11, 21, 15, 53)
+          },
+          {
+            tag: "New York, sunset on the next day in UTC",
+            place: [40.71, -74.01],
+            sunrise: Date.UTC(2026, 5, 21, 9, 25),
+            sunset: Date.UTC(2026, 5, 22, 0, 31)
+          },
+          {
+            tag: "Sydney, winter, sunrise on the day before in UTC",
+            place: [-33.87, 151.21],
+            sunrise: Date.UTC(2026, 5, 20, 21, 0),
+            sunset: Date.UTC(2026, 5, 21, 6, 54)
+          },
+          {
+            tag: "Sydney, summer",
+            place: [-33.87, 151.21],
+            sunrise: Date.UTC(2026, 11, 20, 18, 41),
+            sunset: Date.UTC(2026, 11, 21, 9, 5)
+          },
+          {
+            tag: "Kiritimati, whose clock is a day ahead of its sun",
+            place: [1.87, -157.4],
+            sunrise: Date.UTC(2026, 2, 20, 16, 34),
+            sunset: Date.UTC(2026, 2, 21, 4, 40)
+          },
+          {
+            tag: "Tromso, winter",
+            place: [69.65, 18.96],
+            sunrise: Date.UTC(2026, 2, 1, 6, 10),
+            sunset: Date.UTC(2026, 2, 1, 15, 45)
+          },
+          {
+            tag: "Tromso, the last short night before the polar day",
+            place: [69.65, 18.96],
+            sunrise: Date.UTC(2026, 4, 16, 23, 18),
+            sunset: Date.UTC(2026, 4, 17, 22, 28)
+          }
+        ];
+  }
+
+  function test_calculated_sunrise_and_sunset(row) {
+    const middle = (row.sunrise + row.sunset) / 2, minute = 60 * 1000;
+    for (const now of [middle, row.sunrise + 10 * minute, row.sunset - 10 * minute]) {
+      const found = Schedule.at(Schedule.solarChanges(String(row.place[0]), String(row.place[1]), now), now);
+      compare(found.current.darkMode, false);
+      compare(found.next.darkMode, true);
+      const tolerance = 2 * minute;
+      verify(Math.abs(found.current.time - row.sunrise) <= tolerance, `sunrise ${new Date(found.current.time).toISOString()}`);
+      verify(Math.abs(found.next.time - row.sunset) <= tolerance, `sunset ${new Date(found.next.time).toISOString()}`);
+    }
+    compare(modeAt(Schedule.solarChanges(row.place[0], row.place[1], row.sunrise - 10 * minute), row.sunrise - 10 * minute), true, "before sunrise");
+    compare(modeAt(Schedule.solarChanges(row.place[0], row.place[1], row.sunset + 10 * minute), row.sunset + 10 * minute), true, "after sunset");
+  }
+
+  function test_polar_day_and_night() {
+    const june = Date.UTC(2026, 5, 21), december = Date.UTC(2026, 11, 21);
+    for (const place of [[69.65, 18.96], [90, 0], [-77.85, 166.67], [-90, 0]]) {
+      const north = place[0] > 0;
+      for (let clock = 0; clock < 24; clock++) {
+        for (const midnight of [june, december]) {
+          const now = midnight + clock * hour, found = Schedule.at(Schedule.solarChanges(place[0], place[1], now), now);
+          compare(found.current.darkMode, north !== (midnight === june), `${place} ${new Date(now).toISOString()}`);
+          verify(found.next !== null, "it is looked at again");
+        }
+      }
+    }
+  }
+
+  function test_no_place_no_times() {
+    for (const bad of ["", "north", null, undefined, NaN]) {
+      compare(Schedule.solarChanges(bad, "10", 0), [], String(bad));
+      compare(Schedule.solarChanges("10", bad, 0), [], String(bad));
+    }
+    compare(Schedule.solarChanges("91", "10", 0), []);
+  }
+
+  function test_the_place_fills_what_the_forecast_leaves_open() {
+    const weather = forecast(-18000), noon = Date.UTC(2026, 2, 7, 17), later = Date.UTC(2026, 2, 12, 17);
+    compare(Schedule.at(Schedule.placeChanges(weather, "40.71", "-74.01", noon), noon), {
+              current: {
+                time: Date.UTC(2026, 2, 7, 11, 30),
+                darkMode: false
+              },
+              next: {
+                time: Date.UTC(2026, 2, 7, 23),
+                darkMode: true
+              }
+            });
+    // The evening of its last day: the next sunrise is not in it.
+    const evening = Date.UTC(2026, 2, 9, 1), next = Schedule.at(Schedule.placeChanges(weather, "40.71", "-74.01", evening), evening).next;
+    compare(next.darkMode, false);
+    verify(next.time > evening);
+    for (const none of [null,
+                        {},
+                        weather])
+      compare(Schedule.placeChanges(none, "40.71", "-74.01", later), Schedule.solarChanges("40.71", "-74.01", later));
+    compare(Schedule.placeChanges(null, "", "", later), []);
+  }
+
   function manual(sunrise, sunset, clock) {
     const now = new Date(2026, 5, 10, clock).getTime();
     return modeAt(Schedule.manualChanges(sunrise, sunset, now), now);

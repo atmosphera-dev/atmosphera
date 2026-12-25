@@ -28,6 +28,7 @@ PROBE = probe('''
     function weather(shown: bool): void { Settings.data.location.weatherEnabled = shown; }
     function schedule(mode: string): void { Settings.data.colorSchemes.schedulingMode = mode; }
     function locate(): void { LocationService.geolocateAndApply(); }
+    function later(seconds: int): void { Time.timestamp += seconds; }
     function update(): void { LocationService.update(); }
     function state(): string {
       return JSON.stringify({
@@ -226,31 +227,65 @@ class Location(unittest.TestCase):
         self.request('forecast').answer(forecast(11, 1))
         self.shown('the next answer', temperature=1)
 
-    def test_a_dark_mode_schedule_gets_its_forecast_while_weather_is_hidden(self):
+    def test_a_dark_mode_schedule_sends_no_weather_request_while_weather_is_off(self):
         self.started(weather=False)
-        self.fixture.call('name', 'Alpha')
-        self.request('geocode').answer(geocoded(11))
-        self.shown('coordinates only', ready=True, temperature=None, busy=False)
         self.fixture.call('schedule', 'location')
-        self.request('forecast', latitude='11').answer(forecast(11, 1))
-        self.shown('the forecast', temperature=1, busy=False)
+        self.fixture.call('name', 'Alpha')
+        self.request('geocode', q='Alpha').answer(geocoded(11))
+        self.shown('the coordinates it needs', ready=True, latitude='11', temperature=None, busy=False)
         self.fixture.call('schedule', 'off')
+        self.fixture.call('schedule', 'location')
+        self.fixture.call('later', 3600)
+        self.fixture.call('update')
+        self.assertFalse(self.fixture.state()['busy'])
         self.fixture.call('name', 'Beta')
         self.request('geocode', q='Beta').answer(geocoded(22))
         self.shown('Beta', ready=True, latitude='22', temperature=None, busy=False)
-        self.assertEqual([pending.kind for pending in self.server.requests],
-                         ['geocode', 'forecast', 'geocode'], 'no forecast once nothing needs it')
+        self.assertEqual([pending.kind for pending in self.server.requests], ['geocode', 'geocode'])
 
-    def test_a_forecast_nobody_needs_any_more_is_dropped(self):
+    def test_turning_weather_off_drops_its_request(self):
         self.started(weather=True)
+        self.fixture.call('schedule', 'location')
         self.fixture.call('name', 'Alpha')
         self.request('geocode').answer(geocoded(11))
         self.request('forecast')
-        self.fixture.call('schedule', 'location')
         self.fixture.call('weather', 'false')
-        self.assertTrue(self.fixture.state()['busy'], 'the schedule still needs it')
-        self.fixture.call('schedule', 'off')
         self.assertFalse(self.fixture.state()['busy'])
+
+    def test_a_failed_address_looks_nothing_else_up(self):
+        self.started(weather=False)
+        self.fixture.call('name', 'Alpha')
+        self.request('geocode').answer([])
+        self.shown('no such place', ready=False, busy=False)
+        self.fixture.call('later', 3600)
+        self.fixture.call('locate')
+        self.request('address').answer({'status': 'fail'})
+        self.shown('no address either', ready=False, busy=False)
+        self.fixture.call('name', 'Beta')
+        self.request('geocode', q='Beta')
+        self.assertEqual([pending.kind for pending in self.server.requests], ['geocode', 'address', 'geocode'])
+
+    def test_a_failed_address_continues_what_it_held_up(self):
+        self.started(weather=False)
+        self.fixture.call('name', 'Alpha')
+        self.request('geocode', q='Alpha').answer([])
+        self.shown('no such place', ready=False, busy=False)
+        self.fixture.call('later', 3600)
+        self.fixture.call('locate')
+        address = self.request('address')
+        self.fixture.call('update')
+        address.answer({'status': 'fail'})
+        self.request('geocode', q='Alpha').answer(geocoded(11))
+        self.shown('Alpha', ready=True, latitude='11', busy=False)
+
+    def test_locating_does_not_interrupt_a_lookup(self):
+        self.started(weather=False)
+        self.fixture.call('name', 'Alpha')
+        alpha = self.request('geocode', q='Alpha')
+        self.fixture.call('locate')
+        alpha.answer(geocoded(11))
+        self.shown('Alpha', configured='Alpha', ready=True, latitude='11', busy=False)
+        self.assertEqual([pending.kind for pending in self.server.requests], ['geocode'])
 
 
 if __name__ == '__main__':

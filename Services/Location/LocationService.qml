@@ -19,11 +19,14 @@ Singleton {
   property bool _cacheRead: false
   // The request in flight. Only its own answer is used.
   property var _request: null
+  // An update came while an address was being looked up
+  property bool _updateHeld: false
   readonly property bool busy: _request !== null
   property var _geocodeRetry: Retry.initial()
 
-  // A dark mode schedule needs sunrise and sunset, also while weather is hidden.
-  readonly property bool _forecastWanted: Settings.data.location.weatherEnabled || Settings.data.colorSchemes.schedulingMode === "location"
+  // Settings promises no weather requests while weather is off. A dark mode
+  // schedule calculates sunrise and sunset by itself then.
+  readonly property bool _forecastWanted: Settings.data.location.weatherEnabled
   readonly property string _locationWanted: JSON.stringify([Settings.data.location.name, Settings.data.location.autoLocate])
 
   on_LocationWantedChanged: {
@@ -118,7 +121,7 @@ Singleton {
   Timer {
     id: updateTimer
     interval: 20 * 1000
-    running: root._forecastWanted
+    running: root._forecastWanted || Settings.data.colorSchemes.schedulingMode === "location"
     repeat: true
     onTriggered: {
       update();
@@ -193,6 +196,8 @@ Singleton {
 
   // Looks up the configured location, then its forecast if something needs it
   function update() {
+    if (_request?.kind === "address")
+      _updateHeld = true;
     if (!_cacheRead || busy)
       return;
     if (!placeKnown())
@@ -279,14 +284,19 @@ Singleton {
   // Geolocate via IP address using ip-api.com (free, no key required) and make the
   // result the configured location
   function geolocateAndApply() {
-    if (_request?.kind === "address")
+    if (busy && _request.kind !== "forecast") {
+      Logger.w("Location", "Geolocate skipped, a lookup is already in progress");
       return;
+    }
+    _updateHeld = false;
     sendRequest("address", "https://ip-api.com/json/", reply => Data.locatedPlace(_place, reply), place => {
       if (place) {
         accept(place);
         Settings.data.location.name = place.name;
       }
-      update();
+      // A failure looks nothing up that was not already waiting.
+      if (place || _updateHeld)
+        update();
     });
   }
 
