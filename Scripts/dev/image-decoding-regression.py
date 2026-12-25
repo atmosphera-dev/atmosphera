@@ -1076,6 +1076,13 @@ os.execv('/usr/bin/find', ['find', *args])
         ):
             check(name, expected)
 
+        shown = [dict(entry, directories=sorted(entry['directories'])) for entry in result['panel']]
+        wanted = [dict(row(directory, *children), output=output) for output, directory, *children in (
+            (0, inner, nested), (0, nested), (1, custom, trip), (1, trip), (0, inner, nested))]
+        self.check('browse-panel-follows-selected-output', shown == wanted, dict(actual=shown, expected=wanted))
+        self.check('browse-panel-leaves-library-alone', snapshots['after-panel'] == snapshots['multi-edit'],
+                   dict(before=snapshots['multi-edit'], after=snapshots['after-panel']))
+
         recursive = dict(path=str(inner), images=[str(inner / 'image.png'), str(nested / 'image.png')], directories=[])
         empty = dict(path=str(inputs / 'empty'), images=[], directories=[])
         for name, baseline, expected in (
@@ -1788,6 +1795,8 @@ os.execv('/usr/bin/find', ['find', *args])
         events = result['events']
         owner = [row for row in events if row['event'] == 'owner']
         sequence = [row for row in events if row['event'] != 'owner']
+        self.check('clear-toast-comes-from-the-open-settings', len(toasts) == 1 and toasts[0]['current'] is True
+                   and toasts[0]['title'] == result['clearedTitle'], dict(toasts=toasts, expected=result['clearedTitle']))
         self.check('clear-toast-reports-completed-owner-clear', [row['event'] for row in sequence] == ['evicted', 'toast']
                    and len(owner) == 1 and sequence[0]['ticket'] == owner[0]['ticket'] > 0
                    and sequence[0]['result'] == owner[0]['result'] and owner[0]['result']['stage'] == 'complete'
@@ -1903,6 +1912,8 @@ os.execv('/usr/bin/find', ['find', *args])
             self.check('app-options-theme-icon-webp-not-presented', options['art'] == 0, options, red=True)
             return result
         icons = result['icons']
+        self.check('artwork-hosts-loaded-their-image', result['controlCenter']['icon']['status'] == 1
+                   and not result['controlCenter']['icon']['failed'] and result['appOptions']['iconStatus'] == 1, result)
         for kind in ('webp', 'svg'):
             self.check('image-icon-' + kind + '-presented', icons[kind]['status'] == 1 and not icons[kind]['failed']
                        and near(pixel(output / ('icon-' + kind + '.png')), COLORS[0])
