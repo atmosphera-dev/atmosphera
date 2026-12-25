@@ -36,7 +36,8 @@ Singleton {
   property string _coverage: "inventory not yet read"
   // path -> content last written for it (only ever set after a confirmed write).
   property var _written: ({})
-  // A write was started since the compositor last confirmed a reload.
+  // A generated file was replaced and the compositor has not confirmed a reload since: the files and its
+  // live binds can disagree.
   property bool _reloadDue: false
   property string _publicationProblem: ""
   property bool _writing: false
@@ -64,9 +65,9 @@ Singleton {
   // Arguments: the directory, then (path, temporary, content) per file: each content goes to its temporary
   // file, which is moved over its path and read back. One process writes all files of a run (the timing rule
   // is 1 s). A file that already holds its content is left alone: replacing it on every retry would wake the
-  // watcher, which starts the next run.
+  // watcher, which starts the next run. Prints a line before each replacement, for a run that then fails.
   readonly property string _writeScript:
-    'set -eu\numask 077\nDIR="$1"; shift\nTMP=\ntrap \'[ -z "$TMP" ] || rm -f -- "$TMP"\' EXIT\nholds() { [ "$(cat -- "$1" 2>/dev/null; echo .)" = "$2." ]; }\nmkdir -p "$DIR"\nwhile [ $# -ge 3 ]; do\n  if ! holds "$1" "$3"; then\n    TMP="$2"\n    printf \'%s\' "$3" > "$TMP"\n    mv -fT -- "$TMP" "$1"\n    holds "$1" "$3"\n  fi\n  shift 3\ndone\n'
+    'set -eu\numask 077\nDIR="$1"; shift\nTMP=\ntrap \'[ -z "$TMP" ] || rm -f -- "$TMP"\' EXIT\nholds() { [ "$(cat -- "$1" 2>/dev/null; echo .)" = "$2." ]; }\nmkdir -p "$DIR"\nwhile [ $# -ge 3 ]; do\n  if ! holds "$1" "$3"; then\n    TMP="$2"\n    printf \'%s\' "$3" > "$TMP"\n    echo replacing\n    mv -fT -- "$TMP" "$1"\n    holds "$1" "$3"\n  fi\n  shift 3\ndone\n'
 
   function init() {
     root._initialized = true;
@@ -83,8 +84,9 @@ Singleton {
   // Runs the generation again later, although nothing it reads has changed. limit: the longest wait, in ms.
   function _retryGeneration(limit) {
     if (root._initialized) {
-      generationRetry.interval = root._retryDelay;
-      root._retryDelay = Math.min(root._retryDelay * 2, limit);
+      var waits = BindReceipts.retryWaits(root._retryDelay, limit);
+      generationRetry.interval = waits.now;
+      root._retryDelay = waits.next;
       generationRetry.restart();
     }
   }
@@ -102,7 +104,9 @@ Singleton {
     root._publicationProblem = problem;
   }
 
-  // Immediate regeneration, serialized: a request during a run is replayed after it.
+  // Immediate regeneration, serialized: a request during a run is replayed after it. Where the inventory
+  // compares files with live binds, a reload that is still due comes first; the plan after it reads the
+  // settings and binds of that moment. Elsewhere a failing reload doesn't keep a change from its file.
   function regenerate() {
     var dialect = root._dialect();
     if (!dialect)
@@ -118,6 +122,22 @@ Singleton {
       if (root._dirty)
         root.regenerate();
     };
+    if (!dialect.liveInventory) {
+      root._generate(dialect, finish);
+      return;
+    }
+    root._reloadIfDue(dialect, function (problem) {
+      if (problem) {
+        root._settlePublication(problem);
+        finish();
+      } else {
+        root._generate(dialect, finish);
+      }
+    });
+  }
+
+  // Reads the inventory, plans the binds and publishes them. Only regenerate() starts it.
+  function _generate(dialect, finish) {
     try {
       var probeArgs = ["python3", "-B", Quickshell.shellDir + "/Scripts/python/src/inputmethod/effective-binds.py", "--dialect", dialect.inventory, "--directory", dialect.dir, "--environment", String(Settings.data.bindings.environment || "none")];
       OwnedProcess.run(root, probeArgs, null, function (probe) {
@@ -175,11 +195,12 @@ Singleton {
       return;
     }
     root._written = BindReceipts.forget(root._written, pending);
-    root._reloadDue = true;
     var argv = ["timeout", "10", "sh", "-c", root._writeScript, "sh", dialect.dir];
     for (var i = 0; i < pending.length; i++)
       argv.push(pending[i].path, pending[i].path + ".tmp-" + (++root._serial), pending[i].content);
     OwnedProcess.run(root, argv, null, function (written) {
+      if (written.success || written.stdout !== "")
+        root._reloadDue = true;
       if (!written.success) {
         // Without the attempt's own file names, so that a repeated problem is logged once.
         done("write failed " + dialect.dir + " " + (written.stderr.trim().replace(/\.tmp-\d+/g, "") || written.error));
@@ -190,7 +211,7 @@ Singleton {
     });
   }
 
-  // A failed reload stays due, also when a later run has nothing to write.
+  // Has the compositor load the files, if they changed since it last did. A failed reload stays due.
   function _reloadIfDue(dialect, done) {
     if (!root._reloadDue || !dialect.reload) {
       root._reloadDue = false;
@@ -229,6 +250,7 @@ Singleton {
   // The running compositor's file layout and syntax, or null when it has no input-method binds.
   //   dir      initial config directory; inventory resolves the effective root
   //   inventory read-only effective-config scanner dialect
+  //   liveInventory the scanner compares the files with the binds of the running compositor
   //   plain    the syntax cannot escape a comma or blank: such combos and targets are refused
   //   reload   argv run after a change, or null (niri watches its session include)
   //   outputs  (plan, routed) -> [{name, content}] for the files this compositor reads
@@ -238,6 +260,7 @@ Singleton {
         "name": "niri",
         "dir": root.niriDir,
         "inventory": "niri",
+        "liveInventory": false,
         "plain": false,
         "reload": null,
         "outputs": function (plan) {
@@ -255,6 +278,7 @@ Singleton {
         "name": "Hyprland",
         "dir": root.hyprDir,
         "inventory": "hypr",
+        "liveInventory": true,
         "plain": true,
         "reload": ["hyprctl", "reload"],
         "outputs": function (plan, routed) {
@@ -278,6 +302,7 @@ Singleton {
         "name": "mangowc",
         "dir": root.mangoDir,
         "inventory": "mango",
+        "liveInventory": false,
         "plain": true,
         "reload": ["mmsg", "dispatch", "reload_config"],
         "outputs": function (plan) {
