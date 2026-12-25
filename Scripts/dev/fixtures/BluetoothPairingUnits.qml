@@ -69,6 +69,7 @@ ShellRoot {
     same("item starts below the top", Viewport.centeredInView(100, 1000, -200, 400), 50);
     same("too little of the item in view", Viewport.centeredInView(100, 1000, 980, 400), 900);
     same("item shorter than the extent", Viewport.centeredInView(100, 60, 0, 400), -20);
+    same("whole pixels", [Viewport.centeredInView(101, 400, 0, 400), Viewport.centeredInView(101, 60, 0, 400)], [150, -20]);
   }
 
   function checkServices() {

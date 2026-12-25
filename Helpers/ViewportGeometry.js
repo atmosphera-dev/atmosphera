@@ -43,12 +43,13 @@ function fitAxis(value, extent, bound, step, policy, forceSnap) {
 
 // Center an extent in the part of an item that a viewport shows, without
 // leaving the item. All values are on one axis, in the item's coordinates.
+// Like a centering anchor, the result is a whole pixel, so that text stays sharp.
 function centeredInView(extent, length, viewStart, viewLength) {
     if (extent >= length)
-        return (length - extent) / 2;
+        return Math.round((length - extent) / 2);
     const start = Math.max(0, viewStart);
     const end = Math.min(length, viewStart + viewLength);
-    return within((start + end - extent) / 2, 0, length - extent);
+    return Math.round(within((start + end - extent) / 2, 0, length - extent));
 }
 
 // Coordinates are viewport-local logical pixels. Policies: full containment

@@ -748,7 +748,7 @@ Item {
 
     function centerInView() {
       if (!visible || !view)
-        return (root.height - height) / 2;
+        return Viewport.centeredInView(height, root.height, 0, root.height);
       const top = view.contentY - root.mapToItem(view.contentItem, 0, 0).y;
       return Viewport.centeredInView(height, root.height, top, view.height);
     }
