@@ -1,0 +1,33 @@
+  Loader {
+    id: surfaceDock
+    active: Settings.isLoaded
+    sourceComponent: Dock {}
+  }
+
+  function floatingDock() {
+    return surfaceDock.item?.item?.instances?.[0] ?? null;
+  }
+
+  function dockSurface(marker) {
+    return Array.from(floatingDock().data).some(child => child?.item?.[marker] !== undefined && child.item.visible);
+  }
+
+  function surfacesReady() {
+    return !!floatingDock();
+  }
+
+  function surfaceSteps() {
+    return [
+      {
+        name: "bar position none does not hold back the floating dock",
+        actual: () => dockSurface("slideDistance"),
+        expected: true
+      },
+      {
+        name: "nor the attached dock's reveal edge",
+        act: () => Settings.data.dock.dockType = "attached",
+        actual: () => dockSurface("revealRect"),
+        expected: true
+      }
+    ];
+  }

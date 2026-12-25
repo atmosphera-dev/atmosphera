@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/CustomButtonActions.js" as Actions
 import qs.Commons
 import qs.Services.UI
 
@@ -15,78 +16,29 @@ Singleton {
     Logger.i("CustomButtonIPCService", "Service started");
   }
 
-  // Registry to store references to active custom buttons by their user-defined identifier
-  property var customButtonRegistry: ({})
+  // Every loaded custom button, named or not. Names are read when a command arrives.
+  property var _buttons: []
 
-  // Register a custom button instance
   function registerButton(button) {
-    if (!button || !button.ipcIdentifier) {
-      Logger.w("CustomButtonIPCService", "Cannot register button without ipcIdentifier");
-      return false;
-    }
-
-    customButtonRegistry[button.ipcIdentifier] = button;
-    Logger.d("CustomButtonIPCService", `Registered button with identifier: ${button.ipcIdentifier}`);
-    return true;
+    if (!_buttons.includes(button))
+      _buttons = _buttons.concat([button]);
   }
 
-  // Unregister a custom button instance
   function unregisterButton(button) {
-    if (!button || !button.ipcIdentifier) {
-      return false;
-    }
-
-    if (customButtonRegistry[button.ipcIdentifier] === button) {
-      delete customButtonRegistry[button.ipcIdentifier];
-      Logger.d("CustomButtonIPCService", `Unregistered button with identifier: ${button.ipcIdentifier}`);
-      return true;
-    }
-    return false;
+    _buttons = _buttons.filter(other => other !== button);
   }
 
-  // Find a button by identifier
+  // Of several loaded buttons with this name the one loaded last answers, alone.
   function findButton(identifier) {
-    return customButtonRegistry[identifier] || null;
+    return Actions.named(_buttons, identifier).pop() ?? null;
   }
 
-  // Find button config from Settings for when the live widget is not loaded
+  // The settings of the first button with this name, with defaults filled in, for
+  // when no such button is loaded. The global bar comes last.
   function findButtonConfig(identifier) {
-    var screens = Quickshell.screens;
-    for (var i = 0; i < screens.length; i++) {
-      var widgets = Settings.getBarWidgetsForScreen(screens[i].name);
-      var config = _searchWidgetsForIdentifier(widgets, identifier);
-      if (config)
-        return config;
-    }
-    // Also check global widgets as a final fallback
-    var globalConfig = _searchWidgetsForIdentifier(Settings.data.bar.widgets, identifier);
-    if (globalConfig)
-      return globalConfig;
-    return null;
-  }
-
-  function _searchWidgetsForIdentifier(widgets, identifier) {
-    var sections = ["left", "center", "right"];
-    for (var s = 0; s < sections.length; s++) {
-      var list = widgets[sections[s]];
-      if (!list)
-        continue;
-      for (var j = 0; j < list.length; j++) {
-        var w = list[j];
-        if (w.id === "CustomButton" && w.ipcIdentifier === identifier) {
-          return w;
-        }
-      }
-    }
-    return null;
-  }
-
-  // Resolve a command property from config with fallback to widgetMetadata defaults
-  function resolveCommand(config, prop) {
-    if (config[prop])
-      return config[prop];
-    var meta = BarWidgetRegistry.widgetMetadata["CustomButton"];
-    return meta ? (meta[prop] || "") : "";
+    const bars = Quickshell.screens.map(screen => Settings.getBarWidgetsForScreen(screen.name)).concat([Settings.data.bar.widgets]);
+    const config = Actions.named(Actions.configured(bars), identifier)[0];
+    return config ? Actions.withDefaults(config, BarWidgetRegistry.widgetMetadata["CustomButton"]) : null;
   }
 
   // Substitute $delta expressions in a command string
@@ -124,195 +76,85 @@ Singleton {
     });
   }
 
-  // IpcHandler for custom button commands using short alias 'cb'
+  function trigger(action, button) {
+    if (!Actions.accepts(action, button))
+      return false;
+    if (action === "left")
+      button.clicked();
+    else if (action === "right")
+      button.rightClicked();
+    else if (action === "middle")
+      button.middleClicked();
+    else
+      button.wheeled(Actions.wheelDelta(action));
+    return true;
+  }
+
+  // For a button that is only known from its settings.
+  function runCommand(action, config) {
+    const command = Actions.command(action, config);
+    if (command === "")
+      return false;
+    const delta = Actions.wheelDelta(action);
+    Quickshell.execDetached(["sh", "-lc", delta ? substituteWheelDelta(command, delta) : command]);
+    return true;
+  }
+
+  function perform(action, identifier) {
+    const button = findButton(identifier);
+    const config = button ? null : findButtonConfig(identifier);
+    if (!button && !config)
+      Logger.w("CustomButtonIPCService", `Button with identifier '${identifier}' not found`);
+    else if (button ? trigger(action, button) : runCommand(action, config))
+      Logger.i("CustomButtonIPCService", `Triggered '${action}' on button '${identifier}'${button ? "" : " (from settings)"}`);
+    else
+      Logger.w("CustomButtonIPCService", `Button '${identifier}' has no '${action}' action configured, or is in the other wheel mode`);
+  }
+
+  function refreshText(identifier) {
+    const button = findButton(identifier);
+    if (!button) {
+      Logger.w("CustomButtonIPCService", `Button '${identifier}' is not currently loaded - refresh requires a live widget instance`);
+    } else if (Actions.refreshable(button)) {
+      button.runTextCommand();
+      Logger.i("CustomButtonIPCService", `Triggered refresh (text command) on button '${identifier}'`);
+    } else {
+      Logger.w("CustomButtonIPCService", `Button '${identifier}' has no text command to refresh, or streams it`);
+    }
+  }
+
+  // Custom button commands: cb <action> "identifier"
   IpcHandler {
     target: "cb"
 
-    // Handle left click: cb left "identifier"
     function left(identifier: string) {
-      const button = findButton(identifier);
-      if (button) {
-        if (button.leftClickExec || button.textCommand) {
-          button.clicked();
-          Logger.i("CustomButtonIPCService", `Triggered left click on button '${identifier}'`);
-        } else {
-          Logger.w("CustomButtonIPCService", `Button '${identifier}' has no left click action configured`);
-        }
-        return;
-      }
-
-      // Fallback: read from Settings
-      const config = findButtonConfig(identifier);
-      if (!config) {
-        Logger.w("CustomButtonIPCService", `Button with identifier '${identifier}' not found`);
-        return;
-      }
-      const cmd = resolveCommand(config, "leftClickExec");
-      if (cmd) {
-        Quickshell.execDetached(["sh", "-lc", cmd]);
-        Logger.i("CustomButtonIPCService", `Triggered left click on button '${identifier}' (from settings)`);
-      } else {
-        Logger.w("CustomButtonIPCService", `Button '${identifier}' has no left click action configured`);
-      }
+      root.perform("left", identifier);
     }
 
-    // Handle right click: cb right "identifier"
     function right(identifier: string) {
-      const button = findButton(identifier);
-      if (button) {
-        if (button.rightClickExec) {
-          button.rightClicked();
-          Logger.i("CustomButtonIPCService", `Triggered right click on button '${identifier}'`);
-        } else {
-          Logger.w("CustomButtonIPCService", `Button '${identifier}' has no right click action configured`);
-        }
-        return;
-      }
-
-      const config = findButtonConfig(identifier);
-      if (!config) {
-        Logger.w("CustomButtonIPCService", `Button with identifier '${identifier}' not found`);
-        return;
-      }
-      const cmd = resolveCommand(config, "rightClickExec");
-      if (cmd) {
-        Quickshell.execDetached(["sh", "-lc", cmd]);
-        Logger.i("CustomButtonIPCService", `Triggered right click on button '${identifier}' (from settings)`);
-      } else {
-        Logger.w("CustomButtonIPCService", `Button '${identifier}' has no right click action configured`);
-      }
+      root.perform("right", identifier);
     }
 
-    // Handle middle click: cb middle "identifier"
     function middle(identifier: string) {
-      const button = findButton(identifier);
-      if (button) {
-        if (button.middleClickExec) {
-          button.middleClicked();
-          Logger.i("CustomButtonIPCService", `Triggered middle click on button '${identifier}'`);
-        } else {
-          Logger.w("CustomButtonIPCService", `Button '${identifier}' has no middle click action configured`);
-        }
-        return;
-      }
-
-      const config = findButtonConfig(identifier);
-      if (!config) {
-        Logger.w("CustomButtonIPCService", `Button with identifier '${identifier}' not found`);
-        return;
-      }
-      const cmd = resolveCommand(config, "middleClickExec");
-      if (cmd) {
-        Quickshell.execDetached(["sh", "-lc", cmd]);
-        Logger.i("CustomButtonIPCService", `Triggered middle click on button '${identifier}' (from settings)`);
-      } else {
-        Logger.w("CustomButtonIPCService", `Button '${identifier}' has no middle click action configured`);
-      }
+      root.perform("middle", identifier);
     }
 
-    // Handle wheel up: cb up "identifier"
+    // Separate wheel mode
     function up(identifier: string) {
-      const button = findButton(identifier);
-      if (button) {
-        if (button.wheelMode === "separate" && button.wheelUpExec) {
-          button.wheeled(1);
-          Logger.i("CustomButtonIPCService", `Triggered wheel up on button '${identifier}'`);
-        } else {
-          Logger.w("CustomButtonIPCService", `Button '${identifier}' has no separate wheel up action configured or is not in separate mode`);
-        }
-        return;
-      }
-
-      const config = findButtonConfig(identifier);
-      if (!config) {
-        Logger.w("CustomButtonIPCService", `Button with identifier '${identifier}' not found`);
-        return;
-      }
-      const mode = config.wheelMode || BarWidgetRegistry.widgetMetadata["CustomButton"].wheelMode;
-      const cmd = resolveCommand(config, "wheelUpExec");
-      if (mode === "separate" && cmd) {
-        const resolved = substituteWheelDelta(cmd, 1);
-        Quickshell.execDetached(["sh", "-lc", resolved]);
-        Logger.i("CustomButtonIPCService", `Triggered wheel up on button '${identifier}' (from settings)`);
-      } else {
-        Logger.w("CustomButtonIPCService", `Button '${identifier}' has no separate wheel up action configured or is not in separate mode`);
-      }
+      root.perform("up", identifier);
     }
 
-    // Handle wheel down: cb down "identifier"
     function down(identifier: string) {
-      const button = findButton(identifier);
-      if (button) {
-        if (button.wheelMode === "separate" && button.wheelDownExec) {
-          button.wheeled(-1);
-          Logger.i("CustomButtonIPCService", `Triggered wheel down on button '${identifier}'`);
-        } else {
-          Logger.w("CustomButtonIPCService", `Button '${identifier}' has no separate wheel down action configured or is not in separate mode`);
-        }
-        return;
-      }
-
-      const config = findButtonConfig(identifier);
-      if (!config) {
-        Logger.w("CustomButtonIPCService", `Button with identifier '${identifier}' not found`);
-        return;
-      }
-      const mode = config.wheelMode || BarWidgetRegistry.widgetMetadata["CustomButton"].wheelMode;
-      const cmd = resolveCommand(config, "wheelDownExec");
-      if (mode === "separate" && cmd) {
-        const resolved = substituteWheelDelta(cmd, -1);
-        Quickshell.execDetached(["sh", "-lc", resolved]);
-        Logger.i("CustomButtonIPCService", `Triggered wheel down on button '${identifier}' (from settings)`);
-      } else {
-        Logger.w("CustomButtonIPCService", `Button '${identifier}' has no separate wheel down action configured or is not in separate mode`);
-      }
+      root.perform("down", identifier);
     }
 
-    // Handle wheel action: cb wheel "identifier"
+    // Unified wheel mode
     function wheel(identifier: string) {
-      const button = findButton(identifier);
-      if (button) {
-        if (button.wheelMode === "unified" && button.wheelExec) {
-          button.wheeled(1);
-          Logger.i("CustomButtonIPCService", `Triggered wheel action on button '${identifier}'`);
-        } else {
-          Logger.w("CustomButtonIPCService", `Button '${identifier}' has no unified wheel action configured or is not in unified mode`);
-        }
-        return;
-      }
-
-      const config = findButtonConfig(identifier);
-      if (!config) {
-        Logger.w("CustomButtonIPCService", `Button with identifier '${identifier}' not found`);
-        return;
-      }
-      const mode = config.wheelMode || BarWidgetRegistry.widgetMetadata["CustomButton"].wheelMode;
-      const cmd = resolveCommand(config, "wheelExec");
-      if (mode === "unified" && cmd) {
-        const resolved = substituteWheelDelta(cmd, 1);
-        Quickshell.execDetached(["sh", "-lc", resolved]);
-        Logger.i("CustomButtonIPCService", `Triggered wheel action on button '${identifier}' (from settings)`);
-      } else {
-        Logger.w("CustomButtonIPCService", `Button '${identifier}' has no unified wheel action configured or is not in unified mode`);
-      }
+      root.perform("wheel", identifier);
     }
 
-    // Handle refresh: cb refresh "identifier"
     function refresh(identifier: string) {
-      const button = findButton(identifier);
-      if (!button) {
-        Logger.w("CustomButtonIPCService", `Button '${identifier}' is not currently loaded — refresh requires a live widget instance`);
-        return;
-      }
-
-      if (button.textCommand && button.textCommand.length > 0 && !button.textStream) {
-        button.runTextCommand();
-        Logger.i("CustomButtonIPCService", `Triggered refresh (text command) on button '${identifier}'`);
-      } else if (button.textStream) {
-        Logger.w("CustomButtonIPCService", `Button '${identifier}' uses streaming, manual refresh disabled`);
-      } else {
-        Logger.w("CustomButtonIPCService", `Button '${identifier}' has no text command to refresh`);
-      }
+      root.refreshText(identifier);
     }
   }
 }
