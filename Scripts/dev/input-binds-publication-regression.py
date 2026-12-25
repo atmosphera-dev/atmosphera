@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Guest-only: generated input-method binds are retried until written and loaded, one run at a time."""
 import json
+import shlex
+import sys
 
 from qml_tree import TreeTest, main
 
@@ -111,18 +113,20 @@ SHELL = r'''
   }
 '''
 
+# The tree's own python3 comes first on PATH, so its programs name the real one.
+HOST_PYTHON = shlex.quote(sys.executable)
 PYTHON = r'''case "$*" in
-  *effective-binds.py*) [ -z "$LIVE" ] || exec /usr/bin/python3 "$@"
+  *effective-binds.py*) [ -z "$LIVE" ] || exec HOST_PYTHON "$@"
     printf '{"owners":{},"entries":[],"unknown":"","writable":true,"directory":"%s","route":%s,"fcitx5":true}\n' "$TREE/config/${FOLDER:-hypr}" "$ROUTE" ;;
   *watch-binds.py*) exec cat > /dev/null ;;
-esac'''
+esac'''.replace("HOST_PYTHON", HOST_PYTHON)
 # Reports which binds it found when it started and when it ended.
-HYPRCTL = r'''[ -z "$LIVE" ] || exec /usr/bin/python3 "$TREE/live.py" "$@"
+HYPRCTL = r'''[ -z "$LIVE" ] || exec HOST_PYTHON "$TREE/live.py" "$@"
 found() { cksum < "$TREE/config/hypr/atmosphera-input.conf"; }
 echo "start $(found)" >> "$TREE/reloads"
 while [ -e "$TREE/hold" ]; do sleep .05; done
 echo "end $(found)" >> "$TREE/reloads"
-[ ! -e "$TREE/refuse" ]'''
+[ ! -e "$TREE/refuse" ]'''.replace("HOST_PYTHON", HOST_PYTHON)
 
 # A compositor as the real inventory sees it: its binds are those of the file it loaded last.
 LIVE = r'''import json, os, sys
@@ -217,7 +221,7 @@ class InputBindsPublicationTest(TreeTest):
 
     def test_a_file_inventory_does_not_wait_for_a_reload(self):
         tree = self.service()
-        tree.program("mmsg", 'exec /usr/bin/python3 "$TREE/live.py" "$@"')
+        tree.program("mmsg", f'exec {HOST_PYTHON} "$TREE/live.py" "$@"')
         tree.write("live.py", LIVE)
         (tree.root / "config/mango").mkdir()
         (tree.root / "refuse").touch()

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Guest-only: a watching helper that can't be started or that ends, and a read that fails, are tried again."""
+import os
 import shutil
+import sys
 
 from qml_tree import TreeTest, main
 
@@ -15,7 +17,7 @@ import "Helpers/OwnedProcess.js" as OwnedProcess
 STEPS = r'''
   function warned(text) { return Receipt.warnings.filter(line => line.includes(text)).length; }
   function run(script, done) {
-    OwnedProcess.run(root, ["sh", "-c", "PATH=/usr/bin; cd \"$TREE\"; " + script], null, function (result) {
+    OwnedProcess.run(root, ["sh", "-c", "PATH=$HOST_PATH; cd \"$TREE\"; " + script], null, function (result) {
       check("fixture step: " + script, result.success, true);
       if (done)
         done();
@@ -173,18 +175,19 @@ CLIPBOARD = STEPS + r'''
   ]
 '''
 
-PYTHON = r'''case "$*" in
+PYTHON = r'''PATH=$HOST_PATH
+case "$*" in
   -c*|*/snippets.py*) [ ! -e "$TREE/broken" ] || exit 1 ;;
 esac
 case "$*" in
-  *watch-binds.py*|*watch-snippets.py*) echo '{"event":"ready"}'; exec /usr/bin/cat > /dev/null ;;
-  *watch-cliphist.py*) echo changed; exec /usr/bin/cat > /dev/null ;;
+  *watch-binds.py*|*watch-snippets.py*) echo '{"event":"ready"}'; exec cat > /dev/null ;;
+  *watch-cliphist.py*) echo changed; exec cat > /dev/null ;;
   *effective-binds.py*)
     printf '{"owners":{},"entries":[],"unknown":"","writable":true,"directory":"%s","route":false,"fcitx5":true}\n' "$TREE/config/mango"
     exit ;;
   *snippets.py*) echo '[{"id":"one.kdl","name":"One"}]'; exit ;;
 esac
-exec /usr/bin/python3 "$@"'''
+exec "$HOST_PYTHON" "$@"'''
 
 
 class WatchRecoveryTest(TreeTest):
@@ -203,7 +206,7 @@ class WatchRecoveryTest(TreeTest):
         return tree
 
     def assertRecovers(self, tree):
-        return self.assertShellPasses(tree, PATH=str(tree.root / "bin"))
+        return self.assertShellPasses(tree, PATH=str(tree.root / "bin"), HOST_PATH=os.environ["PATH"], HOST_PYTHON=sys.executable)
 
     def places(self):
         tree = self.service("Services/Files/FilePlaces.qml", "Scripts/python/src/path_watch.py")
@@ -228,7 +231,7 @@ class WatchRecoveryTest(TreeTest):
 
     def test_a_helper_is_followed_while_wanted(self):
         tree = self.service()
-        tree.write("later/watcher", "#!/bin/sh\necho started\nexec /usr/bin/cat > /dev/null\n").chmod(0o755)
+        tree.write("later/watcher", "#!/bin/sh\necho started\nPATH=$HOST_PATH\nexec cat > /dev/null\n").chmod(0o755)
         tree.shell(IMPORTS, PROCESS)
         self.assertRecovers(tree)
 

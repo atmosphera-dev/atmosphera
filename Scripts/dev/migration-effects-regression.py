@@ -12,6 +12,7 @@ from pathlib import Path
 import select
 import signal
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import time
 from unittest.mock import patch
@@ -147,7 +148,7 @@ if [ ! -e "$MIGRATION_HUNG" ]; then
   echo $$ > "$MIGRATION_HUNG"
   exec sleep 600
 fi
-exec /usr/bin/python3 "$@"
+exec "$MIGRATION_PYTHON" "$@"
 """
 
 EFFECTS = {
@@ -317,7 +318,8 @@ def check_hung_start(source, directory, output):
     python.parent.mkdir()
     python.write_text(HANGING_PYTHON)
     python.chmod(0o755)
-    env.update(PATH=f"{python.parent}:{env['PATH']}", MIGRATION_HUNG=str(hung), QT_QPA_PLATFORM="offscreen")
+    env.update(PATH=f"{python.parent}:{env['PATH']}", MIGRATION_HUNG=str(hung),
+               MIGRATION_PYTHON=sys.executable, QT_QPA_PLATFORM="offscreen")
     probe = source / "migration-hung-probe.qml"
     with probe.open("x") as stream:
         stream.write(HUNG_PROBE)
