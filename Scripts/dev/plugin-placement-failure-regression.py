@@ -51,14 +51,56 @@ BODY = r'''
   function both(test) {
     return test(bar) && test(control);
   }
-  function edit(path) {
+  function edit(path, command) {
     const editor = Settings.createRecordListEditor(path, []);
-    editor.submit([{op: "set", index: 0, field: "tag", value: "again"}], result => {
+    editor.submit([command], result => {
       editor.detach();
       check("edit of " + path[0], result.status, "admitted");
       edits++;
     });
   }
+  function editBoth(command) {
+    edit(["bar", "widgets", "left"], command);
+    edit(["controlCenter", "shortcuts", "left"], command);
+    return true;
+  }
+  function signs() {
+    return both(host => view(host).item instanceof PluginPlaceholder && host.item.visible && host.item.implicitWidth > 0 && host.item.implicitHeight > 0);
+  }
+  // Never lets a placement open, as while the widget rules are published.
+  SettingsWidgetPolicies {
+    id: unsettled
+    store: Settings.store
+    settingsLoaded: false
+    pluginService: Service
+    pluginRegistry: Registry
+  }
+  readonly property var endings: ({
+    retry: [
+      () => {
+        PluginInstances.widgetPolicies = unsettled;
+        return editBoth({op: "set", index: 0, field: "tag", value: "again"});
+      },
+      () => edits === 2 && both(host => view(host).pluginEntry === null),
+      () => {
+        check("the sign stays during the retry", signs(), true);
+        PluginInstances.widgetPolicies = null;
+        return true;
+      },
+      () => both(host => view(host).item?.word === "placed" && host.item.visible)
+    ],
+    disable: [
+      () => {
+        Service.disablePlugin(key);
+        return true;
+      },
+      () => !Service.getPluginAPI(key) && both(host => view(host).item === null)
+    ],
+    remove: [
+      () => editBoth({op: "remove", index: 0}),
+      () => edits === 2 && both(host => view(host).item === null)
+    ]
+  })
   // Every step waits for what a user would see; the run ends when one never comes.
   readonly property var steps: [
     () => {
@@ -70,14 +112,12 @@ BODY = r'''
       return true;
     },
     () => both(host => view(host)?.pluginEntry?.api?.settingsError === "overlay-owner"),
-    () => both(host => view(host).item instanceof PluginPlaceholder && host.item.visible && host.item.implicitWidth > 0 && host.item.implicitHeight > 0),
+    signs,
     () => {
       Service.getPluginAPI(key).settingsOwner = owner;
-      edit(["bar", "widgets", "left"]);
-      edit(["controlCenter", "shortcuts", "left"]);
       return true;
     },
-    () => edits === 2 && both(host => view(host).item?.word === "placed" && host.item.visible)
+    ...endings[Quickshell.env("ENDING")]
   ]
   Timer {
     interval: 40
@@ -101,6 +141,11 @@ class PlacementFailureTest(TreeTest):
         self.assertUnitsPass("tst_plugin_placement_failed.qml")
 
     def test_the_sign_comes_and_goes(self):
+        for ending in ("retry", "disable", "remove"):
+            with self.subTest(ending=ending):
+                self.run_until(ending)
+
+    def run_until(self, ending):
         tree = self.tree()
         tree.product_shell()
         tree.shell(IMPORTS, BODY)
@@ -121,7 +166,7 @@ class PlacementFailureTest(TreeTest):
             "id": "placed", "name": "Placed", "version": "1.0.0", "author": "Atmosphera", "description": "fixture",
             "entryPoints": {"barWidget": "Widget.qml", "controlCenterWidget": "Widget.qml"},
             "metadata": {"settingsSchema": {"version": 1, "fields": {}}}}))
-        log = self.assertShellPasses(tree, seconds=60, session=True)
+        log = self.assertShellPasses(tree, seconds=30, session=True, ENDING=ending)
         for entry in ("barWidget", "controlCenterWidget"):
             self.assertIn(f"{KEY}/{entry}: the settings of this placement can't be opened: overlay-owner", log)
 

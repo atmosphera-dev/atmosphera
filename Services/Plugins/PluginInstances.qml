@@ -91,6 +91,12 @@ Singleton {
     return !!current && current.api === (entry.api?.base ?? entry.api) && current.selection === entry.selection;
   }
 
+  // Whether a running plugin still has this place, also while its API there is
+  // being replaced.
+  function holdsPlace(pluginKey, placement) {
+    return Service.lifecycleFor(pluginKey).phase === "ready" && entryFor(placement)?.id === "plugin:" + pluginKey;
+  }
+
   function _placementApi(record, placement) {
     void root.revision;
     const policyCurrent = !widgetPolicies || widgetPolicies.isCurrent(placement?.kind);
