@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import "../Plugins/PluginShellRequests.js" as ShellRequests
+import "LauncherPresentations.js" as Presentations
 import "LauncherToastReceipt.js" as ToastReceipt
 import qs.Commons
 import qs.Services.Plugins
@@ -20,6 +21,9 @@ Singleton {
   // Persistent provider instances — survive LauncherCore destruction/recreation
   // so plugins don't re-parse large datasets on every launcher open.
   property var providerInstances: ({}) // { "plugin:pluginId": instance }
+
+  // Which open launcher shows each persistent instance: provider -> LauncherCore.
+  readonly property var _presentations: new Map()
 
   function init() {
     Logger.i("LauncherProviderRegistry", "Service started");
@@ -84,11 +88,18 @@ Singleton {
       return false;
     }
 
-    if (providerInstances[providerId]) {
-      providerInstances[providerId].destroy();
+    const instance = providerInstances[providerId];
+    if (instance) {
       var nextProviderInstances = Object.assign({}, providerInstances);
       delete nextProviderInstances[providerId];
       providerInstances = nextProviderInstances;
+      // The plugin's own callback must not keep it from being unloaded.
+      try {
+        Presentations.end(_presentations, instance);
+      } catch (error) {
+        Logger.w("LauncherProviderRegistry", "onClosed failed while unloading", providerId, error);
+      }
+      instance.destroy();
     }
 
     // Publish new map objects so QML bindings on these maps re-evaluate.
@@ -114,6 +125,17 @@ Singleton {
   // Get the live provider instance by ID
   function getProviderInstance(providerId) {
     return providerInstances[providerId] || null;
+  }
+
+  // Hand a persistent instance to the launcher that opened last. Presenting it
+  // again during the same opening changes nothing.
+  function presentProvider(provider, launcher): bool {
+    return Presentations.present(_presentations, provider, launcher);
+  }
+
+  // End a launcher's presentation, unless another launcher took over since.
+  function retireProvider(provider, launcher): bool {
+    return Presentations.retire(_presentations, provider, launcher);
   }
 
   function isToastOriginCurrent(providerId, provider, revision, output): bool {
