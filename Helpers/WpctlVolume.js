@@ -1,73 +1,72 @@
 .pragma library
 
-// A change is {volume}, {muted} or both. Asked for alone, a new volume also unmutes.
-function accept(change) {
-    const implied = change.volume !== undefined && change.muted === undefined ? {"muted": false} : {};
-    return Object.assign({}, change, implied);
-}
+// Rules for changing a device with wpctl. Mute and volume are written apart, so
+// each has a queue of its own. Work is {node, id, value}: one absolute value and
+// the device it was made for; node and id are null while PipeWire names no default.
+// `works` is the running work, if any, and then the waiting ones, oldest first.
 
-// The later change wins, field by field.
-function mergeChange(earlier, later) {
-    return Object.assign({}, earlier, later);
-}
-
-function without(change, field) {
-    const rest = Object.assign({}, change);
-    delete rest[field];
-    return rest;
-}
-
-// Work is {node, id, change}: a change and the device it was made for. A queue has
-// at most one piece of work per device, oldest first, and is never altered in place.
+// A new queue in which this work replaces what waits for the same device. A mute
+// goes to the front, so that even older mutes don't hold it up.
 function enqueue(queue, work) {
-    if (!queue.some(waiting => waiting.node === work.node))
+    if (work.value === true)
+        return [work].concat(queue.filter(waiting => waiting.node !== work.node));
+    if (valueFor(queue, work.node) === undefined)
         return queue.concat([work]);
-    return queue.map(waiting => waiting.node !== work.node ? waiting
-                     : Object.assign({}, work, {"change": mergeChange(waiting.change, work.change)}));
+    return queue.map(waiting => waiting.node === work.node ? work : waiting);
 }
 
-// Failed work joins what already waits for its device, which is newer and wins.
-// Null when nothing waits for that device.
-function requeue(queue, failed) {
-    if (!queue.some(waiting => waiting.node === failed.node))
-        return null;
-    return queue.map(waiting => waiting.node !== failed.node ? waiting
-                     : Object.assign({}, waiting, {"change": mergeChange(failed.change, waiting.change)}));
-}
-
-// Unfinished work that makes room for other work: still the next one for its device.
-function putBack(queue, work) {
-    return requeue(queue, work) ?? [work].concat(queue);
-}
-
-function mutes(work) {
-    return work.change.muted === true;
-}
-
-// The work to send next: a mute goes before everything else.
+// The work to send next: the newest mute, else what waits longest.
 function nextWork(queue) {
-    return queue.find(mutes) ?? queue[0] ?? null;
+    return queue.find(work => work.value === true) ?? queue[0] ?? null;
 }
 
-// Everything still on its way to one device as a single change, or null.
-function changeFor(works, node) {
-    return works.filter(work => work.node === node).reduce((change, work) => mergeChange(change, work.change), null);
+// The newest value on its way to a device, or undefined.
+function valueFor(works, node) {
+    return works.filter(work => work.node === node).pop()?.value;
 }
 
-// The first field of a change to write, and its command; null when nothing is left.
-// One program per step, so that stopping a step stops wpctl itself.
-function nextStep(target, change) {
-    if (change.muted !== undefined)
-        return {"field": "muted", "command": ["wpctl", "set-mute", target, change.muted ? "1" : "0"]};
-    if (change.volume !== undefined)
-        return {"field": "volume", "command": ["wpctl", "set-volume", target, Math.round(change.volume * 10000) / 100 + "%"]};
-    return null;
+// A volume asked for alone also unmutes, but never against a mute that has not
+// arrived yet. A mute made without a known device may be for this one.
+function accept(change, muteWorks, node) {
+    const muting = muteWorks.some(work => work.value === true && (work.node === node || work.node === null));
+    const unmutes = change.volume !== undefined && change.muted === undefined && !muting;
+    return Object.assign({}, change, unmutes ? {"muted": false} : {});
 }
 
-// "id 57, type PipeWire:Interface:Node" as printed first by wpctl inspect, or null.
-function parseId(text) {
-    const match = String(text || "").match(/^\s*id (\d+),/);
-    return match ? Number(match[1]) : null;
+// What the end of a command says about its value: "confirmed", "failed", or
+// "unknown" for one that was stopped at any point, maybe after it took effect.
+function outcome(result) {
+    if (result.exitStatus === 0)
+        return result.exitCode === 0 ? "confirmed" : "failed";
+    return result.exitStatus === null ? "failed" : "unknown";
+}
+
+// How to go on after a command: write the value through PipeWire, send it again.
+// An unmute that may have arrived is never written twice: it could undo a mute
+// made elsewhere since. A mute is sent until it is known to have arrived.
+function recovery(value, outcome) {
+    const unknown = outcome === "unknown";
+    return {
+        "throughPipeWire": outcome === "failed" || (unknown && value !== false),
+        "again": unknown && value === true
+    };
+}
+
+// The last known level under the values still on their way, or null without any.
+function shownLevel(read, fallback, pending) {
+    const fields = Object.keys(pending).filter(field => pending[field] !== undefined);
+    if (fields.length === 0)
+        return read;
+    const level = Object.assign({}, read ?? fallback);
+    for (const field of fields)
+        level[field] = pending[field];
+    return level;
+}
+
+function command(target, field, value) {
+    if (field === "muted")
+        return ["wpctl", "set-mute", target, value ? "1" : "0"];
+    return ["wpctl", "set-volume", target, Math.round(value * 10000) / 100 + "%"];
 }
 
 // "Volume: 0.40 [MUTED]" as printed by wpctl get-volume, or null.

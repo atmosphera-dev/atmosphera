@@ -61,150 +61,137 @@ Item {
       compare(control.reconcile(null, 12, 0.3), null);
     }
 
-    function test_steps_name_the_device_and_end() {
-      const change = WpctlVolume.accept({
-                                          volume: 0.65
-                                        });
-      const first = WpctlVolume.nextStep("42", change);
-      compare(first, {
-                field: "muted",
-                command: ["wpctl", "set-mute", "42", "0"]
-              });
-      const rest = WpctlVolume.without(change, first.field);
-      compare(WpctlVolume.nextStep("42", rest), {
-                field: "volume",
-                command: ["wpctl", "set-volume", "42", "65%"]
-              });
-      compare(WpctlVolume.nextStep("42", WpctlVolume.without(rest, "volume")), null);
-      compare(change, {
-                volume: 0.65,
-                muted: false
-              });
-      compare(WpctlVolume.nextStep("7", {
-                                     muted: true
-                                   }).command, ["wpctl", "set-mute", "7", "1"]);
-    }
-
-    function test_only_a_volume_asked_for_alone_unmutes() {
-      compare(WpctlVolume.accept({
-                                   volume: 0.4
-                                 }), {
-                volume: 0.4,
-                muted: false
-              });
-      compare(WpctlVolume.accept({
-                                   volume: 0.4,
-                                   muted: true
-                                 }), {
-                volume: 0.4,
-                muted: true
-              });
-      compare(WpctlVolume.accept({
-                                   muted: true
-                                 }), {
-                muted: true
-              });
-    }
-
-    function test_later_change_wins_field_by_field() {
-      compare(WpctlVolume.mergeChange({
-                                        volume: 0.4,
-                                        muted: false
-                                      }, {
-                                        muted: true
-                                      }), {
-                volume: 0.4,
-                muted: true
-              });
-      // What is left of a volume change says nothing about mute any more.
-      compare(WpctlVolume.mergeChange(null, {
-                                        volume: 0.7
-                                      }), {
-                volume: 0.7
-              });
-    }
-
-    function test_default_device_is_parsed_or_unknown() {
-      compare(WpctlVolume.parseId("id 57, type PipeWire:Interface:Node\n    node.name = \"id 3, x\"\n"), 57);
-      compare(WpctlVolume.parseId("Translate ID error"), null);
-      compare(WpctlVolume.parseId(undefined), null);
-    }
-
-    function test_a_mute_goes_first_and_the_rest_keeps_its_turn() {
-      const restA = work("A", {
-                           volume: 0.4
-                         });
-      const volumeB = work("B", {
-                             volume: 0.5,
-                             muted: false
-                           });
-      const muteB = work("B", {
-                           muted: true
-                         });
-      const muteA = work("A", {
-                           muted: true
-                         });
-      compare(WpctlVolume.nextWork([]), null);
-      compare(WpctlVolume.nextWork([volumeB, restA]), volumeB);
-      compare(WpctlVolume.nextWork([volumeB, muteA]), muteA);
-      compare(WpctlVolume.putBack([muteB], restA), [restA, muteB]);
-      compare(WpctlVolume.nextWork(WpctlVolume.putBack([muteB], restA)), muteB);
-      compare(WpctlVolume.putBack([muteA], restA), [work("A", {
-                                                           volume: 0.4,
-                                                           muted: true
-                                                         })]);
-    }
-
-    function work(node, change) {
+    function work(node, value) {
       return {
         node: node,
         id: node,
-        change: change
+        value: value
       };
     }
 
-    function test_changes_wait_for_their_own_device() {
-      const muteA = work("A", {
-                           muted: true
-                         });
-      const volumeB = work("B", {
-                             volume: 0.5,
-                             muted: false
-                           });
-      const volumeA = work("A", {
-                             volume: 0.7,
-                             muted: false
-                           });
-      const queue = WpctlVolume.enqueue(WpctlVolume.enqueue([], muteA), volumeB);
-      compare(queue, [muteA, volumeB]);
-      // The later change of a device joins its first one and keeps that place.
-      compare(WpctlVolume.enqueue(queue, volumeA), [volumeA, volumeB]);
-      compare(queue, [muteA, volumeB]);
-      compare(WpctlVolume.changeFor(queue, "A"), muteA.change);
-      compare(WpctlVolume.changeFor(queue, "B"), volumeB.change);
-      compare(WpctlVolume.changeFor(queue, "C"), null);
-      compare(WpctlVolume.changeFor([volumeA, volumeB, muteA], "A"), {
-                volume: 0.7,
+    function test_command_names_the_device() {
+      compare(WpctlVolume.command("42", "volume", 0.65), ["wpctl", "set-volume", "42", "65%"]);
+      compare(WpctlVolume.command("42", "muted", false), ["wpctl", "set-mute", "42", "0"]);
+      compare(WpctlVolume.command("@DEFAULT_AUDIO_SOURCE@", "muted", true), ["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "1"]);
+    }
+
+    function test_only_a_volume_asked_for_alone_unmutes() {
+      const volume = {
+        volume: 0.4
+      };
+      const unmutes = {
+        volume: 0.4,
+        muted: false
+      };
+      const mute = {
+        muted: true
+      };
+      compare(WpctlVolume.accept(volume, [], "A"), unmutes);
+      compare(WpctlVolume.accept(mute, [], "A"), mute);
+      compare(WpctlVolume.accept({
+                                   volume: 0.4,
+                                   muted: true
+                                 }, [], "A"), {
+                volume: 0.4,
                 muted: true
+              });
+      compare(WpctlVolume.accept(volume, [work("B", true), work("A", false)], "A"), unmutes);
+    }
+
+    function test_a_volume_never_unmutes_against_an_unconfirmed_mute() {
+      const volume = {
+        volume: 0.4
+      };
+      compare(WpctlVolume.accept(volume, [work("A", true)], "A"), volume);
+      // Running, while an unmute asked for later waits.
+      compare(WpctlVolume.accept(volume, [work("A", true), work("A", false)], "A"), volume);
+      // Made before PipeWire named a device, so maybe for this one.
+      compare(WpctlVolume.accept(volume, [work(null, true)], "A"), volume);
+      compare(WpctlVolume.accept({
+                                   muted: false
+                                 }, [work("A", true)], "A"), {
+                muted: false
               });
     }
 
-    function test_failed_change_joins_only_its_own_device() {
-      const failed = work("A", {
-                            volume: 0.4,
-                            muted: false
-                          });
-      const muteA = work("A", {
-                           muted: true
-                         });
-      const muteB = work("B", {
-                           muted: true
-                         });
-      compare(WpctlVolume.requeue([muteB, muteA], failed), [muteB, work("A", {
-                                                                          volume: 0.4,
-                                                                          muted: true
-                                                                        })]);
-      compare(WpctlVolume.requeue([muteB], failed), null);
+    function test_values_wait_for_their_own_device() {
+      const queue = WpctlVolume.enqueue(WpctlVolume.enqueue([], work("A", 0.4)), work("B", 0.5));
+      compare(queue, [work("A", 0.4), work("B", 0.5)]);
+      // The newest value of a device replaces the one that waits, in its place.
+      compare(WpctlVolume.enqueue(queue, work("A", 0.7)), [work("A", 0.7), work("B", 0.5)]);
+      compare(queue, [work("A", 0.4), work("B", 0.5)]);
+      compare(WpctlVolume.valueFor(queue, "A"), 0.4);
+      compare(WpctlVolume.valueFor(queue, "C"), undefined);
+      // The running work comes first and the waiting one is newer.
+      compare(WpctlVolume.valueFor([work("A", 0.2)].concat(queue), "A"), 0.4);
+    }
+
+    function test_the_newest_mute_goes_first() {
+      compare(WpctlVolume.nextWork([]), null);
+      compare(WpctlVolume.nextWork([work("A", false), work("B", false)]), work("A", false));
+      compare(WpctlVolume.nextWork([work("A", false), work("B", true)]), work("B", true));
+      const queue = WpctlVolume.enqueue([work("A", false), work("B", true)], work("C", true));
+      compare(queue, [work("C", true), work("A", false), work("B", true)]);
+      compare(WpctlVolume.enqueue(queue, work("A", true)), [work("A", true), work("C", true), work("B", true)]);
+    }
+
+    function test_outcome_of_a_command() {
+      function ended(code, status) {
+        return WpctlVolume.outcome({
+                                     exitCode: code,
+                                     exitStatus: status
+                                   });
+      }
+      compare(ended(0, 0), "confirmed");
+      compare(ended(1, 0), "failed");
+      // It never started.
+      compare(ended(null, null), "failed");
+      // It was killed, or stopped before it was seen to start.
+      compare(ended(15, 1), "unknown");
+      compare(WpctlVolume.outcome({}), "unknown");
+    }
+
+    function test_only_an_unmute_with_unknown_outcome_is_given_up() {
+      function next(value, outcome) {
+        const result = WpctlVolume.recovery(value, outcome);
+        return [result.throughPipeWire, result.again];
+      }
+      compare(next(false, "unknown"), [false, false]);
+      compare(next(true, "unknown"), [true, true]);
+      compare(next(0.4, "unknown"), [true, false]);
+      for (const value of [false, true, 0.4]) {
+        compare(next(value, "failed"), [true, false]);
+        compare(next(value, "confirmed"), [false, false]);
+      }
+    }
+
+    function test_values_on_their_way_show_over_the_last_read() {
+      const read = {
+        volume: 0.3,
+        muted: true
+      };
+      const node = {
+        volume: 0.9,
+        muted: false
+      };
+      compare(WpctlVolume.shownLevel(read, node, {
+                                       volume: undefined,
+                                       muted: undefined
+                                     }), read);
+      compare(WpctlVolume.shownLevel(null, node, {}), null);
+      compare(WpctlVolume.shownLevel(read, node, {
+                                       volume: 0.5,
+                                       muted: undefined
+                                     }), {
+                volume: 0.5,
+                muted: true
+              });
+      compare(WpctlVolume.shownLevel(null, node, {
+                                       muted: true
+                                     }), {
+                volume: 0.9,
+                muted: true
+              });
     }
 
     function test_level_is_parsed_or_unknown() {

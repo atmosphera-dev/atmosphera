@@ -86,10 +86,12 @@ class AudioWrites(unittest.TestCase):
         self.probe.write_text((SOURCE / 'Scripts/dev/fixtures/audio-volume-write.qml').read_text())
         if 'stalled' not in self._testMethodName:
             # A write held by a test must outlast every wait for something else.
-            device = shell / 'Services/Media/WpctlDevice.qml'
-            text = device.read_text()
-            self.assertEqual(text.count('limit: 5000'), 2, 'WpctlDevice limits changed; review this fixture')
-            device.write_text(text.replace('limit: 5000', f'limit: {PATIENCE * 20 * 1000}'))
+            limits = 0
+            for file in (shell / 'Services/Media').glob('Wpctl*.qml'):
+                text = file.read_text()
+                limits += text.count('limit: 5000')
+                file.write_text(text.replace('limit: 5000', f'limit: {PATIENCE * 20 * 1000}'))
+            self.assertEqual(limits, 2, 'the limits of wpctl changed; review this fixture')
         for name in ('home', 'run', 'cache', 'state', 'data', 'config/atmosphera', 'bin'):
             (root / name).mkdir(parents=True, mode=0o700)
         settings = json.loads((SOURCE / 'Configs/defaults.json').read_text())
@@ -110,10 +112,15 @@ class AudioWrites(unittest.TestCase):
         wrapper.write_text(
             '#!/bin/sh\n'
             'printf "%s\\n" "$*" >> "$AUDIO_TEST_STATE/calls"\n'
-            'if [ "$1" = set-mute ] && [ -f "$AUDIO_TEST_STATE/stall" ]; then\n'
+            'if [ "$1" = set-volume ] && [ -f "$AUDIO_TEST_STATE/stall" ]; then\n'
             '  rm "$AUDIO_TEST_STATE/stall"\n'
             '  echo $$ > "$AUDIO_TEST_STATE/stalled"\n'
             '  exec sleep 600\n'
+            'fi\n'
+            'if [ "$*" = "$(cat "$AUDIO_TEST_STATE/linger" 2>/dev/null)" ]; then\n'
+            '  rm "$AUDIO_TEST_STATE/linger"\n'
+            '  /usr/bin/wpctl "$@"\n'
+            '  while :; do sleep 0.03; done\n'
             'fi\n'
             'if [ "$1" = get-volume ] && [ -f "$AUDIO_TEST_STATE/hold" ]; then\n'
             '  rm "$AUDIO_TEST_STATE/hold"\n'
@@ -122,7 +129,8 @@ class AudioWrites(unittest.TestCase):
             '  while [ ! -e "$AUDIO_TEST_STATE/resume" ]; do sleep 0.03; done\n'
             '  printf "%s\\n" "$value"\n'
             'else\n'
-            '  if [ "$1" = "$(cat "$AUDIO_TEST_STATE/hold-write" 2>/dev/null)" ]; then\n'
+            '  pattern=$(cat "$AUDIO_TEST_STATE/hold-write" 2>/dev/null)\n'
+            '  if [ "$1" = "$pattern" ] || [ "$1 $3" = "$pattern" ]; then\n'
             '    touch "$AUDIO_TEST_STATE/write-held"\n'
             '    while [ ! -e "$AUDIO_TEST_STATE/write-resume" ]; do sleep 0.03; done\n'
             '    if [ -f "$AUDIO_TEST_STATE/refuse" ]; then exit 1; fi\n'
@@ -176,8 +184,12 @@ class AudioWrites(unittest.TestCase):
         self.wait_for(lambda: self.level(sink) == 0.3 and not self.state()['outputBusy'], 'initial output write')
 
     def hold(self, command):
-        """Every wpctl `command` from now on waits until release()."""
+        """Every wpctl `command`, like "set-mute" or "set-mute 0", from now on waits until release()."""
         (self.root / 'hold-write').write_text(command)
+
+    def linger(self, *args):
+        """The next such wpctl command takes effect but does not end by itself."""
+        (self.root / 'linger').write_text(' '.join(map(str, args)))
 
     def release(self):
         (self.root / 'write-resume').touch()
@@ -232,7 +244,7 @@ class AudioWrites(unittest.TestCase):
         self.wait_for(lambda: self.level(source) == 0.59, 'next input write after launch failure')
 
         other_level = self.level(second_sink)
-        self.hold('set-mute')
+        self.hold('set-volume')
         self.call('setOutput', sink, 0.48)
         self.wait_for(lambda: (root / 'write-held').exists(), 'write held before the backend resolves the target')
         self.set_default(second_sink)
@@ -243,7 +255,7 @@ class AudioWrites(unittest.TestCase):
 
     def test_changes_made_during_a_write_are_delivered(self):
         sink = self.devices[0]
-        self.hold('set-mute')
+        self.hold('set-volume')
         self.call('setOutput', sink, 0.4)
         self.wait_for(lambda: (self.root / 'write-held').exists(), 'first write held')
         for level in (0.5, 0.6, 0.7):
@@ -264,7 +276,7 @@ class AudioWrites(unittest.TestCase):
         self.set_default(first)
         self.wait_for(lambda: self.state()[kind] == first, f'first {kind} is the default')
         untouched, before = self.level(second), self.level(first)
-        self.hold('set-mute')
+        self.hold('set-volume')
         self.assertEqual(self.call(setter, first, 0.4), 'true')
         self.wait_for(lambda: (self.root / 'write-held').exists(), 'slow write held')
         self.assertEqual(self.call(setter, first, 0.5), 'true')
@@ -294,7 +306,7 @@ class AudioWrites(unittest.TestCase):
 
     def test_a_change_for_a_removed_device_goes_nowhere_else(self):
         sink, second_sink, _source = self.devices
-        self.hold('set-mute')
+        self.hold('set-volume')
         self.call('setOutput', sink, 0.4)
         self.wait_for(lambda: (self.root / 'write-held').exists(), 'slow write held')
         self.assertEqual(self.call('setOutput', sink, 0.9), 'true')
@@ -326,10 +338,12 @@ class AudioWrites(unittest.TestCase):
     def test_a_mute_goes_before_the_volume_write_of_another_input(self):
         first, second = self.devices[2], self.node('audio-test-second-source')
         untouched = self.level(second)
+        self.set_outside('set-mute', first, 1)
         self.hold('set-volume')
         self.assertEqual(self.call('setInput', first, 0.4), 'true')
         self.wait_for(lambda: (self.root / 'write-held').exists(), 'volume write held')
-        # The unmute of `first` is confirmed; what is repeated later must not undo this.
+        self.wait_for(lambda: not self.muted(first), 'the unmute arrived')
+        # What is still on its way to `first` must not undo this.
         self.set_outside('set-mute', first, 1)
         self.set_default(second)
         self.wait_for(lambda: self.state()['source'] == second, 'second input is the default')
@@ -341,40 +355,110 @@ class AudioWrites(unittest.TestCase):
 
     def test_an_outside_mute_survives_a_stalled_volume_step(self):
         source = self.devices[2]
+        self.set_outside('set-mute', source, 1)
         self.hold('set-volume')
         self.assertEqual(self.call('setInput', source, 0.4), 'true')
-        self.wait_for(lambda: (self.root / 'write-held').exists(), 'unmute confirmed, volume step stalled')
+        self.wait_for(lambda: (self.root / 'write-held').exists() and not self.muted(source), 'unmute arrived, volume stalled')
         self.set_outside('set-mute', source, 1)
         self.wait_for(lambda: self.level(source) == 0.4 and not self.state()['inputBusy'],
                       'the volume arrived through PipeWire after the timeout')
         self.assertTrue(self.muted(source), 'the outside mute was undone')
         self.wait_for(lambda: self.state()['inputMuted'], 'the outside mute is shown')
 
-    def name_device_during_the_first_step(self, default):
-        """Accept a change without a node; `default` is what PipeWire then names."""
+    def unnamed(self):
+        return json.loads(self.call('unnamedState'))
+
+    def test_a_change_without_a_node_finishes_on_the_node_named_later(self):
         source = self.devices[2]
         self.set_outside('set-mute', source, 1)
         self.hold('set-mute')
         self.assertEqual(self.call('setUnnamed', 0.4), 'true')
-        self.wait_for(lambda: (self.root / 'write-held').exists(), 'first step held')
-        self.set_default(default)
-        self.wait_for(lambda: self.state()['source'] == default, 'default input')
+        self.wait_for(lambda: (self.root / 'write-held').exists(), 'unmute held')
         self.call('nameDevice')
         self.release()
-        self.wait_for(lambda: not self.muted(source), 'the unmute arrived')
-        self.wait_for(lambda: self.level(source) == 0.4, 'and the volume too, on the same device')
-        self.wait_for(lambda: not json.loads(self.call('unnamedState'))['busy'], 'change finished')
-
-    def test_a_change_without_a_node_finishes_on_the_node_named_later(self):
-        self.name_device_during_the_first_step(self.devices[2])
-        self.wait_for(lambda: json.loads(self.call('unnamedState'))['level'] == {'volume': 0.4, 'muted': False}, 'shown')
+        self.wait_for(lambda: not self.muted(source) and self.level(source) == 0.4, 'unmute and volume arrived')
+        self.wait_for(lambda: self.unnamed() == {'level': {'volume': 0.4, 'muted': False}, 'busy': False}, 'shown')
 
     def test_a_change_without_a_node_never_moves_to_another_default(self):
-        second = self.node('audio-test-second-source')
-        self.set_outside('set-mute', second, 1)
+        source, second = self.devices[2], self.node('audio-test-second-source')
+        for device in (source, second):
+            self.set_outside('set-mute', device, 1)
         untouched = self.level(second)
-        self.name_device_during_the_first_step(second)
+        self.assertEqual(self.call('setUnnamed', 0.4), 'true')
+        self.wait_for(lambda: not self.muted(source) and self.level(source) == 0.4, 'sent to the default at once')
+        self.set_default(second)
+        self.wait_for(lambda: self.state()['source'] == second, 'second input is the default')
+        self.call('nameDevice')
+        self.wait_for(lambda: self.unnamed() == {'level': {'volume': untouched, 'muted': True}, 'busy': False},
+                      'the new default shows its own state')
         self.assertEqual((self.level(second), self.muted(second)), (untouched, True))
+
+    def test_a_mute_without_a_node_is_sent_while_another_write_runs(self):
+        source = self.devices[2]
+        self.hold('set-mute 0')
+        self.assertEqual(self.call('setUnnamed', 0.4), 'true')
+        self.wait_for(lambda: (self.root / 'write-held').exists(), 'unmute held')
+        self.assertEqual(self.call('setUnnamed', 0.5), 'false')
+        self.assertEqual(self.call('muteUnnamed', 'true'), 'true')
+        self.wait_for(lambda: self.muted(source), 'the mute arrived while the unmute was held')
+        self.release()
+        self.wait_for(lambda: self.unnamed() == {'level': {'volume': 0.4, 'muted': True}, 'busy': False}, 'shown')
+
+    def test_a_volume_change_does_not_cancel_a_mute_on_its_way(self):
+        source = self.devices[2]
+        self.hold('set-mute')
+        self.assertEqual(self.call('muteInput', 'true'), 'true')
+        self.wait_for(lambda: (self.root / 'write-held').exists(), 'mute held')
+        self.assertEqual(self.call('setInput', source, 0.6), 'true')
+        self.assertEqual((self.state()['inputVolume'], self.state()['inputMuted']), (0.6, True))
+        self.release()
+        self.wait_for(lambda: self.level(source) == 0.6 and not self.state()['inputBusy'], 'volume arrived')
+        self.wait_for(lambda: self.muted(source), 'and the mute was not undone')
+        self.assertNotIn(f'set-mute {source} 0', self.calls())
+
+    def test_a_stopped_unmute_is_not_sent_again(self):
+        first, second = self.devices[2], self.node('audio-test-second-source')
+        self.set_outside('set-mute', first, 1)
+        self.wait_for(lambda: self.state()['inputMuted'], 'muted input shown')
+        self.linger('set-mute', first, 0)
+        self.assertEqual(self.call('muteInput', 'false'), 'true')
+        self.wait_for(lambda: not self.muted(first), 'the unmute took effect but its command still runs')
+        self.set_outside('set-mute', first, 1)
+        self.set_default(second)
+        self.wait_for(lambda: self.state()['source'] == second, 'second input is the default')
+        self.assertEqual(self.call('muteInput', 'true'), 'true')
+        self.wait_for(lambda: self.muted(second), 'the mute stopped that command')
+        # This one is sent after everything that was accepted before it.
+        self.assertEqual(self.call('muteInput', 'false'), 'true')
+        self.wait_for(lambda: not self.muted(second), 'a later unmute arrived')
+        self.assertTrue(self.muted(first), 'the outside mute was undone')
+        self.set_default(first)
+        self.wait_for(lambda: (state := self.state())['source'] == first and state['inputMuted'], 'and it is shown')
+
+    def test_a_mute_stopped_for_another_one_is_sent_again(self):
+        first, second = self.devices[2], self.node('audio-test-second-source')
+        self.linger('set-mute', first, 1)
+        self.assertEqual(self.call('muteInput', 'true'), 'true')
+        self.wait_for(lambda: self.muted(first), 'the first mute still runs')
+        self.set_default(second)
+        self.wait_for(lambda: self.state()['source'] == second, 'second input is the default')
+        self.assertEqual(self.call('muteInput', 'true'), 'true')
+        self.wait_for(lambda: self.muted(second), 'the second mute did not wait')
+        self.wait_for(lambda: self.calls().count(f'set-mute {first} 1') == 2, 'the first one is confirmed')
+        self.assertTrue(self.muted(first))
+
+    def test_a_held_volume_write_delays_neither_mute_nor_unmute(self):
+        source = self.devices[2]
+        self.hold('set-volume')
+        self.assertEqual(self.call('setInput', source, 0.4), 'true')
+        self.wait_for(lambda: (self.root / 'write-held').exists(), 'volume write held')
+        self.assertEqual(self.call('muteInput', 'true'), 'true')
+        self.wait_for(lambda: self.muted(source), 'the mute arrived while the volume write was held')
+        self.assertEqual(self.call('muteInput', 'false'), 'true')
+        self.wait_for(lambda: not self.muted(source), 'and so did the unmute')
+        self.assertEqual(self.calls().count(f'set-volume {source} '), 1, 'the volume write was sent again')
+        self.release()
+        self.wait_for(lambda: self.level(source) == 0.4 and not self.state()['inputBusy'], 'volume arrived')
 
     def end_stalled(self):
         try:
@@ -402,7 +486,7 @@ class AudioWrites(unittest.TestCase):
         # wpctl refuses after the default device changed: the change still belongs
         # to the old device, and the new one neither gets nor shows it.
         other_level = self.level(second_sink)
-        self.hold('set-mute')
+        self.hold('set-volume')
         self.assertEqual(self.call('setDefaultOutput', 0.8), 'true')
         self.wait_for(lambda: (self.root / 'write-held').exists(), 'write held')
         self.set_default(second_sink)

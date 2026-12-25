@@ -75,6 +75,11 @@ ShellRoot {
                                           volume: level
                                         }));
         }
+        function muteUnnamed(muted: bool): string {
+          return String(unnamed.request({
+                                          muted: muted
+                                        }));
+        }
         function nameDevice(): void {
           probe.named = true;
         }
