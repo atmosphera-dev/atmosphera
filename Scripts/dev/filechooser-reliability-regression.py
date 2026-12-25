@@ -6,7 +6,7 @@ session with its own bus and profile, so it never touches the guest's desktop:
 
 TMPDIR=<disk workspace>/tmp python3 -B Scripts/dev/filechooser-reliability-regression.py
 
-Needs qs, sway, swaymsg and dbus-run-session.
+Needs qs, sway, swaymsg, dbus-run-session and, for the output cases, grim.
 FILECHOOSER_SOURCE selects another source tree, for running these cases against
 a parent commit, and FILECHOOSER_EVIDENCE an existing folder to keep each case's
 logs in. A case that holds a worker waits for that exact worker to finish before
@@ -178,7 +178,8 @@ class Chooser:
         self.live.discard(self)
 
     def sway(self, *command):
-        subprocess.run(['swaymsg', '--', *command], env=self.env, check=True, capture_output=True, timeout=DEADLINE)
+        run = subprocess.run(['swaymsg', '-r', *command], env=self.env, check=True, capture_output=True, text=True, timeout=DEADLINE)
+        return json.loads(run.stdout)
 
     def call(self, code):
         # In parentheses, since qs splits an argument written as [a, b] into several.
@@ -767,6 +768,98 @@ class Input(ReliabilityCase):
         self.chooser.run('root.request.cancel()')
         self.chooser.release('path')
         self.assertEqual(self.chooser.run('[root.request.errorText, root.replies]'), ['', [[1, {}]]])
+
+
+class Outputs(ReliabilityCase):
+    """A request outlives the output it was shown on (row 147)."""
+
+    def start(self, *handles):
+        self.here = self.folder('here', 'one.txt')
+        self.chooser.sway('create_output')
+        self.chooser.start_shell()
+        self.chooser.wait('Quickshell.screens.length', 2)
+        for handle in handles:
+            self.call(handle)
+
+    def call(self, handle):
+        self.chooser.run(f'root.call({json.dumps(handle)}, "save", {json.dumps(self.here)}, "draft.txt")')
+        self.chooser.wait(f'FileChooserPortal.activeRequests[{json.dumps(handle)}].request.browser.status', 'ready')
+
+    def shown(self):
+        """Outputs that draw anything over the plain desktop of this private
+        session, where a chooser is the only window there can be."""
+        return sorted(output['name'] for output in self.chooser.sway('-t', 'get_outputs') if self.draws(output['name']))
+
+    def draws(self, output):
+        capture = subprocess.run(['grim', '-t', 'ppm', '-o', output, '-'], env=self.chooser.env, capture_output=True, timeout=DEADLINE)
+        pixels = capture.stdout.split(b'\n', 3)[-1]
+        return capture.returncode == 0 and pixels != pixels[:3] * (len(pixels) // 3)
+
+    def wait_shown(self, *names):
+        eventually(self.shown, lambda found: found == sorted(names), f'choosers on {names}')
+
+    def test_a_request_moves_with_its_input_and_replies_once(self):
+        self.start('/reliability/one', '/reliability/two')
+        one = 'FileChooserPortal.activeRequests["/reliability/one"].request'
+        first = self.chooser.run('FileChooserPortal.activeRequests["/reliability/one"].output.name')
+        self.wait_shown(first)
+        self.chooser.run(f'{one}.editSaveName("edited.txt")')
+        self.chooser.sway('output', first, 'unplug')
+        self.chooser.wait('Quickshell.screens.length', 1)
+        second = self.chooser.run('Quickshell.screens[0].name')
+        self.assertNotEqual(first, second)
+        self.wait_shown(second)
+        self.assertEqual(self.chooser.run('Object.values(FileChooserPortal.activeRequests).map(entry => entry.output.name)'),
+                         [second, second])
+        self.assertEqual(self.chooser.run(f'[{one}.saveName, {one}.browser.currentPath, root.portalReplies]'),
+                         ['edited.txt', self.here, []])
+        self.chooser.run(f'{one}.accept()')
+        self.chooser.wait('root.portalReplies', [['/reliability/one', 0]])
+        self.wait_shown(second)
+        self.chooser.run('FileChooserPortal.activeRequests["/reliability/two"].request.cancel()')
+        self.assertEqual(self.chooser.run('[root.portalReplies, Object.keys(FileChooserPortal.activeRequests)]'),
+                         [[['/reliability/one', 0], ['/reliability/two', 1]], []])
+        self.wait_shown()
+
+    def test_another_output_leaving_changes_nothing(self):
+        self.start('/reliability/one')
+        first = self.chooser.run('FileChooserPortal.activeRequests["/reliability/one"].output.name')
+        other = next(name for name in self.chooser.run('Array.from(Quickshell.screens).map(screen => screen.name)') if name != first)
+        self.chooser.sway('output', other, 'unplug')
+        self.chooser.wait('Quickshell.screens.length', 1)
+        self.wait_shown(first)
+        self.assertEqual(self.chooser.run('root.portalReplies'), [])
+
+    def test_losing_every_output_cancels_once(self):
+        self.start('/reliability/one')
+        for name in self.chooser.run('Array.from(Quickshell.screens).map(screen => screen.name)'):
+            self.chooser.sway('output', name, 'unplug')
+        self.chooser.wait('root.portalReplies', [['/reliability/one', 1]])
+        self.assertEqual(self.chooser.run('Object.keys(FileChooserPortal.activeRequests)'), [])
+        self.assertFalse(self.chooser.memory_file.exists())
+        self.chooser.sway('create_output')
+        self.chooser.wait('Array.from(Quickshell.screens).filter(screen => screen.name).length', 1)
+        self.call('/reliability/one')
+        self.assertEqual(self.chooser.run('root.portalReplies'), [['/reliability/one', 1]])
+
+    def test_an_old_request_cannot_settle_a_reused_handle(self):
+        self.start('/reliability/one')
+        self.chooser.run('root.request = null, root.statuses = [FileChooserPortal.activeRequests["/reliability/one"]], null')
+        self.chooser.run('root.statuses[0].request.cancel(), root.call("/reliability/one", "save", '
+                         f'{json.dumps(self.here)}, "again.txt"), FileChooserPortal.finish(root.statuses[0], 1, {{}}), null')
+        self.assertEqual(self.chooser.run('[root.portalReplies, Object.keys(FileChooserPortal.activeRequests)]'),
+                         [[['/reliability/one', 1]], ['/reliability/one']])
+
+    def test_choosing_an_output(self):
+        self.start()
+        self.assertEqual(self.pure('../../Portals/FileChooserPresentation.js', """(() => {
+          var a = {name: "a"}, b = {name: "b"}, placeholder = {name: ""}, gone = {name: "gone"};
+          var name = screen => screen ? screen.name : null;
+          return [[a, b], [a, b], [a, b], [a, b], [a, b], [placeholder], [], [a, b], [a, b], [a]].map((screens, index) => name(Lib.outputFor(screens,
+            [null, null, b, gone, gone, gone, a, a, a, a][index],
+            [null, b, a, gone, b, null, null, null, null, null][index],
+            [[], [], [], [], [], [], [], [a], [a, a], [a, a]][index])));
+        })()"""), ['a', 'b', 'b', 'a', 'b', None, None, 'a', 'b', None])
 
 
 if __name__ == '__main__':

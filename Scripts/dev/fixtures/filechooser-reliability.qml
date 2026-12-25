@@ -34,6 +34,18 @@ ShellRoot {
       root.replies = root.replies.concat([[response, results]]);
     });
   }
+  // One backend call, with the held D-Bus reply replaced by a record of it.
+  property var portalReplies: []
+  function call(handle, method, folder, name) {
+    FileChooserPortal.beginRequest(handle, "dev.reliability", "", "Reliability", {
+                                     current_folder: PortalPaths.encodeBytePath(folder).bytes,
+                                     current_name: name
+                                   }, method, {
+                                     callerService: () => ":1.424242",
+                                     send: reply => root.portalReplies.push([handle, reply[0]]),
+                                     sendError: (error, message) => root.portalReplies.push([handle, error])
+                                   });
+  }
   function close() {
     presentation.active = false;
     if (request)

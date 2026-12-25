@@ -4,6 +4,7 @@ import DBus 1.0
 import DBus 1.0 as DBusQML
 import QtQuick
 import Quickshell
+import "FileChooserPresentation.js" as Presentation
 import qs.Commons
 import qs.Modules.FileChooser
 import qs.Services.Compositor
@@ -40,7 +41,7 @@ Singleton {
       reply.sendError("org.freedesktop.portal.Error.InvalidArgument", "Request handle already exists");
       return;
     }
-    var screen = CompositorService.getFocusedScreen() || Quickshell.screens[0];
+    var screen = outputFor(null, []);
     // Parent identifiers and modal are accepted. The overlay is focused, stays
     // above the app and is centred on its focused output (best effort).
     var entry = requestFactory.createObject(root, {
@@ -53,7 +54,7 @@ Singleton {
                                                                      }),
                                               reply: reply,
                                               caller: reply.callerService(),
-                                              output: screen || null
+                                              output: screen
                                             });
     if (!entry) {
       reply.send([2,
@@ -68,9 +69,13 @@ Singleton {
       entry.request.fail("No output available");
   }
 
-  function finish(handle, response, results) {
-    var entry = activeRequests[handle];
-    if (!entry || entry.replied)
+  function outputFor(current, lost) {
+    return Presentation.outputFor(Array.from(Quickshell.screens), current, CompositorService.getFocusedScreen(), lost);
+  }
+
+  // Handles can be used again. Only the entry that is registered now replies.
+  function finish(entry, response, results) {
+    if (activeRequests[entry.handle] !== entry || entry.replied)
       return;
     entry.replied = true;
     var payload = {};
@@ -83,7 +88,7 @@ Singleton {
     }
     entry.reply.send([response, payload]);
     var remaining = Object.assign({}, activeRequests);
-    delete remaining[handle];
+    delete remaining[entry.handle];
     activeRequests = remaining;
     // destroy() is deferred: FileRequest finishes its success/memory transition
     // before its owner and the per-handle adaptor disappear.
@@ -108,14 +113,41 @@ Singleton {
       required property string caller
       required property var output
       property bool replied: false
+      property var lostOutputs: []
+      property bool windowLost: false
       readonly property FileRequest request: fileRequest
+
+      // Name, folder, selection and choices live in the request, so a new
+      // window on another output continues where the old one stopped.
+      function present() {
+        if (replied)
+          return;
+        var next = root.outputFor(output, lostOutputs);
+        if (next === output && !windowLost)
+          return;
+        windowLost = false;
+        output = null;
+        if (next)
+          output = next;
+        else
+          fileRequest.cancel();
+      }
+      // The compositor closes the window before or after it removes the output.
+      // Decide once both could have been reported.
+      function presentationLost(window) {
+        if (window !== presentation.item || windowLost)
+          return;
+        windowLost = true;
+        lostOutputs = lostOutputs.concat([output]);
+        Qt.callLater(entry.present);
+      }
 
       FileRequest {
         id: fileRequest
         method: entry.method
         appId: entry.appId
         options: entry.options
-        onFinished: (response, results) => root.finish(entry.handle, response, results)
+        onFinished: (response, results) => root.finish(entry, response, results)
       }
       DBusAdaptor {
         path: entry.handle
@@ -134,11 +166,21 @@ Singleton {
             fileRequest.cancel();
         }
       }
+      Connections {
+        target: Quickshell
+        function onScreensChanged() {
+          entry.present();
+        }
+      }
       Loader {
+        id: presentation
         active: entry.output !== null
         sourceComponent: FileChooserWindow {
+          id: window
           request: fileRequest
           screen: entry.output
+          onClosed: entry.presentationLost(window)
+          onResourcesLost: entry.presentationLost(window)
         }
       }
       Component.onDestruction: fileRequest.cancel()
