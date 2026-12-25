@@ -36,6 +36,7 @@ PROBE = probe('''
         "ready": LocationService.coordinatesReady,
         "latitude": LocationService.coordinatesReady ? LocationService.stableLatitude : "",
         "temperature": LocationService.data.weather ? LocationService.data.weather.current_weather.temperature : null,
+        "stable": LocationService.stableName + LocationService.stableLatitude + LocationService.stableLongitude,
         "days": LocationService.data.weather ? LocationService.data.weather.daily.time.length : 0,
         "busy": LocationService.busy
       });
@@ -192,6 +193,41 @@ class Location(unittest.TestCase):
         self.shown('its forecast', configured='Gamma', ready=True, temperature=3, busy=False)
         self.assertEqual([pending.kind for pending in self.server.requests],
                          ['geocode', 'forecast', 'address', 'forecast'], 'the found place is not looked up again')
+
+    def saved(self, what, **expected):
+        def matches():
+            saved = json.loads(self.cache.read_text() or '{}') if self.cache.exists() else {}
+            return saved if expected.items() <= saved.items() else None
+        return self.fixture.wait(matches, f'{what}: {expected}')
+
+    def test_clearing_the_location_deletes_the_saved_place(self):
+        self.started()
+        self.settle('Alpha', 11, 1)
+        self.assertIsNotNone(self.saved('Alpha', name='Alpha', latitude='11')['weather'])
+        self.fixture.call('name', '')
+        self.saved('nothing', name='', latitude='', longitude='', weather=None, weatherLastFetch=0)
+        self.shown('nothing', ready=False, temperature=None, stable='', busy=False)
+        self.fixture.call('name', 'Alpha')
+        self.request('geocode', q='Alpha').answer(geocoded(11))
+        self.shown('Alpha, looked up again', ready=True, latitude='11')
+
+    def test_another_place_keeps_the_known_one_until_it_is_found(self):
+        self.started()
+        self.settle('Alpha', 11, 1)
+        self.saved('Alpha', name='Alpha', latitude='11')
+        self.fixture.call('name', 'Beta')
+        beta = self.request('geocode', q='Beta')
+        self.assertEqual(json.loads(self.cache.read_text())['name'], 'Alpha')
+        beta.answer(geocoded(22))
+        self.saved('Beta', name='Beta', latitude='22', weather=None)
+
+    def test_settings_that_are_read_late_keep_the_saved_place(self):
+        self.started('', cache={'name': 'Alpha', 'latitude': '11', 'longitude': '10',
+                                'weatherLastFetch': 900, 'weather': forecast(11, 1)})
+        self.assertFalse(self.fixture.state()['ready'])
+        self.fixture.call('name', 'Alpha')
+        self.shown('the saved place', ready=True, latitude='11', temperature=1, busy=False)
+        self.assertEqual(self.server.requests, [])
 
     def test_a_cached_position_is_ready_without_a_forecast(self):
         self.started('Alpha', weather=False, cache={'name': 'Alpha', 'latitude': '11', 'longitude': '10',

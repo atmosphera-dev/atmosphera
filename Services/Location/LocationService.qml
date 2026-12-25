@@ -29,9 +29,16 @@ Singleton {
   readonly property bool _forecastWanted: Settings.data.location.weatherEnabled
   readonly property string _locationWanted: JSON.stringify([Settings.data.location.name, Settings.data.location.autoLocate])
 
+  property string _lastName: ""
+
   on_LocationWantedChanged: {
     retireRequest();
     _geocodeRetry = Retry.initial();
+    const name = Settings.data.location.name ?? "";
+    // The name is also empty while the settings are read, which clears nothing.
+    if (_lastName && !name && !Settings.data.location.autoLocate)
+      forget();
+    _lastName = name;
     publish();
     Qt.callLater(update);
   }
@@ -159,11 +166,25 @@ Singleton {
   function accept(place) {
     _place = place;
     publish();
-    cache.name = place.name;
-    cache.latitude = place.latitude;
-    cache.longitude = place.longitude;
-    cache.weather = place.weather;
-    cache.weatherLastFetch = place.fetchedAt;
+    save(place);
+  }
+
+  // Nothing of a place whose name was cleared is kept, here or on disk
+  function forget() {
+    _place = null;
+    publish();
+    root.stableLatitude = "";
+    root.stableLongitude = "";
+    root.stableName = "";
+    save(null);
+  }
+
+  function save(place) {
+    cache.name = place?.name ?? "";
+    cache.latitude = place?.latitude ?? "";
+    cache.longitude = place?.longitude ?? "";
+    cache.weather = place?.weather ?? null;
+    cache.weatherLastFetch = place?.fetchedAt ?? 0;
   }
 
   function placeKnown() {
