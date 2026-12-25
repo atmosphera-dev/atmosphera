@@ -74,21 +74,66 @@ function asksConsent(prompt) {
   return ["confirm", "authorize", "service"].includes(prompt?.kind);
 }
 
-// The records with this device added or removed, or the same object if nothing changes.
-function withDevice(records, key, listed) {
-  if (!key || !!records[key] === listed)
+// The helper waits until the user answers these.
+function needsAnswer(prompt) {
+  return takesCode(prompt) || asksConsent(prompt);
+}
+
+// What the user has said in one attempt: "clear", "asked" or "refused". Events are
+// "ask", "accept" and "refuse". Nothing in the same attempt lifts a refusal.
+function nextConsent(consent, event) {
+  if (consent === "refused" || event === "refuse")
+    return "refused";
+  return event === "ask" ? "asked" : "clear";
+}
+
+function isOnAdapter(devicePath, adapterPath) {
+  return adapterPath !== "" && devicePath.startsWith(adapterPath + "/");
+}
+
+// Compares two targets of BluetoothService.pairingTarget().
+function isSameDevice(first, second) {
+  return !!first && !!second && first.path === second.path && first.device === second.device;
+}
+
+// Refusals are kept as "<adapter address>/<device>". A record of the device alone counts on
+// every adapter: earlier versions saved those, and so does a refusal on an unknown adapter.
+// A false record is an exception from it. An unknown adapter can't rule out a refusal.
+function isWithheld(records, adapter, device) {
+  return !adapter || (records[adapter + "/" + device] ?? !!records[device]);
+}
+
+// The records after a refusal, or after the user allowed the device on this adapter only.
+// Returns the same object if nothing changes.
+function withConsent(records, adapter, device, withheld) {
+  if (!device || (!adapter && !withheld))
     return records;
+  const key = adapter ? adapter + "/" + device : device;
   const next = Object.assign({}, records);
-  if (listed)
+  if (withheld)
     next[key] = true;
+  else if (records[device])
+    next[key] = false;
   else
     delete next[key];
-  return next;
+  return next[key] === records[key] ? records : next;
+}
+
+// Whether the saved file could be read. An empty one has nothing to lose.
+function holdsRecords(text) {
+  if (text.trim() === "")
+    return true;
+  try {
+    const data = JSON.parse(text);
+    return typeof data === "object" && data !== null && !Array.isArray(data);
+  } catch (error) {
+    return false;
+  }
 }
 
 // The stdin line that answers the prompt, or "" when this ID cannot be answered.
 function answerLine(prompt, id, accept, value) {
-  if (!prompt || prompt.id !== id || !(takesCode(prompt) || asksConsent(prompt)))
+  if (!prompt || prompt.id !== id || !needsAnswer(prompt))
     return "";
   const answer = {
     id: id,

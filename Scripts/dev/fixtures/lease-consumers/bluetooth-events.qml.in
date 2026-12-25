@@ -23,6 +23,7 @@ Scope {
     property bool trusted: false
     property bool blocked: false
     property bool pairing: false
+    property int state: 0
     property string name: address
     property var connect
   }
@@ -155,11 +156,45 @@ Scope {
     Hardware.pairing.stdout.read(`PROMPT {"id": 1, "kind": "${kind}"}`);
   }
 
+  // From the start of an attempt until its helper has ended, only the helper may trust the device.
+  function checkAttempt() {
+    BluetoothService.pairWithBluetoothctl(fourth);
+    expectAutoConnect(false);
+    BluetoothService.connectDeviceWithTrust(fourth);
+    Trace.expect(fourth.trusted, false);
+    Trace.expect([fourth, first].map(BluetoothService.isDeviceBusy), [true, false]);
+    Hardware.pairing.stdout.read('PROMPT {"id": 1, "kind": "service"}');
+    BluetoothService.answerPairing(1, true, "");
+    expectAutoConnect(false);
+    // A late second question, still open when the helper ends.
+    Hardware.pairing.stdout.read('PROMPT {"id": 2, "kind": "authorize"}');
+    Hardware.pairing.finish();
+    expectAutoConnect(false);
+    // Without any question the attempt itself is the consent.
+    BluetoothService.pairWithBluetoothctl(fourth);
+    Hardware.pairing.finish();
+    Trace.expect(BluetoothService.isDeviceBusy(fourth), false);
+    expectAutoConnect(true);
+    // A replaced attempt was never finished by the user.
+    BluetoothService.pairWithBluetoothctl(fourth);
+    BluetoothService.pairWithBluetoothctl(sample);
+    expectAutoConnect(false);
+    Hardware.pairing.finish();
+    expectAutoConnect(false);
+    BluetoothService.reconcilePairing();
+    Hardware.pairing.finish();
+    expectAutoConnect(false);
+    BluetoothService.pairWithBluetoothctl(fourth);
+    Hardware.pairing.finish();
+    expectAutoConnect(true);
+  }
+
   // BlueZ has already finished pairing in each of these: the device reports paired throughout.
   function checkRefusals() {
     for (const device of [first, second, third])
       device.connected = true;
     expectAutoConnect(true);
+    checkAttempt();
     ask("service");
     expectAutoConnect(false);
     BluetoothService.answerPairing(1, false, "");
@@ -195,9 +230,10 @@ Scope {
     id: saved
     onLoaded: {
       const devices = JSON.parse(text()).consentWithheld ?? {};
-      if (!devices[fourth.address])
+      const key = `${SystemBus.addresses[adapter.dbusPath]}/${fourth.address}`;
+      if (!devices[key])
         return Qt.callLater(reload);
-      Trace.expect(Object.keys(devices).sort(), [fourth.address, refused.address]);
+      Trace.expect(Object.keys(devices).sort(), [refused.address, key].sort());
       console.info("PASS lease-bluetooth-events");
       Qt.quit();
     }

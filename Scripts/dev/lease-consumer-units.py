@@ -69,8 +69,10 @@ QtObject {
 ''')
 
 
-def run(case, service, prepare):
-    with TemporaryDirectory(prefix=f'lease-{case}-', dir=os.environ['TMPDIR']) as scratch:
+def run(case, service, prepare, check=None):
+    # "<fixture>:<state>" cases share one fixture and differ in what they prepare.
+    fixture, _, state = case.partition(':')
+    with TemporaryDirectory(prefix=f'lease-{fixture}-{state}', dir=os.environ['TMPDIR']) as scratch:
         work = Path(scratch)
         mock_module(work)
         source = (ROOT / 'Services' / service).read_text()
@@ -82,7 +84,7 @@ def run(case, service, prepare):
         qmldir = work / 'Services' / Path(service).parent / 'qmldir'
         with qmldir.open('a') as module:
             module.write(f'singleton {name} {name}.qml\n')
-        write(work, 'shell.qml', (FIXTURES / f'{case}.qml.in').read_text())
+        write(work, 'shell.qml', (FIXTURES / f'{fixture}.qml.in').read_text())
         try:
             result = subprocess.run(['qs', '--no-color', '-p', str(work / 'shell.qml')],
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -91,8 +93,11 @@ def run(case, service, prepare):
             print((error.stdout or b'').decode(errors='replace'), end='')
             raise
         print(result.stdout, end='')
-        if result.returncode or f'PASS lease-{case}' not in result.stdout:
+        if result.returncode or f'PASS lease-{fixture}' not in result.stdout:
             raise SystemExit(1)
+        if check:
+            check(work)
+            print(f'PASS lease-{case}')
 
 
 def idle(_work, source):
@@ -123,9 +128,7 @@ def bluetooth(work, source, events=False):
         write(work, 'Services/Networking/BluetoothRssi.qml',
               rssi.replace('import DBus 1.0\n', '').replace('import QtQuick\n', 'import QtQuick\nimport "../../Mocks"\n'))
         mock_bluez_bus(work)
-        write(work, 'bluetooth_devices.json', json.dumps({'autoConnectSettings': {
-            f'01:00:00:00:00:{index:02d}': {'autoConnect': True} for index in range(2, 7)
-        }, 'consentWithheld': {'01:00:00:00:00:06': True}}))
+        write(work, 'bluetooth_devices.json', json.dumps(SAVED_DEVICES))
     else:
         write(work, 'Services/Networking/BluetoothRssi.qml', '''import QtQuick
 QtObject {
@@ -162,11 +165,49 @@ QtObject {
     return replace_once(source, 'Process {\n    id: pairingProcess', 'PairingStub {\n    id: pairingProcess')
 
 
+# The refusal has no adapter, as earlier versions saved it.
+SAVED_DEVICES = {'autoConnectSettings': {f'01:00:00:00:00:{index:02d}': {'autoConnect': True} for index in range(2, 7)},
+                 'consentWithheld': {'01:00:00:00:00:06': True}}
+BROKEN_FILE = '{"consentWithheld": {"01:00:00:00:00:06"'
+
+
+def bluetooth_cache(state):
+    """The fixture changes both records before the shell has read the saved file."""
+    def prepare(work, source):
+        source = bluetooth(work, source, events=True)
+        path = work / 'bluetooth_devices.json'
+        if state == 'missing':
+            path.unlink()
+        elif state == 'broken':
+            path.write_text(BROKEN_FILE)
+        elif state == 'unreadable':
+            path.chmod(0o200)
+        return source
+
+    def check(work):
+        path = work / 'bluetooth_devices.json'
+        path.chmod(0o600)
+        if state == 'broken':
+            assert path.read_text() == BROKEN_FILE, path.read_text()
+            return
+        found = json.loads(path.read_text())
+        if state == 'unreadable':
+            assert found == SAVED_DEVICES, found
+            return
+        saved = SAVED_DEVICES if state == 'saved' else {'autoConnectSettings': {}, 'consentWithheld': {}}
+        changed = {'autoConnect': True, 'deviceName': 'Changed'}
+        assert found['autoConnectSettings'] == saved['autoConnectSettings'] | {'01:00:00:00:00:09': changed}, found
+        assert found['consentWithheld'] == saved['consentWithheld'] | {'01:00:00:00:00:09': True}, found
+
+    return prepare, check
+
+
 def mock_bluez_bus(work):
     mock_singletons(work, {
         'SystemBus': '''id: bus
                         property var watchers: []
                         property var calls: []
+                        property var addresses: ({"/org/bluez/hci0": "0A:00:00:00:00:00", "/org/bluez/hci1": "0A:00:00:00:00:01"})
                         property Component replyFactory: Component {
                             QtObject {
                                 id: pending
@@ -183,7 +224,10 @@ def mock_bluez_bus(work):
                         }
                         function asyncCall(request) {
                             const reply = replyFactory.createObject(bus);
-                            calls.push({request, reply});
+                            if (request.member === "Get" && request.arguments[1] === "Address")
+                                Qt.callLater(() => reply.complete(addresses[request.path]));
+                            else
+                                calls.push({request, reply});
                             return reply;
                         }
                         function take(path, member) {
@@ -276,6 +320,9 @@ if __name__ == '__main__':
     cases = {'idle': ('Power/IdleInhibitorService.qml', idle),
              'bluetooth': ('Networking/BluetoothService.qml', bluetooth),
              'bluetooth-events': ('Networking/BluetoothService.qml', lambda work, source: bluetooth(work, source, events=True)),
+             'bluetooth-adapters': ('Networking/BluetoothService.qml', lambda work, source: bluetooth(work, source, events=True)),
+             **{f'bluetooth-cache:{state}': ('Networking/BluetoothService.qml', *bluetooth_cache(state))
+                for state in ('saved', 'missing', 'unreadable', 'broken')},
              'night-light': ('Location/NightLightService.qml', night_light)}
     for case in sys.argv[1:] or cases:
         run(case, *cases[case])

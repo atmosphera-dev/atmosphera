@@ -57,12 +57,15 @@ Singleton {
   property int _pairingAttempt: 0 // The attempt the user wants, 0 for none
   property int _pairingProcessAttempt: 0 // The attempt the helper was last started for
   property string _pairingDeviceName: ""
-  property string _pairingDeviceKey: ""
+  property var _pairingTarget: null // The device of the wanted attempt, from pairingTarget()
+  property var _pairingProcessTarget: null // The device the helper was last started for
+  property string _pairingConsent: "" // Of the helper's attempt, see BluetoothPairing.nextConsent()
   property var _pairingCommand: []
   property list<QtObject> _scanViews: []
   property bool _pairingSuspended: false
   property var _observedPowered: null
   property int _powerReadRevision: 0
+  property string _adapterAddress: "" // Unlike hciN, it stays with the adapter. Empty until BlueZ tells it.
   readonly property string _adapterInterface: "org.bluez.Adapter1"
   readonly property string _deviceInterface: "org.bluez.Device1"
   readonly property bool _autoConnectAllowed: enabled && !!Settings.data.network.bluetoothAutoConnect && !NetworkService.airplaneModeEnabled
@@ -71,6 +74,8 @@ Singleton {
 
   // Persistent cache for per-device auto-connect toggle
   property string cacheFile: Settings.cacheDir + "bluetooth_devices.json"
+  property string _cacheState: "" // Empty until the first read ends, then "writable" or "unreadable"
+  property var _cacheChanges: [] // Made before the first read ended
 
   FileView {
     id: cacheFileView
@@ -78,13 +83,38 @@ Singleton {
     printErrors: false
     // An unfinished write would put its older data back when the next one starts.
     blockWrites: true
+    onLoaded: root.cacheRead(BluetoothPairing.holdsRecords(text()))
+    onLoadFailed: error => root.cacheRead(error === FileViewError.FileNotFound)
 
     JsonAdapter {
       id: cacheAdapter
       property var autoConnectSettings: ({})
       // Devices the user has not allowed. Auto-connect leaves them alone until the user starts again.
+      // BluetoothPairing.withConsent() describes the keys.
       property var consentWithheld: ({})
     }
+  }
+
+  // The only way to change the cache. The first read replaces the adapter's data, so
+  // earlier changes wait for it. change() returns whether it changed anything.
+  function changeCache(change) {
+    if (root._cacheState === "")
+      root._cacheChanges.push(change);
+    else if (change() && root._cacheState === "writable")
+      cacheFileView.writeAdapter();
+  }
+
+  // A file that exists but can't be read may hold refusals, so it is never replaced.
+  function cacheRead(writable) {
+    if (root._cacheState !== "")
+      return;
+    root._cacheState = writable ? "writable" : "unreadable";
+    if (!writable)
+      Logger.w("Bluetooth", "Saved device choices are unreadable. Auto-connect stays off and changes are not saved.");
+    const changes = root._cacheChanges;
+    root._cacheChanges = [];
+    for (const change of changes)
+      root.changeCache(change);
   }
 
   // A resume may leave Quickshell's adapter cache stale without a new BlueZ signal.
@@ -98,7 +128,10 @@ Singleton {
   DBusServiceWatcher {
     connection: SystemBus
     service: "org.bluez"
-    onOwnerChanged: (oldOwner, newOwner) => root.bluezOwnerChanged(newOwner !== "")
+    onOwnerChanged: (oldOwner, newOwner) => {
+      root.bluezOwnerChanged(newOwner !== "");
+      root.refreshAdapterAddress();
+    }
   }
 
   DBusSignalWatcher {
@@ -144,6 +177,7 @@ Singleton {
   Component.onCompleted: {
     Logger.i("Bluetooth", "Service started");
     Qt.callLater(root.refreshAdapterPower);
+    refreshAdapterAddress();
     syncAutoConnect();
   }
 
@@ -196,6 +230,28 @@ Singleton {
     reply.finished.connect(function () {
       if (current === root._powerReadRevision && !reply.isError && typeof reply.value === "boolean")
         root._observedPowered = reply.value;
+    });
+  }
+
+  // Quickshell does not expose the address. Until it is known, auto-connect waits.
+  function refreshAdapterAddress() {
+    root._adapterAddress = "";
+    const adapter = root.adapter;
+    if (!adapter?.dbusPath)
+      return;
+    const reply = SystemBus.asyncCall({
+                                        service: "org.bluez",
+                                        path: adapter.dbusPath,
+                                        iface: "org.freedesktop.DBus.Properties",
+                                        member: "Get",
+                                        signature: "ss",
+                                        arguments: [root._adapterInterface, "Address"]
+                                      });
+    reply.finished.connect(function () {
+      if (adapter !== root.adapter || reply.isError || typeof reply.value !== "string")
+        return;
+      root._adapterAddress = reply.value.toUpperCase();
+      root.syncAutoConnect();
     });
   }
 
@@ -333,7 +389,10 @@ Singleton {
                                                                                                     } : null);
   }
 
-  onAdapterChanged: reconcileDiscovery()
+  onAdapterChanged: {
+    reconcileDiscovery();
+    refreshAdapterAddress();
+  }
   onEnabledChanged: reconcileDiscovery()
   on_PairingSuspendedChanged: reconcileDiscovery()
 
@@ -433,7 +492,7 @@ Singleton {
     if (!device) {
       return false;
     }
-    return device.pairing || device.state === BluetoothDevice.Disconnecting || device.state === BluetoothDevice.Connecting || root._autoConnectActive?.device === device;
+    return device.pairing || device.state === BluetoothDevice.Disconnecting || device.state === BluetoothDevice.Connecting || root._autoConnectActive?.device === device || root.isPairingAttempt(device);
   }
 
   // Return a stable unique key for a device (prefer MAC address)
@@ -475,24 +534,46 @@ Singleton {
       return;
     pairingProcess.write(line);
     root.pairingPrompt = null;
-    setConsentWithheld(root._pairingDeviceKey, !accept);
+    root._pairingConsent = BluetoothPairing.nextConsent(root._pairingConsent, accept ? "accept" : "refuse");
+  }
+
+  // One device object: the same address on another adapter is another device.
+  function pairingTarget(device) {
+    const path = device?.dbusPath ?? "";
+    return {
+      path: path,
+      adapter: BluetoothPairing.isOnAdapter(path, root.adapterPath) ? root._adapterAddress : "",
+      device: deviceKey(device)
+    };
+  }
+
+  // Whether an attempt for this device waits for its helper or has one that still runs.
+  function isPairingAttempt(device) {
+    const target = pairingTarget(device);
+    const waiting = root._pairingAttempt !== 0 && root._pairingAttempt !== root._pairingProcessAttempt;
+    return (waiting && BluetoothPairing.isSameDevice(root._pairingTarget, target)) || (pairingProcess.running && BluetoothPairing.isSameDevice(root._pairingProcessTarget, target));
   }
 
   // BlueZ can finish pairing before the user refuses, so the refusal has to outlive the attempt.
-  function setConsentWithheld(key, withheld) {
-    const devices = BluetoothPairing.withDevice(cacheAdapter.consentWithheld ?? {}, key, withheld);
-    if (devices === cacheAdapter.consentWithheld)
-      return;
-    cacheAdapter.consentWithheld = devices;
-    cacheFileView.writeAdapter();
+  function setConsentWithheld(target, withheld) {
+    changeCache(function () {
+      const records = cacheAdapter.consentWithheld ?? {};
+      const next = BluetoothPairing.withConsent(records, target.adapter, target.device, withheld);
+      if (next === records)
+        return false;
+      cacheAdapter.consentWithheld = next;
+      return true;
+    });
   }
 
   function isConsentWithheld(device) {
-    return !!cacheAdapter.consentWithheld?.[deviceKey(device)];
+    const target = pairingTarget(device);
+    return root._cacheState !== "writable" || BluetoothPairing.isWithheld(cacheAdapter.consentWithheld ?? {}, target.adapter, target.device);
   }
 
   function cancelPairing() {
-    setConsentWithheld(root._pairingDeviceKey, true);
+    if (root._pairingTarget)
+      setConsentWithheld(root._pairingTarget, true);
     root._pairingAttempt = 0;
     root.pairingPrompt = null;
     pairingProcess.running = false;
@@ -510,8 +591,13 @@ Singleton {
       _pairingSuspended = false;
   }
 
+  // The device can bond, and BlueZ can ask, at any time from here on. It stays
+  // blocked until pairingExited(), and beyond that if the shell ends first.
   function startPairingProcess() {
     root._pairingProcessAttempt = root._pairingAttempt;
+    root._pairingProcessTarget = root._pairingTarget;
+    root._pairingConsent = "clear";
+    setConsentWithheld(root._pairingProcessTarget, true);
     pairingProcess.command = root._pairingCommand;
     pairingProcess.running = true;
   }
@@ -527,8 +613,8 @@ Singleton {
     if (!root.pairingPrompt || root.pairingPrompt.id === previous?.id)
       return;
     Logger.i("Bluetooth", "Pairing prompt:", root.pairingPrompt.kind);
-    if (BluetoothPairing.asksConsent(root.pairingPrompt))
-      setConsentWithheld(root._pairingDeviceKey, true);
+    if (BluetoothPairing.needsAnswer(root.pairingPrompt))
+      root._pairingConsent = BluetoothPairing.nextConsent(root._pairingConsent, "ask");
   }
 
   // Pair using bluetoothctl which registers its own BlueZ agent internally.
@@ -547,8 +633,7 @@ Singleton {
     root.pairingPrompt = null;
     root._pairingAttempt = ++root._pairingSerial;
     root._pairingDeviceName = device.name || device.deviceName || addr;
-    root._pairingDeviceKey = deviceKey(device);
-    setConsentWithheld(root._pairingDeviceKey, false);
+    root._pairingTarget = pairingTarget(device);
 
     const pairWait = Math.max(5, Number(root.pairWaitSeconds) | 0);
     const attempts = Math.max(1, Number(root.connectAttempts) | 0);
@@ -609,17 +694,20 @@ Singleton {
       return;
     }
     const mac = device.address;
-    let settings = cacheAdapter.autoConnectSettings || ({});
-    if (enabled) {
-      settings[mac] = {
-        autoConnect: true,
-        deviceName: device.name || device.deviceName || ""
-      };
-    } else {
-      delete settings[mac];
-    }
-    cacheAdapter.autoConnectSettings = settings;
-    cacheFileView.writeAdapter();
+    const deviceName = device.name || device.deviceName || "";
+    changeCache(function () {
+      const settings = Object.assign({}, cacheAdapter.autoConnectSettings);
+      if (enabled) {
+        settings[mac] = {
+          autoConnect: true,
+          deviceName: deviceName
+        };
+      } else {
+        delete settings[mac];
+      }
+      cacheAdapter.autoConnectSettings = settings;
+      return true;
+    });
   }
 
   function syncAutoConnect() {
@@ -632,7 +720,7 @@ Singleton {
   }
 
   function canAutoConnect(device) {
-    return !!device?.dbusPath && device.paired && !device.connected && !device.blocked && !device.pairing && root.getDeviceAutoConnect(device) && !root.isConsentWithheld(device);
+    return !!device?.dbusPath && device.paired && !device.connected && !device.blocked && !device.pairing && root.getDeviceAutoConnect(device) && !root.isPairingAttempt(device) && !root.isConsentWithheld(device);
   }
 
   function attemptAutoConnect() {
@@ -677,8 +765,13 @@ Singleton {
     if (!device) {
       return;
     }
+    if (isPairingAttempt(device)) {
+      Logger.d("Bluetooth", "Connect skipped: the device is still being paired");
+      settleAutoConnect(attempt);
+      return;
+    }
     if (!attempt)
-      setConsentWithheld(deviceKey(device), false);
+      setConsentWithheld(pairingTarget(device), false);
     try {
       device.trusted = true;
       if (attempt) {
@@ -743,7 +836,10 @@ Singleton {
   }
 
   function pairingExited() {
+    // A cancelled or replaced attempt stays blocked: the user never finished it.
     if (BluetoothPairing.isCurrentAttempt(root._pairingProcessAttempt, root._pairingAttempt)) {
+      if (root._pairingConsent === "clear")
+        setConsentWithheld(root._pairingProcessTarget, false);
       root._pairingAttempt = 0;
       root.pairingPrompt = null;
     }

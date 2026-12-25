@@ -48,19 +48,59 @@ ShellRoot {
     same("asks consent", ["confirm", "authorize", "service", "display", "pin"].map(kind => Pairing.asksConsent(prompt(kind))), [true, true, true, false, false]);
   }
 
-  function checkDevices() {
+  function checkRefusals() {
     const records = {
+      "X/A": true
+    };
+    same("added", Pairing.withConsent(records, "X", "B", true), {
+           "X/A": true,
+           "X/B": true
+         });
+    same("removed", Pairing.withConsent(records, "X", "A", false), {});
+    same("the given records stay", records, {
+           "X/A": true
+         });
+    same("nothing to change", [["X", "A", true], ["X", "B", false], ["Y", "A", false], ["X", "", true], ["", "A", false]].map(change => Pairing.withConsent(records, ...change) === records), [true, true, true, true, true]);
+    const withheld = (saved, pairs) => pairs.map(pair => Pairing.isWithheld(saved, ...pair));
+    same("one adapter only", withheld(records, [["X", "A"], ["Y", "A"], ["X", "B"]]), [true, false, false]);
+    same("unknown adapter", withheld({}, [["", "A"]]), [true]);
+  }
+
+  // Versions before this one saved the device alone.
+  function checkSavedRefusals() {
+    const saved = {
       A: true
     };
-    same("added", Pairing.withDevice(records, "B", true), {
-           A: true,
-           B: true
-         });
-    same("removed", Pairing.withDevice(records, "A", false), {});
-    same("the given records stay", records, {
-           A: true
-         });
-    same("nothing to change", [["A", true], ["B", false], ["", true]].map(change => Pairing.withDevice(records, ...change) === records), [true, true, true]);
+    const pairs = [["X", "A"], ["Y", "A"]];
+    const withheld = records => pairs.map(pair => Pairing.isWithheld(records, ...pair));
+    same("counts on every adapter", withheld(saved), [true, true]);
+    const allowed = Pairing.withConsent(saved, "X", "A", false);
+    same("allowed on one adapter", withheld(allowed), [false, true]);
+    same("allowed again", Pairing.withConsent(allowed, "X", "A", false) === allowed, true);
+    same("refused again", withheld(Pairing.withConsent(allowed, "X", "A", true)), [true, true]);
+    same("refused on an unknown adapter", withheld(Pairing.withConsent({}, "", "A", true)), [true, true]);
+  }
+
+  function checkConsent() {
+    const after = events => events.reduce(Pairing.nextConsent, "clear");
+    same("consent", [[], ["ask"], ["ask", "accept"], ["ask", "accept", "ask"], ["ask", "refuse"], ["ask", "refuse", "ask", "accept"]].map(after), ["clear", "asked", "clear", "asked", "refused", "refused"]);
+    same("needs an answer", ["pin", "passkey", "confirm", "authorize", "service", "display"].map(kind => Pairing.needsAnswer({
+                                                                                                                               kind: kind
+                                                                                                                             })), [true, true, true, true, true, false]);
+  }
+
+  function checkTargets() {
+    const target = (path, device) => ({
+      path: path,
+      device: device
+    });
+    const first = target("/org/bluez/hci0/dev_A", "A");
+    same("same device", [first, target("/org/bluez/hci0/dev_A", "A"), target("/org/bluez/hci1/dev_A", "A"), null].map(other => Pairing.isSameDevice(first, other)), [true, true, false, false]);
+    same("on the adapter", [[first.path, "/org/bluez/hci0"], ["/org/bluez/hci01/dev_A", "/org/bluez/hci0"], [first.path, ""], ["", "/org/bluez/hci0"]].map(paths => Pairing.isOnAdapter(...paths)), [true, false, false, false]);
+  }
+
+  function checkSavedFile() {
+    same("saved file", ["", "\n", "{}", '{"consentWithheld": {}}', "{", "[]", "null", "1"].map(Pairing.holdsRecords), [true, true, true, true, false, false, false, false]);
   }
 
   function checkPlacement() {
@@ -83,7 +123,11 @@ ShellRoot {
       checkParsing();
       checkAttempts();
       checkAnswers();
-      checkDevices();
+      checkRefusals();
+      checkSavedRefusals();
+      checkConsent();
+      checkTargets();
+      checkSavedFile();
       checkPlacement();
       checkServices();
       console.info("BLUETOOTH_PAIRING_UNITS: PASS");
