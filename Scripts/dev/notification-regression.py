@@ -18,7 +18,7 @@ from fixtures.event_session import private_session
 from plugin_core_probe import copy_shell_tree
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures/notifications"
-CASES = ("units", "actions", "intents", "new-output", "opacity", "durations", "small-screen")
+CASES = ("units", "actions", "intents", "new-output", "opacity", "durations", "rules", "rules-edit", "rules-retry", "rules-commit", "rules-race", "small-screen")
 FAILURES = ("NOTIFICATION_FAIL", "Binding loop detected")
 
 
@@ -40,6 +40,12 @@ def clear_background_keeps_text(output):
     return any(opaque[corner:corner + 3]) and not any(clear[corner:corner + 3]) and max(clear) > 128
 
 
+def unreplaceable(path):
+    """Command prefix that makes a rename over the file fail, after a write beside it worked."""
+    path.write_text('{"rules": []}\n')
+    return ["bwrap", "--dev-bind", "/", "/", "--bind", str(path), str(path), "--"]
+
+
 def run_case(name, source, output, session):
     with tempfile.TemporaryDirectory(prefix="notif-", dir=os.environ["TMPDIR"]) as scratch:
         work = Path(scratch)
@@ -57,7 +63,10 @@ def run_case(name, source, output, session):
                    ATMOSPHERA_CONFIG_DIR=f"{config}/", ATMOSPHERA_SETTINGS_FILE=str(config / "settings.json"))
         if name == "units":
             env["TZ"] = "America/New_York"
-        command = private_session(runtime, ["qs", "--no-color", "-n", "-p", str(shell / f"{name}.qml")])
+        command = ["qs", "--no-color", "-n", "-p", str(shell / f"{name}.qml")]
+        if name == "rules-commit":
+            command = [*unreplaceable(config / "notification-rules.json"), *command]
+        command = private_session(runtime, command)
         with (output / f"{name}.log").open("w") as log:
             result = subprocess.run(["timeout", "--kill-after=5s", "60s", *command], env=env,
                                     stdout=log, stderr=subprocess.STDOUT, timeout=70)
