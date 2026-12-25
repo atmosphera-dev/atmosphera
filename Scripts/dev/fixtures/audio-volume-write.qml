@@ -36,6 +36,7 @@ ShellRoot {
                                   volume: AudioService.volume,
                                   muted: AudioService.muted,
                                   inputVolume: AudioService.inputVolume,
+                                  inputMuted: AudioService.inputMuted,
                                   outputBusy: AudioService.isSettingOutputVolume,
                                   inputBusy: AudioService.isSettingInputVolume,
                                   available: AudioService.wpctlAvailable,
@@ -55,6 +56,9 @@ ShellRoot {
         }
         function muteOutput(muted: bool): string {
           return String(AudioService.setOutputMuted(muted));
+        }
+        function muteInput(muted: bool): string {
+          return String(AudioService.setInputMuted(muted));
         }
         function increaseOutput(): void {
           AudioService.increaseVolume();

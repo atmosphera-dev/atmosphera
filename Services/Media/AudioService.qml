@@ -647,11 +647,18 @@ Singleton {
       return false;
     }
 
-    if (!outputDevice.request({
-                                muted: muted
-                              })) {
-      sink.audio.muted = muted;
+    if (outputDevice.request({
+                               muted: muted
+                             })) {
+      return true;
     }
+
+    if (!sink?.audio) {
+      Logger.w("AudioService", "No sink available");
+      return false;
+    }
+
+    sink.audio.muted = muted;
     return true;
   }
 

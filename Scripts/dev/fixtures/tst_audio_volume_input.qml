@@ -98,6 +98,58 @@ Item {
               });
     }
 
+    function work(node, change) {
+      return {
+        node: node,
+        id: node,
+        change: change
+      };
+    }
+
+    function test_changes_wait_for_their_own_device() {
+      const muteA = work("A", {
+                           muted: true
+                         });
+      const volumeB = work("B", {
+                             volume: 0.5,
+                             muted: false
+                           });
+      const volumeA = work("A", {
+                             volume: 0.7,
+                             muted: false
+                           });
+      const queue = WpctlVolume.enqueue(WpctlVolume.enqueue([], muteA), volumeB);
+      compare(queue, [muteA, volumeB]);
+      // The later change of a device joins its first one and keeps that place.
+      compare(WpctlVolume.enqueue(queue, volumeA), [volumeA, volumeB]);
+      compare(queue, [muteA, volumeB]);
+      compare(WpctlVolume.changeFor(queue, "A"), muteA.change);
+      compare(WpctlVolume.changeFor(queue, "B"), volumeB.change);
+      compare(WpctlVolume.changeFor(queue, "C"), null);
+      compare(WpctlVolume.changeFor([volumeA, volumeB, muteA], "A"), {
+                volume: 0.7,
+                muted: true
+              });
+    }
+
+    function test_failed_change_joins_only_its_own_device() {
+      const failed = work("A", {
+                            volume: 0.4,
+                            muted: false
+                          });
+      const muteA = work("A", {
+                           muted: true
+                         });
+      const muteB = work("B", {
+                           muted: true
+                         });
+      compare(WpctlVolume.requeue([muteB, muteA], failed), [muteB, work("A", {
+                                                                          volume: 0.4,
+                                                                          muted: true
+                                                                        })]);
+      compare(WpctlVolume.requeue([muteB], failed), null);
+    }
+
     function test_level_is_parsed_or_unknown() {
       compare(WpctlVolume.parseLevel("Volume: 0.40 [MUTED]\n"), {
                 volume: 0.4,

@@ -84,6 +84,12 @@ class AudioWrites(unittest.TestCase):
                         ignore=shutil.ignore_patterns('.git', '.envrc', '.qmlls.ini', '__pycache__'))
         self.probe = shell / 'audio-volume-write.qml'
         self.probe.write_text((SOURCE / 'Scripts/dev/fixtures/audio-volume-write.qml').read_text())
+        if 'stalled' not in self._testMethodName:
+            # A write held by a test must not reach the limit on a busy machine.
+            device = shell / 'Services/Media/WpctlDevice.qml'
+            text = device.read_text()
+            self.assertEqual(text.count('limit: 5000'), 2, 'WpctlDevice limits changed; review this fixture')
+            device.write_text(text.replace('limit: 5000', f'limit: {PATIENCE * 1000}'))
         for name in ('home', 'run', 'cache', 'state', 'data', 'config/atmosphera', 'bin'):
             (root / name).mkdir(parents=True, mode=0o700)
         settings = json.loads((SOURCE / 'Configs/defaults.json').read_text())
@@ -130,6 +136,13 @@ class AudioWrites(unittest.TestCase):
     { factory = adapter args = {
         factory.name = support.null-audio-sink
         node.name = audio-test-source
+        media.class = Audio/Source
+        audio.position = [ FL FR ]
+        adapter.auto-port-config = { mode = dsp monitor = true position = preserve }
+    } }
+    { factory = adapter args = {
+        factory.name = support.null-audio-sink
+        node.name = audio-test-second-source
         media.class = Audio/Source
         audio.position = [ FL FR ]
         adapter.auto-port-config = { mode = dsp monitor = true position = preserve }
@@ -231,6 +244,58 @@ class AudioWrites(unittest.TestCase):
         # What was replaced while waiting is not played through.
         self.assertNotIn(f'set-volume {sink} 50%', (self.root / 'calls').read_text())
         self.assertNotIn(f'set-volume {sink} 60%', (self.root / 'calls').read_text())
+
+    def switch_with_a_change_waiting(self, setter, mute, kind, shown, muted, first, second):
+        """Mute `first` behind a slow write, make `second` the default and change that too."""
+        self.set_default(first)
+        self.wait_for(lambda: self.state()[kind] == first, f'first {kind} is the default')
+        untouched = self.level(second)
+        (self.root / 'hold-write').touch()
+        self.assertEqual(self.call(setter, first, 0.4), 'true')
+        self.wait_for(lambda: (self.root / 'write-held').exists(), 'slow write held')
+        self.assertEqual(self.call(mute, 'true'), 'true')
+        self.assertIs(self.state()[muted], True)
+        self.set_default(second)
+        self.wait_for(lambda: (state := self.state())[kind] == second and state[shown] == untouched
+                      and state[muted] is False, f'the new {kind} shows its own state')
+        self.set_default(first)
+        self.wait_for(lambda: (state := self.state())[kind] == first and state[shown] == 0.4
+                      and state[muted] is True, f'the first {kind} shows its accepted change again')
+        self.set_default(second)
+        self.wait_for(lambda: self.state()[kind] == second, f'second {kind} is the default')
+        self.assertEqual(self.call(setter, second, 0.6), 'true')
+        self.assertFalse(self.muted(first), 'the mute was not waiting')
+        (self.root / 'write-resume').touch()
+        self.wait_for(lambda: self.muted(first) and self.level(first) == 0.4, f'the mute reached the first {kind}')
+        self.wait_for(lambda: self.level(second) == 0.6 and self.state()[shown] == 0.6,
+                      f'the second {kind} got its own change')
+        self.assertFalse(self.muted(second))
+        self.assertIs(self.state()[muted], False)
+        self.assertNotIn(f'set-mute {second} 1', (self.root / 'calls').read_text())
+        self.assertNotRegex((self.root / 'calls').read_text(), 'set-(mute|volume) @DEFAULT')
+
+    def test_a_waiting_mute_reaches_the_input_it_was_made_for(self):
+        self.switch_with_a_change_waiting('setInput', 'muteInput', 'source', 'inputVolume', 'inputMuted',
+                                          self.devices[2], self.node('audio-test-second-source'))
+
+    def test_a_waiting_mute_reaches_the_output_it_was_made_for(self):
+        self.switch_with_a_change_waiting('setOutput', 'muteOutput', 'sink', 'volume', 'muted', *self.devices[:2])
+
+    def test_a_change_for_a_removed_device_goes_nowhere_else(self):
+        sink, second_sink, _source = self.devices
+        (self.root / 'hold-write').touch()
+        self.call('setOutput', sink, 0.4)
+        self.wait_for(lambda: (self.root / 'write-held').exists(), 'slow write held')
+        self.assertEqual(self.call('muteOutput', 'true'), 'true')
+        subprocess.run(['pw-cli', 'destroy', str(sink)], env=self.env, capture_output=True, check=True, timeout=PATIENCE)
+        self.set_default(second_sink)
+        self.wait_for(lambda: self.state()['sink'] == second_sink, 'the other output took over')
+        self.assertEqual(self.call('setOutput', second_sink, 0.6), 'true')
+        (self.root / 'write-resume').touch()
+        self.wait_for(lambda: self.level(second_sink) == 0.6 and not self.state()['outputBusy'], 'later change delivered')
+        self.assertFalse(self.muted(second_sink))
+        self.assertNotRegex((self.root / 'calls').read_text(), r'set-mute \S+ 1')
+        self.assertIn('device went away before its change was made', (self.root / 'qs.log').read_text())
 
     def end_stalled(self):
         try:
