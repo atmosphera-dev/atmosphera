@@ -15,7 +15,7 @@ from pathlib import Path
 
 import action_catalog
 import lease_owner_lint
-from plugin_entry_points import relative_path
+from plugin_entry_points import entry_file, relative_path
 
 VERSION = re.compile(r"^\d+\.\d+\.\d+$")
 MINIMUM_FIELDS = ("minAtmospheraVersion", "minNoctaliaVersion")
@@ -298,7 +298,7 @@ def lint(root, shell=SHELL_ROOT, changes=None, qml_dir="/usr/lib/qt6/qml", paths
                 errors.append(f"{path}: unsafe {name} entry point {entry!r}")
             elif name == "wallpapers" and relative.suffix != ".qml":
                 errors.append(f"{path}: wallpapers entry point must name a QML view: {entry}")
-            elif not (path.parent / relative).is_file():
+            elif entry_file(path.parent, entry) is None:
                 errors.append(f"{path}: {name} entry point missing: {entry}")
         # Declarative action metadata is a full-catalog contract, including in a
         # changed-plugin run. Unchanged manifests cannot hide broken actions.

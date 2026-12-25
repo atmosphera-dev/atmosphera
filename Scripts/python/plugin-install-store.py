@@ -17,6 +17,7 @@ import tempfile
 import traceback
 
 sys.dont_write_bytecode = True
+from plugin_entry_path import entry_file, relative_path
 from plugin_source_snapshot import (CATALOG_PATH, SourceCancelled, StoreFailure, cancel_source, check_cancelled,
                                     local_source_io, materialized, prepared_source, read_pinned_catalog, resolve, validate_snapshot)
 
@@ -93,11 +94,8 @@ def payload_manifest(path, key, version=None):
 
 def is_legacy_wallpaper_pack(payload, manifest):
     """Recognize the old directory contract independently of plugin identity."""
-    entry = manifest["entryPoints"].get("wallpapers")
-    if not isinstance(entry, str) or not entry.strip() or "\x00" in entry:
-        return False
-    relative = Path(entry)
-    if relative.is_absolute() or ".." in relative.parts:
+    relative = relative_path(manifest["entryPoints"].get("wallpapers"))
+    if relative is None:
         return False
     root = payload.resolve()
     target = root / relative
@@ -108,20 +106,16 @@ def admitted_manifest(path, key, version=None):
     manifest = payload_manifest(path, key, version)
     if is_legacy_wallpaper_pack(path, manifest):
         raise StoreFailure("payload-invalid", f"{key}: wallpapers must name a QML view")
-    root = path.resolve()
-    for entry, relative in manifest["entryPoints"].items():
+    for entry, value in manifest["entryPoints"].items():
         if entry not in FILE_ENTRIES:
             continue  # Unknown entry points belong to newer/different shells.
-        if not isinstance(relative, str) or not relative.strip() or "\x00" in relative:
-            raise StoreFailure("payload-invalid", f"{key}: {entry} must name a relative file")
-        target = Path(relative)
-        if target.is_absolute() or ".." in target.parts:
+        relative = relative_path(value)
+        if relative is None:
             raise StoreFailure("payload-invalid", f"{key}: {entry} must name a relative file inside its version")
-        if entry == "wallpapers" and target.suffix != ".qml":
+        if entry == "wallpapers" and relative.suffix != ".qml":
             raise StoreFailure("payload-invalid", f"{key}: wallpapers must name a QML view")
-        target = root / target
-        if not target.resolve().is_relative_to(root) or not target.is_file():
-            raise StoreFailure("payload-invalid", f"{key}: {entry} is not a file inside its version: {relative}")
+        if entry_file(path, value) is None:
+            raise StoreFailure("payload-invalid", f"{key}: {entry} is not a file inside its version: {value}")
     return manifest
 
 

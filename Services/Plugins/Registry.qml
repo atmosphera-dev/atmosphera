@@ -5,6 +5,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
+import "../../Helpers/PluginEntryPath.js" as EntryPath
 import "../../Helpers/PluginInstallDirectory.js" as InstallDirectory
 import "../../Helpers/PluginProfileMigration.js" as PluginProfileMigration
 import "../../Helpers/PluginSourceIdentity.js" as SourceIdentity
@@ -1727,13 +1728,20 @@ Singleton {
     return root.pluginWorkingCopy(pluginId) || root.getInstalledPluginDir(pluginId);
   }
 
-  // Location for Qt to load plugin code and assets.
+  // Location for Qt to load a plugin file by its name. Installed versions and
+  // working copies are the same to it.
   function pluginFileUrl(pluginId, relPath, pluginDir) {
-    const path = root.pluginFilePath(pluginId, relPath, pluginDir);
-    const workingCopy = root.pluginWorkingCopy(pluginId);
-    if (workingCopy && (pluginDir === undefined || pluginDir === workingCopy))
-      return "file://" + path.replace(/[%?#]/g, character => encodeURIComponent(character));
-    return "file://" + path;
+    return EntryPath.fileUrl(root.pluginFilePath(pluginId, relPath, pluginDir));
+  }
+
+  // The same two for the value of a manifest entry point, which can carry a
+  // URL query after the file name.
+  function pluginEntryUrl(pluginId, entry, pluginDir) {
+    return EntryPath.url(pluginDir === undefined ? root.getPluginDir(pluginId) : pluginDir, entry);
+  }
+
+  function pluginEntryPath(pluginId, entry, pluginDir) {
+    return EntryPath.filePath(pluginDir === undefined ? root.getPluginDir(pluginId) : pluginDir, entry);
   }
 
   // Location for shell readers (FileView, processes, and other filesystem APIs).
@@ -1742,19 +1750,8 @@ Singleton {
     return dir + "/" + relPath;
   }
 
-  // file:///x/Main.qml?v=3 -> /x/Main.qml
   function pluginPathForUrl(url) {
-    let path = String(url);
-    const query = path.indexOf("?");
-    if (query >= 0)
-      path = path.substring(0, query);
-    if (path.startsWith("file://"))
-      path = path.substring("file://".length);
-    try {
-      return decodeURIComponent(path);
-    } catch (error) {
-      return path;
-    }
+    return EntryPath.pathForUrl(url);
   }
 
   // Get plugin settings file path (user-owned area: survives plugin

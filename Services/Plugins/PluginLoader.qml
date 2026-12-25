@@ -29,7 +29,7 @@ Singleton {
   property int _surfaceSequence: 0
   function compileNativeEntry(pluginId, file, directory) {
     return {
-      component: Qt.createComponent(Registry.pluginFileUrl(pluginId, file, directory)),
+      component: Qt.createComponent(Registry.pluginEntryUrl(pluginId, file, directory)),
       revisionId: directory
     };
   }

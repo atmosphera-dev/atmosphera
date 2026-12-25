@@ -2251,7 +2251,7 @@ Singleton {
                   if (!root._pluginLoadCurrent(pluginId, operation))
                     return;
                   operation.parts++;
-                  var iconsPath = Registry.pluginFilePath(pluginId, manifest.entryPoints.icons, pluginDir);
+                  var iconsPath = Registry.pluginEntryPath(pluginId, manifest.entryPoints.icons, pluginDir);
                   Logger.i("PluginService", "Loading icon set for plugin:", pluginId, "from:", iconsPath);
                   OwnedProcess.run(root, ["cat", "--", iconsPath], null, function (result) {
                     if (!root._pluginLoadCurrent(pluginId, operation))

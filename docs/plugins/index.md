@@ -52,8 +52,17 @@ The plugin manager keeps one previous version and can roll back to it
 explicitly. A failed version is shown as failed, not reverted automatically.
 Preferences and placements belong to the stable install key, not a version.
 
+An entry point is a path inside the plugin. Everything before the first `?` or
+`#` is the literal file name, with any spaces, quotes or `%` as they are on
+disk. The rest, such as `?v=2`, only becomes part of the URL the entry is
+loaded from. Don't URL-encode the name, and don't use `?`, `#` or control
+characters in it. This is the same for installed versions, working copies and
+the static checks.
+
 Shell code resolves plugin file locations through `Registry.pluginFileUrl` for
-Qt loads and `Registry.pluginFilePath` for filesystem reads. The standalone
+Qt loads and `Registry.pluginFilePath` for filesystem reads, and values of
+manifest entry points through `Registry.pluginEntryUrl` and
+`Registry.pluginEntryPath`. The standalone
 locker has no plugin Registry and continues to use its installed icon paths.
 
 The shell can temporarily serve an installed plugin from a working copy: a

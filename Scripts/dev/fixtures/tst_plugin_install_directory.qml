@@ -152,13 +152,4 @@ TestCase {
     // A header for a key that was not asked for is dropped.
     compare(InstallDirectory.installed("/p", ["other"], "\n@1 flat\n " + manifest("1.0.0")), []);
   }
-
-  function test_isInnerPath() {
-    for (const file of ["icons.json", "sub/icons.json", "./icons.json", "a..b", 'a"b', "icons "])
-      verify(InstallDirectory.isInnerPath(file), file);
-    for (const file of ["", " ", "/etc/passwd", "..", "../x", "sub/../x", "sub/..", "a\0b", null, undefined, 7, ["x"],
-                        {}
-         ])
-      verify(!InstallDirectory.isInnerPath(file), String(file));
-  }
 }

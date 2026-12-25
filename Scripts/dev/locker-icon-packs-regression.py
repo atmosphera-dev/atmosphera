@@ -245,6 +245,14 @@ class IconPackTests(unittest.TestCase):
         self.assertNotIn('ICON_PACK_RAN', locker.text())
         locker.wait_ready()
 
+    def test_names_with_url_characters(self):
+        folder = self.profile.name_icons('odd', 'icons 100%25.json?v=2')
+        (folder / 'icons.json').unlink()
+        (folder / 'icons 100%25.json').write_text(json.dumps({'icons': {'odd': {'filename': 'mark #1.svg'}}}))
+        locker = self.locker()
+        locker.wait_dirs({'odd': str(folder)})
+        self.assertEqual(locker.state()['icons'], {'odd': f'file://{folder}/mark %231.svg'})
+
     def test_icons_path_stays_inside_the_pack(self):
         good = self.profile.install('good', '1.0.0')
         outside = write_payload(self.profile.work / 'outside', 'outside', '1.0.0') / 'icons.json'
