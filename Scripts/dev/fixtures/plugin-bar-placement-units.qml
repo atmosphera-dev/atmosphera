@@ -48,9 +48,10 @@ ShellRoot {
 
   function verifyPlacement() {
     expectPlacement(first, "none", 0, "before native registration");
-    BarService.registerBarContentWindow(firstBar);
-    BarService.registerBarContentWindow(secondBar);
-    BarService.registerBarContentWindow(secondBar);
+    const firstToken = BarService.registerBarContentWindow(firstBar);
+    const secondToken = BarService.registerBarContentWindow(secondBar);
+    if (BarService.registerBarContentWindow(secondBar) !== secondToken)
+      throw new Error("a repeated registration must keep the same bar");
     expectPlacement(first, "top", 32, "first registered output", true, false);
     expectPlacement(second, "left", 57, "second registered output", false, true);
     firstBar.barPosition = "right";
@@ -63,8 +64,8 @@ ShellRoot {
     expectPlacement(second, "left", 57, "peer unaffected", false, true);
     firstBar.visible = true;
     expectPlacement(first, "right", 44, "shown native window", true, true);
-    BarService.unregisterBarContentWindow(firstBar);
-    BarService.unregisterBarContentWindow(secondBar);
+    BarService.unregisterBarContentWindow(firstToken);
+    BarService.unregisterBarContentWindow(secondToken);
     expectPlacement(first, "none", 0, "first window removed");
     expectPlacement(second, "none", 0, "one retirement removes a duplicate registration");
     expectPlacement(BarService.barPlacementFor("toString"), "none", 0, "unknown output");

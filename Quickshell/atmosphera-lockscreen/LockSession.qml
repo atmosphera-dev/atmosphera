@@ -165,50 +165,33 @@ ShellRoot {
     }
     if (keys.length === 0)
       return;
-    var base = Settings.configDir + "plugins";
-    var cmd = "for d in " + keys.map(function (k) {
-      return "'" + base + "/" + k.replace(/'/g, "'\\''") + "'";
-    }).join(" ") + "; do [ -f \"$d/manifest.json\" ] || continue; echo \"@@ID@@$(basename \"$d\")\"; cat \"$d/manifest.json\"; done";
-    iconManifestProc.command = ["sh", "-c", cmd];
-    iconManifestProc.running = true;
+    iconManifestProc.read(keys);
   }
 
-  Process {
+  InstalledPluginReader {
     id: iconManifestProc
-    stdout: StdioCollector {
-      id: iconManifestOutput
-    }
-    onExited: function () {
-      var chunks = (iconManifestOutput.text || "").split("@@ID@@");
-      for (var i = 1; i < chunks.length; i++) {
-        var nl = chunks[i].indexOf("\n");
-        if (nl < 0)
-          continue;
-        var id = chunks[i].substring(0, nl).trim();
-        var manifest;
-        try {
-          manifest = JSON.parse(chunks[i].substring(nl + 1));
-        } catch (e) {
-          continue;
-        }
-        if (manifest.entryPoints && manifest.entryPoints.icons)
-          root._loadIconSet(id, Settings.configDir + "plugins/" + id, manifest.entryPoints.icons);
+    pluginsDir: Settings.configDir + "plugins"
+    onListed: plugins => {
+      for (const plugin of plugins) {
+        if (plugin.manifest.entryPoints.icons)
+          root._loadIconSet(plugin, plugin.manifest.entryPoints.icons);
       }
     }
   }
 
-  function _loadIconSet(pluginId, pluginDir, iconsFile) {
-    // The standalone locker cannot import the plugin Registry; keep reading the installed path here.
-    var proc = Qt.createQmlObject('import QtQuick; import Quickshell.Io; Process { command: ["cat", "' + pluginDir + "/" + iconsFile + '"]; stdout: StdioCollector {} }', root, "iconRead_" + pluginId);
-    proc.exited.connect(function () {
+  function _loadIconSet(plugin, iconsFile) {
+    iconManifestProc.readFile(plugin, iconsFile, text => {
       try {
-        IconRegistry.register(pluginId, JSON.parse(proc.stdout.text), pluginDir);
-      } catch (e) {
-        Logger.w("LockScreen", "Failed to load icon set for plugin:", pluginId);
+        if (text === null)
+          throw new Error("unreadable");
+        IconRegistry.register(plugin.key, JSON.parse(text), plugin.dir);
+      } catch (error) {
+        Logger.w("LockScreen", "Failed to load icon set for plugin:", plugin.key);
+        // A damaged set that stays registered would stop the others from resolving.
+        if (IconRegistry.iconSets[plugin.key])
+          IconRegistry.unregister(plugin.key);
       }
-      proc.destroy();
     });
-    proc.running = true;
   }
 
   // Which bundled UI to render. lockScreenPlugin selects: "default" (or

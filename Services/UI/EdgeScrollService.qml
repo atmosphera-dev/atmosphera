@@ -30,7 +30,7 @@ Singleton {
               setting: root.edges.length > 0,
               niri: CompositorService.isNiri,
               framed: Settings.data.bar.barType === "framed",
-              barVisible: BarService.isVisible,
+              barVisible: BarService.anyBarTurnedOn,
               overview: CompositorService.overviewActive,
               hideOnOverview: Settings.data.bar.hideOnOverview
             })
