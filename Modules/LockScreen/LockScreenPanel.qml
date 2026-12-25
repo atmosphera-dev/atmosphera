@@ -72,6 +72,12 @@ Item {
   }
 
   function executeAction(action) {
+    // The preview shows the buttons and the countdown, but the session goes on.
+    if (lockControl?.preview === true) {
+      cancelTimer();
+      return;
+    }
+
     // Stop timer but don't reset other properties yet
     countdownTimer.stop();
 

@@ -4,6 +4,8 @@ import QtQuick
 // and signals of LockAuth that lock screens use, but nothing behind them: no
 // PAM, no fingerprint reader, no process. Submitting a password does nothing.
 QtObject {
+  // Lock screens leave the session alone when this is set. LockAuth doesn't have it.
+  readonly property bool preview: true
   property string passwordText: ""
   readonly property bool passwordEditable: true
   property bool waitingForPassword: false

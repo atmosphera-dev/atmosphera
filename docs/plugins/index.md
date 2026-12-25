@@ -894,6 +894,7 @@ Lock screen components receive additional properties from the shell:
 - **`lockContext`** — Authentication context (PAM). Provides `passwordText`, `tryUnlock()`.
   The preview passes a stand-in with the same fields that never authenticates:
   `tryUnlock()` does nothing, and emitting `lockContext.unlocked()` closes the preview.
+  There `lockContext.preview` is `true`: don't suspend, log out or power off then.
 - **`screen`** — The screen the lock surface is on (for wallpaper)
 - **`lockScreenApi`** — Object with the lock screen settings the shell passes:
   `compactMode`, `animationsEnabled`, `clockStyle`, `clockFormat`, `passwordChars`,

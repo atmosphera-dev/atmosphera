@@ -230,7 +230,7 @@ Item {
         visible: root._sessionButtonsVisible
         onEntered: topRightRow.hoverLabel = "suspend session"
         onExited: topRightRow.hoverLabel = ""
-        onClicked: CompositorService.suspend()
+        onClicked: root.sessionAction(() => CompositorService.suspend())
       }
 
       AtmoIconButton {
@@ -245,7 +245,7 @@ Item {
         visible: root._sessionButtonsVisible && lockScreenApi?.showHibernate === true
         onEntered: topRightRow.hoverLabel = "hibernate session"
         onExited: topRightRow.hoverLabel = ""
-        onClicked: CompositorService.hibernate()
+        onClicked: root.sessionAction(() => CompositorService.hibernate())
       }
 
       AtmoIconButton {
@@ -260,7 +260,7 @@ Item {
         visible: root._sessionButtonsVisible
         onEntered: topRightRow.hoverLabel = "reboot laptop"
         onExited: topRightRow.hoverLabel = ""
-        onClicked: CompositorService.reboot()
+        onClicked: root.sessionAction(() => CompositorService.reboot())
       }
 
       AtmoIconButton {
@@ -275,7 +275,7 @@ Item {
         visible: root._sessionButtonsVisible
         onEntered: topRightRow.hoverLabel = "shut down laptop"
         onExited: topRightRow.hoverLabel = ""
-        onClicked: CompositorService.shutdown()
+        onClicked: root.sessionAction(() => CompositorService.shutdown())
       }
     }
 
@@ -440,6 +440,12 @@ Item {
         }
       }
     }
+  }
+
+  // The preview shows the session buttons, but they do nothing there.
+  function sessionAction(run) {
+    if (root.lockContext.preview !== true)
+      run();
   }
 
   function unlock() {
