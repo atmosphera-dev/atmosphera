@@ -132,14 +132,13 @@ Item {
     for (let j = 0; j < SettingsSearchService.searchIndex.length; j++) {
       const entry = SettingsSearchService.searchIndex[j];
       // The generated index includes tabs unavailable on this compositor.
-      const tabIndex = root.tabsModel.findIndex(tab => tab.label === entry.tabLabel);
-      if (tabIndex < 0 || !SettingsSearchService.isEntryVisible(entry))
+      if (root.tabIndexById(entry.tab) < 0 || !SettingsSearchService.isEntryVisible(entry))
         continue;
       items.push({
                    "labelKey": entry.labelKey,
                    "descriptionKey": entry.descriptionKey,
                    "widget": entry.widget,
-                   "tab": tabIndex,
+                   "tab": entry.tab,
                    "tabLabel": entry.tabLabel,
                    "subTab": entry.subTab,
                    "subTabLabel": entry.subTabLabel || null,
@@ -169,21 +168,27 @@ Item {
     searchResults = extracted;
   }
 
+  // Position of a SettingsPanel.Tab in the tabs shown now, or -1 when it is hidden.
+  function tabIndexById(tabId) {
+    return tabsModel.findIndex(tab => tab.id === tabId);
+  }
+
   // Navigate to a search result
   property int _pendingSubTab: -1
 
   function navigateToResult(entry) {
-    if (entry.tab < 0 || entry.tab >= tabsModel.length)
-      return;
+    const tabIndex = tabIndexById(entry.tab);
+    if (tabIndex < 0)
+      return false;
     if (!SettingsPanelService.admitPresentationChange())
       return false;
 
     highlightLabelKey = entry.labelKey;
     _pendingSubTab = (entry.subTab !== null && entry.subTab !== undefined) ? entry.subTab : -1;
 
-    const alreadyOnTab = (currentTabIndex === entry.tab);
+    const alreadyOnTab = (currentTabIndex === tabIndex);
     navigatingFromSearch = true;
-    _currentTabIndex = entry.tab;
+    _currentTabIndex = tabIndex;
     navigatingFromSearch = false;
 
     if (alreadyOnTab && activeTabContent) {
@@ -206,15 +211,7 @@ Item {
   function navigateToTab(tabId, subTabIndex) {
     if (!SettingsPanelService.admitPresentationChange())
       return false;
-    // Find the tab index by tab ID
-    let tabIndex = -1;
-    for (let i = 0; i < tabsModel.length; i++) {
-      if (tabsModel[i].id === tabId) {
-        tabIndex = i;
-        break;
-      }
-    }
-
+    const tabIndex = tabIndexById(tabId);
     if (tabIndex < 0)
       return;
 
@@ -736,13 +733,7 @@ Item {
   function selectTabById(tabId) {
     if (!SettingsPanelService.admitPresentationChange())
       return false;
-    for (var i = 0; i < tabsModel.length; i++) {
-      if (tabsModel[i].id === tabId) {
-        _currentTabIndex = i;
-        return;
-      }
-    }
-    _currentTabIndex = 0;
+    _currentTabIndex = Math.max(0, tabIndexById(tabId));
   }
 
   function initialize() {
