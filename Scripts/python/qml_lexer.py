@@ -13,7 +13,7 @@ NUMBER = re.compile(r"[0-9][A-Za-z0-9_.]*|\.[0-9][A-Za-z0-9_]*")
 # One import: kind is "module" (target is its URI) or "path" (target is the quoted
 # text without its quotes). alias is None without "as".
 Import = namedtuple("Import", "kind target alias")
-NAME = r"[A-Za-z_$][A-Za-z0-9_$]*"
+NAME = r"(?:[^\W\d]|\$)[\w$]*"  # Letters of any script, as in QML.
 IMPORT_DECLARATION = re.compile(
     rf"""(?:^|;)[^\S\n]*\.?import(?:
         \s+(?P<uri>{NAME}(?:\s*\.\s*{NAME})*)(?:\s+[0-9]+(?:\.[0-9]+)?)?

@@ -30,6 +30,7 @@ class CallsTest(unittest.TestCase):
                 ('import Quickshell\nQtObject { function f() { Quickshell.exec("sh"); } }', ['Quickshell.exec']),
                 ('import Quickshell\nQtObject { function f() { DesktopEntries.missing(); } }', ['DesktopEntries.missing']),
                 ('import Quickshell as Q\nQtObject { function f() { Q.Quickshell.exceDetached([]); } }', ['Q.Quickshell.exceDetached']),
+                ('import Quickshell as Q\u00c4\nQtObject { function f() { Q\u00c4.Quickshell.exec("sh"); } }', ['Q\u00c4.Quickshell.exec']),
                 ('import qs.Services\nQtObject { function f() { Example.valid(); Example.callback(); Example.happened(); } }', []),
                 ('import qs.Services\nQtObject { function f() { Example.missing(); Example.hidden(); } }', ['Example.missing', 'Example.hidden']),
                 ('import qs.Services\nQtObject { function f() { Example.validChanged(); Example.happenedChanged(); } }', ['Example.validChanged', 'Example.happenedChanged']),

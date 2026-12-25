@@ -52,6 +52,11 @@ class ImportsTest(unittest.TestCase):
         self.assertEqual(read('.pragma library\n.import "Other.js" as Other\nfunction f() { return "import No"; }'),
                          [('path', 'Other.js', 'Other')])
 
+    def test_names_in_any_script(self):
+        self.assertEqual(self.modules('import Some.Module as Q\u00c4\nimport Other_1.$x as \u0416\nItem {}'),
+                         [('Some.Module', 'Q\u00c4'), ('Other_1.$x', '\u0416')])
+        self.assertEqual(self.modules('import Some.Module as 1Q\nItem {}'), [])
+
     def test_end_of_file_and_earlier_spans(self):
         text = 'import Some.Module'
         self.assertEqual(self.modules(text), [('Some.Module', None)])
