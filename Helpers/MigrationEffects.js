@@ -49,7 +49,8 @@ function settle(state, attempt, result) {
     state.active = null;
     const outcome = workerStatus(result);
     if (outcome.status === "retry") {
-        state.delay = state.delay ? Math.min(state.delay * 2, 30000) : 1000;
+        // The longest wait also has to suit a server whose replies stay broken.
+        state.delay = state.delay ? Math.min(state.delay * 2, 300000) : 1000;
     } else {
         for (const effect of attempt)
             delete state.pending[effect.effectId];

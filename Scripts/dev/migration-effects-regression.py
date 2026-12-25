@@ -89,7 +89,7 @@ ShellRoot {
     const cappedDelay = state.delay;
     attempt = Effects.begin(state);
     Effects.settle(state, attempt, transient);
-    expect(cappedDelay > firstDelay && state.delay === cappedDelay, "bounded backoff");
+    expect(cappedDelay === 300000 && state.delay === cappedDelay && firstDelay === 1000, "bounded backoff");
     expect(Effects.settle(state, Effects.begin(state), invalid).status === "invalid", "permanent result");
     expect(state.delay === 0 && Effects.begin(state) === null, "permanent failure retried");
     Effects.enqueue(state, [first]);
@@ -266,7 +266,7 @@ def check_retry(source, directory, output):
     authored = b'{"dark":{"mPrimary":"#abcdef"}}'
     scheme.write_bytes(authored)
     fixture = Path(env["ATMOSPHERA_COLORSCHEME_MIGRATION_FIXTURE"])
-    write_fixture(fixture, {REGISTRY: {"status": 503}})
+    write_fixture(fixture, {REGISTRY: {"body": "<html>maintenance</html>"}})
     network = cache / "network_stats.json"
     network.write_text("legacy")
     ledger = state / "migration-effects.json"
@@ -289,7 +289,7 @@ def check_retry(source, directory, output):
         merged = json.loads(scheme.read_bytes())
         assert merged["dark"]["mPrimary"] == "#abcdef"
         assert merged["dark"]["terminal"]["foreground"] == "#ffffff"
-    print("PASS transient 503: real Settings owner retried without replaying completed effects")
+    print("PASS broken reply: real Settings owner retried without replaying completed effects")
 
 
 def check_queue(source, directory, output):
