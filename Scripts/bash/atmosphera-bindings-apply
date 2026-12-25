@@ -115,13 +115,21 @@ apply_xremap() {
   fi
 }
 
+# The same rule as Helpers/KeydLayer.js: only macos needs the layer file.
 apply_keyd_layer() {
-  local source="$1"
+  local environment="$1" source="$2"
   if [ ! -e /etc/keyd/atmosphera ] && [ ! -L /etc/keyd/atmosphera ]; then
     log "not-applicable: managed keyd layer is absent"
     return 0
   fi
-  [ -w /etc/keyd/atmosphera ] || { log "managed keyd layer is not writable"; return 1; }
+  if [ ! -w /etc/keyd/atmosphera ]; then
+    if [ "$environment" != "macos" ]; then
+      log "not-applicable: managed keyd layer is not writable and stays as it is; style $environment does not need it"
+      return 0
+    fi
+    log "managed keyd layer is not writable"
+    return 1
+  fi
   awk '/^\[ids\]/{skip=1; next} /^\[/{skip=0} !skip' "$source" > /etc/keyd/atmosphera || return 1
   if [ ! -e /var/run/keyd.socket ]; then
     log "not-applicable: keyd daemon is inactive; managed file write completed"
@@ -172,7 +180,7 @@ apply_macos() {
   # this in-process (KeydService writes + triggers reload via systemd D-Bus);
   # this CLI path covers the shell-not-running case. Reload goes through the
   # atmosphera-keyd-reload service (polkit rule allows it without sudo).
-  apply_keyd_layer "$env_dir/keyd/default.conf"
+  apply_keyd_layer macos "$env_dir/keyd/default.conf"
 
 }
 
@@ -183,7 +191,7 @@ apply_none() {
 
   # keyd → revert to neutral stub (user-owned managed layer, no root needed)
   local stub="$BINDINGS_DIR/environments/macos/keyd/atmosphera.stub"
-  apply_keyd_layer "$stub"
+  apply_keyd_layer none "$stub"
 
   # xremap: stop the user service (config left in place — inert without it);
   # zed keymap left in place (inert without the editor loading it).
