@@ -740,12 +740,18 @@ def create_guest_file(ctx, path, text):
         stream.write(text)
 
 
+def session_with_layer(session, layer):
+    """The session config with this layer in place of the installed one, so that only its shortcuts can answer."""
+    installed = r'(?m)^(\s*include\b[^"\n]*")[^"\n]*atmosphera-shortcuts-macos\.kdl"'
+    changed, count = re.subn(installed, lambda match: f'{match[1]}{layer}"', session)
+    return changed if count else session + f'\ninclude "{layer}"\n'
+
+
 def leg_l1_launcher(ctx):
     """Native launcher via the edited niri layer (typed niriqml load + chord)."""
     # Deploy the edited layer + a composed test session config
     create_guest_file(ctx, GUEST_TEST_LAYER, (ctx.source / KDL_REL).read_text())
-    create_guest_file(ctx, GUEST_TEST_SESSION,
-                      GUEST_SESSION_CONF.read_text() + f'\ninclude "{GUEST_TEST_LAYER.name}"\n')
+    create_guest_file(ctx, GUEST_TEST_SESSION, session_with_layer(GUEST_SESSION_CONF.read_text(), GUEST_TEST_LAYER.name))
 
     def restore_niri():
         ok, out = _niri_load(ctx, GUEST_SESSION_CONF)

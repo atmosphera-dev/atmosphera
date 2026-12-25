@@ -180,6 +180,14 @@ class GuestFileTests(ProfileTest):
         _, loads = self.launcher_leg({})
         self.assertEqual(loads, ['post071-test-session.kdl', 'atmosphera-session.kdl'])
 
+    def test_only_the_tested_layer_can_answer(self):
+        module = load('bindings-regression')
+        base = 'include "atmosphera.kdl"\n'
+        for installed in ('include "atmosphera-shortcuts-macos.kdl"\n', 'include "/etc/niri/atmosphera-shortcuts-macos.kdl"\n'):
+            with self.subTest(installed=installed):
+                self.assertEqual(module.session_with_layer(base + installed, 'own.kdl'), base + 'include "own.kdl"\n')
+        self.assertEqual(module.session_with_layer(base, 'own.kdl').split(), (base + 'include "own.kdl"').split())
+
     def test_launcher_leg_refuses_a_file_it_did_not_make(self):
         from guest_profile import ProfileBlocked
         with self.assertRaisesRegex(ProfileBlocked, 'post071-test-session.kdl'):
