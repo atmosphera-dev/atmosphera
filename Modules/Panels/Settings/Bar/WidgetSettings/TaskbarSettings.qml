@@ -15,14 +15,16 @@ ColumnLayout {
 
   signal settingsChanged(var settings)
 
-  readonly property bool isVerticalBar: Settings.data.bar.position === "left" || Settings.data.bar.position === "right"
+  // The bar being edited can have its own position on this output.
+  readonly property string barPosition: Settings.getBarPositionForScreen(screen?.name)
+  readonly property bool isVerticalBar: barPosition === "left" || barPosition === "right"
 
   // Local state
   property string valueHideMode: widgetData.hideMode !== undefined ? widgetData.hideMode : widgetMetadata.hideMode
   property bool valueOnlyActiveWorkspaces: widgetData.onlyActiveWorkspaces !== undefined ? widgetData.onlyActiveWorkspaces : widgetMetadata.onlyActiveWorkspaces
   property bool valueOnlySameOutput: widgetData.onlySameOutput !== undefined ? widgetData.onlySameOutput : widgetMetadata.onlySameOutput
   property bool valueColorizeIcons: widgetData.colorizeIcons !== undefined ? widgetData.colorizeIcons : widgetMetadata.colorizeIcons
-  property bool valueShowTitle: isVerticalBar ? false : widgetData.showTitle !== undefined ? widgetData.showTitle : widgetMetadata.showTitle
+  property bool valueShowTitle: widgetData.showTitle !== undefined ? widgetData.showTitle : widgetMetadata.showTitle
   property bool valueSmartWidth: widgetData.smartWidth !== undefined ? widgetData.smartWidth : widgetMetadata.smartWidth
   property int valueMaxTaskbarWidth: widgetData.maxTaskbarWidth !== undefined ? widgetData.maxTaskbarWidth : widgetMetadata.maxTaskbarWidth
   property int valueTitleWidth: widgetData.titleWidth !== undefined ? widgetData.titleWidth : widgetMetadata.titleWidth
@@ -63,7 +65,9 @@ ColumnLayout {
     currentKey: root.valueHideMode
     onSelected: key => {
       root.valueHideMode = key;
-      saveSettings({hideMode: root.valueHideMode});
+      saveSettings({
+                     hideMode: root.valueHideMode
+                   });
     }
     defaultValue: widgetMetadata.hideMode
   }
@@ -75,7 +79,9 @@ ColumnLayout {
     checked: root.valueOnlySameOutput
     onToggled: checked => {
       root.valueOnlySameOutput = checked;
-      saveSettings({onlySameOutput: root.valueOnlySameOutput});
+      saveSettings({
+                     onlySameOutput: root.valueOnlySameOutput
+                   });
     }
     defaultValue: widgetMetadata.onlySameOutput
   }
@@ -87,7 +93,9 @@ ColumnLayout {
     checked: root.valueOnlyActiveWorkspaces
     onToggled: checked => {
       root.valueOnlyActiveWorkspaces = checked;
-      saveSettings({onlyActiveWorkspaces: root.valueOnlyActiveWorkspaces});
+      saveSettings({
+                     onlyActiveWorkspaces: root.valueOnlyActiveWorkspaces
+                   });
     }
     defaultValue: widgetMetadata.onlyActiveWorkspaces
   }
@@ -99,7 +107,9 @@ ColumnLayout {
     checked: root.valueColorizeIcons
     onToggled: checked => {
       root.valueColorizeIcons = checked;
-      saveSettings({colorizeIcons: root.valueColorizeIcons});
+      saveSettings({
+                     colorizeIcons: root.valueColorizeIcons
+                   });
     }
     defaultValue: widgetMetadata.colorizeIcons
   }
@@ -111,7 +121,9 @@ ColumnLayout {
     checked: root.valueShowPinnedApps
     onToggled: checked => {
       root.valueShowPinnedApps = checked;
-      saveSettings({showPinnedApps: root.valueShowPinnedApps});
+      saveSettings({
+                     showPinnedApps: root.valueShowPinnedApps
+                   });
     }
     defaultValue: widgetMetadata.showPinnedApps
   }
@@ -128,7 +140,9 @@ ColumnLayout {
     defaultValue: widgetMetadata.iconScale
     onMoved: value => {
       root.valueIconScale = value;
-      saveSettings({iconScale: root.valueIconScale});
+      saveSettings({
+                     iconScale: root.valueIconScale
+                   });
     }
     text: Math.round(root.valueIconScale * 100) + "%"
   }
@@ -137,10 +151,12 @@ ColumnLayout {
     Layout.fillWidth: true
     label: I18n.tr("bar.taskbar.show-title-label")
     description: isVerticalBar ? I18n.tr("bar.taskbar.show-title-description-disabled") : I18n.tr("bar.taskbar.show-title-description")
-    checked: root.valueShowTitle
+    checked: root.valueShowTitle && !isVerticalBar
     onToggled: checked => {
       root.valueShowTitle = checked;
-      saveSettings({showTitle: root.valueShowTitle});
+      saveSettings({
+                     showTitle: root.valueShowTitle
+                   });
     }
     enabled: !isVerticalBar
     defaultValue: widgetMetadata.showTitle
@@ -154,7 +170,9 @@ ColumnLayout {
     description: I18n.tr("bar.taskbar.title-width-description")
     text: widgetData.titleWidth || widgetMetadata.titleWidth
     placeholderText: I18n.tr("placeholders.enter-width-pixels")
-    onTextEdited: saveSettings({titleWidth: parseInt(text) || widgetMetadata.titleWidth})
+    onTextEdited: saveSettings({
+                                 titleWidth: parseInt(text) || widgetMetadata.titleWidth
+                               })
     defaultValue: String(widgetMetadata.titleWidth)
   }
 
@@ -166,7 +184,9 @@ ColumnLayout {
     checked: root.valueSmartWidth
     onToggled: checked => {
       root.valueSmartWidth = checked;
-      saveSettings({smartWidth: root.valueSmartWidth});
+      saveSettings({
+                     smartWidth: root.valueSmartWidth
+                   });
     }
     defaultValue: widgetMetadata.smartWidth
   }
@@ -184,7 +204,9 @@ ColumnLayout {
     defaultValue: widgetMetadata.maxTaskbarWidth
     onMoved: value => {
       root.valueMaxTaskbarWidth = Math.round(value);
-      saveSettings({maxTaskbarWidth: root.valueMaxTaskbarWidth});
+      saveSettings({
+                     maxTaskbarWidth: root.valueMaxTaskbarWidth
+                   });
     }
     text: Math.round(root.valueMaxTaskbarWidth) + "%"
   }

@@ -1,16 +1,15 @@
 .pragma library
+.import "../../../Helpers/CalendarDate.js" as CalendarDate
 
 function range(options) {
   const year = options?.year, month = options?.month;
   if (!Number.isInteger(year) || year < 1 || year > 9999 || !Number.isInteger(month) || month < 1 || month > 12)
     return null;
-  const first = new Date(0);
-  first.setFullYear(year, month - 1, 1);
-  first.setHours(0, 0, 0, 0);
-  const last = new Date(first);
-  last.setFullYear(year, month, 1);
-  last.setHours(0, 0, 0, 0);
-  return {year, month, start: first.valueOf(), end: last.valueOf()};
+  return {
+    year, month,
+    start: CalendarDate.localDate(year, month - 1, 1).valueOf(),
+    end: CalendarDate.localDate(year, month, 1).valueOf()
+  };
 }
 
 function stringField(value) {
@@ -20,16 +19,12 @@ function stringField(value) {
 function receipt(month, status, events) {
   const appointments = [];
   if (status === "ready") {
+    const seconds = {start: month.start / 1000, end: month.end / 1000};
     for (const event of events) {
-      const start = event?.start, end = event?.end;
-      if (!Number.isFinite(start) || !Number.isFinite(end) || end < start)
-        continue;
-      const startsInMonth = start * 1000 >= month.start && start * 1000 < month.end;
-      const crossesStart = start * 1000 < month.start && end * 1000 > month.start;
-      if (!startsInMonth && !crossesStart)
+      if (!CalendarDate.eventOverlaps(event, seconds))
         continue;
       appointments.push(Object.freeze({
-        start, end,
+        start: event.start, end: event.end,
         uid: stringField(event.uid),
         calendar: stringField(event.calendar),
         summary: stringField(event.summary),

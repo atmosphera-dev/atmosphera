@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Services.SystemTray
+import "../../../Helpers/TrayItems.js" as TrayItems
 import qs.Commons
 import qs.Modules.MainScreen
 import qs.Services.UI
@@ -29,7 +30,7 @@ SmartPanel {
   // All tray items from SystemTray
   readonly property var trayValuesAll: (SystemTray.items && SystemTray.items.values) ? SystemTray.items.values : []
 
-  // Filtered items - computed in panelContent where isPinned is available
+  // Filtered items - the drawer part of the same projection the bar uses
   property var trayValues: []
 
   readonly property int itemCount: trayValues.length
@@ -73,68 +74,25 @@ SmartPanel {
       return settings;
     }
 
-    readonly property var pinnedList: widgetSettings.pinned || []
-    readonly property bool hidePassive: widgetSettings.hidePassive !== undefined ? widgetSettings.hidePassive : true
+    readonly property var policy: TrayItems.policy(widgetSettings, BarWidgetRegistry.widgetMetadata["Tray"])
+    // Items change status and title while they stay registered.
+    readonly property string itemSignature: TrayItems.signature(root.trayValuesAll)
 
-    // Filter tray items - this runs in panelContent context where isPinned is available
     function updateFilteredItems() {
-      var filtered = [];
-      for (var i = 0; i < root.trayValuesAll.length; i++) {
-        var item = root.trayValuesAll[i];
-        if (!item)
-          continue;
-
-        // Filter out passive items if hidePassive is enabled
-        if (hidePassive && item.status !== undefined && (item.status === SystemTray.Passive || item.status === 0)) {
-          continue;
-        }
-
-        // Filter out pinned items
-        if (isPinned(item)) {
-          continue;
-        }
-
-        filtered.push(item);
-      }
-      root.trayValues = filtered;
+      const items = TrayItems.project(root.trayValuesAll, policy).drawer;
+      if (!TrayItems.sameItems(root.trayValues, items))
+        root.trayValues = items;
     }
 
-    // Update filtered items when dependencies change
     Component.onCompleted: updateFilteredItems()
-    onPinnedListChanged: updateFilteredItems()
-    onHidePassiveChanged: updateFilteredItems()
+    onPolicyChanged: updateFilteredItems()
+    onItemSignatureChanged: updateFilteredItems()
 
     Connections {
       target: root
       function onTrayValuesAllChanged() {
         panelContent.updateFilteredItems();
       }
-    }
-
-    // Helper functions (lazy-loaded with panelContent)
-    function wildCardMatch(str, rule) {
-      if (!str || !rule)
-        return false;
-      const placeholder = '\uE000';
-      let processedRule = rule.replace(/\*/g, placeholder);
-      let escaped = processedRule.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
-      let pattern = '^' + escaped.replace(new RegExp(placeholder, 'g'), '.*') + '$';
-      try {
-        return new RegExp(pattern, 'i').test(str);
-      } catch (e) {
-        return false;
-      }
-    }
-
-    function isPinned(item) {
-      if (!pinnedList || pinnedList.length === 0)
-        return false;
-      const title = item?.tooltipTitle || item?.name || item?.id || "";
-      for (var i = 0; i < pinnedList.length; i++) {
-        if (wildCardMatch(title, pinnedList[i]))
-          return true;
-      }
-      return false;
     }
 
     // Popup menu state (lazy-loaded with panelContent)
@@ -205,6 +163,44 @@ SmartPanel {
               return icon;
             }
 
+            // Opens this item's menu beside it, or closes the open one. The
+            // drawer stays: it is what the menu is anchored to.
+            function toggleMenu() {
+              root.panelFeedback.hideTooltip(trayIcon, trayIcon, {
+                                               immediate: true
+                                             });
+
+              if (panelContent.popupMenuWindow && panelContent.popupMenuWindow.visible) {
+                panelContent.popupMenuWindow.close();
+                return;
+              }
+
+              if (modelData.hasMenu && modelData.menu && panelContent.trayMenu && panelContent.trayMenu.item) {
+                const barPosition = Settings.getBarPositionForScreen(root.screen?.name);
+                // Increased spacing for better alignment with other context menus
+                let menuX, menuY;
+
+                if (barPosition === "left") {
+                  menuX = trayIcon.width + Style.marginL;
+                  menuY = 0;
+                } else if (barPosition === "right") {
+                  menuX = -panelContent.trayMenu.item.width - Style.marginL;
+                  menuY = 0;
+                } else if (barPosition === "bottom") {
+                  // For bottom bar: let TrayMenu handle positioning by passing anchorY >= 0
+                  // TrayMenu will position above the anchor item
+                  menuX = (trayIcon.width / 2) - (panelContent.trayMenu.item.width / 2);
+                  menuY = trayIcon.height + Style.marginL;
+                } else {
+                  // For top bar: position menu below the icon with more spacing
+                  menuX = (trayIcon.width / 2) - (panelContent.trayMenu.item.width / 2);
+                  menuY = trayIcon.height + Style.marginL;
+                }
+
+                PanelService.showTrayMenu(root.screen, modelData, panelContent.trayMenu.item, trayIcon, menuX, menuY, root.widgetSection, root.widgetIndex);
+              }
+            }
+
             layer.enabled: panelContent.widgetSettings.colorizeIcons !== false
             layer.effect: ShaderEffect {
               property color targetColor: Settings.data.colorSchemes.darkMode ? AtmoColor.mOnSurface : AtmoColor.mSurfaceVariant
@@ -221,10 +217,10 @@ SmartPanel {
               onClicked: mouse => {
                 if (!modelData)
                   return;
-                if (mouse.button === Qt.LeftButton) {
-                  if (!modelData.onlyMenu) {
-                    modelData.activate();
-                  }
+                if (mouse.button === Qt.RightButton || (mouse.button === Qt.LeftButton && TrayItems.primaryAction(modelData) === "menu")) {
+                  trayIcon.toggleMenu();
+                } else if (mouse.button === Qt.LeftButton) {
+                  modelData.activate();
                   if ((PanelService.openedPanel !== null) && !PanelService.openedPanel.isClosing) {
                     PanelService.openedPanel.close();
                   }
@@ -234,48 +230,12 @@ SmartPanel {
                   if ((PanelService.openedPanel !== null) && !PanelService.openedPanel.isClosing) {
                     PanelService.openedPanel.close();
                   }
-                } else if (mouse.button === Qt.RightButton) {
-                  root.panelFeedback.hideTooltip(trayIcon, trayIcon, {
-                                                   immediate: true
-                                                 });
-
-                  if (panelContent.popupMenuWindow && panelContent.popupMenuWindow.visible) {
-                    panelContent.popupMenuWindow.close();
-                    return;
-                  }
-
-                  if (modelData.hasMenu && modelData.menu && panelContent.trayMenu && panelContent.trayMenu.item) {
-                    const barPosition = Settings.getBarPositionForScreen(root.screen?.name);
-                    // Increased spacing for better alignment with other context menus
-                    let menuX, menuY;
-
-                    if (barPosition === "left") {
-                      menuX = trayIcon.width + Style.marginL;
-                      menuY = 0;
-                    } else if (barPosition === "right") {
-                      menuX = -panelContent.trayMenu.item.width - Style.marginL;
-                      menuY = 0;
-                    } else if (barPosition === "bottom") {
-                      // For bottom bar: let TrayMenu handle positioning by passing anchorY >= 0
-                      // TrayMenu will position above the anchor item
-                      menuX = (trayIcon.width / 2) - (panelContent.trayMenu.item.width / 2);
-                      menuY = trayIcon.height + Style.marginL;
-                    } else {
-                      // For top bar: position menu below the icon with more spacing
-                      menuX = (trayIcon.width / 2) - (panelContent.trayMenu.item.width / 2);
-                      menuY = trayIcon.height + Style.marginL;
-                    }
-
-                    PanelService.showTrayMenu(root.screen, modelData, panelContent.trayMenu.item, trayIcon, menuX, menuY, root.widgetSection, root.widgetIndex);
-                  }
                 }
               }
 
               onWheel: wheel => {
-                if (wheel.angleDelta.y > 0)
-                  modelData?.scrollUp();
-                else if (wheel.angleDelta.y < 0)
-                  modelData?.scrollDown();
+                if (modelData)
+                  TrayItems.scroll(modelData, wheel.angleDelta);
               }
 
               onEntered: {

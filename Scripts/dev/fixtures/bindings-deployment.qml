@@ -858,8 +858,8 @@ ShellRoot {
                   return {
                     "token": token,
                     "privateBus": Quickshell.env("DBUS_SESSION_BUS_ADDRESS"),
-                    "trayPinned": consumerTray.pinned,
-                    "trayBlacklist": consumerTray.blacklist,
+                    "trayPinned": consumerTray.policy.pinned,
+                    "trayBlacklist": consumerTray.policy.blacklist,
                     "trayIdentities": SystemTray.items.values.map(function (item) {
                       return {
                         "id": item.id,
