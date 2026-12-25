@@ -548,8 +548,8 @@
       "path": "Widgets/NText.qml",
       "rule": "text-markup",
       "node": "Text",
-      "nodeSha256": "d43dc12e3334e23ec91d6e7d8b1ec578075f475f54525b523bd42f9165b8b44c",
-      "line": 6,
+      "nodeSha256": "4d9defc239e6973a34b3661115c31b55ce5ad1211971723d34a3ac9294175244",
+      "line": 7,
       "disposition": "wrapper-definition",
       "reason": "NText is plain unless a caller sets richTextEnabled/markdownTextEnabled; each such caller is a gated site.",
       "key": "shell:Widgets/NText.qml:text-markup:Text:1"
