@@ -177,8 +177,9 @@ Policy: **grant + toast.** Every valid request is granted — the daemon
 already enforces the permission store before calling us. A toast notifies
 the user when an app starts holding idle (deduplicated per `appId`, on
 the 0→1 transition, since media players toggle inhibit on play/pause).
-The only error path is genuinely malformed state (duplicate monitor
-session).
+The only refusals are a request or session handle that is already in use and
+a caller that is no longer on the bus: `Inhibit` answers with an error and
+`CreateMonitor` with `2`, and nothing stays behind.
 
 Flag mapping, honestly: the `Inhibit` flags (`1` logout, `2`
 user-switch, `4` suspend, `8` idle) are all accepted but map onto idle
@@ -201,8 +202,10 @@ Teardown: an `Inhibit` is held until the daemon closes the impl
 `Request` — on app-initiated `Request.Close` or automatically when the
 app's bus name vanishes. A monitor session is torn down by `Close()` on
 the impl `Session` (the Request at `handle` may never see `Close`).
-Unknown handles on close are tolerated (shell restarted under a live
-daemon).
+Every grant belongs to the unique bus name that made the call: only that
+caller may close it, and it ends when that caller leaves the bus, so a
+crashed portal daemon cannot leave idle blocked. Losing the backend name or
+the bus ends all grants. The Keep Awake toggle is separate and unaffected.
 
 ## Files
 
@@ -212,7 +215,8 @@ daemon).
 | `niri-portals.conf` | Backend preference for niri sessions (installed to `/etc/xdg/xdg-desktop-portal/`) |
 | `SettingsPortal.qml` | Settings interface backend (DBusAdaptor) |
 | `FileChooserPortal.qml` | FileChooser interface backend (DBusAdaptor, deferred replies, per-call Request objects) |
-| `InhibitPortal.qml` | Inhibit interface backend (DBusAdaptor, per-call Request/Session adaptors, StateChanged emission) |
+| `InhibitPortal.qml` | Inhibit interface backend (DBusAdaptor, admission, StateChanged emission) |
+| `InhibitEntry.qml` | One granted call: its Request/Session adaptors and the watch on its caller |
 | `../Services/Files/` | Browsing, selection, request validation, memory, places, file types and previews |
 | `../Modules/FileChooser/` | Per-request layer-shell window and presentation components |
 | `PortalFilePicker.qml` | In-shell widget shim → `FileChooserClient` |
