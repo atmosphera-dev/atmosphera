@@ -81,8 +81,6 @@ Item {
     return showArtistFirst ? (artist ? `${artist} - ${track}` : track) : (artist ? `${track} - ${artist}` : track);
   }
 
-  // SpectrumService registration for visualizer
-  readonly property string spectrumComponentId: "bar:mediamini:" + root.screen?.name + ":" + root.section + ":" + root.sectionWidgetIndex
   readonly property bool needsSpectrum: root.showVisualizer && root.visualizerType !== "" && root.visualizerType !== "none" && !root.isHidden
 
   Layout.preferredHeight: root.isVertical ? -1 : (layout?.barHeight ?? root.pluginApi.theme.getBarHeightForScreen(screenName))
@@ -90,22 +88,10 @@ Item {
   Layout.fillHeight: false
   Layout.fillWidth: false
 
-  onNeedsSpectrumChanged: {
-    if (root.needsSpectrum) {
-      SpectrumService.registerComponent(root.spectrumComponentId);
-    } else {
-      SpectrumService.unregisterComponent(root.spectrumComponentId);
-    }
-  }
-
-  Component.onCompleted: {
-    if (root.needsSpectrum) {
-      SpectrumService.registerComponent(root.spectrumComponentId);
-    }
-  }
-
-  Component.onDestruction: {
-    SpectrumService.unregisterComponent(root.spectrumComponentId);
+  SpectrumDemand {
+    label: "bar:mediamini:" + root.screenName
+    needed: root.needsSpectrum
+    view: root
   }
 
   // Layout

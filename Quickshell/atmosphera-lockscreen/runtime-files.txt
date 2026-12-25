@@ -26,6 +26,8 @@ Helpers/BluetoothUtils.js
 Helpers/BusLease.qml
 Helpers/ColorsConvert.js
 Helpers/CompositorEnvironment.js
+Helpers/DemandLease.qml
+Helpers/DemandRegistry.js
 Helpers/I18nState.js
 Helpers/ImageBytes.js
 Helpers/ImageTextSources.js
@@ -88,6 +90,7 @@ Services/Locker/LockSettingsStore.qml
 Services/Locker/LockerService.qml
 Services/Locker/LockWallpaper.qml
 Services/Media/MediaService.qml
+Services/Media/SpectrumDemand.qml
 Services/Media/SpectrumService.qml
 Services/Networking/BluetoothRssi.qml
 Services/Networking/BluetoothService.qml

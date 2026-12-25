@@ -15,25 +15,12 @@ NBox {
   // Track whether we have an active media player
   readonly property bool hasActivePlayer: MediaService.currentPlayer && MediaService.canPlay
 
-  // SpectrumService registration for visualizer
   readonly property bool needsSpectrum: Settings.data.audio.visualizerType !== "" && Settings.data.audio.visualizerType !== "none"
 
-  onNeedsSpectrumChanged: {
-    if (root.needsSpectrum) {
-      SpectrumService.registerComponent("mediacard");
-    } else {
-      SpectrumService.unregisterComponent("mediacard");
-    }
-  }
-
-  Component.onCompleted: {
-    if (root.needsSpectrum) {
-      SpectrumService.registerComponent("mediacard");
-    }
-  }
-
-  Component.onDestruction: {
-    SpectrumService.unregisterComponent("mediacard");
+  SpectrumDemand {
+    label: "mediacard"
+    needed: root.needsSpectrum
+    view: root
   }
 
   property string wallpaper: WallpaperService.getWallpaper(screen.name)

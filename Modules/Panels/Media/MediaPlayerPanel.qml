@@ -53,22 +53,9 @@ SmartPanel {
 
   readonly property bool needsSpectrum: root.showVisualizer && root.visualizerType !== "" && root.visualizerType !== "none" && root.isPanelOpen
 
-  onNeedsSpectrumChanged: {
-    if (root.needsSpectrum) {
-      SpectrumService.registerComponent("mediaplayerpanel");
-    } else {
-      SpectrumService.unregisterComponent("mediaplayerpanel");
-    }
-  }
-
-  Component.onCompleted: {
-    if (root.needsSpectrum) {
-      SpectrumService.registerComponent("mediaplayerpanel");
-    }
-  }
-
-  Component.onDestruction: {
-    SpectrumService.unregisterComponent("mediaplayerpanel");
+  SpectrumDemand {
+    label: "mediaplayerpanel"
+    needed: root.needsSpectrum
   }
 
   panelContent: Item {

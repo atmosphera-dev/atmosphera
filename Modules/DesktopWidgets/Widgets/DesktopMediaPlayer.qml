@@ -37,26 +37,12 @@ DraggableDesktopWidget {
   readonly property bool isHidden: (shouldHideIdle || shouldHideEmpty) && !DesktopWidgetRegistry.editMode
   visible: !isHidden
 
-  // SpectrumService registration for visualizer
-  readonly property string spectrumComponentId: "desktopmediaplayer:" + (root.screen ? root.screen.name : "unknown")
   readonly property bool needsSpectrum: root.shouldShowVisualizer && !root.isHidden
 
-  onNeedsSpectrumChanged: {
-    if (root.needsSpectrum) {
-      SpectrumService.registerComponent(root.spectrumComponentId);
-    } else {
-      SpectrumService.unregisterComponent(root.spectrumComponentId);
-    }
-  }
-
-  Component.onCompleted: {
-    if (root.needsSpectrum) {
-      SpectrumService.registerComponent(root.spectrumComponentId);
-    }
-  }
-
-  Component.onDestruction: {
-    SpectrumService.unregisterComponent(root.spectrumComponentId);
+  SpectrumDemand {
+    label: "desktopmediaplayer:" + (root.screen ? root.screen.name : "unknown")
+    needed: root.needsSpectrum
+    view: root
   }
 
   readonly property bool showPrev: hasPlayer && MediaService.canGoPrevious
