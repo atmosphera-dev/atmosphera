@@ -64,7 +64,8 @@ def plan_cases():
 
     def case(name, states, settings, core, corners, removals, warnings=0):
         cases[name] = {'states': states, 'settings': settings, 'core': core}
-        expected[name] = {'corners': corners, 'removals': removals, 'files': files(*removals), 'warnings': warnings}
+        expected[name] = {'corners': corners, 'removals': removals, 'files': files(*removals), 'warnings': warnings,
+                          'folders': [f for key in removals for f in (key, f'.flat-{key}')]}
 
     case('primary', {KEY: enabled}, {KEY: {'primary': settings_text(topLeft='a', bottomRight='b', topRight=''), 'legacy': None}},
          EMPTY, {'topLeft': 'a', 'bottomRight': 'b'}, [KEY])

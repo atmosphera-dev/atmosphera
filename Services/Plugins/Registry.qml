@@ -850,7 +850,7 @@ Singleton {
     }
     var paths = [];
     keys.forEach(function (key) {
-      paths.push(root.getPluginSettingsFile(key), root.getLegacyPluginSettingsFile(key));
+      paths.push(root.getPluginSettingsFile(key), root.getLegacyPluginSettingsFile(key), root.pluginsDir + "/" + PluginProfileMigration.movedCopy(key) + "/settings.json");
     });
     root._readTexts(paths, function (texts, error) {
       if (error) {
@@ -861,8 +861,9 @@ Singleton {
       var settings = {};
       keys.forEach(function (key, index) {
         settings[key] = {
-          primary: texts[index * 2],
-          legacy: texts[index * 2 + 1]
+          primary: texts[index * 3],
+          legacy: texts[index * 3 + 1],
+          moved: texts[index * 3 + 2]
         };
       });
       root._whenSettingsLoaded(function (ready) {
@@ -977,7 +978,7 @@ Singleton {
     s += "mkdir " + root._shq(backupDir) + "\n";
     s += "mkdir -p " + root._shq(backupDir + "/plugins") + " " + root._shq(backupDir + "/settings/plugins") + "\n";
     s += "cp -a " + root._shq(root.pluginsFile) + " " + root._shq(backupDir + "/") + "\n";
-    PluginProfileMigration.installFolders(plan.removals).forEach(function (name) {
+    plan.folders.forEach(function (name) {
       var folder = root._shq(root.pluginsDir + "/" + name);
       s += "if [ -e " + folder + " ]; then cp -a " + folder + " " + root._shq(backupDir + "/plugins/") + "; fi\n";
     });
@@ -994,11 +995,18 @@ Singleton {
 
   function _removeV6Files(plan, done) {
     var s = "set -e\n";
-    PluginProfileMigration.installFolders(plan.removals).forEach(function (name) {
-      s += "rm -rf " + root._shq(root.pluginsDir + "/" + name) + "\n";
+    // After an interruption the next start runs this again. The settings that
+    // win are the last to go, so it can't take over older ones instead, and the
+    // folders go after them: they show that there is work left.
+    plan.folders.slice().reverse().forEach(function (name) {
+      var folder = root._shq(root.pluginsDir + "/" + name);
+      s += "if [ ! -L " + folder + " ]; then rm -rf " + folder + "/settings.json; fi\n";
     });
     plan.files.forEach(function (name) {
       s += "rm -f " + root._shq(Settings.configDir + name) + "\n";
+    });
+    plan.folders.forEach(function (name) {
+      s += "rm -rf " + root._shq(root.pluginsDir + "/" + name) + "\n";
     });
     root.runProcess("RemoveHotCornersPlugin", ["sh", "-c", s], function (exitCode, out, err) {
       if (exitCode !== 0)

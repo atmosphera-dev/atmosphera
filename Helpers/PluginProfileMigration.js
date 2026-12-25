@@ -313,12 +313,12 @@ function rewriteSettingsReferences(refs, keyMap) {
 
 // v6: the Hot Corners plugin is built into the shell. Every install of it is
 // removed; enabled installs hand their corner commands to general.hotCorners.
-// input: { states, settings: { <key>: { primary: text|null, legacy: text|null } },
+// input: { states, settings: { <key>: { primary, legacy, moved: text|null } },
 //          core: { topLeft, topRight, bottomLeft, bottomRight },
 //          installed: keys with a folder, protectedKeys }
 // An install known only from its folder has no enabled state, so it is removed
 // without importing its commands.
-// Returns: { corners, removals, files, warnings }
+// Returns: { corners, removals, folders, files, warnings }
 var HOT_CORNERS_ID = "hot-corners";
 var HOT_CORNERS_FIELDS = [
     ["TopLeft", "topLeft"],
@@ -337,10 +337,10 @@ function hotCornersMigrationKeys(states, protectedKeys = [], installed = []) {
     return Array.from(keys).filter(key => isHotCornersKey(key) && !protectedKeys.includes(key)).sort();
 }
 
-// What an install can have in the plugins folder: itself and the copy that an
-// interrupted move to version folders left. That copy would be installed again.
-function installFolders(keys) {
-    return [].concat(...keys.map(key => [key, ".flat-" + key]));
+// The copy that an interrupted move to version folders left of an install. The
+// store would install it again.
+function movedCopy(key) {
+    return ".flat-" + key;
 }
 
 function planV6(input) {
@@ -350,17 +350,20 @@ function planV6(input) {
     var keys = hotCornersMigrationKeys(states, input.protectedKeys, input.installed);
 
     var corners = {};
+    var folders = [];
     var files = [];
     var warnings = [];
     for (var i = 0; i < keys.length; i++) {
         var key = keys[i];
         files.push("settings/plugins/" + key + ".json", "settings/plugins/" + key + ".config.json");
+        folders.push(key, movedCopy(key));
         var state = states[key];
         if (!state || typeof state !== "object" || state.enabled !== true)
             continue;
         var texts = has(settings, key) && settings[key] ? settings[key] : {};
-        // The same precedence the plugin's settings owner uses.
-        var text = typeof texts.primary === "string" ? texts.primary : typeof texts.legacy === "string" ? texts.legacy : null;
+        // The same precedence the plugin's settings owner uses. The copy counts
+        // only when the store hadn't taken its settings over yet.
+        var text = [texts.primary, texts.legacy, texts.moved].find(value => typeof value === "string") ?? null;
         if (text === null)
             continue;
         var parsed;
@@ -368,6 +371,9 @@ function planV6(input) {
             parsed = JSON.parse(text);
         } catch (e) {
             warnings.push(key + ": settings are not valid JSON; no corner commands imported");
+            // Nobody has read what only the copy has, so it stays.
+            if (typeof texts.primary !== "string" && typeof texts.legacy !== "string")
+                folders.pop();
             continue;
         }
         var source = parsed && typeof parsed === "object" ? parsed.corners : null;
@@ -388,6 +394,7 @@ function planV6(input) {
     return {
         corners: corners,
         removals: keys,
+        folders: folders,
         files: files,
         warnings: warnings
     };

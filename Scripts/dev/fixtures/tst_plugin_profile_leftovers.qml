@@ -22,9 +22,68 @@ TestCase {
     compare(Object.keys(states).length, 2);
   }
 
-  function test_installFolders() {
-    compare(Migration.installFolders([]), []);
-    compare(Migration.installFolders(["a:one", "two"]), ["a:one", ".flat-a:one", "two", ".flat-two"]);
+  function plan(texts, enabled = true) {
+    return Migration.planV6({
+                              states: {
+                                "a:hot-corners": {
+                                  enabled: enabled
+                                }
+                              },
+                              core: {
+                                topRight: "mine"
+                              },
+                              settings: {
+                                "a:hot-corners": texts
+                              }
+                            });
+  }
+
+  function corners(command) {
+    return JSON.stringify({
+                            corners: {
+                              TopLeft: command,
+                              TopRight: command
+                            }
+                          });
+  }
+
+  function test_planV6_reads_the_copy_of_an_interrupted_move_last() {
+    const both = ["a:hot-corners", ".flat-a:hot-corners"];
+    const only = plan({
+                        primary: null,
+                        legacy: null,
+                        moved: corners("copy")
+                      });
+    compare(only.corners, {
+              topLeft: "copy"
+            });
+    compare(only.folders, both);
+    compare(plan({
+                   primary: null,
+                   legacy: corners("folder"),
+                   moved: corners("copy")
+                 }).corners, {
+              topLeft: "folder"
+            });
+    compare(plan({
+                   moved: corners("copy")
+                 }, false).corners, {});
+  }
+
+  function test_planV6_keeps_a_copy_it_cannot_understand() {
+    const broken = plan({
+                          primary: null,
+                          legacy: null,
+                          moved: "{"
+                        });
+    compare(broken.corners, {});
+    compare(broken.folders, ["a:hot-corners"]);
+    compare(broken.warnings.length, 1);
+    compare(plan({
+                   primary: null,
+                   legacy: "{",
+                   moved: corners("copy")
+                 }).folders, ["a:hot-corners", ".flat-a:hot-corners"]);
   }
 
   function test_hotCornersMigrationKeys() {
@@ -50,6 +109,7 @@ TestCase {
                                   });
     compare(plan.corners, {});
     compare(plan.removals, ["a:hot-corners"]);
+    compare(plan.folders, ["a:hot-corners", ".flat-a:hot-corners"]);
     compare(plan.files, ["settings/plugins/a:hot-corners.json", "settings/plugins/a:hot-corners.config.json"]);
   }
 }

@@ -17,7 +17,7 @@ STARTUP = r'''
         return;
       running = false;
       const corners = Settings.data.general.hotCorners;
-      check("no imported commands", [corners.topLeft, corners.topRight, corners.bottomLeft, corners.bottomRight], ["", "", "", ""]);
+      check("commands", [corners.topLeft, corners.topRight, corners.bottomLeft, corners.bottomRight], JSON.parse(Quickshell.env("CORNERS")));
       finish();
     }
   }
@@ -50,8 +50,8 @@ class LeftoversTest(TreeTest):
             (folder / "settings.json").write_text(json.dumps(settings))
         return folder
 
-    def start(self, tree):
-        self.assertShellPasses(tree, seconds=90, session=True)
+    def start(self, tree, corners=("", "", "", "")):
+        self.assertShellPasses(tree, seconds=90, session=True, CORNERS=json.dumps(corners))
         return json.loads((self.config / "plugins.json").read_text())
 
     def test_units(self):
@@ -100,6 +100,65 @@ class LeftoversTest(TreeTest):
             self.assertTrue((backups[0] / "plugins" / folder.name / "settings.json").is_file(), folder.name)
         self.assertGone(self.start(tree))
         self.assertEqual(list((self.config / "backups").glob("plugins-v6-*")), backups)
+
+    def test_an_interrupted_removal_is_finished_by_the_next_start(self):
+        for stop in ("*/settings/plugins/*", "*/plugins/*:hot-corners"):
+            with self.subTest(stop=stop):
+                tree = self.hot_corners()
+                files = [self.config / f"settings/plugins/57e8d5:hot-corners{suffix}.json" for suffix in ("", ".config")]
+                files[0].parent.mkdir(parents=True)
+                for file in files:
+                    file.write_text("{}")
+                # Only the removal of the folders themselves ends in the bare key.
+                tree.program("rm", f'for path do case "$path" in {stop}) exit 1 ;; esac; done\nexec /usr/bin/rm "$@"')
+                self.assertEqual(self.start(tree)["version"], 5)
+                (tree.root / "bin/rm").unlink()
+                self.assertGone(self.start(tree))
+                self.assertEqual([file for file in files if file.exists()], [])
+
+    def test_older_settings_are_not_taken_over_after_an_interruption(self):
+        key = "abc123:hot-corners"
+        tree = self.profile(5, lambda tree: {key: {"enabled": True, "sourceUrl": None}})
+        self.payload(key, {"corners": {"TopLeft": "old", "TopRight": "given up"}})
+        saved = self.config / f"settings/plugins/{key}.json"
+        saved.parent.mkdir(parents=True)
+        saved.write_text(json.dumps({"corners": {"TopLeft": "new"}}))
+        tree.program("rm", f'case "$*" in "-rf "*/plugins/{key}) exit 1 ;; esac\nexec /usr/bin/rm "$@"')
+        self.assertEqual(self.start(tree, ("new", "", "", ""))["version"], 5)
+        (tree.root / "bin/rm").unlink()
+        self.assertEqual(self.start(tree, ("new", "", "", ""))["version"], 7)
+        self.assertFalse((self.plugins / key).exists() or saved.exists())
+
+    def moved_copy(self, settings):
+        """An enabled install that only the copy of an interrupted move still has."""
+        self.key = "abc123:hot-corners"
+        tree = self.profile(5, lambda tree: {self.key: {"enabled": True, "sourceUrl": None}})
+        self.copy = self.payload(".flat-" + self.key)
+        (self.copy / "settings.json").write_text(settings)
+        general = self.config / "settings/general.json"
+        general.parent.mkdir(parents=True)
+        general.write_text(json.dumps({"hotCorners": {"topRight": "mine"}}))
+        return tree
+
+    def test_commands_only_the_copy_has_are_taken_over(self):
+        tree = self.moved_copy(json.dumps({"corners": {"TopLeft": "kept", "TopRight": "not mine"}}))
+        after = self.start(tree, ("kept", "mine", "", ""))
+        self.assertEqual((after["version"], after["states"].get(self.key), self.copy.exists()), (7, None, False))
+        self.assertEqual(len(list(self.config.glob(f"backups/plugins-v6-*/plugins/{self.copy.name}/settings.json"))), 1)
+
+    def test_a_copy_that_cannot_be_read_stays(self):
+        tree = self.moved_copy(json.dumps({"corners": {"TopLeft": "kept"}}))
+        (self.copy / "settings.json").chmod(0)
+        self.assertEqual(self.start(tree, ("", "mine", "", ""))["version"], 5)
+        (self.copy / "settings.json").chmod(0o600)
+        self.assertEqual(self.start(tree, ("kept", "mine", "", ""))["version"], 7)
+
+    def test_a_copy_nobody_understands_stays_installed_but_off(self):
+        tree = self.moved_copy("{broken")
+        after = self.start(tree, ("", "mine", "", ""))
+        self.assertEqual(after["version"], 7)
+        self.assertFalse(after["states"].get(self.key, {}).get("enabled", False))
+        self.assertEqual((self.plugins / self.key / "settings.json").read_text(), "{broken")
 
     def test_folders_that_cannot_be_listed_are_looked_for_again(self):
         tree = self.hot_corners()
