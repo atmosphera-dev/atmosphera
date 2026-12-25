@@ -7,6 +7,7 @@ import "../../Helpers/SensorReadings.js" as SensorReadings
 import "../../Helpers/ThermalHistory.js" as ThermalHistory
 import "../../Helpers/ThermalWarnings.js" as ThermalWarnings
 import qs.Commons
+import qs.Services.Locker
 import qs.Services.System
 import qs.Services.UI
 
@@ -25,7 +26,7 @@ import qs.Services.UI
 Singleton {
   id: root
 
-  // Per-sensor warning state: { id: { strikes, active, mutedUntil, lastWarnedAt } }
+  // Per-sensor warning state: { id: { strikes, active, pending, mutedUntil, lastWarnedAt } }
   property var _warnState: ({})
   property bool _uncleanNotified: false
 
@@ -88,15 +89,22 @@ Singleton {
                                               "sustained": Settings.data.hardwareHealth.sustainedPolls,
                                               "hysteresis": root.hysteresisC,
                                               "rateLimit": root.rateLimitMs,
-                                              "now": Date.now()
+                                              "now": Date.now(),
+                                              // A notice behind a lock is gone before anyone can see it.
+                                              "unseen": LockObservationService.active
                                             });
     root._warnState = result.state;
+    result.withheld.forEach(warning => root._logWarning("Thermal warning, shown after the unlock:", warning.sensor));
     result.warnings.forEach(warning => root._warn(warning.sensor, warning.threshold));
+  }
+
+  function _logWarning(text, sensor) {
+    Logger.w("HardwareHealth", text, sensor.label || sensor.chip, sensor.temp + "°C", "(crit", sensor.crit + "°C)");
   }
 
   function _warn(sensor, threshold) {
     var label = sensor.label || sensor.chip;
-    Logger.w("HardwareHealth", "Thermal warning:", label, sensor.temp + "°C", "(crit", sensor.crit + "°C)");
+    root._logWarning("Thermal warning:", sensor);
     ToastService.showWarning(I18n.tr("toast.hardware.thermal-title"), I18n.tr("toast.hardware.thermal-warning", {
                                                                                 "sensor": label,
                                                                                 "temp": sensor.temp,

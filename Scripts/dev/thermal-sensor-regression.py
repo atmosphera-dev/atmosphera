@@ -95,9 +95,11 @@ UNITS = probe('''
       const options = {"offset": 10, "sustained": 3, "hysteresis": 10, "rateLimit": 1000, "now": 5000};
       const row = (id, temp, valid = true) => ({"id": id, "crit": 100, "temp": temp, "valid": valid});
       let state = {};
-      const poll = (readings, now = 5000) => {
-        const result = Thermal.evaluate(state, readings, Object.assign({}, options, {"now": now}));
+      let withheld = [];
+      const poll = (readings, now = 5000, unseen = false) => {
+        const result = Thermal.evaluate(state, readings, Object.assign({}, options, {"now": now, "unseen": unseen}));
         state = result.state;
+        withheld = (result.withheld ?? []).map(warning => warning.sensor.id);
         return result.warnings.map(warning => warning.sensor.id);
       };
       same("equal hot polls add up", [poll([row("a", 92)]), poll([row("a", 92)]), poll([row("a", 92)]), poll([row("a", 92)])], [[], [], ["a"], []]);
@@ -114,7 +116,30 @@ UNITS = probe('''
       state = {"a": {"strikes": 9, "active": false, "mutedUntil": 6000, "lastWarnedAt": 0}};
       same("muted", poll([row("a", 92)], 5500), []);
       same("no longer muted", poll([row("a", 92)], 6000), ["a"]);
-      same("a pause ends the run and keeps the rest", Thermal.interrupted(state).a, {"strikes": 0, "active": true, "mutedUntil": 6000, "lastWarnedAt": 6000});
+      same("a pause ends the run and keeps the rest", Thermal.interrupted(state).a, {"strikes": 0, "active": true, "pending": false, "mutedUntil": 6000, "lastWarnedAt": 6000});
+
+      const unseen = (...temps) => temps.map(temp => [poll([row("a", temp, temp > 0)], 5000, true), withheld]);
+      state = {};
+      same("nobody sees it: pending once, no warning", unseen(92, 92, 92, 92), [[[], []], [[], []], [[], ["a"]], [[], []]]);
+      same("not counted as given", [state.a.pending, state.a.active, state.a.lastWarnedAt], [true, false, 0]);
+      same("seen while still hot: given once", [poll([row("a", 92)]), poll([row("a", 92)]), state.a.pending], [["a"], [], false]);
+      for (const [name, temp] of [["cooled down", 60], ["just below the threshold", 89], ["unreadable", 0]]) {
+        state = {};
+        unseen(92, 92, 92, temp);
+        same(name + ": dropped", [state.a.pending, poll([row("a", 92)])], [false, []]);
+      }
+      state = {};
+      unseen(92, 92, 92);
+      same("one warning per sensor", poll([row("a", 92), row("b", 92)]), ["a"]);
+      state = {"a": {"strikes": 9, "active": false, "mutedUntil": 6000, "lastWarnedAt": 0}};
+      same("a muted sensor has nothing pending", [unseen(92), state.a.pending], [[[[], []]], false]);
+      state = {"a": {"strikes": 9, "active": true, "mutedUntil": 0, "lastWarnedAt": 0}};
+      same("one already given isn't repeated", [unseen(92), poll([row("a", 92)])], [[[[], []]], []]);
+      state = {};
+      unseen(92, 92, 92);
+      same("a pause drops it", Thermal.interrupted(state).a.pending, false);
+      const due = entry => Thermal.isDue(Object.assign({"strikes": 3, "active": false, "mutedUntil": 0, "lastWarnedAt": 0}, entry), options);
+      same("due", [{}, {"strikes": 2}, {"active": true}, {"mutedUntil": 5001}, {"lastWarnedAt": 4001}].map(due), [true, false, false, false, false]);
 
       const time = new Date(Date.UTC(2026, 11, 25));
       const written = (seen, battery) => History.line(time, seen, battery).replace("2026-12-25T00:00:00.000Z ", "");
@@ -239,7 +264,7 @@ class ThermalSensors(unittest.TestCase):
         self.assertEqual(len(self.workers(fixture, 'python')), 1)
 
     def test_warnings_need_nothing_on_screen(self):
-        for cover in ('nothing', 'preview', 'own lock', 'other lock'):
+        for cover in ('nothing', 'preview'):
             with self.subTest(cover=cover):
                 fixture = system_stats(self)
                 path = sensor_file(fixture, 'temp1', 95000)
@@ -251,6 +276,36 @@ class ThermalSensors(unittest.TestCase):
                 fixture.wait(lambda: fixture.state()['warnings'] == 1, 'the warning')
                 state = fixture.state()
                 self.assertEqual((state['reads'], state['graphs']), ([False, False, True], graphs), 'only the sensors are read')
+
+    def warned_behind_a_lock(self, cover):
+        """A shell whose sensor became hot while it was locked, without anything on screen."""
+        fixture = system_stats(self)
+        self.sensor = sensor_file(fixture, 'temp1', 95000)
+        self.begin(fixture, self.row(self.sensor), shown=False)
+        fixture.call('cover', cover)
+        self.assertEqual(fixture.state()['warnings'], 0, 'it was locked too late for this test')
+        fixture.wait(lambda: 'shown after the unlock' in fixture.log.read_text(), 'the warning in the log')
+        self.polled(fixture)
+        self.assertEqual((fixture.state()['warnings'], fixture.state()['reads']), (0, [False, False, True]))
+        self.assertEqual(fixture.log.read_text().count('shown after the unlock'), 1)
+        return fixture
+
+    def test_a_warning_waits_for_the_unlock(self):
+        for cover in ('own lock', 'other lock'):
+            with self.subTest(cover=cover):
+                fixture = self.warned_behind_a_lock(cover)
+                fixture.call('cover', 'nothing')
+                fixture.wait(lambda: fixture.state()['warnings'] == 1, 'the warning')
+                self.polled(fixture)
+                self.assertEqual(fixture.state()['warnings'], 1)
+
+    def test_a_warning_is_dropped_when_it_cools_behind_the_lock(self):
+        fixture = self.warned_behind_a_lock('other lock')
+        sensor_file(fixture, 'temp1', 40000)
+        fixture.wait(lambda: fixture.state()['sensors'][0]['temp'] == 40, 'the cooler reading')
+        fixture.call('cover', 'nothing')
+        self.polled(fixture)
+        self.assertEqual(fixture.state()['warnings'], 0)
 
     def goes_on(self, fixture, what):
         self.assertEqual(fixture.state()['reads'], [True, True, True], what)
