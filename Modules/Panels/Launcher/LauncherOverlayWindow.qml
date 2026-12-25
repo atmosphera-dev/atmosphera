@@ -3,6 +3,7 @@ import QtQuick.Shapes
 import Quickshell
 import Quickshell.Wayland
 
+import "Helpers/LauncherSelection.js" as LauncherSelection
 import qs.Commons
 import qs.Modules.MainScreen.Backgrounds
 import qs.Services.UI
@@ -95,16 +96,7 @@ Variants {
       // Preview panel support
       readonly property int listPanelWidth: Math.round(500 * Style.uiScaleRatio)
       readonly property int previewPanelWidth: Math.round(400 * Style.uiScaleRatio)
-      readonly property bool previewActive: {
-        if (!launcherCore)
-          return false;
-        var provider = launcherCore.activeProvider;
-        if (!provider || !provider.hasPreview)
-          return false;
-        if (!Settings.data.appLauncher.enableClipPreview)
-          return false;
-        return launcherCore.selectedIndex >= 0 && launcherCore.results && !!launcherCore.results[launcherCore.selectedIndex];
-      }
+      readonly property bool previewActive: LauncherSelection.previewable(launcherCore.selection, Settings.data.appLauncher.enableClipPreview)
 
       // Dimmer background (click to close)
       Rectangle {
@@ -396,41 +388,10 @@ Variants {
           }
         }
 
-        Loader {
-          id: previewLoader
+        LauncherPreview {
           anchors.fill: parent
           active: launcherWindow.previewActive
-          source: {
-            if (!active)
-              return "";
-            var provider = launcherCore.activeProvider;
-            if (provider && provider.previewComponentPath)
-              return provider.previewComponentPath;
-            return "";
-          }
-
-          onLoaded: updatePreviewItem()
-          onItemChanged: updatePreviewItem()
-
-          function updatePreviewItem() {
-            if (!item || launcherCore.selectedIndex < 0 || !launcherCore.results[launcherCore.selectedIndex])
-              return;
-            var provider = launcherCore.activeProvider;
-            if (provider && provider.getPreviewData) {
-              item.currentItem = provider.getPreviewData(launcherCore.results[launcherCore.selectedIndex]);
-            } else {
-              item.currentItem = launcherCore.results[launcherCore.selectedIndex];
-            }
-          }
-        }
-      }
-
-      // Update preview when selection changes
-      Connections {
-        target: launcherCore
-        function onSelectedIndexChanged() {
-          if (previewLoader.item)
-            previewLoader.updatePreviewItem();
+          selection: launcherCore.selection
         }
       }
     }

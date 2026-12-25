@@ -1,0 +1,268 @@
+#!/usr/bin/env python3
+"""Guest-only: every dialog request is answered, and survey fields arrive intact."""
+import base64
+import json
+import os
+import subprocess
+
+from qml_probe import bootstrap_fixture
+from qml_tree import REPORT, TreeTest, main
+
+IMPORTS = "import qs.Commons\nimport qs.Services.UI"
+
+NO_PANEL = r'''
+  readonly property var kinds: ["alert", "confirm", "prompt", "survey"]
+  Component.onCompleted: {
+    const path = kind => Quickshell.env("TREE") + "/" + kind;
+    DialogService.alert("Question", path("alert"));
+    DialogService.confirm("Question", path("confirm"));
+    DialogService.prompt("Question", path("prompt"), "default");
+    DialogService.survey("Question", Qt.btoa("[]"), path("survey"));
+    check("each failure is logged", Receipt.warnings.length, 4);
+    waiting.running = true;
+  }
+  // Ends when all four callers have read their reply.
+  Process {
+    id: waiting
+    command: ["sh", "-c", "cd \"$TREE\"; for kind in alert confirm prompt survey; do while [ ! -e $kind.read ]; do sleep .05; done; done"]
+    onExited: finish()
+  }
+'''
+
+UNITS = r'''
+  Component.onCompleted: {
+    const read = value => DialogFields.read(value, Qt.atob);
+    const fields = [{label: "", default: ""}, {label: "same", default: "a\n\t"}, {label: "same", default: "\u00e9"}];
+    check("a list", read(fields), fields);
+    check("plain JSON", read(JSON.stringify(fields)), fields);
+    check("no fields", read("[]"), []);
+    check("only the known texts are kept", read([{label: "a", default: "b", extra: 1}]), [{label: "a", default: "b"}]);
+    check("a missing default is empty", read('[{"label":"a"},{"label":"b","default":null},{"label":"c","default":"d"}]'),
+          [{label: "a", default: ""}, {label: "b", default: ""}, {label: "c", default: "d"}]);
+    for (const value of ["", "text", "{", "{}", "null", "[null]", "[[]]", '[{"default":"a"}]', '[{"label":1,"default":""}]', '[{"label":"a","default":1}]', undefined, null, 4])
+      check("not fields: " + JSON.stringify(value), read(value), null);
+    check("reply in field order", DialogFields.reply([{label: "a"}, {label: "same"}, {label: "same"}, {label: ""}], ["1", "x y", "", "z"]),
+          "a 1 same x y same -  z");
+    check("reply without fields", DialogFields.reply([], []), "");
+    finish();
+  }
+'''
+
+SURVEY = r'''
+  Component.onCompleted: {
+    DialogService.survey("Title", Quickshell.env("FIELDS"), "/unused");
+    check("the dialog gets the fields", Receipt.shown, [[3, "Title", JSON.parse(Quickshell.env("EXPECTED")), "/unused"]]);
+    Receipt.shown = [];
+    DialogService.survey("Title", "broken", Quickshell.env("TREE") + "/reply");
+    check("a malformed survey opens nothing", Receipt.shown, []);
+    waiting.running = true;
+  }
+  Process {
+    id: waiting
+    command: ["sh", "-c", "while [ ! -e \"$TREE/reply\" ]; do sleep .05; done; wc -c < \"$TREE/reply\""]
+    stdout: StdioCollector { id: size }
+    onExited: {
+      check("a malformed survey is answered", size.text.trim(), "0");
+      finish();
+    }
+  }
+'''
+
+# The real panel in a plain window: layer surfaces need a compositor.
+PANEL = r'''
+  function collect(item, test, found) {
+    if (test(item))
+      found.push(item);
+    for (const child of item.children || [])
+      collect(child, test, found);
+    return found;
+  }
+  function survey(fields, name) { dialog.showFor(3, "Title", JSON.stringify(fields), Quickshell.env("TREE") + "/" + name); }
+  // The prompt's input comes first in the card, then one per survey field.
+  function inputs() { return collect(dialog.contentItem, item => item.inputItem !== undefined, []).slice(1); }
+  function submit() { collect(dialog.contentItem, item => item.text === "OK", [])[0].clicked(); }
+  DialogPanel { id: dialog }
+  Component.onCompleted: Qt.callLater(run)
+  function run() {
+    survey([{label: "", default: "none"}, {label: "same", default: "one"}, {label: "same", default: "two"}], "first");
+    check("defaults", inputs().map(input => input.text), ["none", "one", "two"]);
+    inputs()[1].text = "edited one";
+    inputs()[2].text = "edited two";
+    submit();
+    survey([{label: "old", default: "old"}, {label: "old", default: "old"}], "unused");
+    // Replacing an open survey destroys its inputs, some only later.
+    survey([{label: "new", default: "a"}, {label: "new", default: ""}], "second");
+    Qt.callLater(afterReplacement);
+  }
+  function afterReplacement() {
+    check("a replacing survey has its own inputs", inputs().map(input => input.text), ["a", ""]);
+    inputs()[0].text = "changed";
+    submit();
+    dialog.showFor(2, "Prompt", "typed default", Quickshell.env("TREE") + "/prompt");
+    submit();
+    replies.running = true;
+  }
+  Process {
+    id: replies
+    command: ["sh", "-c", "cd \"$TREE\"; for name in first second prompt; do while [ ! -s $name ]; do sleep .05; done; cat $name; echo; done"]
+    stdout: StdioCollector { id: text }
+    onExited: {
+      check("each field keeps its own value", text.text.split("\n"), [" none same edited one same edited two", "new changed new -", "typed default", ""]);
+      finish();
+    }
+  }
+'''
+
+# The real IPC service and dialog. Each request makes the call a script makes, and reads its reply.
+DIRECT = r'''import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.Commons
+import qs.Modules.Dialog
+import qs.Services.Control
+
+ShellRoot {
+  id: root
+''' + REPORT + r'''
+  property var requests: [
+    ["a missing default is an empty field", [{label: "a"}, {label: "b", default: null}, {label: "c", default: "kept"}],
+     ["", "", "kept"], "a typed b - c kept"],
+    ["a row without a label is refused", [{label: "a"}, {default: "b"}], null, ""]
+  ]
+  property var shown: null
+  function collect(item, test, found) {
+    if (test(item))
+      found.push(item);
+    for (const child of item.children || [])
+      collect(child, test, found);
+    return found;
+  }
+  DialogPanel { id: dialog; screen: Quickshell.screens[0] }
+  Component.onCompleted: Qt.callLater(() => { IPCService.init(null); next(); })
+  function next() {
+    if (requests.length === 0)
+      return finish();
+    shown = null;
+    caller.command = ["sh", "-c", 'mkfifo "$TREE/reply"; cat "$TREE/reply" & timeout 10 qs ipc --pid "$1" call dialog survey Title "$2" "$TREE/reply" 2>&1 || { echo "exit $?"; kill $!; }; wait; rm "$TREE/reply"',
+                      "script", String(Quickshell.processId), Qt.btoa(JSON.stringify(requests[0][1]))];
+    caller.running = true;
+  }
+  // Answers a dialog once its fields are there, as a user would.
+  Timer {
+    interval: 20
+    repeat: true
+    running: true
+    onTriggered: {
+      const inputs = dialog.visible && !shown ? collect(dialog.contentItem, item => item.inputItem !== undefined, []).slice(1) : [];
+      if (inputs.length === 0)
+        return;
+      shown = inputs.map(input => input.text);
+      inputs[0].text = "typed";
+      collect(dialog.contentItem, item => item.text === "OK", [])[0].clicked();
+    }
+  }
+  Process {
+    id: caller
+    stdout: StdioCollector { id: reply }
+    onExited: {
+      const [name, , fields, answer] = requests.shift();
+      check(name, [shown, reply.text], [fields, answer]);
+      next();
+    }
+  }
+}
+'''
+
+# Runs the shipped command against a stand-in shell that reports what it received.
+ARGUMENTS = ["plain", "value", "quote\"s 'n \\ $(id)", "tab\there", "lines\nand\r\n", "ends with newline\n", "empty", "-",
+             "\u00e9\U0001f600", "- ", "plain", ""]
+FIELDS = [dict(label=label, default="" if default == "-" else default)
+          for label, default in zip(ARGUMENTS[::2], ARGUMENTS[1::2])]
+QS = r'''
+[ "$4" = call ] && [ "$6" = survey ] || exit 0
+printf '%s' "$7" > "$TREE/title"; printf '%s' "$8" > "$TREE/fields"; printf 'the answer' > "$9"
+'''
+
+
+class DialogServiceTest(TreeTest):
+    def service(self):
+        tree = self.tree()
+        tree.product("Services/UI/DialogService.qml", "Helpers")
+        tree.singleton("Commons/Receipt.qml", "property var warnings: []\nproperty var shown: []")
+        tree.singleton("Commons/Logger.qml", "function w(...words) { Receipt.warnings.push(words.join(' ')); }")
+        return tree
+
+    def test_missing_panel_sends_an_empty_reply(self):
+        tree = self.service()
+        tree.singleton("Services/UI/PanelService.qml", "function getPanel() { return null; }")
+        readers = {}
+        for kind in ("alert", "confirm", "prompt", "survey"):
+            os.mkfifo(tree.root / kind)
+            # The same bounded reader the command-line dialogs use.
+            readers[kind] = subprocess.Popen(
+                ["sh", "-c", 'timeout 15 cat "$1"; status=$?; touch "$1.read"; exit $status', "reader", tree.root / kind],
+                stdout=subprocess.PIPE)
+        tree.shell(IMPORTS, NO_PANEL)
+        try:
+            self.assertShellPasses(tree)
+        finally:
+            replies = {kind: (reader.communicate(timeout=20)[0], reader.returncode) for kind, reader in readers.items()}
+        self.assertEqual(replies, dict.fromkeys(readers, (b"", 0)))
+
+    def test_field_rules(self):
+        tree = self.tree()
+        tree.product("Helpers/DialogFields.js")
+        tree.shell('import "Helpers/DialogFields.js" as DialogFields', UNITS)
+        self.assertShellPasses(tree)
+
+    def test_direct_ipc_request(self):
+        tree = self.tree()
+        tree.product_shell()
+        tree.write("shell.qml", bootstrap_fixture(DIRECT))
+        self.assertShellPasses(tree, seconds=90, session=True)
+
+    def test_fields_with_the_same_label_keep_their_own_values(self):
+        tree = self.service()
+        tree.product("Modules/Dialog/DialogPanel.qml")
+        panel = tree.root / "Modules/Dialog/DialogPanel.qml"
+        text = panel.read_text()
+        lines = [line for line in text.splitlines() if "WlrLayershell." not in line]
+        panel.write_text("\n".join(lines).replace("\nPanelWindow {", "\nFloatingWindow {") + "\n")
+        tree.singleton("Services/UI/PanelService.qml", "function registerPanel() {} function getPanel() { return null; }")
+        tree.singleton("Commons/AtmoColor.qml", "\n".join(
+            f'readonly property color {name}: "white"' for name in ("mSurface", "mOutline", "mOnSurface", "mOnSurfaceVariant")))
+        tree.singleton("Commons/Style.qml", "\n".join(
+            f"readonly property int {name}: 4" for name in ("radiusS", "borderS", "marginL", "marginM", "marginXS",
+                                                           "fontSizeL", "fontSizeXS", "fontWeightMedium")))
+        tree.write("Widgets/NTextInput.qml", "import QtQuick\nItem { property alias text: input.text; property Item inputItem: input; "
+                   "signal accepted; implicitHeight: 20; TextInput { id: input } }")
+        tree.write("Widgets/NButton.qml", "import QtQuick\nItem { property string text; property string icon; property bool outlined; signal clicked }")
+        tree.write("Widgets/NImageText.qml", "import QtQuick\nText { property string format; property real pointSize; property bool applyUiScale }")
+        tree.write("Widgets/NScopedShortcut.qml", "import QtQuick\nQtObject { property var scope; property string sequence; signal activated }")
+        tree.shell(IMPORTS + "\nimport qs.Modules.Dialog", PANEL)
+        self.assertShellPasses(tree)
+
+    def survey_payload(self, tree, *title):
+        tree.product("Scripts/bash", "Scripts/python/src/dialog")
+        tree.program("qs", QS)
+        tree.program("busctl", 'case "$*" in *GetNameOwner*) echo \'s ":1.7"\';; *ProcessID*) echo "u 4242";; *) echo "b true";; esac')
+        environment = tree.environment()
+        result = subprocess.run(["bash", tree.root / "Scripts/bash/atmosphera-survey", *title, *ARGUMENTS],
+                                env=environment, capture_output=True, text=True, timeout=30)
+        self.assertEqual((result.returncode, result.stdout), (0, "the answer\n"), result.stderr)
+        self.assertEqual((tree.root / "title").read_text(), "".join(title))
+        return (tree.root / "fields").read_text()
+
+    def test_command_line_fields_reach_the_dialog_unchanged(self):
+        for title in ((), ("Title",)):
+            payload = self.survey_payload(self.tree(), *title)
+            self.assertEqual(json.loads(base64.b64decode(payload, validate=True)), FIELDS)
+        tree = self.service()
+        tree.singleton("Services/UI/PanelService.qml", '''
+          function getPanel() { return {showFor: (...call) => Receipt.shown.push(call)}; }''')
+        tree.shell(IMPORTS, SURVEY)
+        self.assertShellPasses(tree, FIELDS=payload, EXPECTED=json.dumps(FIELDS))
+
+
+if __name__ == "__main__":
+    main()
