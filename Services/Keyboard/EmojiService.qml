@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/EmojiData.js" as EmojiData
 import qs.Commons
 
 // Manages emoji data loading, searching, and clipboard operations
@@ -49,11 +50,11 @@ Singleton {
 
   function _getPopularEmojis(limit) {
     var emojisWithUsage = emojis.map(function (emoji) {
-      const usageData = usageCounts[emoji.emoji];
+      const usage = EmojiData.usageOf(usageCounts, emoji.emoji);
       return {
         emoji: emoji,
-        usageCount: usageData ? (usageData.count || 0) : 0,
-        lastUsed: usageData ? (usageData.lastUsed || 0) : 0
+        usageCount: usage.count,
+        lastUsed: usage.lastUsed
       };
     }).filter(function (item) {
       return item.usageCount > 0;
@@ -82,26 +83,7 @@ Singleton {
       return [];
     }
 
-    var categoryCounts = {};
-
-    for (var i = 0; i < emojis.length; i++) {
-      var emoji = emojis[i];
-      var category = emoji.category || "other";
-      if (!categoryCounts[category]) {
-        categoryCounts[category] = 0;
-      }
-      categoryCounts[category]++;
-    }
-
-    var categories = [];
-    for (var cat in categoryCounts) {
-      categories.push({
-                        name: cat,
-                        count: categoryCounts[cat]
-                      });
-    }
-
-    return categories;
+    return EmojiData.categoryCounts(emojis);
   }
 
   function getEmojisByCategory(category) {
@@ -121,16 +103,7 @@ Singleton {
   // Record emoji usage
   function recordUsage(emojiChar) {
     if (emojiChar) {
-      const currentData = usageCounts[emojiChar] || {
-        count: 0,
-        lastUsed: 0
-      };
-      const nextUsage = Object.assign({}, usageCounts);
-      nextUsage[emojiChar] = {
-        count: currentData.count + 1,
-        lastUsed: Date.now()
-      };
-      usageCounts = nextUsage;
+      usageCounts = EmojiData.recordedUsage(usageCounts, emojiChar, Date.now());
       _saveUsageData();
     }
   }
@@ -163,17 +136,7 @@ Singleton {
     watchChanges: false
 
     onLoaded: {
-      try {
-        const content = text();
-        if (content) {
-          const parsed = JSON.parse(content);
-          _userEmojiData = Array.isArray(parsed) ? parsed : [];
-        } else {
-          _userEmojiData = [];
-        }
-      } catch (e) {
-        _userEmojiData = [];
-      }
+      _userEmojiData = root._admitCorpus("user", text());
       _onLoadComplete();
     }
 
@@ -190,17 +153,7 @@ Singleton {
     watchChanges: false
 
     onLoaded: {
-      try {
-        const content = text();
-        if (content) {
-          const parsed = JSON.parse(content);
-          _builtinEmojiData = Array.isArray(parsed) ? parsed : [];
-        } else {
-          _builtinEmojiData = [];
-        }
-      } catch (e) {
-        _builtinEmojiData = [];
-      }
+      _builtinEmojiData = root._admitCorpus("builtin", text());
       _onLoadComplete();
     }
 
@@ -208,6 +161,14 @@ Singleton {
       _builtinEmojiData = [];
       _onLoadComplete();
     }
+  }
+
+  // Invalid rows are counted in the log, never quoted.
+  function _admitCorpus(source, content) {
+    const corpus = EmojiData.parseCorpus(content);
+    for (const reason of Object.keys(corpus.rejected))
+      Logger.w("EmojiService", "Ignored", corpus.rejected[reason], source, "emoji entries:", reason);
+    return corpus.records;
   }
 
   // Load emoji files
@@ -227,23 +188,7 @@ Singleton {
 
   // Merge and deduplicate emojis
   function _finalizeEmojis() {
-    const emojiMap = new Map();
-
-    // Add built-in emojis first
-    for (const emoji of _builtinEmojiData) {
-      if (emoji && emoji.emoji) {
-        emojiMap.set(emoji.emoji, emoji);
-      }
-    }
-
-    // Add user emojis (override built-ins if duplicate)
-    for (const emoji of _userEmojiData) {
-      if (emoji && emoji.emoji) {
-        emojiMap.set(emoji.emoji, emoji);
-      }
-    }
-
-    emojis = Array.from(emojiMap.values());
+    emojis = EmojiData.mergeCorpora(_builtinEmojiData, _userEmojiData);
     loaded = true;
   }
 
