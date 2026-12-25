@@ -27,6 +27,7 @@ Helpers/BluetoothUtils.js
 Helpers/BusLease.qml
 Helpers/ColorsConvert.js
 Helpers/CompositorEnvironment.js
+Helpers/DisplayRecords.js
 Helpers/HookCompletion.js
 Helpers/I18nState.js
 Helpers/ImageBytes.js
@@ -39,15 +40,17 @@ Helpers/LockerLifecycle.js
 Helpers/LockerRequestKeys.js
 Helpers/LockerSettingsInput.js
 Helpers/ImageFill.js
+Helpers/MangoWindow.js
 Helpers/NiriEdgeNavigation.js
+Helpers/NiriOutputs.js
 Helpers/NiriReply.js
 Helpers/NiriStateApi.js
 Helpers/NiriRowMove.js
 Helpers/LogindLockObservation.js
 Helpers/OwnedProcess.js
 Helpers/OwnedProcessChild.qml
-Helpers/PortalPaths.js
 Helpers/PowerProfileChoices.js
+Helpers/PortalPaths.js
 Helpers/QtObj2JS.js
 Helpers/SettingsDefaults.js
 Helpers/SettingsDraftEditor.js
@@ -57,6 +60,7 @@ Helpers/StyleMath.js
 Helpers/sha256.js
 Helpers/PluginSourceIdentity.js
 Helpers/SwayWorkspace.js
+Helpers/TranslationInterpolation.js
 Helpers/WallpaperFavorites.js
 Helpers/WallpaperModelLabels.js
 Helpers/WallpaperOutput.js

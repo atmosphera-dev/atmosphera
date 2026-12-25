@@ -1631,7 +1631,7 @@
       "uninstall-dialog-title": "Plugin deinstallieren",
       "uninstall-error": "Deinstallation fehlgeschlagen: {error}",
       "uninstall-success": "{plugin} wurde erfolgreich deinstalliert",
-      "uninstalling": "{Plugin} wird deinstalliert...",
+      "uninstalling": "{plugin} wird deinstalliert...",
       "update-all": "Alle aktualisieren ({count})",
       "update-all-success": "Alle Plugins wurden erfolgreich aktualisiert",
       "update-available": "Neues Plugin-Update verfügbar",

@@ -114,4 +114,65 @@ TestCase {
                                 id: 0
                               }), null);
   }
+
+  // Two unnumbered workspaces, both num -1, and the hidden scratchpad.
+  function test_windowsBelongToTheirWorkspaceNode() {
+    const window = (app, title) => ({
+      type: "con",
+      app_id: app,
+      name: title
+    });
+    const counts = SwayWorkspace.countWindows({
+                                                type: "root",
+                                                nodes: [
+                                                  {
+                                                    type: "output",
+                                                    nodes: [
+                                                      {
+                                                        type: "workspace",
+                                                        id: 11,
+                                                        num: -1,
+                                                        name: "web",
+                                                        nodes: [
+                                                          {
+                                                            type: "con",
+                                                            nodes: [window("app", "same"), window("app", "same")]
+                                                          }
+                                                        ]
+                                                      },
+                                                      {
+                                                        type: "workspace",
+                                                        id: 12,
+                                                        num: -1,
+                                                        name: "mail",
+                                                        nodes: [window("app", "same")],
+                                                        floating_nodes: [
+                                                          {
+                                                            type: "floating_con",
+                                                            app_id: null,
+                                                            window_properties: {
+                                                              class: "Legacy"
+                                                            },
+                                                            name: null
+                                                          }
+                                                        ]
+                                                      },
+                                                      {
+                                                        type: "workspace",
+                                                        id: 13,
+                                                        num: -1,
+                                                        name: "__i3_scratch",
+                                                        floating_nodes: [window("app", "hidden")]
+                                                      }
+                                                    ]
+                                                  }
+                                                ]
+                                              });
+    const place = SwayWorkspace.windowPlacer(counts, [11, 12]);
+    compare([place("app", "same"), place("app", "same"), place("app", "same"), place("app", "same")], [11, 11, 12, -1]);
+    compare(place("Legacy", ""), 12);
+    compare(place("app", "hidden"), -1);
+    compare(SwayWorkspace.windowPlacer(counts, [12, 11])("app", "same"), 12);
+    compare(SwayWorkspace.windowPlacer(SwayWorkspace.countWindows(null), [11])("app", "same"), -1);
+  }
 }

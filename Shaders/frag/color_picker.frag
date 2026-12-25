@@ -1,4 +1,6 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#include "coverage.glsl"
 
 layout(location = 0) in vec2 qt_TexCoord0;
 layout(location = 0) out vec4 fragColor;
@@ -6,6 +8,7 @@ layout(location = 0) out vec4 fragColor;
 layout(std140, binding = 0) uniform buf
 {
     mat4 qt_Matrix;
+    float qt_Opacity;
     vec4 params; // x=opacity, y=fixedVal, z=mode, w=padding
 };
 
@@ -55,5 +58,5 @@ void main()
     // Final mix
     vec3 finalColor = mix(rgb_base, hsv2rgb(rgb_base), isHSV);
 
-    fragColor = vec4(finalColor, 1.0) * opacity;
+    fragColor = attenuatePremultiplied(vec4(finalColor, 1.0), opacity * qt_Opacity);
 }

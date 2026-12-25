@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
+import "FileBrowserState.js" as State
 import "FilePdfProbe.js" as PdfProbe
 import qs.Commons
 
@@ -23,6 +24,7 @@ Scope {
   property bool _pdfAvailable: false
   property bool _pdfDetectionDone: false
   property int _generation: 0
+  property var _loaded: null
 
   function _load() {
     var generation = ++_generation;
@@ -57,7 +59,14 @@ Scope {
     });
   }
 
-  onItemChanged: _load()
+  // The listing republishes this snapshot on every change in the folder. Only a
+  // change to this file reloads it.
+  onItemChanged: {
+    if (State.sameEntry(item, _loaded))
+      return;
+    _loaded = item;
+    _load();
+  }
   Component.onCompleted: {
     // A dynamic import keeps QtPdf genuinely optional on a real installation.
     // Probe once for this picker; decoder failures still fall back in the view.

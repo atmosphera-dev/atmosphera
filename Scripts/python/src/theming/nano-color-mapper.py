@@ -56,10 +56,11 @@ import sys
 import tempfile
 from pathlib import Path
 
+from lib.color import Color
+
 
 def _hex_rgb01(hex_str):
-    h = hex_str.lstrip('#')
-    return tuple(int(h[i:i + 2], 16) / 255.0 for i in range(0, 6, 2))
+    return tuple(channel / 255.0 for channel in Color.from_hex(hex_str).to_rgb())
 
 
 def _hsl(hex_str):
