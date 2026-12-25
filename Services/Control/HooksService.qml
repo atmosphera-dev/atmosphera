@@ -232,9 +232,9 @@ Singleton {
   // ─── Handler infrastructure ───
 
   readonly property int handlerTimeoutMs: 5000
-  // Session hooks may back up, sync or unmount, so they get longer. A stuck
-  // one must still not block a logout or shutdown forever.
-  property int sessionHookTimeoutMs: 60000
+  // 0: no deadline. A session hook may back up, sync or unmount, and stopping
+  // that early would be worse than a logout or shutdown that waits for it.
+  property int sessionHookTimeoutMs: 0
 
   // Runs whose child is still alive, each with its own continuation.
   property var _runs: []

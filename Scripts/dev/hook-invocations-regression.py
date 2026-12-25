@@ -203,11 +203,33 @@ SERVICE = HARNESS + r'''
         then: () => sequence.equal("no built-in follows an exclusive success, failure or timeout", root.events, ["hibernateAction"])
       },
       {
-        name: "stuck session hook",
+        name: "session hook that outlasts a handler's limit",
         run: () => {
           root.events = [];
           root.read = false;
-          sequence.equal("session hooks get longer than handlers", [HooksService.handlerTimeoutMs, HooksService.sessionHookTimeoutMs], [5000, 60000]);
+          sequence.equal("only handlers have a limit", [HooksService.handlerTimeoutMs, HooksService.sessionHookTimeoutMs], [5000, 0]);
+          root.configure({suspendAction: {command: "while :; do sleep 0.1; done"}}, `read go < ${root.work}/shutdown; echo finished >> ${root.work}/session-end #`);
+          HooksService.executeSessionHook("shutdown", () => {
+            root.note("shutdown");
+            sequence.shell(`cat ${root.work}/session-end`, text => { root.log = text; root.read = true; });
+          });
+          HooksService.runHandler("suspendAction", () => root.note("suspend"));
+        },
+        // The handler started later, so its timeout is also past for the session hook.
+        until: () => root.seen("suspend"),
+        then: () => sequence.equal("the shutdown still waits for its hook", root.events, ["suspend"])
+      },
+      {
+        name: "end of the long session hook",
+        run: () => root.release("shutdown"),
+        until: () => root.read,
+        then: () => sequence.equal("the hook finishes and the shutdown follows", [root.log, root.events], ["finished\n", ["suspend", "shutdown"]])
+      },
+      {
+        name: "stuck session hook with a limit",
+        run: () => {
+          root.events = [];
+          root.read = false;
           // Short, but long enough for a login shell to install the trap.
           HooksService.sessionHookTimeoutMs = 2000;
           root.configure({}, `trap 'echo stopped >> ${root.work}/session-stop; exit 0' TERM; while :; do sleep 0.1; done #`);
