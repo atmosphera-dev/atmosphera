@@ -11,8 +11,12 @@ Patch files for cherry-picking upstream (Noctalia Shell) fixes into Atmosphera.
 ```
 
 This finds all commits on `upstream/main` not yet on the `upstream` branch,
-exports them as `.patch` files here, and asks if you want to fast-forward the
-`upstream` branch.
+exports them as `.patch` files, and asks if you want to fast-forward your local
+`upstream` branch. It never pushes.
+
+Each run writes a new directory here, named after the local time. `export.txt` in it
+lists the commits and their files; it is written last, so a directory without it is
+an export that failed. If a commit can't be exported, nothing is fast-forwarded.
 
 You can also generate patches for specific commits:
 
@@ -21,7 +25,8 @@ You can also generate patches for specific commits:
 ./Scripts/dev/get-patches-from-commits.sh <from>..<to>
 ```
 
-> **NOTE:** Patches are numbered oldest → newest in the order you pass them.
+> **NOTE:** Patches are numbered oldest → newest in the order you pass them. Merge
+> commits have no patch: a range leaves them out, and naming one is an error.
 
 ### 2. Pull a specific commit (e.g. from v5-dev)
 
@@ -34,7 +39,7 @@ Saves the patch directly into `patches/`, ready to apply with step 3.
 ### 3. Apply a patch
 
 ```bash
-./Scripts/dev/apply-patch.sh patches/<patch-file>.patch
+./Scripts/dev/apply-patch.sh patches/<directory>/<patch-file>.patch
 ```
 
 This shows a summary, asks for confirmation, applies via `git am`, then offers
@@ -51,7 +56,7 @@ to delete the patch file once it is committed.
 
 ## Notes
 
-- Patch files (`*.patch`) are gitignored at the repo root.
+- Patch files and export directories are gitignored at the repo root.
 - After applying and pushing, sync the `upstream` branch with:
   `git push origin upstream`
 - You can also manually edit a patch file before applying if the automatic
