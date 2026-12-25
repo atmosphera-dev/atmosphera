@@ -29,7 +29,12 @@ function create() {
                 stream = {"node": node, "key": "stream-" + (++issued), "locks": {}, "observed": null, "writing": ""};
                 streams.push(stream);
             }
-            stream.app = appOf(node);
+            const app = appOf(node);
+            // An edit stays behind as the old app's preference. The stream goes on
+            // from what it plays at now, not from what was seen before that edit.
+            if (stream.app !== app)
+                stream.observed = null;
+            stream.app = app;
             stream.shown = shown.includes(node);
             // Changes are only followed while a stream is shown.
             if (!stream.shown)

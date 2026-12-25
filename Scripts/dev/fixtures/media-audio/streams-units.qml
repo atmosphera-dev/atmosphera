@@ -87,7 +87,20 @@ ShellRoot {
         b.audio.volume = 0.9;
         root.update(state, [a, b]);
         return root.volumes(state, [a, b]);
-      }, [0.2, 0.9]), same("streams without an app name are still separate", () => {
+      }, [0.2, 0.9]), same("a stream that changes its app name keeps playing as it is", () => {
+        const state = AudioStreamState.create(), a = root.stream(0.5), next = root.stream(1);
+        root.update(state, [a]);
+        state.edit(a, "volume", 0.2);
+        state.edit(a, "muted", true);
+        a.audio.volume = 0.2;
+        a.audio.muted = true;
+        a.app = "renamed";
+        root.update(state, [a]);
+        const kept = [state.target(a, "volume"), state.target(a, "muted")];
+        const followed = [state.observe(a, "volume", 0.6), state.target(a, "volume")];
+        root.update(state, [a, next]);
+        return [kept, followed, root.volumes(state, [a, next])];
+      }, [[0.2, true], [true, 0.6], [0.6, 0.2]]), same("streams without an app name are still separate", () => {
         const state = AudioStreamState.create(), a = root.stream(0.5, ""), b = root.stream(0.6, "");
         root.update(state, [a]);
         state.edit(a, "volume", 0.2);
