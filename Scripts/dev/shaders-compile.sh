@@ -33,6 +33,7 @@ select_shaders() {
     local -A seen=()
     SHADERS=()
     if [ $# -eq 0 ]; then
+        shopt -s dotglob
         for path in "$SOURCE_DIR"/*.frag; do
             if [ -e "$path" ]; then set -- "$@" "${path##*/}"; fi
         done
@@ -40,7 +41,7 @@ select_shaders() {
     fi
     for name in "$@"; do
         path="$SOURCE_DIR/$name"
-        if [[ "$name" == */* || "$name" != ?*.frag || ! -f "$path" || ! -r "$path" ]]; then
+        if [[ "$name" == */* || "$name" != *.frag || ! -f "$path" || ! -r "$path" ]]; then
             fail "'$name' is not a readable .frag file in $SOURCE_DIR. Nothing was compiled."
         fi
         if [ -z "${seen["$name"]:-}" ]; then

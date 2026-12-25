@@ -74,6 +74,12 @@ class ShadersCompileTest(unittest.TestCase):
         self.assertEqual(self.outputs(), {'a': 'compiled one', 'b': 'compiled two'})
         self.assertIn('complete: 2 shader(s)', result.stdout)
 
+    def test_hidden_shaders_are_part_of_all(self):
+        self.sources(a='one', **{'.hidden': 'two'})
+        result = self.compile()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.outputs(), {'a': 'compiled one', '.hidden': 'compiled two'})
+
     def test_a_failed_compile_replaces_nothing(self):
         for failure in ('invalid', 'silent', 'empty'):
             for texts in (dict(a=failure, b='two'), dict(a='one', b=failure)):
