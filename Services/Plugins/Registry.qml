@@ -446,7 +446,7 @@ Singleton {
       return;
     }
 
-    var migrateProcess = Qt.createQmlObject(`
+    const build = () => Qt.createQmlObject(`
       import QtQuick
       import Quickshell.Io
       Process {
@@ -454,18 +454,15 @@ Singleton {
       }
     `, root, "MigrateIconSetsV3");
 
-    migrateProcess.exited.connect(function (exitCode) {
-      if (exitCode !== 0) {
-        Logger.e("PluginRegistry", "v3 icon set migration failed (exit " + exitCode + ") — continuing with existing copies");
+    OwnedProcess.runBuilt(build, function (result) {
+      if (!result.success) {
+        Logger.e("PluginRegistry", "v3 icon set migration failed (exit " + OwnedProcess.exitCode(result) + ") — continuing with existing copies");
       }
       if (statesChanged) {
         root.save();
       }
-      migrateProcess.destroy();
       done();
     });
-
-    migrateProcess.running = true;
   }
 
   // Upgrade refresh: when the installed copy of a built-in plugin no longer
@@ -600,12 +597,21 @@ Singleton {
     }
     var shellPlugins = root._builtinPluginsDir;
     root.runProcess("ListShippedPlugins", ["sh", "-c", 'find "$1" -mindepth 2 -maxdepth 2 -name manifest.json -type f 2>/dev/null; true', "sh", shellPlugins], function (exitCode, shippedText) {
+      // Without this list every built-in plugin would count as retired.
+      if (exitCode !== 0) {
+        root._v5ListFailed("the shipped plugins", done);
+        return;
+      }
       var shippedIds = [];
       var paths = shippedText.trim() ? shippedText.trim().split("\n") : [];
       for (var i = 0; i < paths.length; i++)
         shippedIds.push(paths[i].split("/").slice(-2)[0]);
 
       root.runProcess("ListPluginSettings", ["sh", "-c", 'find "$1" -maxdepth 1 -type f -name "*.json" -printf "%f\\n" 2>/dev/null; true', "sh", Settings.configDir + "settings/plugins"], function (exitCode2, namesText) {
+        if (exitCode2 !== 0) {
+          root._v5ListFailed("the plugin settings files", done);
+          return;
+        }
         // Names without the .json extension, as the planner expects.
         var files = [];
         var names = namesText.trim() ? namesText.trim().split("\n") : [];
@@ -616,6 +622,11 @@ Singleton {
         root._planV5Migration(shippedIds, files, protectedKeys, done);
       });
     });
+  }
+
+  function _v5ListFailed(what, done) {
+    Logger.e("PluginRegistry", "v5 migration: could not list", what + "; profile left unchanged");
+    done();
   }
 
   function _planV5Migration(shippedIds, settingsFiles, protectedKeys, done) {
@@ -1012,24 +1023,14 @@ Singleton {
     Settings.store.statusChanged.connect(changed);
   }
 
-  // Runs a command in a Process and hands back its exit code and output.
+  // Runs a command and hands back its exit code and output, always once. A
+  // command that can't start or crashes has the exit code -1.
   function runProcess(name, command, done) {
-    var proc = Qt.createQmlObject(`
-      import QtQuick
-      import Quickshell.Io
-      Process {
-        stdout: StdioCollector {}
-        stderr: StdioCollector {}
-      }
-    `, root, name);
-    proc.command = command;
-    proc.exited.connect(function (exitCode) {
-      var out = String(proc.stdout.text || "");
-      var err = String(proc.stderr.text || "");
-      proc.destroy();
-      done(exitCode, out, err);
+    OwnedProcess.run(root, command, null, function (result) {
+      if (!OwnedProcess.ranToEnd(result))
+        Logger.e("PluginRegistry", name + ":", result.error);
+      done(OwnedProcess.exitCode(result), result.stdout, result.stderr);
     });
-    proc.running = true;
   }
 
   // Single-quotes a value for sh.
@@ -1039,7 +1040,7 @@ Singleton {
 
   // Ensure plugins directory exists
   function ensurePluginsDirectory() {
-    var mkdirProcess = Qt.createQmlObject(`
+    const build = () => Qt.createQmlObject(`
       import QtQuick
       import Quickshell.Io
       Process {
@@ -1047,22 +1048,27 @@ Singleton {
       }
     `, root, "MkdirPlugins");
 
-    mkdirProcess.exited.connect(function (exitCode) {
-      if (exitCode === 0) {
+    OwnedProcess.runBuilt(build, function (result) {
+      if (result.success) {
         Logger.d("PluginRegistry", "Plugins directory ensured:", root.pluginsDir);
       } else {
         Logger.e("PluginRegistry", "Failed to create plugins directory");
       }
-      mkdirProcess.destroy();
     });
+  }
 
-    mkdirProcess.running = true;
+  // For a step that couldn't start or crashed; one that ran has a result to use.
+  // Startup goes on without a seeded profile. The profile file decides what is
+  // loaded; while there is none, the next start sets it up again.
+  function _bootstrapFailed(step, result) {
+    Logger.e("PluginRegistry", "Could not set up the plugin profile:", step, "failed:", result.error);
+    pluginsFileView.path = root.pluginsFile;
   }
 
   // Bootstrap bundled plugins on first run — copies from system dir to user config
   // and writes seeded plugins.json with composite keys (hash:id) for all bundled plugins.
   function bootstrap() {
-    var probeProcess = Qt.createQmlObject(`
+    const buildProbe = () => Qt.createQmlObject(`
       import QtQuick
       import Quickshell.Io
       Process {
@@ -1071,12 +1077,17 @@ Singleton {
       }
     `, root, "BootstrapProbe");
 
-    probeProcess.exited.connect(function () {
-      var out = (String(probeProcess.stdout.text || "")).trim();
-      if (out === "EXISTS") {
+    OwnedProcess.runBuilt(buildProbe, function (probe) {
+      // It ends with 0 for a missing profile too.
+      if (!OwnedProcess.ranToEnd(probe)) {
+        root._bootstrapFailed("looking for the profile", probe);
+        return;
+      }
+      if (!probe.success)
+        Logger.w("PluginRegistry", "Looking for the plugin profile ended with exit code", OwnedProcess.exitCode(probe));
+      if (probe.stdout.trim() === "EXISTS") {
         Logger.d("PluginRegistry", "Plugins file exists, skipping bootstrap");
         pluginsFileView.path = root.pluginsFile;
-        probeProcess.destroy();
         return;
       }
 
@@ -1087,7 +1098,7 @@ Singleton {
       // Discover bundled plugins by scanning Plugins/ for manifests — no
       // hardcoded list; each plugin declares itself and its default state.
       var pluginsRoot = root._builtinPluginsDir;
-      var scanProc = Qt.createQmlObject(`
+      const buildScan = () => Qt.createQmlObject(`
         import QtQuick
         import Quickshell.Io
         Process {
@@ -1096,25 +1107,27 @@ Singleton {
         }
       `, root, "ScanBundled");
 
-      scanProc.exited.connect(function () {
-        var out = (String(scanProc.stdout.text || "")).trim();
-        scanProc.destroy();
+      OwnedProcess.runBuilt(buildScan, function (scan) {
+        if (!OwnedProcess.ranToEnd(scan)) {
+          root._bootstrapFailed("listing the bundled plugins", scan);
+          return;
+        }
+        if (!scan.success)
+          Logger.w("PluginRegistry", "The list of bundled plugins may be incomplete: exit code", OwnedProcess.exitCode(scan), "for", pluginsRoot);
+        var out = scan.stdout.trim();
         var paths = out ? out.split("\n") : [];
         root._readBundledManifests(paths, sourceUrl);
       });
-      scanProc.running = true;
-
-      probeProcess.destroy();
     });
-
-    probeProcess.running = true;
   }
 
   // Read each bundled manifest.json (cat → JSON.parse), collecting
   // {dirName, id, defaultEnabled}, then materialize all in parallel.
   function _readBundledManifests(paths, sourceUrl) {
     var manifests = [];
-    var pending = 0;
+    // A read that can't start settles before the next one is asked for.
+    var pending = paths.length;
+    var failed = null;
 
     if (paths.length === 0) {
       root._materializeBundled(manifests, sourceUrl);
@@ -1122,9 +1135,8 @@ Singleton {
     }
 
     for (var i = 0; i < paths.length; i++) {
-      var manifestPath = paths[i];
-      pending++;
-      var catProc = Qt.createQmlObject(`
+      const manifestPath = paths[i];
+      const build = () => Qt.createQmlObject(`
         import QtQuick
         import Quickshell.Io
         Process {
@@ -1133,31 +1145,36 @@ Singleton {
         }
       `, root, "ReadManifest_" + i);
 
-      catProc.exited.connect((function (proc, path) {
-        return function () {
-          var text = String(proc.stdout.text || "");
-          proc.destroy();
-          try {
-            var m = JSON.parse(text);
-            if (m && m.id) {
-              var dirName = path.split("/").slice(-2)[0];
-              manifests.push({
-                               "id": dirName,
-                               "manifestId": m.id,
-                               "defaultEnabled": (m.defaultEnabled === undefined) ? false : !!m.defaultEnabled
-                             });
-            }
-          } catch (e) {
-            Logger.w("PluginRegistry", "Malformed bundled manifest:", path, e);
-          }
-          pending--;
-          if (pending === 0) {
-            root._materializeBundled(manifests, sourceUrl);
-          }
-        };
-      })(catProc, manifestPath));
+      OwnedProcess.runBuilt(build, function (result) {
+        if (!OwnedProcess.ranToEnd(result))
+          failed = result;
+        else if (result.success)
+          root._addBundledManifest(manifests, manifestPath, result.stdout);
+        else
+          Logger.w("PluginRegistry", "Skipping a bundled plugin, its manifest can't be read:", manifestPath);
+        if (--pending > 0)
+          return;
+        if (failed)
+          root._bootstrapFailed("reading the bundled plugins", failed);
+        else
+          root._materializeBundled(manifests, sourceUrl);
+      });
+    }
+  }
 
-      catProc.running = true;
+  function _addBundledManifest(manifests, path, text) {
+    try {
+      var m = JSON.parse(text);
+      if (m && m.id) {
+        var dirName = path.split("/").slice(-2)[0];
+        manifests.push({
+                         "id": dirName,
+                         "manifestId": m.id,
+                         "defaultEnabled": (m.defaultEnabled === undefined) ? false : !!m.defaultEnabled
+                       });
+      }
+    } catch (e) {
+      Logger.w("PluginRegistry", "Malformed bundled manifest:", path, e);
     }
   }
 
@@ -1219,7 +1236,7 @@ Singleton {
     }
 
     var b64 = Qt.btoa(JSON.stringify(seed));
-    var writerProc = Qt.createQmlObject(`
+    const build = () => Qt.createQmlObject(`
       import QtQuick
       import Quickshell.Io
       Process {
@@ -1227,17 +1244,15 @@ Singleton {
       }
     `, root, "SeedPluginsWriter");
 
-    writerProc.exited.connect(function (exitCode) {
-      if (exitCode === 0) {
+    OwnedProcess.runBuilt(build, function (result) {
+      if (result.success) {
         Logger.i("PluginRegistry", "Seeded plugins.json with bundled defaults");
       } else {
-        Logger.e("PluginRegistry", "Failed to write seed plugins.json, exit:", exitCode);
+        Logger.e("PluginRegistry", "Failed to write seed plugins.json, exit:", OwnedProcess.exitCode(result));
       }
       // Write outcome is final (success or failure) — safe to hand to FileView now.
       pluginsFileView.path = root.pluginsFile;
-      writerProc.destroy();
     });
-    writerProc.running = true;
   }
 
   // The storage process owns on-disk selection. Runtime callers publish its

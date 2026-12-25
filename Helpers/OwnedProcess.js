@@ -60,6 +60,27 @@ function runStatus(parent, command, complete) {
     return start(parent, command, null, statusChild, complete);
 }
 
+// As run(), for a process that build() makes with its command already set.
+// build() may throw or return nothing; that settles as a failure too.
+function runBuilt(build, complete) {
+    return own(build, null, complete);
+}
+
+// Whether the command ended by itself, with any exit code. If it could not
+// start or crashed, its result says nothing about what it was asked.
+function ranToEnd(result) {
+    return result.exitStatus === 0;
+}
+
+// The exit code of a result as a number, -1 when the command didn't run to its end.
+function exitCode(result) {
+    return ranToEnd(result) ? result.exitCode : -1;
+}
+
+function outputText(stream) {
+    return stream ? String(stream.text || "") : "";
+}
+
 function collectingChild() {
     if (childComponent === null)
         childComponent = Qt.createComponent(Qt.resolvedUrl("OwnedProcessChild.qml"));
@@ -73,6 +94,20 @@ function statusChild() {
 }
 
 function start(parent, command, input, childFor, complete) {
+    return own(function () {
+        if (!command || command.length === 0 || !command[0])
+            return null;
+        const component = childFor();
+        const child = component.createObject(parent);
+        if (!child)
+            throw new Error(component.errorString());
+        child.command = command;
+        return child;
+    }, input, complete);
+}
+
+// Owns the process that build() returns until it ends, and completes once.
+function own(build, input, complete) {
     var process = null;
     var terminal = false;
     var started = false;
@@ -84,8 +119,8 @@ function start(parent, command, input, childFor, complete) {
         terminal = true;
         var result = {
             "success": success, "error": error, "exitCode": code,
-            "exitStatus": status, "stdout": process ? String(process.stdout.text || "") : "",
-            "stderr": process ? String(process.stderr.text || "") : ""
+            "exitStatus": status, "stdout": process ? outputText(process.stdout) : "",
+            "stderr": process ? outputText(process.stderr) : ""
         };
         if (process)
             process.destroy();
@@ -93,15 +128,11 @@ function start(parent, command, input, childFor, complete) {
     }
 
     try {
-        if (!command || command.length === 0 || !command[0]) {
+        process = build();
+        if (!process) {
             finish(false, "Empty child command", null, null);
             return null;
         }
-        const component = childFor();
-        process = component.createObject(parent);
-        if (!process)
-            throw new Error(component.errorString());
-        process.command = command;
         process.stdinEnabled = input !== undefined && input !== null;
         process.started.connect(function () {
             started = true;
