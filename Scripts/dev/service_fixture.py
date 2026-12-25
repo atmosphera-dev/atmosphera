@@ -75,7 +75,8 @@ class ServiceFixture:
 
     def environment(self):
         env = dict(os.environ, HOME=str(self.work), XDG_RUNTIME_DIR=str(self.runtime), WORK=str(self.work),
-                   XDG_CACHE_HOME=str(self.work / 'cache'), PATH=f'{self.bin}:{os.environ["PATH"]}',
+                   XDG_CACHE_HOME=str(self.work / 'cache'),
+                   QML_IMPORT_PATH=str(self.work / 'modules'), PATH=f'{self.bin}:{os.environ["PATH"]}',
                    QT_QPA_PLATFORM=f'offscreen:configfile={self.screens}')
         for name in ('WAYLAND_DISPLAY', 'DISPLAY', 'NIRI_SOCKET'):
             env.pop(name, None)
