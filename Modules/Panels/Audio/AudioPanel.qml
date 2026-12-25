@@ -558,7 +558,6 @@ SmartPanel {
                         enabled: !!(appBox.nodeAudio && appBox.modelData && appBox.modelData.ready === true)
                         onMoved: function (value) {
                           if (appBox.nodeAudio && appBox.modelData && appBox.modelData.ready === true) {
-                            appBox.nodeAudio.volume = value;
                             AudioService.setPanelAppStreamVolume(appBox.modelData, value);
                           }
                         }
@@ -585,7 +584,6 @@ SmartPanel {
                         onClicked: {
                           if (appBox.nodeAudio && appBox.modelData && appBox.modelData.ready === true) {
                             var newMuted = !appBox.appMuted;
-                            appBox.nodeAudio.muted = newMuted;
                             AudioService.setPanelAppStreamMuted(appBox.modelData, newMuted);
                           }
                         }

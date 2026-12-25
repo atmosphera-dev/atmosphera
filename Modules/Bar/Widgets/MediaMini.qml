@@ -82,8 +82,6 @@ Item {
     return showArtistFirst ? (artist ? `${artist} - ${track}` : track) : (artist ? `${track} - ${artist}` : track);
   }
 
-  // SpectrumService registration for visualizer
-  readonly property string spectrumComponentId: "bar:mediamini:" + root.screen?.name + ":" + root.section + ":" + root.sectionWidgetIndex
   readonly property bool needsSpectrum: root.showVisualizer && root.visualizerType !== "" && root.visualizerType !== "none" && !root.isHidden
 
   Layout.preferredHeight: root.isVertical ? -1 : (layout?.barHeight ?? root.pluginApi.theme.getBarHeightForScreen(screenName))
@@ -91,22 +89,10 @@ Item {
   Layout.fillHeight: false
   Layout.fillWidth: false
 
-  onNeedsSpectrumChanged: {
-    if (root.needsSpectrum) {
-      SpectrumService.registerComponent(root.spectrumComponentId);
-    } else {
-      SpectrumService.unregisterComponent(root.spectrumComponentId);
-    }
-  }
-
-  Component.onCompleted: {
-    if (root.needsSpectrum) {
-      SpectrumService.registerComponent(root.spectrumComponentId);
-    }
-  }
-
-  Component.onDestruction: {
-    SpectrumService.unregisterComponent(root.spectrumComponentId);
+  SpectrumDemand {
+    label: "bar:mediamini:" + root.screenName
+    needed: root.needsSpectrum
+    view: root
   }
 
   // Layout
@@ -169,6 +155,7 @@ Item {
 
   // Context menu
   function openWidgetMenu(item) {
+    var players = [];
     root.pluginApi?.showContextMenu(item, () => {
       var items = [];
       if (hasPlayer && MediaService.canPlay) {
@@ -194,7 +181,7 @@ Item {
       }
 
       // Append available players (like in Control Center) so user can switch from the bar
-      var players = MediaService.getAvailablePlayers ? MediaService.getAvailablePlayers() : [];
+      players = MediaService.getAvailablePlayers ? MediaService.getAvailablePlayers() : [];
       if (players && players.length > 1) {
         for (var i = 0; i < players.length; i++) {
           var isCurrent = (i === MediaService.selectedPlayerIndex);
@@ -217,10 +204,7 @@ Item {
       else if (action === "next")
         MediaService.next();
       else if (action && action.indexOf("player-") === 0) {
-        var idx = parseInt(action.split("-")[1]);
-        if (!isNaN(idx)) {
-          MediaService.switchToPlayer(idx);
-        }
+        MediaService.selectPlayer(players[parseInt(action.split("-")[1])]);
       }
     });
   }

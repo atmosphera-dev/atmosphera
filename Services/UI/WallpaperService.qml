@@ -165,6 +165,19 @@ Singleton {
   // Emitted when a wallpaper changes
   signal wallpaperProcessingComplete(string screenName, string path, string cachedPath)
   // Emitted when wallpaper processing (resize/cache) is complete. cachedPath is the resized version.
+
+  // The last wallpaper each output really showed, for surfaces that open later.
+  property var _presentedWallpapers: ({})
+  onWallpaperProcessingComplete: (screenName, path, cachedPath) => {
+    _presentedWallpapers[screenName] = {
+      path,
+      cachedPath
+    };
+  }
+  function presentedWallpaper(screenName) {
+    return _presentedWallpapers[screenName] ?? null;
+  }
+
   signal wallpaperDirectoryChanged(string screenName, string directory)
   // Emitted when a monitor's directory changes
   signal wallpaperListChanged(string screenName, int count)

@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/TerminalRegistryData.js" as TerminalRegistryData
 import qs.Commons
 
 Singleton {
@@ -37,58 +38,36 @@ Singleton {
   }
 
   function loadTerminals() {
-    var merged = {};
-    try {
-      var bundledText = bundledView.text();
-      if (bundledText && bundledText.trim() !== "") {
-        Object.assign(merged, JSON.parse(bundledText));
-      }
-    } catch (e) {
-      Logger.w("TerminalRegistry", "Failed to parse bundled terminals.json:", e);
-    }
-    try {
-      var userText = userView.text();
-      if (userText && userText.trim() !== "") {
-        Object.assign(merged, JSON.parse(userText));
-      }
-    } catch (e) {
-      Logger.w("TerminalRegistry", "Failed to parse user terminals.json:", e);
-    }
-    terminals = merged;
-    Logger.d("TerminalRegistry", "Loaded", Object.keys(merged).length, "terminal definitions");
+    terminals = TerminalRegistryData.merge([_read("bundled", bundledView.text()), _read("user", userView.text())]);
+    Logger.d("TerminalRegistry", "Loaded", Object.keys(terminals).length, "terminal definitions");
+  }
+
+  function _read(source, text) {
+    const file = TerminalRegistryData.read(text);
+    if (file.problems.length > 0)
+      Logger.w("TerminalRegistry", "Ignored", file.problems.length, "bad entries in the", source, "terminals.json:", file.problems.join(", "));
+    return file.entries;
+  }
+
+  function hasTerminal(appId) {
+    return TerminalRegistryData.has(root.terminals, appId);
   }
 
   // Get default run flags for a terminal (prefill for the params field).
   // Returns [] for unknown appIds — callers don't need a separate membership check.
   function defaultRunArgs(appId) {
-    if (!appId || !(appId in root.terminals))
-      return [];
-    return root.terminals[appId].runArgs || [];
+    return TerminalRegistryData.runArgs(root.terminals, appId);
   }
 
   // Get the native working-directory flag for a terminal (e.g. "--directory" for kitty).
   // Returns "" for terminals without native support (xterm, st, etc.).
   function workingDirectoryArg(appId) {
-    if (!appId || !(appId in root.terminals))
-      return "";
-    return root.terminals[appId].workingDirectoryArg || "";
+    return TerminalRegistryData.workingDirectoryArg(root.terminals, appId);
   }
 
   // Get list of terminals that are actually installed on the system.
   // Each result: { id (desktop-entry key), name }
   function getInstalledTerminals() {
-    var result = [];
-    for (var key in root.terminals) {
-      if (typeof DesktopEntries !== "undefined" && DesktopEntries.byId && DesktopEntries.byId(key)) {
-        result.push({
-                      "id": key,
-                      "name": root.terminals[key].name || key
-                    });
-      }
-    }
-    result.sort(function (a, b) {
-      return a.name.localeCompare(b.name);
-    });
-    return result;
+    return TerminalRegistryData.installed(root.terminals, id => !!DesktopEntries.byId(id));
   }
 }
