@@ -30,6 +30,7 @@ ShellRoot {
                                   sink: AudioService.sink?.id ?? -1,
                                   source: AudioService.source?.id ?? -1,
                                   volume: AudioService.volume,
+                                  muted: AudioService.muted,
                                   inputVolume: AudioService.inputVolume,
                                   outputBusy: AudioService.isSettingOutputVolume,
                                   inputBusy: AudioService.isSettingInputVolume,
@@ -38,11 +39,21 @@ ShellRoot {
                                 });
         }
 
-        function setOutput(device: int, level: real): void {
-          AudioService.setDeviceVolume(level, device);
+        // The setters' answer: "false" for a change that was refused.
+        function setOutput(device: int, level: real): string {
+          return String(AudioService.setDeviceVolume(level, device));
         }
-        function setInput(device: int, level: real): void {
-          AudioService.setDeviceInputVolume(level, device);
+        function setInput(device: int, level: real): string {
+          return String(AudioService.setDeviceInputVolume(level, device));
+        }
+        function setDefaultOutput(level: real): string {
+          return String(AudioService.setVolume(level));
+        }
+        function muteOutput(muted: bool): string {
+          return String(AudioService.setOutputMuted(muted));
+        }
+        function increaseOutput(): void {
+          AudioService.increaseVolume();
         }
         function refreshOutput(): void {
           AudioService.refreshWpctlOutputState();

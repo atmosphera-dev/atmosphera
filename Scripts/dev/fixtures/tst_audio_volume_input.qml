@@ -61,14 +61,54 @@ Item {
       compare(control.reconcile(null, 12, 0.3), null);
     }
 
-    function test_command_addresses_the_captured_node() {
-      const output = WpctlVolume.command(42, "@DEFAULT_AUDIO_SINK@", 0.65);
-      const input = WpctlVolume.command(68, "@DEFAULT_AUDIO_SOURCE@", 0.35);
-      const shortcut = WpctlVolume.command(-1, "@DEFAULT_AUDIO_SINK@", 0.7);
-      compare(output[2], 'wpctl set-mute "$1" 0 && wpctl set-volume "$1" "$2"');
-      compare(output.slice(4), ["42", "65%"]);
-      compare(input.slice(4), ["68", "35%"]);
-      compare(shortcut.slice(4), ["@DEFAULT_AUDIO_SINK@", "70%"]);
+    function test_commands_name_the_captured_device() {
+      compare(WpctlVolume.commands("42", {
+                                     volume: 0.65,
+                                     muted: false
+                                   }), [["wpctl", "set-mute", "42", "0"], ["wpctl", "set-volume", "42", "65%"]]);
+      compare(WpctlVolume.commands("@DEFAULT_AUDIO_SOURCE@", {
+                                     muted: true
+                                   }), [["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "1"]]);
+      compare(WpctlVolume.commands("42", {}), []);
+    }
+
+    function test_later_change_wins_field_by_field() {
+      compare(WpctlVolume.mergeChange(null, {
+                                        volume: 0.4
+                                      }), {
+                volume: 0.4,
+                muted: false
+              });
+      compare(WpctlVolume.mergeChange({
+                                        volume: 0.4,
+                                        muted: false
+                                      }, {
+                                        muted: true
+                                      }), {
+                volume: 0.4,
+                muted: true
+              });
+      compare(WpctlVolume.mergeChange({
+                                        muted: true
+                                      }, {
+                                        volume: 0.7
+                                      }), {
+                volume: 0.7,
+                muted: false
+              });
+    }
+
+    function test_level_is_parsed_or_unknown() {
+      compare(WpctlVolume.parseLevel("Volume: 0.40 [MUTED]\n"), {
+                volume: 0.4,
+                muted: true
+              });
+      compare(WpctlVolume.parseLevel("Volume: 1.00"), {
+                volume: 1,
+                muted: false
+              });
+      compare(WpctlVolume.parseLevel("Translate ID error"), null);
+      compare(WpctlVolume.parseLevel(undefined), null);
     }
 
     function test_backend_updates_do_not_arm_or_write() {

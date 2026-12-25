@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -12,6 +13,8 @@ import unittest
 
 
 SOURCE = Path(__file__).resolve().parents[2]
+# A busy machine may answer late; this only ends a wait for something that never comes.
+PATIENCE = 60
 
 
 class AudioWrites(unittest.TestCase):
@@ -32,7 +35,7 @@ class AudioWrites(unittest.TestCase):
                 process.wait()
 
     def wait_for(self, predicate, condition):
-        deadline = time.monotonic() + 12
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline:
             if predicate():
                 return
@@ -44,7 +47,7 @@ class AudioWrites(unittest.TestCase):
 
     def call(self, *args):
         result = subprocess.run(['qs', '--no-color', 'ipc', '-p', self.probe, 'call', 'audioWriteTest', *map(str, args)],
-                                env=self.env, capture_output=True, text=True, timeout=4)
+                                env=self.env, capture_output=True, text=True, timeout=PATIENCE)
         return result.stdout.strip() if result.returncode == 0 else ''
 
     def state(self):
@@ -73,7 +76,7 @@ class AudioWrites(unittest.TestCase):
         subprocess.run(['/usr/bin/wpctl', 'set-default', str(node)], env=self.env,
                        capture_output=True, check=True, timeout=4)
 
-    def test_node_target_readback_and_failed_launch(self):
+    def setUp(self):
         self.root = root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         shell = root / 'shell'
         shutil.copytree(SOURCE, shell, symlinks=True,
@@ -100,6 +103,11 @@ class AudioWrites(unittest.TestCase):
         wrapper.write_text(
             '#!/bin/sh\n'
             'printf "%s\\n" "$*" >> "$AUDIO_TEST_STATE/calls"\n'
+            'if [ "$1" = set-mute ] && [ -f "$AUDIO_TEST_STATE/stall" ]; then\n'
+            '  rm "$AUDIO_TEST_STATE/stall"\n'
+            '  echo $$ > "$AUDIO_TEST_STATE/stalled"\n'
+            '  exec sleep 600\n'
+            'fi\n'
             'if [ "$1" = get-volume ] && [ -f "$AUDIO_TEST_STATE/hold" ]; then\n'
             '  rm "$AUDIO_TEST_STATE/hold"\n'
             '  value=$(/usr/bin/wpctl "$@") || exit $?\n'
@@ -110,6 +118,7 @@ class AudioWrites(unittest.TestCase):
             '  if [ "$1" = set-mute ] && [ -f "$AUDIO_TEST_STATE/hold-write" ]; then\n'
             '    touch "$AUDIO_TEST_STATE/write-held"\n'
             '    while [ ! -e "$AUDIO_TEST_STATE/write-resume" ]; do sleep 0.03; done\n'
+            '    if [ -f "$AUDIO_TEST_STATE/refuse" ]; then exit 1; fi\n'
             '  fi\n'
             '  exec /usr/bin/wpctl "$@"\n'
             'fi\n')
@@ -144,22 +153,34 @@ class AudioWrites(unittest.TestCase):
         self.wait_for(lambda: (state := self.state()).get('available') and state['sink'] >= 0, 'ready sink')
         sink, second_sink = self.node('filechooser-null'), self.node('audio-test-second-sink')
         source = self.node('audio-test-source')
+        self.devices = sink, second_sink, source
         self.set_default(sink)
         self.set_default(source)
         self.wait_for(lambda: (state := self.state()).get('source') == source and state['sink'] == sink,
                       'selected fixtures are the default devices')
-
         self.call('setOutput', sink, 0.3)
         self.wait_for(lambda: self.level(sink) == 0.3 and not self.state()['outputBusy'], 'initial output write')
+
+    def reads(self, device):
+        return (self.root / 'calls').read_text().splitlines().count(f'get-volume {device}')
+
+    def muted(self, device):
+        result = subprocess.run(['/usr/bin/wpctl', 'get-volume', str(device)], env=self.env,
+                                capture_output=True, text=True, check=True, timeout=4)
+        return 'MUTED' in result.stdout
+
+    def test_node_target_readback_and_failed_launch(self):
+        root = self.root
+        sink, second_sink, source = self.devices
         (root / 'hold').touch()
         self.call('refreshOutput')
         self.wait_for(lambda: (root / 'captured').exists(), 'prior volume read captured')
         position = len(self.state()['changes'])
         self.call('setOutput', sink, 0.64)
         self.wait_for(lambda: self.level(sink) == 0.64 and not self.state()['outputBusy'], 'targeted output write')
-        read_count = (root / 'calls').read_text().count('get-volume @DEFAULT_AUDIO_SINK@')
+        read_count = self.reads(sink)
         (root / 'resume').touch()
-        self.wait_for(lambda: (root / 'calls').read_text().count('get-volume @DEFAULT_AUDIO_SINK@') > read_count,
+        self.wait_for(lambda: self.reads(sink) > read_count,
                       'fresh output read after discarding old capture')
         self.assertNotIn(0.3, self.state()['changes'][position:])
         self.call('setInput', source, 0.71)
@@ -167,16 +188,16 @@ class AudioWrites(unittest.TestCase):
         self.assertIn(f'set-volume {sink} 64%', (root / 'calls').read_text())
         self.assertIn(f'set-volume {source} 71%', (root / 'calls').read_text())
 
-        invalid_shell = root / 'bin/sh'
-        invalid_shell.write_text('#!/missing-audio-test-interpreter\n')
-        invalid_shell.chmod(0o700)
+        # Without a working wpctl the change still arrives, through PipeWire.
+        wrapper = root / 'bin/wpctl'
+        working = wrapper.read_text()
+        wrapper.write_text('#!/missing-audio-test-interpreter\n')
         self.call('setOutput', sink, 0.75)
-        self.wait_for(lambda: not self.state()['outputBusy'], 'failed output launch cleared busy')
+        self.wait_for(lambda: self.level(sink) == 0.75 and not self.state()['outputBusy'], 'failed output launch')
         self.call('setInput', source, 0.63)
-        self.wait_for(lambda: not self.state()['inputBusy'], 'failed input launch cleared busy')
-        self.wait_for(lambda: (root / 'qs.log').read_text().count('Process failed to start') == 2,
-                      'both commands hit the real failed-start path')
-        invalid_shell.unlink()
+        self.wait_for(lambda: self.level(source) == 0.63 and not self.state()['inputBusy'], 'failed input launch')
+        self.assertIn('Process failed to start', (root / 'qs.log').read_text())
+        wrapper.write_text(working)
         self.call('setOutput', sink, 0.52)
         self.wait_for(lambda: self.level(sink) == 0.52, 'next output write after launch failure')
         self.call('setInput', source, 0.59)
@@ -191,6 +212,63 @@ class AudioWrites(unittest.TestCase):
         (root / 'write-resume').touch()
         self.wait_for(lambda: self.level(sink) == 0.48 and not self.state()['outputBusy'], 'admitted write stayed on its original node')
         self.assertEqual(self.level(second_sink), other_level)
+
+    def test_changes_made_during_a_write_are_delivered(self):
+        sink = self.devices[0]
+        (self.root / 'hold-write').touch()
+        self.call('setOutput', sink, 0.4)
+        self.wait_for(lambda: (self.root / 'write-held').exists(), 'first write held')
+        for level in (0.5, 0.6, 0.7):
+            self.assertEqual(self.call('setDefaultOutput', level), 'true')
+        self.call('increaseOutput')
+        self.assertEqual(self.call('muteOutput', 'true'), 'true')
+        wanted = self.state()['volume']
+        self.assertGreater(wanted, 0.7)
+        (self.root / 'write-resume').touch()
+        self.wait_for(lambda: self.level(sink) == round(wanted, 2) and self.muted(sink)
+                      and not self.state()['outputBusy'], 'newest volume and mute reached the device')
+        # What was replaced while waiting is not played through.
+        self.assertNotIn(f'set-volume {sink} 50%', (self.root / 'calls').read_text())
+        self.assertNotIn(f'set-volume {sink} 60%', (self.root / 'calls').read_text())
+
+    def end_stalled(self):
+        try:
+            os.kill(int((self.root / 'stalled').read_text()), signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+    def test_a_stalled_command_is_stopped_and_the_newest_change_sent(self):
+        sink = self.devices[0]
+        (self.root / 'stall').touch()
+        self.call('setOutput', sink, 0.4)
+        self.wait_for(lambda: (self.root / 'stalled').exists()
+                      and (self.root / 'stalled').read_text().strip(), 'write stalled')
+        self.addCleanup(self.end_stalled)
+        self.call('setOutput', sink, 0.55)
+        self.call('setOutput', sink, 0.65)
+        self.wait_for(lambda: self.level(sink) == 0.65 and not self.state()['outputBusy'], 'newest change after a stall')
+        stalled = (self.root / 'stalled').read_text().strip()
+        self.assertFalse(Path('/proc', stalled).exists(), 'the stalled wpctl is still running')
+
+    def test_a_refused_change_is_reported(self):
+        sink, second_sink, _source = self.devices
+        self.assertEqual(self.call('setOutput', second_sink, 0.9), 'false')
+        self.assertEqual(self.state()['volume'], 0.3)
+        # wpctl refuses after the default device changed: the change still belongs
+        # to the old device, and the new one neither gets nor shows it.
+        other_level = self.level(second_sink)
+        (self.root / 'hold-write').touch()
+        self.assertEqual(self.call('setDefaultOutput', 0.8), 'true')
+        self.wait_for(lambda: (self.root / 'write-held').exists(), 'write held')
+        self.set_default(second_sink)
+        self.wait_for(lambda: self.state()['sink'] == second_sink, 'default changed during the write')
+        (self.root / 'refuse').touch()
+        (self.root / 'write-resume').touch()
+        self.wait_for(lambda: self.level(sink) == 0.8 and not self.state()['outputBusy'],
+                      'refused change went through PipeWire to its own device')
+        self.wait_for(lambda: self.state()['volume'] == other_level, 'the new device shows its own volume')
+        self.assertEqual(self.level(second_sink), other_level)
+        self.assertRegex((self.root / 'qs.log').read_text(), 'wpctl did not change the default output')
 
 
 if __name__ == '__main__':
