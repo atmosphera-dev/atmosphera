@@ -5,6 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Wayland
+import "../../../Helpers/NotificationIntents.js" as NotificationIntents
 import qs.Commons
 import qs.Modules.Bar.Extras
 import qs.Services.System
@@ -51,9 +52,7 @@ AtmoIconButton {
     var count = 0;
     var model = NotificationService.historyModel;
     for (var i = 0; i < model.count; i++) {
-      var item = model.get(i);
-      var ts = item.timestamp instanceof Date ? item.timestamp.getTime() : item.timestamp;
-      if (ts > since)
+      if (NotificationIntents.isUnread(model.get(i).timestamp, since))
         count++;
     }
     return count;

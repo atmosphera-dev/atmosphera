@@ -47,6 +47,8 @@ Singleton {
   property var popupState: ({})
   property var quickshellIdToInternalId: ({})
   property int admissionSerial: 0
+  // Accepted history removals waiting for their row's exit animation, by ID.
+  property var pendingRemovals: ({})
 
   // Rate limiting for notification sounds (minimum 100ms between sounds)
   property var lastSoundTime: 0
@@ -118,6 +120,14 @@ Singleton {
       function onHintsChanged() {
         root.updateNotificationFromObject(targetDataId);
       }
+    }
+  }
+
+  Component {
+    id: historyRemovalComponent
+    Timer {
+      required property string notificationId
+      onTriggered: root.finishHistoryRemoval(this)
     }
   }
 
@@ -893,7 +903,8 @@ Singleton {
   }
 
     function updateLastSeenTs() {
-    root.lastSeenTs = Time.timestamp * 1000;
+    // The clock admission uses; Time.timestamp is a once-per-second sample.
+    root.lastSeenTs = Date.now();
     saveState();
   }
 
@@ -1174,7 +1185,50 @@ Singleton {
     return false;
   }
 
+    function hasHistory(id) {
+    if (popupState[id]?.historyWanted)
+    return true;
+    for (var i = 0; i < historyModel.count; i++) {
+    if (historyModel.get(i).id === id)
+    return true;
+  }
+    return false;
+  }
+
+    // The service owns an accepted removal, so filtering, closing or destroying
+    // the row that asked for it cannot take it back.
+    function requestHistoryRemoval(id, delayMs) {
+    if (pendingRemovals[id])
+    return true;
+    if (!hasHistory(id))
+    return false;
+    if (!(delayMs > 0))
+    return removeFromHistory(id);
+    const removal = historyRemovalComponent.createObject(root, {
+    notificationId: id,
+    interval: delayMs
+  });
+    pendingRemovals[id] = removal;
+    removal.start();
+    return true;
+  }
+
+    function settleHistoryRemoval(id) {
+    const removal = pendingRemovals[id];
+    if (!removal)
+    return;
+    delete pendingRemovals[id];
+    removal.stop();
+    removal.destroy();
+  }
+
+    function finishHistoryRemoval(removal) {
+    if (pendingRemovals[removal.notificationId] === removal)
+    removeFromHistory(removal.notificationId);
+  }
+
     function removeFromHistory(notificationId) {
+    settleHistoryRemoval(notificationId);
     const entry = popupState[notificationId];
     const pending = !!entry?.historyWanted;
     if (entry)
@@ -1211,6 +1265,8 @@ Singleton {
     // committed history still holds its bytes until this clear is saved.
     if (!historyLoaded)
     historyClearedBeforeLoad = true;
+    for (const id in pendingRemovals)
+    settleHistoryRemoval(id);
     for (const id in popupState) {
     popupState[id].historyWanted = false;
     releaseUnusedImages(popupState[id]);

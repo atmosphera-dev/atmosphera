@@ -18,7 +18,7 @@ from fixtures.event_session import private_session
 from plugin_core_probe import copy_shell_tree
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures/notifications"
-CASES = ("units", "actions")
+CASES = ("units", "actions", "intents")
 FAILURES = ("NOTIFICATION_FAIL", "Binding loop detected")
 
 
@@ -41,6 +41,8 @@ def run_case(name, source, output, session):
         env.update(session, XDG_RUNTIME_DIR=str(runtime), QT_FORCE_STDERR_LOGGING="1",
                    DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime / 'bus'}",
                    ATMOSPHERA_CONFIG_DIR=f"{config}/", ATMOSPHERA_SETTINGS_FILE=str(config / "settings.json"))
+        if name == "units":
+            env["TZ"] = "America/New_York"
         command = private_session(runtime, ["qs", "--no-color", "-n", "-p", str(shell / f"{name}.qml")])
         with (output / f"{name}.log").open("w") as log:
             result = subprocess.run(["timeout", "--kill-after=5s", "60s", *command], env=env,
