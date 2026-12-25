@@ -356,6 +356,36 @@ workspaces and window management.
 
 ---
 
+## macOS-style shortcuts
+
+Choose **macOS** in the setup wizard or in Settings > General > Shortcuts. Three
+layers work together, because none of them can do the whole job:
+
+| Layer | Runs as | What it does |
+|---|---|---|
+| keyd (optional) | root | Swaps Alt and Super on the built-in keyboard, also on a text console. It doesn't know which application has the focus. |
+| xremap | you | Turns shortcuts into what the focused application expects: Cmd+C is Ctrl+Shift+C in a terminal and leaves the real Ctrl+C alone. On niri it also moves between columns and workspaces with Ctrl+arrows. |
+| niri | you | Window management, launcher and special characters. |
+
+- **keyd:** `sudo systemctl enable --now keyd`. A keyboard that already has Cmd
+  next to the space bar doesn't need it. After a manual install, first create its
+  files with `sudo atmosphera bindings apply-keyd macos`.
+- **xremap:** install it with niri support (AUR: `xremap-niri-bin`) and add
+  yourself to the `input` group with `sudo usermod -aG input "$USER"`. Restart the
+  computer afterwards: logging out isn't always enough. Atmosphera starts and
+  stops xremap itself, so there is no service to enable.
+
+> **The `input` group is a security tradeoff.** Every program you run can then
+> read all keys you type, including passwords in other windows, and can type for
+> you. Wayland normally prevents that. The macOS style needs xremap, and xremap
+> needs the group, so choose this style only if you accept that.
+
+An update doesn't replace the shortcut files in your profile. To get new
+shortcuts, choose macOS again or run `atmosphera bindings apply`; this overwrites
+your changes to those files. More detail: [Bindings](Bindings/README.md).
+
+---
+
 ## Input methods and session helpers
 
 **Atmosphera manages fcitx5** is on by default in Settings > General >
