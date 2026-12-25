@@ -7,14 +7,14 @@
 # system-wide — this is the session-level belt-and-braces duplicate,
 # device-scoped so it's inert once keyd holds the grab):
 #   Physical Alt  (next to Space) → Super  (WM actions / macOS Cmd position)
-#   Physical Win/Super (left of Alt) → Alt  (Option/word nav)
+#   Physical Win/Super (left of Alt) → Alt  (Option)
 #   Physical Ctrl (corner)        → Ctrl   (unchanged — terminals/readline
 #                                          rely on decades of Ctrl habits)
 #
 # So in niri binds (logical, post-remap):
 #   Super+ → WM actions / app actions (Save, Find, Paste) — press physical Alt
 #   Ctrl+  → terminal/readline                          — press corner Ctrl
-#   Alt+   → Option actions (word nav)                  — press physical Win
+#   Alt+   → Option actions                             — press physical Win
 #
 # Key name reference:
 #   https://github.com/emberian/evdev/blob/master/src/scancodes.rs
@@ -45,21 +45,13 @@ keymap:
       Super-Up: Ctrl-Home
       Super-Down: Ctrl-End
 
-  # Word navigation: Option+arrows (physical Win+arrows) → Ctrl+arrows
-  - name: Word navigation
-    remap:
-      Alt-Left: Ctrl-Left
-      Alt-Right: Ctrl-Right
-      Alt-Shift-Left: Ctrl-Shift-Left
-      Alt-Shift-Right: Ctrl-Shift-Right
-
   # Specific application maps come first: xremap applies the FIRST matching
   # keymap, so terminal-scoped copy/paste must precede the generic Mac one.
   # Terminal copy/paste: Cmd+C/V/X → Ctrl+Shift+C/V/X (terminal convention).
   # Real Ctrl (corner key) passes through untouched (SIGINT/readline).
   - name: Terminal copy-paste
     application:
-      only: ["/ghostty/", "/alacritty/", "/kitty/", "/wezterm/", "/foot/"]
+      only: ["/ghostty/", "/[Aa]lacritty/", "/kitty/", "/wezterm/", "/foot/"]
     remap:
       Super-c: Ctrl-Shift-c
       Super-v: Ctrl-Shift-v
@@ -74,10 +66,51 @@ keymap:
       Super-V: Shift_L-Insert
       Super-X: Ctrl_L-X
 
-  # GUI App Actions (non-terminal, non-Zed): Cmd+S/Z/A/G
+  # Browser tabs and windows: Cmd+T/W/N and friends. Exact app IDs, the ones
+  # Bindings/close-tab-or-window knows as tabbed: Ctrl+W goes through that
+  # script, which closes the whole window of an app it doesn't know.
+  - name: Browser tabs and windows
+    application:
+      only:
+        - "/^firefox$/"
+        - "org.mozilla.firefox"
+        - "/^firefoxdeveloperedition$/"
+        - "org.mozilla.firefoxdeveloperedition"
+        - "/^chromium$/"
+        - "/^google-chrome$/"
+        - "/^zen$/"
+        - "org.zen_browser.zen"
+        - "/^brave-browser$/"
+        - "/^thorium$/"
+        - "/^vivaldi$/"
+        - "/^edge$/"
+        - "/^microsoft-edge$/"
+    remap:
+      Super-T: Ctrl-T
+      Super-Shift-T: Ctrl-Shift-T
+      Super-W: Ctrl-W
+      Super-Shift-LeftBrace: Ctrl-PageUp
+      Super-Shift-RightBrace: Ctrl-PageDown
+      Super-N: Ctrl-N
+      # Private window in Chromium browsers; Firefox reopens a closed window.
+      Super-Shift-N: Ctrl-Shift-N
+
+  - name: Firefox private window
+    application:
+      only:
+        - "/^firefox$/"
+        - "org.mozilla.firefox"
+        - "/^firefoxdeveloperedition$/"
+        - "org.mozilla.firefoxdeveloperedition"
+        - "/^zen$/"
+        - "org.zen_browser.zen"
+    remap:
+      Super-Shift-P: Ctrl-Shift-P
+
+  # GUI App Actions (non-terminal, non-Zed): Cmd+S/Z/A/G, and Cmd+R to reload
   - name: GUI App Actions
     application:
-      not: ["/ghostty/", "/alacritty/", "/kitty/", "/wezterm/", "/foot/", "/zed/"]
+      not: ["/ghostty/", "/[Aa]lacritty/", "/kitty/", "/wezterm/", "/foot/", "/zed/"]
     remap:
       Super-S: Ctrl-S
       Super-Z: Ctrl-Z
@@ -85,3 +118,4 @@ keymap:
       Super-A: Ctrl-A
       Super-G: Ctrl-G
       Super-Shift-G: Ctrl-Shift-G
+      Super-R: Ctrl-R

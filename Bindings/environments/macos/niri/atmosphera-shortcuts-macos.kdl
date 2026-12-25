@@ -2,7 +2,7 @@
 // With the Mac Layout Modmap (2-way Alt↔Super swap; keyd owns it system-wide,
 // xremap carries a device-scoped duplicate as session fallback):
 //   Physical Alt  (next to Space) → Super  (WM actions / macOS Cmd position)
-//   Physical Win/Super (left of Alt) → Alt  (Option/word nav)
+//   Physical Win/Super (left of Alt) → Alt  (Option)
 //   Physical Ctrl (corner)        → Ctrl   (unchanged — terminals/readline)
 //
 // So in niri binds:
@@ -105,6 +105,10 @@ binds {
     Super+Left  { focus-column-left; }
     Super+Right { focus-column-right; }
 
+    // Ctrl+Left/Right → column and Ctrl+Up/Down → workspace come from xremap
+    // (atmosphera-xremap-niri.yml). It also turns the Super+arrows above into
+    // Home/End and so on, so they reach niri only while xremap isn't running.
+
     // Alt augments: same chords + Alt → move window/column instead of focus
     Super+Alt+Up    { move-column-to-workspace-up; }
     Super+Alt+Down  { move-column-to-workspace-down; }
@@ -159,8 +163,6 @@ binds {
     //   Super+Right → End          (end of line)
     //   Super+Up    → Ctrl+Home    (beginning of document)
     //   Super+Down  → Ctrl+End     (end of document)
-    //   Alt+Left    → Ctrl+Left    (previous word)
-    //   Alt+Right   → Ctrl+Right   (next word)
 
     // ═══════════════════════════════════════════════════
     // Text Editing — macOS clipboard & formatting

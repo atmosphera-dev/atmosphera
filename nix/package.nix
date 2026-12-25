@@ -42,6 +42,7 @@
   util-linux,
   systemd,
   hyprland,
+  niri,
   xremap,
   wget,
   python3,
@@ -91,6 +92,8 @@ let
   # Only the two workload units resolve the direct Hyprland instance. Give
   # those units the packaged CLI, not the desktop's ambient PATH.
   directHelperPath = lib.makeBinPath [ systemd hyprland ];
+  # The macOS maps focus columns and workspaces through `niri msg`.
+  xremapPath = lib.makeBinPath [ systemd hyprland niri ];
 
   giTypelibPath = lib.makeSearchPath "lib/girepository-1.0" [
     evolution-data-server
@@ -160,8 +163,10 @@ stdenvNoCC.mkDerivation {
       substituteInPlace "$unitFile" \
         --replace-fail '/usr/bin/env python3 -B /etc/xdg/quickshell/atmosphera/Scripts/python/src/session/session-helpers.py' "${sessionHelperCommand}"
       case "$unit" in
-        atmosphera-fcitx5.service|xremap-atmosphera.service)
+        atmosphera-fcitx5.service)
           printf '\nEnvironment=PATH=${directHelperPath}\n' >> "$unitFile" ;;
+        xremap-atmosphera.service)
+          printf '\nEnvironment=PATH=${xremapPath}\n' >> "$unitFile" ;;
         */50-atmosphera.conf)
           substituteInPlace "$unitFile" --replace-fail ' xdg-autostart' " xdg-autostart --quickshell $out/libexec/atmosphera-settings-query"
           printf '\nEnvironment=PATH=${sessionHelperPath}\n' >> "$unitFile" ;;

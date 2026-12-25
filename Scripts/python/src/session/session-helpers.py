@@ -22,12 +22,21 @@ def allow_xdg_autostart(quickshell='qs'):
         return True
 
 
+def xremap_configs(profile):
+    """The deployed maps for this session: the shared ones, and on niri its own too. Empty without the shared ones."""
+    directory = Path(profile.paths.config_home) / 'xremap'
+    shared, niri = directory / 'atmosphera-xremap.yml', directory / 'atmosphera-xremap-niri.yml'
+    if not shared.is_file():
+        return []
+    return [shared, niri] if profile.request.compositor.name == 'niri' and niri.is_file() else [shared]
+
+
 def exec_xremap(executable):
     profile = session_profile()
     env = helper_environment(profile, os.environ)
-    config = Path(profile.paths.config_home) / 'xremap/atmosphera-xremap.yml'
-    if config.is_file():
-        os.execve(executable, [executable, '--watch=device', '--watch=config', os.fspath(config)], env)
+    configs = xremap_configs(profile)
+    if configs:
+        os.execve(executable, [executable, '--watch=device', '--watch=config', *map(os.fspath, configs)], env)
 
 
 def run_bindings_apply(command):

@@ -11,7 +11,9 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
-STRIPPED_SHA = 'a3b1e06429bee78bc0930b58ee09cfd18f1765d4e1bad881ad22ab964d6ca40c'
+STRIPPED_SHA = '7c00b71417ef3182d4671622abec520ad4ace67f091b321856371867ab7b7b31'
+EARLIER_SHAS = ('1a6c4aeda09bc15264c7a4c2eb031659bbb100e79d686c9510dd50234a7fdb35',
+                'a3b1e06429bee78bc0930b58ee09cfd18f1765d4e1bad881ad22ab964d6ca40c')
 
 
 class SessionQmlTests(unittest.TestCase):
@@ -31,7 +33,7 @@ class SessionQmlTests(unittest.TestCase):
         for name in ('Commons/SettingsPaths.qml', 'Services/Session/SessionHelpers.qml', 'Services/Compositor/NiriSessionInit.qml',
                      'Services/Compositor/NiriIpcStatus.qml', 'Services/Keyboard/InputMethodBinds.qml',
                      'Helpers/OwnedProcess.js', 'Helpers/OwnedProcessChild.qml', 'Helpers/OwnedProcessStream.qml',
-                     'Helpers/CompositorEnvironment.js',
+                     'Helpers/CompositorEnvironment.js', 'Helpers/InputBindReceipts.js',
                      'Scripts/python/src/niri', 'Scripts/python/src/settings_profile.py',
                      'Scripts/python/src/session/helper_session.py', 'Configs/niri/atmosphera.kdl'):
             source = ROOT / name
@@ -161,6 +163,15 @@ exec /usr/bin/rm "$@"
         self.write('config/niri/atmosphera-i18n.kdl', original)
         self.write('config/fail-remove', '')
         self.run_probe('migration', niri=True)
+
+    def test_shipped_layer_does_not_repeat_and_every_version_is_known(self):
+        shipped = (ROOT / 'Configs/niri/atmosphera-i18n.kdl').read_text()
+        binds = [line for line in shipped.splitlines() if line.endswith('{') and '+' in line]
+        self.assertEqual([line.split()[:2] for line in binds], [['Alt+Space', 'repeat=false'], ['Ctrl+Space', 'repeat=false']])
+        # A version the service doesn't know would be kept as a hand-edited file.
+        service = (ROOT / 'Services/Keyboard/InputMethodBinds.qml').read_text()
+        for sha in (*EARLIER_SHAS, hashlib.sha256(shipped.encode()).hexdigest()):
+            self.assertIn(f'"{sha}"', service)
 
     def test_removal_outlives_the_worker(self):
         # First the late removal fails and the include returns; then it succeeds

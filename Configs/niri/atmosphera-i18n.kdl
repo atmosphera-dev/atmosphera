@@ -6,10 +6,10 @@
 
 
 binds {
-    Alt+Space   allow-when-locked=true hotkey-overlay-title="Input method: Japanese (mozc)" {
+    Alt+Space   repeat=false allow-when-locked=true hotkey-overlay-title="Input method: Japanese (mozc)" {
         spawn "atmosphera" "ipc" "inputmethod" "toggleIM" "mozc" "US+JP";
     }
-    Ctrl+Space  allow-when-locked=true hotkey-overlay-title="Input method: Russian" {
+    Ctrl+Space  repeat=false allow-when-locked=true hotkey-overlay-title="Input method: Russian" {
         spawn "atmosphera" "ipc" "inputmethod" "toggleIM" "keyboard-ru-mac" "US+RU";
     }
 }

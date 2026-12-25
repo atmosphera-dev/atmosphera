@@ -34,7 +34,7 @@ HERE = Path(__file__).resolve().parent
 FILES = [".config/niri/config.kdl", ".config/niri/atmosphera.kdl",
          ".config/niri/atmosphera-i18n.kdl", ".config/niri/atmosphera-session.kdl",
          ".config/niri/atmosphera-shortcuts-macos.kdl",
-         ".config/xremap/atmosphera-xremap.yml", ".config/zed/keymap.json",
+         ".config/xremap/atmosphera-xremap.yml", ".config/xremap/atmosphera-xremap-niri.yml", ".config/zed/keymap.json",
           ".config/zed/keymap.json.pre-atmosphera", "/etc/keyd/atmosphera"]
 
 MIB = 1024 * 1024
