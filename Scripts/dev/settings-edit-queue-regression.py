@@ -56,6 +56,12 @@ UNITS = '''
       same("the whole record", Screens.clearField(rows, "B"), [{op: "remove", index: 1}]);
       same("nothing to clear", Screens.clearField(rows, "C", "density"), []);
 
+      for (const output of ["eDP-1", "global", "output:global", "output:", "DP 1"]) {
+        const list = BarLists.ownList(output);
+        same("the list of " + output, [list === BarLists.SHARED, BarLists.outputOf(list)], [false, output]);
+      }
+      same("an ordinary name stays as it is", BarLists.ownList("eDP-1"), "eDP-1");
+
       const busy = {a: true, b: false};
       const store = {ready: true, info: path => path[0]};
       const later = [];
@@ -224,7 +230,7 @@ class SettingsEditQueue(unittest.TestCase):
 
     def test_units(self):
         with service_fixture('edit-queue') as fixture:
-            self.shell(fixture, UNITS, 'import "Helpers/SettingsEditQueue.js" as Queue\nimport "Helpers/ScreenOverrideEdits.js" as Screens')
+            self.shell(fixture, UNITS, 'import "Helpers/SettingsEditQueue.js" as Queue\nimport "Helpers/ScreenOverrideEdits.js" as Screens\nimport "Helpers/BarLists.js" as BarLists')
             self.assertEqual(json.loads(fixture.call('units')), [])
 
     def run_case(self, name, done):

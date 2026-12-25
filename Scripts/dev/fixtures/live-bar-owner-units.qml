@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import qs.Commons
 import qs.Scripts.dev.fixtures
+import qs.Services.Plugins
 import qs.Services.UI
 
 // BarService's records for bar windows, without real surfaces.
@@ -350,6 +351,46 @@ ShellRoot {
                   name: "position none configures no bar",
                   act: () => Settings.setScreenOverride("second", "position", "none"),
                   until: () => BarService.isBarConfigured("first") && !BarService.isBarConfigured("second") && !BarService.isBarConfigured("")
+                },
+                {
+                  name: "an output can be called global and have widgets of its own",
+                  act: () => {
+                    Settings.data.bar.widgets.left = [
+                          {
+                            id: "Clock"
+                          }
+                        ];
+                    Settings.setScreenOverride("global", "widgets", {
+                                                 left: [
+                                                   {
+                                                     id: "Clock"
+                                                   }
+                                                 ],
+                                                 center: [],
+                                                 right: []
+                                               });
+                  },
+                  until: () => Settings.hasScreenOverride("global", "widgets")
+                },
+                {
+                  name: "its widget settings are its own",
+                  act: () => BarService.updateWidgetSettings("global", "left", 0, {
+                                                               tag: "own"
+                                                             }),
+                  until: () => Settings.getBarWidgetsForScreen("global").left[0].tag === "own" && Settings.data.bar.widgets.left[0].tag === undefined,
+                  detail: () => [Settings.getBarWidgetsForScreen("global").left[0].tag, Settings.data.bar.widgets.left[0].tag]
+  },
+                {
+                  name: "and plugins find them there",
+                  until: () => {
+                    const at = output => PluginInstances.address({
+                                                                   kind: "bar",
+                                                                   list: PluginInstances.barList(output),
+                                                                   section: "left",
+                                                                   index: 0
+                                                                 })?.path.join(".");
+                    return at("global") === "bar.screenOverrides" && at("other") === "bar.widgets.left";
+                  }
                 }
                 ]);
   }

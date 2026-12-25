@@ -604,18 +604,18 @@ Singleton {
   // Capture the displayed owner before asynchronous component creation. A widget
   // type is repeatable, so its id alone cannot fence a retained row index.
   function createWidgetSettingsEditor(screenName, section, index, expectedWidgetId) {
-    function route() {
-      return Settings.getBarWidgetsForScreen(screenName) === Settings.data.bar.widgets ? "global" : screenName;
+    function sharesWidgets() {
+      return Settings.getBarWidgetsForScreen(screenName) === Settings.data.bar.widgets;
     }
-    var capturedRoute = route();
-    var ownerPath = capturedRoute === "global" ? ["bar", "widgets", section] : ["bar", "screenOverrides"];
+    const shared = sharesWidgets();
+    var ownerPath = shared ? ["bar", "widgets", section] : ["bar", "screenOverrides"];
     var commands = null;
-    if (capturedRoute === "global") {
+    if (shared) {
       commands = Settings.createRecordListEditor(ownerPath, []);
     } else {
       var monitors = Settings.data.bar.screenOverrides;
       for (var i = 0; i < monitors.length; ++i) {
-        if (monitors[i].name === capturedRoute) {
+        if (monitors[i].name === screenName) {
           commands = Settings.createRecordListEditor(ownerPath, [
                                                        {
                                                          index: i
@@ -652,7 +652,7 @@ Singleton {
     return {
       initialValue: initial,
       submit: function (fields, callback) {
-        if (route() !== capturedRoute)
+        if (sharesWidgets() !== shared)
           return fail("list-edit-conflict", callback);
         if (!fields || typeof fields !== "object" || Array.isArray(fields))
           return fail("list-edit-input", callback);
@@ -683,7 +683,7 @@ Singleton {
           }
           Settings.saveSelected([ownerPath], callback);
         }, function () {
-          return route() === capturedRoute;
+          return sharesWidgets() === shared;
         });
       },
       detach: function () {
