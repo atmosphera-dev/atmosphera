@@ -100,10 +100,10 @@ Item {
     });
   }
 
-  function migrationUnapplied() {
+  function migrationUnapplied(reason) {
     InputMethodBinds.importLegacyI18n(function (added, error) {
       const retired = root.check(added === 2 && !error, "the finished removal was not reported: " + added + " " + error);
-      root.finish(root.check(Logger.warnings.some(text => text.includes("not applied yet")), "the unapplied config was not reported: " + Logger.warnings) && retired);
+      root.finish(root.check(Logger.warnings.some(text => text.includes(reason)), "the unapplied config was not reported: " + Logger.warnings) && retired);
     });
   }
 
@@ -141,7 +141,9 @@ Item {
     else if (mode === "migration-not-started")
       root.migrationNotStarted();
     else if (mode === "migration-unapplied")
-      root.migrationUnapplied();
+      root.migrationUnapplied("not applied yet");
+    else if (mode === "migration-reinstated")
+      root.migrationUnapplied("still includes the removed atmosphera-i18n.kdl");
     else if (mode === "migration-race")
       root.migrationRace();
     else

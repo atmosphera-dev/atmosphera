@@ -98,6 +98,7 @@ Singleton {
     let publication = null;
     let restored = false;
     let problem = "";
+    let notApplied = "";
     let skipped = {};
     function finish(success, error) {
       if (terminal)
@@ -134,7 +135,7 @@ Singleton {
       else if (failure && excludeI18n && publication && !restored)
         republishSaved(failure);
       else
-        finish(committed && !failure, failure);
+        finish(committed && !failure, failure || notApplied);
     }
     // The worker ended without hearing the caller's outcome, so its files are not
     // what the caller settled on. That outcome stands: an empty error is a success
@@ -166,6 +167,8 @@ Singleton {
         problem = problem ? problem + "; " + report.message : report.message;
       } else if (report.event === "preserved") {
         Logger.w("NiriSessionInit", report.message);
+      } else if (report.event === "unapplied") {
+        notApplied = report.message;
       } else if (report.event === "restored") {
         restored = true;
         restoreActivatedConfig(report);
