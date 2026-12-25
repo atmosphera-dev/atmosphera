@@ -35,6 +35,7 @@ Helpers/LockerEvents.js
 Helpers/LockerLifecycle.js
 Helpers/LockerSettingsInput.js
 Helpers/ImageFill.js
+Helpers/MangoWindow.js
 Helpers/NiriEdgeNavigation.js
 Helpers/NiriReply.js
 Helpers/NiriStateApi.js

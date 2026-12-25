@@ -1,0 +1,99 @@
+import QtQuick
+import Quickshell
+import Mango
+import "Services/Compositor"
+
+ShellRoot {
+  id: test
+  property var results: []
+
+  Component {
+    id: backend
+    MangoServiceBackend {}
+  }
+
+  function eq(actual, expected) {
+    if (JSON.stringify(actual) !== JSON.stringify(expected))
+      throw new Error("actual=" + JSON.stringify(actual) + " expected=" + JSON.stringify(expected));
+  }
+  function run(name, body) {
+    MangoEvents.reset();
+    MangoActions.calls = [];
+    const b = backend.createObject(test);
+    try {
+      body(b);
+      results.push({name, passed: true});
+    } catch (error) {
+      results.push({name, passed: false, error: String(error)});
+    }
+    b.destroy();
+  }
+  function client(id, monitor, tags, focused) {
+    return {id, title: "w" + id, appid: "app", monitor, tags, is_focused: !!focused};
+  }
+  function monitor(name, activeTag, active) {
+    return {name, active: !!active, tags: [1, 2, 3, 4].map(index => ({index, is_active: index === activeTag}))};
+  }
+  // Every window as [title, output, tag], through its workspace row.
+  function places(b) {
+    const rows = [];
+    for (let i = 0; i < b.workspaces.count; i++) {
+      const row = b.workspaces.get(i);
+      rows.push({id: row.id, output: row.output, idx: row.idx});
+    }
+    return b.windows.map(window => {
+      const row = rows.find(row => row.id === window.workspaceId);
+      return [window.title, window.output, row?.output === window.output ? row.idx : null];
+    });
+  }
+
+  Component.onCompleted: Qt.callLater(() => {
+    run("an unfocused window that moved is shown where it is now", b => {
+      MangoEvents.monitorsChanged([monitor("A", 1, true), monitor("B", 2)]);
+      MangoEvents.clientsChanged([client(7, "A", [1], true), client(8, "A", [1])]);
+      eq(places(b), [["w7", "A", 1], ["w8", "A", 1]]);
+      MangoEvents.clientsChanged([client(7, "A", [1], true), client(8, "B", [3])]);
+      eq(places(b), [["w7", "A", 1], ["w8", "B", 3]]);
+      MangoEvents.clientsChanged([client(7, "A", [1], true), client(8, "B", [4])]);
+      eq(places(b), [["w7", "A", 1], ["w8", "B", 4]]);
+    });
+    run("a focused window's own tag wins over a late monitor update", b => {
+      MangoEvents.monitorsChanged([monitor("A", 1, true)]);
+      MangoEvents.clientsChanged([client(7, "A", [2], true)]);
+      eq(places(b), [["w7", "A", 2]]);
+    });
+    run("a window with several tags stays on the one it was viewed on", b => {
+      MangoEvents.monitorsChanged([monitor("A", 3, true)]);
+      MangoEvents.clientsChanged([client(7, "A", [1, 3], true)]);
+      eq(places(b), [["w7", "A", 3]]);
+      MangoEvents.clientsChanged([client(7, "A", [1, 3])]);
+      eq(places(b), [["w7", "A", 3]]);
+      MangoEvents.clientsChanged([client(7, "A", [1, 2])]);
+      eq(places(b), [["w7", "A", 1]]);
+    });
+    run("a client that stops reporting its place keeps the last one", b => {
+      MangoEvents.monitorsChanged([monitor("A", 1, true), monitor("B", 2)]);
+      MangoEvents.clientsChanged([client(7, "B", [2])]);
+      MangoEvents.clientsChanged([client(7, "", [])]);
+      eq(places(b), [["w7", "B", 2]]);
+      MangoEvents.clientsChanged([client(9, "", [])]);
+      eq(places(b), []);
+    });
+    run("a closed window is forgotten when its id is used again", b => {
+      MangoEvents.monitorsChanged([monitor("A", 1, true), monitor("B", 2)]);
+      MangoEvents.clientsChanged([client(7, "B", [2]), client(8, "A", [1])]);
+      const [closed, kept] = b.windows.map(window => window.id);
+      MangoEvents.clientsChanged([client(8, "A", [1])]);
+      MangoEvents.clientsChanged([client(7, "", []), client(8, "A", [1])]);
+      eq(places(b), [["w8", "A", 1]]);
+      MangoEvents.clientsChanged([client(7, "A", [1], true), client(8, "A", [1])]);
+      eq(b.windows[1].id, kept);
+      eq(b.windows[0].id !== closed, true);
+      eq(b.focusedWindowId, b.windows[0].id);
+      b.focusWindow(b.windows[0]);
+      eq(MangoActions.calls, [["focusWindow", 7]]);
+    });
+    console.info("MANGO_RESULT|" + JSON.stringify(results));
+    Qt.exit(0);
+  })
+}
