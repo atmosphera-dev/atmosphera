@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import "../../../Helpers/BluetoothPairing.js" as Pairing
+import "../../../Helpers/ViewportGeometry.js" as Viewport
 
 ShellRoot {
   function same(name, actual, expected) {
@@ -47,6 +48,14 @@ ShellRoot {
     same("asks consent", ["confirm", "authorize", "service", "display", "pin"].map(kind => Pairing.asksConsent(prompt(kind))), [true, true, true, false, false]);
   }
 
+  function checkPlacement() {
+    same("whole item in view", Viewport.centeredInView(100, 400, 0, 400), 150);
+    same("scrolled to the end", Viewport.centeredInView(100, 1000, 600, 400), 750);
+    same("item starts below the top", Viewport.centeredInView(100, 1000, -200, 400), 50);
+    same("too little of the item in view", Viewport.centeredInView(100, 1000, 980, 400), 900);
+    same("item shorter than the extent", Viewport.centeredInView(100, 60, 0, 400), -20);
+  }
+
   function checkServices() {
     same("known", Pairing.serviceName("0000110B-0000-1000-8000-00805f9b34fb"), "Audio Sink");
     same("unknown", Pairing.serviceName("0000ffff-0000-1000-8000-00805f9b34fb"), "0000ffff-0000-1000-8000-00805f9b34fb");
@@ -58,6 +67,7 @@ ShellRoot {
       checkParsing();
       checkAttempts();
       checkAnswers();
+      checkPlacement();
       checkServices();
       console.info("BLUETOOTH_PAIRING_UNITS: PASS");
     } catch (error) {

@@ -508,7 +508,8 @@ def qml_fixture(work):
     fixture = shell / "bluetooth-pairing-test.qml"
     shutil.copyfile(shell / "Scripts/dev/fixtures/BluetoothPairingRegression.qml", fixture)
     units = (shell / "Scripts/dev/fixtures/BluetoothPairingUnits.qml").read_text()
-    (shell / "bluetooth-pairing-units.qml").write_text(units.replace('"../../../Helpers/', '"./Helpers/', 1))
+    (shell / "bluetooth-pairing-units.qml").write_text(units.replace('"../../../Helpers/', '"./Helpers/'))
+    shutil.copyfile(shell / "Scripts/dev/fixtures/BluetoothPairingOverlay.qml", shell / "bluetooth-pairing-overlay.qml")
     for name in PROFILE:
         (work / name).mkdir(mode=0o700)
     wayland = Path(os.environ["XDG_RUNTIME_DIR"]) / os.environ["WAYLAND_DISPLAY"]
@@ -518,11 +519,11 @@ def qml_fixture(work):
                      "XDG_DATA_HOME": str(work / "data"), "XDG_STATE_HOME": str(work / "state")}
 
 
-def run_units(shell, env):
-    result = subprocess.run(["qs", "-p", str(shell / "bluetooth-pairing-units.qml"), "--no-color"], env=env,
-                            capture_output=True, text=True, timeout=30)
-    assert "BLUETOOTH_PAIRING_UNITS: PASS" in result.stdout, result.stdout + result.stderr
-    print("Bluetooth pairing units: PASS", flush=True)
+def run_fixture(shell, name, env):
+    result = subprocess.run(["qs", "-p", str(shell / f"bluetooth-pairing-{name}.qml"), "--no-color"], env=env,
+                            capture_output=True, text=True, timeout=60)
+    assert f"BLUETOOTH_PAIRING_{name.upper()}: PASS" in result.stdout, result.stdout + result.stderr
+    print(f"Bluetooth pairing {name}: PASS", flush=True)
 
 
 def run_cases(selected):
@@ -562,7 +563,8 @@ def run_cases(selected):
         fixture = profile = None
         if any(case[0].startswith("qml") for case in cases):
             fixture, profile = qml_fixture(directory)
-            run_units(fixture.parent, dict(env, **profile))
+            for name in ("units", "overlay"):
+                run_fixture(fixture.parent, name, dict(env, **profile))
         for name, status, trail in cases:
             service = MockBlueZ(bus, name)
             with tempfile.TemporaryFile(dir=work) as errors:

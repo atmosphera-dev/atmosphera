@@ -75,7 +75,9 @@ ShellRoot {
     default:
       return;
     }
-    seen.push(prompt.kind);
+    // A press right after the prompt opened does not count, so this repeats until one does.
+    if (!seen.includes(prompt.kind))
+      seen.push(prompt.kind);
     input.keyClick(Qt.Key_Return, Qt.NoModifier, -1);
   }
 

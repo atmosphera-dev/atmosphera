@@ -8,6 +8,7 @@ import Quickshell
 import Quickshell.Bluetooth
 
 import "../../../../../Helpers/BluetoothPairing.js" as BluetoothPairing
+import "../../../../../Helpers/ViewportGeometry.js" as Viewport
 import qs.Commons
 import qs.Services.Hardware
 import qs.Services.Networking
@@ -698,6 +699,8 @@ Item {
     readonly property int promptId: prompt?.id ?? 0
     readonly property bool takesCode: BluetoothPairing.takesCode(prompt)
     readonly property bool asksConsent: BluetoothPairing.asksConsent(prompt)
+    // The tab can be longer than the view that scrolls it.
+    readonly property Flickable view: enclosingFlickable(root)
     readonly property string instructions: {
       switch (prompt?.kind) {
       case "confirm":
@@ -713,9 +716,15 @@ Item {
       }
     }
 
+    // Input meant for the previous prompt must not answer this one.
+    function openPrompt() {
+      pinInput.text = "";
+      justOpened.restart();
+      Qt.callLater(focusPrompt);
+    }
+
     // Enter on a consent question must not accept it, so Cancel has the focus.
     function focusPrompt() {
-      pinInput.text = "";
       if (!visible)
         return;
       if (takesCode)
@@ -725,9 +734,23 @@ Item {
     }
 
     function submitAnswer() {
-      if (!visible || (takesCode && pinInput.text.length === 0))
+      if (!visible || (takesCode ? pinInput.text.length === 0 : justOpened.running))
         return;
       BluetoothService.answerPairing(promptId, true, pinInput.text);
+    }
+
+    function enclosingFlickable(item) {
+      let ancestor = item.parent;
+      while (ancestor && !(ancestor instanceof Flickable))
+        ancestor = ancestor.parent;
+      return ancestor;
+    }
+
+    function centerInView() {
+      if (!visible || !view)
+        return (root.height - height) / 2;
+      const top = view.contentY - root.mapToItem(view.contentItem, 0, 0).y;
+      return Viewport.centeredInView(height, root.height, top, view.height);
     }
 
     function refuse() {
@@ -740,9 +763,10 @@ Item {
     }
 
     visible: !root.showOnlyLists && prompt !== null
-    onVisibleChanged: Qt.callLater(focusPrompt)
-    onPromptIdChanged: Qt.callLater(focusPrompt)
-    anchors.centerIn: parent
+    onVisibleChanged: openPrompt()
+    onPromptIdChanged: openPrompt()
+    anchors.horizontalCenter: parent.horizontalCenter
+    y: centerInView()
     width: Math.min(parent.width * 0.9, 400)
     height: pinCol.implicitHeight + Style.margin2L
     color: AtmoColor.mSurface
@@ -750,6 +774,12 @@ Item {
     border.color: Style.boxBorderColor
     border.width: Style.borderS
     z: 1000
+
+    // The second press of a double click still belongs to the previous prompt.
+    Timer {
+      id: justOpened
+      interval: Application.styleHints.mouseDoubleClickInterval
+    }
 
     MouseArea {
       anchors.fill: parent
