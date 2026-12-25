@@ -37,6 +37,14 @@ Scope {
     const same = JSON.stringify(actual) === JSON.stringify(expected);
     check(name, same, same ? null : {actual: actual, expected: expected});
   }
+  // A check that throws, as on a tree without the tested function, is a failed row.
+  function finishStep(step) {
+    try {
+      step.then();
+    } catch (error) {
+      check(step.name + " runs", false, String(error));
+    }
+  }
   function advance() {
     while (position < steps.length) {
       const step = steps[position];
@@ -52,7 +60,7 @@ Scope {
       if (!settled)
         check(step.name + " settles", false);
       else if (step.then)
-        step.then();
+        finishStep(step);
       position++;
     }
     console.log("SEQUENCE_DONE");

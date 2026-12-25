@@ -72,8 +72,11 @@ class Shell:
         self.log = (self.work / 'qs.log').open('w+')
         self.child = subprocess.Popen(['qs', '-p', str(self.work / 'shell/shell.qml'), '--no-color'], stdout=self.log,
                                       stderr=subprocess.STDOUT)
-        assert wait(lambda: call(self.control, DBUS, '/org/freedesktop/DBus', DBUS, 'NameHasOwner',
-                                 GLib.Variant('(s)', (FIXTURE,))) == (True,), 30), 'staged shell did not start'
+        started = wait(lambda: call(self.control, DBUS, '/org/freedesktop/DBus', DBUS, 'NameHasOwner',
+                                    GLib.Variant('(s)', (FIXTURE,))) == (True,), 30)
+        if not started:
+            self.__exit__()  # Python calls it only after a successful start.
+            raise AssertionError('staged shell did not start')
         return self
 
     def __exit__(self, *_error):
