@@ -58,6 +58,10 @@ Discovery and IPC have finite deadlines. With no ready registered owner, IPC
 returns a clear error; an older running shell must be restarted after upgrading.
 `atmosphera run` starts the installed shell when no owner exists, or reuses a
 responsive owner; an unresponsive owner goes through the same retirement.
+`atmosphera session launch <name|path>` first finds the next shell, checks that
+its `shell.qml` can be read and that `qs` is on `PATH`, and only then stops the
+running one. The name means the installation `atmosphera run` would start. This
+doesn't prove that the next shell loads.
 A development-tree switch carrying the same `ShellId` stays
 inside Atmosphera and does not restore niri's base config. The switcher waits
 for the departing process as well as name release before starting its successor.

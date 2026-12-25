@@ -60,19 +60,31 @@ def devmode_paths(env=None):
                         runtime / "op.lock")
 
 
+def first_shell_dir(candidates):
+    return next((directory for directory in candidates if (directory / "shell.qml").is_file()), None)
+
+
+def xdg_shell_dirs(env):
+    return [absolute_path(entry) / "quickshell/atmosphera"
+            for entry in (env.get("XDG_CONFIG_DIRS") or "/etc/xdg").split(":") if entry]
+
+
+def installed_shell_dir(env=None):
+    """The shell in the system configuration folders, or None."""
+    return first_shell_dir(xdg_shell_dirs(os.environ if env is None else env))
+
+
 def resolve_system_shell_dir(env=None, fallback_script_dir=None):
     env = os.environ if env is None else env
     override = env.get("ATMOSPHERA_SYSTEM_SHELL_DIR")
     candidates = [absolute_path(override)] if override else []
-    candidates.extend(absolute_path(entry) / "quickshell/atmosphera"
-                      for entry in (env.get("XDG_CONFIG_DIRS") or "/etc/xdg").split(":")
-                      if entry)
+    candidates.extend(xdg_shell_dirs(env))
     if fallback_script_dir is not None:
         candidates.append(absolute_path(fallback_script_dir))
-    for directory in candidates:
-        if (directory / "shell.qml").is_file():
-            return directory
-    raise RuntimeError("Could not locate the Atmosphera system shell (shell.qml).")
+    directory = first_shell_dir(candidates)
+    if directory is None:
+        raise RuntimeError("Could not locate the Atmosphera system shell (shell.qml).")
+    return directory
 
 
 def check_lower_writable_for_overlay(lower_dir):

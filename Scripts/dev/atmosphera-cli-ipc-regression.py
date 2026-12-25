@@ -224,6 +224,32 @@ def main():
     niri.write_text('#!/bin/sh\ntouch "$S10_STUB/niri-reset"\nexit 99\n')
     niri.chmod(0o755)
     env.update(NIRI_SOCKET='/fixture/niri', XDG_CONFIG_HOME=str(config.parent))
+    # A shell that can't be started leaves the running one and niri's config alone.
+    empty = args.work.resolve() / 'no shell here'
+    empty.mkdir()
+    left_alone = 'The running shell was left alone.\n'
+    check('switch-to-a-directory-without-a-shell', ['session', 'launch', str(empty)], [], '', False,
+          stderr=f'No shell.qml in {empty}\n' + left_alone)
+    unreadable = args.work.resolve() / 'unreadable'
+    unreadable.mkdir()
+    (unreadable / 'shell.qml').write_text('')
+    (unreadable / 'shell.qml').chmod(0)
+    check('switch-to-an-unreadable-shell', ['session', 'launch', str(unreadable)], [], '', False,
+          stderr=f'Cannot read {unreadable}/shell.qml\n' + left_alone)
+    count += 1
+    untouched = sleeper.poll() is None and not (args.work / 'niri-reset').exists()
+    print(f'failed-switch-changes-nothing: {"PASS" if untouched else "FAIL"}', flush=True)
+    if not untouched:
+        failures.append('failed-switch-changes-nothing')
+    distribution = args.work.resolve() / 'nix store/etc/xdg'
+    packaged = distribution / 'quickshell/atmosphera'
+    packaged.mkdir(parents=True)
+    (packaged / 'shell.qml').write_text('//@ pragma ShellId app.atmosphera.Shell\n')
+    env.update(XDG_CONFIG_DIRS=f'{args.work.resolve() / "nothing"}:{distribution}',
+               ATMOSPHERA_STATE_DIR=str(args.work.resolve() / 'state'), XDG_DATA_HOME=str(args.work.resolve() / 'data'))
+    env.pop('ATMOSPHERA_SYSTEM_SHELL_DIR', None)
+    check('list-shows-the-installed-shell', ['session', 'list'], [],
+          f'Available shells:\n  {"atmosphera":<20} {packaged}\n\nAny directory path also works: launch ~/path/to/shell\n')
     check('switch-dev-tree-uses-owner', ['session', 'launch', str(target)],
           [(['list', '--all', '--json'], json.dumps([{'id': 'cli-fixture', 'pid': sleeper.pid}]), 0),
            (['kill', '--id', 'cli-fixture'], '', 0), (['-n', '-p', str(target), '-d'], 'started\n', 0)],
@@ -234,6 +260,19 @@ def main():
     print(f'dev-switch-keeps-niri-session: {"FAIL" if reset else "PASS"}', flush=True)
     if reset:
         failures.append('dev-switch-keeps-niri-session')
+    # The switch above ended that process, so the switch by name needs another one.
+    ended = OWNER_PID
+    sleeper = subprocess.Popen(['sleep', '300'])
+    atexit.register(lambda process=sleeper: (process.terminate() if process.poll() is None else None, process.wait(timeout=5)))
+    OWNER_PID = str(sleeper.pid)
+    env['S10_PID'] = OWNER_PID
+    bus_stub.write_text(bus_stub.read_text().replace(f'u {ended}', f'u {OWNER_PID}'))
+    check('switch-by-name-starts-the-installed-shell', ['session', 'launch', 'atmosphera'],
+          [(['list', '--all', '--json'], json.dumps([{'id': 'cli-fixture', 'pid': sleeper.pid}]), 0),
+           (['kill', '--id', 'cli-fixture'], '', 0), (['-n', '-p', str(packaged / 'shell.qml')], 'started\n', 0)],
+          f'Launching: {packaged}\nstarted\n', prefix=[],
+          stderr=f'atmosphera: PID {OWNER_PID}: graceful qs kill (session stop/replace)\n')
+    env.pop('XDG_CONFIG_DIRS')
     env['S10_OWNER_MODE'] = 'absent'
     check('run-starts-when-unregistered', ['run'], [(['-n', '-p', str(args.cli.resolve().parents[2] / 'shell.qml')], 'started\n', 0)], 'started\n', prefix=[])
     env.pop('S10_OWNER_MODE')
