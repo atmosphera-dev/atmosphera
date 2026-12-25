@@ -89,9 +89,12 @@ function solarChanges(latitudeText, longitudeText, now) {
     for (const day of [-1, 0, 1]) {
         const midnight = today + day * DAY, noon = midnight + DAY / 2;
         const sunrise = horizonTime(latitude, noon, -1), sunset = horizonTime(latitude, noon, 1);
-        if (sunrise < sunset)
-            changes.push({time: sunrise, darkMode: false}, {time: sunset, darkMode: true});
-        else
+        // Where a polar day begins or ends, a day can have only one of them.
+        if (!isNaN(sunrise))
+            changes.push({time: sunrise, darkMode: false});
+        if (!isNaN(sunset))
+            changes.push({time: sunset, darkMode: true});
+        if (isNaN(sunrise) && isNaN(sunset))
             changes.push({time: midnight, darkMode: horizonAngle(latitude, sunAt(noon).declination) > 0});
     }
     return changes;

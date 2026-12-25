@@ -139,6 +139,41 @@ TestCase {
     compare(modeAt(Schedule.solarChanges(row.place[0], row.place[1], row.sunset + 10 * minute), row.sunset + 10 * minute), true, "after sunset");
   }
 
+  // Also times of the Observatory: the only one of that day, and the next change
+  function test_days_with_only_one_of_them_data() {
+    return [
+          {
+            tag: "only a sunset, at the end of the polar day",
+            place: [66, 0],
+            only: Date.UTC(2026, 5, 30, 23, 47),
+            next: Date.UTC(2026, 6, 1, 0, 20),
+            darkMode: true
+          },
+          {
+            tag: "only a sunrise, at the start of the polar day",
+            place: [67.5, 0],
+            only: Date.UTC(2026, 4, 29, 0, 18),
+            next: null,
+            darkMode: false
+          }
+        ];
+  }
+
+  function test_days_with_only_one_of_them(row) {
+    const minute = 60 * 1000, noon = Math.floor(row.only / (24 * hour)) * 24 * hour + 12 * hour;
+    const day = Schedule.solarChanges(row.place[0], row.place[1], noon).filter(change => Math.abs(change.time - noon) < 12 * hour);
+    compare(day.length, 1);
+    compare(day[0].darkMode, row.darkMode);
+    verify(Math.abs(day[0].time - row.only) <= 2 * minute, new Date(day[0].time).toISOString());
+    for (const [now, darkMode] of [[row.only - 5 * minute, !row.darkMode], [noon, false], [row.only + 5 * minute, row.darkMode]])
+      compare(modeAt(Schedule.solarChanges(row.place[0], row.place[1], now), now), darkMode, new Date(now).toISOString());
+    if (row.next) {
+      const now = row.only + 5 * minute, next = Schedule.at(Schedule.solarChanges(row.place[0], row.place[1], now), now).next;
+      compare(next.darkMode, !row.darkMode);
+      verify(Math.abs(next.time - row.next) <= 2 * minute, new Date(next.time).toISOString());
+    }
+  }
+
   function test_polar_day_and_night() {
     const june = Date.UTC(2026, 5, 21), december = Date.UTC(2026, 11, 21);
     for (const place of [[69.65, 18.96], [90, 0], [-77.85, 166.67], [-90, 0]]) {
