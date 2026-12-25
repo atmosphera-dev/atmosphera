@@ -26,10 +26,10 @@ from workspace_guard import require_disk_backed_paths
 
 ROOT = Path(__file__).resolve().parents[2]
 THEMING = ROOT / 'Scripts/python/src/theming'
+sys.path.insert(0, str(THEMING))
 SPEC = importlib.util.spec_from_file_location('nano_mapper', THEMING / 'nano-color-mapper.py')
 mapper = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(mapper)
-sys.path.insert(0, str(THEMING))
 from lib.renderer import TemplateRenderer
 
 

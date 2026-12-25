@@ -86,7 +86,8 @@ def directory_edges(targets):
     edges = {}
     for file in targets['files']:
         literal = Path(file).absolute()
-        for path in (literal, *symlink_hops(literal), literal.resolve()):
+        # Before Python 3.13, Path.resolve() refuses link loops.
+        for path in (literal, *symlink_hops(literal), Path(os.path.realpath(literal))):
             add_edges(edges, path, FILE_CHANGE)
     for directory, state in targets['dirs'].items():
         if state['glob']:
@@ -113,7 +114,7 @@ def install_watches(targets):
                                         FILE_CHANGE | INVALIDATED | IN_ONLYDIR)
             if wd < 0:
                 error = ctypes.get_errno()
-                if error in (errno.ENOENT, errno.ENOTDIR, errno.EACCES):
+                if error in (errno.ENOENT, errno.ENOTDIR, errno.EACCES, errno.ELOOP, errno.ENAMETOOLONG):
                     continue
                 raise OSError(error, os.strerror(error), str(directory))
             names = dirs.setdefault(wd, {})

@@ -46,6 +46,7 @@
   python3,
   wayland,
   wayland-scanner,
+  shared-mime-info,
   # calendar support
   calendarSupport ? false,
   evolution-data-server,
@@ -178,6 +179,7 @@ stdenvNoCC.mkDerivation {
       --prefix PATH : ${lib.makeBinPath (runtimeDeps ++ extraPackages ++ requiredTools)}
       --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ wayland ]}
       --prefix XDG_DATA_DIRS : ${wayland-scanner}/share
+      --suffix XDG_DATA_DIRS : ${shared-mime-info}/share
       --set-default QS_CONFIG_PATH "$out/share/atmosphera"
       --set-default XDG_CONFIG_DIRS /etc/xdg
       --prefix XDG_CONFIG_DIRS : "$out/etc/xdg"

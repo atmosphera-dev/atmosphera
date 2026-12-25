@@ -7,10 +7,10 @@ import select
 import sys
 import time
 
-from snippets import snippet_directories, snippet_files
+from snippets import snippet_directories, snippet_paths
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from path_watch import relevant_event, replace_watches, send
+from path_watch import directory_edges, relevant_event, replace_watches, send
 
 
 DEBOUNCE_SECONDS = 0.05
@@ -18,14 +18,26 @@ DEBOUNCE_SECONDS = 0.05
 
 def watch_targets():
     directories = [path for path, _ in snippet_directories()]
-    return dict(files=dict.fromkeys(str(file) for path in directories for file in snippet_files(path)),
+    return dict(files=dict.fromkeys(str(file) for path in directories for file in snippet_paths(path)),
                 dirs={str(path): {'glob': True} for path in directories})
+
+
+def install_snippet_watches(poll, fd):
+    """Watch the current snippets, including any that appeared during installation."""
+    targets = watch_targets()
+    edges = directory_edges(targets)
+    while True:
+        fd, dirs = replace_watches(poll, fd, targets)
+        targets = watch_targets()
+        installed, edges = edges, directory_edges(targets)
+        if edges == installed:
+            return fd, dirs
 
 
 def watch():
     poll = select.poll()
     poll.register(0, select.POLLIN | select.POLLHUP)
-    fd, dirs = replace_watches(poll, None, watch_targets())
+    fd, dirs = install_snippet_watches(poll, None)
     deadline = None
     try:
         send('ready')
@@ -37,7 +49,7 @@ def watch():
             if fd in ready and relevant_event(os.read(fd, 65536), dirs):
                 deadline = time.monotonic() + DEBOUNCE_SECONDS
             if deadline is not None and time.monotonic() >= deadline:
-                fd, dirs = replace_watches(poll, fd, watch_targets())
+                fd, dirs = install_snippet_watches(poll, fd)
                 deadline = None
                 send('changed')
     finally:

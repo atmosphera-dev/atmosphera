@@ -10,6 +10,9 @@ import atexit
 import json
 import os
 from pathlib import Path
+import re
+import shlex
+import shutil
 import subprocess
 import sys
 
@@ -37,6 +40,9 @@ BUS_STUB = '''#!/usr/bin/env python3
 import os, pathlib, sys
 log = pathlib.Path(os.environ['S10_STUB']) / 'calls.jsonl'
 absent = os.environ.get('S10_OWNER_MODE') == 'absent' or (log.exists() and '["kill", "--id", "cli-fixture"]' in log.read_text())
+if 'GetId' in sys.argv:
+    print('s "fixture-bus"')
+    sys.exit(0)
 if 'NameHasOwner' in sys.argv:
     print('b false' if absent else 'b true')
     sys.exit(0)
@@ -73,6 +79,13 @@ ERRORS = [
 ]
 
 
+def bind_argv(source, chord):
+    """What niri runs for a one-line spawn bind in the shipped macOS layer."""
+    layer = (source / 'Bindings/environments/macos/niri/atmosphera-shortcuts-macos.kdl').read_text()
+    action, words = re.search(rf'^ *{re.escape(chord)} +{{ (spawn(?:-sh)?) (.+); }}$', layer, re.M).groups()
+    return (['sh', '-c'] if action == 'spawn-sh' else []) + shlex.split(words)
+
+
 def main():
     global OWNER_PID, PREFIX
     ap = argparse.ArgumentParser(description=__doc__)
@@ -95,14 +108,14 @@ def main():
     failures = []
     count = 0
 
-    def check(name, command, calls, output, success=True, prefix=None, stderr=''):
+    def check(name, command, calls, output, success=True, prefix=None, stderr='', program=None, argv=None):
         nonlocal count
         count += 1
         spec = [{'args': (PREFIX if prefix is None else prefix) + params, 'output': text, 'rc': rc} for params, text, rc in calls]
         (args.work / 'spec.json').write_text(json.dumps(spec))
         log = args.work / 'calls.jsonl'
         log.unlink(missing_ok=True)
-        p = subprocess.run(['bash', str(args.cli), *command], capture_output=True, text=True, env=env, timeout=15)
+        p = subprocess.run(argv or ['bash', str(program or args.cli), *command], capture_output=True, text=True, env=env, timeout=15)
         seen = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
         passed = ((p.returncode == 0) == success and p.stdout == output and p.stderr == stderr
                   and seen == [row['args'] for row in spec])
@@ -162,6 +175,42 @@ def main():
         ('lock-preview', ['lock', 'preview'], ['lockScreen', 'preview']),
     ):
         check(name + '-registered-owner', command, [(target, 'ok\n', 0)], 'ok\n')
+    # The lock wrapper reports what the shell answered, from every entry point.
+    installed = args.work.resolve() / 'installed tree'
+    shutil.copytree(args.cli.resolve().parent, installed / 'Scripts/bash', symlinks=True)
+    direct = args.work.resolve() / 'lock link'
+    direct.symlink_to(installed / 'Scripts/bash/atmosphera-lock')
+    no_instance = 'No running instances for "/home/tester/.config/quickshell/atmosphera/shell.qml"\n'
+    for route, program, lead in (('dispatched', None, ['lock']), ('direct', direct, [])):
+        for action in ('lock', 'preview'):
+            target = ['lockScreen', action]
+            name = f'{route}-{action}'
+            command = [*lead, action]
+            check(name + '-accepted', command, [(target, 'line one\nline two\n', 0)], 'line one\nline two\n', program=program)
+            for i, error in enumerate([*ERRORS, no_instance, locale_warning + ERRORS[2]]):
+                check(f'{name}-rejected-{i}', command, [(target, error, 0)], error, False, program=program)
+            check(name + '-transport-failed', command, [(target, 'transport failed\n', 42)], 'transport failed\n', False, program=program)
+            check(name + '-repeated-short-call', command, [(target, SHORT.replace('but 1', 'but 0'), 0),
+                  (target + ['', ''], SHORT.replace('but 1', 'but 0'), 0)], SHORT.replace('but 1', 'but 0'), False, program=program)
+            for mode in ('absent', 'waiting'):
+                env['S10_OWNER_MODE'] = mode
+                check(f'{name}-owner-{mode}', command, [], '', False, program=program,
+                      stderr='atmosphera: no ready registered shell; start or restart Atmosphera first\n')
+            env.pop('S10_OWNER_MODE')
+        check(route + '-default-is-lock', lead, [(['lockScreen', 'lock'], '\n', 0)], '\n', program=program)
+    # Help and an unknown action never look for a shell.
+    script = str(direct)
+    usage = subprocess.run(['bash', script, 'help'], capture_output=True, text=True, env=env, timeout=15).stdout
+    env['S10_OWNER_MODE'] = 'absent'
+    check('lock-help', ['help'], [], usage, program=direct)
+    check('lock-unknown-action', ['wrong'], [], 'Unknown action: wrong\n' + usage, False, program=direct)
+    env.pop('S10_OWNER_MODE')
+    launcher = args.work / 'atmosphera'
+    launcher.write_text(f'#!/bin/sh\nexec bash {shlex.quote(str(args.cli.resolve()))} "$@"\n')
+    launcher.chmod(0o755)
+    recorder = ['plugin:screen-recorder', 'toggle']
+    check('recording-shortcut-registered-owner', [], [(recorder, 'ok\n', 0)], 'ok\n',
+          argv=bind_argv(args.cli.resolve().parents[2], 'Super+Shift+5'))
     check('run-reuses-owner', ['run'], [], f'Atmosphera is already running (PID {OWNER_PID}).\n')
     target = args.work.resolve() / 'development-tree'
     target.mkdir()
@@ -186,7 +235,7 @@ def main():
     if reset:
         failures.append('dev-switch-keeps-niri-session')
     env['S10_OWNER_MODE'] = 'absent'
-    check('run-starts-when-unregistered', ['run'], [(['-n', '-c', 'atmosphera'], 'started\n', 0)], 'started\n', prefix=[])
+    check('run-starts-when-unregistered', ['run'], [(['-n', '-p', str(args.cli.resolve().parents[2] / 'shell.qml')], 'started\n', 0)], 'started\n', prefix=[])
     env.pop('S10_OWNER_MODE')
     stub.write_text('''#!/usr/bin/env python3
 import json, os, pathlib, sys

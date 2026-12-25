@@ -19,6 +19,25 @@ apply_toml_theme() {
     python3 "$script_dir/../python/src/theming/apply-toml-theme.py" "$@"
 }
 
+# Whether a mango config includes this exact theme file, however the path is written.
+mango_sources_theme() {
+    local config=$1 theme=$2 line path
+    [ -f "$config" ] || return 1
+    while IFS= read -r line || [ -n "$line" ]; do
+        [[ $line =~ ^[[:space:]]*source(-optional)?[[:space:]]*=[[:space:]]*(.*[^[:space:]])[[:space:]]*$ ]] || continue
+        path=${BASH_REMATCH[2]}
+        case $path in
+        "~/"*) path=$HOME/${path#"~/"} ;;
+        /*) ;;
+        *) path=$(dirname "$config")/${path#./} ;;
+        esac
+        if [ "$path" = "$theme" ] || [ "$path" -ef "$theme" ]; then
+            return 0
+        fi
+    done <"$config"
+    return 1
+}
+
 # --- Apply theme based on the application name ---
 case "$APP_NAME" in
 kitty)
@@ -400,14 +419,19 @@ mango)
     # Create config directory if it doesn't exist
     mkdir -p "$CONFIG_DIR"
 
-    # Check if theme is already sourced in main config
-    if [ -f "$MAIN_CONFIG" ] && grep -qE "^source\s*=\s*(~|$HOME)" "$MAIN_CONFIG"; then
+    if mango_sources_theme "$MAIN_CONFIG" "$THEME_FILE"; then
         : # Theme already set
     else
-        # First-time setup: backup and remove legacy color definitions
+        # First-time setup: backup and remove legacy color definitions, unless the
+        # user already splits the config into files under home. Those stay as they
+        # are; the theme goes last, so its colors apply.
+        conf_files=("$CONFIG_DIR"/*.conf)
+        if [ -f "$MAIN_CONFIG" ] && grep -qE "^source\s*=\s*(~|$HOME)" "$MAIN_CONFIG"; then
+            conf_files=()
+        fi
 
         # Scan all .conf files in config directory for legacy color variables
-        for conf_file in "$CONFIG_DIR"/*.conf; do
+        for conf_file in "${conf_files[@]}"; do
             # Skip if no .conf files exist or if it's the theme file itself
             [ -e "$conf_file" ] || continue
             [ "$conf_file" = "$THEME_FILE" ] && continue

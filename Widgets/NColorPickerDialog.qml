@@ -5,6 +5,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import "../Helpers/ColorList.js" as ColorList
+import "../Helpers/ColorPickerState.js" as ColorPickerState
 import qs.Commons
 import qs.Services.Plugins
 import qs.Widgets
@@ -51,6 +52,17 @@ Popup {
     }
   }
   readonly property real displayHue: selectedColor.hsvHue < 0 ? stableHue : selectedColor.hsvHue
+
+  function applyFieldEdit(x, y) {
+    const edit = ColorPickerState.fieldEdit(editMode, selectedColor, displayHue, x, y);
+    if (!edit)
+      return;
+    const [a, b, c] = edit.channels;
+    selectedColor = edit.space === "rgb" ? Qt.rgba(a, b, c, 1) : Qt.hsva(a, b, c, 1);
+    // After the color handler, which only knows the hue of a chromatic color.
+    if (edit.hue !== null)
+      stableHue = edit.hue;
+  }
 
   signal colorSelected(color color)
 
@@ -541,41 +553,7 @@ Popup {
                   var xVal = Math.max(0, Math.min(1, mouse.x / width));
                   var yVal = Math.max(0, Math.min(1, 1.0 - (mouse.y / height))); // Flip Y (0 at bottom)
 
-                  // Get the current fixed value (from the slider)
-                  var fixed = 0.0;
-
-                  switch (root.editMode) {
-                  case NColorPickerDialog.EditMode.R:
-                    fixed = root.selectedColor.r;
-                    root.selectedColor = Qt.rgba(fixed, xVal, yVal, 1);
-                    break;
-                  case NColorPickerDialog.EditMode.G:
-                    fixed = root.selectedColor.g;
-                    root.selectedColor = Qt.rgba(xVal, fixed, yVal, 1);
-                    break;
-                  case NColorPickerDialog.EditMode.B:
-                    fixed = root.selectedColor.b;
-                    root.selectedColor = Qt.rgba(xVal, yVal, fixed, 1);
-                    break;
-                  case NColorPickerDialog.EditMode.H:
-                    // Use stableHue to prevent flipping to -1
-                    fixed = root.displayHue;
-                    root.selectedColor = Qt.hsva(fixed, xVal, yVal, 1);
-                    root.stableHue = fixed;
-                    break;
-                  case NColorPickerDialog.EditMode.S:
-                    fixed = root.selectedColor.hsvSaturation;
-                    root.selectedColor = Qt.hsva(xVal, fixed, yVal, 1);
-                    // If we dragged Hue (xVal), update stableHue
-                    root.stableHue = yVal;
-                    break;
-                  case NColorPickerDialog.EditMode.V:
-                    fixed = root.selectedColor.hsvValue;
-                    root.selectedColor = Qt.hsva(xVal, yVal, fixed, 1);
-                    // If we dragged Hue (xVal), update stableHue
-                    root.stableHue = xVal;
-                    break;
-                  }
+                  root.applyFieldEdit(xVal, yVal);
                 }
                 onPressed: mouse => updateColor(mouse)
                 onPositionChanged: mouse => updateColor(mouse)
@@ -689,13 +667,15 @@ Popup {
               ]
 
               Rectangle {
+                id: themeSwatch
                 required property var modelData
+                readonly property bool selected: ColorPickerState.sameColor(root.selectedColor, themeSwatch.color)
                 width: 24
                 height: 24
                 radius: Style.iRadiusXXS
                 color: modelData.color
-                border.color: root.selectedColor.toString() === modelData.color.toString() ? AtmoColor.mPrimary : AtmoColor.mOutline
-                border.width: Math.max(1, root.selectedColor.toString() === modelData.color.toString() ? Style.borderM : Style.borderS)
+                border.color: selected ? AtmoColor.mPrimary : AtmoColor.mOutline
+                border.width: Math.max(1, selected ? Style.borderM : Style.borderS)
 
                 MouseArea {
                   anchors.fill: parent
@@ -733,13 +713,15 @@ Popup {
               model: ColorList.colors
 
               Rectangle {
+                id: paletteSwatch
                 required property var modelData
+                readonly property bool selected: ColorPickerState.sameColor(root.selectedColor, paletteSwatch.color)
                 width: 24
                 height: 24
                 radius: Math.min(Style.iRadiusXS, width / 2)
                 color: modelData.color
-                border.color: root.selectedColor.toString() === modelData.color.toString() ? AtmoColor.mPrimary : AtmoColor.mOutline
-                border.width: root.selectedColor.toString() === modelData.color.toString() ? 2 : 1
+                border.color: selected ? AtmoColor.mPrimary : AtmoColor.mOutline
+                border.width: selected ? 2 : 1
 
                 MouseArea {
                   anchors.fill: parent

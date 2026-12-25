@@ -517,7 +517,7 @@
     "reset": "Visszaállítás",
     "reset-to-default": "Visszaállítás Alapértelmezettre",
     "result-count": "{count} eredmény",
-    "result-count-plural": "eredmények",
+    "result-count-plural": "{count} eredmény",
     "resume": "Folytatás",
     "save": "Mentés",
     "scanning": "Szkennelés…",

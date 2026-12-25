@@ -1,4 +1,6 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#include "coverage.glsl"
 layout(location = 0) in vec2 qt_TexCoord0;
 layout(location = 0) out vec4 fragColor;
 
@@ -78,7 +80,7 @@ float sunCore(vec2 uv, vec2 sunPos, float iTime) {
         vec2 flarePos = sunPos + toSun * float(i) * 0.3;
         float flareDist = length(uv - flarePos);
         float flareSize = 0.02 + float(i) * 0.01;
-        flares += smoothstep(flareSize * 2.0, flareSize * 0.5, flareDist) * (0.3 / float(i));
+        flares += inverseCoverage(flareSize * 0.5, flareSize * 2.0, flareDist) * (0.3 / float(i));
     }
 
     // Pulsing effect

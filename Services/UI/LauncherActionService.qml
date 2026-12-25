@@ -12,6 +12,9 @@ Singleton {
   property var pending: []
   property var pasteSessions: []
   property var releasingSessions: []
+  // The paste whose content is being copied. It is no longer pending, but may
+  // still lose the right to type.
+  property var injecting: null
   // A committed paste never fires late: a job whose destination has not
   // regained the keyboard within this time after the launcher released it
   // (or when a new launcher session starts) only copies its payload.
@@ -38,7 +41,7 @@ Singleton {
   function beginSession(screen) {
     // A new launcher session ends every earlier committed paste copy-only.
     let superseded = false;
-    for (const action of pending) {
+    for (const action of injecting ? pending.concat([injecting]) : pending) {
       if (action.session && !action.expired) {
         action.expired = true;
         superseded = true;
@@ -47,7 +50,10 @@ Singleton {
     if (superseded)
       Qt.callLater(root.drain);
     const target = CompositorService.getFocusedWindow();
-    const session = pasteSession.createObject(root, {screen: screen, targetId: target ? target.id : null});
+    const session = pasteSession.createObject(root, {
+                                                screen: screen,
+                                                targetId: target ? target.id : null
+                                              });
     pasteSessions = pasteSessions.concat([session]);
     return session;
   }
@@ -114,9 +120,15 @@ Singleton {
   }
   function pasteReady(action) {
     const session = action.session;
+    return session && session.released && Qt.application.state !== Qt.ApplicationActive && (!destinationExists(session) || destinationFocused(session)) && !ClipboardService.pasting;
+  }
+  function destinationFocused(session) {
     const target = CompositorService.getFocusedWindow();
-    return session && session.released && Qt.application.state !== Qt.ApplicationActive
-        && (!destinationExists(session) || (target && target.id === session.targetId)) && !ClipboardService.pasting;
+    return !!target && target.id === session.targetId;
+  }
+  // Asked again after the copy, right before the keys are typed.
+  function injectionAdmitted(action) {
+    return !action.expired && Date.now() < deadlineOf(action) && Qt.application.state !== Qt.ApplicationActive && destinationFocused(action.session);
   }
   function destinationExists(session) {
     for (let i = 0; i < CompositorService.windows.count; i++) {
@@ -128,12 +140,18 @@ Singleton {
 
   Connections {
     target: Qt.application
-    function onStateChanged() { Qt.callLater(root.drain); }
+    function onStateChanged() {
+      Qt.callLater(root.drain);
+    }
   }
   Connections {
     target: CompositorService
-    function onActiveWindowChanged() { Qt.callLater(root.drain); }
-    function onWindowListChanged() { Qt.callLater(root.drain); }
+    function onActiveWindowChanged() {
+      Qt.callLater(root.drain);
+    }
+    function onWindowListChanged() {
+      Qt.callLater(root.drain);
+    }
   }
   Connections {
     target: ClipboardService
@@ -161,13 +179,23 @@ Singleton {
             });
   }
   function runCommand(expression) {
-    enqueue({kind: "command", expression: String(expression)});
+    enqueue({
+              kind: "command",
+              expression: String(expression)
+            });
   }
   function pasteText(text, session) {
-    enqueuePaste({kind: "text", text: String(text)}, session);
+    enqueuePaste({
+                   kind: "text",
+                   text: String(text)
+                 }, session);
   }
   function pasteClipboard(id, mime, session) {
-    enqueuePaste({kind: "clipboard", id: String(id), mime: String(mime || "")}, session);
+    enqueuePaste({
+                   kind: "clipboard",
+                   id: String(id),
+                   mime: String(mime || "")
+                 }, session);
   }
   function enqueuePaste(action, session) {
     if (!session || session.retired)
@@ -181,13 +209,23 @@ Singleton {
     enqueue(action);
   }
   function openSettings(entry, screen) {
-    enqueue({kind: "settings", entry: JSON.parse(JSON.stringify(entry)), screen: screen});
+    enqueue({
+              kind: "settings",
+              entry: JSON.parse(JSON.stringify(entry)),
+              screen: screen
+            });
   }
   function focusWindow(id) {
-    enqueue({kind: "window", id: id});
+    enqueue({
+              kind: "window",
+              id: id
+            });
   }
   function sessionAction(action) {
-    enqueue({kind: "session", action: String(action)});
+    enqueue({
+              kind: "session",
+              action: String(action)
+            });
   }
 
   function drain() {
@@ -213,13 +251,13 @@ Singleton {
         if (copyOnly)
           ClipboardService.copyText(action.text);
         else
-          ClipboardService.pasteText(action.text);
+          inject(action, (admitted, settled) => ClipboardService.pasteText(action.text, admitted, settled));
         break;
       case "clipboard":
         if (copyOnly)
           ClipboardService.copyToClipboard(action.id, action.mime);
         else
-          ClipboardService.pasteFromClipboard(action.id, action.mime);
+          inject(action, (admitted, settled) => ClipboardService.pasteFromClipboard(action.id, action.mime, admitted, settled));
         break;
       case "settings":
         SettingsPanelService.openToEntry(action.entry, action.screen);
@@ -237,12 +275,23 @@ Singleton {
         executeSession(action.action);
         break;
       }
-      if (paste) {
-        action.session.queued--;
-        settle(action.session);
-      }
+      if (copyOnly)
+        finishPaste(action);
     }
     scheduleDeadline();
+  }
+
+  // The session stays with its paste until the keys are typed or withheld.
+  function inject(action, start) {
+    injecting = action;
+    start(() => root.injectionAdmitted(action), () => {
+      root.injecting = null;
+      root.finishPaste(action);
+    });
+  }
+  function finishPaste(action) {
+    action.session.queued--;
+    settle(action.session);
   }
 
   function executeApplication(action) {

@@ -2,7 +2,7 @@
 # atmosphera-bindings-apply-keyd <environment>
 # Root-side keyd bootstrap for atmosphera bindings.
 #
-# environment: none | macos   (default: read from settings.json)
+# environment: none | macos   (default: read from the saved settings)
 #
 # Idempotent. Writes:
 #   /etc/keyd/default.conf   -- stub with 'include atmosphera' (only if absent)
@@ -12,7 +12,16 @@
 set -euo pipefail
 
 if [ "$(id -u)" -ne 0 ]; then
-  echo "atmosphera-bindings-apply-keyd must run as root (try: sudo $0 $*)" >&2
+  hint=(sudo)
+  for name in XDG_CONFIG_HOME ATMOSPHERA_CONFIG_DIR ATMOSPHERA_SETTINGS_FILE; do
+    if [ -n "${!name:-}" ]; then
+      [ "${#hint[@]}" -gt 1 ] || hint+=(env)
+      hint+=("$name=${!name}")
+    fi
+  done
+  printf 'atmosphera-bindings-apply-keyd must run as root (try:' >&2
+  printf ' %q' "${hint[@]}" "$0" "$@" >&2
+  printf ')\n' >&2
   exit 1
 fi
 
@@ -30,27 +39,11 @@ KEYD_INCLUDE="$KEYD_DIR/atmosphera"
 
 ENV_NAME="${1:-}"
 if [ -z "$ENV_NAME" ]; then
-  # Read from the invoking user's settings (per-panel file first, legacy
-  # monolith as fallback layer)
+  # The invoking user's saved settings, at the paths their shell uses. sudo drops
+  # custom paths unless they are passed explicitly (see the hint above).
   SETTINGS_USER="${SUDO_USER:-$USER}"
   SETTINGS_HOME="$(getent passwd "$SETTINGS_USER" | cut -d: -f6)"
-  SECTION_FILE="$SETTINGS_HOME/.config/atmosphera/settings/bindings.json"
-  SETTINGS_FILE="$SETTINGS_HOME/.config/atmosphera/settings.json"
-  ENV_NAME="$(python3 -c "
-import json
-for path in ('$SECTION_FILE', '$SETTINGS_FILE'):
-    try:
-        with open(path) as f:
-            d = json.load(f)
-        env = d.get('environment') if path.endswith('bindings.json') else d.get('bindings', {}).get('environment')
-        if isinstance(env, str) and env:
-            print(env)
-            break
-    except Exception:
-        continue
-else:
-    print('none')
-")"
+  ENV_NAME="$(HOME="$SETTINGS_HOME" python3 -B "$SHELL_DIR/Scripts/python/src/settings_profile.py" environment)"
 fi
 
 log() { printf '[bindings-apply-keyd] %s\n' "$*" >&2; }

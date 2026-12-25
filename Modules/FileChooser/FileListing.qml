@@ -65,7 +65,7 @@ FocusScope {
   readonly property var activeView: request.viewMode === "list" ? list : grid
   readonly property int pageStep: compact ? compactRows * Math.max(1, Math.floor(grid.width / grid.cellWidth)) : Math.max(1, Math.floor((request.viewMode === "list" ? list.height : grid.height) / (request.viewMode === "list" ? rowHeight : tileSize))) * (request.viewMode === "list" ? 1 : columns)
   readonly property var cursorItem: {
-    void request.browser.count;
+    void request.browser.listingRevision;
     return request.browser.entry(request.selection.cursor);
   }
   readonly property var columnGeometry: {

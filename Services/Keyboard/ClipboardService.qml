@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import qs.Commons
 import qs.Services.UI
 
@@ -23,6 +24,7 @@ Singleton {
   property bool autoWatch: true
   property bool watchersStarted: false
   property int _pendingListWidth: 0
+  property int _listRevision: 0 // revision when the running list started
 
   // Decoded thumbnails by id. imageDecoded(id) announces each one, so a
   // decode only touches the rows of that item.
@@ -31,20 +33,14 @@ Singleton {
   readonly property int _imageDataMaxEntries: 20 // max decoded images held in RAM at once
   property int revision: 0
 
-  // Local content cache - stores full text content by ID
-  // This avoids relying on cliphist decode which can be unreliable
+  // Full text by history id, only ever read from that history entry
   property var contentCache: ({})
-
-  // Track the most recent clipboard content for instant access
-  property string _latestTextContent: ""
-  property string _latestTextId: ""
 
   // Approximate first-seen timestamps for entries this session (seconds)
   property var firstSeenById: ({})
 
-  // Internal: store callback for decode
-  property var _decodeCallback: null
-  property int _decodeRequestId: 0
+  // Running text decodes: {id: {cbs}}, one job per id
+  property var _textDecodes: ({})
 
   // Queue for base64 decodes
   property var _b64Queue: [] // [{id, mime, cbs}], at most one job per id
@@ -105,6 +101,8 @@ Singleton {
       listProc.running = false;
       loading = false;
       items = [];
+      revision++;
+      retireHistory();
     }
   }
 
@@ -149,6 +147,11 @@ Singleton {
     onExited: exitCode => {
       if (!root.active)
         return;
+      // Entries were deleted, wiped or disabled since this list started.
+      if (root._listRevision !== root.revision) {
+        Qt.callLater(root.list);
+        return;
+      }
       const out = String(stdout.text);
       const lines = out.split('\n').filter(l => l.length > 0);
       // cliphist list default format: "<id> <preview>" or "<id>\t<preview>"
@@ -231,29 +234,8 @@ Singleton {
       items = filtered;
       loading = false;
 
-      // Try to capture current clipboard and associate with newest item
-      if (filtered.length > 0 && !filtered[0].isImage && !root.contentCache[filtered[0].id]) {
-        root.captureCurrentClipboard();
-      }
-
       root.listCompleted();
       Qt.callLater(root.startPendingList);
-    }
-  }
-
-  Process {
-    id: decodeProc
-    property int requestId: 0
-    stdout: StdioCollector {}
-    onExited: exitCode => {
-      if (requestId === root._decodeRequestId && root._decodeCallback) {
-        const out = String(stdout.text);
-        try {
-          root._decodeCallback(out);
-        } finally {
-          root._decodeCallback = null;
-        }
-      }
     }
   }
 
@@ -262,16 +244,16 @@ Singleton {
     stdout: StdioCollector {}
   }
 
-  Process {
-    id: pasteProc
-    stdout: StdioCollector {}
-  }
-  readonly property bool pasting: pasteProc.running || copyProc.running
+  // The paste being copied and typed, or null
+  property var _pasteJob: null
+  readonly property bool pasting: _pasteJob !== null || copyProc.running
 
   Process {
     id: deleteProc
+    property string entryId: ""
     stdout: StdioCollector {}
     onExited: exitCode => {
+      root.retireEntry(entryId);
       revision++;
       Qt.callLater(() => list());
     }
@@ -281,6 +263,7 @@ Singleton {
     id: wipeProc
     command: ["cliphist", "wipe"]
     onExited: {
+      root.retireHistory();
       root.revision++;
       root.list();
     }
@@ -316,11 +299,7 @@ Singleton {
     root._b64CurrentCbs = [];
     root._b64CurrentMime = "";
     root._b64CurrentId = "";
-    for (const cb of callbacks) {
-      try {
-        cb(url);
-      } catch (e) {}
-    }
+    settleCallbacks(callbacks, url);
     if (entryId !== "" && url)
       root.imageDecoded(entryId);
     Qt.callLater(root._startNextB64);
@@ -368,28 +347,6 @@ Singleton {
     }
   }
 
-  // Capture current clipboard text when needed
-  Process {
-    id: captureTextProc
-    stdout: StdioCollector {}
-    onExited: exitCode => {
-      if (exitCode === 0) {
-        const content = String(stdout.text);
-        if (content.length > 0) {
-          root._latestTextContent = content;
-          // Associate with newest item if we have one
-          if (root.items.length > 0 && !root.items[0].isImage) {
-            const newestId = root.items[0].id;
-            if (!root.contentCache[newestId]) {
-              root.contentCache[newestId] = content;
-              root.revision++;
-            }
-          }
-        }
-      }
-    }
-  }
-
   function startWatchers() {
     if (!root.active || !autoWatch || watchersStarted || !root.cliphistAvailable)
       return;
@@ -412,14 +369,6 @@ Singleton {
     watchersStarted = false;
   }
 
-  // Capture current clipboard text and cache it
-  function captureCurrentClipboard() {
-    if (captureTextProc.running)
-      return;
-    captureTextProc.command = ["wl-paste", "--no-newline"];
-    captureTextProc.running = true;
-  }
-
   function list(maxPreviewWidth) {
     if (!root.active || !root.cliphistAvailable)
       return;
@@ -431,6 +380,7 @@ Singleton {
     if (!active || listProc.running || !_pendingListWidth)
       return;
     loading = true;
+    _listRevision = revision;
     listProc.command = ["cliphist", "list", "-preview-width", String(_pendingListWidth)];
     _pendingListWidth = 0;
     listProc.running = true;
@@ -460,23 +410,39 @@ Singleton {
       return;
     }
 
-    // Fall back to cliphist decode
-    if (decodeProc.running) {
-      decodeProc.running = false;
-    }
-    root._decodeRequestId++;
-    decodeProc.requestId = root._decodeRequestId;
-    root._decodeCallback = function (content) {
-      // Cache the result if successful
-      if (content && content.trim()) {
-        root.contentCache[id] = content;
-      }
+    const key = String(id);
+    const running = root._textDecodes[key];
+    if (running) {
       if (cb)
-        cb(content);
+        running.cbs.push(cb);
+      return;
+    }
+    const job = {
+      "cbs": cb ? [cb] : []
     };
-    const idStr = String(id);
-    decodeProc.command = ["cliphist", "decode", idStr];
-    decodeProc.running = true;
+    root._textDecodes[key] = job;
+    OwnedProcess.run(root, ["cliphist", "decode", key], null, function (result) {
+      root.finishTextDecode(key, job, result.success ? result.stdout : "");
+    });
+  }
+
+  function finishTextDecode(key, job, content): void {
+    if (root._textDecodes[key] !== job)
+      return;
+    delete root._textDecodes[key];
+    // Cache the result if successful
+    if (content.trim())
+      root.contentCache[key] = content;
+    settleCallbacks(job.cbs, content);
+  }
+
+  // A caller may be gone by now; it must not cost the others their answer.
+  function settleCallbacks(callbacks, value): void {
+    for (const cb of callbacks) {
+      try {
+        cb(value);
+      } catch (e) {}
+    }
   }
 
   function decodeToDataUrl(id, mime, cb) {
@@ -530,8 +496,7 @@ Singleton {
     if (!root.cliphistAvailable) {
       return;
     }
-    const typeArg = mime && mime.startsWith("image/") ? ` --type ${mime}` : "";
-    copyProc.command = ["sh", "-c", `cliphist decode ${id} | wl-copy${typeArg}`];
+    copyProc.command = copyEntryCommand(id, mime);
     copyProc.running = true;
   }
   function copyText(text) {
@@ -539,25 +504,63 @@ Singleton {
     copyProc.running = true;
   }
 
-  function pasteFromClipboard(id, mime) {
-    if (!root.cliphistAvailable) {
-      return;
-    }
-    const isImage = mime && mime.startsWith("image/");
-    const typeArg = isImage ? ` --type ${mime}` : "";
-    const pasteKeys = isImage ? "wtype -M ctrl -k v" : "wtype -M ctrl -M shift v";
-    const cmd = `cliphist decode ${id} | wl-copy${typeArg} && ${pasteKeys}`;
-    pasteProc.command = ["sh", "-c", cmd];
-    pasteProc.running = true;
+  function isImageMime(mime): bool {
+    return !!mime && mime.startsWith("image/");
   }
 
-  function pasteText(text) {
-    if (!text)
+  // The id and type are arguments of the pipeline, never part of its source.
+  function copyEntryCommand(id, mime): var {
+    return ["sh", "-c", 'cliphist decode "$1" | wl-copy ${2:+--type "$2"}', "clipboard-copy", String(id), isImageMime(mime) ? mime : ""];
+  }
+
+  // Both pastes copy first. admitted() is asked right before the keys are sent;
+  // if it answers false the content only stays on the clipboard. settled() is
+  // called once, however the paste ended.
+  function pasteFromClipboard(id, mime, admitted, settled) {
+    if (!root.cliphistAvailable) {
+      if (settled)
+        settled();
       return;
-    const escaped = text.replace(/'/g, "'\\''");
-    const cmd = `printf '%s' '${escaped}' | wl-copy && wtype -M ctrl -M shift v`;
-    pasteProc.command = ["sh", "-c", cmd];
-    pasteProc.running = true;
+    }
+    const keys = isImageMime(mime) ? ["wtype", "-M", "ctrl", "-k", "v"] : ["wtype", "-M", "ctrl", "-M", "shift", "v"];
+    paste(copyEntryCommand(id, mime), null, keys, admitted, settled);
+  }
+
+  function pasteText(text, admitted, settled) {
+    if (!text) {
+      if (settled)
+        settled();
+      return;
+    }
+    paste(["wl-copy"], String(text), ["wtype", "-M", "ctrl", "-M", "shift", "v"], admitted, settled);
+  }
+
+  function paste(copyCommand, input, keys, admitted, settled): void {
+    if (_pasteJob !== null) {
+      if (settled)
+        settled();
+      return;
+    }
+    _pasteJob = {
+      "settled": settled
+    };
+    OwnedProcess.run(root, copyCommand, input, function (copied) {
+      if (!copied.success)
+        root.finishPaste("Could not copy for pasting: " + copied.error);
+      else if (admitted && !admitted())
+        root.finishPaste("");
+      else
+        OwnedProcess.run(root, keys, null, typed => root.finishPaste(typed.success ? "" : "Could not type the paste keys: " + typed.error));
+    });
+  }
+
+  function finishPaste(problem): void {
+    const job = _pasteJob;
+    if (problem)
+      Logger.w("Clipboard", problem);
+    _pasteJob = null;
+    if (job.settled)
+      job.settled();
   }
 
   function deleteById(id) {
@@ -568,12 +571,8 @@ Singleton {
       return;
     }
     const idStr = String(id).trim();
-    // Remove from caches
-    delete root.contentCache[idStr];
-    delete root.imageDataById[idStr];
-    const orderIdx = root._imageDataInsertOrder.indexOf(idStr);
-    if (orderIdx !== -1)
-      root._imageDataInsertOrder.splice(orderIdx, 1);
+    retireEntry(idStr);
+    deleteProc.entryId = idStr;
     deleteProc.command = ["sh", "-c", `echo ${idStr} | cliphist delete`];
     deleteProc.running = true;
   }
@@ -582,14 +581,46 @@ Singleton {
     if (!root.cliphistAvailable) {
       return;
     }
-    // Clear caches
-    root.contentCache = {};
-    root.imageDataById = {};
-    root._imageDataInsertOrder = [];
-    root._latestTextContent = "";
-    root._latestTextId = "";
+    retireHistory();
 
     wipeProc.running = true;
+  }
+
+  // Forget one entry. Its running or queued decodes answer "" now, and what they
+  // still produce is dropped: finishTextDecode and finishImageDecode only accept
+  // the job that is current.
+  function retireEntry(id): void {
+    const key = String(id);
+    delete root.contentCache[key];
+    delete root.imageDataById[key];
+    const orderIdx = root._imageDataInsertOrder.indexOf(key);
+    if (orderIdx !== -1)
+      root._imageDataInsertOrder.splice(orderIdx, 1);
+
+    let callbacks = [];
+    const textJob = root._textDecodes[key];
+    if (textJob) {
+      delete root._textDecodes[key];
+      callbacks = callbacks.concat(textJob.cbs);
+    }
+    if (root._b64CurrentId === key) {
+      callbacks = callbacks.concat(root._b64CurrentCbs);
+      root._b64CurrentCbs = [];
+      root._b64CurrentMime = "";
+      root._b64CurrentId = "";
+    }
+    for (const job of root._b64Queue.filter(job => job.id === key))
+      callbacks = callbacks.concat(job.cbs);
+    root._b64Queue = root._b64Queue.filter(job => job.id !== key);
+    settleCallbacks(callbacks, "");
+  }
+
+  function retireHistory(): void {
+    const ids = Object.keys(root.contentCache).concat(Object.keys(root.imageDataById), Object.keys(root._textDecodes), root._b64Queue.map(job => job.id));
+    if (root._b64CurrentId !== "")
+      ids.push(root._b64CurrentId);
+    for (const id of ids)
+      retireEntry(id);
   }
 
   // Parse image metadata from cliphist preview string

@@ -176,6 +176,19 @@ QtObject {
             })[key] || '';
   }
 
+  // Every configurable navigation action, with the name shown when a key is taken.
+  function navigationActions() {
+    return {
+      "keyUp": "Navigation: Up",
+      "keyDown": "Navigation: Down",
+      "keyLeft": "Navigation: Left",
+      "keyRight": "Navigation: Right",
+      "keyEnter": "Navigation: Enter",
+      "keyEscape": "Navigation: Escape",
+      "keyRemove": "Navigation: Remove"
+    };
+  }
+
   /**
   * Check if a keybind string conflicts with any other existing keybinds.
   * @param {string} keyStr - The keybind string to check (e.g., "Ctrl+A").
@@ -191,14 +204,7 @@ QtObject {
 
     // 1. Check navigation keybinds
     const navKeybinds = data.general ? data.general.keybinds : null;
-    const navMap = {
-      "keyUp": "Navigation: Up",
-      "keyDown": "Navigation: Down",
-      "keyLeft": "Navigation: Left",
-      "keyRight": "Navigation: Right",
-      "keyEnter": "Navigation: Enter",
-      "keyEscape": "Navigation: Escape"
-    };
+    const navMap = navigationActions();
 
     if (navKeybinds) {
       for (const prop in navMap) {
