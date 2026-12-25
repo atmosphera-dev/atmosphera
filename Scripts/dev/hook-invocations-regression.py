@@ -3,7 +3,8 @@
 from session_ownership_support import arguments, finish, run_case
 
 
-FILES = ('Services/Control/HooksService.qml', 'Services/Control/HookInvocation.qml', 'Helpers/HookCompletion.js')
+FILES = ('Services/Control/HooksService.qml', 'Services/Control/HookInvocation.qml', 'Helpers/HookCompletion.js',
+         'Helpers/SessionHookQueue.js')
 STUBS = {
     'Commons/Settings.qml': '''pragma Singleton
 import QtQuick
@@ -39,7 +40,6 @@ import qs.Services.UI
 
 ShellRoot {
   id: root
-  readonly property string work: Quickshell.env("CASE_WORK")
   property var events: []
   property string log: ""
   property bool read: false
@@ -47,19 +47,24 @@ ShellRoot {
   function note(event) { events = events.concat([event]); }
   function seen(event) { return events.indexOf(event) !== -1; }
   // A child that ends with the given code once its own barrier is released.
-  function held(name, code) { return `echo ${name}-ready >> ${work}/log; read go < ${work}/${name}; exit ${code}`; }
-  function release(name) { sequence.shell(`echo go > ${work}/${name}`); }
+  function held(name, code) { return `echo ${name}-ready >> "$CASE_WORK/log"; read go < "$CASE_WORK/${name}"; exit ${code}`; }
+  function release(name) { sequence.shell(`echo go > "$CASE_WORK/${name}"`); }
   function configure(handlers, session, listeners) {
     Settings.data.hooks = {enabled: true, handlers: handlers, session: session || "", listeners: listeners || {}};
   }
   function readLog(done) {
     read = false;
-    sequence.shell(`cat ${work}/log 2>/dev/null`, text => { log = text; read = true; if (done) done(); });
+    sequence.shell(`cat "$CASE_WORK/log" 2>/dev/null`, text => { log = text; read = true; if (done) done(); });
   }
   // One barrier per held child, and a session hook that waits at the one named by its action.
   function prepare() {
     read = false;
-    sequence.shell(`cd ${work} && mkfifo a b c shutdown reboot && printf '%s\n' 'read go < ${work}/$1' > session.sh`, () => read = true);
+    sequence.shell(`cd "$CASE_WORK" && mkfifo a b c shutdown reboot rebootToUefi && printf '%s\n' 'echo "start $1" >> "$CASE_WORK/sessions"; read go < "$CASE_WORK/$1"; echo "end $1" >> "$CASE_WORK/sessions"' > session.sh`, () => read = true);
+  }
+  readonly property string session: `sh "$CASE_WORK/session.sh"`
+  function readSessions(command) {
+    read = false;
+    sequence.shell(`${command}; cat "$CASE_WORK/sessions"`, text => { log = text; read = true; });
   }
 '''
 
@@ -110,27 +115,54 @@ SERVICE = HARNESS + r'''
         then: () => sequence.equal("each run continues exactly once", root.events, ["second", "first"])
       },
       {
-        name: "overlapping session hooks",
+        name: "power requests during a session hook",
         run: () => {
           root.events = [];
-          root.configure({}, `sh ${root.work}/session.sh`);
-          HooksService.executeSessionHook("shutdown", () => root.note("shutdown"));
-          HooksService.executeSessionHook("reboot", () => root.note("reboot"));
-          root.release("reboot");
+          root.configure({}, root.session);
+          for (const action of ["shutdown", "reboot", "rebootToUefi"])
+            HooksService.executeSessionHook(action, () => root.note(action));
+          root.readSessions(`until [ -s "$CASE_WORK/sessions" ]; do sleep 0.05; done; sleep 0.5`);
         },
-        until: () => root.seen("reboot"),
-        then: () => { sequence.equal("a power action waits for its own hook", root.events, ["reboot"]); root.release("shutdown"); }
+        until: () => root.read,
+        then: () => sequence.equal("newer requests neither run beside the hook nor stop it", [root.log, root.events], ["start shutdown\n", []])
       },
       {
-        name: "second session hook",
-        until: () => root.seen("shutdown"),
-        then: () => sequence.equal("each power action runs once", root.events, ["reboot", "shutdown"])
+        name: "last power request",
+        run: () => { root.release("shutdown"); root.release("rebootToUefi"); },
+        until: () => root.seen("rebootToUefi"),
+        then: () => {
+          sequence.check("a request in between is dropped with a log line", Logger.lines.some(line => line.includes("reboot dropped for rebootToUefi")));
+          root.readSessions("true");
+        }
+      },
+      {
+        name: "order of the session hooks",
+        until: () => root.read,
+        then: () => sequence.equal("only the last choice is carried out, after all hook work", [root.log, root.events],
+                                   ["start shutdown\nend shutdown\nstart rebootToUefi\nend rebootToUefi\n", ["rebootToUefi"]])
+      },
+      {
+        name: "power request without a hook during a session hook",
+        run: () => {
+          root.events = [];
+          HooksService.executeSessionHook("shutdown", () => root.note("shutdown"));
+          root.configure({}, "");
+          HooksService.executeSessionHook("reboot", () => root.note("reboot"));
+          sequence.equal("it waits as well", root.events, []);
+          root.release("shutdown");
+        },
+        until: () => root.seen("reboot"),
+        then: () => {
+          sequence.equal("and replaces the older one", root.events, ["reboot"]);
+          HooksService.executeSessionHook("shutdown", () => root.note("shutdown"));
+          sequence.equal("nothing is left waiting", root.events, ["reboot", "shutdown"]);
+        }
       },
       {
         name: "handler that ends during another's session hook",
         run: () => {
           root.events = [];
-          root.configure({rebootAction: {command: "exit 0"}, screenOffAction: {command: "exit 0"}}, `sh ${root.work}/session.sh`);
+          root.configure({rebootAction: {command: "exit 0"}, screenOffAction: {command: "exit 0"}}, root.session);
           HooksService.runHandler("rebootAction", () => HooksService.executeSessionHook("reboot", () => root.note("reboot")));
           HooksService.runHandler("screenOffAction", () => root.note("screenOff"));
         },
@@ -157,13 +189,13 @@ SERVICE = HARNESS + r'''
         name: "timeout",
         run: () => {
           root.events = [];
-          root.configure({suspendAction: {command: `trap 'echo stopped >> ${root.work}/stop; exit 0' TERM; while :; do sleep 0.1; done`},
+          root.configure({suspendAction: {command: `trap 'echo stopped >> "$CASE_WORK/stop"; exit 0' TERM; while :; do sleep 0.1; done`},
                           hibernateAction: {command: root.held("c", 0)}});
-          HooksService.runHandler("suspendAction", () => sequence.shell(`echo continued >> ${root.work}/stop`, () => root.note("suspend")));
+          HooksService.runHandler("suspendAction", () => sequence.shell(`echo continued >> "$CASE_WORK/stop"`, () => root.note("suspend")));
           root.read = false;
         },
         until: () => root.seen("suspend"),
-        then: () => sequence.shell(`cat ${root.work}/stop`, text => { root.log = text; root.read = true; })
+        then: () => sequence.shell(`cat "$CASE_WORK/stop"`, text => { root.log = text; root.read = true; })
       },
       {
         name: "timeout order",
@@ -175,8 +207,8 @@ SERVICE = HARNESS + r'''
         run: () => {
           root.events = [];
           root.read = false;
-          root.configure({suspendAction: {command: `echo $$ > ${root.work}/pid; trap '' TERM; while :; do sleep 0.1; done`}});
-          HooksService.runHandler("suspendAction", () => sequence.shell(`kill -0 $(cat ${root.work}/pid) 2>/dev/null && echo alive || echo gone`,
+          root.configure({suspendAction: {command: `echo $$ > "$CASE_WORK/pid"; trap '' TERM; while :; do sleep 0.1; done`}});
+          HooksService.runHandler("suspendAction", () => sequence.shell(`kill -0 $(cat "$CASE_WORK/pid") 2>/dev/null && echo alive || echo gone`,
                                                                         text => { root.log = text.trim(); root.note("suspend"); }));
         },
         until: () => root.seen("suspend"),
@@ -208,10 +240,10 @@ SERVICE = HARNESS + r'''
           root.events = [];
           root.read = false;
           sequence.equal("only handlers have a limit", [HooksService.handlerTimeoutMs, HooksService.sessionHookTimeoutMs], [5000, 0]);
-          root.configure({suspendAction: {command: "while :; do sleep 0.1; done"}}, `read go < ${root.work}/shutdown; echo finished >> ${root.work}/session-end #`);
+          root.configure({suspendAction: {command: "while :; do sleep 0.1; done"}}, `read go < "$CASE_WORK/shutdown"; echo finished >> "$CASE_WORK/session-end" #`);
           HooksService.executeSessionHook("shutdown", () => {
             root.note("shutdown");
-            sequence.shell(`cat ${root.work}/session-end`, text => { root.log = text; root.read = true; });
+            sequence.shell(`cat "$CASE_WORK/session-end"`, text => { root.log = text; root.read = true; });
           });
           HooksService.runHandler("suspendAction", () => root.note("suspend"));
         },
@@ -232,10 +264,10 @@ SERVICE = HARNESS + r'''
           root.read = false;
           // Short, but long enough for a login shell to install the trap.
           HooksService.sessionHookTimeoutMs = 2000;
-          root.configure({}, `trap 'echo stopped >> ${root.work}/session-stop; exit 0' TERM; while :; do sleep 0.1; done #`);
+          root.configure({}, `trap 'echo stopped >> "$CASE_WORK/session-stop"; exit 0' TERM; while :; do sleep 0.1; done #`);
           HooksService.executeSessionHook("shutdown", () => {
             root.note("shutdown");
-            sequence.shell(`echo continued >> ${root.work}/session-stop; cat ${root.work}/session-stop`, text => { root.log = text; root.read = true; });
+            sequence.shell(`echo continued >> "$CASE_WORK/session-stop"; cat "$CASE_WORK/session-stop"`, text => { root.log = text; root.read = true; });
           });
         },
         until: () => root.read,
@@ -267,7 +299,7 @@ WALLPAPER = HARNESS + r'''
   // Reads what the wallpaper and color hooks wrote, once this line is there.
   function readHookOutput(line) {
     read = false;
-    sequence.shell(`for i in $(seq 300); do grep -qx '${line}' ${work}/wallpaper 2>/dev/null && break; sleep 0.05; done; sleep 0.5; cat ${work}/wallpaper`,
+    sequence.shell(`for i in $(seq 300); do grep -qx '${line}' "$CASE_WORK/wallpaper" 2>/dev/null && break; sleep 0.05; done; sleep 0.5; cat "$CASE_WORK/wallpaper"`,
                    text => { log = text; read = true; });
   }
 
@@ -282,8 +314,8 @@ WALLPAPER = HARNESS + r'''
       {
         name: "wallpaper colors turned off during two session hooks",
         run: () => {
-          root.configure({}, `sh ${root.work}/session.sh`, {wallpaperChange: `echo $1 $2 >> ${root.work}/wallpaper`,
-                                                            colorGeneration: `echo colors >> ${root.work}/wallpaper`});
+          root.configure({}, root.session, {wallpaperChange: `echo $1 $2 >> "$CASE_WORK/wallpaper"`,
+                                                            colorGeneration: `echo colors >> "$CASE_WORK/wallpaper"`});
           Settings.data.colorSchemes.monitorForColors = "TEST";
           Settings.data.colorSchemes.useWallpaperColors = true;
           HooksService.executeSessionHook("shutdown", () => root.note("shutdown"));
@@ -294,26 +326,20 @@ WALLPAPER = HARNESS + r'''
           root.readHookOutput("/fixture.png TEST");
         },
         until: () => root.read,
-        then: () => sequence.equal("the wallpaper hook runs, both power actions still wait", [root.log, root.events], ["/fixture.png TEST\n", []])
+        then: () => sequence.equal("the wallpaper hook runs, no power action does", [root.log, root.events], ["/fixture.png TEST\n", []])
       },
       {
-        name: "reboot after the released wallpaper hook",
-        run: () => root.release("reboot"),
+        name: "power action after the released wallpaper hook",
+        run: () => { root.release("shutdown"); root.release("reboot"); },
         until: () => root.seen("reboot"),
-        then: () => sequence.equal("only the settled hook's action runs", root.events, ["reboot"])
-      },
-      {
-        name: "shutdown after the released wallpaper hook",
-        run: () => root.release("shutdown"),
-        until: () => root.seen("shutdown"),
-        then: () => sequence.equal("the other action follows its own hook", root.events, ["reboot", "shutdown"])
+        then: () => sequence.equal("the last power action follows its hook", root.events, ["reboot"])
       },
       {
         name: "later colors",
         run: () => { TemplateProcessor.colorsGenerated(); root.readHookOutput("colors"); },
         until: () => root.read,
         then: () => sequence.equal("later colors repeat neither the wallpaper hook nor an action", [root.log, root.events],
-                                   ["/fixture.png TEST\ncolors\n", ["reboot", "shutdown"]])
+                                   ["/fixture.png TEST\ncolors\n", ["reboot"]])
       }
     ]
   }
@@ -325,6 +351,7 @@ import QtQuick
 import Quickshell
 import qs.Services.Control
 import "Helpers/HookCompletion.js" as HookCompletion
+import "Helpers/SessionHookQueue.js" as Queue
 
 ShellRoot {
   id: root
@@ -351,6 +378,24 @@ ShellRoot {
           sequence.equal("states", [ended(false, 0, 0), ended(false, 2, 0), ended(false, 0, 1), ended(true, 0, 0)],
                          ["succeeded", "failed", "failed", "timed-out"]);
           sequence.equal("only a non-exclusive hook continues", [HookCompletion.shouldContinue(false), HookCompletion.shouldContinue(true)], [true, false]);
+        }
+      },
+      {
+        name: "session hook queue",
+        then: () => {
+          const ids = next => [next.start, next.proceed, next.dropped].map(request => request?.id ?? null);
+          const first = Queue.requested(Queue.idle(), {id: 1});
+          sequence.equal("a first request starts", ids(first), [1, null, null]);
+          sequence.equal("alone, its action follows", ids(Queue.settled(first.queue)), [null, 1, null]);
+          sequence.equal("and leaves nothing behind", Queue.settled(first.queue).queue, Queue.idle());
+          const second = Queue.requested(first.queue, {id: 2});
+          sequence.equal("a second one waits", ids(second), [null, null, null]);
+          const third = Queue.requested(second.queue, {id: 3});
+          sequence.equal("a third one replaces it", ids(third), [null, null, 2]);
+          const after = Queue.settled(third.queue);
+          sequence.equal("then the last one starts and the first is not carried out", ids(after), [3, null, 1]);
+          sequence.equal("and the last action follows its hook", ids(Queue.settled(after.queue)), [null, 3, null]);
+          sequence.equal("queues are replaced, not edited", [first.queue.waiting, second.queue.waiting.id], [null, 2]);
         }
       },
       {

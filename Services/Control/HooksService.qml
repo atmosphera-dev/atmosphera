@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import "../../Helpers/HookCompletion.js" as HookCompletion
+import "../../Helpers/SessionHookQueue.js" as SessionHookQueue
 import qs.Commons
 import qs.Services.Locker
 import qs.Services.Power
@@ -317,26 +318,45 @@ Singleton {
 
   // ─── Legacy blocking power hook (deprecated) ───
 
-  function runPowerHook(action, script, callback) {
-    launchHook("session " + action, script, root.sessionHookTimeoutMs, false, callback);
-  }
+  // The hook that runs and the newest power request that waits for it.
+  property var _sessionHooks: SessionHookQueue.idle()
 
   function executeSessionHook(action, callback) {
-    if (!Settings.data.hooks?.enabled) {
-      callback();
+    const script = Settings.data.hooks?.enabled ? Settings.data.hooks?.session : "";
+    const next = SessionHookQueue.requested(root._sessionHooks, {
+                                              action: action,
+                                              script: script || "",
+                                              proceed: callback
+                                            });
+    root._sessionHooks = next.queue;
+    if (!next.start)
+      Logger.i("HooksService", `Request for ${action} waits for the session hook for ${next.queue.running.action}`);
+    advanceSessionHooks(next);
+  }
 
+  function advanceSessionHooks(next) {
+    if (next.dropped)
+      Logger.i("HooksService", `Request for ${next.dropped.action} dropped for ${next.queue.waiting?.action ?? next.queue.running.action}`);
+    if (next.start)
+      startSessionHook(next.start);
+    else if (next.proceed)
+      next.proceed.proceed();
+  }
+
+  // Without a script the request is ready at once, but it has waited its turn.
+  function startSessionHook(request) {
+    if (request.script === "") {
+      settleSessionHook();
       return;
     }
+    Logger.i("HooksService", `Executing session hook for ${request.action}`);
+    launchHook("session " + request.action, `${request.script} ${request.action}`, root.sessionHookTimeoutMs, false, settleSessionHook);
+  }
 
-    const script = Settings.data.hooks?.session;
-    if (!script) {
-      callback();
-
-      return;
-    }
-
-    Logger.i("HooksService", `Executing session hook for ${action}`);
-    runPowerHook(action, `${script} ${action}`, callback);
+  function settleSessionHook() {
+    const next = SessionHookQueue.settled(root._sessionHooks);
+    root._sessionHooks = next.queue;
+    advanceSessionHooks(next);
   }
 
   // Execute startup hook

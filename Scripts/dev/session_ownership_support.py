@@ -145,7 +145,8 @@ def report(case, output, returncode):
 
 
 def run_case(case, source, files, stubs, entry, *, prefix=(), timeout=180, **extra):
-    with tempfile.TemporaryDirectory(prefix=case + '-') as folder:
+    # The space shows whether a case quotes its paths.
+    with tempfile.TemporaryDirectory(prefix=case + ' ') as folder:
         work = Path(folder)
         stage(source, work / 'shell', files, stubs, entry)
         result = subprocess.run([*prefix, 'qs', '-p', str(work / 'shell/shell.qml'), '--no-color'], text=True,
