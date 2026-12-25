@@ -54,6 +54,7 @@ class DemoSettings(unittest.TestCase):
 
     def setUp(self):
         self.profile = HARNESS.Profile(Path(self.enterContext(TemporaryDirectory())))
+        self.saved = {}
 
     def general(self, **values):
         path = self.profile.config / 'settings.json'
@@ -67,7 +68,17 @@ class DemoSettings(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         staged = path.with_name(path.name + '.new')
         staged.write_text(text if isinstance(text, str) else json.dumps(text))
+        self.saved[name] = staged.read_bytes()
         staged.replace(path)
+
+    def as_saved(self):
+        """The locker only reads the settings: they are still what was last saved."""
+        found = {name: (self.profile.config / name).read_bytes() for name in self.saved}
+        self.assertEqual(found, self.saved)
+
+    def shows(self, locker, buttons, **settings):
+        locker.shows(buttons, **settings)
+        self.as_saved()
 
     def files(self):
         return {str(path.relative_to(self.profile.config)): path.read_bytes()
@@ -84,40 +95,41 @@ class DemoSettings(unittest.TestCase):
 
     def test_defaults(self):
         locker = self.locker('demo-custom-lockscreen')
-        locker.shows(ALL)
+        self.shows(locker, ALL)
 
     def test_own_settings_live_and_unchanged(self):
         self.save('settings/plugins/demo-custom-lockscreen.json', {'showSessionButtons': False, 'showMediaControls': False, 'other': 1})
         self.general(showHibernateOnLockScreen=True)
         locker = self.locker('demo-custom-lockscreen')
-        locker.shows([], media=False, session=False)
+        self.shows(locker, [], media=False, session=False)
         self.save('settings/plugins/demo-custom-lockscreen.json', {'showMediaControls': False})
-        locker.shows(['suspend', 'hibernate', 'reboot', 'shut'], media=False)
+        self.shows(locker, ['suspend', 'hibernate', 'reboot', 'shut'], media=False)
         before = self.files()
         locker.__exit__()
+        self.as_saved()
         self.assertEqual(self.files(), before, 'the locker wrote to the profile')
 
     def test_general_switch_hides_every_button(self):
         self.general(showSessionButtonsOnLockScreen=False, showHibernateOnLockScreen=True)
-        self.locker('demo-custom-lockscreen').shows([])
+        self.shows(self.locker('demo-custom-lockscreen'), [])
 
     def test_each_installed_demo_has_its_own_settings(self):
         self.save('settings/plugins/abc123:demo-custom-lockscreen.json', {'showSessionButtons': False})
         self.save('settings/plugins/def456:demo-custom-lockscreen.json', {'showMediaControls': False})
-        self.locker('abc123:demo-custom-lockscreen', 'first').shows([], session=False)
-        self.locker('def456:demo-custom-lockscreen', 'second').shows(ALL, media=False)
-        self.locker('demo-custom-lockscreen', 'third').shows(ALL)
+        self.shows(self.locker('abc123:demo-custom-lockscreen', 'first'), [], session=False)
+        self.shows(self.locker('def456:demo-custom-lockscreen', 'second'), ALL, media=False)
+        self.shows(self.locker('demo-custom-lockscreen', 'third'), ALL)
 
     def test_older_settings_file(self):
         self.save('plugins/demo-custom-lockscreen/settings.json', {'showSessionButtons': False})
-        self.locker('demo-custom-lockscreen', 'alone').shows([], session=False)
+        self.shows(self.locker('demo-custom-lockscreen', 'alone'), [], session=False)
         self.save('settings/plugins/demo-custom-lockscreen.json', {'showMediaControls': False})
-        self.locker('demo-custom-lockscreen', 'replaced').shows(ALL, media=False)
+        self.shows(self.locker('demo-custom-lockscreen', 'replaced'), ALL, media=False)
 
     def test_damaged_settings_still_give_a_lock_screen(self):
         self.save('settings/plugins/demo-custom-lockscreen.json', '{"showSessionButtons": fal')
         locker = self.locker('demo-custom-lockscreen')
-        locker.shows(ALL)
+        self.shows(locker, ALL)
         locker.wait_ready()
 
     def test_other_lock_screens_are_the_built_in_one(self):
