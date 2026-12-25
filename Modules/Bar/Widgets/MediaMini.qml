@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
+import "../../../Helpers/MediaMiniVisibility.js" as MediaMiniVisibility
 import qs.Commons
 import qs.Modules.Bar.Extras
 import qs.Services.Media
@@ -47,7 +48,7 @@ Item {
   readonly property real barFontSize: layout?.barFontSize ?? root.pluginApi.theme.getBarFontSizeForScreen(screenName)
 
   // Widget settings
-  readonly property string hideMode: widgetSettings.hideMode !== undefined ? widgetSettings.hideMode : widgetMetadata.hideMode
+  readonly property string hideMode: MediaMiniVisibility.effectiveHideMode(widgetSettings.hideMode !== undefined ? widgetSettings.hideMode : widgetMetadata.hideMode, hideWhenIdle)
   readonly property bool hideWhenIdle: widgetSettings.hideWhenIdle !== undefined ? widgetSettings.hideWhenIdle : widgetMetadata.hideWhenIdle
   readonly property bool showAlbumArt: widgetSettings.showAlbumArt !== undefined ? widgetSettings.showAlbumArt : widgetMetadata.showAlbumArt
   readonly property bool showArtistFirst: widgetSettings.showArtistFirst !== undefined ? widgetSettings.showArtistFirst : widgetMetadata.showArtistFirst
@@ -68,7 +69,7 @@ Item {
 
   // State
   readonly property bool hasPlayer: MediaService.currentPlayer !== null
-  readonly property bool shouldHideIdle: (hideMode === "idle" || hideWhenIdle) && !MediaService.isPlaying
+  readonly property bool shouldHideIdle: hideMode === "idle" && !MediaService.isPlaying
   readonly property bool shouldHideEmpty: !hasPlayer && hideMode === "hidden"
   readonly property bool isHidden: shouldHideIdle || shouldHideEmpty
 
