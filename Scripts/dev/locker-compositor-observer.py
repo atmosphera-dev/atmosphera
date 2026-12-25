@@ -3,7 +3,8 @@
 
 Subscribe to compositor-originated logind changes before publishing ready.
 Retain the user journal with source monotonic timestamps and exact unit samples.
-Framebuffers are captured separately from Ark at the runner's barriers, not via
+The end record and the exit status are good only if every follower, sample
+and stream was. Framebuffers are captured separately from Ark at the runner's barriers, not via
 Wayland screencopy. EOF on stdin or SIGTERM closes this observer and its journal.
 """
 import argparse
@@ -19,6 +20,8 @@ import re
 import shlex
 from datetime import datetime
 
+from fixture_resources import FixtureResources
+from locker_observer_support import ObserverRecord, settle_follower
 from locker_test_support import manage, require_guest, run
 
 
@@ -57,11 +60,8 @@ def read_initial_notification(fd, pending, timeout):
     return initial
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--work', type=Path, required=True)
-    args = parser.parse_args()
-    source, work = require_guest(args.work, Path(__file__).resolve().parents[2])
+def observe(source, work, record, resources):
+    """Follow the session until the caller closes stdin. resources retires each follower and stream on its own."""
     import dbus
     import dbus.mainloop.glib
     from gi.repository import GLib
@@ -74,11 +74,12 @@ def main():
     session = bus.get_object('org.freedesktop.login1', session_path)
     properties = dbus.Interface(session, 'org.freedesktop.DBus.Properties')
     loop = GLib.MainLoop()
-    output = (work / 'events.jsonl').open('x')
+    emit = record.emit
 
-    def emit(kind, **values):
-        output.write(json.dumps(dict(kind=kind, observed=time.monotonic(), **values)) + '\n')
-        output.flush()
+    def lost(message):
+        record.fail(message)
+        loop.quit()
+        return False
 
     compositor_stream = None
     compositor_identity = None
@@ -117,11 +118,20 @@ def main():
         fd = process / 'fd/1'
         if stat.S_ISREG(fd.stat().st_mode):
             compositor_stream = fd.open('rb')
+            resources.defer(compositor_stream.close)
             compositor_stream.seek(0, os.SEEK_END)
             identity = os.fstat(compositor_stream.fileno())
             compositor_identity.update(source='file', file=str(fd.readlink()), inode=identity.st_ino,
                 device=identity.st_dev, offset=compositor_stream.tell())
         emit('compositor-source', **compositor_identity)
+
+    def consume_notifications(chunk):
+        notification_pending.extend(chunk)
+        while b'\n' in notification_pending:
+            line, _, rest = notification_pending.partition(b'\n')
+            notification_pending[:] = rest
+            value = json.loads(line)
+            emit(value.pop('kind'), **value)
 
     if os.environ.get('HYPRLAND_INSTANCE_SIGNATURE'):
         instances = json.loads(run(['hyprctl', '-j', 'instances']).stdout)
@@ -142,7 +152,8 @@ def main():
             str(source / 'Scripts/dev/fixtures/locker-hypr-notify.c'), str(code), '-o', str(binary), *flags])
         (work / 'hypr-notify-build.txt').write_text(build.stdout + build.stderr)
         notification = subprocess.Popen([str(binary)], stdout=subprocess.PIPE,
-            stderr=(work / 'hypr-notify-stderr.txt').open('w'))
+            stderr=resources.open(work / 'hypr-notify-stderr.txt', 'w'))
+        resources.defer(settle_follower, 'native notification client', notification, consume_notifications)
         # Initial roundtrip is bounded; ready never precedes native subscription.
         initial = read_initial_notification(notification.stdout.fileno(), notification_pending, 5)
         emit(initial.pop('kind'), **initial)
@@ -165,29 +176,24 @@ def main():
                 pid=compositor_identity['pid'], start=compositor_identity['start'], source='file')
         return True
 
-    def consume_notifications(chunk):
-        notification_pending.extend(chunk)
-        while b'\n' in notification_pending:
-            line, _, rest = notification_pending.partition(b'\n')
-            notification_pending[:] = rest
-            value = json.loads(line)
-            emit(value.pop('kind'), **value)
-
     def read_notifications(channel, condition):
-        if condition & GLib.IO_IN:
-            consume_notifications(os.read(notification.stdout.fileno(), 65536))
-            return True
-        emit('observer-error', message='native Hyprland notification stream closed')
-        loop.quit()
-        return False
+        chunk = os.read(notification.stdout.fileno(), 65536) if condition & GLib.IO_IN else b''
+        if not chunk:
+            return lost('native Hyprland notification stream closed')
+        try:
+            consume_notifications(chunk)
+        except Exception as error:
+            return lost('native notification: ' + str(error))
+        return True
 
     def read_compositor():
         try:
             return consume_compositor()
         except Exception as error:
-            emit('observer-error', message='compositor log: ' + str(error))
-            loop.quit()
-            return False
+            return lost('compositor log: ' + str(error))
+
+    # Runs after the journal has settled, before the stream closes.
+    resources.defer(read_compositor)
 
     def changed(interface, values, invalidated):
         if str(interface) == 'org.freedesktop.login1.Session' and 'LockedHint' in values:
@@ -204,12 +210,13 @@ def main():
                             dbus_interface='org.freedesktop.login1.Manager',
                             bus_name='org.freedesktop.login1', path='/org/freedesktop/login1')
     emit('initial', locked=bool(properties.Get('org.freedesktop.login1.Session', 'LockedHint')), session=sid)
-    journal_errors = (work / 'journal-stderr.txt').open('w')
+    journal_errors = resources.open(work / 'journal-stderr.txt', 'w')
     cursor_text = run(['journalctl', '--user', '-b', '-n', '1', '--show-cursor', '--output=json', '--no-pager']).stdout
     cursor = re.search(r'(?m)^-- cursor: (\S+)', cursor_text)
     assert cursor, 'cannot establish journal replay cursor before readiness'
     journal = subprocess.Popen(['journalctl', '--user', '-b', '--follow', '--no-tail', '--after-cursor=' + cursor[1], '--output=json', '--no-pager'],
                                stdout=subprocess.PIPE, stderr=journal_errors)
+    resources.defer(settle_follower, 'journal follower', journal, lambda chunk: consume_journal(chunk))
     pending = bytearray()
 
     def consume_journal(chunk):
@@ -238,29 +245,20 @@ def main():
                      invocation=record.get('_SYSTEMD_INVOCATION_ID', ''), pid=record.get('_PID', ''), unit=unit, message=message)
 
     def read_journal(channel, condition):
-        if condition & GLib.IO_IN:
-            chunk = os.read(journal.stdout.fileno(), 262144)
-            if chunk:
-                try:
-                    consume_journal(chunk)
-                except Exception as error:
-                    emit('observer-error', message='journal: ' + str(error))
-                    loop.quit()
-                    return False
-                return True
-        if condition & (GLib.IO_HUP | GLib.IO_ERR):
-            emit('observer-error', message='journal follower exited unexpectedly')
-            loop.quit()
-            return False
+        chunk = os.read(journal.stdout.fileno(), 262144) if condition & GLib.IO_IN else b''
+        if not chunk:
+            return lost('journal follower exited unexpectedly')
+        try:
+            consume_journal(chunk)
+        except Exception as error:
+            return lost('journal: ' + str(error))
         return True
 
     def sample():
         try:
             emit('units', view=manage(source, {'operation': 'inspect', 'session': sid}))
         except Exception as error:
-            emit('observer-error', message=str(error))
-            loop.quit()
-            return False
+            return lost('unit sample: ' + str(error))
         return True
 
     def closed(channel, condition):
@@ -278,30 +276,24 @@ def main():
         GLib.io_add_watch(notification.stdout.fileno(), GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, read_notifications)
         consume_notifications(b'')  # records read together with the initial state
     signal.signal(signal.SIGTERM, lambda *_: loop.quit())
-    try:
-        if not sample():
-            raise RuntimeError('initial observer sample failed')
-        (work / 'ready.json').write_text(json.dumps({'session': sid, 'monotonic': time.monotonic(), 'pid': os.getpid(),
-                                                    'compositor': compositor_identity}))
-        loop.run()
-        sample()
-    finally:
-        journal.terminate()
-        # journalctl flushes buffered records on termination. Waiting without
-        # draining its pipe can deadlock once that final batch fills the pipe.
-        remaining, _ = journal.communicate(timeout=10)
-        consume_journal(remaining)
-        read_compositor()
-        if compositor_stream is not None:
-            compositor_stream.close()
-        if notification is not None:
-            notification.terminate()
-            remaining, _ = notification.communicate(timeout=10)
-            consume_notifications(remaining)
-        journal_errors.close()
-        emit('end')
-        output.close()
+    if not sample():
+        raise RuntimeError('initial observer sample failed')
+    (work / 'ready.json').write_text(json.dumps({'session': sid, 'monotonic': time.monotonic(), 'pid': os.getpid(),
+                                                'compositor': compositor_identity}))
+    loop.run()
+    sample()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--work', type=Path, required=True)
+    args = parser.parse_args()
+    source, work = require_guest(args.work, Path(__file__).resolve().parents[2])
+    with ObserverRecord(work / 'events.jsonl') as record:
+        with FixtureResources() as resources:
+            observe(source, work, record, resources)
+    return 1 if record.errors else 0
 
 
 if __name__ == '__main__':
-    main()
+    raise SystemExit(main())

@@ -13,6 +13,7 @@
 
 static struct hyprland_lock_notifier_v1 *manager;
 static bool active;
+static bool live; /* the initial state has been reported */
 
 static void emit(const char *kind) {
     struct timespec now;
@@ -25,13 +26,15 @@ static void locked(void *data, struct hyprland_lock_notification_v1 *notificatio
     (void)data; (void)notification;
     assert(!active);
     active = true;
-    emit("compositor-lock");
+    if (live)
+        emit("compositor-lock");
 }
 static void unlocked(void *data, struct hyprland_lock_notification_v1 *notification) {
     (void)data; (void)notification;
     assert(active);
     active = false;
-    emit("compositor-lock");
+    if (live)
+        emit("compositor-lock");
 }
 static const struct hyprland_lock_notification_v1_listener listener = {
     .locked = locked, .unlocked = unlocked,
@@ -53,9 +56,11 @@ int main(void) {
     assert(wl_display_roundtrip(display) >= 0 && manager);
     struct hyprland_lock_notification_v1 *notification = hyprland_lock_notifier_v1_get_lock_notification(manager);
     hyprland_lock_notification_v1_add_listener(notification, &listener, NULL);
-    /* The server sends locked immediately for an already locked session. */
+    /* The server sends locked immediately for an already locked session.
+     * That is the initial state, not a change, and readers expect it first. */
     assert(wl_display_roundtrip(display) >= 0);
     emit("compositor-initial");
+    live = true;
     while (wl_display_dispatch(display) >= 0) {}
     return 1;
 }
