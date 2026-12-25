@@ -9,6 +9,89 @@ from pathlib import Path
 from guest_profile import protect_owned_process
 
 
+def require_success(name, returncode, *, timed_out=False):
+    """Raise unless a child that ends by itself did so with status 0."""
+    if timed_out:
+        raise RuntimeError(f'{name} did not end in time (exit status {returncode})')
+    if returncode != 0:
+        raise RuntimeError(f'{name} ended with exit status {returncode}')
+
+
+def settle_child(name, process, *, request=None, timeout=10):
+    """Reap a child that ends by itself, or after request(), and raise unless it then ended with status 0.
+
+    A child that was gone before it was asked, or had to be stopped, failed even if its status is 0.
+    """
+    failures = []
+    if request is not None:
+        if process.poll() is not None:
+            failures.append(RuntimeError(f'{name} had ended before it was asked to'))
+        else:
+            try:
+                request()
+            except Exception as error:
+                failures.append(error)
+    timed_out = False
+    try:
+        process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        # `timeout --kill-after=5` forwards TERM and needs its own five seconds.
+        for stop in (process.terminate, process.kill):
+            stop()
+            try:
+                process.wait(timeout=10)
+                break
+            except subprocess.TimeoutExpired:
+                continue
+    try:
+        require_success(name, process.returncode, timed_out=timed_out)
+    except RuntimeError as error:
+        failures.append(error)
+    if len(failures) == 1:
+        raise failures[0]
+    if failures:
+        raise ExceptionGroup(f'{name} did not end well', failures)
+
+
+def stop_service(name, process, *, timeout=5):
+    """Stop a child that runs until its owner ends it. Its status says nothing, but it has to go when told."""
+    if process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=timeout)
+        raise RuntimeError(f'{name} did not stop when it was told to') from None
+
+
+class OwnedChild:
+    """A child that must end with status 0. It is settled once: during the run, or else by its resources."""
+    def __init__(self, resources, name, process, *, request, timeout=10):
+        self.name, self.process = name, process
+        self._request, self._timeout = request, timeout
+        self._settled = False
+        resources.defer(self._finish)
+
+    def quit(self):
+        """Ask the child to leave."""
+        self._settle(self._request)
+
+    def left(self):
+        """Settle a child that something else has ended."""
+        self._settle(None)
+
+    def _settle(self, request):
+        self._settled = True
+        settle_child(self.name, self.process, request=request, timeout=self._timeout)
+
+    def _finish(self):
+        if not self._settled:
+            self.quit()
+
+
 class FixtureResources:
     def __init__(self):
         self._cleanup = []

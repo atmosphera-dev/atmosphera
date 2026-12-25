@@ -7,9 +7,11 @@ import os
 from pathlib import Path
 import subprocess
 
+from fixture_receipts import case_verdict, receipt_run, stage_progress, stage_receipt
 from launcher_workspace import ROOT
 
 
+@receipt_run
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--label', required=True)
@@ -23,6 +25,7 @@ def main():
         out = ROOT / 'evidence' / args.label
         out.mkdir()
         rows = []
+        stage_progress(out / 'result.json', rows)
         try:
             for host in ('panel', 'overlay'):
                 query = 'Data UI ' + args.label + ' ' + host
@@ -40,13 +43,13 @@ def main():
                 keys.expect(lambda s: not s['open'])
                 keys.flow.wait(lambda: keys.flow.command(['wl-paste', '--no-newline']).stdout == selected['selected'])
                 rows.append(dict(host=host, passed=True, before=selected, after=after, copied=selected['selected']))
-                (out / 'result.json').write_text(json.dumps(dict(complete=False, cases=rows), indent=2))
+                stage_progress(out / 'result.json', rows)
         finally:
             keys.closed()
-        result = dict(passed=True, complete=True, cases=rows)
-        (out / 'result.json').write_text(json.dumps(result, indent=2))
-        print(json.dumps(dict(passed=True, cases=len(rows)), indent=2))
-        return 0
+    result = case_verdict(rows, ('panel', 'overlay'), key='host')
+    stage_receipt(out / 'result.json', result)
+    print(json.dumps(dict(passed=result['passed'], cases=len(rows)), indent=2))
+    return 0 if result['passed'] else 1
 
 
 if __name__ == '__main__':

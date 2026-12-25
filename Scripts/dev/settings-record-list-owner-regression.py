@@ -6,19 +6,21 @@ from pathlib import Path
 import subprocess
 
 from fixture_profile import without_shell_overrides
+from fixture_receipts import receipt_run, stage_receipt
+from fixture_resources import FixtureResources
 
 
+@receipt_run
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('source', 'installed', 'output', 'work-root'):
         parser.add_argument('--'+name, type=Path, required=True)
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=False)
+    stage_receipt(args.output/'result.json', dict(status='FAIL', error='the run did not reach its verdict'))
     args.work_root.mkdir(parents=True, exist_ok=False)
     probe = args.installed/'i5-record-list-owner.qml'
     fixture = (args.source/'Scripts/dev/fixtures/settings-record-list-editors.qml').read_bytes()
-    with probe.open('xb') as stream:
-        stream.write(fixture.replace(b'../../../Helpers/', b'./Helpers/'))
     helper = args.installed/'Helpers/SettingsListCommands.js'
     original = helper.read_bytes()
 
@@ -44,7 +46,11 @@ def main():
             assert result.returncode == 0 and 'I4_RECORD_LIST_EDITORS: '+marker in text, text[-4000:]
             assert not any(error in text for error in ('XFAIL', 'TypeError:', 'ReferenceError:', 'SyntaxError:', '_ASSERT:')), text[-4000:]
 
-    try:
+    with FixtureResources() as resources:
+        with probe.open('xb') as stream:
+            resources.defer(probe.unlink)
+            stream.write(fixture.replace(b'../../../Helpers/', b'./Helpers/'))
+        resources.defer(helper.write_bytes, original)
         needle = b'try { validateRanges(commands); }'
         assert original.count(needle) == 1
         helper.write_bytes(original.replace(needle, b'try { /* negative control: bypass range refusal */ }'))
@@ -65,14 +71,11 @@ def main():
             assert rows[1]['opaque'] == dict(keep=True) and 'removeMe' not in rows[1]
             assert all(rows[1][key] == dict(safe=True) for key in ('__proto__', 'constructor', 'prototype'))
         assert (root/'c/settings.json').read_text() == '{"settingsVersion":62}'
-        (args.output/'result.json').write_text(json.dumps(dict(status='PASS', owner='configqml', leaves=7,
+        stage_receipt(args.output/'result.json', dict(status='PASS', owner='configqml', leaves=7,
             cases=['negative-range-refusal', 'settings-record-list-editors.qml/save', 'settings-record-list-editors.qml/cold'],
-            files=files), indent=2)+'\n')
-        print('SETTINGS_RECORD_LIST_OWNER: PASS (original hard assertions, seven actual owning leaves, confirmed save/file/cold, no XFAIL)')
-    finally:
-        helper.write_bytes(original)
-        probe.unlink()
+            files=files))
+    return 'SETTINGS_RECORD_LIST_OWNER: PASS (original hard assertions, seven actual owning leaves, confirmed save/file/cold, no XFAIL)'
 
 
 if __name__ == '__main__':
-    main()
+    print(main())

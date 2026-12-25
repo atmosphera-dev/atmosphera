@@ -18,6 +18,8 @@ import tarfile
 import time
 import zlib
 
+from fixture_receipts import receipt_run, stage_receipt
+from fixture_resources import FixtureResources, settle_child
 from launcher_workspace import ROOT
 from qml_probe import bootstrap_fixture
 from launcher_paste_support import profile_environment, wait_for_ipc_target
@@ -25,6 +27,7 @@ from launcher_paste_support import profile_environment, wait_for_ipc_target
 PAYLOAD = 'K5 cancellation retention payload'
 
 
+@receipt_run
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, required=True)
@@ -60,59 +63,61 @@ def main():
     def clipboard():
         return flow.command(['wl-paste', '--no-newline'], check=False).stdout
 
-    steps = {}
-    checks = {}
-    result = dict(complete=False, steps=steps, checks=checks)
-    try:
-        with (output / 'shell.log').open('x') as log:
-            process = subprocess.Popen(['timeout', '--kill-after=5', '60', 'qs', '-p', str(shell), '--no-color'],
-                                       cwd=tree, env=env, stdout=log, stderr=subprocess.STDOUT)
-            try:
-                wait_for_ipc_target(lambda: subprocess.run(['timeout', '10', 'qs', '-p', str(shell), 'ipc', 'show'],
-                    env=env, capture_output=True, text=True, check=False, timeout=15), 'pasteRetention', flow.wait, 15)
-                steps['owner'] = flow.wait(lambda: (s if s['active'] and s['hadKeyboard'] else None) if (s := state()) else None, 10)
-                ipc('commit')
-                steps['committed_held'] = flow.wait(lambda: (s if s['pending'] == 1 and s['retained'] else None) if (s := state()) else None)
-                ipc('supersede')
-                flow.wait(lambda: state()['pending'] == 0 and clipboard() == PAYLOAD)
-                steps['copied_before_release'] = state()
-                ipc('finishAgain')
-                time.sleep(.15)
-                steps['finished_again'] = state()
-                ipc('destroyProducer')
-                time.sleep(.15)  # deferred destruction finishes the session once more
-                steps['producer_destroyed'] = state()
-                for name in ('copied_before_release', 'finished_again', 'producer_destroyed'):
-                    s = steps[name]
-                    checks[name + '_retained'] = (s['retained'] and s['visible'] and s['active'] and s['oldAlive']
-                                                  and s['retired'] is False and s['released'] is False and s['acknowledgements'] == 0)
-                checks['copied_only'] = steps['copied_before_release']['queued'] == 0 and clipboard() == PAYLOAD
-                ipc('releaseKeyboard')
-                steps['released'] = flow.wait(lambda: (s if s['acknowledgements'] == 1 and not s['oldAlive'] else None) if (s := state()) else None, 10)
-                time.sleep(.15)
-                steps['after_release'] = state()
-                s = steps['after_release']
-                checks['retired_after_genuine_release'] = (s['acknowledgements'] == 1 and not s['oldAlive'] and not s['retained']
-                                                           and not s['visible'] and s['sessions'] == 1)
-                result['complete'] = True
-            except Exception as error:
-                result['error'] = repr(error)
-                try:
-                    steps['at_error'] = state()
-                except Exception:
-                    pass
-            finally:
-                ipc('exitControl', False)
-                process.wait(timeout=10)
-    finally:
+    def retire_runtime():
+        # The logs have to be safe before their folder goes.
         with tarfile.open(output / 'quickshell-runtime-logs.tar.gz', 'x:gz') as archive:
             for p in run.rglob('*'):
                 if p.is_file() and not p.is_symlink() and p.suffix in ('.log', '.qslog'):
                     archive.add(p, arcname=str(p.relative_to(run)), recursive=False)
         shutil.rmtree(run)
         shutil.rmtree(runtime)
-    result['passed'] = result['complete'] and len(checks) == 5 and all(checks.values())
-    (output / 'result.json').write_text(json.dumps(result, indent=2))
+
+    steps = {}
+    checks = {}
+    result = dict(passed=False, complete=False, steps=steps, checks=checks)
+    stage_receipt(output / 'result.json', result)
+    with FixtureResources() as resources:
+        resources.defer(retire_runtime)
+        process = subprocess.Popen(['timeout', '--kill-after=5', '60', 'qs', '-p', str(shell), '--no-color'],
+                                   cwd=tree, env=env, stdout=resources.open(output / 'shell.log', 'x'),
+                                   stderr=subprocess.STDOUT)
+        resources.defer(settle_child, 'retention shell', process, request=lambda: ipc('exitControl', False))
+        try:
+            wait_for_ipc_target(lambda: subprocess.run(['timeout', '10', 'qs', '-p', str(shell), 'ipc', 'show'],
+                env=env, capture_output=True, text=True, check=False, timeout=15), 'pasteRetention', flow.wait, 15)
+            steps['owner'] = flow.wait(lambda: (s if s['active'] and s['hadKeyboard'] else None) if (s := state()) else None, 10)
+            ipc('commit')
+            steps['committed_held'] = flow.wait(lambda: (s if s['pending'] == 1 and s['retained'] else None) if (s := state()) else None)
+            ipc('supersede')
+            flow.wait(lambda: state()['pending'] == 0 and clipboard() == PAYLOAD)
+            steps['copied_before_release'] = state()
+            ipc('finishAgain')
+            time.sleep(.15)
+            steps['finished_again'] = state()
+            ipc('destroyProducer')
+            time.sleep(.15)  # deferred destruction finishes the session once more
+            steps['producer_destroyed'] = state()
+            for name in ('copied_before_release', 'finished_again', 'producer_destroyed'):
+                s = steps[name]
+                checks[name + '_retained'] = (s['retained'] and s['visible'] and s['active'] and s['oldAlive']
+                                              and s['retired'] is False and s['released'] is False and s['acknowledgements'] == 0)
+            checks['copied_only'] = steps['copied_before_release']['queued'] == 0 and clipboard() == PAYLOAD
+            ipc('releaseKeyboard')
+            steps['released'] = flow.wait(lambda: (s if s['acknowledgements'] == 1 and not s['oldAlive'] else None) if (s := state()) else None, 10)
+            time.sleep(.15)
+            steps['after_release'] = state()
+            s = steps['after_release']
+            checks['retired_after_genuine_release'] = (s['acknowledgements'] == 1 and not s['oldAlive'] and not s['retained']
+                                                       and not s['visible'] and s['sessions'] == 1)
+            result['complete'] = True
+        except Exception as error:
+            result['error'] = repr(error)
+            try:
+                steps['at_error'] = state()
+            except Exception:
+                pass
+        result['passed'] = result['complete'] and len(checks) == 5 and all(checks.values())
+        stage_receipt(output / 'result.json', result)
     print(json.dumps(dict(passed=result['passed'], checks=checks, error=result.get('error')), indent=2))
     return 0 if result['passed'] else 1
 

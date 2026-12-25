@@ -10,6 +10,7 @@ import subprocess
 from filechooser_profile import profile_argument
 from filechooser_isolation import enter
 from filechooser_regression import Run
+from fixture_receipts import stage_receipt
 from qml_probe import inject_probe, probe_owner_path
 
 
@@ -60,7 +61,7 @@ def cold_load(run, lint):
                 lint_log.write("Cold shell did not generate the QML tooling imports\n")
                 result["lintExit"] = 1
         result["passed"] = result["lintExit"] == 0
-    (run.output / "result.json").write_text(json.dumps(result, indent=2) + "\n")
+    stage_receipt(run.output / "result.json", result)
     print(json.dumps(result, indent=2))
     return 0 if result["passed"] else 1
 

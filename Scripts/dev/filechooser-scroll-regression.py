@@ -11,8 +11,11 @@ import time
 
 from filechooser_isolation import enter, input_command, checked
 from filechooser_profile import current_profile, exact_source, profile_argument
+from fixture_receipts import case_verdict, receipt_run, stage_progress, stage_receipt
+from fixture_resources import FixtureResources, OwnedChild
 
 
+@receipt_run
 def main():
     os.environ["FILECHOOSER_RENDER_TIMING"] = "1"
     enter()
@@ -47,8 +50,6 @@ def main():
     os.environ["QML_IMPORT_PATH"] = str(clock)
     if args.native_baseline:
         os.environ["FILECHOOSER_NATIVE_SCROLL_BASELINE"] = "1"
-    harness = subprocess.Popen(["timeout", "200", "python3", "-B", str(scripts / "filechooser-harness.py"),
-                                "--source", str(args.source), "--label", args.label])
     probe = runtime / "shell/filechooser-harness.qml"
     def command(argv):
         if argv[0] == "ydotool":
@@ -76,8 +77,12 @@ def main():
             time.sleep(.1)
         raise AssertionError("scroll readiness timeout")
     cases = []
-    try:
+    with FixtureResources() as resources:
+        harness = subprocess.Popen(["timeout", "200", "python3", "-B", str(scripts / "filechooser-harness.py"),
+                                    "--source", str(args.source), "--label", args.label])
+        OwnedChild(resources, "chooser harness", harness, request=lambda: ipc("quit"), timeout=15)
         wait(lambda s: s["ready"])
+        stage_progress(output / "scroll-result.json", cases)
         folder = runtime / "Large"
         folder.mkdir()
         for i in range(2000):
@@ -113,24 +118,24 @@ def main():
                 frames = json.loads(ipc("scrollTrace"))
                 cpu_frames = [frame["cpuMs"] - previous["cpuMs"] for previous, frame in zip(frames, frames[1:])]
                 last = state()["scroll"]
-                cases.append({"view": view, "input": source, "inputs": inputs, "frames": frames,
-                              "final": last, "moved": last["y"] > 0,
-                              "direct": abs(last["y"] - 30 * (last["wheelStep"] if source == "wheel" else 8)) < 1,
-                              "noTrailingAnimation": abs(last["y"] - immediate["y"]) < .5,
-                              "guiCpuMaxMs": max(cpu_frames, default=0),
-                              "idleGuiCpuMaxMs": max(idle_cpu, default=0),
-                              "idleGuiCpuMedianMs": statistics.median(idle_cpu),
-                              "scrollGuiCpuExtraMaxMs": max(0, max(cpu_frames, default=0) - statistics.median(idle_cpu)),
-                              "idleFrames": idle_frames,
-                              "reusesDelegates": last["reused"], "hiddenUnloaded": last["hiddenCount"] == 0})
-        passed = all(c["moved"] and c["direct"] and c["noTrailingAnimation"] and c["reusesDelegates"] and c["hiddenUnloaded"] and c["scrollGuiCpuExtraMaxMs"] <= 16 for c in cases)
-        (output / "scroll-result.json").write_text(json.dumps({"passed": passed, "cases": cases}, indent=2))
-        print(json.dumps({"passed": passed, "cases": [{k: v for k, v in c.items() if k not in ("frames", "inputs", "idleFrames")} for c in cases]}, indent=2))
-        return 0 if passed or args.measure_only else 1
-    finally:
-        if harness.poll() is None:
-            ipc("quit")
-        harness.wait(timeout=15)
+                case = {"name": f"{view}/{source}", "view": view, "input": source, "inputs": inputs, "frames": frames,
+                        "final": last, "moved": last["y"] > 0,
+                        "direct": abs(last["y"] - 30 * (last["wheelStep"] if source == "wheel" else 8)) < 1,
+                        "noTrailingAnimation": abs(last["y"] - immediate["y"]) < .5,
+                        "guiCpuMaxMs": max(cpu_frames, default=0),
+                        "idleGuiCpuMaxMs": max(idle_cpu, default=0),
+                        "idleGuiCpuMedianMs": statistics.median(idle_cpu),
+                        "scrollGuiCpuExtraMaxMs": max(0, max(cpu_frames, default=0) - statistics.median(idle_cpu)),
+                        "idleFrames": idle_frames,
+                        "reusesDelegates": last["reused"], "hiddenUnloaded": last["hiddenCount"] == 0}
+                case["passed"] = bool(case["moved"] and case["direct"] and case["noTrailingAnimation"] and case["reusesDelegates"]
+                                      and case["hiddenUnloaded"] and case["scrollGuiCpuExtraMaxMs"] <= 16)
+                cases.append(case)
+                stage_progress(output / "scroll-result.json", cases)
+    result = case_verdict(cases, ("grid/wheel", "grid/finger", "list/wheel", "list/finger"))
+    stage_receipt(output / "scroll-result.json", result)
+    print(json.dumps({"passed": result["passed"], "cases": [{k: v for k, v in c.items() if k not in ("frames", "inputs", "idleFrames")} for c in cases]}, indent=2))
+    return 0 if result["passed"] or args.measure_only else 1
 
 
 if __name__ == "__main__":
