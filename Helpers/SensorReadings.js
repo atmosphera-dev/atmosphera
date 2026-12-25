@@ -15,6 +15,36 @@ while IFS= read -r line; do
   echo @@HW_END@@
 done`;
 
+function degrees(text) {
+    return /^-?\d+$/.test(text) ? Math.round(Number(text) / 1000) : 0;
+}
+
+// Two devices of one kind share a chip name, so a sensor's id names its device.
+// Sensors that would still share one are told apart by the file they are read from.
+function identify(sensors) {
+    const seen = {};
+    const base = sensors.map(row => row.device + "/" + row.chip + ":" + row.input);
+    base.forEach(id => seen[id] = (seen[id] || 0) + 1);
+    return sensors.map((row, index) => Object.assign({id: seen[base[index]] > 1 ? base[index] + "@" + row.tempPath : base[index]}, row));
+}
+
+function parseInventory(text) {
+    const sensors = [];
+    const fans = [];
+    for (const line of text.split("\n")) {
+        const parts = line.split("|");
+        // The label comes last because it may hold anything.
+        if (parts[0] === "T" && parts.length >= 8)
+            sensors.push({
+                device: parts[1], chip: parts[2], input: parts[3], label: parts.slice(7).join("|"),
+                tempPath: parts[6], temp: 0, crit: degrees(parts[4]), max: degrees(parts[5])
+            });
+        else if (parts[0] === "F" && parts.length >= 6)
+            fans.push({chip: parts[2], label: parts.slice(5).join("|"), rpmPath: parts[4], rpm: 0});
+    }
+    return {sensors: identify(sensors), fans: fans};
+}
+
 function pollCommand(sensors, fans) {
     return ["sh", "-c", POLL_PROGRAM, "sh", String(sensors.length)].concat(sensors.map(row => row.tempPath), fans.map(row => row.rpmPath));
 }

@@ -46,7 +46,7 @@ def system_stats(test):
 def sensor_file(fixture, name, value):
     """Replace the file in one step, so a poll never reads half a value."""
     path = fixture.work / 'sensors' / name
-    path.parent.mkdir(exist_ok=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
     staged = path.with_name(path.name + '.new')
     staged.write_text(f'{value}\n')
     staged.replace(path)

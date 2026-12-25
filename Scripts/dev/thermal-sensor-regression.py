@@ -57,6 +57,11 @@ UNITS = probe('''
       const partial = Readings.merge(first.sensors, first.fans, "T0=\\nT1=12x\\nF0=1200");
       same("unreadable rows are not valid", partial.readings.map(row => row.valid), [false, false]);
       same("the display keeps the last value", partial.sensors.map(row => row.temp), [71, -3]);
+      const found = Readings.parseInventory(["T|/dev/n0|nvme|temp1|84850|x|/h1/temp1_input|Composite", "T|/dev/n1|nvme|temp1|||/h2/temp1_input|a|b", "T|/dev/p|asus|temp1|||/h3/temp1_input|", "T|/dev/p|asus|temp1|||/h4/temp1_input|", "F|/dev/p|asus|fan1|/h3/fan1_input|cpu", "junk"].join("\\n"));
+      same("each device has its own sensor", found.sensors.map(row => row.id), ["/dev/n0/nvme:temp1", "/dev/n1/nvme:temp1", "/dev/p/asus:temp1@/h3/temp1_input", "/dev/p/asus:temp1@/h4/temp1_input"]);
+      same("limits", [found.sensors[0].crit, found.sensors[0].max, found.sensors[1].crit], [85, 0, 0]);
+      same("labels", [found.sensors[0].label, found.sensors[1].label, found.fans[0].label], ["Composite", "a|b", "cpu"]);
+      same("paths", [found.sensors[1].tempPath, found.fans[0].rpmPath], ["/h2/temp1_input", "/h3/fan1_input"]);
       same("nothing is known without a worker", Readings.unavailable(first.sensors).map(row => [row.temp, row.valid]), [[71, false], [-3, false]]);
       same("files stay separate arguments", Readings.pollCommand([{"tempPath": "/a b"}], [{"rpmPath": "/c;d"}]).slice(3), ["sh", "1", "/a b", "/c;d"]);
 
@@ -101,8 +106,8 @@ class ThermalSensors(unittest.TestCase):
         fixture.wait(lambda: 'hwmon inventory' in fixture.log.read_text(), 'the first inventory')
         fixture.call('begin', '\n'.join(rows))
 
-    def row(self, path, base='temp1', crit=100000):
-        return f'T|nvme|{base}|Composite|{path}|{crit}|'
+    def row(self, path, device='/sys/devices/nvme0', crit=100000):
+        return f'T|{device}|nvme|temp1|{crit}||{path}|Composite'
 
     def test_steady_hot_sensor_warns_once(self):
         fixture = system_stats(self)
@@ -130,7 +135,7 @@ class ThermalSensors(unittest.TestCase):
         fixture = system_stats(self)
         path = sensor_file(fixture, 'temp1', 40000)
         fan = sensor_file(fixture, 'fan1', 900)
-        self.begin(fixture, self.row(path), f'F|nvme|fan1||{fan}')
+        self.begin(fixture, self.row(path), f'F|/sys/devices/fan|nvme|fan1|{fan}|')
         fixture.wait(lambda: fixture.state()['sensors'][0]['temp'] == 40 and fixture.state()['fan'] == 900, 'the first readings')
         self.stop_children(fixture, 'sh')
         sensor_file(fixture, 'temp1', 55000)
@@ -146,6 +151,29 @@ class ThermalSensors(unittest.TestCase):
         self.stop_children(fixture, 'python')
         fixture.call('line')
         fixture.wait(lambda: len(fixture.lines('cache/thermal-history.log')) == 2, 'a line from the restarted logger')
+
+    def test_two_drives_warn_separately(self):
+        fixture = system_stats(self)
+        first = sensor_file(fixture, 'first', 95000)
+        second = sensor_file(fixture, 'second', 95000)
+        self.begin(fixture, self.row(first), self.row(second, '/sys/devices/nvme1'))
+        fixture.wait(lambda: fixture.state()['warnings'] == 2, 'a warning for each drive')
+        self.assertEqual(len({row['id'] for row in fixture.state()['sensors']}), 2)
+
+    def test_inventory_names_the_device(self):
+        fixture = system_stats(self)
+        sensor_file(fixture, 'hwmon3/temp1_input', 40000)
+        sensor_file(fixture, 'hwmon3/name', 'nvme')
+        sensor_file(fixture, 'hwmon4/temp1_input', 41000)
+        sensor_file(fixture, 'hwmon4/name', 'nvme')
+        root = fixture.work / 'sensors'
+        (root / 'drive').mkdir()
+        (root / 'hwmon3/device').symlink_to(root / 'drive')
+        service = fixture.shell / 'Services/System/SystemStatService.qml'
+        service.write_text(service.read_text().replace('/sys/class/hwmon/hwmon*', f'{root}/hwmon*'))
+        fixture.start(PROBE)
+        sensors = fixture.wait(lambda: fixture.state()['sensors'], 'the inventory')
+        self.assertEqual([row['id'] for row in sensors], [f'{root}/drive/nvme:temp1', f'{root}/hwmon4/nvme:temp1'])
 
 
 if __name__ == '__main__':

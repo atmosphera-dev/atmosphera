@@ -272,7 +272,7 @@ Singleton {
   // fan visibility). One-shot probe at startup; values update via hwShell.
   // Emitted for every complete poll, also when no value changed.
   signal sensorsSampled(var readings)
-  property var sensors: []        // [{id, chip, label, tempPath, temp, crit, max}] — temps in °C, crit/max 0 = unknown
+  property var sensors: []        // [{id, device, chip, label, tempPath, temp, crit, max}] — temps in °C, crit/max 0 = unknown
   property var fans: []           // [{chip, label, rpmPath, rpm}]
   property int fanRpm: 0          // max across fans (0 = none)
   property int cpuTempCrit: 0     // coretemp package crit °C (0 = unknown)
@@ -556,27 +556,30 @@ Singleton {
   }
 
   // One-shot inventory of all hwmon temp/fan inputs (labels, crit, max).
-  // Line protocol:  T|<chip>|<base>|label|temp_path|crit_mC|max_mC
-  //                 F|<chip>|<base>|label|rpm_path
+  // Line protocol:  T|<device>|<chip>|<base>|crit_mC|max_mC|temp_path|label
+  //                 F|<device>|<chip>|<base>|rpm_path|label
+  // <device> is where the hardware sits, which stays the same when hwmon numbers
+  // change. A sensor without a device has only its hwmon directory.
   Process {
     id: hwmonInventory
     running: false
     command: ["sh", "-c", `for h in /sys/class/hwmon/hwmon*; do
       [ -r "$h/name" ] || continue
       n=$(cat "$h/name")
+      d=$(readlink -e "$h/device" || readlink -f "$h")
       for t in "$h"/temp*_input; do
         [ -r "$t" ] || continue
         b=\${t%_input}; l=; c=; m=
         [ -r "\${b}_label" ] && l=$(cat "\${b}_label")
         [ -r "\${b}_crit" ] && c=$(cat "\${b}_crit")
         [ -r "\${b}_max" ] && m=$(cat "\${b}_max")
-        printf 'T|%s|%s|%s|%s|%s|%s\\n' "$n" "\${b##*/}" "$l" "$t" "$c" "$m"
+        printf 'T|%s|%s|%s|%s|%s|%s|%s\\n' "$d" "$n" "\${b##*/}" "$c" "$m" "$t" "$l"
       done
       for f in "$h"/fan*_input; do
         [ -r "$f" ] || continue
         b=\${f%_input}; l=
         [ -r "\${b}_label" ] && l=$(cat "\${b}_label")
-        printf 'F|%s|%s|%s|%s\\n' "$n" "\${b##*/}" "$l" "$f"
+        printf 'F|%s|%s|%s|%s|%s\\n' "$d" "$n" "\${b##*/}" "$f" "$l"
       done
     done`]
 
@@ -606,30 +609,9 @@ Singleton {
   }
 
   function _parseHwmonInventory(text) {
-    var sensors = [];
-    var fans = [];
-    var lines = text.trim().split("\n");
-    for (var i = 0; i < lines.length; i++) {
-      var parts = lines[i].split("|");
-      if (parts[0] === "T" && parts.length >= 7) {
-        sensors.push({
-                       "id": parts[1] + ":" + parts[2],
-                       "chip": parts[1],
-                       "label": parts[3],
-                       "tempPath": parts[4],
-                       "temp": 0,
-                       "crit": parts[5] !== "" ? Math.round(parseInt(parts[5]) / 1000) : 0,
-                       "max": parts[6] !== "" ? Math.round(parseInt(parts[6]) / 1000) : 0
-                     });
-      } else if (parts[0] === "F" && parts.length >= 5) {
-        fans.push({
-                    "chip": parts[1],
-                    "label": parts[3],
-                    "rpmPath": parts[4],
-                    "rpm": 0
-                  });
-      }
-    }
+    const inventory = SensorReadings.parseInventory(text);
+    const sensors = inventory.sensors;
+    const fans = inventory.fans;
     root.sensors = sensors;
     root.fans = fans;
     root._recomputeTempCrit();
