@@ -1,109 +1,84 @@
 import QtQuick
 import Quickshell
-import Quickshell.Io
-import qs.Commons
-import qs.Modules.Panels.Settings.Tabs.Notifications
 import qs.Services.System
 
 ShellRoot {
   id: root
-  readonly property string path: NotificationRulesService.rulesFilePath
-  property bool shellDone: false
-  readonly property var message: probe.find(window.contentItem, item => item.text === I18n.tr("common.editor-save-failed"))
-  readonly property var retry: probe.find(window.contentItem, item => item.text === I18n.tr("common.retry") && "outlined" in item)
 
-  function action(app) {
-    return NotificationRulesService.evaluate(app, "", "");
+  function checkFirstSave() {
+    probe.check(!NotificationRulesService.saveFailed && !page.message.visible, "a saved edit shows no error");
+    page.replaceFile([
+                       {
+                         pattern: "outside",
+                         action: "mute"
+                       }
+                     ]);
   }
 
-  function sh(script) {
-    root.shellDone = false;
-    shell.command = ["sh", "-ec", script, "sh", path];
-    shell.running = true;
+  function checkOutsideChange() {
+    probe.check(page.action("first") === null, "the outside change replaces the rules");
+    page.sh('printf \'{"rules":[\' > "$1"');
   }
 
-  function edit(pattern) {
-    NotificationRulesService.rules = NotificationRulesService.rules.concat([
-                                                                             {
-                                                                               pattern: pattern,
-                                                                               action: "hide"
-                                                                             }
-                                                                           ]);
-    NotificationRulesService.save();
+  function finishFile() {
+    page.sh('printf %s "$2" > "$1"', page.fileText([
+                                                     {
+                                                       pattern: "finished",
+                                                       action: "block"
+                                                     }
+                                                   ]));
   }
 
-  Process {
-    id: shell
-    onExited: code => {
-      probe.check(code === 0, "fixture file step");
-      root.shellDone = true;
+  function checkFailedSave() {
+    probe.check(page.action("kept") === "block" && page.onDisk() === "finished", "the unsaved edit stays in use");
+    probe.check(page.message.visible && page.retry.visible, "the failure is shown with a retry");
+    page.retry.activate();
+  }
+
+  function checkFailedRetry() {
+    probe.check(page.action("kept") === "block", "the edit survives a failed retry");
+    page.sh('chmod 0600 "$1"');
+  }
+
+  function checkRetriedSave() {
+    probe.check(page.onDisk() === "finished,kept" && !page.message.visible, "a retry saves every rule and clears the error");
+    page.add("one");
+    page.add("two");
+  }
+
+  function checkQuickSaves() {
+    probe.check(page.inUse() === "finished,kept,one,two", "the later save holds both edits");
+    page.sh('rm "$1"');
+  }
+
+  function plan() {
+    const steps = [];
+    function step(name, ready, act) {
+      steps.push([name, ready, act]);
     }
+    step("settings", () => page.ready, () => page.add("first"));
+    step("the first save", () => page.settled && page.onDisk() === "first", checkFirstSave);
+    step("an outside change reaches filtering", () => page.action("outside") === "mute", checkOutsideChange);
+    step("an unfinished file", () => page.shellDone, finishFile);
+    step("the finished file", () => page.action("finished") === "block", () => page.sh('chmod 0400 "$1"'));
+    step("a file that cannot be written", () => page.shellDone, () => page.add("kept"));
+    step("the failed save", () => page.failed, checkFailedSave);
+    step("a second failure", () => page.failed, checkFailedRetry);
+    step("a writable file", () => page.shellDone, () => page.retry.activate());
+    step("the retried save", () => page.settled && !page.failed, checkRetriedSave);
+    step("two quick saves", () => page.settled && page.onDisk() === "finished,kept,one,two", checkQuickSaves);
+    step("a deleted file clears the rules", () => page.inUse() === "", () => {});
+    return steps;
   }
 
-  FileView {
-    id: disk
-    path: root.path
-    blockLoading: true
-    printErrors: false
-  }
-
-  FloatingWindow {
-    id: window
-    visible: true
-    implicitWidth: 800
-    implicitHeight: 600
-    RulesSubTab {
-      anchors.fill: parent
-    }
-  }
-
-  function onDisk(pattern) {
-    disk.reload();
-    return disk.text().includes(pattern);
+  RulesPage {
+    id: page
+    probe: probe
   }
 
   NotificationProbe {
     id: probe
     useProducer: false
-    steps: [["settings", () => Settings.isLoaded && I18n.isLoaded, () => {
-      NotificationRulesService.init();
-      root.edit("first");
-    }], ["the first save", () => root.onDisk("first"), () => {
-      probe.check(!NotificationRulesService.saveFailed && !root.message.visible, "a saved edit shows no error");
-      root.sh('printf \'{"rules":[{"pattern":"outside","action":"mute"}]}\' > "$1.new"; mv "$1.new" "$1"');
-    }], ["an outside change reaches filtering", () => root.action("outside") === "mute", () => {
-      probe.check(root.action("first") === null, "the outside change replaces the rules");
-      root.sh('printf \'{"rules":[\' > "$1"');
-    }], ["an unfinished file", () => root.shellDone, () => root.sh('printf \'{"rules":[{"pattern":"finished","action":"block"}]}\' > "$1"')], ["the finished file", () => root.action("finished") === "block", () => root.sh('chmod 0400 "$1"')], ["a file that cannot be written", () => root.shellDone, () => root.edit("kept")], ["the failed save", ()
-                                                                                                                                                                                                                                                                                                                                     => NotificationRulesService.saveFailed,
-                                                                                                                                                                                                                                                                                                                                     () => {
-                                                                                                                                                                                                                                                                                                                                       probe.check(root.action("kept")
-                                                                                                                                                                                                                                                                                                                                                   === "hide" &&
-                                                                                                                                                                                                                                                                                                                                                   !root.onDisk("kept"),
-                                                                                                                                                                                                                                                                                                                                                   "the unsaved edit stays in use");
-                                                                                                                                                                                                                                                                                                                                       probe.check(root.message.visible
-                                                                                                                                                                                                                                                                                                                                                   && root.retry.visible,
-                                                                                                                                                                                                                                                                                                                                                   "the failure is shown with a retry");
-                                                                                                                                                                                                                                                                                                                                       root.retry.activate();
-                                                                                                                                                                                                                                                                                                                                     }], ["a second failure", ()
-                                                                                                                                                                                                                                                                                                                                          => NotificationRulesService.saveFailed
-                                                                                                                                                                                                                                                                                                                                             && !NotificationRulesService.saving,
-                                                                                                                                                                                                                                                                                                                                          () => {
-                                                                                                                                                                                                                                                                                                                                            probe.check(root.action(
-                                                                                                                                                                                                                                                                                                                                                          "kept")
-                                                                                                                                                                                                                                                                                                                                                        === "hide",
-                                                                                                                                                                                                                                                                                                                                                        "the edit survives a failed retry");
-                                                                                                                                                                                                                                                                                                                                            root.sh('chmod 0600 "$1"');
-                                                                                                                                                                                                                                                                                                                                          }], ["a writable file", ()
-                                                                                                                                                                                                                                                                                                                                               => root.shellDone, ()
-                                                                                                                                                                                                                                                                                                                                               => root.retry.activate()],
-      ["the retried save", () => !NotificationRulesService.saveFailed && root.onDisk("kept"), () => {
-        probe.check(root.onDisk("finished") && !root.message.visible, "a retry saves every rule and clears the error");
-        root.edit("one");
-        root.edit("two");
-      }], ["two quick saves", () => root.onDisk("two") && !NotificationRulesService.saving, () => {
-        probe.check(root.action("one") === "hide" && root.action("two") === "hide" && root.onDisk("one"), "the later save holds both edits");
-        root.sh('rm "$1"');
-      }], ["a deleted file clears the rules", () => root.action("finished") === null, () => {}]]
+    steps: root.plan()
   }
 }

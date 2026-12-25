@@ -11,14 +11,17 @@ Singleton {
 
   readonly property string rulesFilePath: Settings.configDir + "notification-rules.json"
 
-  property var rules: []
+  // What the file last held, and the edits it is not known to hold yet. The
+  // rules in use are both together, so neither can replace the other.
+  property var _state: ({
+                          file: [],
+                          edits: []
+                        })
+  readonly property var rules: NotificationRules.applyEdits(_state.file, _state.edits)
 
-  // An edit is unsaved from save() until its write succeeds. The file does not
-  // replace the rules during that time, and a failed edit stays for a retry.
-  property var writer: null
-  property bool saveAgain: false
+  property var _saving: null
   property bool saveFailed: false
-  readonly property bool saving: writer !== null
+  readonly property bool saving: _saving !== null
 
   property FileView rulesFileView: FileView {
     id: rulesFileView
@@ -36,17 +39,55 @@ Singleton {
     }
   }
 
-  // One view per write: a view skips text equal to its last attempt, even a
-  // failed one, and would then never answer a retry.
+  // Reads the file, writes the pending edits onto it and reads it back: a
+  // FileView reports a failed final rename as saved. New views for each save,
+  // because a view skips text equal to its last attempt, even a failed one.
   Component {
-    id: writerComponent
-    FileView {
-      preload: false
-      printErrors: false
-      onSaved: root.finishWrite(true)
-      onSaveFailed: function (error) {
-        Logger.w("NotificationRulesService", "Could not save rules:", FileViewError.toString(error));
-        root.finishWrite(false);
+    id: saveComponent
+    Scope {
+      id: save
+      property int editCount: 0
+      property string bytes: ""
+
+      function write(text) {
+        const current = text.trim() ? NotificationRules.parseRules(text) : [];
+        if (!current) {
+          root.finishSave(save, "the file is not valid JSON");
+          return;
+        }
+        editCount = root._state.edits.length;
+        bytes = NotificationRules.serialize(NotificationRules.applyEdits(current, root._state.edits));
+        writer.setText(bytes);
+      }
+
+      FileView {
+        path: root.rulesFilePath
+        printErrors: false
+        onLoaded: save.write(text())
+        onLoadFailed: function (error) {
+          if (error === FileViewError.FileNotFound)
+            save.write("");
+          else
+            root.finishSave(save, FileViewError.toString(error));
+        }
+      }
+      FileView {
+        id: writer
+        path: root.rulesFilePath
+        preload: false
+        printErrors: false
+        onSaved: reader.path = root.rulesFilePath
+        onSaveFailed: function (error) {
+          root.finishSave(save, FileViewError.toString(error));
+        }
+      }
+      FileView {
+        id: reader
+        printErrors: false
+        onLoaded: root.finishSave(save, text() === save.bytes ? "" : "the saved file differs")
+        onLoadFailed: function (error) {
+          root.finishSave(save, FileViewError.toString(error));
+        }
       }
     }
   }
@@ -55,7 +96,7 @@ Singleton {
   }
 
   function reloadFile() {
-    if (!saving && !saveFailed)
+    if (!saving)
       rulesFileView.reload();
   }
 
@@ -68,37 +109,58 @@ Singleton {
   }
 
   function applyRules(loaded) {
-    if (!saving && !saveFailed)
-      root.rules = loaded;
+    if (!saving)
+      _state = {
+        file: loaded,
+        edits: _state.edits
+      };
   }
 
+  // The target is a row of NotificationRules.rows(rules), or null for a new rule.
+  function setRule(target, fields) {
+    record(NotificationRules.editOf(rules, target, fields));
+  }
+
+  function removeRule(target) {
+    record(NotificationRules.editOf(rules, target, null));
+  }
+
+  function record(edit) {
+    if (!edit)
+      return;
+    _state = {
+      file: _state.file,
+      edits: _state.edits.concat([edit])
+    };
+    save();
+  }
+
+  // Also the retry. Edits made while one save runs are saved after it.
   function save() {
-    root.rules = NotificationRules.usableRules(root.rules);
-    if (saving)
-      saveAgain = true;
+    if (!saving)
+      _saving = saveComponent.createObject(root);
+  }
+
+  function finishSave(save, error) {
+    if (save !== _saving)
+      return;
+    const later = _state.edits.slice(save.editCount);
+    const more = save.editCount > 0 && later.length > 0;
+    if (error)
+      Logger.w("NotificationRulesService", "Could not save rules:", error);
     else
-      startWrite();
-  }
-
-  function startWrite() {
-    writer = writerComponent.createObject(root, {
-                                            path: root.rulesFilePath
-                                          });
-    writer.setText(JSON.stringify({
-                                    rules: root.rules
-                                  }, null, 4) + "\n");
-  }
-
-  function finishWrite(ok) {
-    writer.destroy();
-    writer = null;
-    if (saveAgain) {
-      saveAgain = false;
-      startWrite();
+      _state = {
+        file: NotificationRules.parseRules(save.bytes),
+        edits: later
+      };
+    _saving = null;
+    save.destroy();
+    if (more) {
+      root.save();
       return;
     }
-    saveFailed = !ok;
-    // Picks up an outside change made during the write.
+    saveFailed = error !== "";
+    // Picks up an outside change made during the save.
     reloadFile();
   }
 
