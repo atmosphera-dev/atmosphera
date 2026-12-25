@@ -79,7 +79,9 @@ class SuccessorTests(Fixture):
         tools.mkdir()
         (tools / "qs").write_text("#!/bin/sh\n")
         (tools / "qs").chmod(0o755)
-        self.env = {"PATH": str(tools), "XDG_CONFIG_DIRS": f"{self.root / 'missing'}:{self.root / 'prefix'}"}
+        self.env = {"PATH": str(tools), "XDG_CONFIG_DIRS": f"{self.root / 'missing'}:{self.root / 'prefix'}",
+                    "ATMOSPHERA_STATE_DIR": str(self.root / "state"), "XDG_DATA_HOME": str(self.root / "data"),
+                    "XDG_RUNTIME_DIR": str(self.root / "runtime")}
         self.other = self.root / "other shell"
         self.other.mkdir()
 
@@ -103,6 +105,59 @@ class SuccessorTests(Fixture):
         self.assertEqual(self.resolve(self.other), ("direct", self.other))
         self.assertEqual(self.resolve(self.lower, XDG_CONFIG_DIRS=str(self.root)), ("direct", self.lower))
 
+    def test_a_typed_path_names_the_folder_the_system_would_open(self):
+        # From the link, ".." leads to elsewhere/, not back to the test's own folder.
+        elsewhere = self.root / "elsewhere"
+        for directory in (elsewhere / "deep", elsewhere / "shell", self.root / "shell"):
+            directory.mkdir(parents=True)
+        (elsewhere / "shell/shell.qml").write_text("")
+        (self.root / "link").symlink_to(elsewhere / "deep", target_is_directory=True)
+        typed = f"{self.root}/link/../shell"
+        self.assertEqual(successor.typed_directory(typed), (elsewhere / "shell").resolve())
+        self.assertEqual(self.resolve(typed), ("direct", (elsewhere / "shell").resolve()))
+        ending = self.root / "shell\n"
+        ending.mkdir()
+        (ending / "shell.qml").write_text("")
+        self.assertEqual(self.resolve(ending), ("direct", ending))
+
+    def test_links_stay_in_a_path_without_dots(self):
+        alias = self.root / "alias"
+        alias.symlink_to(self.lower, target_is_directory=True)
+        self.assertEqual(successor.typed_directory(alias), alias)
+        with contextlib.chdir(self.root):
+            self.assertEqual(successor.typed_directory("alias"), Path.cwd() / "alias")
+
+    def test_the_installed_shell_is_known_by_its_path_only_if_that_opens_it(self):
+        self.assertEqual(self.resolve(f"{self.lower}/../atmosphera"), ("managed", self.lower))
+        away = self.root / "away/deep"
+        away.mkdir(parents=True)
+        (self.lower.parent / "link").symlink_to(away, target_is_directory=True)
+        other = away.parent / "atmosphera"
+        other.mkdir()
+        (other / "shell.qml").write_text("")
+        self.assertEqual(self.resolve(f"{self.lower.parent}/link/../atmosphera"), ("direct", other.resolve()))
+        self.assertFalse(successor.names_installed_shell(self.lower, self.lower, None))
+
+    def mounted_over(self, lower, pid=None):
+        pid = os.getpid() if pid is None else pid
+        state.save_mount_info(self.paths, {"pid": pid, "processStart": overlay.mount_process_start(os.getpid()),
+                                           "lowerDir": str(lower)})
+
+    def test_developer_mode_over_another_tree_refuses_the_installed_shell(self):
+        (self.other / "shell.qml").write_text("")
+        self.mounted_over(self.other)
+        for target in ("atmosphera", self.lower):
+            self.assertEqual(self.resolve(target), ("managed", self.lower), "Developer Mode is off")
+        state.save_intent(self.paths, {**state.load_intent(self.paths), "enabled": True})
+        for target in ("atmosphera", self.lower):
+            with self.assertRaisesRegex(RuntimeError, "mounted over a different system shell"):
+                self.resolve(target)
+        self.assertEqual(self.resolve(self.other), ("direct", self.other), "it doesn't use the overlay")
+        self.mounted_over(self.lower)
+        self.assertEqual(self.resolve(self.lower), ("managed", self.lower))
+        self.mounted_over(self.other, pid=0)
+        self.assertEqual(self.resolve(self.lower), ("managed", self.lower), "that overlay has ended")
+
     def test_what_cannot_start_is_refused(self):
         with self.assertRaisesRegex(successor.SuccessorError, "No shell.qml in .*other shell"):
             self.resolve(self.other)
@@ -120,7 +175,7 @@ class SuccessorTests(Fixture):
             self.resolve("atmosphera", XDG_CONFIG_DIRS=str(self.root))
 
     def test_command_line_reports_the_result_or_the_reason(self):
-        for target, expected in ((self.lower, (0, f"managed {self.lower}\n", "")),
+        for target, expected in ((self.lower, (0, f"managed {self.lower}.\n", "")),
                                  (self.other, (1, "", f"No shell.qml in {self.other}\n"))):
             out, err = io.StringIO(), io.StringIO()
             with patch.dict(os.environ, self.env), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):

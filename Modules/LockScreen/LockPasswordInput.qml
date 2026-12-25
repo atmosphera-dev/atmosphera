@@ -12,6 +12,12 @@ TextInput {
   property bool countdownActive: false
   signal cancelCountdown
 
+  // In the preview, Escape is left to the shortcut that closes it.
+  function closesPreview(event): bool {
+    const modifiers = Qt.ShiftModifier | Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier;
+    return lockContext.preview === true && event.key === Qt.Key_Escape && !(event.modifiers & modifiers);
+  }
+
   width: 0
   height: 0
   clip: true
@@ -35,6 +41,10 @@ TextInput {
     active: root.enabled
     keyString: event => Keybinds.getKeybindString(event)
     keyTable: [
+      {
+        kind: "preview",
+        matches: event => root.closesPreview(event)
+      },
       {
         kind: "editing",
         matches: event => Keybinds.lockEditingEvent(event)

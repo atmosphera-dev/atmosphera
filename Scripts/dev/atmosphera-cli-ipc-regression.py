@@ -260,18 +260,58 @@ def main():
     print(f'dev-switch-keeps-niri-session: {"FAIL" if reset else "PASS"}', flush=True)
     if reset:
         failures.append('dev-switch-keeps-niri-session')
-    # The switch above ended that process, so the switch by name needs another one.
-    ended = OWNER_PID
-    sleeper = subprocess.Popen(['sleep', '300'])
-    atexit.register(lambda process=sleeper: (process.terminate() if process.poll() is None else None, process.wait(timeout=5)))
-    OWNER_PID = str(sleeper.pid)
-    env['S10_PID'] = OWNER_PID
-    bus_stub.write_text(bus_stub.read_text().replace(f'u {ended}', f'u {OWNER_PID}'))
+
+    def next_owner():
+        """Each switch ends the process that runs the shell, so the next one needs another."""
+        global OWNER_PID
+        ended = OWNER_PID
+        process = subprocess.Popen(['sleep', '300'])
+        atexit.register(lambda: (process.terminate() if process.poll() is None else None, process.wait(timeout=5)))
+        OWNER_PID = str(process.pid)
+        env['S10_PID'] = OWNER_PID
+        bus_stub.write_text(bus_stub.read_text().replace(f'u {ended}', f'u {OWNER_PID}'))
+        return process
+
+    sleeper = next_owner()
     check('switch-by-name-starts-the-installed-shell', ['session', 'launch', 'atmosphera'],
           [(['list', '--all', '--json'], json.dumps([{'id': 'cli-fixture', 'pid': sleeper.pid}]), 0),
            (['kill', '--id', 'cli-fixture'], '', 0), (['-n', '-p', str(packaged / 'shell.qml')], 'started\n', 0)],
           f'Launching: {packaged}\nstarted\n', prefix=[],
           stderr=f'atmosphera: PID {OWNER_PID}: graceful qs kill (session stop/replace)\n')
+    # A path starts the folder that the system finds under it, not one with a similar name.
+    folders = args.work.resolve() / 'folders'
+    ending, behind = folders / 'line end\n', folders / 'elsewhere/shell'
+    for folder in (ending, behind, folders / 'line end', folders / 'shell', folders / 'elsewhere/deep'):
+        folder.mkdir(parents=True)
+        (folder / 'shell.qml').write_text('//@ pragma ShellId app.atmosphera.Shell\n')
+    (folders / 'link').symlink_to(folders / 'elsewhere/deep', target_is_directory=True)
+    for name, typed, opened in (('switch-to-a-name-with-a-line-end', ending, ending),
+                                ('switch-to-a-path-that-leaves-a-link', f'{folders}/link/../shell', behind)):
+        sleeper = next_owner()
+        check(name, ['session', 'launch', str(typed)],
+              [(['list', '--all', '--json'], json.dumps([{'id': 'cli-fixture', 'pid': sleeper.pid}]), 0),
+               (['kill', '--id', 'cli-fixture'], '', 0), (['-n', '-p', str(opened), '-d'], 'started\n', 0)],
+              f'Launching: {opened}\nstarted\n', prefix=[],
+              stderr=f'atmosphera: PID {OWNER_PID}: graceful qs kill (session stop/replace)\n')
+    # Developer Mode's overlay is over the development tree, so the launcher couldn't start the installed shell.
+    sleeper = next_owner()
+    runtime = args.work.resolve() / 'runtime'
+    intent, mount = args.work.resolve() / 'state/devmode/intent.json', runtime / 'atmosphera/devmode/mount.json'
+    for record in (intent, mount):
+        record.parent.mkdir(parents=True)
+    intent.write_text(json.dumps({'enabled': True}))
+    started = Path(f'/proc/{sleeper.pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
+    mount.write_text(json.dumps({'pid': sleeper.pid, 'processStart': started, 'lowerDir': str(target)}))
+    env['XDG_RUNTIME_DIR'] = str(runtime)
+    check('switch-under-another-overlay-is-refused', ['session', 'launch', str(packaged)], [], '', False,
+          stderr='DevMode is mounted over a different system shell. Turn it off before switching.\n' + left_alone)
+    count += 1
+    kept = sleeper.poll() is None and json.loads(intent.read_text())['enabled']
+    print(f'refused-switch-keeps-shell-and-developer-mode: {"PASS" if kept else "FAIL"}', flush=True)
+    if not kept:
+        failures.append('refused-switch-keeps-shell-and-developer-mode')
+    intent.unlink()
+    env['XDG_RUNTIME_DIR'] = str(args.work.resolve())
     env.pop('XDG_CONFIG_DIRS')
     env['S10_OWNER_MODE'] = 'absent'
     check('run-starts-when-unregistered', ['run'], [(['-n', '-p', str(args.cli.resolve().parents[2] / 'shell.qml')], 'started\n', 0)], 'started\n', prefix=[])
