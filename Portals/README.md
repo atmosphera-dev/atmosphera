@@ -191,8 +191,10 @@ reason. There is no logind sleep-block integration.
 
 State sources for `StateChanged`:
 
-- `screensaver-active` — the shell's lock screen active state (the lock
-  screen is the screensaver equivalent; no separate screensaver exists).
+- `screensaver-active` - whether the session is known to be locked, from
+  `LockObservationService` (the lock screen is the screensaver equivalent;
+  no separate screensaver exists). A lock screen preview does not count.
+  The wire has no "unknown", so `false` means no lock is known.
 - `session-state` — always `1` (Running). Nothing on niri+logind emits
   Query End/Ending (no session manager), so the backend never reports
   `2`/`3` and `QueryEndResponse` is treated as an accepted no-op. This

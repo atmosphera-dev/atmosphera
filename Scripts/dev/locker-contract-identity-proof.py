@@ -176,7 +176,9 @@ def main():
     shell = work / 'shell'
     (shell / 'Services/Locker').mkdir(parents=True)
     (shell / 'Commons').mkdir()
-    shutil.copyfile(source / 'Services/Locker/LockerService.qml', shell / 'Services/Locker/LockerService.qml')
+    (shell / 'Helpers').mkdir()
+    for name in ('Services/Locker/LockerService.qml', 'Services/Locker/LogindLockObservation.qml', 'Helpers/LogindLockObservation.js'):
+        shutil.copyfile(source / name, shell / name)
     (shell / 'Commons/Logger.qml').write_text('pragma Singleton\nimport QtQuick\nQtObject { '
         'function i(tag, message) {} function w(tag, message) {} }\n')
     (shell / 'shell.qml').write_text(ROOT)

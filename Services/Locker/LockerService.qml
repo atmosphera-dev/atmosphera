@@ -14,21 +14,18 @@ import qs.Commons
 //   (Lock()) over spawning.
 // - locked — niri sets the session's logind LockedHint compositor-side
 //   for ANY session-lock client (bundled config, swaylock class,
-//   contract service, even the in-process fallback), so it is the one
-//   state source that covers every locker class. Watched as
-//   PropertiesChanged on the seat session's logind object, converged
-//   via Get at startup.
+//   contract service). LogindLockObservation watches it; other compositors
+//   do not publish it, so ask LockObservationService whether the session is
+//   locked rather than reading this hint.
 Singleton {
   id: root
 
   readonly property bool contractAvailable: _contractAvailable
-  readonly property bool locked: _locked
+  readonly property bool locked: logind.locked
   // Corroborating session state only, never a candidate's secure ack.
-  readonly property bool lockedHintAvailable: _lockedHintAvailable
+  readonly property bool lockedHintAvailable: logind.available
 
   property bool _contractAvailable: false
-  property bool _locked: false
-  property bool _lockedHintAvailable: false
   signal sessionUnlocked
 
   // --- class-3 contract presence + invocation ---
@@ -241,90 +238,21 @@ Singleton {
     }
   }
 
-  // --- LockedHint watch (universal lock state) ---
+  // --- LockedHint watch ---
 
-  function _setLocked(active) {
-    if (root._locked === active)
-      return;
-    root._locked = active;
-    Logger.i("LockerService", active ? "locked" : "unlocked");
-    if (!active)
-      sessionUnlocked();
-  }
-
-  function _convergeLockedHint() {
-    var reply = sessionProxy.getProperty("LockedHint");
-    if (!reply)
-      return;
-    var done = function () {
-      if (reply.isError || reply.value === undefined)
-        return;
-      root._lockedHintAvailable = true;
-      root._setLocked(reply.value === true);
-    };
-    reply.finished.connect(done);
-    if (reply.isFinished)
-      done();
-  }
-
-  // The owner discovers the display-bound graphical session, not SSH/seat0.
-  // The owner calls this on every pump until the proxy is attached; a failed
-  // lookup is retried with backoff instead of leaving LockedHint unobserved.
-  readonly property bool sessionObserved: sessionProxy.path !== ""
-  property bool _sessionLookupPending: false
-  property real _sessionRetryAt: 0
-  property int _sessionRetryDelay: 1000
+  // The owner discovers the display-bound graphical session, not SSH/seat0,
+  // and asks on every pump; the watch retries by itself once it has a session.
+  readonly property string observedSession: logind.session
+  readonly property bool sessionObserved: logind.available
 
   function observeSession(id) {
-    if (id === "" || sessionProxy.path !== "" || _sessionLookupPending || Date.now() < _sessionRetryAt)
-      return;
-    _sessionLookupPending = true;
-    root._settle(logindManager.call("GetSession", [id]), function (reply) {
-      _sessionLookupPending = false;
-      if (!reply || reply.isError || !reply.values || reply.values.length === 0) {
-        _sessionRetryAt = Date.now() + _sessionRetryDelay;
-        _sessionRetryDelay = Math.min(_sessionRetryDelay * 2, 30000);
-        return;
-      }
-      _sessionRetryDelay = 1000;
-      sessionProxy.path = String(reply.values[0]);
-    });
+    logind.observe(id);
   }
 
-  DBus {
-    id: logindManager
-    service: "org.freedesktop.login1"
-    path: "/org/freedesktop/login1"
-    iface: "org.freedesktop.login1.Manager"
-    connection: SystemBus
-  }
-
-  DBus {
-    id: sessionProxy
-    service: "org.freedesktop.login1"
-    iface: "org.freedesktop.login1.Session"
-    connection: SystemBus
-    // path is set once the seat session resolves
-
-    onStatusChanged: {
-      // Ready = introspected + initial GetAll answered (path set)
-      if (status === 2 && path !== "")
-        root._convergeLockedHint();
-    }
-
-    onPathChanged: {
-      if (path !== "" && status === 2)
-        root._convergeLockedHint();
-    }
-
-    onSignalReceived: function (name, args) {
-      if (name !== "PropertiesChanged")
-        return;
-      // (s interface, a{sv} changed, as invalidated)
-      var changed = args && args.length > 1 ? args[1] : null;
-      if (changed && changed.LockedHint !== undefined)
-        root._setLocked(changed.LockedHint === true);
-    }
+  LogindLockObservation {
+    id: logind
+    onLockedChanged: Logger.i("LockerService", locked ? "locked" : available ? "unlocked" : "lock hint lost")
+    onUnlocked: root.sessionUnlocked()
   }
 
   function init() {

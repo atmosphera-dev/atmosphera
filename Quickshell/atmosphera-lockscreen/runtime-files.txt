@@ -42,6 +42,7 @@ Helpers/NiriEdgeNavigation.js
 Helpers/NiriReply.js
 Helpers/NiriStateApi.js
 Helpers/NiriRowMove.js
+Helpers/LogindLockObservation.js
 Helpers/OwnedProcess.js
 Helpers/OwnedProcessChild.qml
 Helpers/PortalPaths.js
@@ -90,6 +91,7 @@ Services/Locker/LockClient.qml
 Services/Locker/LockOwnerService.qml
 Services/Locker/LockSettingsStore.qml
 Services/Locker/LockerService.qml
+Services/Locker/LogindLockObservation.qml
 Services/Locker/LockWallpaper.qml
 Services/Media/MediaService.qml
 Services/Media/SpectrumService.qml

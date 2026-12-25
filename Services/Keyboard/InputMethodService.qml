@@ -20,7 +20,7 @@ Singleton {
   property string currentGroup: ""
   property string currentLayout: ""
   property bool _previewSecureMode: false
-  readonly property bool secureModeActive: LockerService.locked || root._previewSecureMode
+  readonly property bool secureModeActive: LockObservationService.active || root._previewSecureMode
 
   onSecureModeActiveChanged: root._reconcileSecure()
 

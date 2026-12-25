@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""Lock observation against a controlled logind on a private bus (VM).
+
+The consumers are the production services; the lock owner is a stub, so this is
+not evidence of a native lock.
+"""
+import os
+
+from gi.repository import Gio, GLib
+
+import session_bus_driver as bus
+from session_ownership_support import arguments, finish, run_case
+
+
+FILES = ('Services/Locker/LockerService.qml', 'Services/Locker/LogindLockObservation.qml',
+         'Services/Locker/LockObservationService.qml', 'Helpers/LogindLockObservation.js', 'Helpers/LockObservation.js',
+         'Helpers/LockerRequestKeys.js', 'Portals/InhibitPortal.qml', 'Portals/InhibitEntry.qml',
+         'Services/Keyboard/InputMethodService.qml', 'Services/UI/HotCornersService.qml', 'Services/UI/HotCornersController.qml')
+STUBS = {
+    'Commons/I18n.qml': 'pragma Singleton\nimport QtQuick\nQtObject { function tr(key, values) { return key; } }\n',
+    'Commons/Settings.qml': '''pragma Singleton
+import QtQuick
+QtObject {
+  property bool isLoaded: true
+  property var data: ({general: {hotCorners: {delayMs: 200, topLeft: "true", topRight: "", bottomLeft: "", bottomRight: ""}}})
+}
+''',
+    'Services/Compositor/NiriIpcStatus.qml': 'pragma Singleton\nimport QtQuick\nQtObject { property bool isNiriSession: true }\n',
+    'Services/Control/IPCService.qml': 'pragma Singleton\nimport QtQuick\nQtObject { function invokePanelCommand() { return true; } }\n',
+    'Services/Locker/LockOwnerService.qml': 'pragma Singleton\nimport QtQuick\n'
+        'QtObject { property bool secure: false; property string state: "unlocked" }\n',
+    'Services/Power/IdleInhibitorService.qml': 'pragma Singleton\nimport QtQuick\nQtObject { property var activeInhibitors: [] }\n',
+    'Services/UI/ToastService.qml': 'pragma Singleton\nimport QtQuick\nQtObject {}\n',
+    'Services/UI/PanelService.qml': 'pragma Singleton\nimport QtQuick\nQtObject {\n'
+        '  property var lockScreen: ({active: false})\n}\n',
+}
+ENTRY = r'''
+import QtQuick
+import Quickshell
+import qs.Portals
+import qs.Services.Compositor
+import qs.Services.Keyboard
+import qs.Services.Locker
+import qs.Services.UI
+
+ShellRoot {
+  id: root
+  property int unlocks: 0
+  Connections {
+    target: LockerService
+    function onSessionUnlocked() { root.unlocks++; }
+  }
+  Control {
+    _commands: ({
+      observe: id => LockerService.observeSession(id),
+      owner: value => { LockOwnerService.state = value.state; LockOwnerService.secure = value.secure; },
+      preview: on => { PanelService.lockScreen = {active: on}; if (on) InputMethodService.enterSecureMode("preview"); else InputMethodService.exitSecureMode("preview"); },
+      niri: on => { NiriIpcStatus.isNiriSession = on; },
+      state: () => ({hint: LockerService.lockedHintAvailable ? LockerService.locked : null, unlocks: root.unlocks,
+                     portal: InhibitPortal.screensaverActive, corners: HotCornersService.unlocked, input: InputMethodService.secureModeActive,
+                     seen: typeof LockObservationService === "undefined" ? null : [LockObservationService.snapshot.state, LockObservationService.snapshot.source]})
+    })
+  }
+}
+'''
+UNITS = r'''
+import QtQuick
+import Quickshell
+import "Helpers/LockObservation.js" as Lock
+import "Helpers/LogindLockObservation.js" as Logind
+
+ShellRoot {
+  Sequence {
+    id: sequence
+    steps: [
+      {
+        name: "projection",
+        then: () => {
+          const facts = (secure, state, qualified, available, value) => ({managedConfirmed: secure, managedState: state, hintQualified: qualified, hintAvailable: available, hintValue: value});
+          const seen = (...args) => { const s = Lock.project(facts(...args)); return [s.active, s.state, s.source]; };
+          sequence.equal("a confirmed lock outranks any hint", [seen(true, "engaged", true, true, false), seen(true, "engaged", false, false, false), seen(true, "engaged", true, true, true)],
+                         [[true, "locked", "managed"], [true, "locked", "managed"], [true, "locked", "both"]]);
+          sequence.equal("a qualified hint reports other lockers", seen(false, "unlocked", true, true, true), [true, "locked", "logind-hint"]);
+          sequence.equal("unlocked needs a hint and no lock under way", [seen(false, "unlocked", true, true, false), seen(false, "starting", true, true, false)],
+                         [[false, "unlocked", "none"], [false, "unknown", "none"]]);
+          sequence.equal("no evidence is unknown", [seen(false, "unlocked", true, false, false), seen(false, "unlocked", false, true, false), seen(false, "unlocked", false, true, true)],
+                         [[false, "unknown", "none"], [false, "unknown", "none"], [false, "unknown", "none"]]);
+          sequence.equal("the hint counts for this niri session only", [Lock.hintQualified(true, "3", "3"), Lock.hintQualified(true, "3", "4"), Lock.hintQualified(true, "", ""), Lock.hintQualified(false, "3", "3")],
+                         [true, false, false, false]);
+        }
+      },
+      {
+        name: "hint samples",
+        then: () => {
+          const iface = Logind.SESSION_INTERFACE;
+          const start = Logind.initial();
+          const locked = Logind.signalled(start, iface, {LockedHint: true}, []);
+          const open = Logind.signalled(locked, iface, {LockedHint: false}, []);
+          sequence.equal("true then false is an unlock", [locked.unlocked, open.unlocked, open.available, open.locked], [false, true, true, false]);
+          sequence.check("a first false is not", !Logind.signalled(start, iface, {LockedHint: false}, []).unlocked);
+          sequence.equal("other signals say nothing", [Logind.signalled(locked, "org.freedesktop.login1.User", {LockedHint: false}, []), Logind.signalled(locked, iface, {IdleHint: true}, [])], [null, null]);
+          const odd = Logind.signalled(locked, iface, {LockedHint: "no"}, []);
+          sequence.equal("a malformed value is unknown, not false", [odd.available, odd.unlocked, odd.read], [false, false, true]);
+          const dropped = Logind.signalled(locked, iface, {}, ["LockedHint"]);
+          sequence.equal("an invalidated value is unknown", [dropped.available, dropped.read], [false, true]);
+          sequence.check("a later read can complete the unlock", Logind.answered(dropped, dropped.sequence, true, false).unlocked);
+          sequence.equal("an older read loses to a newer signal", Logind.answered(locked, start.sequence, true, false), null);
+          sequence.equal("a failed read is unknown", [Logind.answered(locked, locked.sequence, false, undefined).available, Logind.answered(locked, locked.sequence, false, undefined).unlocked], [false, false]);
+        }
+      }
+    ]
+  }
+}
+'''
+LOGIN = 'org.freedesktop.login1'
+MANAGER, SESSION = LOGIN + '.Manager', LOGIN + '.Session'
+PATH = '/org/freedesktop/login1/session/_3c1'
+XML = '''<node>
+  <interface name="org.freedesktop.login1.Manager">
+    <method name="GetSession"><arg type="s" direction="in"/><arg type="o" direction="out"/></method>
+  </interface>
+  <interface name="org.freedesktop.DBus.Properties">
+    <method name="Get"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="out"/></method>
+    <method name="GetAll"><arg type="s" direction="in"/><arg type="a{sv}" direction="out"/></method>
+  </interface>
+</node>'''
+
+
+class Logind:
+    """One logind lifetime. Reads can be held back and answered later."""
+
+    def __init__(self, locked):
+        self.locked, self.hold, self.held = locked, False, []
+        self.connection = bus.connect()
+        manager, properties = Gio.DBusNodeInfo.new_for_xml(XML).interfaces
+        self.connection.register_object('/org/freedesktop/login1', manager, self.method, None, None)
+        for path in (PATH, '/org/freedesktop/login1'):
+            self.connection.register_object(path, properties, self.method, None, None)
+        assert bus.own(self.connection, LOGIN) == (1,)
+
+    def method(self, _connection, _sender, _path, _interface, method, _arguments, invocation):
+        if method == 'GetSession':
+            invocation.return_value(GLib.Variant('(o)', (PATH,)))
+        elif method == 'GetAll':
+            invocation.return_value(GLib.Variant('(a{sv})', ({'LockedHint': GLib.Variant('b', self.locked)},)))
+        elif self.hold:
+            self.held.append(invocation)
+        else:
+            self.answer(invocation, self.locked)
+
+    @staticmethod
+    def answer(invocation, locked):
+        invocation.return_value(GLib.Variant('(v)', (GLib.Variant('b', locked),)))
+
+    def changed(self, changed, invalidated=(), interface=SESSION):
+        if isinstance(changed.get('LockedHint'), GLib.Variant) and changed['LockedHint'].is_of_type(GLib.VariantType('b')):
+            self.locked = changed['LockedHint'].unpack()
+        self.connection.emit_signal(None, PATH, bus.PROPERTIES, 'PropertiesChanged',
+                                    GLib.Variant('(sa{sv}as)', (interface, changed, list(invalidated))))
+
+    def hint(self, locked):
+        self.changed({'LockedHint': GLib.Variant('b', locked)})
+
+    def removed(self, session, path):
+        self.connection.emit_signal(None, '/org/freedesktop/login1', MANAGER, 'SessionRemoved', GLib.Variant('(so)', (session, path)))
+
+    def stop(self):
+        self.connection.close_sync(None)
+
+
+def drive(work):
+    os.environ['XDG_SESSION_ID'] = 'c1'
+    with bus.Shell(work) as shell:
+        def expect(name, **wanted):
+            def matches():
+                state = shell.fixture('state')
+                return isinstance(state, dict) and all(state[key] == value for key, value in wanted.items())
+            settled = bus.wait(matches)
+            state = shell.fixture('state')
+            bus.check(name, settled, dict(actual=state, expected=wanted))
+
+        unlocked = dict(portal=False, corners=True, input=False)
+        locked = dict(portal=True, corners=False, input=True)
+        shell.fixture('observe', 'c1')
+        expect('no logind is unknown', hint=None, seen=['unknown', 'none'], unlocks=0)
+        logind = Logind(True)
+        expect('logind that starts later is read', hint=True, seen=['locked', 'logind-hint'], unlocks=0, **locked)
+        logind.hint(False)
+        expect('an unlock is reported once', hint=False, seen=['unlocked', 'none'], unlocks=1, **unlocked)
+
+        logind.hold = True
+        logind.changed({}, ['LockedHint'])
+        bus.check('an invalidated value is read again', bus.wait(lambda: logind.held))
+        expect('and is unknown meanwhile', hint=None, seen=['unknown', 'none'])
+        logind.hint(True)
+        expect('a newer signal wins', hint=True, **locked)
+        logind.hold = False
+        for invocation in logind.held:
+            logind.answer(invocation, False)
+        logind.held = []
+        bus.wait(lambda: False, .5)
+        expect('the older reply cannot undo it', hint=True, unlocks=1, **locked)
+        logind.changed({'LockedHint': GLib.Variant('b', False)}, interface=LOGIN + '.User')
+        bus.wait(lambda: False, .3)
+        expect('another interface is ignored', hint=True, unlocks=1)
+        logind.hint(False)
+        logind.hint(True)
+        logind.hint(False)
+        expect('every unlock in a burst counts', hint=False, unlocks=3)
+
+        logind.hint(True)
+        expect('locked again', hint=True)
+        logind.hold = True
+        logind.changed({'LockedHint': GLib.Variant('s', 'no')})
+        bus.wait(lambda: logind.held)
+        expect('a malformed value is not an unlock', hint=None, unlocks=3)
+        logind.hold = False
+        for invocation in logind.held:
+            logind.answer(invocation, True)
+        expect('a read restores it', hint=True, unlocks=3)
+
+        logind.stop()
+        expect('a lost logind is unknown, not an unlock', hint=None, seen=['unknown', 'none'], unlocks=3)
+        logind = Logind(False)
+        expect('a new logind starts a new history', hint=False, unlocks=3, **unlocked)
+        logind.hint(True)
+        logind.removed('c9', '/org/freedesktop/login1/session/c9')
+        bus.wait(lambda: False, .3)
+        expect('another session ending changes nothing', hint=True, unlocks=3)
+        logind.removed('c1', PATH)
+        logind.locked = False
+        expect('a replaced session object is no unlock', hint=False, unlocks=3)
+
+        shell.fixture('owner', dict(state='starting', secure=False))
+        expect('a lock under way is not reported as unlocked', seen=['unknown', 'none'])
+        shell.fixture('owner', dict(state='engaged(real)', secure=True))
+        expect('a confirmed lock is reported without the hint', seen=['locked', 'managed'], unlocks=3, **locked)
+        shell.fixture('preview', True)
+        shell.fixture('preview', False)
+        expect('closing a preview keeps the lock', **locked)
+        shell.fixture('owner', dict(state='unlocked', secure=False))
+        expect('the end of the lock is no hint event', unlocks=3, **unlocked)
+        shell.fixture('preview', True)
+        expect('a preview is not a lock', portal=False, corners=False, input=True)
+        shell.fixture('preview', False)
+        logind.hint(True)
+        expect('another locker on niri is reported', **locked)
+        shell.fixture('niri', False)
+        expect('the hint means nothing elsewhere', seen=['unknown', 'none'], portal=False)
+        logind.stop()
+
+
+if __name__ == '__main__':
+    if not bus.main({'lock-observation': drive}):
+        source = arguments(__doc__)
+        finish([run_case('lock-observation-units', source, FILES, STUBS, UNITS),
+                bus.run_driver('lock-observation', source, FILES, STUBS, ENTRY, __file__)])

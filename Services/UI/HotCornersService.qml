@@ -28,7 +28,7 @@ Singleton {
     return typeof root.commands[corner] === "string" && root.commands[corner] !== "";
   })
   readonly property int delayMs: Settings.isLoaded ? Settings.data.general.hotCorners.delayMs : 200
-  readonly property bool unlocked: !(LockerService.locked || (PanelService.lockScreen && PanelService.lockScreen.active))
+  readonly property bool unlocked: !(LockObservationService.active || (PanelService.lockScreen && PanelService.lockScreen.active))
   readonly property var activeZone: controller.activeZone
 
   signal fired(string corner, string screenName)

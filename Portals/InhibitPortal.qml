@@ -6,8 +6,8 @@
 // onto IdleInhibitorService (Wayland idle-inhibit, systemd-inhibit
 // fallback) — which blocks idle-triggered lock and idle-triggered
 // suspend but never manual suspend/logout. CreateMonitor sessions emit
-// StateChanged snapshots; screensaver-active mirrors the shell lock
-// screen, session-state is always 1 (Running) because nothing on
+// StateChanged snapshots; screensaver-active is the observed session
+// lock, session-state is always 1 (Running) because nothing on
 // niri+logind emits Query End/Ending. Each granted call is an InhibitEntry
 // that ends with its Close, its caller, this backend's name or the bus.
 //
@@ -34,11 +34,9 @@ Singleton {
   property var activeSessions: ({})
   property int _grants: 0
 
-  // The lock screen is the shell's screensaver equivalent. Lock state
-  // is the compositor-side LockedHint (covers every locker class,
-  // swaylock included); the in-process flag is the degraded fallback
-  // while the logind watch has not converged.
-  readonly property bool screensaverActive: LockerService.lockedHintAvailable ? LockerService.locked : (PanelService.lockScreen ? PanelService.lockScreen.active : false)
+  // The lock screen is the shell's screensaver equivalent. A preview is
+  // not a lock. The wire has no "unknown": false means no known lock.
+  readonly property bool screensaverActive: LockObservationService.active
 
   function init() {
     Logger.i("InhibitPortal", "Interface exported");
