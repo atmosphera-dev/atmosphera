@@ -38,7 +38,16 @@ Saves the patch directly into `patches/`, ready to apply with step 3.
 ```
 
 This shows a summary, asks for confirmation, applies via `git am`, then offers
-to delete the patch file after a successful apply.
+to delete the patch file once it is committed.
+
+- Uncommitted changes to tracked files are stashed first and put back afterwards,
+  staged ones as staged. The stash entry stays as a copy; `git stash drop` it when
+  you don't need it. If your changes conflict with the patch, the script fails and
+  prints the entry that holds them.
+- With `--reject`, whatever fits is applied without a commit. That is never reported
+  as success: the script fails, keeps the patch file and lists the rejected hunks.
+- It doesn't start while another `git am`, rebase, merge, cherry-pick or revert is
+  in progress, and it doesn't touch that operation.
 
 ## Notes
 
