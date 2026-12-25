@@ -44,7 +44,11 @@ Item {
         Logger.w("MangoService", "mangowcqml unavailable — mangowc integration will not activate");
         if (!root._toastShown) {
           root._toastShown = true;
-          ToastService.showWarning(I18n.tr("toast.mangowcqml-missing") || "Degraded mangowc experience", I18n.tr("toast.mangowcqml-missing-desc") || "Install qt6-mangowcqml to enable mangowc integration (workspaces, windows, session config).", 8000);
+          ToastService.showWarningRequest({
+                                            title: I18n.tr("toast.mangowcqml-missing") || "Degraded mangowc experience",
+                                            description: I18n.tr("toast.mangowcqml-missing-desc") || "Install qt6-mangowcqml to enable mangowc integration (workspaces, windows, session config).",
+                                            durationMs: 8000
+                                          });
         }
       } else if (status === Loader.Ready) {
         // Forward signals

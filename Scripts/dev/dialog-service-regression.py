@@ -3,7 +3,10 @@
 import base64
 import json
 import os
+from pathlib import Path
+import signal
 import subprocess
+import time
 
 from qml_probe import bootstrap_fixture
 from qml_tree import REPORT, TreeTest, main
@@ -108,6 +111,55 @@ PANEL = r'''
     stdout: StdioCollector { id: text }
     onExited: {
       check("each field keeps its own value", text.text.split("\n"), [" none same edited one same edited two", "new changed new -", "typed default", ""]);
+      finish();
+    }
+  }
+'''
+
+# Three replies to pipes without a reader. The last one is read once all three are waiting.
+ABANDONED = r'''
+  function collect(item, test, found) {
+    if (test(item))
+      found.push(item);
+    for (const child of item.children || [])
+      collect(child, test, found);
+    return found;
+  }
+  DialogPanel { id: dialog }
+  Component.onCompleted: Qt.callLater(() => {
+    const path = name => Quickshell.env("TREE") + "/" + name;
+    DialogService.alert("Question", path("unopened"));
+    for (const [name, text] of [["answered", "nobody reads this"], ["late", "read late"]]) {
+      dialog.showFor(2, "Prompt", text, path(name));
+      collect(dialog.contentItem, item => item.text === "OK", [])[0].clicked();
+    }
+    reader.running = true;
+  })
+  Process {
+    id: reader
+    command: ["/bin/sh", "-c", "cd \"$TREE\"; until [ \"$(grep -c dialog-reply started)\" = 3 ]; do sleep .05; done; cat late"]
+    stdout: StdioCollector { id: text }
+    onExited: {
+      check("a reader that starts late gets the reply", text.text, "read late");
+      finish();
+    }
+  }
+'''
+
+# More text than a pipe holds, for a reader that opens the pipe and then takes its time.
+SLOW = r'''
+  readonly property string reply: "x".repeat(100000)
+  Component.onCompleted: {
+    DialogService.sendReply(Quickshell.env("TREE") + "/slow", reply);
+    reader.running = true;
+  }
+  Process {
+    id: reader
+    // Longer than a reply waits for its reader.
+    command: ["sh", "-c", "exec 3< \"$TREE/slow\"; sleep 7; cat <&3"]
+    stdout: StdioCollector { id: text }
+    onExited: {
+      check("a reader that has started gets the whole reply", text.text.length, reply.length);
       finish();
     }
   }
@@ -221,7 +273,8 @@ class DialogServiceTest(TreeTest):
         tree.write("shell.qml", bootstrap_fixture(DIRECT))
         self.assertShellPasses(tree, seconds=90, session=True)
 
-    def test_fields_with_the_same_label_keep_their_own_values(self):
+    def panel(self):
+        """The real panel in a plain window, with stand-ins for its controls."""
         tree = self.service()
         tree.product("Modules/Dialog/DialogPanel.qml")
         panel = tree.root / "Modules/Dialog/DialogPanel.qml"
@@ -239,8 +292,53 @@ class DialogServiceTest(TreeTest):
         tree.write("Widgets/NButton.qml", "import QtQuick\nItem { property string text; property string icon; property bool outlined; signal clicked }")
         tree.write("Widgets/NImageText.qml", "import QtQuick\nText { property string format; property real pointSize; property bool applyUiScale }")
         tree.write("Widgets/NScopedShortcut.qml", "import QtQuick\nQtObject { property var scope; property string sequence; signal activated }")
+        return tree
+
+    def test_fields_with_the_same_label_keep_their_own_values(self):
+        tree = self.panel()
         tree.shell(IMPORTS + "\nimport qs.Modules.Dialog", PANEL)
         self.assertShellPasses(tree)
+
+    def writers(self, tree):
+        """Processes that still hold a reply for one of this tree's pipes."""
+        found = []
+        for path in Path("/proc").glob("[0-9]*/cmdline"):
+            try:
+                command = path.read_bytes()
+            except OSError:
+                continue
+            if b"dialog-reply" in command and os.fsencode(tree.root) in command:
+                found.append(int(path.parent.name))
+        return found
+
+    def stop_writers(self, tree):
+        for process in self.writers(tree):
+            try:
+                os.kill(process, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+    def test_a_reply_nobody_reads_does_not_wait_forever(self):
+        tree = self.panel()
+        for name in ("unopened", "answered", "late"):
+            os.mkfifo(tree.root / name)
+        # Shows that each writer started before its end is awaited.
+        tree.program("sh", 'echo "$*" >> "$TREE/started"\nexec /bin/sh "$@"')
+        tree.shell(IMPORTS + "\nimport qs.Modules.Dialog", ABANDONED)
+        self.addCleanup(self.stop_writers, tree)
+        self.assertShellPasses(tree)
+        deadline = time.monotonic() + 30
+        while self.writers(tree) and time.monotonic() < deadline:
+            time.sleep(.1)
+        self.assertEqual(self.writers(tree), [], "a reply still waits for a reader")
+
+    def test_a_slow_reader_gets_the_whole_reply(self):
+        tree = self.service()
+        tree.singleton("Services/UI/PanelService.qml", "function getPanel() { return null; }")
+        os.mkfifo(tree.root / "slow")
+        self.addCleanup(self.stop_writers, tree)
+        tree.shell(IMPORTS, SLOW)
+        self.assertShellPasses(tree, seconds=30)
 
     def survey_payload(self, tree, *title):
         tree.product("Scripts/bash", "Scripts/python/src/dialog")

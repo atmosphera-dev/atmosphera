@@ -387,6 +387,13 @@ Singleton {
     return Settings.presentationSection("colorSchemes").darkMode ? baseOpacity : Math.pow(baseOpacity, 1.5);
   }
 
+  // A surface's configured background opacity, where 0 is a choice and only a
+  // missing or invalid value falls back to opaque.
+  function effectiveOpacity(value) {
+    const valid = typeof value === "number" && value >= 0 && value <= 1;
+    return adaptiveOpacity(valid ? value : 1.0);
+  }
+
   function smartAlpha(baseColor, minAlpha = 0.4) {
     if (PowerProfileService.atmospheraPerformanceMode)
       return baseColor;
