@@ -207,6 +207,7 @@ def main():
         'function handlerFor(name) { return null; } function listenerCommandFor(a, b) { return ""; } }\n')
     (shell / 'Services/Locker/LockerService.qml').write_text('pragma Singleton\nimport QtQuick\nQtObject { '
         'property bool contractAvailable: false; property string contractOwner: ""; property var contractObservations: ({}); '
+        'function contractObservation(request, owner) { return contractObservations[request]?.[owner] || null; } '
         'signal sessionUnlocked; function observeSession(id) {} }\n')
     (shell / 'shell.qml').write_text(ROOT)
     results = []

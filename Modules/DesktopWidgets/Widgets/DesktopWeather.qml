@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
+import "../../../Helpers/LocationData.js" as LocationData
 import qs.Commons
 import qs.Modules.DesktopWidgets
 import qs.Services.Location
@@ -23,24 +24,10 @@ DraggableDesktopWidget {
     }
     return Math.round(temp);
   }
-  readonly property real todayMax: {
-    if (!weatherReady || !LocationService.data.weather.daily || LocationService.data.weather.daily.temperature_2m_max.length === 0)
-      return 0;
-    var temp = LocationService.data.weather.daily.temperature_2m_max[0];
-    if (Settings.data.location.useFahrenheit) {
-      temp = LocationService.celsiusToFahrenheit(temp);
-    }
-    return Math.round(temp);
-  }
-  readonly property real todayMin: {
-    if (!weatherReady || !LocationService.data.weather.daily || LocationService.data.weather.daily.temperature_2m_min.length === 0)
-      return 0;
-    var temp = LocationService.data.weather.daily.temperature_2m_min[0];
-    if (Settings.data.location.useFahrenheit) {
-      temp = LocationService.celsiusToFahrenheit(temp);
-    }
-    return Math.round(temp);
-  }
+  // The high and low are null when the forecast has none.
+  readonly property var today: LocationData.forecastRows(weatherReady ? LocationService.data.weather : null, 1)[0] ?? null
+  readonly property var todayMax: LocationData.shownTemperature(today?.max, Settings.data.location.useFahrenheit)
+  readonly property var todayMin: LocationData.shownTemperature(today?.min, Settings.data.location.useFahrenheit)
   readonly property string tempUnit: Settings.data.location.useFahrenheit ? "F" : "C"
   readonly property string locationName: {
     const chunks = Settings.data.location.name.split(",");
@@ -113,7 +100,7 @@ DraggableDesktopWidget {
 
       RowLayout {
         spacing: Math.round(root.theme.marginXS * widgetScale)
-        visible: weatherReady && todayMax > 0 && todayMin > 0
+        visible: todayMax !== null && todayMin !== null
 
         NText {
           text: "H:"

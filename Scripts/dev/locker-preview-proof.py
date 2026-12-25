@@ -67,7 +67,7 @@ def main():
                 env=environment, capture_output=True, text=True, timeout=5)
             return result.returncode == 0 and 'lockScreenActive' in result.stdout
         wait_for(ready, 20)
-        assert state()['state']['lockScreenActive'] is False
+        assert state()['state']['lockScreenPreviewActive'] is False
         launch('sentinel', source / 'Scripts/dev/fixtures/locker-sentinel.qml')
         console = Framebuffer()
         try:
@@ -76,7 +76,7 @@ def main():
                 return all(console.sentinel_corners())
             wait_for(lambda: sentinel('before.ppm'))
             run([str(root / 'Scripts/bash/atmosphera'), 'lock', 'preview'], env=environment)
-            wait_for(lambda: state()['state']['lockScreenActive'] is True)
+            wait_for(lambda: state()['state']['lockScreenPreviewActive'] is True)
             def rendered():
                 console.capture(work / 'preview.ppm')
                 # Preview is intentionally an inset presentation, not a secure
@@ -87,11 +87,12 @@ def main():
                 return b'\xff\x00\xff' * 8 not in center and len(set(center[i:i+3]
                     for i in range(0, len(center), 3))) > 100
             wait_for(rendered)
+            assert state()['state']['lockScreenActive'] is False, 'preview reported as a lock'
             assert run(['loginctl', 'show-session', sid, '-p', 'LockedHint', '--value']).stdout.strip() == 'no'
             during = manage(source, {'operation': 'inspect', 'session': sid})
             assert during['descriptor'] == before['descriptor'], 'preview created a lock generation'
             run(['wtype', '-k', 'Escape'], env=environment)
-            wait_for(lambda: state()['state']['lockScreenActive'] is False)
+            wait_for(lambda: state()['state']['lockScreenPreviewActive'] is False)
             wait_for(lambda: sentinel('after.ppm'))
         finally:
             console.close()
