@@ -180,6 +180,7 @@ Rectangle {
   }
   function releaseProviderOwners() {
     openReady = false;
+    retirePluginProviders();
     for (const id in pluginProviderInstances) {
       const instance = pluginProviderInstances[id];
       if (instance && instance.launcher === root)
@@ -357,7 +358,7 @@ Rectangle {
     pasteContext();
     syncPluginProviders();
     for (let provider of providers) {
-      if (provider.onOpened)
+      if (!isPluginInstance(provider) && provider.onOpened)
         provider.onOpened();
     }
     updateResults(true);
@@ -371,9 +372,10 @@ Rectangle {
     if (resultsSwapView)
       resultsSwapView.resetVisuals();
     for (let provider of providers) {
-      if (provider.onClosed)
+      if (!isPluginInstance(provider) && provider.onClosed)
         provider.onClosed();
     }
+    retirePluginProviders();
   }
 
   function close() {
@@ -426,6 +428,24 @@ Rectangle {
       provider.init();
   }
 
+  // Plugin instances are shared with the launchers of other screens. Only an
+  // opening claims them, so a launcher that is closed or closing never does.
+  function isPluginInstance(provider): bool {
+    return Object.values(pluginProviderInstances).includes(provider);
+  }
+
+  function presentPluginProviders() {
+    if (!isOpen || !openReady)
+      return;
+    for (const instance of Object.values(pluginProviderInstances))
+      LauncherProviderRegistry.presentProvider(instance, root);
+  }
+
+  function retirePluginProviders() {
+    for (const instance of Object.values(pluginProviderInstances))
+      LauncherProviderRegistry.retireProvider(instance, root);
+  }
+
   function syncPluginProviders() {
     var registeredIds = LauncherProviderRegistry.getPluginProviders();
     var changed = false;
@@ -450,12 +470,13 @@ Rectangle {
         if (instance) {
           pluginProviderInstances[providerId] = instance;
           providers = providers.concat([instance]);
-          instance.launcher = root;
           Logger.d("Launcher", "Adopted plugin provider:", providerId);
           changed = true;
         }
       }
     }
+
+    presentPluginProviders();
 
     // Update results only if providers changed
     if (changed && root.isOpen) {
