@@ -79,6 +79,14 @@ def read_rgba_sample(stream):
     return list(zip(rgba[::4], rgba[1::4], rgba[2::4]))
 
 
+def shell_colors_line(renderer: TemplateRenderer, template: Path) -> str | None:
+    """Render the shell's own palette as one JSON line, or None if it has errors."""
+    text = renderer.render(template.read_text())
+    if renderer._error_count:
+        return None
+    return json.dumps({'shellColors': json.loads(text)}, separators=(',', ':'))
+
+
 def parse_args() -> argparse.Namespace:
     """Parse command-line arguments."""
     parser = argparse.ArgumentParser(
@@ -145,6 +153,11 @@ Examples (from the source checkout, with ImvQml and Quickshell installed):
         '--config', '-c',
         type=Path,
         help='Path to TOML configuration file with template definitions'
+    )
+    parser.add_argument(
+        '--shell-colors',
+        type=Path,
+        help="Print this JSON template's colors as one line on stdout before processing --config"
     )
     parser.add_argument(
         '--mode',
@@ -325,13 +338,22 @@ def main() -> int:
         except IOError as e:
             print(f"Error writing output: {e}", file=sys.stderr)
             return 1
-    elif not args.render and not args.config:
+    elif not args.render and not args.config and not args.shell_colors:
         print(json_output)
 
     # Process templates
-    if args.render or args.config:
+    if args.render or args.config or args.shell_colors:
         image_path = str(args.image) if args.image else None
         renderer = TemplateRenderer(result, default_mode=args.default_mode, image_path=image_path, scheme_type=args.scheme_type)
+
+        if args.shell_colors:
+            try:
+                line = shell_colors_line(renderer, args.shell_colors)
+                if line:
+                    # The shell applies these while the app templates still run.
+                    print(line, flush=True)
+            except (OSError, ValueError) as e:
+                print(f"Template error: [{args.shell_colors}] {e}", file=sys.stderr)
 
         if args.render:
             for render_spec in args.render:

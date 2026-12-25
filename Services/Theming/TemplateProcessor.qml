@@ -27,6 +27,8 @@ Singleton {
   property var _sampling: null
   property int _sampleTicket: 0
   property string _samplePayload: ""
+  // The running generation may still publish wallpaper colors for the shell.
+  property bool _wallpaperGeneration: false
 
   readonly property var schemeTypes: [
     {
@@ -105,10 +107,6 @@ Singleton {
   function executeWallpaperColors(wallpaperPath, mode) {
     Logger.d("TemplateProcessor", `executeWallpaperColors: path=${wallpaperPath}, mode=${mode}`);
     const content = buildThemeConfig();
-    if (!content && !Settings.data.templates.enableUserTheming) {
-      Logger.d("TemplateProcessor", "executeWallpaperColors: no config content and no user theming, aborting");
-      return;
-    }
     const source = wallpaperPath.startsWith("/") ? PortalPaths.pathToUri(wallpaperPath).uri : wallpaperPath;
     if (!source) {
       Logger.w("TemplateProcessor", "Invalid wallpaper source");
@@ -130,6 +128,46 @@ Singleton {
     _sampling = null;
     if (previous > 0)
       sampler.cancel(previous);
+  }
+
+  // Without wallpaper colors, nothing sampled or generated from a wallpaper may
+  // reach the shell. Stopping the process is not enough: its children live on.
+  function retireWallpaperWork() {
+    retireSample();
+    if (pendingWallpaperRequest) {
+      pendingWallpaperRequest = null;
+      debounceTimer.stop();
+    }
+    if (_wallpaperGeneration) {
+      _wallpaperGeneration = false;
+      generateProcess.running = false;
+    }
+  }
+
+  Connections {
+    target: Settings.data.colorSchemes
+    function onUseWallpaperColorsChanged() {
+      if (!Settings.data.colorSchemes.useWallpaperColors)
+        root.retireWallpaperWork();
+    }
+  }
+
+  // The shell's palette from one line of generator output, null for other output.
+  function shellColorsFrom(line) {
+    if (!line.startsWith('{"shellColors":'))
+      return null;
+    try {
+      return JSON.parse(line).shellColors;
+    } catch (error) {
+      Logger.w("TemplateProcessor", "Unreadable wallpaper colors:", error);
+      return null;
+    }
+  }
+
+  function publishWallpaperColors(line) {
+    const colors = shellColorsFrom(line);
+    if (colors && _wallpaperGeneration)
+      ColorSchemeService.writeWallpaperColors(colors);
   }
 
   function admitSample() {
@@ -167,6 +205,7 @@ Singleton {
                                            });
       generateProcess.command = ["sh", "-c", root.buildGenerationScript(request.content, request.wallpaper, request.mode)];
       generateProcess.stdinEnabled = true;
+      root._wallpaperGeneration = true;
       generateProcess.running = true;
     }
   }
@@ -237,6 +276,7 @@ Singleton {
     script += buildUserTemplateCommandForPredefined(schemeData, mode, wallpaperPath);
 
     generateProcess.command = ["sh", "-c", script];
+    _wallpaperGeneration = false;
     generateProcess.running = true;
   }
 
@@ -288,11 +328,6 @@ Singleton {
 
   function addWallpaperTheming(lines, mode) {
     const homeDir = Quickshell.env("HOME");
-    // Noctalia colors JSON
-    lines.push("[templates.noctalia]");
-    lines.push('input_path = "' + Quickshell.shellDir + '/Assets/Templates/noctalia.json"');
-    lines.push('output_path = "' + Settings.configDir + 'colors.json"');
-
     // Terminal templates
     TemplateRegistry.terminals.forEach(terminal => {
       if (isTemplateEnabled(terminal.id)) {
@@ -410,17 +445,20 @@ Singleton {
     // Use heredoc for wallpaper path to avoid all escaping issues
     let script = `set -e\nIFS= read -r ATMO_SAMPLE\nNOCTALIA_WP_PATH=$(cat << '${wpDelimiter}'\n${wallpaper}\n${wpDelimiter}\n)\n`;
 
-    // Run built-in template processor only if there are templates configured
+    // The shell's own colors are always generated; app templates only when configured
+    let configArg = "";
     if (content) {
       const delimiter = "THEME_CONFIG_EOF_" + Math.random().toString(36).substr(2, 9);
       script += `cat > '${pathEsc}' << '${delimiter}'\n${content}\n${delimiter}\n`;
-
-      // Use template-processor.py (Python implementation)
-      // Don't pass --mode so templates get both dark and light colors (e.g., zed.json needs both)
-      // Pass --default-mode so "default" in templates resolves to the current theme mode
-      const schemeType = getSchemeType();
-      script += `printf '%s\\n' "$ATMO_SAMPLE" | python3 "${templateProcessorScript}" --sample-stdin --scheme-type ${schemeType} --config '${pathEsc}' --default-mode ${mode} -- "$NOCTALIA_WP_PATH"\n`;
+      configArg = `--config '${pathEsc}'`;
     }
+
+    // Use template-processor.py (Python implementation)
+    // Don't pass --mode so templates get both dark and light colors (e.g., zed.json needs both)
+    // Pass --default-mode so "default" in templates resolves to the current theme mode
+    // The shell's colors come back on stdout, because only the shell knows whether they still apply
+    const schemeType = getSchemeType();
+    script += `printf '%s\\n' "$ATMO_SAMPLE" | python3 "${templateProcessorScript}" --sample-stdin --scheme-type ${schemeType} --shell-colors "${Quickshell.shellDir}/Assets/Templates/noctalia.json" ${configArg} --default-mode ${mode} -- "$NOCTALIA_WP_PATH"\n`;
 
     script += buildUserTemplateCommand("$NOCTALIA_WP_PATH", mode);
 
@@ -531,6 +569,7 @@ Singleton {
 
     onExited: function (exitCode) {
       root._samplePayload = "";
+      root._wallpaperGeneration = false;
       stdinEnabled = false;
       // Execute any pending request (handles both kill case and debounce timer interval case)
       if (pendingWallpaperRequest || pendingPredefinedRequest) {
@@ -540,6 +579,10 @@ Singleton {
         // No pending request and successful completion - emit signal
         root.colorsGenerated();
       }
+    }
+
+    stdout: SplitParser {
+      onRead: line => root.publishWallpaperColors(line)
     }
 
     stderr: StdioCollector {

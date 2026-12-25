@@ -483,6 +483,15 @@ Singleton {
     });
   }
 
+  // Colors generated from the wallpaper, on disk when this returns so that hooks
+  // announced by the same generation read the new file.
+  function writeWallpaperColors(colors) {
+    if (!Settings.data.colorSchemes.useWallpaperColors)
+      return;
+    _writeColorsToDisk(colors);
+    colorsWriter.waitForJob();
+  }
+
   function _writeColorsToDisk(obj) {
     function pick(o, a, b, fallback) {
       return (o && (o[a] || o[b])) || fallback;

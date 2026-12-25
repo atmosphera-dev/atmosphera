@@ -1,0 +1,288 @@
+#!/usr/bin/env python3
+"""Run the real theming services against a controlled sampler and generator.
+
+For a test guest only: needs qs, and TMPDIR on disk. The shell under test uses a
+private HOME and profile. The generator is the production script behind a small
+wrapper that can hold it, so a case decides the order of events.
+"""
+
+import base64
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+from workspace_guard import require_disk_backed_paths
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+STUBS = {
+    'Commons/Settings.qml': '''
+import QtQuick
+import Quickshell
+Singleton {
+  readonly property string configDir: Quickshell.shellDir + "/profile/"
+  readonly property string cacheDir: Quickshell.shellDir + "/cache/"
+  function getDefaultValue(path) { return undefined; }
+  property QtObject data: QtObject {
+    property QtObject colorSchemes: QtObject {
+      property bool darkMode: true
+      property bool useWallpaperColors: true
+      property bool syncGsettings: false
+      property string predefinedScheme: ""
+      property string generationMethod: "tonal-spot"
+      property string monitorForColors: "TEST"
+    }
+    property QtObject templates: QtObject {
+      property var activeTemplates: []
+      property bool enableUserTheming: false
+    }
+    property QtObject hooks: QtObject {
+      property bool enabled: true
+      property var listeners: ({ wallpaperChange: "timeout 20 sh -c 'echo ran > \\"$THEME_PIPES/hook\\"'" })
+    }
+  }
+}
+''',
+    'Commons/Logger.qml': '''
+import Quickshell
+Singleton {
+  function i(...text) { console.log(text.join(" ")); }
+  function d(...text) { console.log(text.join(" ")); }
+  function w(...text) { console.warn(text.join(" ")); }
+  function e(...text) { console.error(text.join(" ")); }
+}
+''',
+    'Commons/I18n.qml': '''
+import Quickshell
+Singleton {
+  function tr(key) { return key; }
+}
+''',
+    'Services/UI/ToastService.qml': '''
+import Quickshell
+Singleton {
+  function showNotice(...request) {}
+  function showWarning(...request) {}
+  function showWarningRequest(request) {}
+  function showError(...request) {}
+}
+''',
+    'Services/UI/WallpaperService.qml': '''
+import Quickshell
+Singleton {
+  signal wallpaperChanged(string screenName, string path)
+  signal colorWallpaperChanged(string screenName)
+  property bool perWorkspace: false
+  function getColorWallpaper(monitor) { return "/fixture.png"; }
+}
+''',
+    'Services/System/ProgramCheckerService.qml': '''
+import Quickshell
+Singleton {
+  property var availableDiscordClients: []
+  property var availableCodeClients: []
+  property var availableEmacsClients: []
+}
+''',
+    'Services/Power/PowerProfileService.qml': '''
+import Quickshell
+Singleton {
+  property bool atmospheraPerformanceMode: false
+}
+''',
+    'Services/Locker/LockOwnerService.qml': '''
+import Quickshell
+Singleton {
+  function requestLock(reason, immediate) {}
+}
+''',
+}
+
+# Stands in for the installed module; samples finish when the case delivers them,
+# also after they were cancelled, as a result already on its way does.
+SAMPLER = {
+    'qmldir': 'module ImvQml\nImvImageJob 1.0 ImvImageJob.qml\nsingleton ImvSamples 1.0 ImvSamples.qml\n',
+    'ImvImageJob.qml': '''
+import QtQuick
+QtObject {
+  id: job
+  signal finished(int ticket, var result)
+  function sample(source, width, height, position) { return ImvSamples.admit(job); }
+  function cancel(ticket) {}
+}
+''',
+    'ImvSamples.qml': '''
+pragma Singleton
+import QtQuick
+QtObject {
+  id: samples
+  signal submitted(int ticket)
+  property var jobs: ({})
+  property int last: 0
+  function admit(job) {
+    const ticket = ++last;
+    jobs[ticket] = job;
+    Qt.callLater(() => samples.submitted(ticket));
+    return ticket;
+  }
+  function deliver(ticket, result) { jobs[ticket].finished(ticket, result); }
+}
+''',
+}
+
+# Opening a pipe waits for the other side, so no step depends on elapsed time.
+HELD_GENERATOR = '''
+import os
+from pathlib import Path
+import runpy
+import sys
+
+pipes = Path(os.environ['THEME_PIPES'])
+held = os.environ['THEME_HOLD'] == '1' and '--sample-stdin' in sys.argv
+if held:
+    (pipes / 'held').write_text('held')
+    (pipes / 'release').read_text()
+try:
+    runpy.run_path(str(Path(__file__).with_name('production-template-processor.py')), run_name='__main__')
+finally:
+    if held:
+        (pipes / 'done').write_text('done')
+'''
+
+
+def create_shell(root):
+    """Copy the theming services and their scripts; stub everything around them."""
+    for name, text in STUBS.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('pragma Singleton\n' + text.lstrip())
+    for name in ('AppThemeService.qml', 'ColorSchemeService.qml', 'SchemeSnapshot.js',
+                 'TemplateProcessor.qml', 'TemplateRegistry.qml'):
+        (root / 'Services/Theming').mkdir(exist_ok=True)
+        shutil.copy2(ROOT / 'Services/Theming' / name, root / 'Services/Theming')
+    (root / 'Services/Control').mkdir()
+    for path in (ROOT / 'Services/Control').glob('Hook*.qml'):
+        shutil.copy2(path, root / 'Services/Control')
+    (root / 'Helpers').mkdir()
+    for path in [*(ROOT / 'Helpers').glob('*.js'), *(ROOT / 'Helpers').glob('OwnedProcess*.qml')]:
+        shutil.copy2(path, root / 'Helpers')
+    for name in ('Assets/Templates', 'Assets/ColorScheme/MacOS', 'Scripts/python/src/theming'):
+        shutil.copytree(ROOT / name, root / name)
+    generator = root / 'Scripts/python/src/theming/template-processor.py'
+    generator.rename(generator.with_name('production-template-processor.py'))
+    generator.write_text(HELD_GENERATOR.lstrip())
+    module = root / 'imports/ImvQml'
+    module.mkdir(parents=True)
+    for name, text in SAMPLER.items():
+        (module / name).write_text(text.lstrip())
+    for name in ('profile', 'cache'):
+        (root / name).mkdir()
+    (root / 'profile/colors.json').write_text('{"mPrimary": "#000000"}')
+    shutil.copy2(ROOT / 'Scripts/dev/fixtures/theme-ownership.qml', root / 'shell.qml')
+    return root / 'shell.qml'
+
+
+class ShellColors(unittest.TestCase):
+    def generate(self, template):
+        """Run the production generator on a solid sample with this palette template."""
+        require_disk_backed_paths(os.environ.get('TMPDIR', ''))
+        with TemporaryDirectory(dir=os.environ['TMPDIR']) as temp:
+            path = Path(temp) / 'palette.json'
+            path.write_text(template)
+            sample = {'width': 4, 'height': 4, 'rgba': base64.b64encode(bytes((32, 160, 64, 255)) * 16).decode()}
+            return subprocess.run([sys.executable, '-B', str(ROOT / 'Scripts/python/src/theming/template-processor.py'),
+                                   '--sample-stdin', '--shell-colors', str(path)],
+                                  input=json.dumps(sample) + '\n', capture_output=True, text=True, timeout=60)
+
+    def test_palette_is_one_line_with_every_role(self):
+        template = (ROOT / 'Assets/Templates/noctalia.json').read_text()
+        run = self.generate(template)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        lines = run.stdout.splitlines()
+        self.assertEqual(len(lines), 1, run.stdout)
+        self.assertTrue(lines[0].startswith('{"shellColors":'), lines[0])
+        colors = json.loads(lines[0])['shellColors']
+        self.assertEqual(set(colors), set(json.loads(template)))
+        for role, color in colors.items():
+            self.assertRegex(color, r'^#[0-9a-fA-F]{6}$', role)
+
+    def test_broken_palette_is_reported_and_not_sent(self):
+        for template in ('{"mPrimary": "{{colors.no_such_color.default.hex}}"}', '{"mPrimary": '):
+            with self.subTest(template=template):
+                run = self.generate(template)
+                self.assertEqual(run.stdout, '')
+                self.assertIn('Template error:', run.stderr)
+
+
+class ThemeOwnership(unittest.TestCase):
+    def run_case(self, case, hold=False):
+        require_disk_backed_paths(os.environ.get('TMPDIR', ''))
+        with TemporaryDirectory(dir=os.environ['TMPDIR']) as temp:
+            root = Path(temp).resolve()
+            shell = create_shell(root / 'shell')
+            for name in ('home', 'runtime', 'state', 'data', 'xdg-cache', 'pipes'):
+                (root / name).mkdir(mode=0o700)
+            for name in ('held', 'release', 'done', 'hook'):
+                os.mkfifo(root / 'pipes' / name)
+            env = dict(os.environ, QT_QPA_PLATFORM='offscreen', HOME=str(root / 'home'),
+                       XDG_CONFIG_HOME=str(root / 'home/.config'), XDG_RUNTIME_DIR=str(root / 'runtime'),
+                       XDG_CACHE_HOME=str(root / 'xdg-cache'), XDG_STATE_HOME=str(root / 'state'),
+                       XDG_DATA_HOME=str(root / 'data'), QML_IMPORT_PATH=str(shell.parent / 'imports'),
+                       PYTHONDONTWRITEBYTECODE='1', THEME_CASE=case,
+                       THEME_PIPES=str(root / 'pipes'), THEME_HOLD=str(int(hold)))
+            process = subprocess.Popen(['qs', '-p', str(shell), '--no-color'], env=env, text=True,
+                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                       start_new_session=True)
+            try:
+                log, _ = process.communicate(timeout=30)
+            except subprocess.TimeoutExpired:
+                self.stop(process)
+                log, _ = process.communicate()
+                self.fail(f'{case} did not settle\n{log}')
+            finally:
+                self.stop(process)
+            self.assertEqual(process.returncode, 0, log)
+            self.assertIn('THEME PASS', log)
+
+    @staticmethod
+    def stop(process):
+        """End the shell and any generator a failed case left waiting on a pipe."""
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+    def test_wallpaper_colors_are_on_disk_when_announced(self):
+        self.run_case('colors')
+
+    def test_wallpaper_colors_with_app_templates(self):
+        self.run_case('colors-templates')
+
+    def test_queued_work_ends_with_wallpaper_colors(self):
+        self.run_case('pending')
+
+    def test_late_sample_starts_nothing(self):
+        self.run_case('sample')
+
+    def test_late_generation_keeps_the_scheme(self):
+        self.run_case('generation', hold=True)
+
+    def test_late_generation_keeps_the_scheme_with_app_templates(self):
+        self.run_case('generation-templates', hold=True)
+
+    def test_held_wallpaper_hook_still_runs(self):
+        self.run_case('hook')
+
+    def test_generator_output_lines(self):
+        self.run_case('lines')
+
+
+if __name__ == '__main__':
+    unittest.main()
