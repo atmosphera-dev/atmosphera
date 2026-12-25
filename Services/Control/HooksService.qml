@@ -316,29 +316,38 @@ Singleton {
     launchHook(name, handler.command, root.handlerTimeoutMs, handler.exclusive, builtinCallback);
   }
 
-  // ─── Legacy blocking power hook (deprecated) ───
+  // ─── Power requests and their blocking session hook (deprecated) ───
 
-  // The hook that runs and the newest power request that waits for it.
-  property var _sessionHooks: SessionHookQueue.idle()
+  property var _powerRequests: SessionHookQueue.idle()
 
-  function executeSessionHook(action, callback) {
-    const script = Settings.data.hooks?.enabled ? Settings.data.hooks?.session : "";
-    const next = SessionHookQueue.requested(root._sessionHooks, {
-                                              action: action,
-                                              script: script || "",
-                                              proceed: callback
-                                            });
-    root._sessionHooks = next.queue;
-    if (next.queue.waiting)
-      Logger.i("HooksService", `Request for ${action} waits for the session hook for ${next.queue.running.action}`);
-    else if (!next.start)
-      Logger.i("HooksService", `The session hook for ${action} is already running`);
-    advanceSessionHooks(next);
+  // The whole way of one power request: its handler, then customAction, which
+  // returns true if it did the work, or else the session hook and machineAction.
+  function runPowerRequest(action, customAction, machineAction) {
+    const asked = SessionHookQueue.ask(root._powerRequests, action);
+    root._powerRequests = asked.queue;
+    runHandler(action + "Action", () => root.continuePowerRequest(asked.request, customAction, machineAction));
   }
 
-  function advanceSessionHooks(next) {
-    if (next.dropped)
-      Logger.i("HooksService", `Request for ${next.dropped.action} dropped for ${next.queue.waiting?.action ?? next.queue.running.action}`);
+  function continuePowerRequest(asked, customAction, machineAction) {
+    if (SessionHookQueue.wanted(root._powerRequests, asked) && customAction()) {
+      root._powerRequests = SessionHookQueue.carriedOut(root._powerRequests);
+      return;
+    }
+    const script = Settings.data.hooks?.enabled ? Settings.data.hooks?.session : "";
+    const next = SessionHookQueue.arrived(root._powerRequests, {
+                                            action: asked.action,
+                                            script: script || "",
+                                            proceed: machineAction
+                                          });
+    if (next.queue.waiting)
+      Logger.i("HooksService", `Request for ${next.queue.waiting.action} waits for the session hook for ${next.queue.running.action}`);
+    advancePowerRequests(next);
+  }
+
+  function advancePowerRequests(next) {
+    root._powerRequests = next.queue;
+    for (const request of next.dropped)
+      Logger.i("HooksService", `Request for ${request.action} dropped, ${next.queue.asked.action} was asked for last`);
     if (next.start)
       startSessionHook(next.start);
     else if (next.proceed)
@@ -356,9 +365,7 @@ Singleton {
   }
 
   function settleSessionHook() {
-    const next = SessionHookQueue.settled(root._sessionHooks);
-    root._sessionHooks = next.queue;
-    advanceSessionHooks(next);
+    advancePowerRequests(SessionHookQueue.settled(root._powerRequests));
   }
 
   // Execute startup hook

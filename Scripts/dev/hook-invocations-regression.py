@@ -62,6 +62,14 @@ ShellRoot {
     sequence.shell(`cd "$CASE_WORK" && mkfifo a b c shutdown reboot rebootToUefi && printf '%s\n' 'echo "start $1" >> "$CASE_WORK/sessions"; read go < "$CASE_WORK/$1"; echo "end $1" >> "$CASE_WORK/sessions"' > session.sh`, () => read = true);
   }
   readonly property string session: `sh "$CASE_WORK/session.sh"`
+  // One power request as CompositorService makes it.
+  function power(action, custom, carry) {
+    const customAction = custom || (() => false), machineAction = carry || (() => note(action));
+    if (HooksService.runPowerRequest)
+      HooksService.runPowerRequest(action, customAction, machineAction);
+    else // CompositorService used to put these together itself
+      HooksService.runHandler(action + "Action", () => customAction() || HooksService.executeSessionHook(action, machineAction));
+  }
   function readSessions(command) {
     read = false;
     sequence.shell(`${command}; cat "$CASE_WORK/sessions"`, text => { log = text; read = true; });
@@ -120,7 +128,7 @@ SERVICE = HARNESS + r'''
           root.events = [];
           root.configure({}, root.session);
           for (const action of ["shutdown", "reboot", "rebootToUefi"])
-            HooksService.executeSessionHook(action, () => root.note(action));
+            root.power(action);
           root.readSessions(`until [ -s "$CASE_WORK/sessions" ]; do sleep 0.05; done; sleep 0.5`);
         },
         until: () => root.read,
@@ -131,7 +139,7 @@ SERVICE = HARNESS + r'''
         run: () => { root.release("shutdown"); root.release("rebootToUefi"); },
         until: () => root.seen("rebootToUefi"),
         then: () => {
-          sequence.check("a request in between is dropped with a log line", Logger.lines.some(line => line.includes("reboot dropped for rebootToUefi")));
+          sequence.check("a request in between is dropped with a log line", Logger.lines.some(line => line.includes("reboot dropped, rebootToUefi was asked for last")));
           root.readSessions("true");
         }
       },
@@ -146,7 +154,7 @@ SERVICE = HARNESS + r'''
         run: () => {
           root.events = [];
           for (const action of ["shutdown", "reboot", "shutdown"])
-            HooksService.executeSessionHook(action, () => root.note(action));
+            root.power(action);
           root.release("shutdown");
         },
         until: () => root.seen("shutdown"),
@@ -158,19 +166,68 @@ SERVICE = HARNESS + r'''
         then: () => sequence.equal("shutdown, reboot, shutdown is one hook run and one shutdown", [root.log.split("\n").slice(4), root.events], [["start shutdown", "end shutdown", ""], ["shutdown"]])
       },
       {
+        name: "slow handler of an older power request",
+        run: () => {
+          root.events = [];
+          root.configure({shutdownAction: {command: root.held("a", 0)}, rebootAction: {command: "exit 0"}}, root.session);
+          root.power("shutdown");
+          root.power("reboot");
+          root.readSessions(`until [ "$(tail -n 1 "$CASE_WORK/sessions")" = "start reboot" ]; do sleep 0.05; done; echo go > "$CASE_WORK/a"; sleep 0.5`);
+        },
+        until: () => root.read,
+        then: () => { sequence.equal("nothing is carried out during the hook", root.events, []); root.release("reboot"); }
+      },
+      {
+        name: "action after the slow handler",
+        until: () => root.seen("reboot"),
+        then: () => sequence.equal("the last choice counts, not the last handler to end", root.events, ["reboot"])
+      },
+      {
+        name: "hook that ends before the newer request's handler",
+        run: () => {
+          root.events = [];
+          root.configure({rebootAction: {command: root.held("a", 0)}}, root.session);
+          root.power("shutdown");
+          root.power("reboot");
+          root.readSessions(`echo go > "$CASE_WORK/shutdown"; until [ "$(tail -n 1 "$CASE_WORK/sessions")" = "end shutdown" ]; do sleep 0.05; done; sleep 0.5`);
+        },
+        until: () => root.read,
+        then: () => { sequence.equal("the older action is not carried out", root.events, []); root.release("a"); root.release("reboot"); }
+      },
+      {
+        name: "newer request after its handler",
+        until: () => root.seen("reboot"),
+        then: () => sequence.equal("the newer one follows", root.events, ["reboot"])
+      },
+      {
+        name: "older requests without a session hook",
+        run: () => {
+          root.events = [];
+          root.read = false;
+          root.configure({shutdownAction: {command: root.held("a", 0)}, rebootToUefiAction: {command: root.held("b", 0)}, rebootAction: {command: "exit 0", exclusive: true}});
+          root.power("shutdown", () => { root.note("custom shutdown"); return true; });
+          root.power("rebootToUefi");
+          root.power("reboot");
+          sequence.shell(`echo go > "$CASE_WORK/a"; echo go > "$CASE_WORK/b"; sleep 0.5`, () => root.read = true);
+        },
+        until: () => root.read,
+        then: () => sequence.equal("an exclusive handler is the last choice, so no older command or action runs", root.events, [])
+      },
+      {
         name: "power request without a hook during a session hook",
         run: () => {
           root.events = [];
-          HooksService.executeSessionHook("shutdown", () => root.note("shutdown"));
+          root.configure({}, root.session);
+          root.power("shutdown");
           root.configure({}, "");
-          HooksService.executeSessionHook("reboot", () => root.note("reboot"));
+          root.power("reboot");
           sequence.equal("it waits as well", root.events, []);
           root.release("shutdown");
         },
         until: () => root.seen("reboot"),
         then: () => {
           sequence.equal("and replaces the older one", root.events, ["reboot"]);
-          HooksService.executeSessionHook("shutdown", () => root.note("shutdown"));
+          root.power("shutdown");
           sequence.equal("nothing is left waiting", root.events, ["reboot", "shutdown"]);
         }
       },
@@ -179,7 +236,7 @@ SERVICE = HARNESS + r'''
         run: () => {
           root.events = [];
           root.configure({rebootAction: {command: "exit 0"}, screenOffAction: {command: "exit 0"}}, root.session);
-          HooksService.runHandler("rebootAction", () => HooksService.executeSessionHook("reboot", () => root.note("reboot")));
+          root.power("reboot");
           HooksService.runHandler("screenOffAction", () => root.note("screenOff"));
         },
         until: () => root.seen("screenOff"),
@@ -257,7 +314,7 @@ SERVICE = HARNESS + r'''
           root.read = false;
           sequence.equal("only handlers have a limit", [HooksService.handlerTimeoutMs, HooksService.sessionHookTimeoutMs], [5000, 0]);
           root.configure({suspendAction: {command: "while :; do sleep 0.1; done"}}, `read go < "$CASE_WORK/shutdown"; echo finished >> "$CASE_WORK/session-end" #`);
-          HooksService.executeSessionHook("shutdown", () => {
+          root.power("shutdown", null, () => {
             root.note("shutdown");
             sequence.shell(`cat "$CASE_WORK/session-end"`, text => { root.log = text; root.read = true; });
           });
@@ -281,7 +338,7 @@ SERVICE = HARNESS + r'''
           // Short, but long enough for a login shell to install the trap.
           HooksService.sessionHookTimeoutMs = 2000;
           root.configure({}, `trap 'echo stopped >> "$CASE_WORK/session-stop"; exit 0' TERM; while :; do sleep 0.1; done #`);
-          HooksService.executeSessionHook("shutdown", () => {
+          root.power("shutdown", null, () => {
             root.note("shutdown");
             sequence.shell(`echo continued >> "$CASE_WORK/session-stop"; cat "$CASE_WORK/session-stop"`, text => { root.log = text; root.read = true; });
           });
@@ -334,8 +391,8 @@ WALLPAPER = HARNESS + r'''
                                                             colorGeneration: `echo colors >> "$CASE_WORK/wallpaper"`});
           Settings.data.colorSchemes.monitorForColors = "TEST";
           Settings.data.colorSchemes.useWallpaperColors = true;
-          HooksService.executeSessionHook("shutdown", () => root.note("shutdown"));
-          HooksService.executeSessionHook("reboot", () => root.note("reboot"));
+          root.power("shutdown");
+          root.power("reboot");
           WallpaperService.wallpaperChanged("TEST", "/fixture.png");
           sequence.check("the wallpaper hook waits for its colors", HooksService.pendingWallpaperHook !== null);
           Settings.data.colorSchemes.useWallpaperColors = false;
@@ -399,27 +456,39 @@ ShellRoot {
       {
         name: "session hook queue",
         then: () => {
-          const names = next => [next.start, next.proceed, next.dropped].map(request => request?.action ?? null);
-          const ask = (queue, action) => Queue.requested(queue, {action: action});
-          const first = ask(Queue.idle(), "shutdown");
-          sequence.equal("a first request starts", names(first), ["shutdown", null, null]);
-          sequence.equal("alone, its action follows", names(Queue.settled(first.queue)), [null, "shutdown", null]);
-          sequence.equal("and leaves nothing behind", Queue.settled(first.queue).queue, Queue.idle());
-          const second = ask(first.queue, "reboot");
-          sequence.equal("a second one waits", names(second), [null, null, null]);
-          const third = ask(second.queue, "rebootToUefi");
-          sequence.equal("a third one replaces it", names(third), [null, null, "reboot"]);
-          const after = Queue.settled(third.queue);
-          sequence.equal("then the last one starts and the first is not carried out", names(after), ["rebootToUefi", null, "shutdown"]);
-          sequence.equal("and the last action follows its hook", names(Queue.settled(after.queue)), [null, "rebootToUefi", null]);
-          const joined = ask(first.queue, "shutdown");
-          sequence.equal("a repeat of the running action starts and keeps nothing", [names(joined), joined.queue.waiting], [[null, null, null], null]);
-          const back = ask(second.queue, "shutdown");
-          sequence.equal("it clears what was waiting", [names(back), back.queue.waiting], [[null, null, "reboot"], null]);
-          sequence.equal("and the running hook is followed by its action", names(Queue.settled(back.queue)), [null, "shutdown", null]);
-          const again = ask(second.queue, "reboot");
-          sequence.equal("a repeat of the waiting action keeps one entry", [names(again), names(Queue.settled(again.queue))], [[null, null, null], ["reboot", null, "shutdown"]]);
-          sequence.equal("queues are replaced, not edited", [first.queue.waiting, second.queue.waiting.action], [null, "reboot"]);
+          const names = next => [next.start?.action ?? null, next.proceed?.action ?? null, next.dropped.map(request => request.action)];
+          // Each step is "ask", "arrive" or "settle"; the outcome is that of the last one.
+          const play = (...steps) => {
+            let queue = Queue.idle(), last = null;
+            for (const [step, action] of steps) {
+              if (step === "ask")
+                queue = Queue.ask(queue, action).queue;
+              else
+                queue = (last = step === "arrive" ? Queue.arrived(queue, {action: action}) : Queue.settled(queue)).queue;
+            }
+            return last ? names(last) : queue;
+          };
+          const off = "shutdown", on = "reboot", uefi = "rebootToUefi", settle = ["settle"];
+          const now = action => [["ask", action], ["arrive", action]];
+          sequence.equal("a request starts and its action follows", [play(...now(off)), play(...now(off), settle)], [[off, null, []], [null, off, []]]);
+          sequence.equal("a newer one waits, replaces another and is carried out alone",
+                         [play(...now(off), ...now(on)), play(...now(off), ...now(on), ...now(uefi)), play(...now(off), ...now(on), ...now(uefi), settle), play(...now(off), ...now(on), ...now(uefi), settle, settle)],
+                         [[null, null, []], [null, null, [on]], [uefi, null, [off]], [null, uefi, []]]);
+          sequence.equal("the running action asked for again clears the waiting one and follows its one hook",
+                         [play(...now(off), ...now(on), ...now(off)), play(...now(off), ...now(on), ...now(off), settle)], [[null, null, [on]], [null, off, []]]);
+          sequence.equal("a repeat of the waiting action keeps one entry", [play(...now(off), ...now(on), ...now(on)), play(...now(off), ...now(on), ...now(on), settle)], [[null, null, []], [on, null, [off]]]);
+          sequence.equal("a late older request is dropped, before, during and after the newer one's hook",
+                         [play(["ask", off], ["ask", on], ["arrive", off]), play(["ask", off], ...now(on), ["arrive", off]), play(["ask", off], ...now(on), settle, ["arrive", off])],
+                         [[null, null, [off]], [null, null, [off]], [null, null, [off]]]);
+          sequence.equal("a hook that ends while a newer choice is on its way carries out nothing", play(...now(off), ["ask", on], settle), [null, null, [off]]);
+          sequence.equal("nor starts a waiting one that is outdated", play(...now(off), ...now(on), ["ask", uefi], settle), [null, null, [off, on]]);
+          sequence.equal("and the newer choice starts when it arrives", play(...now(off), ["ask", on], settle, ["arrive", on]), [on, null, []]);
+          sequence.equal("a return to the running action counts before it arrives, and is not done twice",
+                         [play(...now(off), ...now(on), ["ask", off], settle), play(...now(off), ...now(on), ["ask", off], settle, ["arrive", off])], [[null, off, [on]], [null, null, [off]]]);
+          sequence.equal("the same choice can be made again later", play(...now(off), settle, ...now(off)), [off, null, []]);
+          const first = Queue.ask(Queue.idle(), off), second = Queue.ask(first.queue, on);
+          sequence.equal("requests are numbered and queues replaced", [first.request.serial, second.request.serial, first.queue.asked.action, Queue.idle().asked], [1, 2, off, null]);
+          sequence.equal("a custom command counts as carried out", [Queue.wanted(second.queue, second.request), Queue.wanted(Queue.carriedOut(second.queue), second.request), Queue.wanted(second.queue, first.request)], [true, false, false]);
         }
       },
       {

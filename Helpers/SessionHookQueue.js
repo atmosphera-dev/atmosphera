@@ -1,26 +1,51 @@
 .pragma library
 
-// Power requests with a session hook, one at a time. A hook may still be saving
-// something, so a newer request waits for it instead of running beside it. Then
-// only the newest request is carried out: the user's last choice. Asking again for
-// the action whose hook is running is that choice already, so its hook runs once.
+// Power requests, in the order the user asked, whatever their handlers and hooks
+// take. Only the action asked for last is carried out, and once. Session hooks run
+// one at a time: a hook may still be saving something, so nothing runs beside it.
 function idle() {
-    return {running: null, waiting: null};
+    return {asked: null, carried: 0, running: null, waiting: null};
 }
 
-// start: the request whose hook runs now. dropped: a waiting one that was replaced.
-function requested(queue, request) {
-    if (queue.running) {
-        var waiting = request.action === queue.running.action ? null : request;
-        var repeated = !!queue.waiting && queue.waiting.action === request.action;
-        return {queue: {running: queue.running, waiting: waiting}, start: null, dropped: repeated ? null : queue.waiting};
-    }
-    return {queue: {running: request, waiting: null}, start: request, dropped: null};
+function changed(queue, changes) {
+    return Object.assign({}, queue, changes);
 }
 
-// The running hook has ended. Its action follows, unless a newer request waited.
+// To call when the user asks, before any handler starts.
+function ask(queue, action) {
+    var asked = {serial: (queue.asked ? queue.asked.serial : 0) + 1, action: action};
+    return {queue: changed(queue, {asked: asked}), request: asked};
+}
+
+// Whether this action is still the last one asked for and not carried out yet.
+function wanted(queue, request) {
+    return !!queue.asked && queue.asked.action === request.action && queue.asked.serial > queue.carried;
+}
+
+function carriedOut(queue) {
+    return changed(queue, {carried: queue.asked.serial});
+}
+
+// The request's handler has ended. start: the request whose hook runs now.
+function arrived(queue, request) {
+    if (!wanted(queue, request))
+        return {queue: queue, start: null, proceed: null, dropped: [request]};
+    if (!queue.running)
+        return {queue: changed(queue, {running: request}), start: request, proceed: null, dropped: []};
+    // Its hook is running already, so the request joins that run.
+    var joins = queue.running.action === request.action;
+    var replaced = queue.waiting && queue.waiting.action !== request.action ? [queue.waiting] : [];
+    return {queue: changed(queue, {waiting: joins ? null : request}), start: null, proceed: null, dropped: replaced};
+}
+
+// The running hook has ended. proceed: the request whose action follows now. Neither
+// is set while the last request's own handler is still running.
 function settled(queue) {
-    if (queue.waiting)
-        return {queue: {running: queue.waiting, waiting: null}, proceed: null, start: queue.waiting, dropped: queue.running};
-    return {queue: idle(), proceed: queue.running, start: null, dropped: null};
+    var running = queue.running, waiting = queue.waiting;
+    var free = changed(queue, {running: null, waiting: null});
+    if (wanted(queue, running))
+        return {queue: carriedOut(free), start: null, proceed: running, dropped: waiting ? [waiting] : []};
+    if (waiting && wanted(queue, waiting))
+        return {queue: changed(free, {running: waiting}), start: waiting, proceed: null, dropped: [running]};
+    return {queue: free, start: null, proceed: null, dropped: waiting ? [running, waiting] : [running]};
 }
