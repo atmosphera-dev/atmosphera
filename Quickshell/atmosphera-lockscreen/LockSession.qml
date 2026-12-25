@@ -14,7 +14,6 @@ import qs.Commons
 import qs.Modules.LockScreen
 import qs.Services.Keyboard
 import qs.Services.Locker
-import qs.Services.Media
 import qs.Services.Plugins
 import qs.Services.Theming
 import qs.Services.UI
@@ -25,8 +24,6 @@ ShellRoot {
   property bool _settingsReady: false
   property bool _i18nReady: false
   property var _uiComponent: null
-  // The spectrum runs for the lock UI only, and only as long as the lock does.
-  readonly property bool wantsSpectrum: _settingsReady && !client.terminal && Settings.data.general.enableLockScreenMediaControls && !Settings.data.general.compactLockScreen && Settings.data.audio.visualizerType !== "" && Settings.data.audio.visualizerType !== "none"
   readonly property bool ready: _settingsReady && _i18nReady && lockContext.pamReady && _uiComponent !== null
   property bool _defaultUi: true
   readonly property LockContext authContext: lockContext
@@ -98,11 +95,6 @@ ShellRoot {
       _uiComponent = component;
     } else
       Logger.e("LockScreen", "Lock UI unavailable:", component.errorString());
-  }
-
-  SpectrumDemand {
-    label: "lockscreen"
-    needed: root.wantsSpectrum
   }
 
   on_SettingsReadyChanged: prepareUi()

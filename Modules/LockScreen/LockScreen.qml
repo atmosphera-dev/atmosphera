@@ -12,7 +12,6 @@ import qs.Services.Compositor
 import qs.Services.Hardware
 import qs.Services.Keyboard
 import qs.Services.Locker
-import qs.Services.Media
 import qs.Services.Plugins
 import qs.Services.UI
 import qs.Widgets
@@ -20,9 +19,6 @@ import qs.Widgets
 Loader {
   id: root
   active: false
-
-  // Track if the visualizer should be shown (lockscreen active + media playing + non-compact mode)
-  readonly property bool needsSpectrum: root.active && !Settings.data.general.compactLockScreen && Settings.data.audio.visualizerType !== "" && Settings.data.audio.visualizerType !== "none"
 
   onActiveChanged: {
     // This loader is presentation-only. Legacy callers setting active to lock
@@ -51,11 +47,6 @@ Loader {
     } else {
       LockKeysService.unregisterComponent("lockscreen");
     }
-  }
-
-  SpectrumDemand {
-    label: "lockscreen"
-    needed: root.needsSpectrum
   }
 
   Component.onCompleted: {
