@@ -331,6 +331,21 @@ your-plugin/
 └── README.md
 ```
 
+The manifest must describe the plugin's settings in `metadata.settingsSchema`,
+also when there are none. The shell doesn't load a plugin without it, and the
+repository check reports it:
+
+```json
+"metadata": {
+  "settingsSchema": {"version": 1, "fields": {}}
+}
+```
+
+Every setting and every key of `metadata.defaultSettings` needs a field there. A
+`config.default.json` needs `metadata.configSchema` in the same way. See
+[plugin settings descriptors](../development/plugin-settings-schema.md) for the
+field types.
+
 ## Plugin Lifecycle
 
 1. **Installation** — Plugin is downloaded to `~/.config/atmosphera/plugins/`

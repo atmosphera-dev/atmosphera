@@ -43,12 +43,27 @@ RETIRED = {
 }
 
 
-def load_lexer(shell):
-    path = shell / "Scripts/dev/qml-identifiers.py"
-    spec = importlib.util.spec_from_file_location("qml_identifiers", path)
+def load_module(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def load_lexer(shell):
+    return load_module("qml_identifiers", shell / "Scripts/dev/qml-identifiers.py")
+
+
+def settings_errors(folder, manifest, compiler, overlays):
+    """Why the shell would refuse the plugin's settings description, and with it the plugin.
+
+    The shell's own compiler decides. The paths of the user's files only end up
+    in its output, which isn't used here.
+    """
+    try:
+        compiler.compile_store(manifest, overlays, folder, *("/unused",) * 3)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        yield f"the shell can't load it: {error}; see metadata.settingsSchema in docs/plugins"
 
 
 def code_only(source, lexer):
@@ -291,6 +306,8 @@ def lint(root, shell=SHELL_ROOT, changes=None, qml_dir="/usr/lib/qt6/qml", paths
          *, retired_warnings=None):
     inventory = discover_inventory(root)
     lexer = load_lexer(shell)
+    compiler = load_module("plugin_schema", shell / "Scripts/python/src/settings/plugin-schema.py")
+    overlays = json.loads((shell / "Configs/plugin-settings-overlays.json").read_text())
     foreign = lexer.ForeignModules(qml_dir)
     api = {name: root_members(shell / f"Commons/{name}.qml", lexer)
            for name in ("AtmoColor", "Style")}
@@ -311,6 +328,9 @@ def lint(root, shell=SHELL_ROOT, changes=None, qml_dir="/usr/lib/qt6/qml", paths
             errors.append(f"{path}: id must equal directory name {path.parent.name!r}")
         if version(manifest.get("version")) is None:
             errors.append(f"{path}: version must be plain x.y.z")
+        else:
+            # Also for unchanged plugins: one like this never starts.
+            errors.extend(f"{path}: {error}" for error in settings_errors(path.parent, manifest, compiler, overlays))
         entries = manifest.get("entryPoints", {})
         if not isinstance(entries, dict):
             errors.append(f"{path}: entryPoints must be an object")

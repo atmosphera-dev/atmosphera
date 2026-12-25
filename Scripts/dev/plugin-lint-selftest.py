@@ -18,6 +18,8 @@ CHECKER = Path(__file__).with_name("plugin-lint.py")
 spec = importlib.util.spec_from_file_location("plugin_lint", CHECKER)
 lint = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(lint)
+# What the shell needs before it loads a plugin at all.
+NO_SETTINGS = {"settingsSchema": {"version": 1, "fields": {}}}
 
 
 class Regression(unittest.TestCase):
@@ -28,7 +30,8 @@ class Regression(unittest.TestCase):
         self.plugin = self.root / "example"
         self.plugin.mkdir()
         self.manifest = {"id": "example", "version": "1.0.1",
-                         "minAtmospheraVersion": "0.8.0", "entryPoints": {"barWidget": "Bar.qml"}}
+                         "minAtmospheraVersion": "0.8.0", "entryPoints": {"barWidget": "Bar.qml"},
+                         "metadata": NO_SETTINGS}
         self.write("import QtQuick\nimport qs.Commons\nimport qs.Widgets\nAtmoIconButton { colorFg: pluginApi.theme.mPrimary }\n")
 
     def write(self, source):
@@ -253,6 +256,43 @@ NPluginSettingsField {
                 self.assertEqual(len(errors), 1, errors)
                 self.assertIn(reason, errors[0])
 
+    def test_a_plugin_the_shell_cannot_load_is_a_finding(self):
+        string = {"type": "String"}
+        for name, metadata, reason in (
+                ("no metadata", None, "schema missing"),
+                ("defaults only", {"defaultSettings": {"word": "x"}}, "schema missing"),
+                ("other version", {"settingsSchema": {"version": 2, "fields": {}}}, "unsupported plugin settings descriptor"),
+                ("undeclared default", {**NO_SETTINGS, "defaultSettings": {"word": "x"}}, "undeclared setting"),
+                ("required without default", {"settingsSchema": {"version": 1, "fields": {"word": string}}}, "must be optional"),
+                ("complete", {"settingsSchema": {"version": 1, "fields": {"word": string}}, "defaultSettings": {"word": "x"}}, None)):
+            with self.subTest(name):
+                self.manifest.pop("metadata", None)
+                if metadata is not None:
+                    self.manifest["metadata"] = metadata
+                self.write("import QtQuick\nItem {}\n")
+                for changes in (None, {"checked_plugins": [], "previous_versions": {}}):
+                    errors = self.errors(changes)
+                    self.assertEqual(len(errors), int(reason is not None), errors)
+                    if reason:
+                        self.assertIn(reason, errors[0])
+                        self.assertIn("example/manifest.json: the shell can't load it", errors[0])
+
+    def test_a_config_file_needs_its_own_schema(self):
+        self.write("import QtQuick\nItem {}\n")
+        (self.plugin / "config.default.json").write_text("{}")
+        self.assertEqual(len(self.errors()), 1, self.errors())
+        self.assertIn("plugin config schema missing", self.errors()[0])
+
+    def test_settings_the_shell_describes_itself_are_enough(self):
+        overlays = json.loads((lint.SHELL_ROOT / "Configs/plugin-settings-overlays.json").read_text())["plugins"]
+        plugin = self.root / "atmosphera-icons"
+        plugin.mkdir()
+        version = next(iter(overlays[plugin.name]))
+        self.write("import QtQuick\nItem {}\n")
+        for wanted, found in ((version, 0), ("999.0.0", 1)):
+            (plugin / "manifest.json").write_text(json.dumps({"id": plugin.name, "version": wanted, "entryPoints": {}}))
+            self.assertEqual(len(self.errors()), found, self.errors())
+
     def test_unchanged_legacy_plugin_does_not_block_unrelated_commit(self):
         self.write("import QtQuick\nimport qs.Widgets\nNIconButton {}\n")
         self.assertTrue(self.errors())
@@ -267,7 +307,7 @@ class InventoryRegression(unittest.TestCase):
         self.plugins = self.work / "plugins"
         for name in ("one", "two"):
             (self.plugins / name).mkdir(parents=True)
-            (self.plugins / name / "manifest.json").write_text(json.dumps({"id": name, "version": "1.0.0"}))
+            (self.plugins / name / "manifest.json").write_text(json.dumps({"id": name, "version": "1.0.0", "metadata": NO_SETTINGS}))
             (self.plugins / name / "Main.qml").write_text("import QtQml\nQtObject {}\n")
         (self.plugins / "README.md").write_text("not a plugin")
         (self.plugins / "assets").mkdir()
@@ -374,7 +414,7 @@ class SourcePolicyRegression(unittest.TestCase):
         root.mkdir(exist_ok=True)
         (root / "manifest.json").write_text(json.dumps({
             "id": plugin_id, "version": "1.0.0", "minAtmospheraVersion": "0.14.0",
-            "entryPoints": entries or {},
+            "entryPoints": entries or {}, "metadata": NO_SETTINGS,
         }))
         for name, source in files.items():
             path = root / name
@@ -762,7 +802,7 @@ class RegistryRegression(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.manifest = {"id": "example", "version": "1.2.3"}
+        self.manifest = {"id": "example", "version": "1.2.3", "metadata": NO_SETTINGS}
         (self.root / "example").mkdir()
         self.catalog = self.root / "registry.json"
 
@@ -831,7 +871,7 @@ class ActionRegression(unittest.TestCase):
         self.plugin.mkdir()
         self.action = {"id": "show", "label": "Show example", "description": "Show the example.",
                        "icon": "terminal", "command": "atmosphera ipc plugin:example show"}
-        self.manifest = {"id": "example", "version": "1.0.1", "minAtmospheraVersion": "0.10.0",
+        self.manifest = {"id": "example", "version": "1.0.1", "minAtmospheraVersion": "0.10.0", "metadata": NO_SETTINGS,
                          "entryPoints": {"main": "Main.qml"}, "actions": [self.action]}
         self.source = 'import QtQuick\nimport Quickshell.Io\nItem { IpcHandler { target: "plugin:example"; function show() {} } }\n'
 
@@ -1065,7 +1105,7 @@ class IndexRegression(unittest.TestCase):
             plugin = root / "example"
             plugin.mkdir()
             (plugin / "manifest.json").write_text(json.dumps({"id": "example", "version": "1.0.0",
-                "minAtmospheraVersion": "0.8.0", "entryPoints": {"barWidget": "Bar.qml"}}))
+                "minAtmospheraVersion": "0.8.0", "entryPoints": {"barWidget": "Bar.qml"}, "metadata": NO_SETTINGS}))
             for widget, expected in (("AtmoIconButton", 0), ("NIconButton", 1)):
                 (plugin / "Bar.qml").write_text(f"import QtQuick\nimport qs.Widgets\n{widget} {{}}\n")
                 subprocess.run(["git", "-C", str(root), "add", "--", "example"], check=True, timeout=30)
