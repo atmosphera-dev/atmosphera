@@ -86,6 +86,30 @@ class NightLight(unittest.TestCase):
         fixture.wait(lambda: not alive(second[0][0]), 'the own process stops')
         self.assertIsNone(self.other.poll(), 'another wlsunset keeps running')
 
+    def test_without_any_position_nothing_runs(self):
+        fixture = self.started()
+        fixture.call('force', True)
+        fixture.call('enable', True)
+        forced = fixture.wait(lambda: self.own(fixture), 'the forced process')[0]
+        fixture.call('force', False)
+        fixture.wait(lambda: not alive(forced[0]), 'the forced process stops')
+        self.assertEqual(fixture.state()['command'], [])
+        fixture.call('locate', '47.6', '-122.3')
+        self.assertIn('-l 47.6', fixture.wait(lambda: self.own(fixture)[1:], 'the scheduled process')[0][1])
+
+    def test_the_schedule_runs_on_while_a_new_place_is_looked_up(self):
+        fixture = self.started()
+        fixture.call('enable', True)
+        fixture.call('locate', '47.6', '-122.3')
+        first = fixture.wait(lambda: self.own(fixture), 'the first process')[0]
+        fixture.call('loseLocation')
+        self.assertIn('47.6', fixture.state()['command'])
+        self.assertTrue(alive(first[0]))
+        self.assertEqual(len(self.own(fixture)), 1, 'the same process')
+        fixture.call('locate', '52.5', '13.4')
+        self.assertIn('-l 52.5', fixture.wait(lambda: self.own(fixture)[1:], 'the process for the new place')[0][1])
+        self.assertFalse(alive(first[0]))
+
     def test_the_process_ends_with_a_killed_shell(self):
         fixture = self.started()
         fixture.call('force', True)

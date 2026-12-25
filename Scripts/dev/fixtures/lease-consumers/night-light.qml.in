@@ -38,6 +38,8 @@ Scope {
     LocationService.coordinatesReady = false;
     LocationService.stableLatitude = 47;
     LocationService.stableLongitude = -122;
+    // Every case starts like a new shell, without an earlier position.
+    NightLightService._position = null;
   }
 
   function disableWhileGeocoding() {
@@ -46,32 +48,37 @@ Scope {
     const current = autoCommand("48", "-123");
     return [() => {
         params.enabled = true;
-        Trace.expect(Trace.processCalls, []);
+        // Nothing runs before there has been a position.
+        Trace.expect(Trace.processCalls, [[null, false]]);
         locate(47, -122);
       }, () => {
-        Trace.expect(Trace.processCalls, [[first, false]]);
+        Trace.expect(Trace.processCalls, [[null, false], [first, false]]);
+        Trace.processCalls = [];
         LocationService.coordinatesReady = false;
       }, () => {
+        // The schedule for the last position stays wanted, and keeps its retries.
+        Trace.expect(Trace.processCalls, [[first, false]]);
         NightLightService.runnerFailed("test failure");
         Trace.retryTimer.expire();
-        Trace.expect(Trace.processCalls, [[first, false]]);
+        Trace.expect(Trace.processCalls, [[first, false], [first, false], "retry"]);
+        Trace.processCalls = [];
         params.enabled = false;
         Trace.expect(NightLightService.lastCommand, []);
         Trace.expect(NightLightService._crashCount, 0);
-        Trace.expect(Trace.processCalls, [[first, false], [null, false]]);
+        Trace.expect(Trace.processCalls, [[null, false]]);
         locate(48, -123);
       }, () => {
         NightLightService.retryCurrentCommand();
         NightLightService.runnerFailed("late exit");
         // The readiness handler can ask the lease to stay disabled, but may not
         // ask for a child or retry after disable.
-        Trace.expect(Trace.processCalls, [[first, false], [null, false], [null, false]]);
+        Trace.expect(Trace.processCalls, [[null, false], [null, false]]);
         Trace.expect(NightLightService._crashCount, 0);
 
         params.enabled = true;
         NightLightService.runnerFailed("test failure");
         Trace.retryTimer.expire();
-        Trace.expect(Trace.processCalls, [[first, false], [null, false], [null, false], [current, false], [current, false], "retry"]);
+        Trace.expect(Trace.processCalls, [[null, false], [null, false], [current, false], [current, false], "retry"]);
         Trace.expect(NightLightService._crashCount, 1);
         // A process that starts has not shown yet that it works.
         NightLightService.runnerStarted(current);
@@ -94,47 +101,43 @@ Scope {
 
         NightLightService.runnerFailed("child exited");
         params.manualSunset = "19:00";
-        Trace.expect(Trace.processCalls, [[command, false], [command, false], [command, false]]);
+        Trace.expect(Trace.processCalls, [[command, false], [command, false]]);
         Trace.retryTimer.expire();
-        Trace.expect(Trace.processCalls, [[command, false], [command, false], [command, false], [command, false], "retry"]);
+        Trace.expect(Trace.processCalls, [[command, false], [command, false], [command, false], "retry"]);
         Trace.expect(NightLightService._crashCount, 1);
       }];
   }
 
-  function retriesWhenUnchangedCoordinatesReturn() {
+  function retriesWhileTheLocationIsUnknown() {
     const command = autoCommand("47", "-122");
     return [() => {
         NightLightService.params.enabled = true;
         locate(47, -122);
       }, () => {
-        NightLightService.runnerStarted(command);
+        Trace.processCalls = [];
+        NightLightService.runnerFailed("child exited");
         LocationService.coordinatesReady = false;
       }, () => {
-        NightLightService.runnerFailed("child exited");
-        // Readiness before expiry must not retry early; loss at expiry must
-        // preserve an already-earned retry until coordinates return again.
         LocationService.coordinatesReady = true;
       }, () => {
-        Trace.expect(Trace.processCalls, [[command, false], [command, false]]);
+        // Neither losing nor finding the same place retries early.
+        Trace.expect(Trace.processCalls, []);
         LocationService.coordinatesReady = false;
       }, () => {
         Trace.retryTimer.expire();
-        Trace.expect(Trace.processCalls, [[command, false], [command, false]]);
-        LocationService.coordinatesReady = true;
-      }, () => {
-        Trace.expect(Trace.processCalls, [[command, false], [command, false], [command, false], "retry"]);
-        NightLightService.apply();
-        Trace.expect(Trace.processCalls, [[command, false], [command, false], [command, false], "retry", [command, false]]);
+        Trace.expect(Trace.processCalls, [[command, false], "retry"]);
+        Trace.expect(NightLightService._crashCount, 1);
       }];
   }
 
   function enforcesRetryBudget() {
     const command = autoCommand("47", "-122");
-    const expected = [[command, false]];
+    const expected = [];
     return [() => {
         NightLightService.params.enabled = true;
         locate(47, -122);
       }, () => {
+        Trace.processCalls = [];
         for (let attempt = 0; attempt < NightLightService._maxCrashes; attempt++) {
           // Each attempt starts, then exits at once.
           NightLightService.runnerStarted(command);
@@ -150,8 +153,10 @@ Scope {
       }, () => {
         LocationService.coordinatesReady = true;
       }, () => {
-        expected.push([command, false]);
+        // The lease keeps a failed command stopped until something asks to retry.
+        expected.push([command, false], [command, false]);
         Trace.expect(Trace.processCalls, expected);
+        Trace.expect(Trace.retryTimer.running, false);
         // Something else to run gets its own attempts.
         locate(48, -122);
       }, () => {
@@ -162,18 +167,18 @@ Scope {
   }
 
   function dropsRetryForSupersededCommand() {
-    const first = autoCommand("47", "-122");
     return [() => {
         NightLightService.params.enabled = true;
         locate(47, -122);
       }, () => {
+        Trace.processCalls = [];
+        NightLightService.runnerFailed("child exited");
         LocationService.coordinatesReady = false;
       }, () => {
-        NightLightService.runnerFailed("child exited");
-        Trace.retryTimer.expire();
         locate(48, -122);
       }, () => {
-        Trace.expect(Trace.processCalls, [[first, false], [autoCommand("48", "-122"), false]]);
+        Trace.expect(Trace.processCalls, [[autoCommand("48", "-122"), false]]);
+        Trace.expect(Trace.retryTimer.running, false);
       }];
   }
 
@@ -192,6 +197,37 @@ Scope {
         locate(52.05, 12.9);
       }, () => {
         Trace.expect(Trace.processCalls, [[autoCommand("52", "13"), false]]);
+      }];
+  }
+
+  function endsTheManualScheduleBeforeWaiting() {
+    const params = NightLightService.params;
+    return [() => {
+        params.autoSchedule = false;
+        params.enabled = true;
+        Trace.expect(NightLightService.lastCommand[0], "wlsunset");
+        Trace.expect(Trace.manualTimer.running, true);
+        Trace.processCalls = [];
+        params.autoSchedule = true;
+        // The manual process is not kept, even with nothing to replace it.
+        Trace.expect(Trace.processCalls, [[null, false]]);
+        Trace.expect(NightLightService.lastCommand, []);
+        Trace.expect(Trace.manualTimer.running, false);
+        locate(47, -122);
+      }, () => {
+        Trace.expect(Trace.processCalls, [[null, false], [autoCommand("47", "-122"), false]]);
+      }];
+  }
+
+  function reappliesTheScheduleAfterResume() {
+    const params = NightLightService.params;
+    return [() => {
+        params.autoSchedule = false;
+        params.enabled = true;
+        Trace.processCalls = [];
+        NightLightService.apply(true);
+        Trace.expect(Trace.processCalls.length, 1);
+        Trace.expect(Trace.processCalls[0][1], true);
       }];
   }
 
@@ -241,7 +277,7 @@ Scope {
   }
 
   Component.onCompleted: {
-    cases = [disableWhileGeocoding, preservesManualBackoffOnSameCommand, retriesWhenUnchangedCoordinatesReturn, enforcesRetryBudget, dropsRetryForSupersededCommand, followsLocationWhileReady, keepsThePositionNearby];
+    cases = [disableWhileGeocoding, preservesManualBackoffOnSameCommand, retriesWhileTheLocationIsUnknown, enforcesRetryBudget, dropsRetryForSupersededCommand, followsLocationWhileReady, keepsThePositionNearby, endsTheManualScheduleBeforeWaiting, reappliesTheScheduleAfterResume];
     next.start();
   }
 }
