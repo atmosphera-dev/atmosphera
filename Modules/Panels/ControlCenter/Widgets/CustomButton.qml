@@ -93,7 +93,7 @@ Item {
     }
     const check = refresh.checks[index];
     _checkRunning = true;
-    OwnedProcess.run(root, ["sh", "-lc", check.command], null, result => {
+    OwnedProcess.runStatus(root, ["sh", "-lc", check.command], result => {
       root._checkRunning = false;
       if (root._refresh !== refresh) {
         if (root._refresh)

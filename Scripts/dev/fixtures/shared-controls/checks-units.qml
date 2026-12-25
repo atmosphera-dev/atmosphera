@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Window
 import Quickshell
 import "Helpers/MediaMiniVisibility.js" as MediaMiniVisibility
+import "Helpers/OwnedProcess.js" as OwnedProcess
 import "Helpers/ShortcutChecks.js" as ShortcutChecks
 import qs.Commons
 
@@ -11,6 +12,21 @@ ShellRoot {
     height: 100
     visible: true
     SharedControlSteps {
+      id: steps
+      property var results: ({})
+
+      function record(name) {
+        return result => results = Object.assign({}, results, {
+                                                   [name]: [result.success, result.exitCode, result.stdout.length, result.stderr.length]
+                                                 });
+      }
+      function ended(name, start, expected) {
+        return {
+          name: name,
+          act: start,
+          until: () => JSON.stringify(results) === JSON.stringify(expected)
+        };
+      }
       // [checks, number of reports]
       function parse(json) {
         let reports = 0;
@@ -48,7 +64,13 @@ ShellRoot {
                                         hideMode: "visible",
                                         hideWhenIdle: false
                                       },
-                                      "visible"])])
+                                      "visible"]), ended("a status-only command writes freely and keeps no output", () => OwnedProcess.runStatus(steps, ["sh", "-c", "seq 200000 && seq 200000 >&2"], record("status")), {
+                                        status: [true, 0, 0, 0]
+                                      }), ended("its exit code is reported", () => OwnedProcess.runStatus(steps, ["sh", "-c", "exit 3"], record("status")), {
+                                        status: [false, 3, 0, 0]
+                                      }), ended("other callers still get the output", () => OwnedProcess.run(steps, ["sh", "-c", "printf out; printf error >&2"], null, record("status")), {
+                                        status: [true, 0, 3, 5]
+                                      })])
     }
   }
 }

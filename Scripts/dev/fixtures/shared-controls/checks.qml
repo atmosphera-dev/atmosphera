@@ -136,6 +136,16 @@ ShellRoot {
                                      until: () => look === "heart"
                                    },
                                    {
+                                     name: "a check that prints a lot still decides the icon",
+                                     act: () => configure([
+                                                            {
+                                                              command: "seq 200000 && seq 200000 >&2",
+                                                              icon: "keyboard"
+                                                            }
+                                                          ]),
+                                     until: () => look === "keyboard/hot"
+                                   },
+                                   {
                                      name: "a check is running when the button is destroyed",
                                      act: () => configure([held("g1", "alert-circle", 0), check("g2", "alert-circle", 0)]),
                                      until: () => started().pop() === "g1"
