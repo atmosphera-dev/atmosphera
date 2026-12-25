@@ -5,6 +5,7 @@ import Quickshell
 import Quickshell.Services.Notifications
 import Quickshell.Wayland
 import Quickshell.Widgets
+import "../../Helpers/ViewportGeometry.js" as ViewportGeometry
 import qs.Commons
 import qs.Services.System
 import qs.Widgets
@@ -58,26 +59,34 @@ Variants {
           generation = root.activationGeneration;
       }
       onTriggered: {
-        if (generation === root.activationGeneration && root.notificationModel.count > 0)
+        if (generation === root.activationGeneration && root.notificationModel?.count > 0)
           root.activate();
       }
     }
 
+    // Follows the model's present state, so a host created while notifications
+    // are already showing does not wait for the next one.
+    function reconcileActivation() {
+      activationGeneration++;
+      if (notificationModel?.count > 0) {
+        if (!shouldBeActive)
+          activationTimer.restart();
+        return;
+      }
+      activationTimer.stop();
+      if (shouldBeActive) {
+        delayTimer.restart();
+        shouldBeActive = false;
+      }
+    }
+
+    Component.onCompleted: reconcileActivation()
+    onNotificationModelChanged: reconcileActivation()
+
     Connections {
       target: notificationModel
       function onCountChanged() {
-        root.activationGeneration++;
-        if (notificationModel.count > 0) {
-          if (!root.shouldBeActive) {
-            activationTimer.restart();
-          }
-        } else {
-          activationTimer.stop();
-          if (root.shouldBeActive) {
-            delayTimer.restart();
-            root.shouldBeActive = false;
-          }
-        }
+        root.reconcileActivation();
       }
     }
 
@@ -124,8 +133,10 @@ Variants {
       readonly property bool isFramed: Settings.data.bar.barType === "framed"
       readonly property real frameThickness: Settings.data.bar.frameThickness ?? 8
 
+      readonly property real surfaceAlpha: AtmoColor.effectiveOpacity(Settings.data.notifications.backgroundOpacity)
       readonly property bool isCompact: Settings.data.notifications.density === "compact"
-      readonly property int notifWidth: Math.round((isCompact ? 320 : 440) * Style.uiScaleRatio)
+      readonly property int notifWidth: Math.min(Math.round((isCompact ? 320 : 440) * Style.uiScaleRatio), availableWidth)
+      readonly property real availableWidth: ViewportGeometry.availableExtent(notifWindow.screen?.width, barOffsetLeft + (isLeft ? Style.marginM : 0), barOffsetRight + (isRight ? Style.marginM : 0), isCentered)
       readonly property int shadowPadding: Style.shadowBlurMax + Style.marginL
 
       // Calculate bar and frame offsets for each edge separately
@@ -571,9 +582,9 @@ Variants {
                 id: cardBackground
                 anchors.fill: parent
                 radius: Style.radiusL
-                border.color: Qt.alpha(AtmoColor.mOutline, AtmoColor.adaptiveOpacity(Settings.data.notifications.backgroundOpacity) || 1.0)
+                border.color: Qt.alpha(AtmoColor.mOutline, notifWindow.surfaceAlpha)
                 border.width: Style.borderS
-                color: Qt.alpha(AtmoColor.mSurface, AtmoColor.adaptiveOpacity(Settings.data.notifications.backgroundOpacity) || 1.0)
+                color: Qt.alpha(AtmoColor.mSurface, notifWindow.surfaceAlpha)
 
                 // Progress bar
                 Rectangle {
@@ -592,7 +603,7 @@ Variants {
 
                     color: {
                       var baseColor = model.urgency === 2 ? AtmoColor.mError : model.urgency === 0 ? AtmoColor.mOnSurface : AtmoColor.mPrimary;
-                      return Qt.alpha(baseColor, AtmoColor.adaptiveOpacity(Settings.data.notifications.backgroundOpacity) || 1.0);
+                      return Qt.alpha(baseColor, notifWindow.surfaceAlpha);
                     }
 
                     antialiasing: true
@@ -751,6 +762,8 @@ Variants {
                           hoverColor: AtmoColor.mHover
                           outlined: false
                           implicitHeight: 24
+                          width: Math.min(implicitWidth, parent.width)
+                          clip: width >= parent.width
                           onClicked: {
                             card.runAction(actionData.identifier, false);
                           }
