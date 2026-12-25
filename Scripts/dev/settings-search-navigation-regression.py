@@ -37,6 +37,7 @@ PROBE = '''import QtQuick
 import Quickshell
 import qs.Commons
 import qs.Modules.Panels.Launcher.Providers
+import "Modules/Panels/Launcher/Helpers/LauncherSelection.js" as LauncherSelection
 import qs.Modules.Panels.Settings
 import qs.Services.Compositor
 import qs.Services.UI
@@ -86,6 +87,17 @@ Item {
     }
   }
 
+  // A refresh gives the launcher new rows. The selection stays on its own setting.
+  function checkSelection(query) {
+    const rows = provider.getResults(query).filter(row => row.name === I18n.tr("common.position"));
+    check(rows.length >= 6, "only " + rows.length + " rows named Position");
+    for (const row of rows) {
+      const refreshed = provider.getResults(query);
+      const kept = refreshed[LauncherSelection.afterRefresh(refreshed, row, 0, false)];
+      check(kept.name === row.name && kept.description === row.description, row.description + " lost its selection to " + kept.description);
+    }
+  }
+
   function currentTab() {
     return content.tabsModel[content.currentTabIndex].id;
   }
@@ -117,6 +129,8 @@ Item {
       check(!!local && content.navigateToResult(local) === true, "Settings search opens Wi-Fi");
       check(currentTab() === SettingsPanel.Tab.Connections, "Settings search opened tab " + currentTab());
       checkPositions();
+      checkSelection(">settings");
+      checkSelection(">settings " + I18n.tr("common.position"));
       console.info("SETTINGS_SEARCH_NAVIGATION: PASS");
       Qt.exit(0);
     });
