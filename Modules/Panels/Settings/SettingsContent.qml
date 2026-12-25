@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
+import "../../../Helpers/SettingsNavigation.js" as SettingsNavigation
 import qs.Commons
 import qs.Modules.Panels.Settings.Tabs
 import qs.Modules.Panels.Settings.Tabs.About
@@ -41,7 +42,7 @@ Item {
   property var screen
   property var feedback: null
 
-  // Input: which tab to show initially
+  // Input: which tab initialize() shows when it is not given one
   property int requestedTab: 0
 
   // Exposed state for parent to access
@@ -76,6 +77,8 @@ Item {
   property var tabsModel: []
   property var activeScrollView: null
   property var activeTabContent: null
+  // SettingsPanel.Tab of the page in activeTabContent
+  property int _activeTabId: -1
   property bool sidebarExpanded: true
   // Track if sidebar was collapsed before searching started
   property bool wasCollapsedBeforeSearch: false
@@ -173,9 +176,39 @@ Item {
     return tabsModel.findIndex(tab => tab.id === tabId);
   }
 
-  // Navigate to a search result
-  property int _pendingSubTab: -1
+  // The page last asked for, until it is loaded and shows the requested subtab.
+  property var _navigationRequest: null
 
+  // Selects an available tab. The caller has been admitted.
+  function openTab(tabId, subTab) {
+    _navigationRequest = SettingsNavigation.request(tabId, subTab);
+    _currentTabIndex = tabIndexById(tabId);
+    settleNavigation();
+  }
+
+  // Runs after a selection and after a page loads, because either can come last.
+  function settleNavigation() {
+    const request = _navigationRequest;
+    const step = SettingsNavigation.nextStep(request, tabsModel[_currentTabIndex]?.id ?? -1, activeTabContent ? _activeTabId : -1);
+    if (step === "wait")
+      return;
+    _navigationRequest = null;
+    if (step === "apply" && request.subTab >= 0)
+      setSubTabRecursive(activeTabContent, request.subTab);
+  }
+
+  function pageLoaded(tabId, page) {
+    _activeTabId = tabId;
+    activeTabContent = page;
+    settleNavigation();
+  }
+
+  // Lets a page open another Settings page on the output it is on.
+  function openSettings(tabId, subTab) {
+    return SettingsPanelService.openToTab(tabId, subTab, root.screen);
+  }
+
+  // Navigate to a search result
   function navigateToResult(entry) {
     const tabIndex = tabIndexById(entry.tab);
     if (tabIndex < 0)
@@ -184,20 +217,13 @@ Item {
       return false;
 
     highlightLabelKey = entry.labelKey;
-    _pendingSubTab = (entry.subTab !== null && entry.subTab !== undefined) ? entry.subTab : -1;
 
     const alreadyOnTab = (currentTabIndex === tabIndex);
     navigatingFromSearch = true;
-    _currentTabIndex = tabIndex;
+    openTab(entry.tab, entry.subTab);
     navigatingFromSearch = false;
 
     if (alreadyOnTab && activeTabContent) {
-      if (_pendingSubTab >= 0) {
-        navigatingFromSearch = true;
-        setSubTabIndex(_pendingSubTab);
-        navigatingFromSearch = false;
-        _pendingSubTab = -1;
-      }
       highlightScrollTimer.targetKey = highlightLabelKey;
       highlightScrollTimer.restart();
     }
@@ -211,23 +237,9 @@ Item {
   function navigateToTab(tabId, subTabIndex) {
     if (!SettingsPanelService.admitPresentationChange())
       return false;
-    const tabIndex = tabIndexById(tabId);
-    if (tabIndex < 0)
+    if (tabIndexById(tabId) < 0)
       return;
-
-    const hasSubTab = subTabIndex !== null && subTabIndex !== undefined && subTabIndex >= 0;
-    _pendingSubTab = hasSubTab ? subTabIndex : -1;
-
-    // Check if we're already on this tab
-    const alreadyOnTab = (currentTabIndex === tabIndex);
-
-    _currentTabIndex = tabIndex;
-
-    if (alreadyOnTab && activeTabContent && hasSubTab) {
-      // Tab is already loaded, apply subtab directly
-      setSubTabIndex(subTabIndex);
-      _pendingSubTab = -1;
-    }
+    openTab(tabId, subTabIndex);
   }
 
   function searchSelectNext() {
@@ -520,7 +532,9 @@ Item {
   }
   Component {
     id: idleTab
-    IdleTab {}
+    IdleTab {
+      openSettings: root.openSettings
+    }
   }
   Component {
     id: dockTab
@@ -734,22 +748,22 @@ Item {
     }
   }
 
-  function selectTabById(tabId) {
+  // A tab hidden in this session falls back to the first one, without its subtab.
+  function selectTabById(tabId, subTab) {
     if (!SettingsPanelService.admitPresentationChange())
       return false;
-    _currentTabIndex = Math.max(0, tabIndexById(tabId));
+    if (tabIndexById(tabId) >= 0)
+      openTab(tabId, subTab);
+    else
+      openTab(tabsModel[0].id, -1);
   }
 
-  function initialize() {
+  function initialize(tabId, subTab) {
     ProgramCheckerService.checkAllPrograms();
-    // Guard _pendingSubTab during model rebuild: updateTabsModel() triggers
-    // a ListView model reset which can set currentTabIndex=0 via the sidebar
-    // sync handler, causing the wrong tab to load and consume _pendingSubTab.
-    const savedPendingSubTab = _pendingSubTab;
-    _pendingSubTab = -1;
+    // An older request must not settle on the pages the new model loads.
+    _navigationRequest = null;
     updateTabsModel();
-    _pendingSubTab = savedPendingSubTab;
-    selectTabById(requestedTab);
+    selectTabById(tabId ?? requestedTab, subTab);
     // Skip auto-focus on Nvidia GPUs - cursor blink causes UI choppiness
     const isNvidia = SystemStatService.gpuType === "nvidia";
     if (sidebarExpanded && !isNvidia) {
@@ -1377,13 +1391,7 @@ Item {
                     sourceComponent: root.tabsModel[index]?.source
                     width: scrollView.availableWidth
                     onLoaded: {
-                      root.activeTabContent = item;
-                      if (root._pendingSubTab >= 0) {
-                        root.navigatingFromSearch = true;
-                        if (root.setSubTabIndex(root._pendingSubTab))
-                          root._pendingSubTab = -1;
-                        root.navigatingFromSearch = false;
-                      }
+                      root.pageLoaded(root.tabsModel[index].id, item);
                       if (root.highlightLabelKey) {
                         highlightScrollTimer.targetKey = root.highlightLabelKey;
                         highlightScrollTimer.restart();
