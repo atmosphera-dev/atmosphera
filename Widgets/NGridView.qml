@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Templates as T
+import "../Helpers/GridRows.js" as GridRows
 import qs.Commons
 
 Item {
@@ -129,43 +130,23 @@ Item {
   // Track selection index for gradient visibility (set externally)
   property int trackedSelectionIndex: -1
 
-  // Check if selection is on first visible row
-  readonly property bool selectionOnFirstVisibleRow: {
-    if (trackedSelectionIndex < 0 || cellHeight <= 0 || cellWidth <= 0)
-      return false;
-
-    // Calculate columns per row
-    var cols = Math.floor(gridView.width / cellWidth);
-    if (cols <= 0)
-      cols = 1;
-
-    // Calculate the row of the selection
-    var selectionRow = Math.round(trackedSelectionIndex / cols);
-
-    // Calculate the first visible row
-    var firstVisibleRow = Math.round(gridView.contentY / cellHeight);
-
-    return selectionRow === firstVisibleRow;
-  }
-
-  // Check if selection is on last visible row
-  readonly property bool selectionOnLastVisibleRow: {
-    if (trackedSelectionIndex < 0 || cellHeight <= 0 || cellWidth <= 0)
-      return false;
-
-    // Calculate columns per row
-    var cols = Math.floor(gridView.width / cellWidth);
-    if (cols <= 0)
-      cols = 1;
-
-    // Calculate the row of the selection
-    var selectionRow = Math.round(trackedSelectionIndex / cols);
-
-    // Calculate the last visible row (might be partially visible)
-    var lastVisibleRow = Math.round((gridView.contentY + gridView.height - 1) / cellHeight);
-
-    return selectionRow === lastVisibleRow;
-  }
+  readonly property var _selectionEdges: GridRows.selectionEdges({
+                                                                   index: trackedSelectionIndex,
+                                                                   count: gridView.count,
+                                                                   leftToRight: gridView.flow === GridView.FlowLeftToRight,
+                                                                   width: gridView.width,
+                                                                   height: gridView.height,
+                                                                   cellWidth: gridView.cellWidth,
+                                                                   cellHeight: gridView.cellHeight,
+                                                                   contentY: gridView.contentY,
+                                                                   originY: gridView.originY,
+                                                                   leftMargin: gridView.leftMargin,
+                                                                   rightMargin: gridView.rightMargin,
+                                                                   topMargin: gridView.topMargin,
+                                                                   bottomMargin: gridView.bottomMargin
+                                                                 })
+  readonly property bool selectionOnFirstVisibleRow: _selectionEdges.first
+  readonly property bool selectionOnLastVisibleRow: _selectionEdges.last
 
   // Forward GridView methods
   function positionViewAtIndex(index, mode) {
