@@ -161,7 +161,15 @@ Singleton {
     EvolutionDataServer.init();
   }
 
+  // The query of a withdrawn provider must not hold up the next one
+  function releaseQuery() {
+    _activeQuery = null;
+    _subscriptionQuery = null;
+    loading = false;
+  }
+
   function withdrawProvider() {
+    releaseQuery();
     root.available = false;
     root.dataProvider = null;
     root.events = ([]);

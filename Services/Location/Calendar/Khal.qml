@@ -12,6 +12,9 @@ Singleton {
   readonly property string khalEventsScript: Quickshell.shellDir + '/Scripts/python/src/calendar/khal-events.py'
   readonly property bool _selected: CalendarService.available && CalendarService.dataProvider === root
 
+  on_SelectedChanged: if (!_selected)
+                        loadEventsProcess.stop("Khal calendar provider stopped")
+
   function init() {
     availabilityCheckProcess.running = true;
   }

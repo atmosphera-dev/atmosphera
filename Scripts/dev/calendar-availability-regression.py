@@ -23,6 +23,7 @@ PROBE = probe('''
     function state(): string {
       return JSON.stringify({
         "available": CalendarService.available,
+        "loading": CalendarService.loading,
         "events": CalendarService.events.map(event => event.summary),
         "calendars": CalendarService.calendars.map(calendar => calendar.name ?? calendar)
       });
@@ -30,6 +31,9 @@ PROBE = probe('''
 ''', 'import qs.Commons\nimport qs.Services.Location', '  property int opened: 0\n')
 KHAL = '''#!/bin/sh
 [ "$1" = printcalendars ] && echo listed >> "$WORK/khal-listed" && echo "Khal calendar"
+[ "$1" = list ] || exit 0
+[ -e "$WORK/stall-khal" ] && echo $$ >> "$WORK/khal-stalled" && exec /usr/bin/sleep 1000
+echo '[{"repeat-pattern": "", "uid": "k", "calendar": "Khal calendar", "title": "Khal event", "start-long-full": "2026-12-25 10:00", "end-long-full": "2026-12-25 11:00", "location": "", "description": ""}]'
 '''
 # Stands between the shell and /bin/sh, to finish one provider's check when asked.
 SHELL = '''#!/bin/sh
@@ -38,6 +42,14 @@ case "$2" in *khal*) while [ -e "$WORK/hold-khal" ]; do sleep 0.05; done ;; esac
 code=$?
 case "$2" in *khal*) echo "$code" >> "$WORK/khal-checked" ;; *) echo "$code" >> "$WORK/eds-checked" ;; esac
 exit $code
+'''
+STUBBORN = '''import os, signal, time
+work = os.environ["WORK"]
+if os.path.exists(work + "/stall-khal"):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    with open(work + "/khal-stalled", "a") as log:
+        log.write(f"{os.getpid()}\\n")
+    time.sleep(1000)
 '''
 KHAL_EVENTS = '''import json
 print(json.dumps([{"repeat-pattern": "", "uid": "k", "calendar": "Khal calendar", "title": "Khal event",
@@ -60,7 +72,7 @@ for line in sys.stdin:
 
 
 class Calendar(unittest.TestCase):
-    def started(self, shown, *present):
+    def started(self, shown, *present, prepare=lambda fixture: None):
         context = service_fixture('calendar')
         self.fixture = fixture = context.__enter__()
         self.addCleanup(context.__exit__, None, None, None)
@@ -86,8 +98,29 @@ class Calendar(unittest.TestCase):
         fixture.write('Services/System/Unused.qml', singleton(''))
         fixture.write('Commons/Settings.qml', singleton(SETTINGS % (fixture.work, str(shown).lower())))
         fixture.write('Commons/Time.qml', singleton('property date now: new Date()'))
+        prepare(fixture)
         fixture.start(PROBE)
         fixture.state()
+
+    def started_stalled(self, change=lambda source: source):
+        """The real query helper, waiting for a khal that never answers."""
+        with patch.dict(os.environ):
+            os.environ.pop('XDG_CONFIG_HOME', None)
+            self.started(False, 'khal', 'stall-khal', prepare=lambda fixture: self.real_khal_query(fixture, change))
+        self.fixture.call('events', 'true')
+        self.fixture.wait(lambda: self.fixture.lines('khal-stalled'), 'a khal that does not answer')
+        return int(self.fixture.lines('khal-stalled')[0])
+
+    def real_khal_query(self, fixture, change):
+        fixture.copy(f'{SCRIPTS}/khal-events.py')
+        query = 'Services/Location/Calendar/EventQuery.qml'
+        fixture.write(query, change((ROOT / query).read_text()))
+        config = fixture.work / '.config/khal/config'
+        config.parent.mkdir(parents=True)
+        config.write_text('longdatetimeformat = %Y-%m-%d %H:%M\n')
+
+    def ended(self, pid):
+        self.fixture.wait(lambda: not os.path.exists(f'/proc/{pid}'), f'the end of khal {pid}')
 
     def install(self, name):
         if name == 'khal':
@@ -156,6 +189,42 @@ class Calendar(unittest.TestCase):
         self.install('khal')
         self.fixture.call('openCalendar')
         self.shown('its events', available=True, events=['Khal event'])
+
+    def test_a_stalled_khal_does_not_outlive_events(self):
+        stalled = self.started_stalled()
+        self.fixture.call('events', 'false')
+        self.shown('nothing', available=False, loading=False)
+        self.ended(stalled)
+        self.remove('stall-khal')
+        self.fixture.call('events', 'true')
+        self.shown('the next answer', available=True, loading=False, events=['Khal event'])
+
+    def test_a_stalled_khal_does_not_hold_up_another_provider(self):
+        self.started_stalled()
+        self.fixture.call('events', 'false')
+        (self.fixture.bin / 'khal').unlink()
+        self.install('eds')
+        self.fixture.call('events', 'true')
+        self.shown('EDS', available=True, loading=False, events=['EDS event'])
+
+    def test_a_stalled_khal_query_ends(self):
+        # Only the length of the wait is changed.
+        stalled = self.started_stalled(lambda source: source.replace('limit: 120 * 1000', 'limit: 1000'))
+        self.remove('stall-khal')
+        self.fixture.call('openCalendar')
+        self.shown('the next answer', available=True, loading=False, events=['Khal event'])
+        self.ended(stalled)
+
+    def test_a_query_that_ignores_the_stop_does_not_hold_up_the_next(self):
+        self.started(True, 'khal', 'stall-khal',
+                     prepare=lambda fixture: fixture.write(f'{SCRIPTS}/khal-events.py', STUBBORN + KHAL_EVENTS))
+        self.fixture.wait(lambda: self.fixture.lines('khal-stalled'), 'a query that does not end')
+        self.remove('stall-khal')
+        self.fixture.call('events', 'false')
+        self.shown('nothing', available=False, loading=False)
+        self.fixture.call('events', 'true')
+        self.shown('the next answer', available=True, loading=False, events=['Khal event'])
+        self.ended(int(self.fixture.lines('khal-stalled')[0]))
 
     def test_the_provider_in_use_stays(self):
         self.started(True, 'eds', 'khal', 'hold-khal')
