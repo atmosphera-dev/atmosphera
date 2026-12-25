@@ -15,9 +15,22 @@ Item {
   readonly property string seenDefault: Settings.data.ui.fontDefault
   readonly property string seenFixed: Settings.data.ui.fontFixed
   readonly property bool verifyOnly: Quickshell.env("I4_VERIFY") === "1"
-  function check(ok, name) { if (!ok) throw new Error("I4_OPTIONAL_CALLBACK_ASSERT: " + name); }
-  function fail(error) {console.error(String(error));if(faultBlocked&&!faultProcess.running){exitAfterRepair=true;fault("repair",function(){});return;}Qt.exit(2);}
-  function commandOwner(): var { return Settings; }
+  function check(ok, name) {
+    if (!ok)
+      throw new Error("I4_OPTIONAL_CALLBACK_ASSERT: " + name);
+  }
+  function fail(error) {
+    console.error(String(error));
+    if (faultBlocked && !faultProcess.running) {
+      exitAfterRepair = true;
+      fault("repair", function () {});
+      return;
+    }
+    Qt.exit(2);
+  }
+  function commandOwner(): var {
+    return Settings;
+  }
   function finalChecks() {
     check(seenDefault === "I4 Callback Sans final" && seenFixed === "I4 Callback Mono final", "bound final consumers");
     if (typeof root.commandOwner().createRecordListEditor === "function")
@@ -28,7 +41,12 @@ Item {
   function fence(next) {
     var sync = true;
     Settings.saveResult(function (result) {
-      try { check(!sync, "asynchronous completion"); next(result); } catch (error) { fail(error); }
+      try {
+        check(!sync, "asynchronous completion");
+        next(result);
+      } catch (error) {
+        fail(error);
+      }
     });
     sync = false;
   }
@@ -36,7 +54,10 @@ Item {
     var invalid = 0;
     check(Settings.saveSetupWork({}, null, "") === false, "missing setup id without callback refuses");
     var sync = true;
-    Settings.saveSetupWork({}, function (result) { check(!sync && result.status === "failed" && typeof result.error.code === "string", "ordered async native missing-ID failure"); invalid++; }, "");
+    Settings.saveSetupWork({}, function (result) {
+      check(!sync && result.status === "failed" && typeof result.error.code === "string", "ordered async native missing-ID failure");
+      invalid++;
+    }, "");
     check(invalid === 0, "missing-ID completion is not inline");
     sync = false;
     var before = savedSignals;
@@ -55,22 +76,48 @@ Item {
       finalSave();
       return;
     }
-    Settings.data.bar.widgets.left = [{id: "Volume"}];
+    Settings.data.bar.widgets.left = [
+          {
+            id: "Volume"
+          }
+        ];
     recordWait.start();
   }
   Timer {
-    id:recordWait;interval:20;repeat:true
-    onTriggered:{try{
-      var commands=root.commandOwner().createRecordListEditor(["bar","widgets","left"],[]);
-      if(!commands)return;stop();root.recordReady(commands);
-    }catch(error){stop();root.fail(error);}}
+    id: recordWait
+    interval: 20
+    repeat: true
+    onTriggered: {
+      try {
+        var commands = root.commandOwner().createRecordListEditor(["bar", "widgets", "left"], []);
+        if (!commands || commands.waited)
+          return;
+        stop();
+        root.recordReady(commands);
+      } catch (error) {
+        stop();
+        root.fail(error);
+      }
+    }
   }
   function recordReady(commands) {
-    check(commands.submit([{op: "set", index: 0, field: "optionalCallback", value: true}]), "omitted list observer admission");
+    check(commands.submit([
+                            {
+                              op: "set",
+                              index: 0,
+                              field: "optionalCallback",
+                              value: true
+                            }
+                          ]), "omitted list observer admission");
     fence(function (result) {
       check(result.status !== "failed" && Settings.data.bar.widgets.left[0].optionalCallback === true, "omitted list observer completes");
       commands.detach();
-      check(commands.submit([{op: "remove", index: 0}], {}) === false, "closed list without callback refuses");
+      check(commands.submit([
+                              {
+                                op: "remove",
+                                index: 0
+                              }
+                            ], {}) === false, "closed list without callback refuses");
       fence(function (again) {
         check(again.status !== "failed" && Settings.data.bar.widgets.left.length === 1, "refusal does not mutate owner");
         finalSave();
@@ -102,35 +149,67 @@ Item {
       Settings.saveResult();
       fence(function (first) {
         check(first.status !== "failed" && seenDefault === "I4 Callback Sans", "omitted save observer completes");
-        fault("block",function () {
-        Settings.data.ui.fontFixed = "I4 Callback Mono failed receipt";
-        Settings.saveResult({not: "a function"});
-        fence(function (failed) {
-          check(failed.status === "failed" && failedSignals > 0 && seenFixed === "I4 Callback Mono failed receipt", "failure and admitted work stay observable");
-          fault("repair",function () {
-          Settings.data.ui.fontFixed = "I4 Callback Mono";
-          Settings.saveResult("not a callback");
-          fence(function (retried) { check(retried.status !== "failed", "nonfunction observer save retry"); scalarCallback(); });
+        fault("block", function () {
+          Settings.data.ui.fontFixed = "I4 Callback Mono failed receipt";
+          Settings.saveResult({
+                                not: "a function"
+                              });
+          fence(function (failed) {
+            check(failed.status === "failed" && failedSignals > 0 && seenFixed === "I4 Callback Mono failed receipt", "failure and admitted work stay observable");
+            fault("repair", function () {
+              Settings.data.ui.fontFixed = "I4 Callback Mono";
+              Settings.saveResult("not a callback");
+              fence(function (retried) {
+                check(retried.status !== "failed", "nonfunction observer save retry");
+                scalarCallback();
+              });
+            });
           });
         });
-        });
       });
-    } catch (error) { fail(error); }
+    } catch (error) {
+      fail(error);
+    }
   }
   Connections {
     target: Settings
-    function onSettingsLoaded() { root.begin(); }
-    function onSettingsSaved() { root.savedSignals++; }
-    function onSettingsSaveFailed(message) { root.failedSignals++; }
+    function onSettingsLoaded() {
+      root.begin();
+    }
+    function onSettingsSaved() {
+      root.savedSignals++;
+    }
+    function onSettingsSaveFailed(message) {
+      root.failedSignals++;
+    }
   }
   Component.onCompleted: begin()
-  function fault(mode,callback){afterFault=callback;faultProcess.command=["python3","-B",Quickshell.env("I5_DESKTOP_FAULT"),Quickshell.env("ATMOSPHERA_CONFIG_DIR"),mode];faultProcess.running=true;}
-  Process {
-    id:faultProcess
-    onExited:code=>{try{
-      root.check(code===0,"private real-IO fault prerequisite");root.faultBlocked=command[command.length-1]==="block";
-      if(root.exitAfterRepair){Qt.exit(2);return;}var callback=root.afterFault;root.afterFault=null;callback();
-    }catch(error){root.fail(error);}}
+  function fault(mode, callback) {
+    afterFault = callback;
+    faultProcess.command = ["python3", "-B", Quickshell.env("I5_DESKTOP_FAULT"), Quickshell.env("ATMOSPHERA_CONFIG_DIR"), mode];
+    faultProcess.running = true;
   }
-  Timer { interval: 90000; running: true; onTriggered: root.fail("optional callback watchdog") }
+  Process {
+    id: faultProcess
+    onExited: code => {
+      try {
+        root.check(code === 0, "private real-IO fault prerequisite");
+        root.faultBlocked = command[command.length - 1] === "block";
+        if (root.exitAfterRepair) {
+          Qt.exit(2);
+          return;
+        }
+        var callback = root.afterFault;
+        root.afterFault = null;
+        callback();
+      } catch (error) {
+        root.fail(error);
+      }
+    }
+  }
+  Timer {
+    interval: 90000
+    running: true
+    onTriggered: root.fail("optional callback watchdog")
+  }
 }

@@ -41,19 +41,36 @@ Scope {
   }
   function settled(next) {
     check(continuation === null, "one fixture settlement continuation");
-    continuation = next; settlement.start();
+    continuation = next;
+    settlement.start();
   }
   Timer {
-    id: settlement; interval: 20; repeat: true
+    id: settlement
+    interval: 20
+    repeat: true
     onTriggered: {
       try {
-        var paths = [["bar","widgets","left"],["bar","widgets","center"],["bar","widgets","right"],["bar","screenOverrides"],["desktopWidgets","monitorWidgets"]];
-        var probes = paths.map(function (path) { return Settings.createRecordListEditor(path, []); });
-        var ready = probes.every(function (probe) { return !!probe; });
-        probes.forEach(function (probe) { if (probe) probe.detach(); });
-        if (!ready) return;
-        stop(); var next = root.continuation; root.continuation = null; next();
-      } catch (error) { stop(); root.fail(error); }
+        var paths = [["bar", "widgets", "left"], ["bar", "widgets", "center"], ["bar", "widgets", "right"], ["bar", "screenOverrides"], ["desktopWidgets", "monitorWidgets"]];
+        var probes = paths.map(function (path) {
+          return Settings.createRecordListEditor(path, []);
+        });
+        var ready = probes.every(function (probe) {
+          return !!probe && !probe.waited;
+        });
+        probes.forEach(function (probe) {
+          if (probe)
+            probe.detach();
+        });
+        if (!ready)
+          return;
+        stop();
+        var next = root.continuation;
+        root.continuation = null;
+        next();
+      } catch (error) {
+        stop();
+        root.fail(error);
+      }
     }
   }
   function seedBar() {
@@ -163,17 +180,17 @@ Scope {
       }
       seedBar();
       settled(function () {
-      if (Quickshell.env("I4_PARENT") === "1") {
-        Service.removeWidgetFromBar(removed);
-        check(Settings.data.bar.screenOverrides[0].widgets.center === undefined, "absent removal section stays absent");
-        Qt.exit(3);
-        return;
-      }
-      var command = Service.createBarWidgetInsertion(added, "right");
-      check(command !== null, "capture insertion batch");
-      command.detach();
-      check(Settings.data.bar.screenOverrides[0].widgets.right === undefined, "cancel does not ensure a section");
-      staleInsert();
+        if (Quickshell.env("I4_PARENT") === "1") {
+          Service.removeWidgetFromBar(removed);
+          check(Settings.data.bar.screenOverrides[0].widgets.center === undefined, "absent removal section stays absent");
+          Qt.exit(3);
+          return;
+        }
+        var command = Service.createBarWidgetInsertion(added, "right");
+        check(command !== null, "capture insertion batch");
+        command.detach();
+        check(Settings.data.bar.screenOverrides[0].widgets.right === undefined, "cancel does not ensure a section");
+        staleInsert();
       });
     } catch (error) {
       fail(error);
@@ -214,38 +231,69 @@ Scope {
         ];
     var before = JSON.stringify(Settings.data.bar.screenOverrides), count = rightWrites, screens = screenWrites;
     var refused = false;
-    try { Settings.data.bar.screenOverrides = invalid; }
-    catch (error) { refused = String(error).indexOf("not-nullable") !== -1; }
-    check(refused && rightWrites === count && screenWrites === screens && JSON.stringify(Settings.data.bar.screenOverrides) === before,
-          "invalid null destination is atomically refused at typed ingress");
-    var command = Settings.createRecordListEditor(["bar","widgets","right"], [], [
-      {path:["bar","screenOverrides"],listAddress:[{field:"name",equals:"i4-a"},{key:"widgets"},{key:"right"}],ensure:true}
-    ]);
+    try {
+      Settings.data.bar.screenOverrides = invalid;
+    } catch (error) {
+      refused = String(error).indexOf("not-nullable") !== -1;
+    }
+    check(refused && rightWrites === count && screenWrites === screens && JSON.stringify(Settings.data.bar.screenOverrides) === before, "invalid null destination is atomically refused at typed ingress");
+    var command = Settings.createRecordListEditor(["bar", "widgets", "right"], [], [
+                                                    {
+                                                      path: ["bar", "screenOverrides"],
+                                                      listAddress: [
+                                                        {
+                                                          field: "name",
+                                                          equals: "i4-a"
+                                                        },
+                                                        {
+                                                          key: "widgets"
+                                                        },
+                                                        {
+                                                          key: "right"
+                                                        }
+                                                      ],
+                                                      ensure: true
+                                                    }
+                                                  ]);
     check(command !== null, "actual multi-owner invalid-batch capture");
     command.submit([
-      {op:"insert",index:0,value:{id:added}},
-      {op:"insert",index:0,value:null,at:command.target(1)}
-    ], function (result) {
-      try {
-        check(result.status === "failed", "late null batch member refuses");
-        check(rightWrites === count && screenWrites === screens && Settings.data.bar.widgets.right.length === 0 && JSON.stringify(Settings.data.bar.screenOverrides) === before,
-              "invalid late member causes no global or earlier target write");
-        command.detach(); seedBar(); settled(insertBar);
-      } catch (error) { fail(error); }
-    });
+                     {
+                       op: "insert",
+                       index: 0,
+                       value: {
+                         id: added
+                       }
+                     },
+                     {
+                       op: "insert",
+                       index: 0,
+                       value: null,
+                       at: command.target(1)
+                     }
+                   ], function (result) {
+                     try {
+                       check(result.status === "failed", "late null batch member refuses");
+                       check(rightWrites === count && screenWrites === screens && Settings.data.bar.widgets.right.length === 0 && JSON.stringify(Settings.data.bar.screenOverrides) === before, "invalid late member causes no global or earlier target write");
+                       command.detach();
+                       seedBar();
+                       settled(insertBar);
+                     } catch (error) {
+                       fail(error);
+                     }
+                   });
   }
   function insertBar() {
     var screens = screenWrites, right = rightWrites;
     check(Service.addWidgetToBar(added, "right"), "actual immediate insertion");
     settled(function () {
-    check(screenWrites === screens + 1 && rightWrites === right + 1, "one assignment per insertion owner");
-    var rows = Settings.data.bar.screenOverrides;
-    check(rows[0].widgets.right[0].id === added && rows[1].widgets.right[1].id === added && rows[3].widgets.right[0].id === added, "all selected targets inserted");
-    check(rows[0].opaque === "monitor-a" && rows[0].widgets.left[1].opaque.keep && rows[2].opaque === "later-duplicate" && rows[2].widgets.right === undefined, "unknowns and first duplicate preserved");
-    check(rows[4].widgets === undefined && rows[5].widgets.right === undefined, "nonconfigured and already-present targets unchanged");
-    var noChange = screenWrites + leftWrites + centerWrites + rightWrites;
-    check(!Service.addWidgetToBar(added, "left") && noChange === screenWrites + leftWrites + centerWrites + rightWrites, "duplicate add is inert");
-    receipt(staleRemove);
+      check(screenWrites === screens + 1 && rightWrites === right + 1, "one assignment per insertion owner");
+      var rows = Settings.data.bar.screenOverrides;
+      check(rows[0].widgets.right[0].id === added && rows[1].widgets.right[1].id === added && rows[3].widgets.right[0].id === added, "all selected targets inserted");
+      check(rows[0].opaque === "monitor-a" && rows[0].widgets.left[1].opaque.keep && rows[2].opaque === "later-duplicate" && rows[2].widgets.right === undefined, "unknowns and first duplicate preserved");
+      check(rows[4].widgets === undefined && rows[5].widgets.right === undefined, "nonconfigured and already-present targets unchanged");
+      var noChange = screenWrites + leftWrites + centerWrites + rightWrites;
+      check(!Service.addWidgetToBar(added, "left") && noChange === screenWrites + leftWrites + centerWrites + rightWrites, "duplicate add is inert");
+      receipt(staleRemove);
     });
   }
   function staleRemove() {
@@ -270,12 +318,12 @@ Scope {
     var count = screenWrites, left = leftWrites, center = centerWrites, right = rightWrites;
     check(Service.removeWidgetFromBar(removed), "actual bar removal");
     settled(function () {
-    check(screenWrites === count + 1 && leftWrites === left + 1 && centerWrites === center + 1 && rightWrites === right, "each touched leaf once, untouched global not assigned");
-    var rows = Settings.data.bar.screenOverrides;
-    check(rows[0].widgets.center === undefined && rows[1].widgets.left === undefined && rows[1].widgets.center === undefined, "absent removal section stays absent");
-    check(rows[2].widgets.left[0].tag === "duplicate" && rows[0].widgets.left[0].opaque.keep, "duplicate and surviving unknown row preserved");
-    check(Settings.data.bar.widgets.left.length === 1 && Settings.data.bar.widgets.center.length === 0, "reverse-index repeated removals");
-    receipt(desktop);
+      check(screenWrites === count + 1 && leftWrites === left + 1 && centerWrites === center + 1 && rightWrites === right, "each touched leaf once, untouched global not assigned");
+      var rows = Settings.data.bar.screenOverrides;
+      check(rows[0].widgets.center === undefined && rows[1].widgets.left === undefined && rows[1].widgets.center === undefined, "absent removal section stays absent");
+      check(rows[2].widgets.left[0].tag === "duplicate" && rows[0].widgets.left[0].opaque.keep, "duplicate and surviving unknown row preserved");
+      check(Settings.data.bar.widgets.left.length === 1 && Settings.data.bar.widgets.center.length === 0, "reverse-index repeated removals");
+      receipt(desktop);
     });
   }
   function desktop() {
@@ -339,15 +387,15 @@ Scope {
       try {
         check(result.status === "failed" && desktopWrites === count, "stale desktop batch changes nothing");
         settled(function () {
-        check(Service.removePluginDesktopWidgetsFromSettings("i4-remove"), "actual desktop cleanup");
-        settled(function () {
-        check(desktopWrites === count + 1, "desktop cleanup is one owning-leaf assignment across monitors");
-        var rows = Settings.data.desktopWidgets.monitorWidgets;
-        check(rows[0].opaque === "desktop-a" && rows[0].widgets[0].opaque.keep && rows[1].widgets.length === 0, "desktop unknown ancestry and empty list retained");
-        check(rows[2].widgets[0].tag === "duplicate" && rows[3].widgets === undefined, "later duplicate and missing widgets untouched");
-        check(!Service.removePluginDesktopWidgetsFromSettings("i4-remove") && desktopWrites === count + 1, "duplicate-only leftover does not cause a second cleanup");
-        receipt(startRegistration);
-        });
+          check(Service.removePluginDesktopWidgetsFromSettings("i4-remove"), "actual desktop cleanup");
+          settled(function () {
+            check(desktopWrites === count + 1, "desktop cleanup is one owning-leaf assignment across monitors");
+            var rows = Settings.data.desktopWidgets.monitorWidgets;
+            check(rows[0].opaque === "desktop-a" && rows[0].widgets[0].opaque.keep && rows[1].widgets.length === 0, "desktop unknown ancestry and empty list retained");
+            check(rows[2].widgets[0].tag === "duplicate" && rows[3].widgets === undefined, "later duplicate and missing widgets untouched");
+            check(!Service.removePluginDesktopWidgetsFromSettings("i4-remove") && desktopWrites === count + 1, "duplicate-only leftover does not cause a second cleanup");
+            receipt(startRegistration);
+          });
         });
       } catch (error) {
         fail(error);

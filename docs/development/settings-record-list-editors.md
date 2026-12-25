@@ -7,6 +7,30 @@ from later UI state. Multi-leaf transfers publish both owning leaves with
 `saveSelected`, preserving other pending work and unrelated retained groups.
 Root `Settings.saveResult` remains reserved for an explicit full-prefix promise.
 
+## Edits that arrive while another one is being saved
+
+The store finishes a save before it takes the next command, and refuses a list
+command or a draft while an earlier input of the same setting is on its way.
+`Settings` keeps one queue for this (`Helpers/SettingsEditQueue.js`), so callers
+don't wait or retry themselves:
+
+- `createRecordListEditor` and `createEditor` also return an editor then. A list
+  editor has `waited: true` until its own first edit is admitted. Its rows are the
+  published ones; an edit submitted to it has its turn after everything asked for
+  before it.
+- An array of edits belongs to the rows the editor showed. It is moved onto the new
+  rows only when everything since came from edits of this queue that left each row
+  at its index. A removed or reordered row, or another writer, is `list-edit-conflict`.
+- `submit(rows => edits, callback)` works the edits out from the rows at its turn. Use
+  it for "set this for monitor X", not for a row the user pointed at. Return `null`
+  for a conflict and `[]` when nothing has to change (`unchanged`).
+- `submit(edits, callback, rows => bool)` can still refuse at its turn, for a condition
+  that is not in the rows.
+- An editor captured before a later change stays a conflict, as before.
+- A taken edit is made even if its editor is detached first.
+
+Plain values need none of this: the store orders them and reads them back at once.
+
 ## Approved C2 container commands (old-owner preparation)
 
 The additional `Match` / `ensure` / `copy` / `at` shapes follow integration answer9

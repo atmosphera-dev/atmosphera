@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import qs.Commons
 import qs.Scripts.dev.fixtures
+import qs.Services.Plugins
 import qs.Services.UI
 
 // BarService's records for bar windows, without real surfaces.
@@ -64,7 +65,6 @@ ShellRoot {
     return [firstToken, secondToken].map(token => BarService.barState(token)?.mode ?? "").join(",");
   }
 
-  // One output at a time: an override has to land before the next one is set
   function setMode(name: string, mode: string): void {
     Settings.setScreenOverride(name, "displayMode", mode);
   }
@@ -206,25 +206,53 @@ ShellRoot {
                     detail: out
                   },
                   {
-                    name: "entering auto-hide hides a shown bar",
+                    name: "mixed modes: a switched bar that starts to auto-hide after a toggle",
                     act: () => {
-                      BarService.setBarHidden(firstToken, true);
-                      Settings.setScreenOverride("second", "displayMode", "auto_hide");
+                      BarService.show();
+                      BarService.toggleVisibility();
+                      setMode("second", "auto_hide");
                     },
-                    until: () => hidden() === "[true,true]",
-                    detail: hidden
-                  },
-                  {
-                    name: "one bar leaves auto-hide",
-                    act: () => setMode("first", "always_visible"),
-                    until: () => modes() === "always_visible,auto_hide",
-                    detail: modes
-                  },
-                  {
-                    name: "with both always visible, both are out",
-                    act: () => setMode("second", "always_visible"),
-                    until: () => modes() === "always_visible,always_visible" && out() === "[true,true]",
+                    until: () => modes() === "auto_hide,auto_hide" && out() === "[false,false]",
                     detail: () => [modes(), out()]
+  },
+                {
+                  name: "comes back with the others on the next one",
+                  act: () => BarService.toggleVisibility(),
+                  until: () => out() === "[true,true]",
+                  detail: out
+                },
+                {
+                  name: "and is a switched bar again",
+                  act: () => setMode("second", "always_visible"),
+                  until: () => modes() === "auto_hide,always_visible",
+                  detail: modes
+                },
+                {
+                  name: "mixed modes: every bar is out again",
+                  act: () => BarService.show(),
+                  until: () => out() === "[true,true]",
+                  detail: out
+                },
+                {
+                  name: "entering auto-hide hides a shown bar",
+                  act: () => {
+                    BarService.setBarHidden(firstToken, true);
+                    Settings.setScreenOverride("second", "displayMode", "auto_hide");
+                  },
+                  until: () => hidden() === "[true,true]",
+                  detail: hidden
+                },
+                {
+                  name: "one bar leaves auto-hide",
+                  act: () => setMode("first", "always_visible"),
+                  until: () => modes() === "always_visible,auto_hide",
+                  detail: modes
+                },
+                {
+                  name: "with both always visible, both are out",
+                  act: () => setMode("second", "always_visible"),
+                  until: () => modes() === "always_visible,always_visible" && out() === "[true,true]",
+                  detail: () => [modes(), out()]
   },
                 {
                   name: "toggling them twice hides and shows them",
@@ -323,6 +351,46 @@ ShellRoot {
                   name: "position none configures no bar",
                   act: () => Settings.setScreenOverride("second", "position", "none"),
                   until: () => BarService.isBarConfigured("first") && !BarService.isBarConfigured("second") && !BarService.isBarConfigured("")
+                },
+                {
+                  name: "an output can be called global and have widgets of its own",
+                  act: () => {
+                    Settings.data.bar.widgets.left = [
+                          {
+                            id: "Clock"
+                          }
+                        ];
+                    Settings.setScreenOverride("global", "widgets", {
+                                                 left: [
+                                                   {
+                                                     id: "Clock"
+                                                   }
+                                                 ],
+                                                 center: [],
+                                                 right: []
+                                               });
+                  },
+                  until: () => Settings.hasScreenOverride("global", "widgets")
+                },
+                {
+                  name: "its widget settings are its own",
+                  act: () => BarService.updateWidgetSettings("global", "left", 0, {
+                                                               tag: "own"
+                                                             }),
+                  until: () => Settings.getBarWidgetsForScreen("global").left[0].tag === "own" && Settings.data.bar.widgets.left[0].tag === undefined,
+                  detail: () => [Settings.getBarWidgetsForScreen("global").left[0].tag, Settings.data.bar.widgets.left[0].tag]
+  },
+                {
+                  name: "and plugins find them there",
+                  until: () => {
+                    const at = output => PluginInstances.address({
+                                                                   kind: "bar",
+                                                                   list: PluginInstances.barList(output),
+                                                                   section: "left",
+                                                                   index: 0
+                                                                 })?.path.join(".");
+                    return at("global") === "bar.screenOverrides" && at("other") === "bar.widgets.left";
+                  }
                 }
                 ]);
   }
