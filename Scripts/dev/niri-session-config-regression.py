@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 import unittest
 
 
@@ -56,8 +57,12 @@ class SessionConfig(unittest.TestCase):
         for line, expected in (('spawn-at-startup "atmosphera"', True),
                                ('  spawn-at-startup r"/usr/bin/atmosphera"; // Mine', True),
                                ('spawn-at-startup "qs" "-n" "-c" "atmosphera"', True),
+                               ('spawn-at-startup "atmosphera" /-"unused" /- a="b"', True),
+                               ('spawn-at-startup /-"env" "atmosphera"', True),
                                ('/-spawn-at-startup "atmosphera"', False), ('// spawn-at-startup "atmosphera"', False),
-                               ('spawn-at-startup "atmosphera" "ipc"', False), ('spawn-at-startup "waybar"', False),
+                               ('spawn-at-startup "waybar" /-"atmosphera"', False), ('spawn-at-startup "waybar"', False),
+                               ('spawn-at-startup "sh" "-c" "sleep 1; atmosphera"', None),
+                               ('spawn-sh-at-startup "atmosphera"', None),
                                ('', False)):
             with self.subTest(line=line):
                 self.assertEqual(module.spawns_shell(line.encode()), expected)
@@ -66,18 +71,28 @@ class SessionConfig(unittest.TestCase):
         module = self.load_module()
         removed = self.niri / 'gone.kdl'
         self.base.write_text('include "atmosphera.kdl"\n')
-        self.baseline.write_text('spawn-at-startup "atmosphera"\ninclude "gone.kdl"\n')
-        self.assertTrue(module.config_starts_shell(self.wrapper, self.base))  # No wrapper: niri reads the base.
+        self.baseline.write_text('spawn-at-startup "atmosphera"\ninclude "gone.kdl" optional=true\n')
         self.wrapper.write_text('include "config.kdl"\n')
-        self.assertTrue(module.config_starts_shell(self.wrapper, self.base))
+        self.assertIs(module.config_starts_shell(self.wrapper), True)
         self.assertTrue(module.names_removed_file(self.wrapper, removed))
         removed.touch()
         self.assertFalse(module.names_removed_file(self.wrapper, removed))
         self.baseline.write_text('prefer-no-csd\n')
-        self.assertFalse(module.config_starts_shell(self.wrapper, self.base))
+        self.assertIs(module.config_starts_shell(self.wrapper), False)
         self.assertFalse(module.names_removed_file(self.wrapper, self.niri / 'other.kdl'))
-        self.wrapper.write_text('spawn-at-startup "atmosphera"\nunfinished {\n')
-        self.assertFalse(module.config_starts_shell(self.wrapper, self.base))
+        for unsure in ('spawn-at-startup "atmosphera"\nunfinished {\n', 'spawn-at-startup "atmosphera"\nnot-an-option\n'):
+            self.wrapper.write_text(unsure)
+            self.assertIsNone(module.config_starts_shell(self.wrapper))
+        self.assertIsNone(module.config_starts_shell(None))
+
+    def test_failed_setup_describes_the_next_start(self):
+        module = self.load_module()
+        for enrolled, spawned, expected in (
+                ('yes', True, 'twice'), ('yes', None, 'twice'), ('yes', False, 'but systemd does'),
+                ('unknown', True, 'twice'), ('unknown', None, 'twice'), ('unknown', False, 'may not start'),
+                ('no', True, 'and systemd does not'), ('no', None, 'may not start'), ('no', False, 'may not start')):
+            with self.subTest(enrolled=enrolled, spawned=spawned):
+                self.assertIn(expected, module.describe_startup(enrolled, spawned))
 
     def test_render_baseline_preserves_unrelated_nodes_and_line_endings(self):
         module = self.load_module()
@@ -123,6 +138,7 @@ class SessionConfig(unittest.TestCase):
         tools.mkdir()
         systemctl = tools / 'systemctl'
         systemctl.write_text('''#!/bin/sh
+if [ -e "$MOCK_NIRI_STARTED" ]; then MOCK_NIRI_STATE=active; fi
 if [ -n "$MOCK_FAILURES" ] && [ -s "$MOCK_FAILURES" ]; then
   outcome=$(head -n 1 "$MOCK_FAILURES")
   sed -i 1d "$MOCK_FAILURES"
@@ -152,7 +168,9 @@ case "$2 $3" in
     if [ -n "$MOCK_ADOPTER" ]; then MOCK_RACED_FILE= MOCK_ADOPTER= sh -c "$MOCK_ADOPTER"; fi
     if [ -n "$MOCK_RACED_FILE" ]; then echo '// Edited during setup' >> "$MOCK_RACED_FILE"; fi ;;
   "daemon-reload ") ;;
-  "disable atmosphera.service") rm -f "$MOCK_WANTS_LINK" ;;
+  "disable atmosphera.service")
+    if flock -n "$XDG_RUNTIME_DIR/atmosphera-niri-enrollment.lock" true; then echo 'disabled without the lock' >> "$MOCK_CALLS"; fi
+    rm -f "$MOCK_WANTS_LINK" ;;
   *) exit 2 ;;
 esac
 ''')
@@ -187,7 +205,7 @@ fi
                         MOCK_ADD_WANTS='no', MOCK_BASELINE=str(self.baseline),
                         MOCK_SHELL_FILE=str(shell), MOCK_UNIT_PATH=str(unit_path),
                         MOCK_FAILURES=str(self.failures), MOCK_CALLS=str(self.calls), MOCK_RACED_FILE='',
-                        MOCK_ADOPTER='')
+                        MOCK_ADOPTER='', MOCK_NIRI_STARTED=str(self.home / 'niri-started'))
 
     def mock_real_enrollment(self):
         """Let add-wants create the link that enrollment is read from."""
@@ -401,7 +419,8 @@ def interfere(reached):
         real_run(['sh', '-c', edit], check=True)
     if end == 'fail':
         raise OSError('Injected failure')
-    os.kill(os.getpid(), getattr(signal, end))
+    if end:
+        os.kill(os.getpid(), getattr(signal, end))
 def replace(source, target):
     name = os.path.basename(target)
     interfere('before ' + name)
@@ -418,10 +437,21 @@ sys.argv = sys.argv[1:]
 runpy.run_path(helper, run_name='__main__')
 """
 
-    def next_start(self):
-        """What starts the shell when niri starts next: the link, or a spawn line in an included file."""
+    def start_niri(self, *args, **env):
+        """A process that was started as niri would be; the next start is assumed to be the same."""
+        script = self.home / 'niri'
+        script.write_text('import time\nprint(flush=True)\ntime.sleep(600)\n')
+        niri = subprocess.Popen([sys.executable, str(script), *map(str, args)], env=self.env | env, cwd=self.home,
+                                stdout=subprocess.PIPE)
+        self.addCleanup(niri.communicate)
+        self.addCleanup(niri.kill)
+        niri.stdout.readline()
+        return str(niri.pid)
+
+    def next_start(self, root):
+        """What starts the shell when niri boots from this file: the link, or a spawn line it includes."""
         starts = {'systemd'} if self.wants_link.is_symlink() else set()
-        pending, seen = [self.wrapper if self.wrapper.exists() else self.base], set()
+        pending, seen = [root], set()
         while pending:
             path = pending.pop()
             if path in seen or not path.exists():
@@ -434,20 +464,26 @@ runpy.run_path(helper, run_name='__main__')
                         for line in lines if line.startswith('include ')]
         return starts
 
-    def interrupted_setup(self, route, point, edit, end):
+    def setup_worker(self, route, point='', edit='', end='', peer='-1'):
         self.env.update(MOCK_POINT=point, MOCK_EDIT=edit, MOCK_END=end)
         helper = str(SOURCE / 'Scripts/python/src/niri/session-config.py')
-        result = self.command('python3', '-B', '-c', self.SETUP_DRIVER, helper, '--directory', str(self.niri),
-                              '--baseline', str(self.baseline_source), '--systemd-route', route, '--setup')
+        return ['python3', '-B', '-c', self.SETUP_DRIVER, helper, '--directory', str(self.niri), '--baseline',
+                str(self.baseline_source), '--systemd-route', route, '--setup', '--peer-pid', peer]
+
+    def interrupted_setup(self, *args, **options):
+        result = self.command(*self.setup_worker(*args, **options))
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         return result
+
+    def spawning_baseline(self):
+        self.baseline_source.write_text(
+            'prefer-no-csd\nspawn-at-startup "qs" "-n" "-c" "atmosphera"\nspawn-at-startup "atmosphera"\n')
 
     def test_interrupted_setup_leaves_one_way_to_start_the_shell(self):
         self.mock_systemd()
         self.mock_real_enrollment()
         self.base.write_text('prefer-no-csd\n')
-        self.baseline_source.write_text(
-            'prefer-no-csd\nspawn-at-startup "qs" "-n" "-c" "atmosphera"\nspawn-at-startup "atmosphera"\n')
+        self.spawning_baseline()
         wrapper, baseline = self.wrapper, self.baseline
         edits = (
             (None, '', ''),
@@ -455,60 +491,130 @@ runpy.run_path(helper, run_name='__main__')
             (baseline, '>>', '// Edited by the user'),
             (wrapper, '>', 'include "config.kdl"'),  # Drops the baseline.
             (wrapper, '>>', 'spawn-at-startup "atmosphera" // Mine'),
+            (wrapper, '>>', 'spawn-at-startup "atmosphera" /-"unused"'),
         )
         points = ('enrolled', 'before atmosphera.kdl', 'after atmosphera.kdl',
                   'before atmosphera-session.kdl', 'after atmosphera-session.kdl')
-        for point in points:
-            for file, operator, line in edits:
+        every_end = ('fail', 'SIGTERM', 'SIGINT', 'SIGHUP')
+        boots = (('option', wrapper, self.start_niri('--config', wrapper), every_end),
+                 ('variable', wrapper, self.start_niri(NIRI_CONFIG=str(wrapper)), ('fail',)),
+                 ('config.kdl', self.base, self.start_niri(), ('fail',)),
+                 ('unknown', None, '-1', ('fail',)))
+        cases = [(*boot[:3], end, point, *edit)
+                 for boot in boots for end in boot[3] for point in points for edit in edits]
+        for boot, root, peer, end, point, file, operator, line in cases:
+            with self.subTest(boot=boot, point=point, file=file and file.name, edit=line, end=end):
                 script = f"echo '{line}' {operator} '{file}'" if file else ''
-                for end in ('fail', 'SIGTERM', 'SIGINT', 'SIGHUP'):
-                    with self.subTest(point=point, file=file and file.name, edit=line, end=end):
-                        self.wants_link.unlink(missing_ok=True)
-                        for path in (wrapper, baseline):
-                            path.unlink(missing_ok=True)
-                        # An earlier selection, so that setup replaces both files.
-                        self.assert_ok(self.generate('--systemd-route=no', self.candidate()))
-                        previous = wrapper.read_bytes(), baseline.read_bytes()
-                        self.calls.write_text('')
-                        result = self.interrupted_setup('enroll', point, script, end)
-                        self.assertIn('add-wants', self.calls.read_text())
-                        self.assertEqual(len(self.next_start()), 1, f'{self.next_start()} {result.stderr}')
-                        # A replacement that is already under way still wins over an edit.
-                        replaced = file and end != 'fail' and point == f'before {file.name}'
-                        if not file or replaced:
-                            self.assertEqual((wrapper.read_bytes(), baseline.read_bytes()), previous)
-                            self.assertFalse(self.wants_link.is_symlink())
-                            self.assertIn('is as it was before', result.stderr)
-                        else:
-                            self.assertEqual(file.read_text().splitlines()[-1], line)
-                            self.assertIn('newer niri config was kept', result.stderr)
-                        self.assertNotIn('Traceback', result.stderr)
+                self.wants_link.unlink(missing_ok=True)
+                for path in (wrapper, baseline):
+                    path.unlink(missing_ok=True)
+                # An earlier selection, so that setup replaces both files.
+                self.assert_ok(self.generate('--systemd-route=no', self.candidate()))
+                previous = wrapper.read_bytes(), baseline.read_bytes()
+                self.calls.write_text('')
+                result = self.interrupted_setup('enroll', point, script, end, peer)
+                self.assertIn('add-wants', self.calls.read_text())
+                # A replacement that is already under way still wins over an edit.
+                if not file or (end != 'fail' and point == f'before {file.name}'):
+                    self.assertEqual((wrapper.read_bytes(), baseline.read_bytes()), previous)
+                    self.assertFalse(self.wants_link.is_symlink())
+                    self.assertIn('is as it was before', result.stderr)
+                    continue
+                self.assertEqual(file.read_text().splitlines()[-1], line)
+                self.assertIn('newer niri config was kept', result.stderr)
+                self.assertNotIn('Traceback', result.stderr)
+                if root:
+                    self.assertEqual(len(self.next_start(root)), 1, f'{self.next_start(root)} {result.stderr}')
+                    self.assertNotIn('twice', result.stderr)
+                else:
+                    self.assertTrue(self.wants_link.is_symlink())
+                    self.assertIn('may start twice; run setup again', result.stderr)
 
-    def test_interrupted_setup_keeps_an_earlier_enrollment(self):
+    def test_failed_setup_keeps_the_link_when_the_config_is_unclear(self):
+        self.mock_systemd()
+        self.mock_real_enrollment()
+        self.base.write_text('prefer-no-csd\n')
+        self.spawning_baseline()
+        peer = self.start_niri('--config', self.wrapper)
+        for line in ('unfinished {', 'not-a-niri-option {}', 'spawn-sh-at-startup "atmosphera"'):
+            with self.subTest(edit=line):
+                self.wants_link.unlink(missing_ok=True)
+                self.wrapper.unlink(missing_ok=True)
+                self.assert_ok(self.generate('--systemd-route=no', self.candidate()))
+                edit = f"printf '%s\\n' 'spawn-at-startup \"atmosphera\"' '{line}' > '{self.wrapper}'"
+                if 'spawn' in line:
+                    edit = f"echo '{line}' > '{self.wrapper}'"
+                result = self.interrupted_setup('enroll', 'after atmosphera-session.kdl', edit, 'fail', peer)
+                self.assertTrue(self.wants_link.is_symlink(), result.stderr)
+                self.assertIn('may start twice; run setup again', result.stderr)
+
+    def test_failed_setup_never_withdraws_an_earlier_enrollment(self):
         self.enrolled_setup()
-        self.assert_ok(self.generate('--systemd-route=yes', self.candidate()))
-        edit = f"echo '// Edited by the user' >> '{self.wrapper}'"
-        for script in ('', edit):
-            with self.subTest(edit=script):
-                self.interrupted_setup('enroll', 'after atmosphera-session.kdl', script, 'fail')
-                self.assertEqual(self.next_start(), {'systemd'})
+        edits = ('', f"echo '// Edited by the user' >> '{self.wrapper}'",
+                 f"echo 'spawn-at-startup \"atmosphera\" // Mine' >> '{self.wrapper}'")
+        for boot, root, options in (('wrapper', self.wrapper, ('--config', self.wrapper)), ('config.kdl', self.base, ())):
+            peer = self.start_niri(*options)
+            for route in ('enroll', 'no'):
+                for point in ('after atmosphera.kdl', 'after atmosphera-session.kdl'):
+                    for script in edits:
+                        for end in ('fail', 'SIGTERM', 'SIGINT'):
+                            with self.subTest(boot=boot, route=route, point=point, edit=script[:24], end=end):
+                                if not self.wants_link.is_symlink():
+                                    self.wants_link.symlink_to(self.env['MOCK_SHELL_FILE'])
+                                self.env['MOCK_NIRI_STATE'] = 'active'
+                                for path in (self.wrapper, self.baseline):
+                                    path.unlink(missing_ok=True)
+                                self.assert_ok(self.generate('--systemd-route=yes', self.candidate()))
+                                self.baseline.write_text('// Old\n' + self.baseline.read_text())
+                                self.env['MOCK_NIRI_STATE'] = 'active' if route == 'enroll' else 'inactive'
+                                result = self.interrupted_setup(route, point, script, end, peer)
+                                starts = self.next_start(root)
+                                self.assertIn('systemd', starts, result.stderr)
+                                self.assertEqual('twice' in result.stderr, 'config' in starts, result.stderr)
 
-    def test_interrupted_switch_to_the_spawn_route_does_not_start_two_shells(self):
+    def lock_enrollment(self):
+        lock = subprocess.Popen(['flock', str(Path(self.env['XDG_RUNTIME_DIR']) / 'atmosphera-niri-enrollment.lock'),
+                                 'sh', '-c', 'echo held; read done'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: lock.poll() is None and lock.communicate('\n'))
+        self.assertEqual(lock.stdout.readline(), 'held\n')
+        return lock
+
+    def test_switch_to_the_spawn_route_waits_for_another_setup(self):
         self.enrolled_setup()
         self.env['MOCK_NIRI_STATE'] = 'inactive'
-        edit = f"echo '// Edited by the user' >> '{self.wrapper}'"
-        for point in ('before atmosphera.kdl', 'after atmosphera.kdl'):
-            for script in ('', edit):
-                for end in ('fail', 'SIGTERM', 'SIGINT'):
-                    with self.subTest(point=point, edit=script, end=end):
-                        if not self.wants_link.is_symlink():
-                            self.wants_link.symlink_to(self.env['MOCK_SHELL_FILE'])
-                        self.env['MOCK_NIRI_STATE'] = 'active'
-                        self.wrapper.unlink()
-                        self.assert_ok(self.generate('--systemd-route=yes', self.candidate()))
-                        self.env['MOCK_NIRI_STATE'] = 'inactive'
-                        result = self.interrupted_setup('no', point, script, end)
-                        self.assertEqual(len(self.next_start()), 1, f'{self.next_start()} {result.stderr}')
+        self.calls.write_text('')
+        lock = self.lock_enrollment()
+        with subprocess.Popen(self.setup_worker('no'), env=self.env, cwd=self.home, text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as worker:
+            self.assertIn('Spawn route', worker.stdout.readline())  # The config is published.
+            time.sleep(1)
+            self.assertTrue(self.wants_link.is_symlink())
+            lock.communicate('\n')
+            output, error = worker.communicate(timeout=30)
+        self.assertEqual(worker.returncode, 0, output + error)
+        self.assertFalse(self.wants_link.is_symlink(), error)
+        self.assertNotIn('without the lock', self.calls.read_text())
+        self.assertIn(b'spawn-at-startup', self.baseline.read_bytes())
+
+    def test_switch_to_the_spawn_route_leaves_a_link_it_may_not_remove(self):
+        self.enrolled_setup()
+        peer = self.start_niri('--config', self.wrapper)
+        started = Path(self.env['MOCK_NIRI_STARTED'])
+        for case, edit in (('niri started under systemd', f"touch '{started}'"),
+                           ('config edited', f"echo '// Edited by the user' >> '{self.wrapper}'"),
+                           ('lock busy', '')):
+            with self.subTest(case=case):
+                started.unlink(missing_ok=True)
+                self.wrapper.unlink()
+                self.env['MOCK_NIRI_STATE'] = 'active'
+                self.assert_ok(self.generate('--systemd-route=yes', self.candidate()))
+                self.env['MOCK_NIRI_STATE'] = 'inactive'
+                if case == 'lock busy':
+                    self.lock_enrollment()
+                result = self.command(*self.setup_worker('no', 'after atmosphera-session.kdl', edit, '', peer))
+                self.assert_ok(result)
+                self.assertEqual(self.next_start(self.wrapper), {'systemd', 'config'}, result.stderr)
+                self.assertIn('may start twice; run setup again', result.stderr)
 
     def test_retirement_reports_a_wrapper_that_names_the_removed_file(self):
         self.base.write_text('prefer-no-csd\n')
