@@ -1,5 +1,6 @@
 import Mango
 import QtQuick
+import "../../Helpers/MangoWindow.js" as MangoWindow
 import qs.Commons
 
 // mangoqml-backed IPC backend for MangoService.
@@ -55,11 +56,9 @@ Item {
     // Stable output indices (for workspace ID generation)
     property var outputIndices: ({})
     property int outputCounter: 0
-    // Window ID → tag mapping (persistent across rebuilds)
-    property var windowTagMap: ({})
-    // Window ID → output mapping
-    property var windowOutputMap: ({})
-    // Toplevel → stable ID mapping
+    // Window ID -> last shown {output, tag}, for clients that report neither
+    property var windowPlacements: ({})
+    // Client -> stable ID mapping
     property var toplevelIdMap: ({})
     property int windowIdCounter: 0
 
@@ -178,8 +177,10 @@ Item {
       for (let i = 0; i < clients.length; i++) {
         const client = clients[i];
         const windowId = internal.getWindowId(client);
-        const outputName = internal.getWindowOutput(client, windowId);
-        const tagId = internal.getWindowTag(client, windowId);
+        const placement = MangoWindow.placement(client, internal.outputMap, internal.windowPlacements[windowId]);
+        internal.windowPlacements[windowId] = placement;
+        const outputName = placement.output || backend.selectedMonitor || "DP-1";
+        const tagId = placement.tag;
 
         if (tagId === null)
           // Skip windows with no known tag
@@ -209,6 +210,10 @@ Item {
         }
       }
 
+      // Forget closed windows: mangowc may give their id to a new one
+      internal.toplevelIdMap = MangoWindow.retained(internal.toplevelIdMap, Array.from(clients, client => client.id));
+      internal.windowPlacements = MangoWindow.retained(internal.windowPlacements, Object.values(internal.toplevelIdMap));
+
       // Rows and focus first, then notify (CompositorService contract)
       const focusChanged = focused !== backend.focusedWindowId;
       backend.windows = windows;
@@ -224,57 +229,6 @@ Item {
         internal.toplevelIdMap[key] = ++internal.windowIdCounter;
       }
       return internal.toplevelIdMap[key];
-    }
-
-    function getWindowOutput(client, windowId) {
-      // Priority 1: Focused window matched to output metadata
-      if (client.is_focused && client.monitor) {
-        internal.windowOutputMap[windowId] = client.monitor;
-        return client.monitor;
-      }
-
-      // Priority 2: Remembered output
-      if (windowId in internal.windowOutputMap) {
-        return internal.windowOutputMap[windowId];
-      }
-
-      // Priority 3: Client's monitor field
-      if (client.monitor) {
-        internal.windowOutputMap[windowId] = client.monitor;
-        return client.monitor;
-      }
-
-      // Fallback: active monitor
-      return backend.selectedMonitor || "DP-1";
-    }
-
-    function getWindowTag(client, windowId) {
-      // Priority 1: Focused window matched to output tag
-      if (client.is_focused && client.monitor) {
-        const monitor = internal.outputMap[client.monitor];
-        if (monitor && monitor.tags) {
-          for (const tag of monitor.tags) {
-            if (tag.is_active) {
-              internal.windowTagMap[windowId] = tag.index;
-              return tag.index;
-            }
-          }
-        }
-      }
-
-      // Priority 2: Remembered tag
-      if (windowId in internal.windowTagMap) {
-        return internal.windowTagMap[windowId];
-      }
-
-      // Priority 3: Client's tags array (first tag)
-      if (client.tags && client.tags.length > 0) {
-        const tagId = client.tags[0];
-        internal.windowTagMap[windowId] = tagId;
-        return tagId;
-      }
-
-      return null;
     }
 
     function updateFocus(client) {

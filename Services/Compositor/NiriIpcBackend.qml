@@ -1,6 +1,9 @@
 import Niri 1.0
 import QtQuick
+import Quickshell
+import "../../Helpers/DisplayRecords.js" as DisplayRecords
 import "../../Helpers/NiriEdgeNavigation.js" as EdgeNavigation
+import "../../Helpers/NiriOutputs.js" as NiriOutputs
 import "../../Helpers/NiriReply.js" as NiriReply
 import "../../Helpers/NiriRowMove.js" as NiriRowMove
 import "../../Helpers/NiriStateApi.js" as NiriStateApi
@@ -32,21 +35,40 @@ Item {
   signal workspaceChanged
   signal activeWindowChanged
   signal windowListChanged
-  signal displayScalesChanged
   signal statePublished
 
-  property var outputCache: ({})
+  // The connected niri's outputs, replaced as one value on every change.
+  // Unavailable until it has answered, and again once it is gone.
+  property var outputSnapshot: ({
+                                  available: false,
+                                  outputs: {}
+                                })
+  readonly property var outputCache: outputSnapshot.outputs
+  // Screens whose changes say that niri's outputs changed.
+  property var observedScreens: Array.from(Quickshell.screens)
   property var workspaceCache: ({})
   property var _pendingReplies: new Map()
-  property int _outputGeneration: 0
+  property var _pendingOutputs: new Map()
+  readonly property var _outputReader: NiriOutputs.createReader({
+                                                                  available: () => root.stateApiAvailable && NiriConnection.isConnected,
+                                                                  send: () => NiriRequests.outputs(),
+                                                                  observe: (reply, done) => NiriReply.observe(root._pendingOutputs, reply, done),
+                                                                  cancel: () => NiriReply.cancel(root._pendingOutputs),
+                                                                  schedule: retry => {
+                                                                    outputRead.interval = retry ? 250 : 0;
+                                                                    outputRead.restart();
+                                                                  },
+                                                                  unschedule: () => outputRead.stop(),
+                                                                  accept: outputs => root.applyOutputs(outputs),
+                                                                  failed: message => Logger.w("NiriIpcBackend", "Outputs query failed:", message)
+                                                                })
   property int _peerGeneration: 0
   property bool _edgeNavigationBusy: false
   property bool _rowMoveBusy: false
 
   Timer {
-    id: outputRetry
-    interval: 250
-    onTriggered: root.bootstrap()
+    id: outputRead
+    onTriggered: root._outputReader.start()
   }
 
   Timer {
@@ -189,46 +211,30 @@ Item {
   }
 
   function applyOutputs(outputs) {
-    const cache = ({});
-    for (const [name, output] of Object.entries(outputs)) {
-      const logical = output.logical;
-      const index = output.currentMode;
-      const mode = index == null ? null : output.modes?.[index];
-      cache[name] = {
-        name: name,
-        connected: true,
-        scale: logical?.scale ?? 1,
-        width: logical?.width ?? 0,
-        height: logical?.height ?? 0,
-        x: logical?.x ?? 0,
-        y: logical?.y ?? 0,
-        physical_width: output.physicalSize?.[0] ?? 0,
-        physical_height: output.physicalSize?.[1] ?? 0,
-        refresh_rate: mode?.refreshRate ?? 0,
-        vrr_supported: !!output.vrrSupported,
-        vrr_enabled: !!output.vrrEnabled,
-        transform: logical?.transform?.wireName ?? ""
-      };
-    }
-    outputCache = cache;
+    if (outputSnapshot.available && DisplayRecords.same(outputs, outputCache))
+      return;
+    outputSnapshot = {
+      available: true,
+      outputs
+    };
     publishState();
-    CompositorService.onDisplayScalesUpdated(cache);
   }
 
   function bootstrap() {
-    if (!stateApiAvailable || !NiriConnection.isConnected)
-      return;
-    outputRetry.stop();
-    const generation = ++_outputGeneration;
-    const current = () => generation === root._outputGeneration && NiriConnection.isConnected;
-    request("Outputs query", () => NiriRequests.outputs(), (ok, error, value) => {
-      if (!current())
-        return;
-      if (!ok)
-        outputRetry.start();
-      else
-        root.applyOutputs(value);
-    }, current);
+    _outputReader.refresh();
+  }
+
+  // Another niri answers from here on; the last one's outputs say nothing
+  // about it.
+  function restartOutputs() {
+    _outputReader.retire();
+    if (outputSnapshot.available)
+      outputSnapshot = {
+        available: false,
+        outputs: {}
+      };
+    publishState();
+    bootstrap();
   }
 
   function initialize() {
@@ -259,11 +265,46 @@ Item {
     target: root.stateApiAvailable ? NiriConnection : null
     function onConnectedChanged() {
       root._peerGeneration++;
-      root._outputGeneration++;
-      outputRetry.stop();
-      root.outputCache = ({});
-      root.publishState();
+      root.restartOutputs();
+    }
+    function onSocketPathChanged() {
+      root.restartOutputs();
+    }
+    function onEndpointSourceChanged() {
+      root.restartOutputs();
+    }
+  }
+
+  // niri has no event for its outputs. It updates them before it tells Wayland
+  // clients, so a read that follows one of these always sees the change.
+  Connections {
+    target: root.stateApiAvailable ? NiriEvents : null
+    function onConfigLoaded(failed) {
       root.bootstrap();
+    }
+  }
+  onObservedScreensChanged: {
+    // Also runs while this object is still being set up
+    if (stateApiAvailable)
+      bootstrap();
+  }
+  Variants {
+    model: root.observedScreens
+    Connections {
+      required property var modelData
+      target: modelData
+      function onGeometryChanged() {
+        root.bootstrap();
+      }
+      function onPhysicalPixelDensityChanged() {
+        root.bootstrap();
+      }
+      function onLogicalPixelDensityChanged() {
+        root.bootstrap();
+      }
+      function onOrientationChanged() {
+        root.bootstrap();
+      }
     }
   }
 
@@ -272,7 +313,10 @@ Item {
     publishState();
     bootstrap();
   }
-  Component.onDestruction: NiriReply.cancel(_pendingReplies)
+  Component.onDestruction: {
+    _outputReader.retire();
+    NiriReply.cancel(_pendingReplies);
+  }
 
   // An operation that derives actions from stream state keeps one guard for
   // every step, even if a request socket survives an event-stream reconnect.

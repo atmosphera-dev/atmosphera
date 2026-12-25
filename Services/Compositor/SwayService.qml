@@ -32,11 +32,8 @@ Item {
   // I3-specific properties
   property bool initialized: false
 
-  // Cache for window-to-workspace mapping
-  property var windowWorkspaceMap: ({})
-
-  // Track window usage counts per workspace to handle duplicates
-  property var windowUsageCountsPerWorkspace: ({})
+  // Windows of the last tree, counted per workspace (see SwayWorkspace)
+  property var windowCounts: new Map()
 
   // Debounce timer for updates
   Timer {
@@ -92,83 +89,7 @@ Item {
       }
 
       try {
-        const treeData = JSON.parse(accumulatedOutput);
-        const newMap = {};
-        const workspaceWindows = {}; // Track windows per workspace
-
-        // Recursively find all windows and their workspaces
-        function traverseTree(node, workspaceNum) {
-          if (!node)
-            return;
-
-          // If this is a workspace node, update the workspace number
-          if (node.type === "workspace" && node.num !== undefined) {
-            workspaceNum = node.num;
-            if (!workspaceWindows[workspaceNum]) {
-              workspaceWindows[workspaceNum] = [];
-            }
-          }
-
-          // If this is a regular or floating container with app_id/class (i.e., a window)
-          if ((node.type === "con" || node.type === "floating_con") && (node.app_id || node.window_properties)) {
-            const appId = node.app_id || (node.window_properties ? node.window_properties.class : null);
-            const title = node.name || "";
-            const id = node.id;
-
-            if (appId && workspaceNum !== undefined && workspaceNum >= 0) {
-              // Store window info for this workspace
-              workspaceWindows[workspaceNum].push({
-                                                    appId: appId,
-                                                    title: title,
-                                                    id: id
-                                                  });
-            }
-          }
-
-          // Traverse children
-          if (node.nodes && node.nodes.length > 0) {
-            for (const child of node.nodes) {
-              traverseTree(child, workspaceNum);
-            }
-          }
-
-          // Traverse floating nodes
-          if (node.floating_nodes && node.floating_nodes.length > 0) {
-            for (const child of node.floating_nodes) {
-              traverseTree(child, workspaceNum);
-            }
-          }
-        }
-
-        traverseTree(treeData, -1);
-
-        // Now build the map with workspace-specific keys
-        for (const wsNum in workspaceWindows) {
-          const windows = workspaceWindows[wsNum];
-          const appTitleCounts = {}; // Count occurrences of each appId:title in this workspace
-
-          for (const win of windows) {
-            const baseKey = `${win.appId}:${win.title}`;
-
-            // Track how many times we've seen this appId:title combo in this workspace
-            if (!appTitleCounts[baseKey]) {
-              appTitleCounts[baseKey] = 0;
-            }
-            const occurrence = appTitleCounts[baseKey];
-            appTitleCounts[baseKey]++;
-
-            // Create unique key with workspace and occurrence index
-            const uniqueKey = `ws${wsNum}:${baseKey}[${occurrence}]`;
-            newMap[uniqueKey] = parseInt(wsNum);
-
-            // Also store by ID if available (most reliable)
-            if (win.id) {
-              newMap[`id:${win.id}`] = parseInt(wsNum);
-            }
-          }
-        }
-
-        windowWorkspaceMap = newMap;
+        windowCounts = SwayWorkspace.countWindows(JSON.parse(accumulatedOutput));
 
         // Update windows with new workspace information
         Qt.callLater(safeUpdateWindows);
@@ -316,9 +237,6 @@ Item {
     try {
       const windowsList = [];
 
-      // Reset usage counts per workspace before processing windows
-      windowUsageCountsPerWorkspace = {};
-
       if (!ToplevelManager.toplevels || !ToplevelManager.toplevels.values) {
         windows = [];
         focusedWindowId = null;
@@ -329,12 +247,16 @@ Item {
       const hlToplevels = ToplevelManager.toplevels.values;
       const active = ToplevelManager.activeToplevel;
       let focused = null;
+      const workspaceIds = [];
+      for (var w = 0; w < workspaces.count; w++)
+        workspaceIds.push(workspaces.get(w).id);
+      const workspaceFor = SwayWorkspace.windowPlacer(windowCounts, workspaceIds);
 
       for (var i = 0; i < hlToplevels.length; i++) {
         const toplevel = hlToplevels[i];
         if (!toplevel)
           continue;
-        const windowData = extractWindowData(toplevel);
+        const windowData = extractWindowData(toplevel, workspaceFor);
         if (windowData) {
           windowsList.push(windowData);
 
@@ -359,7 +281,7 @@ Item {
   }
 
   // Extract window data safely from a toplevel
-  function extractWindowData(toplevel) {
+  function extractWindowData(toplevel, workspaceFor) {
     if (!toplevel)
       return null;
 
@@ -368,50 +290,11 @@ Item {
       const appId = getAppId(toplevel);
       const title = safeGetProperty(toplevel, "title", "");
 
-      // Try to find workspace ID from our cached map by trying all workspaces
-      let workspaceId = -1;
-      let foundWorkspaceNum = -1;
-
-      // Build base key for this window
-      const baseKey = `${appId}:${title}`;
-
-      // Try to find this window in any workspace
-      for (var i = 0; i < workspaces.count; i++) {
-        const ws = workspaces.get(i);
-        if (!ws)
-          continue;
-
-        const wsNum = ws.idx;
-
-        // Initialize usage count for this workspace if needed
-        if (!windowUsageCountsPerWorkspace[wsNum]) {
-          windowUsageCountsPerWorkspace[wsNum] = {};
-        }
-
-        // Get current usage count for this appId:title in this workspace
-        if (!windowUsageCountsPerWorkspace[wsNum][baseKey]) {
-          windowUsageCountsPerWorkspace[wsNum][baseKey] = 0;
-        }
-
-        const occurrence = windowUsageCountsPerWorkspace[wsNum][baseKey];
-        const uniqueKey = `ws${wsNum}:${baseKey}[${occurrence}]`;
-
-        // Check if this key exists in our map
-        if (windowWorkspaceMap[uniqueKey] !== undefined) {
-          foundWorkspaceNum = windowWorkspaceMap[uniqueKey];
-          workspaceId = ws.id;
-
-          // Increment the usage count for this workspace
-          windowUsageCountsPerWorkspace[wsNum][baseKey]++;
-          break;
-        }
-      }
-
       return {
         "id": toplevelIds.idFor(toplevel),
         "title": title,
         "appId": appId,
-        "workspaceId": workspaceId,
+        "workspaceId": workspaceFor(appId, title),
         "handle": toplevel
       };
     } catch (e) {

@@ -73,7 +73,12 @@ ShellRoot {
       }
     }
   ]
+  readonly property var outputSnapshot: ({
+                                           available: false,
+                                           outputs: {}
+                                         })
   signal statePublished
+  signal displayScalesChanged
 }
 function desktop() {
   return desktopView;
