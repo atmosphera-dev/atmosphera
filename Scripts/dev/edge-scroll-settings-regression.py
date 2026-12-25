@@ -2,12 +2,12 @@
 """Edge scrolling controls and configqml persistence, assigned niri VM only."""
 import argparse
 import json
-import os
 from pathlib import Path
 import re
 import shutil
 import sys
 
+from fixture_profile import without_shell_overrides
 from presentation_harness import check_execution_paths, run_harness, write_receipt
 from qml_probe import inject_probe, probe_owner_path
 
@@ -117,7 +117,7 @@ def main():
     shutil.copytree(args.source, shell, ignore=shutil.ignore_patterns('.git', '.envrc', '.qmlls.ini', '__pycache__', '*.bak'))
     owner = probe_owner_path(shell)
     owner.write_text('import qs.Services.Compositor\n' + inject_probe(owner.read_text(), PROBE))
-    env = dict(os.environ, QT_QPA_PLATFORM='wayland', QT_QUICK_BACKEND='software', DISPLAY='')
+    env = dict(without_shell_overrides(), QT_QPA_PLATFORM='wayland', QT_QUICK_BACKEND='software', DISPLAY='')
     env['EDGE_EXPECT_NIRI'] = '0' if args.non_niri else '1'
     env['EDGE_EXPECT_HOLD'] = str(args.stored_hold if args.stored_hold is not None else 600)
     if args.non_niri:

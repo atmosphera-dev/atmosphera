@@ -110,6 +110,8 @@ import sys
 import threading
 import time
 
+from fixture_profile import without_shell_overrides
+
 HOME = '/home/tester'
 RUNTIME = '/run/user/1000'
 BUS = f'unix:path={RUNTIME}/bus'
@@ -760,7 +762,7 @@ class NiriEvents:
         sock = glob.glob(f'{RUNTIME}/niri.*.sock')[0]
         self.proc = subprocess.Popen(['niri', 'msg', '--json', 'event-stream'], stdout=subprocess.PIPE,
                                      stderr=subprocess.DEVNULL, text=True,
-                                     env=dict(os.environ, NIRI_SOCKET=sock))
+                                     env=dict(without_shell_overrides(), NIRI_SOCKET=sock))
         self.events = []
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()

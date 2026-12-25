@@ -2,10 +2,10 @@
 """Actual bootstrap/path/diagnostic contracts; run only in an explicit test VM."""
 import argparse
 import json
-import os
 from pathlib import Path
 import subprocess
 
+from fixture_profile import without_shell_overrides
 from guest_profile import activate_profile, profile_argument, protect_owned_process
 
 
@@ -41,7 +41,7 @@ def main():
             state = directory / 'state'
             if name == 'state-unavailable':
                 state.write_text('not a directory\n')
-            env = dict(os.environ, **profile.session_environment(),
+            env = dict(without_shell_overrides(), **profile.session_environment(),
                        ATMOSPHERA_CONFIG_DIR=str(directory / 'config'),
                        ATMOSPHERA_CACHE_DIR='./cache' if name == 'relative' else
                            str(directory / 'cache') + ('/../cache' if name == 'unclean' else ''),

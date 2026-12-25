@@ -3,12 +3,12 @@
 import argparse
 import importlib.util
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
 import time
 
+from fixture_profile import without_shell_overrides
 from fixture_receipts import case_verdict, receipt_run, stage_progress, stage_receipt
 from fixture_resources import FixtureResources, settle_child
 from launcher_workspace import ROOT
@@ -37,7 +37,7 @@ def main():
     shutil.copytree(args.source, tree, symlinks=True)
     (tree / 'shell.qml').write_text(bootstrap_fixture((args.source / 'Scripts/dev/fixtures/launcher-guard-pointer.qml').read_text()))
     shell = tree / 'shell.qml'
-    env = dict(os.environ)
+    env = without_shell_overrides()
     profile = runtime / 'profile'
     for name in ('home', 'config/atmosphera', 'cache/atmosphera', 'state/atmosphera', 'data'):
         (profile / name).mkdir(parents=True, exist_ok=True)

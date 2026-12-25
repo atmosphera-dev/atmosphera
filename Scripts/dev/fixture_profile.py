@@ -10,6 +10,13 @@ def without_shell_overrides():
     return {key: value for key, value in os.environ.items() if not key.startswith('ATMOSPHERA_')}
 
 
+def adopt_environment(environment):
+    """Make environment this process's own, for children that are started without one of theirs."""
+    for name in [name for name in os.environ if name.startswith('ATMOSPHERA_') and name not in environment]:
+        del os.environ[name]
+    os.environ.update(environment)
+
+
 def profile_paths(profile):
     """Where a profile keeps its home and XDG folders."""
     return {key: str(profile / leaf) for key, leaf in PROFILE_FOLDERS.items()}

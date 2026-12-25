@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 from unittest.mock import patch
+from fixture_profile import without_shell_overrides
 import workspace_guard
 from presentation_harness import check_execution_paths, run_harness
 
@@ -38,7 +39,7 @@ def check_disk_guard():
     for invalid in invalid_paths:
         for location in ('work', 'TMPDIR'):
             target = invalid if location == 'work' else work
-            env = dict(os.environ, TMPDIR=invalid if location == 'TMPDIR' else os.environ['TMPDIR'])
+            env = dict(without_shell_overrides(), TMPDIR=invalid if location == 'TMPDIR' else os.environ['TMPDIR'])
             # On an unfixed harness the receipt write would be the first side
             # effect. Trap it so the regression itself never writes into tmpfs.
             with patch.object(Path, 'write_text', side_effect=AssertionError('write before validation')), \
@@ -61,7 +62,7 @@ def check_disk_guard():
             with patch.object(Path, 'write_text', side_effect=AssertionError('write before validation')), \
                     patch('presentation_harness.subprocess.Popen', side_effect=AssertionError('spawn before validation')):
                 try:
-                    run_harness(['unused'], invalid, dict(os.environ), 1.0)
+                    run_harness(['unused'], invalid, without_shell_overrides(), 1.0)
                 except ValueError as error:
                     assert str(error) == 'use disk-backed workspace and TMPDIR'
                 else:
@@ -72,7 +73,7 @@ def check_disk_guard():
     with patch.object(Path, 'write_text', side_effect=AssertionError('write before validation')), \
             patch('presentation_harness.subprocess.Popen', side_effect=AssertionError('spawn before validation')):
         try:
-            run_harness(['unused'], work, dict(os.environ, TMPDIR=''), 1.0)
+            run_harness(['unused'], work, dict(without_shell_overrides(), TMPDIR=''), 1.0)
         except ValueError as error:
             assert str(error) == 'use disk-backed workspace and TMPDIR'
         else:
@@ -124,7 +125,7 @@ failures = []
 
 def execute():
     try:
-        result.append(run_harness([sys.executable, '-u', '-c', body], work, dict(os.environ), 2.0))
+        result.append(run_harness([sys.executable, '-u', '-c', body], work, without_shell_overrides(), 2.0))
     except BaseException as error:
         failures.append(repr(error))
 

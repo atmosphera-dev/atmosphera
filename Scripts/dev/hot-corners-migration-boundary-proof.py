@@ -12,6 +12,7 @@ from pathlib import Path
 import shutil
 import subprocess
 
+from fixture_profile import without_shell_overrides
 from presentation_harness import check_execution_paths, run_harness
 
 
@@ -200,7 +201,7 @@ QtObject {
         if scenario == 'read-error':
             primary.write_text(json.dumps({'corners': {'TopLeft': 'unreadable command'}}))
             primary.chmod(0)
-        env = dict(os.environ, QT_QPA_PLATFORM='offscreen', MIGRATION_REVIEW_CASE=scenario,
+        env = dict(without_shell_overrides(), QT_QPA_PLATFORM='offscreen', MIGRATION_REVIEW_CASE=scenario,
                    MIGRATION_REVIEW_PROFILE=str(profile))
         try:
             execution = run_harness(['dbus-run-session', '--', 'qs', '-p', str(tree), '--no-color'], run, env, 20)

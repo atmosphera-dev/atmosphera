@@ -126,6 +126,14 @@ class IsolationTests(ProfileTest):
         with self.assertRaises(FileExistsError):
             isolated_profile(work, home=True)
 
+    def test_adopted_environment_leaves_nothing_of_the_callers(self):
+        from fixture_profile import adopt_environment
+        with patch.dict(os.environ, ATMOSPHERA_PAM_SERVICE='callers', UNRELATED='kept'):
+            adopt_environment(dict(ATMOSPHERA_CONFIG_DIR='own'))
+            self.assertEqual({key: value for key, value in os.environ.items() if key.startswith('ATMOSPHERA_')},
+                             dict(ATMOSPHERA_CONFIG_DIR='own'))
+            self.assertEqual(os.environ['UNRELATED'], 'kept')
+
     def test_harness_refuses_the_callers_own_files(self):
         import presentation_harness
         work = self.root / 'work'

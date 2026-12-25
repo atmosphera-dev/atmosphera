@@ -15,6 +15,7 @@ import subprocess
 import time
 import uuid
 
+from fixture_profile import without_shell_overrides
 from presentation_harness import run_harness, write_receipt
 from qml_probe import inject_probe, probe_owner_path
 from workspace_guard import check_execution_paths
@@ -221,7 +222,7 @@ ShellRoot {
 
 
 def environment(work):
-    env = dict(os.environ, QT_QPA_PLATFORM='wayland', QT_QUICK_BACKEND='software',
+    env = dict(without_shell_overrides(), QT_QPA_PLATFORM='wayland', QT_QUICK_BACKEND='software',
                XDG_RUNTIME_DIR='/run/user/1000', WAYLAND_DISPLAY='wayland-1',
                XDG_CURRENT_DESKTOP='', NIRI_SOCKET='', HYPRLAND_INSTANCE_SIGNATURE='',
                SWAYSOCK='', LABWC_PID='', DISPLAY='', ATMOSPHERA_DEBUG='0')

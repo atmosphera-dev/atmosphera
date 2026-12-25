@@ -8,11 +8,11 @@ point just like any other.
 """
 import argparse
 import json
-import os
 from pathlib import Path
 import re
 import shutil
 
+from fixture_profile import without_shell_overrides
 from presentation_harness import add_execution_arguments, check_execution_paths, run_harness, write_receipt
 from qml_probe import inject_probe, probe_owner_path
 
@@ -171,7 +171,7 @@ def main():
     entry = probe_owner_path(shell)
     original = entry.read_text()
     entry.write_text(inject_probe(original, PROBE))
-    env = dict(os.environ, QT_QPA_PLATFORM='wayland', QT_QUICK_BACKEND='software')
+    env = dict(without_shell_overrides(), QT_QPA_PLATFORM='wayland', QT_QUICK_BACKEND='software')
     for key, leaf in (('HOME', 'home'), ('XDG_CONFIG_HOME', 'config'),
                       ('XDG_DATA_HOME', 'data'), ('XDG_CACHE_HOME', 'cache'),
                       ('XDG_STATE_HOME', 'state')):

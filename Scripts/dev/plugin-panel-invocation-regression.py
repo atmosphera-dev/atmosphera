@@ -2,7 +2,6 @@
 """Exercise real plugin panels and Quickshell IPC on a two-output Wayland VM."""
 import argparse
 import json
-import os
 from pathlib import Path
 import re
 import shlex
@@ -11,6 +10,7 @@ import subprocess
 import sys
 import time
 
+from fixture_profile import without_shell_overrides
 from presentation_harness import (
     add_execution_arguments, check_execution_paths, remaining_budget, run_harness, write_receipt,
 )
@@ -480,7 +480,7 @@ def main():
     shutil.copytree(args.source, shell, ignore=shutil.ignore_patterns('.git', '.envrc', '__pycache__', '*.bak'))
     owner = probe_owner_path(shell)
     owner.write_text(inject_probe('import Quickshell.Io\nimport qs.Services.Actions\nimport qs.Scripts.dev.fixtures as LifecycleFixtures\n' + owner.read_text(), PROBE))
-    env = dict(os.environ, QT_QPA_PLATFORM='wayland', QT_QUICK_BACKEND='software')
+    env = dict(without_shell_overrides(), QT_QPA_PLATFORM='wayland', QT_QUICK_BACKEND='software')
     for key, leaf in (('HOME', 'home'), ('XDG_CONFIG_HOME', 'config'), ('XDG_DATA_HOME', 'data'),
                       ('XDG_CACHE_HOME', 'cache'), ('XDG_STATE_HOME', 'state')):
         directory = work / leaf

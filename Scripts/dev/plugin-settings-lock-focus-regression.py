@@ -7,7 +7,7 @@ only after successful PAM. An independent keyboard canary remains unchanged
 behind it. Test-only additions expose read-only state and diagnostics, never
 authentication, focus setters or unlock methods. No secure holder is killed.
 """
-from fixture_profile import without_shell_overrides
+from fixture_profile import adopt_environment, without_shell_overrides
 from fixture_receipts import receipt_run, stage_receipt
 import argparse
 from contextlib import contextmanager
@@ -109,7 +109,7 @@ def variant(args, profile, name, baseline):
     # The adapter discovers this session from the actual display peer. No
     # caller-provided login session, synthetic PAM or alternate unlock route.
     environment.update(XDG_CURRENT_DESKTOP='niri', XDG_SESSION_TYPE='wayland')
-    os.environ.update(environment)
+    adopt_environment(environment)
     sid = manage(install, dict(operation='discover'))['session']
     assert run(['loginctl', 'show-session', sid, '-p', 'LockedHint', '--value']).stdout.strip() == 'no'
     previous = manage(install, dict(operation='inspect', session=sid))

@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 
+from fixture_profile import without_shell_overrides
 from presentation_harness import add_execution_arguments, check_execution_paths, run_harness, write_receipt
 from qml_probe import bootstrap_fixture
 
@@ -36,7 +37,7 @@ def main():
     widget.write_text(text.replace(anchor, 'property int __proofFilters: 0\n  ' + anchor + '\n    __proofFilters++;'))
     fixture = source / 'Scripts/dev/fixtures/searchable-combo.qml'
     (shell / 'shell.qml').write_text(bootstrap_fixture(fixture.read_text()))
-    env = dict(os.environ, QT_QPA_PLATFORM='wayland', QT_QUICK_BACKEND='software',
+    env = dict(without_shell_overrides(), QT_QPA_PLATFORM='wayland', QT_QUICK_BACKEND='software',
                ATMOSPHERA_DEBUG='0', ATMOSPHERA_UPGRADELOG_URL='http://127.0.0.1:9')
     for key, leaf in (('HOME', 'home'), ('XDG_CONFIG_HOME', 'config'), ('XDG_DATA_HOME', 'data'),
                       ('XDG_CACHE_HOME', 'cache'), ('XDG_STATE_HOME', 'state')):

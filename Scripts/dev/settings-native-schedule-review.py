@@ -10,6 +10,7 @@ import resource
 import shutil
 import time
 
+from fixture_profile import without_shell_overrides
 from guest_profile import activate_profile, profile_argument
 from native_settings_controls import prepare
 from probe_files import ProbeFiles
@@ -45,7 +46,7 @@ def main():
                 os.mkfifo(gate, 0o600)
             schedule.write_text(json.dumps(dict(rules=[dict(file=str(target), phase='rename', marker=str(marker), gate=str(gate))])))
             runtime = profile.child_environment('nr-')
-            env = dict(os.environ, **runtime, ATMOSPHERA_CONFIG_DIR=str(root/'config'),
+            env = dict(without_shell_overrides(), **runtime, ATMOSPHERA_CONFIG_DIR=str(root/'config'),
                        ATMOSPHERA_SETTINGS_FILE=str(root/'config/settings.json'),
                        ATMOSPHERA_CACHE_DIR=str(root/'cache'), ATMOSPHERA_STATE_DIR=str(root/'state'),
                        LD_PRELOAD=str(build/'libatmosphera_native_io.so'), ATCQ_NATIVE_SCHEDULE=str(schedule),

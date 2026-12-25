@@ -9,6 +9,7 @@ import re
 import shutil
 
 from fixtures.event_session import private_session
+from fixture_profile import without_shell_overrides
 from presentation_harness import check_execution_paths, run_harness
 
 
@@ -78,7 +79,7 @@ def expected_bar(initial, screen, case):
 
 
 def isolated_environment(directory, socket):
-    env = dict(os.environ, QT_QPA_PLATFORM="wayland", WAYLAND_DISPLAY=str(socket),
+    env = dict(without_shell_overrides(), QT_QPA_PLATFORM="wayland", WAYLAND_DISPLAY=str(socket),
                QT_QUICK_BACKEND="software", QML_DISABLE_DISK_CACHE="1",
                DBUS_SYSTEM_BUS_ADDRESS="unix:path=" + str(directory / "unused-system-bus"))
     for key in ("NIRI_SOCKET", "DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK"):

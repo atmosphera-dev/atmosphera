@@ -2,13 +2,12 @@
 """Latest-request completion matrix; run only in the assigned Wayland VM."""
 import argparse
 import json
-import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
-from fixture_profile import isolated_profile
+from fixture_profile import isolated_profile, without_shell_overrides
 from presentation_harness import add_execution_arguments, check_execution_paths, remaining_budget, run_harness, write_receipt
 from qml_probe import inject_probe, probe_owner_path
 
@@ -307,7 +306,7 @@ PROBE = r'''
 def lint_worker(shell):
     vfs = (shell / '.qmlls.ini').resolve().parent
     assert (vfs / 'qs/Commons/qmldir').exists(), vfs
-    env = dict(os.environ, QS_VFS=str(vfs))
+    env = dict(without_shell_overrides(), QS_VFS=str(vfs))
     commands = [('qmllint', ['bash', 'Scripts/dev/qmllint.sh', *json.loads(env['SEQUENCE_LINT_FILES'])]),
                 ('plugin-selftest', ['python', '-B', 'Scripts/dev/plugin-lint-selftest.py']),
                 ('plugin-audit', ['python', '-B', 'Scripts/dev/plugin-lint.py', '--root', 'builtin/plugins', '--catalog', 'builtin/plugins/registry.json'])]

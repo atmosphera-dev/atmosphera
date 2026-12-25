@@ -18,6 +18,7 @@ import time
 import zlib
 from pathlib import Path
 
+from fixture_profile import without_shell_overrides
 from presentation_harness import require_disk_backed_paths, run_harness
 
 
@@ -220,7 +221,7 @@ def main():
     source, work = args.source.resolve(), args.output.resolve()
     require_disk_backed_paths(source, work.parent, os.environ["TMPDIR"])
     work.mkdir()
-    env = dict(os.environ, LC_ALL="C.UTF-8", QT_QPA_PLATFORM="wayland", QML_DISABLE_DISK_CACHE="1",
+    env = dict(without_shell_overrides(), LC_ALL="C.UTF-8", QT_QPA_PLATFORM="wayland", QML_DISABLE_DISK_CACHE="1",
                MW_TEST_OUTPUT=args.output_name or "", MW_TEST_POOL=str(work / "pool"))
     for name in ("config", "cache", "state", "data", "pool", "tmp"):
         path = work / name

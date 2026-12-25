@@ -10,6 +10,8 @@ import subprocess
 import sys
 import time
 
+from fixture_profile import without_shell_overrides
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -30,7 +32,7 @@ def main():
     (config / 'plugins.json').write_text('{"version":5,"sources":[],"states":{}}')
     runtime = profile.child_environment('ic-')
     socket = args.work_root / 'u.sock'
-    env = dict(os.environ, **runtime, QT_QPA_PLATFORM='wayland', QML_DISABLE_DISK_CACHE='1',
+    env = dict(without_shell_overrides(), **runtime, QT_QPA_PLATFORM='wayland', QML_DISABLE_DISK_CACHE='1',
                TMPDIR=str(args.work_root / 'tmp'), YDOTOOL_SOCKET=str(socket), INPUT_COMMIT_CASE=args.case,
                LIVE_INPUT_HAS_BOOTSTRAP='1' if (args.source / 'Commons/SettingsBootstrap.qml').is_file() else '0',
                ATMOSPHERA_CONFIG_DIR=str(config), ATMOSPHERA_SETTINGS_FILE=str(config / 'settings.json'),

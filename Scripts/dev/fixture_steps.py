@@ -1,11 +1,11 @@
 """Run FixtureSteps QML fixtures against a private shell copy, VM only."""
 import argparse
 import json
-import os
 from pathlib import Path
 import re
 import shutil
 
+from fixture_profile import without_shell_overrides
 from presentation_harness import add_execution_arguments, check_execution_paths, run_harness, write_receipt
 
 FIXTURES = Path(__file__).resolve().parent / 'fixtures'
@@ -51,7 +51,7 @@ def run_steps(args, name, fixture, settings, env=None, known_errors=()):
     for section, values in settings.items():
         write_json(config / 'settings' / (section + '.json'), values)
     shutil.copy2(FIXTURES / fixture, args.shell / 'steps-probe.qml')
-    child = dict(os.environ, QT_QPA_PLATFORM='wayland', QT_QUICK_BACKEND='software', QT_FORCE_STDERR_LOGGING='1',
+    child = dict(without_shell_overrides(), QT_QPA_PLATFORM='wayland', QT_QUICK_BACKEND='software', QT_FORCE_STDERR_LOGGING='1',
                  XDG_CURRENT_DESKTOP='', NIRI_SOCKET='', HYPRLAND_INSTANCE_SIGNATURE='', SWAYSOCK='',
                  LABWC_PID='', DISPLAY='', ATMOSPHERA_CONFIG_DIR=str(config) + '/',
                  ATMOSPHERA_CACHE_DIR=str(work / 'cache') + '/', ATMOSPHERA_STATE_DIR=str(work / 'state') + '/',

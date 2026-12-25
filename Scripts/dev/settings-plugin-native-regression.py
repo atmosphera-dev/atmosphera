@@ -3,10 +3,11 @@
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import subprocess
+
+from fixture_profile import without_shell_overrides
 
 
 def discard_every_reset(source):
@@ -59,7 +60,7 @@ def main():
         return root
 
     def run(name, root, probe, restart=False, failure=None, opening_case=''):
-        env = dict(os.environ, I5_PLUGIN_DIR=str(root/'plugin'), I5_INSTANCE_RESTART='1' if restart else '0',
+        env = dict(without_shell_overrides(), I5_PLUGIN_DIR=str(root/'plugin'), I5_INSTANCE_RESTART='1' if restart else '0',
                    ATMOSPHERA_CONFIG_DIR=str(root/'c'), ATMOSPHERA_CACHE_DIR=str(root/'cache'),
                    ATMOSPHERA_STATE_DIR=str(root/'state'), QML_DISABLE_DISK_CACHE='1',
                    ATMOSPHERA_SETTINGS_FILE=str(root/'c/settings.json'), I5_OPEN_CASE=opening_case)

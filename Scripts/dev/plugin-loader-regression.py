@@ -108,6 +108,7 @@ import time
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from fixture_profile import without_shell_overrides
 from fixture_resources import end_process_group
 from guest_profile import activate_profile, profile_argument
 from plugin_core_probe import LEGACY_LOADER_ROOT
@@ -312,7 +313,7 @@ def guest_checks():
 
 
 def qs_env(case_dir, niri_sock):
-    env = dict(os.environ)
+    env = without_shell_overrides()
     # Keep the test bus/socket, settings and writes away from the guest's
     # interactive shell. Only the Wayland connection goes to real Niri.
     runtime = ROOT / "runtime" / ("q" + hashlib.sha256(str(case_dir).encode()).hexdigest()[:8])
@@ -500,7 +501,7 @@ def deep_merge(base, patch):
 
 
 def niri_output_names(niri_sock):
-    env = dict(os.environ, NIRI_SOCKET=niri_sock, XDG_RUNTIME_DIR="/run/user/1000")
+    env = dict(without_shell_overrides(), NIRI_SOCKET=niri_sock, XDG_RUNTIME_DIR="/run/user/1000")
     proc = subprocess.run(["niri", "msg", "--json", "outputs"], env=env, capture_output=True, text=True, timeout=30)
     if proc.returncode != 0:
         raise Blocked(f"niri msg outputs failed: {proc.stderr.strip()}")

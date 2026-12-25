@@ -18,6 +18,7 @@ from collections import Counter
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from fixture_profile import without_shell_overrides
 from guest_profile import activate_profile
 from plugin_core_probe import copy_shell_tree
 
@@ -102,7 +103,7 @@ def run_probe(source, output, work, niri_socket):
   </policy>
 </busconfig>
 """)
-    env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime),
+    env = dict(without_shell_overrides(), XDG_RUNTIME_DIR=str(runtime),
                WAYLAND_DISPLAY="/run/user/1000/wayland-1", NIRI_SOCKET=niri_socket,
                ATMOSPHERA_CONFIG_DIR=str(work / "config") + "/",
                ATMOSPHERA_CACHE_DIR=str(work / "cache") + "/",

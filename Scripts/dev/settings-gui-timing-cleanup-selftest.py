@@ -17,6 +17,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from fixture_profile import without_shell_overrides
 from fixture_resources import require_success
 from workspace_guard import require_disk_backed_paths
 
@@ -158,7 +159,8 @@ class CleanupTests(unittest.TestCase):
                              restore_hash=hashlib.sha256(restore.read_bytes()).hexdigest(),
                              input_started=True, input_unit='owned-input-selftest', observer=observer,
                              observer_log=Log(), profiler=None, profiler_log=None, typing_process=None,
-                             write_json=write_json, require_success=require_success)
+                             write_json=write_json, require_success=require_success,
+                             without_shell_overrides=without_shell_overrides)
                 exec(compiled, scope)
                 bindings = dict(process=Child(), log=Capture(), scheduler_capture=Scheduler())
                 self.assertFalse(set(captures)-bindings.keys(), 'new cleanup capture needs an explicit owned-resource double')

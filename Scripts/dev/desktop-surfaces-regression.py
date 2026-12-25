@@ -12,6 +12,7 @@ import re
 import shutil
 
 from fixtures.event_session import private_session
+from fixture_profile import without_shell_overrides
 from presentation_harness import add_execution_arguments, check_execution_paths, run_harness, write_receipt
 from qml_probe import inject_probe, probe_owner_path
 
@@ -113,7 +114,7 @@ def run_case(name, source, work, budget):
 
     display = Path(os.environ["XDG_RUNTIME_DIR"]) / os.environ["WAYLAND_DISPLAY"]
     assert display.is_socket(), "guest Wayland session required"
-    env = dict(os.environ, HOME=str(work / "home"), XDG_CONFIG_HOME=str(work / "config"),
+    env = dict(without_shell_overrides(), HOME=str(work / "home"), XDG_CONFIG_HOME=str(work / "config"),
                XDG_CACHE_HOME=str(work / "cache"), XDG_DATA_HOME=str(work / "data"),
                XDG_STATE_HOME=str(work / "state"), XDG_RUNTIME_DIR=str(work / "runtime"),
                WAYLAND_DISPLAY=str(display), QT_QPA_PLATFORM="wayland", QT_QUICK_BACKEND="software",

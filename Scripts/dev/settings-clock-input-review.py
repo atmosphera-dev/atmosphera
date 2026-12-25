@@ -3,10 +3,10 @@
 import argparse
 from contextlib import closing
 import json
-import os
 from pathlib import Path
 import subprocess
 
+from fixture_profile import without_shell_overrides
 from probe_files import ProbeFiles
 
 
@@ -30,7 +30,7 @@ def main():
             (config / 'plugins.json').write_text('{"version":5,"sources":[],"states":{}}')
             runtime = root / 'r'
             runtime.mkdir(mode=0o700)
-            env = dict(os.environ, QT_QPA_PLATFORM='wayland', XDG_RUNTIME_DIR=str(runtime),
+            env = dict(without_shell_overrides(), QT_QPA_PLATFORM='wayland', XDG_RUNTIME_DIR=str(runtime),
                        WAYLAND_DISPLAY='/run/user/1000/wayland-1', ATMOSPHERA_CONFIG_DIR=str(config),
                        ATMOSPHERA_SETTINGS_FILE=str(config / 'settings.json'),
                        ATMOSPHERA_CACHE_DIR=str(root / 'cache'), ATMOSPHERA_STATE_DIR=str(root / 'state'),

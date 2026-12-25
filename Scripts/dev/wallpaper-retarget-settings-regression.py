@@ -7,14 +7,15 @@ Use a disposable shell copy and a new work directory in that VM.
 
 import argparse
 import json
-import os
 from pathlib import Path
 import subprocess
+
+from fixture_profile import without_shell_overrides
 
 
 def exercise(shell, work):
     work.mkdir()
-    env = dict(os.environ, QML_DISABLE_DISK_CACHE="1")
+    env = dict(without_shell_overrides(), QML_DISABLE_DISK_CACHE="1")
     for key, name in {"HOME": "home", "TMPDIR": "tmp", "XDG_CONFIG_HOME": "config",
                       "XDG_CACHE_HOME": "cache", "XDG_STATE_HOME": "state",
                       "XDG_DATA_HOME": "data"}.items():
