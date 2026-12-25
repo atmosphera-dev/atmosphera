@@ -88,7 +88,8 @@ Singleton {
   property var _radiosSeen: RadioState.unknown()
   // Only ever what the radios show, whoever switched them and in which order.
   // While they can't be read, it stays as it was last seen.
-  readonly property bool airplaneModeEnabled: (_radios.airplane ?? _radiosSeen.airplane) === true
+  readonly property bool airplaneModeEnabled: _radios.airplane ?? _lastAirplaneMode
+  property bool _lastAirplaneMode: false
   readonly property var _devices: NmState.devices
   property string _connectOperation: ""
   property string _scanOperation: ""
@@ -119,9 +120,9 @@ Singleton {
   }
   onWifiEnabledChanged: if (wifiInit)
                           wifiDebounce.restart()
-  on_RadiosChanged: if (wifiInit)
-                      radioDebounce.restart()
+  on_RadiosChanged: _noteRadios()
   Component.onCompleted: {
+    _noteRadios();
     Logger.i("Network", "Service started (NetworkManager events)");
     _applyConnectivity();
     _projectProfiles();
@@ -152,6 +153,13 @@ Singleton {
     interval: 300
     repeat: false
     onTriggered: root._showRadioChanges()
+  }
+  // The state counts from when it is read. Only the notices wait for quiet.
+  function _noteRadios() {
+    if (_radios.airplane !== null)
+      _lastAirplaneMode = _radios.airplane;
+    if (wifiInit)
+      radioDebounce.restart();
   }
   function _showRadioChanges() {
     var result = RadioState.compare(_radiosSeen, _radios);

@@ -199,6 +199,11 @@ Singleton {
       Logger.d("Bluetooth", "Enable/Disable skipped: no adapter");
       return;
     }
+    // Everyone who asks comes through here: panels, control center and IPC.
+    if (state && NetworkService.airplaneModeEnabled) {
+      Logger.w("Bluetooth", "Not turned on: airplane mode is on");
+      return;
+    }
     const request = {
       path: root.adapterPath,
       enabled: state

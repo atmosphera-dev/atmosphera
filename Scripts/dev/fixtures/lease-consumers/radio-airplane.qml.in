@@ -142,6 +142,25 @@ Scope {
       Trace.expect(NetworkService.airplaneModeEnabled, false);
       Trace.expect(told(), [airplaneOff]);
     },
+    "it stays on when NetworkManager leaves right after": () => {
+      begin();
+      bluetooth(4);
+      wifi(false);
+      wifi(null);
+      Trace.expect(NetworkService.airplaneModeEnabled, true);
+    },
+    "Bluetooth isn't turned on in airplane mode, whoever asks": () => {
+      begin();
+      wifi(false);
+      bluetooth(4);
+      SystemBus.calls = [];
+      BluetoothService.setBluetoothEnabled(true);
+      Trace.expect(runCommands(), []);
+      Trace.expect(powerRequests(), []);
+      wifi(true);
+      BluetoothService.setBluetoothEnabled(true);
+      Trace.expect(runCommands(), ["unblock bluetooth"]);
+    },
     "it stays off while Bluetooth turns on": () => {
       begin();
       wifi(false);
