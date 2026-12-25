@@ -32,8 +32,32 @@ Singleton {
   // This allows text inputs to receive focus, then switches to OnDemand for click-to-close
   property bool isInitializingKeyboard: false
 
-  // Global state for keybind recording components to block global shortcuts
-  property bool isKeybindRecording: false
+  // The key recording in progress, if any. Global shortcuts stay off while it lasts.
+  property var _keyRecording: null
+  readonly property bool isKeybindRecording: _keyRecording !== null
+
+  // One recorder owns the keyboard at a time. Taking over tells the previous
+  // owner, which may itself start another recording: check the returned receipt.
+  function beginKeyRecording(onRetired) {
+    const receipt = {
+      onRetired: onRetired
+    };
+    const previous = _keyRecording;
+    _keyRecording = receipt;
+    if (previous)
+      previous.onRetired();
+    return receipt;
+  }
+
+  function isKeyRecordingCurrent(receipt) {
+    return !!receipt && _keyRecording === receipt;
+  }
+
+  // Only the current owner can release; a stale receipt changes nothing.
+  function endKeyRecording(receipt) {
+    if (isKeyRecordingCurrent(receipt))
+      _keyRecording = null;
+  }
 
   signal willOpen
   signal didClose

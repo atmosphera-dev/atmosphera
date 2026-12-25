@@ -76,7 +76,8 @@ Rectangle {
   AtmoIcon {
     icon: root.icon
     pointSize: Math.max(1, Math.round(root.width * 0.48))
-    applyUiScale: root.applyUiScale
+    // The button width already carries the UI scale.
+    applyUiScale: false
     color: {
       if (root.enabled && root.hovering || pressed) {
         return colorFgHover;
