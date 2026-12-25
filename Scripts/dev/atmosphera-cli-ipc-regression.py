@@ -37,6 +37,9 @@ BUS_STUB = '''#!/usr/bin/env python3
 import os, pathlib, sys
 log = pathlib.Path(os.environ['S10_STUB']) / 'calls.jsonl'
 absent = os.environ.get('S10_OWNER_MODE') == 'absent' or (log.exists() and '["kill", "--id", "cli-fixture"]' in log.read_text())
+if 'GetId' in sys.argv:
+    print('s "fixture-bus"')
+    sys.exit(0)
 if 'NameHasOwner' in sys.argv:
     print('b false' if absent else 'b true')
     sys.exit(0)
@@ -186,7 +189,7 @@ def main():
     if reset:
         failures.append('dev-switch-keeps-niri-session')
     env['S10_OWNER_MODE'] = 'absent'
-    check('run-starts-when-unregistered', ['run'], [(['-n', '-c', 'atmosphera'], 'started\n', 0)], 'started\n', prefix=[])
+    check('run-starts-when-unregistered', ['run'], [(['-n', '-p', str(args.cli.resolve().parents[2] / 'shell.qml')], 'started\n', 0)], 'started\n', prefix=[])
     env.pop('S10_OWNER_MODE')
     stub.write_text('''#!/usr/bin/env python3
 import json, os, pathlib, sys
