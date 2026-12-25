@@ -42,6 +42,7 @@ Helpers/NiriRowMove.js
 Helpers/OwnedProcess.js
 Helpers/OwnedProcessChild.qml
 Helpers/PortalPaths.js
+Helpers/ProgramCheckRun.js
 Helpers/QtObj2JS.js
 Helpers/SettingsDefaults.js
 Helpers/SettingsDraftEditor.js
