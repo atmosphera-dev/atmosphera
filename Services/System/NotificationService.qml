@@ -224,7 +224,8 @@ Singleton {
         duration: calculateDuration(data),
         urgency: data.urgency,
         paused: false,
-        pauseTime: 0
+        pauseTime: 0,
+        expired: false
       }
     };
     popupState[data.id] = entry;
@@ -396,6 +397,7 @@ Singleton {
       dismissPopup(internalId);
     if (popupState[internalId] !== entry)
       return;
+    renewExpiredPopup(entry, retained);
     const targets = [];
     if (entry.popupWanted)
       targets.push(data);
@@ -408,6 +410,17 @@ Singleton {
     // URL, without restarting the transfer or keeping the obsolete targets.
     releaseUnusedImages(entry);
     publishEntry(entry);
+  }
+
+  // A popup whose time ran out is still leaving when its sender replaces it.
+  // Nobody has seen the new content yet, so it gets its own time.
+  function renewExpiredPopup(entry, previous) {
+    if (!entry.metadata.expired || !entry.popupWanted || NotificationIntents.sameContent(previous, entry.data))
+      return;
+    entry.metadata.expired = false;
+    entry.metadata.timestamp = Date.now();
+    entry.data.progress = 1.0;
+    popupRenewed(entry.data.id);
   }
 
   function keepSnapshot(data, previous) {
@@ -623,6 +636,7 @@ Singleton {
   }
 
     if (toRemove.length > 0) {
+    popupState[toRemove[0]].metadata.expired = true;
     animateAndRemove(toRemove[0]);
   }
   }
@@ -1127,6 +1141,17 @@ Singleton {
     return invoked;
   }
 
+    // A click on the notification itself. Without a default action it leads to
+    // the sender's window. That one is found by a similar name, so it never
+    // stands in for an action that is gone. Returns false when nothing was done.
+    function activate(id, appName, actionsJson, keepPopup) {
+    if (!NotificationActions.hasDefaultAction(actionsJson)) {
+    focusSenderWindow(appName);
+    return true;
+  }
+    return keepPopup ? invokeActionAndSuppressClose(id, "default") : invokeAction(id, "default");
+  }
+
     function invokeAction(id, actionId) {
     const entry = popupState[id];
     if (!issueAction(entry, actionId)) {
@@ -1309,6 +1334,7 @@ Singleton {
 
     // Signals
     signal animateAndRemove(string notificationId)
+    signal popupRenewed(string notificationId)
     signal historyRemovalWithdrawn(string notificationId)
 
     onDoNotDisturbChanged: {

@@ -31,6 +31,20 @@ UNITS = r'''
     check("unloaded while open", [Presentations.end(open, plugin), Presentations.presenter(open, plugin), Presentations.retire(open, plugin, "A"), seen()],
           [true, null, false, ["opened A", "closed A"]]);
     check("unloaded while closed", [Presentations.end(open, plugin), seen()], [false, []]);
+
+    const failing = provider({onOpened: function () { events.push("opened"); throw new Error("open"); },
+                              onClosed: function () { events.push("closed"); throw new Error("close"); }});
+    const report = (callback, error) => events.push(callback + " " + error.message);
+    check("an error while opening is reported", [Presentations.present(open, failing, "A", report), Presentations.presenter(open, failing), seen()],
+          [true, "A", ["opened", "onOpened open"]]);
+    check("a takeover goes on after an error", [Presentations.present(open, failing, "B", report), Presentations.presenter(open, failing), seen()],
+          [true, "B", ["closed", "onClosed close", "opened", "onOpened open"]]);
+    check("an error while closing is reported", [Presentations.retire(open, failing, "B", report), Presentations.presenter(open, failing), seen()],
+          [true, null, ["closed", "onClosed close"]]);
+    Presentations.present(open, failing, "A", report);
+    seen();
+    check("an error while unloading is reported", [Presentations.end(open, failing, report), Presentations.presenter(open, failing), seen()],
+          [true, null, ["closed", "onClosed close"]]);
     check("no launcher property and no callbacks", [Presentations.present(open, bare, "A"), Presentations.retire(open, bare, "A")], [true, true]);
     finish();
   }
@@ -69,6 +83,22 @@ ShellRoot {
       property string name: "Temporary"
       function onOpened() { root.events.push("temporary opened"); }
       function onClosed() { root.events.push("temporary closed"); throw new Error("a plugin's own mistake"); }
+    }
+  }
+  QtObject {
+    id: healthy
+    property var launcher: null
+    property string name: "Healthy"
+    function onOpened() { root.events.push("healthy opened"); }
+    function onClosed() { root.events.push("healthy closed"); }
+  }
+  Component {
+    id: faulty
+    QtObject {
+      property var launcher: null
+      property string name: "Faulty"
+      function onOpened() { root.events.push("faulty opened"); throw new Error("a plugin's own mistake"); }
+      function onClosed() { root.events.push("faulty closed"); throw new Error("a plugin's own mistake"); }
     }
   }
   FloatingWindow {
@@ -124,6 +154,26 @@ ShellRoot {
             [["temporary closed"], second.providers.length, false]);
       first.isOpen = false;
       check("closed once", seen(), ["closed A"]);
+
+      // The launcher learns of the faulty one before the healthy one.
+      const providers = {"plugin:shared": plugin, "plugin:faulty": faulty.createObject(root)};
+      LauncherProviderRegistry.pluginProviders = {"plugin:shared": true, "plugin:faulty": true};
+      LauncherProviderRegistry.providerInstances = providers;
+      LauncherProviderRegistry.pluginProviderRegistryUpdated();
+      LauncherProviderRegistry.pluginProviders = {"plugin:shared": true, "plugin:faulty": true, "plugin:healthy": true};
+      LauncherProviderRegistry.providerInstances = Object.assign({"plugin:healthy": healthy}, providers);
+      LauncherProviderRegistry.pluginProviderRegistryUpdated();
+      first.isOpen = true;
+    }],
+    [() => first.openReady, () => {
+      check("a plugin's error does not keep the next from opening", seen(), ["opened A", "faulty opened", "healthy opened"]);
+      first.isOpen = false;
+      check("nor from closing", seen(), ["closed A", "faulty closed", "healthy closed"]);
+      first.isOpen = true;
+    }],
+    [() => first.openReady, () => {
+      check("all learn of the next opening", seen(), ["opened A", "faulty opened", "healthy opened"]);
+      first.isOpen = false;
     }]
   ]
   Timer {

@@ -56,12 +56,9 @@ Singleton {
     sendReply(replyPath, "");
   }
 
-  // Opening a caller's pipe blocks until somebody reads it, and a caller that
-  // gave up never will. Only that wait is limited: once a reader is there, the
-  // whole reply is written, as a cut one would look like a complete answer.
-  readonly property string _replyScript: "(sleep 5; kill $$) & { kill $!; printf '%s' \"$1\"; } > \"$2\" || kill $!"
-
+  // Detached, because a caller can take its time to read. The program gives up
+  // on a caller that never does.
   function sendReply(replyPath: string, text: string) {
-    Quickshell.execDetached(["sh", "-c", _replyScript, "dialog-reply", text, replyPath]);
+    Quickshell.execDetached(["python3", "-B", Quickshell.shellDir + "/Scripts/python/src/dialog/dialog-reply.py", text, replyPath]);
   }
 }

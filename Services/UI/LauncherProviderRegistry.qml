@@ -93,12 +93,7 @@ Singleton {
       var nextProviderInstances = Object.assign({}, providerInstances);
       delete nextProviderInstances[providerId];
       providerInstances = nextProviderInstances;
-      // The plugin's own callback must not keep it from being unloaded.
-      try {
-        Presentations.end(_presentations, instance);
-      } catch (error) {
-        Logger.w("LauncherProviderRegistry", "onClosed failed while unloading", providerId, error);
-      }
+      Presentations.end(_presentations, instance, _callbackReporter(providerId));
       instance.destroy();
     }
 
@@ -127,15 +122,23 @@ Singleton {
     return providerInstances[providerId] || null;
   }
 
+  function _providerId(provider) {
+    return Object.keys(providerInstances).find(id => providerInstances[id] === provider) || "an unloaded plugin";
+  }
+
+  function _callbackReporter(providerId) {
+    return (callback, error) => Logger.w("LauncherProviderRegistry", callback, "failed in", providerId, error);
+  }
+
   // Hand a persistent instance to the launcher that opened last. Presenting it
   // again during the same opening changes nothing.
   function presentProvider(provider, launcher): bool {
-    return Presentations.present(_presentations, provider, launcher);
+    return Presentations.present(_presentations, provider, launcher, _callbackReporter(_providerId(provider)));
   }
 
   // End a launcher's presentation, unless another launcher took over since.
   function retireProvider(provider, launcher): bool {
-    return Presentations.retire(_presentations, provider, launcher);
+    return Presentations.retire(_presentations, provider, launcher, _callbackReporter(_providerId(provider)));
   }
 
   function isToastOriginCurrent(providerId, provider, revision, output): bool {

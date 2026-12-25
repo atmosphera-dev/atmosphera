@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Guest-only: every dialog request is answered, and survey fields arrive intact."""
 import base64
+import importlib.util
 import json
 import os
 from pathlib import Path
 import signal
 import subprocess
+import tempfile
 import time
 
 from qml_probe import bootstrap_fixture
@@ -165,6 +167,14 @@ SLOW = r'''
   }
 '''
 
+# Leaves its reply waiting for a reader.
+LAST = r'''
+  Component.onCompleted: {
+    DialogService.sendReply(Quickshell.env("TREE") + "/last", "in time");
+    finish();
+  }
+'''
+
 # The real IPC service and dialog. Each request makes the call a script makes, and reads its reply.
 DIRECT = r'''import QtQuick
 import Quickshell
@@ -239,7 +249,7 @@ printf '%s' "$7" > "$TREE/title"; printf '%s' "$8" > "$TREE/fields"; printf 'the
 class DialogServiceTest(TreeTest):
     def service(self):
         tree = self.tree()
-        tree.product("Services/UI/DialogService.qml", "Helpers")
+        tree.product("Services/UI/DialogService.qml", "Helpers", "Scripts/python/src/dialog")
         tree.singleton("Commons/Receipt.qml", "property var warnings: []\nproperty var shown: []")
         tree.singleton("Commons/Logger.qml", "function w(...words) { Receipt.warnings.push(words.join(' ')); }")
         return tree
@@ -323,7 +333,8 @@ class DialogServiceTest(TreeTest):
         for name in ("unopened", "answered", "late"):
             os.mkfifo(tree.root / name)
         # Shows that each writer started before its end is awaited.
-        tree.program("sh", 'echo "$*" >> "$TREE/started"\nexec /bin/sh "$@"')
+        for program in ("sh", "python3"):
+            tree.program(program, f'echo "$*" >> "$TREE/started"\nexec /usr/bin/{program} "$@"')
         tree.shell(IMPORTS + "\nimport qs.Modules.Dialog", ABANDONED)
         self.addCleanup(self.stop_writers, tree)
         self.assertShellPasses(tree)
@@ -339,6 +350,54 @@ class DialogServiceTest(TreeTest):
         self.addCleanup(self.stop_writers, tree)
         tree.shell(IMPORTS, SLOW)
         self.assertShellPasses(tree, seconds=30)
+
+    def test_a_reader_at_the_last_moment_gets_the_whole_reply(self):
+        """The writer is held while its time runs out and a reader arrives."""
+        tree = self.service()
+        tree.singleton("Services/UI/PanelService.qml", "function getPanel() { return null; }")
+        os.mkfifo(tree.root / "last")
+        self.addCleanup(self.stop_writers, tree)
+        tree.shell(IMPORTS, LAST)
+        self.assertShellPasses(tree)
+        # Long enough to be waiting for a reader, well before the limit.
+        time.sleep(2)
+        waiting = self.writers(tree)
+        self.assertTrue(waiting, "the reply does not wait for a reader")
+        # The oldest one opens the pipe; a helper process may only keep the time.
+        writer = min(waiting)
+        os.kill(writer, signal.SIGSTOP)
+        reader = subprocess.Popen(["cat", tree.root / "last"], stdout=subprocess.PIPE)
+        self.addCleanup(reader.kill)
+        time.sleep(6)
+        os.kill(writer, signal.SIGCONT)
+        try:
+            reply = reader.communicate(timeout=20)[0]
+        except subprocess.TimeoutExpired:
+            self.fail("the reader still waits for a reply that will never come")
+        self.assertEqual(reply, b"in time")
+
+    def test_reply_program(self):
+        path = self.source / "Scripts/python/src/dialog/dialog-reply.py"
+        spec = importlib.util.spec_from_file_location("dialog_reply", path)
+        program = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(program)
+        with tempfile.TemporaryDirectory() as directory:
+            pipe = os.path.join(directory, "pipe")
+            os.mkfifo(pipe)
+            self.assertFalse(program.send_reply("text", pipe, 0), "nobody reads")
+            reader = os.open(pipe, os.O_RDONLY | os.O_NONBLOCK)
+            self.assertTrue(program.send_reply("late \u00e9", pipe, 0), "a reader without any time left")
+            self.assertEqual(os.read(reader, 100).decode(), "late \u00e9")
+            descriptor = program.open_for_reader(pipe, 0)
+            self.assertTrue(os.get_blocking(descriptor), "a long reply waits for its reader")
+            os.close(reader)
+            os.close(descriptor)
+            plain = os.path.join(directory, "plain")
+            Path(plain).write_text("an older, longer reply")
+            self.assertTrue(program.send_reply("new", plain, 0))
+            self.assertEqual(Path(plain).read_text(), "new")
+            with self.assertRaises(OSError):
+                program.send_reply("text", os.path.join(directory, "missing", "pipe"), 0)
 
     def survey_payload(self, tree, *title):
         tree.product("Scripts/bash", "Scripts/python/src/dialog")
