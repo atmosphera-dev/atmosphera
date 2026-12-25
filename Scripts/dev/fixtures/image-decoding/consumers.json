@@ -512,17 +512,6 @@
     },
     {
       "repository": "shell",
-      "path": "Services/System/SoundService.qml",
-      "rule": "dynamic-qml",
-      "node": "createQmlObject",
-      "nodeSha256": "7f1a9dfb503d2cbb4606aaf622f0e8a43456492d55b1e4adea79905ef567f173",
-      "line": 136,
-      "disposition": "reviewed-construction",
-      "reason": "Builds a MediaPlayer/SoundEffect from a QML string assembled in this file; no image or text nodes.",
-      "key": "shell:Services/System/SoundService.qml:dynamic-qml:createQmlObject:1"
-    },
-    {
-      "repository": "shell",
       "path": "Widgets/NImageText.qml",
       "rule": "text-markup",
       "node": "Text",

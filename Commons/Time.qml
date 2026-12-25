@@ -41,6 +41,7 @@ Singleton {
   property int timerTotalSeconds: 0
   property int timerElapsedSeconds: 0
   property bool timerSoundPlaying: false
+  property int _timerSound: 0 // Handle of this timer's own alarm
   property int timerStartTimestamp: 0 // Unix timestamp when timer was started
   property int timerPausedAt: 0 // Value when paused (for resuming)
 
@@ -201,9 +202,7 @@ Singleton {
     }
     root.timerRunning = false;
     root.timerStartTimestamp = 0;
-    // Stop any repeating notification sound when pausing
-    SoundService.stopSound("alarm-beep.wav");
-    root.timerSoundPlaying = false;
+    stopTimerSound();
   }
 
   function timerReset() {
@@ -217,19 +216,26 @@ Singleton {
       root.timerTotalSeconds = 0;
       root.timerPausedAt = 0;
     }
-    // Stop any repeating notification sound
-    SoundService.stopSound("alarm-beep.wav");
-    root.timerSoundPlaying = false;
+    stopTimerSound();
   }
 
   function timerOnFinished() {
     root.timerRunning = false;
     root.timerRemainingSeconds = 0;
     // Play notification sound with repeat at lower volume
-    root.timerSoundPlaying = true;
-    SoundService.playSound("alarm-beep.wav", {
-                             repeat: true,
-                             volume: 0.3
-                           });
+    stopTimerSound();
+    root._timerSound = SoundService.playSound("alarm-beep.wav", {
+                                                repeat: true,
+                                                volume: 0.3,
+                                                ended: () => root.timerSoundPlaying = false
+                                              });
+    root.timerSoundPlaying = root._timerSound !== 0;
+  }
+
+  function stopTimerSound() {
+    if (root._timerSound !== 0)
+      SoundService.stopPlayback(root._timerSound);
+    root._timerSound = 0;
+    root.timerSoundPlaying = false;
   }
 }

@@ -51,11 +51,13 @@ Helpers/OwnedProcess.js
 Helpers/OwnedProcessChild.qml
 Helpers/PowerProfileChoices.js
 Helpers/PortalPaths.js
+Helpers/ProgramCheckRun.js
 Helpers/QtObj2JS.js
 Helpers/SettingsDefaults.js
 Helpers/SettingsDraftEditor.js
 Helpers/SettingsListCommands.js
 Helpers/SettingsPresentation.js
+Helpers/SoundRequests.js
 Helpers/StyleMath.js
 Helpers/sha256.js
 Helpers/PluginSourceIdentity.js
@@ -120,6 +122,7 @@ Services/Power/PowerProfileProvider.qml
 Services/Power/PowerProfileService.qml
 Services/System/HostService.qml
 Services/System/ProgramCheckerService.qml
+Services/System/SoundPlayer.qml
 Services/System/SoundService.qml
 Services/Theming/AppThemeService.qml
 Services/Theming/ColorSchemeService.qml
