@@ -10,12 +10,13 @@ Item {
   id: root
   required property var probe
   readonly property bool ready: Settings.isLoaded && I18n.isLoaded
-  readonly property bool settled: shellDone && !NotificationRulesService.saving
+  readonly property bool settled: shellDone && !NotificationRulesService.saving && !NotificationRulesService._reading
   readonly property bool failed: settled && NotificationRulesService.saveFailed
   readonly property var popup: Array.from(tab.resources).find(item => "patternValue" in item)
   readonly property var message: probe.find(tab, item => item.text === I18n.tr("common.editor-save-failed"))
   readonly property var retry: button(tab, "common.retry")
   property bool shellDone: true
+  property int writes: 0
 
   function button(parent, key) {
     return probe.find(parent, item => item.text === I18n.tr(key) && "outlined" in item);
@@ -65,6 +66,31 @@ Item {
     sh('printf %s "$2" > "$1.new"; mv "$1.new" "$1"', fileText(rules));
   }
 
+  // Before this returns, unlike sh. A view skips text equal to its last, so
+  // each one ends differently.
+  function writeNow(rules) {
+    writer.setText(fileText(rules) + " ".repeat(++root.writes));
+  }
+
+  // Runs in the save between reading the file and writing it, each time the
+  // text to write has been worked out.
+  function beforeWrite(act) {
+    const save = NotificationRulesService._saving;
+    save.bytesChanged.connect(() => act(save.bytes));
+  }
+
+  // Runs once the save has replaced the file and before it can look at it: the
+  // call is queued ahead of the answer to the write.
+  function afterWrite(act) {
+    beforeWrite(bytes => Qt.callLater(() => {
+      let reads = 0;
+      while (text() !== bytes && reads < 100000)
+        reads++;
+      probe.check(text() === bytes, "the save reached the file");
+      act(bytes);
+    }));
+  }
+
   function row(pattern) {
     return probe.find(tab, item => "isRegex" in item && item.pattern === pattern);
   }
@@ -104,6 +130,14 @@ Item {
     id: disk
     path: NotificationRulesService.rulesFilePath
     blockLoading: true
+    printErrors: false
+  }
+
+  FileView {
+    id: writer
+    path: disk.path
+    preload: false
+    blockWrites: true
     printErrors: false
   }
 

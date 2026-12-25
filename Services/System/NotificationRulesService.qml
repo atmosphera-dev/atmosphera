@@ -19,29 +19,43 @@ Singleton {
                         })
   readonly property var rules: NotificationRules.applyEdits(_state.file, _state.edits)
 
+  property var _reading: null
   property var _saving: null
   property bool saveFailed: false
   readonly property bool saving: _saving !== null
 
+  // Only watches. Each read and each save is an object of its own, so what an
+  // older one finds cannot replace what a newer one settled.
   property FileView rulesFileView: FileView {
     id: rulesFileView
     path: root.rulesFilePath
+    preload: false
     watchChanges: true
     printErrors: false
 
-    onFileChanged: root.reloadFile()
-    onLoaded: root.applyFile(rulesFileView.text())
-    onLoadFailed: function (error) {
-      if (error === FileViewError.FileNotFound)
-        root.applyRules([]);
-      else
-        Logger.w("NotificationRulesService", "Could not read rules; keeping the current ones:", FileViewError.toString(error));
+    onFileChanged: {
+      rulesFileView.reload();
+      root.reloadFile();
     }
   }
 
-  // Reads the file, writes the pending edits onto it and reads it back: a
-  // FileView reports a failed final rename as saved. New views for each save,
-  // because a view skips text equal to its last attempt, even a failed one.
+  Component.onCompleted: reloadFile()
+
+  Component {
+    id: readComponent
+    FileView {
+      id: read
+      path: root.rulesFilePath
+      printErrors: false
+      onLoaded: root.finishRead(read, text(), "")
+      onLoadFailed: function (error) {
+        root.finishRead(read, null, error === FileViewError.FileNotFound ? "" : FileViewError.toString(error));
+      }
+    }
+  }
+
+  // Writes the pending edits onto the file and reads it back: a FileView
+  // reports a failed final rename as saved.
   Component {
     id: saveComponent
     Scope {
@@ -49,15 +63,27 @@ Singleton {
       property int editCount: 0
       property string bytes: ""
 
+      // The text is null for a missing file, the only one to start from nothing.
+      // Another program can still write between the last read and the rename;
+      // only a lock that every editor respects could close that moment. (0.15.8
+      // always overwrote the whole file from memory.)
       function write(text) {
-        const current = text.trim() ? NotificationRules.parseRules(text) : [];
-        if (!current) {
-          root.finishSave(save, "the file is not valid JSON");
-          return;
+        for (let round = 0; round < 3; round++) {
+          const current = text === null ? [] : NotificationRules.parseRules(text);
+          if (!current) {
+            root.finishSave(save, "the file holds no readable rules");
+            return;
+          }
+          editCount = root._state.edits.length;
+          bytes = NotificationRules.serialize(NotificationRules.applyEdits(current, root._state.edits));
+          const latest = recheck.read();
+          if (latest === text) {
+            writer.setText(bytes);
+            return;
+          }
+          text = latest;
         }
-        editCount = root._state.edits.length;
-        bytes = NotificationRules.serialize(NotificationRules.applyEdits(current, root._state.edits));
-        writer.setText(bytes);
+        root.finishSave(save, "the file keeps changing");
       }
 
       FileView {
@@ -66,9 +92,31 @@ Singleton {
         onLoaded: save.write(text())
         onLoadFailed: function (error) {
           if (error === FileViewError.FileNotFound)
-            save.write("");
+            save.write(null);
           else
             root.finishSave(save, FileViewError.toString(error));
+        }
+      }
+      FileView {
+        id: recheck
+        property int failure: FileViewError.Success
+        path: root.rulesFilePath
+        preload: false
+        blockAllReads: true
+        printErrors: false
+        onLoadFailed: function (error) {
+          failure = error;
+        }
+
+        // Blocks, so that nothing runs between this and the write. The text,
+        // null for a missing file, undefined for one that cannot be read.
+        function read() {
+          failure = FileViewError.Success;
+          reload();
+          const found = text();
+          if (failure === FileViewError.Success)
+            return found;
+          return failure === FileViewError.FileNotFound ? null : undefined;
         }
       }
       FileView {
@@ -95,9 +143,29 @@ Singleton {
   function init() {
   }
 
+  function dropRead() {
+    _reading?.destroy();
+    _reading = null;
+  }
+
+  // A save reads for itself, and is followed by a new read.
   function reloadFile() {
+    dropRead();
     if (!saving)
-      rulesFileView.reload();
+      _reading = readComponent.createObject(root);
+  }
+
+  // The text is null for a missing file.
+  function finishRead(read, text, error) {
+    if (read !== _reading)
+      return;
+    dropRead();
+    if (error)
+      Logger.w("NotificationRulesService", "Could not read rules; keeping the current ones:", error);
+    else if (text === null)
+      applyRules([]);
+    else
+      applyFile(text);
   }
 
   function applyFile(text) {
@@ -109,14 +177,13 @@ Singleton {
   }
 
   function applyRules(loaded) {
-    if (!saving)
-      _state = {
-        file: loaded,
-        edits: _state.edits
-      };
+    _state = {
+      file: loaded,
+      edits: _state.edits
+    };
   }
 
-  // The target is a row of NotificationRules.rows(rules), or null for a new rule.
+  // The target is the rule as it was shown, or null for a new one.
   function setRule(target, fields) {
     record(NotificationRules.editOf(rules, target, fields));
   }
@@ -137,8 +204,10 @@ Singleton {
 
   // Also the retry. Edits made while one save runs are saved after it.
   function save() {
-    if (!saving)
-      _saving = saveComponent.createObject(root);
+    if (saving)
+      return;
+    dropRead();
+    _saving = saveComponent.createObject(root);
   }
 
   function finishSave(save, error) {

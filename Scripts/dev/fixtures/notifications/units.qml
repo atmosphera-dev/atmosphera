@@ -79,48 +79,43 @@ ShellRoot {
     action: "hide",
     pattern: "a"
   }), true, "field order does not make another rule");
-    equal(Rules.rows(rules("aba")).map(row => row.occurrence), [0, 0, 1], "equal rules are counted");
-    const second = Rules.identify(rules("aba"), 2);
-    equal([rules("aba"), rules("baa"), rules("ab"), []].map(list => Rules.indexOf(list, second)), [2, 2, -1, -1], "a rule is found where it is now, or not at all");
+    equal([letters(Rules.distinct(rules("abab"))), letters(Rules.parseRules(Rules.serialize(rules("aab"))))], ["ab", "ab"], "identical rules are one, where the first stands");
+    equal([rules("ab"), rules("ba"), rules("b"), []].map(list => Rules.indexOf(list, rules("a")[0])), [0, 1, -1, -1], "a rule is found where it is now, or not at all");
     equal(Rules.indexOf(rules("a"), null), -1, "a new rule has no place yet");
+    equal([Rules.parseRules(" \n"), Rules.parseRules("")], [null, null], "a blank file holds no readable rules");
     equal(Rules.parseRules(Rules.serialize(rules("ab"))), rules("ab"), "saved rules read back");
   }
 
     function testRuleEdits() {
-    const row = (list, index) => Rules.identify(rules(list), index);
-    const change = (list, target, pattern) => Rules.editOf(rules(list), target, pattern && {
-    pattern: pattern
+    const rule = letter => rules(letter)[0] ?? null;
+    // "ax" turns a into x, " x" adds x and "a " removes a.
+    const edit = text => ({
+    from: rule(text[0].trim()),
+    to: rule(text[1].trim())
   });
-    const saved = (file, ...edits) => letters(Rules.applyEdits(rules(file), edits));
-    const edit = change("ab", row("ab", 0), "x");
-    equal([saved("ab", edit), saved("ba", edit), saved("cab", edit)], ["xb", "bx", "cxb"], "a change follows its rule");
-    equal([saved("b", edit), saved("bx", edit)], ["bx", "bx"], "a change of a missing rule is added once");
-    const removal = change("ab", row("ab", 0), null);
-    equal([saved("ab", removal), saved("ba", removal), saved("b", removal)], ["b", "b", "b"], "a removal takes its own rule or nothing");
-    equal(change("b", row("ab", 0), null), null, "removing a missing rule is no edit");
-    equal(saved("b", change("b", row("ab", 0), "x")), "bx", "changing a missing rule adds it");
-    equal([saved("ab", change("ab", null, "x")), saved("cd", change("ab", null, "x"))], ["abx", "cdx"], "a new rule goes to the end");
-    equal(saved("aa", change("aa", row("aa", 1), "x")), "ax", "the second of two equal rules is changed");
-    const again = change("xb", row("xb", 0), "y");
-    equal([saved("ab", edit, again), saved("b", edit, again)], ["yb", "by"], "only the last of successive changes counts");
-    const added = change("a", null, "x");
-    equal(saved("ax", added, change("ax", row("ax", 1), null)), "ax", "adding and removing a rule leaves an equal one in the file");
-    equal(Rules.editOf([
-    {
+    const saved = (file, ...edits) => letters(Rules.applyEdits(rules(file), edits.map(edit)));
+    equal([saved("ab", "ax"), saved("ba", "ax"), saved("cab", "ax")], ["xb", "bx", "cxb"], "a change follows its rule");
+    equal([saved("b", "ax"), saved("bx", "ax")], ["bx", "bx"], "a change of a missing rule adds the new one once");
+    equal([saved("ab", "ab"), saved("bca", "ab"), saved("ab", "aa")], ["b", "bc", "ab"], "a change into a rule that is there leaves one");
+    equal([saved("ab", "a "), saved("ba", "a "), saved("b", "a ")], ["b", "b", "b"], "a removal takes its own rule or nothing");
+    equal([saved("ab", " x"), saved("ax", " x")], ["abx", "ax"], "a new rule goes to the end, once");
+    equal(["ax", "ab", "a ", " x", " a"].map(text => saved("abc", text) === saved("abc", text, text)), [true, true, true, true, true], "an edit applied twice is applied once");
+    equal([saved("ab", "ax", "xy"), saved("b", "ax", "xy"), saved("yb", "ax", "xy")], ["yb", "by", "yb"], "successive changes leave the last one");
+    equal([saved("ab", "ab", "bc"), saved("b", "ax", "x ")], ["c", "b"], "successive edits leave no rule the user did not see");
+    const known = {
     pattern: "a",
     note: "mine"
-  }
-    ], Rules.identify([
-    {
-    pattern: "a",
-    note: "mine"
-  }
-    ], 0), {
+  };
+    equal(Rules.editOf([known], known, {
     pattern: "b"
-  }).to, {
+  }), {
+    from: known,
+    to: {
     pattern: "b",
     note: "mine"
+  }
   }, "fields the page does not know stay");
+    equal(Rules.editOf(rules("b"), rule("a"), null), null, "removing a missing rule is no edit");
   }
 
     function testAvailableArea() {

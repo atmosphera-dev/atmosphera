@@ -17,11 +17,11 @@ ColumnLayout {
     parent: Overlay.overlay
   }
 
-  // The target is the row that was opened, or null for a new rule.
+  // The target is the rule that was opened, or null for a new one.
   function openEdit(target) {
     editPopup.editIndex = NotificationRules.indexOf(NotificationRulesService.rules, target);
-    editPopup.patternValue = target?.rule.pattern || "";
-    editPopup.actionValue = target?.rule.action || "block";
+    editPopup.patternValue = target?.pattern || "";
+    editPopup.actionValue = target?.action || "block";
 
     try {
       editPopup.saved.disconnect(editPopup._savedSlot);
@@ -71,14 +71,14 @@ ColumnLayout {
   }
 
   Repeater {
-    model: NotificationRules.rows(NotificationRulesService.rules)
+    model: NotificationRulesService.rules
 
     delegate: RowLayout {
       id: entryDelegate
       required property var modelData
 
-      property string pattern: modelData.rule.pattern || ""
-      property string action: modelData.rule.action || "block"
+      property string pattern: modelData.pattern || ""
+      property string action: modelData.action || "block"
       property bool isRegex: pattern.length >= 3 && pattern.startsWith("/") && pattern.endsWith("/")
 
       spacing: Style.marginM

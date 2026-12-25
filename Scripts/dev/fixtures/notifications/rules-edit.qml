@@ -43,6 +43,12 @@ ShellRoot {
     probe.check(page.inUse() === "beta" && !NotificationRulesService.saving, "deleting a row whose rule is gone removes nothing: " + page.inUse());
   }
 
+  function deleteCopies() {
+    probe.check(page.inUse() === "alpha,beta", "identical rules are one: " + page.inUse());
+    page.deleteButton("alpha").clicked();
+    probe.check(page.inUse() === "beta", "deleting a rule deletes its copies: " + page.inUse());
+  }
+
   function plan() {
     const steps = [];
     function step(name, ready, act) {
@@ -74,6 +80,9 @@ ShellRoot {
     step("its removal", () => page.settled, () => probe.check(page.onDisk() === "beta", "the file loses that rule only"));
     start([alpha, beta]);
     step("a gone row", () => true, deleteGoneRow);
+    step("a list with copies", () => page.settled, () => page.replaceFile([alpha, beta, alpha]));
+    step("the copies loaded", () => page.settled && page.inUse().startsWith("alpha,beta"), deleteCopies);
+    step("the deleted copies", () => page.settled, () => probe.check(page.onDisk() === "beta", "the file loses every copy: " + page.onDisk()));
     return steps;
   }
 
