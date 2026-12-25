@@ -23,6 +23,7 @@ Commons/Style.qml
 Commons/Time.qml
 Helpers/ActivationKey.js
 Helpers/AsyncLease.js
+Helpers/BatteryWarnings.js
 Helpers/BluetoothUtils.js
 Helpers/BusLease.qml
 Helpers/ColorsConvert.js
@@ -31,6 +32,7 @@ Helpers/DemandLease.qml
 Helpers/DemandRegistry.js
 Helpers/DisplayRecords.js
 Helpers/I18nState.js
+Helpers/HostLogo.js
 Helpers/ImageBytes.js
 Helpers/ImageTextSources.js
 Helpers/ImageTypes.js

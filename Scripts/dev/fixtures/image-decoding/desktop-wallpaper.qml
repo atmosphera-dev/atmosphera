@@ -36,7 +36,9 @@ ShellRoot {
   readonly property string pluginRoot: Quickshell.env("IMAGE_DESKTOP_ROOT")
   property var snapshots: []
   property var completions: []
+  property var reopenedOverviews: []
   property var afterCapture: null
+  property var afterReopen: null
   QtObject {
     id: niriFixture
     readonly property bool ready: true
@@ -141,6 +143,23 @@ function finishAfterTeardown() {
   background.active = false;
   overviewLoader.active = false;
 }
+// A new overview surface, while the desktop stays as it is.
+function reopenOverview(next) {
+  const name = snapshots[snapshots.length - 1].name;
+  const announced = completions.length;
+  overviewLoader.active = false;
+  overviewLoader.active = true;
+  root.phase = 9;
+  root.afterReopen = function () {
+    reopenedOverviews.push({
+                             name: name,
+                             path: overview().wallpaper,
+                             announcements: completions.length - announced
+                           });
+    grab(visual(overview()), name + "-reopened-overview");
+    root.afterCapture = next;
+  };
+}
 function requestTransition() {
   Settings.data.wallpaper.transitionType = [transitions[transitionIndex]];
   request(inputs + "/frame-" + (transitionIndex % 2 + 1) + ".png");
@@ -185,6 +204,7 @@ function finish() {
   console.log("IMAGE_BASELINE|" + JSON.stringify({
                                                    snapshots: root.snapshots,
                                                    completions: root.completions,
+                                                   reopenedOverviews: root.reopenedOverviews,
                                                    starts: root.animationStarts,
                                                    startupPresentation: root.startupPresentation,
                                                    fadeCompletionCount: root.fadeCompletionCount,
@@ -353,10 +373,14 @@ function advance() {
     };
   } else if (root.phase === 3 && root.settled()) {
     root.snapshot("newest");
-    root.afterCapture = function () {
+    root.afterCapture = () => root.reopenOverview(() => {
       root.phase = 4;
       root.requestTransition();
-    };
+    });
+  } else if (root.phase === 9 && root.overview() && root.overviewMatches(root.acknowledgment())) {
+    const next = root.afterReopen;
+    root.phase = 10;
+    next();
   } else if (root.phase === 4 && root.settled()) {
     root.snapshot(root.transitions[root.transitionIndex]);
     root.afterCapture = function () {
@@ -377,10 +401,10 @@ function advance() {
     };
   } else if (root.phase === 5 && root.settled()) {
     root.snapshot("solid");
-    root.afterCapture = function () {
+    root.afterCapture = () => root.reopenOverview(() => {
       root.phase = 6;
       root.request(root.inputs + "/Missing.webp");
-    };
+    });
   } else if (root.phase === 6 && root.failed()) {
     root.snapshot("solid-invalid");
     root.afterCapture = root.finishAfterTeardown;
