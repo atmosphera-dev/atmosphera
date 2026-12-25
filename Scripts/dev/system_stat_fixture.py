@@ -41,7 +41,8 @@ def system_stats(test):
         fixture.copy('Services/Locker/LockObservationService.qml')
     fixture.write('Services/Locker/LockOwnerService.qml', singleton('property bool secure: false\nproperty string state: "unlocked"'))
     fixture.write('Services/Locker/LockerService.qml', singleton(
-        'property string observedSession: "3"\nproperty bool observedSessionEnded: false\nproperty var lockedHint: false'))
+        'property string observedSession: "3"\nproperty bool observedSessionEnded: false\nproperty var lockedHint: false\n'
+        'property var lockedHintSample: ({locked: false, witnessed: false})'))
     fixture.write('Services/Compositor/NiriIpcStatus.qml', singleton('property bool isNiriSession: true'))
     fixture.write('Services/UI/PanelService.qml', singleton('property var lockScreen: null'))
     fixture.write('Services/UI/ToastService.qml', singleton('''property var warnings: []
