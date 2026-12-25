@@ -19,6 +19,10 @@ Singleton {
                         })
   readonly property var rules: NotificationRules.applyEdits(_state.file, _state.edits)
 
+  // The last write whose read back failed, with the number of edits it holds.
+  // Finding exactly these bytes later proves that it did succeed.
+  property var _unconfirmed: null
+
   property var _reading: null
   property var _saving: null
   property bool saveFailed: false
@@ -62,6 +66,7 @@ Singleton {
       id: save
       property int editCount: 0
       property string bytes: ""
+      property bool written: false
 
       // The text is null for a missing file, the only one to start from nothing.
       // Another program can still write between the last read and the rename;
@@ -72,6 +77,11 @@ Singleton {
           const current = text === null ? [] : NotificationRules.parseRules(text);
           if (!current) {
             root.finishSave(save, "the file holds no readable rules");
+            return;
+          }
+          if (root.confirmWrite(text) && !root._state.edits.length) {
+            bytes = text;
+            root.finishSave(save, "");
             return;
           }
           editCount = root._state.edits.length;
@@ -124,7 +134,10 @@ Singleton {
         path: root.rulesFilePath
         preload: false
         printErrors: false
-        onSaved: reader.path = root.rulesFilePath
+        onSaved: {
+          save.written = true;
+          reader.path = root.rulesFilePath;
+        }
         onSaveFailed: function (error) {
           root.finishSave(save, FileViewError.toString(error));
         }
@@ -168,7 +181,24 @@ Singleton {
       applyFile(text);
   }
 
+  // Whether the text is the unconfirmed write. Its edits are then in the file
+  // and must not be replayed: several of them could reorder the rules.
+  function confirmWrite(text) {
+    if (!_unconfirmed || text !== _unconfirmed.bytes)
+      return false;
+    _state = {
+      file: NotificationRules.parseRules(text),
+      edits: _state.edits.slice(_unconfirmed.editCount)
+    };
+    _unconfirmed = null;
+    if (!saving && !_state.edits.length)
+      saveFailed = false;
+    return true;
+  }
+
   function applyFile(text) {
+    if (confirmWrite(text))
+      return;
     const loaded = NotificationRules.parseRules(text);
     if (loaded)
       applyRules(loaded);
@@ -215,13 +245,20 @@ Singleton {
       return;
     const later = _state.edits.slice(save.editCount);
     const more = save.editCount > 0 && later.length > 0;
-    if (error)
+    if (error) {
       Logger.w("NotificationRulesService", "Could not save rules:", error);
-    else
+      if (save.written)
+        _unconfirmed = {
+          bytes: save.bytes,
+          editCount: save.editCount
+        };
+    } else {
       _state = {
         file: NotificationRules.parseRules(save.bytes),
         edits: later
       };
+      _unconfirmed = null;
+    }
     _saving = null;
     save.destroy();
     if (more) {

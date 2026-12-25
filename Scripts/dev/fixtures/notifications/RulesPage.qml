@@ -69,7 +69,11 @@ Item {
   // Before this returns, unlike sh. A view skips text equal to its last, so
   // each one ends differently.
   function writeNow(rules) {
-    writer.setText(fileText(rules) + " ".repeat(++root.writes));
+    writeText(fileText(rules) + " ".repeat(++root.writes));
+  }
+
+  function writeText(text) {
+    writer.setText(text);
   }
 
   // Runs in the save between reading the file and writing it, each time the
