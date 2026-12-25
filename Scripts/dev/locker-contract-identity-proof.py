@@ -2,12 +2,12 @@
 """Guest-only real private-bus owner replacement controls, without native locks."""
 import argparse
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 
+from fixture_profile import without_shell_overrides
 from locker_test_support import require_guest
 
 
@@ -141,7 +141,7 @@ def driver(shell, scenario, work):
     loop = GLib.MainLoop()
     with (work / (scenario + '.log')).open('w') as log:
         child = subprocess.Popen(['qs', '-p', str(shell), '--no-color'], stdout=log, stderr=log,
-            env=dict(os.environ, LOCKER_REVIEW_CASE=scenario, QT_QPA_PLATFORM='offscreen'))
+            env=dict(without_shell_overrides(), LOCKER_REVIEW_CASE=scenario, QT_QPA_PLATFORM='offscreen'))
         def check():
             if child.poll() is not None:
                 loop.quit()

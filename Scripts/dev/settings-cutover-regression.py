@@ -8,9 +8,10 @@ import argparse
 import base64
 import hashlib
 import json
-import os
 from pathlib import Path
 import subprocess
+
+from fixture_profile import without_shell_overrides
 
 
 def main():
@@ -74,7 +75,7 @@ def main():
                 else:
                     foreign['keybinds'] = parent
             put(directory/'foreign.json', foreign)
-            env = dict(os.environ, I5_REBASE_DIR=str(directory), I5_REBASE_CASE=name, QML_DISABLE_DISK_CACHE='1')
+            env = dict(without_shell_overrides(), I5_REBASE_DIR=str(directory), I5_REBASE_CASE=name, QML_DISABLE_DISK_CACHE='1')
             for mode in (['save'] if negative else ['save', 'restart']):
                 env['I4_VERIFY'] = '1' if mode == 'restart' else '0'
                 result = subprocess.run(['timeout','25','qs','-p',str(probe),'--no-color'], env=env,

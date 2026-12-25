@@ -9,6 +9,7 @@ import subprocess
 import time
 
 import action_catalog
+from fixture_profile import without_shell_overrides
 from workspace_guard import check_execution_paths
 
 
@@ -39,7 +40,7 @@ def main():
         'IpcHandler { target: "signatureProof"\nfunction ready(): bool { return true; }\n'
         'function finish(): void { Qt.quit(); }\n' + functions + '\n} }\n')
     handlers = action_catalog.ipc_handlers(shell, action_catalog.load_lexer(source))
-    env = dict(os.environ, QT_QPA_PLATFORM='offscreen')
+    env = dict(without_shell_overrides(), QT_QPA_PLATFORM='offscreen')
     def call(method, values=()):
         return subprocess.run(['qs', 'ipc', '-p', str(shell), 'call', 'signatureProof', method, *values],
             env=env, text=True, capture_output=True, timeout=5)

@@ -8,6 +8,8 @@ import tempfile
 import shutil
 import subprocess
 
+from fixture_profile import without_shell_overrides
+
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('schema', Path(__file__).with_name('build-settings-schema.py'))
 module = importlib.util.module_from_spec(spec)
@@ -150,7 +152,7 @@ def main():
             stream.write(fixture.replace('"../../../Helpers/SettingsDefaults.js"','"Helpers/SettingsDefaults.js"'))
         try:
             result = subprocess.run(['timeout','20','qs','-p',str(probe),'--no-color'],
-                                    capture_output=True,text=True,timeout=25)
+                                    env=without_shell_overrides(),capture_output=True,text=True,timeout=25)
             print(result.stdout+result.stderr)
             assert result.returncode==0 and 'SETTINGS_SCHEMA_QML: PASS' in result.stdout+result.stderr
         finally:

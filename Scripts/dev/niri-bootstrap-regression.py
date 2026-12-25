@@ -13,7 +13,7 @@ import shutil
 import subprocess
 import tempfile
 
-from fixture_profile import isolated_profile
+from fixture_profile import isolated_profile, without_shell_overrides
 from workspace_guard import require_disk_backed_paths
 
 
@@ -169,7 +169,7 @@ QtObject {
 ''')
     write('Niri/qmldir', '\n'.join(['module Niri'] + [f'singleton {name} 1.0 {name}.qml' for name in ['NiriEvents', 'NiriState', 'NiriRequests', 'NiriConnection', 'NiriActions']]) + '\n')
     write('shell.qml', (Path(__file__).parent / 'fixtures/niri-canonical-state.qml.in').read_text())
-    env = dict(os.environ, QT_QPA_PLATFORM='offscreen', QML_IMPORT_PATH=str(tree), QML2_IMPORT_PATH=str(tree))
+    env = dict(without_shell_overrides(), QT_QPA_PLATFORM='offscreen', QML_IMPORT_PATH=str(tree), QML2_IMPORT_PATH=str(tree))
     with (output / 'shell.log').open('x') as log:
         result = subprocess.run(['timeout', '--kill-after=3', '35', 'qs', '-p', str(tree), '--no-color'],
                                 env=env, cwd=tree, stdout=log, stderr=subprocess.STDOUT, timeout=40)

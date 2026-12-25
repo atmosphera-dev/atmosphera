@@ -3,10 +3,11 @@
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
+
+from fixture_profile import without_shell_overrides
 
 
 def main():
@@ -42,7 +43,7 @@ def main():
             target.write_bytes(original)
             before = target.stat()
             for leg in (('write',) if name == 'negative-write' else ('open-cancel-clean-save', 'cold-open-cancel-clean-save')):
-                env = dict(os.environ, TMPDIR='/home/tester/Projects/atcq/tmp', QML_DISABLE_DISK_CACHE='1',
+                env = dict(without_shell_overrides(), TMPDIR='/home/tester/Projects/atcq/tmp', QML_DISABLE_DISK_CACHE='1',
                            ATMOSPHERA_CONFIG_DIR=str(config), ATMOSPHERA_CACHE_DIR=str(root/'cache'),
                            ATMOSPHERA_STATE_DIR=str(root/'state'), I5_CALIBRE_MANIFEST=(plugin/'manifest.json').read_text(),
                            I5_CALIBRE_NEGATIVE='1' if name == 'negative-write' else '0')

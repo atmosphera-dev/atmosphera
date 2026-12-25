@@ -12,6 +12,8 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+from fixture_profile import without_shell_overrides
+
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location('lease_consumer_units', ROOT / 'Scripts/dev/lease-consumer-units.py')
@@ -123,7 +125,7 @@ def units():
     runner = shutil.which('qmltestrunner') or '/usr/lib/qt6/bin/qmltestrunner'
     for name in ('tst_radio_state.qml', 'tst_rfkill_queue.qml'):
         subprocess.run([runner, '-input', str(ROOT / 'Scripts/dev/fixtures' / name)], check=True,
-                       env=dict(os.environ, QT_QPA_PLATFORM='offscreen'), timeout=60)
+                       env=dict(without_shell_overrides(), QT_QPA_PLATFORM='offscreen'), timeout=60)
 
 
 def enum_uses(root=ROOT):
@@ -144,7 +146,7 @@ def unknown_enums(names):
         shell.write_text('import QtQuick\nimport Quickshell\nimport Quickshell.Bluetooth\nScope {\n  Component.onCompleted: {\n'
                          f'{lines}\n    console.info("ENUMS CHECKED");\n    Qt.callLater(Qt.quit);\n  }}\n}}\n')
         result = subprocess.run(['qs', '--no-color', '-p', str(shell)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                text=True, timeout=20, env=dict(os.environ, QT_QPA_PLATFORM='offscreen'))
+                                text=True, timeout=20, env=dict(without_shell_overrides(), QT_QPA_PLATFORM='offscreen'))
     assert 'ENUMS CHECKED' in result.stdout, result.stdout
     return re.findall(r'UNKNOWN (\S+)', result.stdout)
 

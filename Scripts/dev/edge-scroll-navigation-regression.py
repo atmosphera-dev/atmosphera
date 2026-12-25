@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+from fixture_profile import without_shell_overrides
 from workspace_guard import require_disk_backed_paths
 
 QML = r'''
@@ -75,7 +76,7 @@ if __name__ == '__main__':
     with tempfile.NamedTemporaryFile(mode='w', suffix='.qml', prefix='edge-navigation-', dir=root) as fixture:
         fixture.write(QML); fixture.flush()
         result = subprocess.run(['qs','-p',fixture.name,'--no-color'], capture_output=True, text=True,
-                                timeout=60, env=dict(os.environ, QT_QPA_PLATFORM='wayland'))
+                                timeout=60, env=dict(without_shell_overrides(), QT_QPA_PLATFORM='wayland'))
     text=result.stdout+result.stderr
     print(text)
     assert result.returncode==0 and 'EDGE_SCROLL_NAVIGATION: PASS' in text

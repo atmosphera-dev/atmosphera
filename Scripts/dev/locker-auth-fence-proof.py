@@ -2,11 +2,11 @@
 """Actual LockClient retry boundary with controlled receipts, not PAM evidence."""
 import argparse
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
 
+from fixture_profile import without_shell_overrides
 from locker_test_support import require_guest
 
 
@@ -80,7 +80,7 @@ def main():
     (shell / 'shell.qml').write_text(ROOT)
     results = []
     for scenario in ('transient', 'persistent'):
-        process = subprocess.run(['qs', '-p', str(shell), '--no-color'], env=dict(os.environ,
+        process = subprocess.run(['qs', '-p', str(shell), '--no-color'], env=dict(without_shell_overrides(),
             LOCKER_REVIEW_CASE=scenario, QT_QPA_PLATFORM='offscreen', ATMOSPHERA_LOCK_SESSION='fixture',
             ATMOSPHERA_LOCK_GENERATION='g', ATMOSPHERA_LOCK_ROLE='emergency', ATMOSPHERA_LOCK_ADAPTER='controlled'),
             capture_output=True, text=True, timeout=10)

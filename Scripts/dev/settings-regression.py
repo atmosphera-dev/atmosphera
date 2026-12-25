@@ -31,6 +31,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from fixture_profile import without_shell_overrides
 from fixture_resources import require_success
 from guest_profile import activate_profile, current_profile, profile_argument
 
@@ -68,7 +69,7 @@ def discover_session_env():
 
 
 def case_env(session, case_dir):
-    env = dict(os.environ)
+    env = without_shell_overrides()
     env.update(session)
     env.update({
         "ATMOSPHERA_CONFIG_DIR": str(case_dir / "config"),

@@ -12,6 +12,7 @@ import gi
 gi.require_version('Gio', '2.0')
 from gi.repository import Gio, GLib
 
+from fixture_profile import without_shell_overrides
 from session_ownership_support import environment, report, stage
 
 
@@ -71,7 +72,7 @@ class Shell:
     def __enter__(self):
         self.log = (self.work / 'qs.log').open('w+')
         self.child = subprocess.Popen(['qs', '-p', str(self.work / 'shell/shell.qml'), '--no-color'], stdout=self.log,
-                                      stderr=subprocess.STDOUT)
+                                      stderr=subprocess.STDOUT, env=without_shell_overrides())
         started = wait(lambda: call(self.control, DBUS, '/org/freedesktop/DBus', DBUS, 'NameHasOwner',
                                     GLib.Variant('(s)', (FIXTURE,))) == (True,), 30)
         if not started:

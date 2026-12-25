@@ -1,14 +1,15 @@
 """Sample dev input through the same installed image owner as the shell."""
-import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 
+from fixture_profile import without_shell_overrides
+
 
 def sample_rgba(source, path):
-    env = dict(os.environ, ATMO_SAMPLE_SOURCE=path.resolve().as_uri(), QT_QPA_PLATFORM='offscreen')
+    env = dict(without_shell_overrides(), ATMO_SAMPLE_SOURCE=path.resolve().as_uri(), QT_QPA_PLATFORM='offscreen')
     # Quickshell restricts relative imports to the selected configuration
     # directory. Stage just the fixture and its production byte encoder.
     with tempfile.TemporaryDirectory(prefix='atmo-sample-', dir=env.get('TMPDIR')) as work:

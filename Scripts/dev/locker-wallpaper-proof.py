@@ -3,10 +3,10 @@
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import subprocess
 
+from fixture_profile import without_shell_overrides
 from locker_imports import unresolved_imports
 from locker_test_support import require_guest, run, wait_for
 
@@ -32,7 +32,7 @@ def main():
     entry = source / '.locker-wallpaper-proof.qml'
     cache = work / 'wallpapers.json'
     cache.write_text(json.dumps({'wallpapers': {}, 'defaultWallpaper': '/first.png'}))
-    environment = dict(os.environ, LOCKER_WALLPAPER_CACHE=str(cache))
+    environment = dict(without_shell_overrides(), LOCKER_WALLPAPER_CACHE=str(cache))
     created = False
     process = None
     journal = (work / 'journal.txt').open('w')

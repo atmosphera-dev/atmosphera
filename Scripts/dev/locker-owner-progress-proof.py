@@ -2,11 +2,11 @@
 """Actual QML-owner progress under refused auxiliary receipts, not native auth."""
 import argparse
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
 
+from fixture_profile import without_shell_overrides
 from locker_test_support import require_guest
 
 
@@ -164,7 +164,7 @@ def main():
     for scenario in ('settings', 'settings-ready', 'settings-secure', 'prehook', 'lockhook', 'note', 'intent', 'contract-persist',
                      'query-inflight', 'accepted-unlock-retry', 'sleep-refusal', 'sleep-newer'):
         process = subprocess.run(['qs', '-p', str(shell), '--no-color'],
-            env=dict(os.environ, LOCKER_REVIEW_CASE=scenario, QT_QPA_PLATFORM='offscreen'),
+            env=dict(without_shell_overrides(), LOCKER_REVIEW_CASE=scenario, QT_QPA_PLATFORM='offscreen'),
             check=False, text=True, capture_output=True, timeout=15)
         log = process.stdout + process.stderr
         (work / (scenario + '.log')).write_text(log)

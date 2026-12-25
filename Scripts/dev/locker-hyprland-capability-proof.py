@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import time
 
+from fixture_profile import without_shell_overrides
 from locker_test_support import (compositor_locked, compositor_transitions, hypr_option as option, manage, require_guest,
     restore_hypr_option as restore_option, run, set_hypr_option as set_option, wait_for)
 
@@ -43,8 +44,8 @@ def main():
     assert original['int'] == 0, 'capability proof starts from restore disabled'
     stage = work / 'stage'
     run(['bash', '-eu', '-c', 'source "$1/packaging/aur/package.sh"; package', 'stage', str(source)],
-        env=dict(os.environ, srcdir=str(source.parent), _gitname=source.name, pkgdir=str(stage), pkgver='0.9.3'), timeout=60)
-    environment = dict(os.environ, XDG_CONFIG_DIRS=str(stage / 'etc/xdg') + ':/etc/xdg', WAYLAND_DEBUG='client',
+        env=dict(without_shell_overrides(), srcdir=str(source.parent), _gitname=source.name, pkgdir=str(stage), pkgver='0.9.3'), timeout=60)
+    environment = dict(without_shell_overrides(), XDG_CONFIG_DIRS=str(stage / 'etc/xdg') + ':/etc/xdg', WAYLAND_DEBUG='client',
         ATMOSPHERA_CACHE_DIR=str(work / 'cache'), ATMOSPHERA_STATE_DIR=str(work / 'state'))
     for key in ('ATMOSPHERA_LOCK_SESSION', 'ATMOSPHERA_LOCK_GENERATION', 'ATMOSPHERA_LOCK_ROLE', 'ATMOSPHERA_LOCK_ADAPTER'):
         environment.pop(key, None)

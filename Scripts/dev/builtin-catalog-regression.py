@@ -22,12 +22,12 @@ The Built-in catalog must not advertise the already-retired, payload-less
 import argparse
 import glob
 import json
-import os
 import shutil
 import sys
 import time
 from pathlib import Path
 
+from fixture_profile import without_shell_overrides
 from fixture_resources import run_probe
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -124,7 +124,7 @@ def case_vm(source, output, failures):
     (case_dir / "config").mkdir(parents=True)
     (case_dir / "cache").mkdir(parents=True)
 
-    env = dict(os.environ)
+    env = without_shell_overrides()
     env.update({
         "XDG_RUNTIME_DIR": "/run/user/1000",
         "WAYLAND_DISPLAY": "wayland-1",

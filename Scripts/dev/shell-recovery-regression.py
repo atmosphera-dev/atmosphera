@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 
+from fixture_profile import without_shell_overrides
 from qml_probe import inject_probe, probe_owner_path
 BACKEND = "org.freedesktop.impl.portal.desktop.atmosphera"
 OBSERVER = '''
@@ -117,7 +118,7 @@ def main():
     if not args.inside:
         args.work.mkdir(parents=True, exist_ok=False)
         (args.work / "tmp").mkdir()
-        env = dict(os.environ, TMPDIR=str(args.work / "tmp"))
+        env = dict(without_shell_overrides(), TMPDIR=str(args.work / "tmp"))
         subprocess.run(["timeout", "--kill-after=60", "200", sys.executable, "-B", __file__, *sys.argv[1:], "--inside"], env=env, check=True, timeout=265)
         return
     root = args.work.resolve()
@@ -146,7 +147,7 @@ def main():
     (root / "config/fcitx5/profile").write_text("[Groups/0]\nName=Default\nDefault Layout=us\nDefaultIM=keyboard-us\n\n[Groups/0/Items/0]\nName=keyboard-us\nLayout=\n\n[Groups/0/Items/1]\nName=keyboard-ru\nLayout=\n\n[GroupOrder]\n0=Default\n")
     fixture = root / "chosen/Chosen.txt"
     fixture.write_text("Recovery consumer fixture\n")
-    env = dict(os.environ, XDG_CONFIG_HOME=str(root / "config"), XDG_CACHE_HOME=str(root / "cache"), XDG_DATA_HOME=str(root / "data"), XDG_STATE_HOME=str(root / "state"),
+    env = dict(without_shell_overrides(), XDG_CONFIG_HOME=str(root / "config"), XDG_CACHE_HOME=str(root / "cache"), XDG_DATA_HOME=str(root / "data"), XDG_STATE_HOME=str(root / "state"),
                XDG_CURRENT_DESKTOP="niri", PATH=str(cli.parent) + ":" + os.environ["PATH"], QT_IM_MODULE="fcitx", ATMOSPHERA_DEBUG="0", TMPDIR=str(root / "tmp"), YDOTOOL_SOCKET=str(root / "ydotool.sock"))
     children, logs, cases, shell_fds = [], [], [], {}
     def command(argv, check=True, seconds=12):

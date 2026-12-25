@@ -17,6 +17,8 @@ import unittest
 from runpy import run_path
 from unittest.mock import patch
 
+from fixture_profile import without_shell_overrides
+
 
 SOURCE = Path(__file__).resolve().parents[1] / 'python/src/inputmethod'
 PROJECT = SOURCE.parents[3]
@@ -37,7 +39,7 @@ class WatcherRegression(unittest.TestCase):
 
     def start(self, socket_path=None):
         command = [sys.executable, '-B', SOURCE / 'watch-binds.py']
-        env = os.environ.copy()
+        env = without_shell_overrides()
         if socket_path:
             command.append('--hypr')
             env.update(XDG_RUNTIME_DIR=str(self.root), HYPRLAND_INSTANCE_SIGNATURE='test')
@@ -235,7 +237,7 @@ class ShellRegression(unittest.TestCase):
             'esac\n'
             'exec /usr/bin/python3 "$@"\n')
         python.chmod(0o700)
-        env = dict(os.environ, SCAN_LOG=str(scans), PATH=f'{root}/bin:{os.environ["PATH"]}',
+        env = dict(without_shell_overrides(), SCAN_LOG=str(scans), PATH=f'{root}/bin:{os.environ["PATH"]}',
                    XDG_RUNTIME_DIR=str(root / 'runtime'), XDG_CONFIG_HOME=str(root / 'config'),
                    XDG_CACHE_HOME=str(root / 'cache'), XDG_DATA_HOME=str(root / 'data'),
                    XDG_STATE_HOME=str(root / 'state'), NIRI_SOCKET=str(root / 'absent-niri'),

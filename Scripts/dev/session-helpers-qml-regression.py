@@ -2,12 +2,13 @@
 """Exercise QML session routing, accepted handoff and legacy retirement in a disposable profile."""
 
 import hashlib
-import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import unittest
+
+from fixture_profile import without_shell_overrides
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -127,7 +128,7 @@ exec /usr/bin/rm "$@"
 ''').chmod(0o700)
 
     def run_probe(self, mode, *, niri=False, desktop=''):
-        env = os.environ.copy()
+        env = without_shell_overrides()
         for key in ('WAYLAND_DISPLAY', 'DISPLAY', 'HYPRLAND_INSTANCE_SIGNATURE', 'LABWC_PID', 'SWAYSOCK'):
             env.pop(key, None)
         for name in ('home', 'runtime', 'cache', 'data', 'state'):

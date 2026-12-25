@@ -12,6 +12,8 @@ import tempfile
 from fixtures.source_delivery import link_or_copy
 from fixtures.event_session import private_session
 
+from fixture_profile import without_shell_overrides
+
 
 PROBE = """\
 import base64, os, select, subprocess, sys, time
@@ -118,7 +120,7 @@ exec /usr/bin/python3 "$@"
     wl_paste.write_text("#!/bin/sh\nexit 1\n")
     wl_paste.chmod(0o755)
     wayland = Path(os.environ["XDG_RUNTIME_DIR"]) / os.environ["WAYLAND_DISPLAY"]
-    env = dict(os.environ, PATH=f"{work}/bin:{os.environ['PATH']}", HOME=str(work / "home"),
+    env = dict(without_shell_overrides(), PATH=f"{work}/bin:{os.environ['PATH']}", HOME=str(work / "home"),
                XDG_CONFIG_HOME=str(work / "config"), XDG_CACHE_HOME=str(work / "cache"),
                XDG_RUNTIME_DIR=str(work / "r"), QT_QPA_PLATFORM="wayland", WAYLAND_DISPLAY=str(wayland),
                CLIPHIST_DB_PATH=str(work / "missing" / "cliphist" / "db"),

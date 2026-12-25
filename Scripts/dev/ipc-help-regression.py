@@ -34,6 +34,7 @@ import sys
 import time
 from pathlib import Path
 
+from fixture_profile import without_shell_overrides
 from fixture_resources import run_probe
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -109,7 +110,7 @@ def _run_probe(source, output, language, failures):
     socks = sorted(glob.glob("/run/user/1000/niri.*.sock"))
     if len(socks) != 1:
         raise Blocked(f"expected exactly one niri socket, found {socks}")
-    env = dict(os.environ)
+    env = without_shell_overrides()
     env.update({
         "XDG_RUNTIME_DIR": "/run/user/1000",
         "WAYLAND_DISPLAY": "wayland-1",
@@ -159,7 +160,7 @@ def case_vm_i18n(source, output, failures):
 
 def case_vm_cb(output, failures, notes):
     """The literal documented command against the production atmosphera instance."""
-    env = dict(os.environ)
+    env = without_shell_overrides()
     env.update({"XDG_RUNTIME_DIR": "/run/user/1000", "WAYLAND_DISPLAY": "wayland-1"})
     r = subprocess.run(["qs", "-c", "atmosphera", "ipc", "call", "cb"],
                        env=env, capture_output=True, text=True, timeout=15)

@@ -3,11 +3,12 @@
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+
+from fixture_profile import without_shell_overrides
 
 
 def main():
@@ -30,7 +31,7 @@ def main():
     (config / 'settings.json').write_text('{"settingsVersion":62}')
     (config / 'plugins.json').write_text('{"version":5,"sources":[],"states":{}}')
     runtime = profile.child_environment('sr-')
-    env = dict(os.environ, **runtime, QT_QPA_PLATFORM='wayland', QML_DISABLE_DISK_CACHE='1',
+    env = dict(without_shell_overrides(), **runtime, QT_QPA_PLATFORM='wayland', QML_DISABLE_DISK_CACHE='1',
                TMPDIR=str(args.work_root / 'tmp'), ATMOSPHERA_CONFIG_DIR=str(config),
                ATMOSPHERA_CACHE_DIR=str(args.work_root / 'cache'), ATMOSPHERA_STATE_DIR=str(args.work_root / 'state'),
                SHORTCUT_CAPTURED='1' if args.captured else '0')

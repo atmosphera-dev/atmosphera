@@ -2,10 +2,11 @@
 """Exercise the read-only snapshot against ConfigQml in a disposable profile."""
 
 import json
-import os
 import subprocess
 import tempfile
 from pathlib import Path
+
+from fixture_profile import without_shell_overrides
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -50,7 +51,7 @@ def main():
         put(config / "settings" / "bar.json", {"position": "top", "density": "default", "fontScale": 1,
             "widgets": {"left": [{"id": "plugin:" + KEY, "instanceSettings": {"record": {"count": 14}, "list": [3]}}],
                         "center": [], "right": []}})
-        env = os.environ.copy()
+        env = without_shell_overrides()
         for variable, name in (("HOME", "home"), ("XDG_RUNTIME_DIR", "r"), ("XDG_CONFIG_HOME", "xdg"),
                                ("ATMOSPHERA_CONFIG_DIR", "config"), ("ATMOSPHERA_CACHE_DIR", "cache"),
                                ("ATMOSPHERA_STATE_DIR", "state")):

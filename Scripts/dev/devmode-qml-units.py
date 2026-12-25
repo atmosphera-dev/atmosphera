@@ -8,12 +8,14 @@ import subprocess
 import sys
 import tempfile
 
+from fixture_profile import without_shell_overrides
+
 
 def main():
     source = Path(__file__).resolve().parents[2]
     fixture = source / "Scripts/dev/fixtures/devmode-qml-units.qml"
     with tempfile.TemporaryDirectory(prefix="dmq-", dir=os.environ["TMPDIR"]) as runtime:
-        env = dict(os.environ, XDG_RUNTIME_DIR=runtime, QT_QPA_PLATFORM="offscreen",
+        env = dict(without_shell_overrides(), XDG_RUNTIME_DIR=runtime, QT_QPA_PLATFORM="offscreen",
                    QML_DISABLE_DISK_CACHE="1")
         env.pop("WAYLAND_DISPLAY", None)
         # Quickshell resolves JS imports only within the config root. Stage the

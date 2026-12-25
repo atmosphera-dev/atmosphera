@@ -3,7 +3,6 @@
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import shutil
@@ -11,6 +10,7 @@ import subprocess
 import tempfile
 from xml.sax.saxutils import escape
 
+from fixture_profile import without_shell_overrides
 from guest_profile import activate_profile, profile_argument
 from image_decoding_fixtures import colored_png
 
@@ -38,7 +38,7 @@ def main():
     picture = output / 'picture.png'
     picture.write_bytes(colored_png((68, 119, 160, 255), width=64, height=32))
 
-    env = os.environ | profile.session_environment()
+    env = without_shell_overrides() | profile.session_environment()
     env.pop('DBUS_SESSION_BUS_ADDRESS', None)
     env.update(WAYLAND_DISPLAY=str(profile.session_runtime / profile.wayland_display),
                XDG_CURRENT_DESKTOP='niri', QT_QPA_PLATFORM='wayland', LC_ALL='C.UTF-8',

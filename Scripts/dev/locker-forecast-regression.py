@@ -14,6 +14,8 @@ from tempfile import TemporaryDirectory
 from fixtures.event_session import private_session
 from fixtures.source_delivery import link_or_copy
 
+from fixture_profile import without_shell_overrides
+
 
 SOURCE = Path(__file__).resolve().parents[2]
 CURRENT = '7°C'
@@ -31,7 +33,7 @@ def run_panel(work):
     for name in ('r', 'home', 'config', 'cache', 'data', 'state'):
         (work / name).mkdir(mode=0o700)
     wayland = Path(os.environ['XDG_RUNTIME_DIR']) / os.environ['WAYLAND_DISPLAY']
-    environment = dict(os.environ, HOME=str(work / 'home'), XDG_CONFIG_HOME=str(work / 'config'),
+    environment = dict(without_shell_overrides(), HOME=str(work / 'home'), XDG_CONFIG_HOME=str(work / 'config'),
                        XDG_CACHE_HOME=str(work / 'cache'), XDG_DATA_HOME=str(work / 'data'),
                        XDG_STATE_HOME=str(work / 'state'), XDG_RUNTIME_DIR=str(work / 'r'),
                        QT_QPA_PLATFORM='wayland', WAYLAND_DISPLAY=str(wayland))

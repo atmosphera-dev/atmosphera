@@ -8,6 +8,7 @@ import signal
 import subprocess
 import time
 import uuid
+from fixture_profile import without_shell_overrides
 from guest_profile import activate_profile, profile_argument, protect_owned_process
 from native_settings_controls import prepare
 
@@ -57,7 +58,7 @@ def main():
     entry = args.source/'i5-native-io.qml'
     with entry.open('xb') as stream:
         stream.write((args.source/'Scripts/dev/fixtures/settings-native-io.qml').read_bytes())
-    env = dict(os.environ, QML_IMPORT_PATH=str(build), LD_PRELOAD=str(build/'libatmosphera_native_io.so'),
+    env = dict(without_shell_overrides(), QML_IMPORT_PATH=str(build), LD_PRELOAD=str(build/'libatmosphera_native_io.so'),
                ATCQ_NATIVE_SCHEDULE=str(schedule), ATMOSPHERA_CONFIG_DIR=str(config),
                ATMOSPHERA_CACHE_DIR=str(args.work_root/'cache'), ATMOSPHERA_STATE_DIR=str(args.work_root/'state'))
     env.update(profile.child_environment('ni-'))

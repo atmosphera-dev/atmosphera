@@ -52,6 +52,7 @@ import sys
 import time
 import base64
 from pathlib import Path
+from fixture_profile import without_shell_overrides
 from guest_profile import (ProfileBlocked as Blocked, activate_profile, current_profile,
                            profile_argument, protect_owned_process)
 
@@ -98,7 +99,7 @@ class Ctx:
         return current_profile().session_environment()
 
     def env(self, extra=None):
-        e = dict(os.environ)
+        e = without_shell_overrides()
         e.update(self.session)
         if extra:
             e.update(extra)

@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import tempfile
 
+from fixture_profile import without_shell_overrides
 from workspace_guard import require_disk_backed_paths
 
 
@@ -123,7 +124,7 @@ def stage(source, shell, files, stubs, entry):
 
 
 def environment(work, **extra):
-    env = dict(os.environ, QT_QPA_PLATFORM='offscreen', CASE_WORK=str(work), **extra)
+    env = dict(without_shell_overrides(), QT_QPA_PLATFORM='offscreen', CASE_WORK=str(work), **extra)
     for name in ('HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME'):
         directory = work / name.lower()
         directory.mkdir(exist_ok=True)

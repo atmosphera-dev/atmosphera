@@ -9,6 +9,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
+from fixture_profile import without_shell_overrides
 from workspace_guard import require_disk_backed_paths
 
 
@@ -490,7 +491,7 @@ class ColorSchemeScan(unittest.TestCase):
                     settings['predefinedScheme'] = str(path)
                 if settings:
                     (root / 'profile/settings.json').write_text(json.dumps({'colorSchemes': settings}))
-            env = dict(os.environ, QT_QPA_PLATFORM='offscreen', HOME=str(root / 'home'),
+            env = dict(without_shell_overrides(), QT_QPA_PLATFORM='offscreen', HOME=str(root / 'home'),
                        XDG_RUNTIME_DIR=str(root / 'runtime'), XDG_CACHE_HOME=str(root / 'cache'),
                        XDG_STATE_HOME=str(root / 'state'), XDG_DATA_HOME=str(root / 'data'),
                        SCAN_CASE=case, SCAN_DEFAULT=default_name,

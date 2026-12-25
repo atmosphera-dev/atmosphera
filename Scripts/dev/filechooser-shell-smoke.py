@@ -2,7 +2,6 @@
 """Cold-load the actual shell tree in the checked private guest session."""
 import argparse
 import json
-import os
 from pathlib import Path
 import re
 import subprocess
@@ -10,6 +9,7 @@ import subprocess
 from filechooser_profile import profile_argument
 from filechooser_isolation import enter
 from filechooser_regression import Run
+from fixture_profile import without_shell_overrides
 from fixture_receipts import stage_receipt
 from qml_probe import inject_probe, probe_owner_path
 
@@ -55,7 +55,7 @@ def cold_load(run, lint):
             if (vfs / "qs/Commons/qmldir").is_file():
                 result["lintExit"] = subprocess.run(
                     ["timeout", "--kill-after=5", "120", "Scripts/dev/qmllint.sh", *lint],
-                    cwd=run.source, env=dict(os.environ, QS_VFS=str(vfs)),
+                    cwd=run.source, env=dict(without_shell_overrides(), QS_VFS=str(vfs)),
                     stdout=lint_log, stderr=subprocess.STDOUT).returncode
             else:
                 lint_log.write("Cold shell did not generate the QML tooling imports\n")

@@ -18,6 +18,8 @@ import subprocess
 import sys
 import time
 
+from fixture_profile import without_shell_overrides
+
 
 SOURCE = Path(__file__).resolve().parents[2]
 SHELL = "atmosphera.service"
@@ -234,7 +236,7 @@ class Integration:
 
     @contextmanager
     def services(self):
-        run("systemctl", "--user", "show-environment", env={**os.environ, **self.env})
+        run("systemctl", "--user", "show-environment", env={**without_shell_overrides(), **self.env})
         require(bus("call", *DBUS, "NameHasOwner", "s", BUS_NAME) == "b false",
                 "Atmosphera already has an owner, or the session bus is unavailable")
         for unit in (SHELL, MOUNT, SESSION):
@@ -294,7 +296,7 @@ class Integration:
                 raise ExceptionGroup("DevMode integration cleanup failed", failures)
 
     def command(self, *args, check=True):
-        return run(self.cli, *args, env={**os.environ, **self.env}, check=check)
+        return run(self.cli, *args, env={**without_shell_overrides(), **self.env}, check=check)
 
     def dev(self, *args, check=True):
         return self.command("dev", *args, check=check)
@@ -325,7 +327,7 @@ class Integration:
         probe = self.lower / "DevModeIdentityProbe.qml"
         run("sudo", "-n", "tee", probe, input_text=IDENTITY_PROBE)
         try:
-            env = dict(os.environ, **self.env)
+            env = dict(without_shell_overrides(), **self.env)
             env["ATMOSPHERA_DEVMODE"] = "0"
             result = run("qs", "-n", "-p", probe, "--no-color", env=env)
             for line in (result.stdout + result.stderr).splitlines():
@@ -575,7 +577,7 @@ class Integration:
             run("sudo", "-n", "chmod", "0644", self.lower / "shell.qml")
         require(ready_owner(self.lower / "shell.qml") == pid, "A guard replaced the running shell")
         pid = self.enable_from_system()
-        duplicate = run(self.launcher, env={**os.environ, **self.env})
+        duplicate = run(self.launcher, env={**without_shell_overrides(), **self.env})
         require("already running or starting in DevMode" in duplicate.stdout, duplicate)
         status = self.status()
         require(not status["safemode"]["active"] and status["enabled"]
@@ -598,7 +600,7 @@ class Integration:
             self.capture_settings(pid)
 
     def capture_settings(self, pid):
-        session_env = dict(os.environ, **self.env)
+        session_env = dict(without_shell_overrides(), **self.env)
         outputs = json.loads(run("niri", "msg", "--json", "outputs", env=session_env).stdout)
         require(len(outputs) == 1, "The screenshot scenario requires one Niri output")
         name, output = next(iter(outputs.items()))

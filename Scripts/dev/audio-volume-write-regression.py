@@ -12,6 +12,8 @@ import time
 import unittest
 import wave
 
+from fixture_profile import without_shell_overrides
+
 
 SOURCE = Path(__file__).resolve().parents[2]
 # A busy machine may answer late; this only ends a wait for something that never comes.
@@ -101,7 +103,7 @@ class AudioWrites(unittest.TestCase):
         if not display.is_absolute():
             display = Path(os.environ['XDG_RUNTIME_DIR']) / display
         address = f'unix:path={root}/run/bus'
-        self.env = dict(os.environ, HOME=str(root / 'home'), XDG_RUNTIME_DIR=str(root / 'run'),
+        self.env = dict(without_shell_overrides(), HOME=str(root / 'home'), XDG_RUNTIME_DIR=str(root / 'run'),
                         XDG_CONFIG_HOME=str(root / 'config'), XDG_CACHE_HOME=str(root / 'cache'),
                         XDG_STATE_HOME=str(root / 'state'), XDG_DATA_HOME=str(root / 'data'),
                         DBUS_SESSION_BUS_ADDRESS=address, DBUS_SYSTEM_BUS_ADDRESS=f'unix:path={root}/no-system-bus',

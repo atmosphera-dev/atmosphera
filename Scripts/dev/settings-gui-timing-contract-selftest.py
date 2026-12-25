@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from fixture_profile import without_shell_overrides
 from gui_timing_scheduler import EVENTS, proven_sleeps
 from workspace_guard import require_disk_backed_paths
 
@@ -165,7 +166,7 @@ QtObject {
             path = Path(temporary)/'actual-heartbeat.qml'
             path.write_text(qml)
             result = subprocess.run(['/usr/lib/qt6/bin/qml', '-a', 'core', str(path)],
-                                    env=dict(os.environ, LC_ALL='C.UTF-8', QT_FORCE_STDERR_LOGGING='1'),
+                                    env=dict(without_shell_overrides(), LC_ALL='C.UTF-8', QT_FORCE_STDERR_LOGGING='1'),
                                     capture_output=True, text=True, timeout=20)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn('HEARTBEAT_CLOCK: PASS', result.stdout + result.stderr)
@@ -245,7 +246,7 @@ ShellRoot {
 }
 ''')
             result = subprocess.run(['qs', '-p', str(probe), '--no-color'],
-                                    env=dict(os.environ, QT_QPA_PLATFORM='offscreen'),
+                                    env=dict(without_shell_overrides(), QT_QPA_PLATFORM='offscreen'),
                                     capture_output=True, text=True, timeout=20)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn('TIMING_FIXTURE_CLOSURE: PASS', result.stdout + result.stderr)

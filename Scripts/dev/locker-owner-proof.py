@@ -17,6 +17,7 @@ import subprocess
 import threading
 import time
 
+from fixture_profile import without_shell_overrides
 from locker_test_support import compositor_locked, compositor_transitions, hypr_option, manage, recover_known_pam_hang, require_guest, run, wait_for, wlroots_desktop
 from locker_observer_support import settled_events
 from locker_proof_oracles import authenticated_unlocks, process_report_commit
@@ -139,7 +140,7 @@ def prove():
     assert run(['loginctl', 'show-session', sid, '-p', 'LockedHint', '--value']).stdout.strip() == 'no', 'existing holder'
     stage = work / 'stage'
     run(['bash', '-eu', '-c', 'source "$1/packaging/aur/package.sh"; package', 'stage', str(source)],
-        env=dict(os.environ, srcdir=str(source.parent), _gitname=source.name, pkgdir=str(stage), pkgver='0.9.3'), timeout=60)
+        env=dict(without_shell_overrides(), srcdir=str(source.parent), _gitname=source.name, pkgdir=str(stage), pkgver='0.9.3'), timeout=60)
     root = stage / 'etc/xdg/quickshell/atmosphera'
     if args.assert_demo_construction:
         demo = root.parent / 'atmosphera-lockscreen/builtin/plugins/demo-custom-lockscreen/LockScreenView.qml'
@@ -243,7 +244,7 @@ def prove():
     if args.ingress == 'hot-corner':
         configuration['general']['hotCorners'] = {'bottomRight': 'atmosphera ipc lockScreen lock', 'delayMs': 200}
     (settings / 'settings.json').write_text(json.dumps(configuration))
-    environment = dict(os.environ, XDG_CONFIG_DIRS=str(stage / 'etc/xdg') + ':/etc/xdg',
+    environment = dict(without_shell_overrides(), XDG_CONFIG_DIRS=str(stage / 'etc/xdg') + ':/etc/xdg',
                        ATMOSPHERA_CONFIG_DIR=str(settings), WAYLAND_DEBUG='client',
                        ATMOSPHERA_CACHE_DIR=str(work / 'cache'), ATMOSPHERA_STATE_DIR=str(work / 'state'))
     if args.ingress == 'hot-corner':

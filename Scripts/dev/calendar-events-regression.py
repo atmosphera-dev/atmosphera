@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 
+from fixture_profile import without_shell_overrides
 from fixtures.source_delivery import link_or_copy
 from fixtures.event_session import private_session
 
@@ -184,7 +185,7 @@ def run_fixture(work):
     config.mkdir()
     (config / "settings.json").write_text(json.dumps(settings))
     wayland = Path(os.environ["XDG_RUNTIME_DIR"]) / os.environ["WAYLAND_DISPLAY"]
-    env = dict(os.environ, HOME=str(work / "home"),
+    env = dict(without_shell_overrides(), HOME=str(work / "home"),
                PYTHONPATH=str(SOURCE / "Scripts/python/src/calendar"),
                XDG_CONFIG_HOME=str(work / "config"), XDG_CACHE_HOME=str(work / "cache"),
                XDG_DATA_HOME=str(work / "data"), XDG_STATE_HOME=str(work / "state"),

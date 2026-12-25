@@ -17,6 +17,7 @@ import re
 import subprocess
 import time
 
+from fixture_profile import without_shell_overrides
 from qml_probe import inject_probe, probe_owner_path
 
 ROOT = Path(os.environ.get('ATMOSPHERA_LAUNCHER_WORKSPACE', '/home/tester/Projects/atmosphera-launcher'))
@@ -67,7 +68,7 @@ class KnownTypeaheadLimit(AssertionError):
 
 def command(argv, seconds=10, check=True):
     return subprocess.run(['timeout', '--kill-after=3', str(seconds), *map(str, argv)],
-                          env=os.environ, capture_output=True, text=True,
+                          env=without_shell_overrides(), capture_output=True, text=True,
                           check=check, timeout=seconds + 5)
 
 

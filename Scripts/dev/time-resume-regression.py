@@ -13,6 +13,8 @@ from unittest.mock import call, patch
 
 import dbus
 
+from fixture_profile import without_shell_overrides
+
 
 ROOT = Path(__file__).resolve().parents[2]
 LOGIND = 'org.freedesktop.login1'
@@ -130,7 +132,7 @@ class TimeResumeTest(unittest.TestCase):
                 self.wait_for(daemon.stdout, b'guid=')
                 bus = dbus.bus.BusConnection(address)
                 # The first clock tick happens before logind appears.
-                env = dict(os.environ, DBUS_SYSTEM_BUS_ADDRESS=address, DBUS_SESSION_BUS_ADDRESS=address,
+                env = dict(without_shell_overrides(), DBUS_SYSTEM_BUS_ADDRESS=address, DBUS_SESSION_BUS_ADDRESS=address,
                            XDG_RUNTIME_DIR=str(runtime), QT_QPA_PLATFORM='offscreen')
                 with self.owned_child(['qs', '-p', str(work / 'shell.qml')], env=env,
                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as shell:

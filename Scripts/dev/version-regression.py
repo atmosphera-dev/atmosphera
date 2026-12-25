@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import time
 
+from fixture_profile import without_shell_overrides
 from qml_probe import inject_probe, probe_owner_path
 from workspace_guard import require_disk_backed_paths
 
@@ -44,7 +45,7 @@ def guest_env(case):
     assert checked(["sudo", "cat", "/sys/class/dmi/id/product_uuid"]) == "18da6e81-e4ac-4039-b497-45e813296ed8"
     socks = glob.glob("/run/user/1000/niri.*.sock")
     assert len(socks) == 1 and Path("/run/user/1000/wayland-1").exists()
-    env = dict(os.environ, XDG_RUNTIME_DIR="/run/user/1000", WAYLAND_DISPLAY="wayland-1", NIRI_SOCKET=socks[0],
+    env = dict(without_shell_overrides(), XDG_RUNTIME_DIR="/run/user/1000", WAYLAND_DISPLAY="wayland-1", NIRI_SOCKET=socks[0],
                ATMOSPHERA_CONFIG_DIR=str(case / "config") + "/", ATMOSPHERA_CACHE_DIR=str(case / "cache") + "/",
                ATMOSPHERA_SETTINGS_FILE=str(case / "config/settings.json"), ATMOSPHERA_DEBUG="0",
                QT_FORCE_STDERR_LOGGING="1")

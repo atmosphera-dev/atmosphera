@@ -6,12 +6,12 @@ Native lock/PAM acceptance remains the separate lifecycle proof.
 """
 import argparse
 import json
-import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 
+from fixture_profile import without_shell_overrides
 from locker_test_support import require_guest
 
 
@@ -91,7 +91,7 @@ def main():
         directory.mkdir()
         (directory / 'shell.qml').write_text(pragmas + '\n' + FOCUS)
         for inherited in ('fcitx', 'ibus'):
-            env = dict(os.environ, QT_IM_MODULE=inherited, QT_IM_MODULES=inherited,
+            env = dict(without_shell_overrides(), QT_IM_MODULE=inherited, QT_IM_MODULES=inherited,
                        QT_LOGGING_RULES='qt.qpa.wayland.debug=true;qt.xkb.compose.debug=true')
             process = subprocess.run(['qs', '-p', str(directory), '--no-color'], env=env,
                 check=False, text=True, capture_output=True, timeout=15)
@@ -113,7 +113,7 @@ def main():
         'function i(a,b) {} function w(a,b,c,d) {} }\n')
     (shell / 'shell.qml').write_text(DEMANDS)
     process = subprocess.run(['dbus-run-session', '--', 'qs', '-p', str(shell), '--no-color'],
-        env=dict(os.environ, QT_QPA_PLATFORM='offscreen'), check=False,
+        env=dict(without_shell_overrides(), QT_QPA_PLATFORM='offscreen'), check=False,
         text=True, capture_output=True, timeout=15)
     log = process.stdout + process.stderr
     (work / 'demands.log').write_text(log)

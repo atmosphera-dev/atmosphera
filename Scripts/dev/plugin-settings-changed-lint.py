@@ -6,12 +6,12 @@ same import probe as qml-lint-ci.py. The project's qmllint.sh then checks the
 changed files in bounded batches: one qmllint process over hundreds of files
 exceeds the guest's memory. Every batch runs; any batch that is not clean fails.
 """
+from fixture_profile import without_shell_overrides
 from fixture_receipts import receipt_run, stage_receipt
 import argparse
 import fcntl
 import importlib.util
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -71,7 +71,7 @@ def main():
         probe = copy / 'lint-tooling.qml'
         probe.write_text('import QtQuick\nimport Quickshell\nShellRoot { Timer { interval: 0; running: true; onTriggered: Qt.quit() } }\n')
         (copy / '.qmlls.ini').touch()
-        env = dict(os.environ, **profile.child_environment(''))
+        env = dict(without_shell_overrides(), **profile.child_environment(''))
         env.update(QT_QPA_PLATFORM='offscreen', QML_DISABLE_DISK_CACHE='1')
         try:
             with (args.output / 'tooling.log').open('w') as log, FixtureResources() as resources:
