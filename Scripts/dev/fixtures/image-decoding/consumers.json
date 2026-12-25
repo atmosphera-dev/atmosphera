@@ -1489,19 +1489,19 @@
     },
     {
       "key": "shell:Services/Theming/TemplateProcessor.qml:imv-boundary:ImvImageJob:1",
-      "line": 151,
+      "line": 203,
       "repository": "shell",
       "path": "Services/Theming/TemplateProcessor.qml",
       "rule": "imv-boundary",
       "node": "ImvImageJob",
-      "nodeSha256": "abfa27ad4b8688c2a566065344bc26afb9763f6e8d58f7dbfda72b7d3d65525f",
+      "nodeSha256": "43a2642fc850b34b37fcbb1eef4d6715f1006ab49825887bd885196523779d1d",
       "disposition": "imv-entrypoint",
       "reason": "Sample owned RGBA for the palette algorithm without passing the original file to it.",
       "definitions": [
         {
           "path": "Services/Theming/TemplateProcessor.qml",
           "name": "*",
-          "sha256": "e67b39d301cbec27aa69efc4976138f1cc1fe08cf58f0a531cb160b724fa60d5"
+          "sha256": "6b56ed3bc4d83de75b38becb27edfdfb1cd7ed3d4337190731bfd93cf0b7e886"
         }
       ]
     },
