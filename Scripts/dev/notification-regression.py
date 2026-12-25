@@ -18,12 +18,26 @@ from fixtures.event_session import private_session
 from plugin_core_probe import copy_shell_tree
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures/notifications"
-CASES = ("units", "actions", "intents", "new-output")
+CASES = ("units", "actions", "intents", "new-output", "opacity")
 FAILURES = ("NOTIFICATION_FAIL", "Binding loop detected")
 
 
 def passed(status, log):
     return status == 0 and log.count("NOTIFICATION_PASS") == 1 and not any(sign in log for sign in FAILURES)
+
+
+def read_ppm(path):
+    magic, width, height, depth, pixels = path.read_bytes().split(maxsplit=4)
+    assert (magic, depth) == (b"P6", b"255"), path
+    return int(width), int(height), pixels
+
+
+def clear_background_keeps_text(output):
+    """The capture has no alpha: a pixel nothing painted is black."""
+    width, _height, opaque = read_ppm(output / "opaque.ppm")
+    clear = read_ppm(output / "clear.ppm")[2]
+    corner = 3 * (width * 8 + width // 8)
+    return any(opaque[corner:corner + 3]) and not any(clear[corner:corner + 3]) and max(clear) > 128
 
 
 def run_case(name, source, output, session):
@@ -38,7 +52,7 @@ def run_case(name, source, output, session):
         runtime = work / "r"
         runtime.mkdir(mode=0o700)
         env = isolated_profile(work / "p")
-        env.update(session, XDG_RUNTIME_DIR=str(runtime), QT_FORCE_STDERR_LOGGING="1",
+        env.update(session, NOTIFICATION_OUTPUT=str(output), XDG_RUNTIME_DIR=str(runtime), QT_FORCE_STDERR_LOGGING="1",
                    DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime / 'bus'}",
                    ATMOSPHERA_CONFIG_DIR=f"{config}/", ATMOSPHERA_SETTINGS_FILE=str(config / "settings.json"))
         if name == "units":
@@ -47,7 +61,8 @@ def run_case(name, source, output, session):
         with (output / f"{name}.log").open("w") as log:
             result = subprocess.run(["timeout", "--kill-after=5s", "60s", *command], env=env,
                                     stdout=log, stderr=subprocess.STDOUT, timeout=70)
-    return passed(result.returncode, (output / f"{name}.log").read_text(errors="replace"))
+    ok = passed(result.returncode, (output / f"{name}.log").read_text(errors="replace"))
+    return ok and (name != "opacity" or clear_background_keeps_text(output))
 
 
 def main():

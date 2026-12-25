@@ -132,6 +132,7 @@ Variants {
       readonly property bool isFramed: Settings.data.bar.barType === "framed"
       readonly property real frameThickness: Settings.data.bar.frameThickness ?? 8
 
+      readonly property real surfaceAlpha: AtmoColor.effectiveOpacity(Settings.data.notifications.backgroundOpacity)
       readonly property bool isCompact: Settings.data.notifications.density === "compact"
       readonly property int notifWidth: Math.round((isCompact ? 320 : 440) * Style.uiScaleRatio)
       readonly property int shadowPadding: Style.shadowBlurMax + Style.marginL
@@ -579,9 +580,9 @@ Variants {
                 id: cardBackground
                 anchors.fill: parent
                 radius: Style.radiusL
-                border.color: Qt.alpha(AtmoColor.mOutline, AtmoColor.adaptiveOpacity(Settings.data.notifications.backgroundOpacity) || 1.0)
+                border.color: Qt.alpha(AtmoColor.mOutline, notifWindow.surfaceAlpha)
                 border.width: Style.borderS
-                color: Qt.alpha(AtmoColor.mSurface, AtmoColor.adaptiveOpacity(Settings.data.notifications.backgroundOpacity) || 1.0)
+                color: Qt.alpha(AtmoColor.mSurface, notifWindow.surfaceAlpha)
 
                 // Progress bar
                 Rectangle {
@@ -600,7 +601,7 @@ Variants {
 
                     color: {
                       var baseColor = model.urgency === 2 ? AtmoColor.mError : model.urgency === 0 ? AtmoColor.mOnSurface : AtmoColor.mPrimary;
-                      return Qt.alpha(baseColor, AtmoColor.adaptiveOpacity(Settings.data.notifications.backgroundOpacity) || 1.0);
+                      return Qt.alpha(baseColor, notifWindow.surfaceAlpha);
                     }
 
                     antialiasing: true
