@@ -92,6 +92,12 @@ function policy(path, address) {
     return "";
 }
 
+// Whether one target's list lies in a record of the other's list
+function isInside(outer, inner) {
+    return JSON.stringify(outer.path) === JSON.stringify(inner.path) && inner.address.length > outer.address.length
+            && addressIdentity(inner.address.slice(0, outer.address.length)) === addressIdentity(outer.address);
+}
+
 function display(store, target) {
     var value = store.values;
     for (var p = 0; p < target.path.length; ++p)
@@ -299,11 +305,30 @@ function create(store, path, listAddress, additionalLists, captureOptions, later
     // replaying preference values. Only list lengths change during validation;
     // row mapping, schema admission and all actual edits stay on the worker.
     function validateRanges(commands) {
-        var lengths = targets.map(function (target) { return display(store, target).length; });
+        // Read when an edit needs it: a list this batch leaves alone may be gone.
+        // null: not known, because an edit of this batch replaced or moved the
+        // record around the list. The worker then checks the index by itself.
+        var lengths = targets.map(function () { return undefined; });
+        function lengthOf(at) {
+            if (lengths[at] === undefined) {
+                var rows = display(store, targets[at]);
+                if (rows === null) throw new Error("list-edit-operation");
+                lengths[at] = rows.length;
+            }
+            return lengths[at];
+        }
+        function grow(at, rows) {
+            if (lengthOf(at) !== null) lengths[at] += rows;
+        }
+        function forgetInside(at) {
+            targets.forEach(function (target, inner) {
+                if (isInside(targets[at], target)) lengths[inner] = null;
+            });
+        }
         // Adding at the end leaves every row at its index, and so does a copy.
         disturbed = targets.map(function () { return false; });
         function index(value, size, insertion) {
-            if (!Number.isSafeInteger(value) || value < 0 || value > size || (!insertion && value === size))
+            if (!Number.isSafeInteger(value) || value < 0 || (size !== null && (value > size || (!insertion && value === size))))
                 throw new Error("list-edit-operation");
         }
         commands.forEach(function (edit) {
@@ -314,15 +339,15 @@ function create(store, path, listAddress, additionalLists, captureOptions, later
                 if (edit.op === "copy") {
                     // Copy inherits the entire raw list, not an indexed row.
                     // The worker checks destination absence and raw projection.
-                    lengths[to] = lengths[from];
+                    lengths[to] = lengthOf(from);
                     return;
                 }
-                index(edit.from.index, lengths[from], false);
-                index(edit.to.index, lengths[to] - (from === to ? 1 : 0), true);
+                index(edit.from.index, lengthOf(from), false);
+                grow(from, -1);
+                index(edit.to.index, lengthOf(to), true);
                 disturbed[from] = true;
-                disturbed[to] = disturbed[to] || edit.to.index < lengths[to];
-                lengths[from]--;
-                lengths[to]++;
+                disturbed[to] = disturbed[to] || edit.to.index !== lengths[to];
+                grow(to, 1);
                 return;
             }
             var target = edit.at ? targets.indexOf(selectedEndpoint(edit.at)) : 0;
@@ -330,11 +355,12 @@ function create(store, path, listAddress, additionalLists, captureOptions, later
             var selected = edit.index;
             if (["set", "unset", "remove", "insert", "move"].indexOf(edit.op) === -1)
                 throw new Error("list-edit-operation");
-            index(selected, lengths[target], edit.op === "insert");
-            if (edit.op === "remove" || edit.op === "move" || (edit.op === "insert" && selected < lengths[target]))
+            index(selected, lengthOf(target), edit.op === "insert");
+            if (edit.op === "remove" || edit.op === "move" || (edit.op === "insert" && selected !== lengths[target]))
                 disturbed[target] = true;
-            if (edit.op === "insert") lengths[target]++;
-            else if (edit.op === "remove") lengths[target]--;
+            forgetInside(target);
+            if (edit.op === "insert") grow(target, 1);
+            else if (edit.op === "remove") grow(target, -1);
             else if (edit.op === "move") index(edit.to, lengths[target], false);
             else if (typeof edit.field !== "string" || !edit.field.length) throw new Error("list-edit-operation");
             // This field holds the lists of one monitor, whose rows are now others.

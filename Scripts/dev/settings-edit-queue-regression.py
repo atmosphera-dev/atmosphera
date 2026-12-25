@@ -193,6 +193,30 @@ CASES = '''
         waiting.submit([{op: "remove", index: 0}], result => probe.note("second", result));
       }));
     }
+    // One batch for a monitor's record and for the lists in it
+    function recordAndList(): void {
+      const lists = left => ({left: left, center: [], right: []});
+      Settings.setScreenOverride("TEST-1", "widgets", lists([]), () => Qt.callLater(() => {
+        const both = Settings.createRecordListEditor(["bar", "screenOverrides"], [], [
+          {path: ["bar", "screenOverrides"], listAddress: [{index: 0}, {key: "widgets"}, {key: "left"}]}
+        ]);
+        both.submit([
+          {op: "set", index: 0, field: "widgets", value: lists([{id: "Volume"}, {id: "Clock"}])},
+          {op: "remove", index: 0, at: both.target(1)}
+        ], result => {
+          probe.note("inside", result);
+          both.submit([{op: "remove", index: 9, at: both.target(1)}], refused => probe.note("range", refused));
+        });
+      }));
+    }
+    function unusedList(): void {
+      Settings.setScreenOverride("TEST-1", "widgets", {left: [{id: "Volume"}], center: [], right: []}, () => Qt.callLater(() => {
+        const lists = Settings.createRecordListEditor(["bar", "widgets", "left"], [], [
+          {path: ["bar", "screenOverrides"], listAddress: [{index: 0}, {key: "widgets"}, {key: "left"}]}
+        ]);
+        Settings.clearScreenOverride("TEST-1", "", () => lists.submit([{op: "remove", index: 0}], result => probe.note("other", result)));
+      }));
+    }
     function closedEditor(): void {
       Settings.setScreenOverride("TEST-1", "position", "left");
       probe.editor().submit([{op: "set", index: 2, field: "tag", value: "one"}], result => probe.note("first", result));
@@ -298,6 +322,16 @@ class SettingsEditQueue(unittest.TestCase):
         state, files = self.run_case('replacedLists', lambda s: len(s['results']) == 1)
         self.assertEqual(self.codes(state), {'second': 'list-edit-conflict'})
         self.assertEqual([row['id'] for row in files['bar']['screenOverrides'][0]['widgets']['left']], ['Launcher', 'Clock'])
+
+    def test_a_list_replaced_in_the_same_batch(self):
+        state, files = self.run_case('recordAndList', lambda s: len(s['results']) == 2)
+        self.assertEqual(self.codes(state), {'inside': 'admitted', 'range': 'list-edit-operation'})
+        self.assertEqual([row['id'] for row in files['bar']['screenOverrides'][0]['widgets']['left']], ['Clock'])
+
+    def test_a_list_that_is_gone_and_not_used(self):
+        state, files = self.run_case('unusedList', lambda s: len(s['results']) == 1)
+        self.assertEqual(self.codes(state), {'other': 'admitted'})
+        self.assertEqual([row['id'] for row in files['bar']['widgets']['left']], ['Spacer', 'Clock'])
 
     def test_a_taken_edit_survives_its_editor(self):
         state, files = self.run_case('closedEditor', lambda s: s['left'][2].get('extra') is True)
