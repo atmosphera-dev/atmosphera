@@ -9,39 +9,114 @@ import qs.Services.UI
 Singleton {
   id: root
 
+  // Whether always-visible bars, and frames without a bar, are turned on. The bar
+  // commands switch them all together. An auto-hiding bar has its own hidden state
+  // instead, so turning the others off never stops it from revealing on hover.
   property bool isVisible: true
 
-  // Computed visibility that factors in compositor overview state
-  readonly property bool effectivelyVisible: {
-    if (!isVisible) {
-      return false;
-    }
-    if (Settings.data.bar.hideOnOverview && CompositorService.overviewActive) {
-      return false;
-    }
-    return true;
+  readonly property bool hiddenByOverview: Settings.data.bar.hideOnOverview && CompositorService.overviewActive
+  readonly property bool anyBarTurnedOn: isVisible || autoHideBarTokens().length > 0
+
+  // Whether settings put the bar or its frame on this output
+  function isBarMonitor(screenName: string): bool {
+    const monitors = Settings.data.bar.monitors || [];
+    return monitors.length === 0 || monitors.includes(screenName);
   }
 
-  property var readyBars: ({})
+  function isBarTurnedOn(screenName: string): bool {
+    return isVisible || barState(barTokenForScreen(screenName))?.mode === "auto_hide";
+  }
+
+  // Whether this output's bar may be on screen. An auto-hiding bar can still be hidden.
+  function isBarAllowed(screenName: string): bool {
+    return !hiddenByOverview && isBarMonitor(screenName) && isBarTurnedOn(screenName);
+  }
 
   readonly property string globalBarEdge: Settings.getBarPositionForScreen()
-  property list<QtObject> _barContentWindows: []
 
-  function registerBarContentWindow(window: QtObject): void {
-    if (!_barContentWindows.includes(window))
-      _barContentWindows = [..._barContentWindows, window];
+  // One row per live bar window, newest per output: { token, window, screen, screenName }.
+  // Only registration changes it, so placement readers don't follow hover.
+  property var _barOwners: []
+  // Token -> { mode, hidden, hovered, ready }. A retired token has no entry,
+  // so a late timer or pointer event from an old window changes nothing.
+  property var _barStates: ({})
+  property int _lastBarToken: 0
+
+  // Whether settings give this output a bar, whether or not its window exists yet.
+  function isBarConfigured(screenName: string): bool {
+    return screenName !== "" && isBarMonitor(screenName) && Settings.getBarPositionForScreen(screenName) !== "none";
   }
 
-  function unregisterBarContentWindow(window: QtObject): void {
-    _barContentWindows = _barContentWindows.filter(function keepOtherWindow(candidate) {
-      return candidate !== window;
-    });
+  // Returns the token this window must present to change its bar's state, or 0
+  // while it has no output. Registering again after an output change retires
+  // the previous token.
+  function registerBarContentWindow(window: QtObject): int {
+    const screen = window?.screen ?? null;
+    const existing = _barOwners.find(owner => owner.window === window);
+    if (existing && existing.screen === screen)
+      return existing.token;
+    if (existing)
+      unregisterBarContentWindow(existing.token);
+    const screenName = screen?.name || "";
+    if (!screenName)
+      return 0;
+    const replaced = _barOwners.find(owner => owner.screenName === screenName);
+    if (replaced)
+      unregisterBarContentWindow(replaced.token);
+    const token = ++_lastBarToken;
+    const mode = Settings.getBarDisplayModeForScreen(screenName);
+    // State first: a reader that finds the owner must also find its state.
+    _barStates = Object.assign({}, _barStates, {
+                                 [token]: Object.freeze({
+                                                          mode: mode,
+                                                          hidden: mode === "auto_hide",
+                                                          hovered: false,
+                                                          ready: false
+                                                        })
+                               });
+    _barOwners = [..._barOwners, Object.freeze({
+                                                 token: token,
+                                                 window: window,
+                                                 screen: screen,
+                                                 screenName: screenName
+                                               })];
+    return token;
+  }
+
+  function unregisterBarContentWindow(token: int): void {
+    if (!_barStates[token])
+      return;
+    _barOwners = _barOwners.filter(owner => owner.token !== token);
+    const states = Object.assign({}, _barStates);
+    delete states[token];
+    _barStates = states;
+  }
+
+  // The state published for one window, or null once it is retired.
+  function barState(token: int): var {
+    return _barStates[token] ?? null;
+  }
+
+  function barTokenForScreen(screenName: string): int {
+    return _barOwners.find(owner => owner.screenName === screenName)?.token ?? 0;
+  }
+
+  // Returns whether a live bar's state actually changed.
+  function _updateBarState(token: int, changes: var): bool {
+    const state = _barStates[token];
+    if (!state || !Object.keys(changes).some(key => state[key] !== changes[key]))
+      return false;
+    _barStates = Object.assign({}, _barStates, {
+                                 [token]: Object.freeze(Object.assign({}, state, changes))
+                               });
+    return true;
   }
 
   function barPlacementFor(screenName: string): var {
     // Read the same properties that size and show the actual bar surface.
     // Keep the window and its mutable state inside the shell.
-    for (const window of _barContentWindows) {
+    for (const owner of _barOwners) {
+      const window = owner.window;
       if (window?.screen?.name === screenName && window.visible)
         return Object.freeze({
                                edge: window.barPosition,
@@ -67,135 +142,130 @@ Singleton {
   property var widgetInstances: ({})
 
   signal activeWidgetsChanged
-  signal barReadyChanged(string screenName)
-  signal barAutoHideStateChanged(string screenName, bool hidden)
-  signal barHoverStateChanged(string screenName, bool hovered)
+  // Also sent without a change of hover, to start an unhovered bar's hide delay.
+  signal barHoverStateChanged(int token, bool hovered)
 
-  // Track if a popup menu is open from the bar (prevents auto-hide)
-  property bool popupOpen: false
+  // Whether any popup menu window is presenting content (prevents auto-hide)
+  readonly property bool popupOpen: _popupDemands.length > 0
+  property var _popupDemands: []
+  property int _lastPopupDemand: 0
 
-  // Auto-hide state per screen: { screenName: { hovered: bool, hidden: bool } }
-  property var screenAutoHideState: ({})
-
-  // Get or create auto-hide state for a screen
-  function getOrCreateAutoHideState(screenName) {
-    if (!screenAutoHideState[screenName]) {
-      screenAutoHideState[screenName] = {
-        "hovered": false,
-        "hidden": Settings.getBarDisplayModeForScreen(screenName) === "auto_hide"
-      };
-    }
-    return screenAutoHideState[screenName];
+  // Each presentation holds its own demand, so closing one never ends another's.
+  function acquirePopupDemand(): int {
+    const demand = ++_lastPopupDemand;
+    _popupDemands = _popupDemands.concat(demand);
+    return demand;
   }
 
-  // Set hover state for a screen
-  function setScreenHovered(screenName, hovered) {
-    var state = getOrCreateAutoHideState(screenName);
-    if (state.hovered !== hovered) {
-      state.hovered = hovered;
-      screenAutoHideState = Object.assign({}, screenAutoHideState);
-      barHoverStateChanged(screenName, hovered);
-    }
+  function releasePopupDemand(demand: int): void {
+    if (_popupDemands.includes(demand))
+      _popupDemands = _popupDemands.filter(other => other !== demand);
   }
 
-  // Set hidden state for a screen
-  function setScreenHidden(screenName, hidden) {
-    var state = getOrCreateAutoHideState(screenName);
-    if (state.hidden !== hidden) {
-      state.hidden = hidden;
-      screenAutoHideState = Object.assign({}, screenAutoHideState);
-      barAutoHideStateChanged(screenName, hidden);
-    }
+  function setBarHovered(token: int, hovered: bool): void {
+    if (_updateBarState(token, {
+                          hovered: hovered
+                        }))
+      barHoverStateChanged(token, hovered);
   }
 
-  // Check if bar is hidden on a screen
-  function isBarHidden(screenName) {
-    var state = screenAutoHideState[screenName];
-    return state ? state.hidden : false;
+  function setBarHidden(token: int, hidden: bool): void {
+    _updateBarState(token, {
+                      hidden: hidden
+                    });
   }
 
-  // Check if bar is hovered on a screen
-  function isBarHovered(screenName) {
-    var state = screenAutoHideState[screenName];
-    return state ? state.hovered : false;
+  function setBarReady(token: int): void {
+    if (_updateBarState(token, {
+                          ready: true
+                        }))
+      Logger.d("BarService", "Bar is ready:", token);
   }
 
-  // Toggle bar visibility. In auto-hide mode, toggles the per-screen hidden
-  // state without touching isVisible (so hover-to-show still works).
-  // For non-auto-hide screens, toggles the global isVisible flag.
+  // Every live auto-hide bar, including ones the pointer never reached.
+  function autoHideBarTokens(): var {
+    return _barOwners.map(owner => owner.token).filter(token => _barStates[token].mode === "auto_hide");
+  }
+
+  // Reveal one bar and let its own hide delay run unless it is hovered.
+  function revealBriefly(token: int): void {
+    setBarHidden(token, false);
+    if (barState(token)?.hovered === false)
+      barHoverStateChanged(token, false);
+  }
+
+  // Whether isVisible decides about anything: a bar that doesn't auto-hide, or a
+  // frame on an output without a bar. Before any bar window exists it decides how
+  // the first ones start.
+  function switchedBarsExist(): bool {
+    return _barOwners.length === 0 || _barOwners.some(owner => _barStates[owner.token].mode !== "auto_hide") || (Settings.data.bar.barType === "framed" && Quickshell.screens.some(screen => isBarMonitor(screen.name) && !barTokenForScreen(screen.name)));
+  }
+
+  // The bars the last toggle hid, so that the next one brings back the same ones
+  property var _toggledOff: null
+
+  // The bars that are out: those isVisible switches, and each auto-hiding one
+  function shownBars(): var {
+    return {
+      switched: isVisible && switchedBarsExist(),
+      tokens: autoHideBarTokens().filter(token => !barState(token).hidden)
+    };
+  }
+
+  // What is left of the bars the last toggle hid. Empty if another command came since.
+  function barsToRestore(): var {
+    return {
+      switched: (_toggledOff?.switched ?? false) && switchedBarsExist(),
+      tokens: (_toggledOff?.tokens ?? []).filter(token => barState(token)?.mode === "auto_hide")
+    };
+  }
+
+  function hasBars(bars: var): bool {
+    return bars.switched || bars.tokens.length > 0;
+  }
+
+  // Hide every bar if any is out. Otherwise bring back the ones the last toggle
+  // hid, or show every bar if there are none.
   function toggleVisibility() {
-    // Check if any auto-hide screen is currently visible
-    var anyAutoHideVisible = false;
-    var hasAutoHideScreens = false;
-    for (var screenName in screenAutoHideState) {
-      if (Settings.getBarDisplayModeForScreen(screenName) === "auto_hide") {
-        hasAutoHideScreens = true;
-        if (!screenAutoHideState[screenName].hidden) {
-          anyAutoHideVisible = true;
-          break;
-        }
-      }
+    const shown = shownBars();
+    if (hasBars(shown)) {
+      hide();
+      _toggledOff = shown;
+      return;
     }
-
-    // Toggle auto-hide screens (per-screen hidden state only)
-    if (hasAutoHideScreens) {
-      for (var screenName in screenAutoHideState) {
-        if (Settings.getBarDisplayModeForScreen(screenName) === "auto_hide") {
-          setScreenHidden(screenName, anyAutoHideVisible);
-        }
-      }
+    const restored = barsToRestore();
+    if (!hasBars(restored)) {
+      show();
+      return;
     }
-
-    // Only toggle global visibility when no auto-hide screens exist,
-    // otherwise it would permanently disable hover-to-show
-    if (!hasAutoHideScreens) {
-      isVisible = !isVisible;
-    }
+    _toggledOff = null;
+    if (restored.switched)
+      isVisible = true;
+    for (const token of restored.tokens)
+      setBarHidden(token, false);
   }
 
-  // Show bar. In auto-hide mode, un-hides on screens with auto-hide enabled.
-  // The bar stays visible until the user hovers and moves away.
+  // Show every bar. An auto-hiding one stays until the user hovers and moves away.
   function show() {
-    // Show auto-hide screens
-    for (var screenName in screenAutoHideState) {
-      if (Settings.getBarDisplayModeForScreen(screenName) === "auto_hide") {
-        setScreenHidden(screenName, false);
-      }
-    }
-    // Set global visibility (affects non-auto-hide screens)
+    _toggledOff = null;
+    for (const token of autoHideBarTokens())
+      setBarHidden(token, false);
     isVisible = true;
   }
 
-  // Hide bar. In auto-hide mode, sets per-screen hidden state without touching
-  // isVisible so hover-to-show still works. For non-auto-hide screens, sets
-  // global visibility to false.
+  // Hide every bar. Auto-hiding ones still reveal on hover.
   function hide() {
-    var hasAutoHideScreens = false;
-    for (var screenName in screenAutoHideState) {
-      if (Settings.getBarDisplayModeForScreen(screenName) === "auto_hide") {
-        setScreenHidden(screenName, true);
-        hasAutoHideScreens = true;
-      }
-    }
-    // Only set global visibility off when no auto-hide screens exist,
-    // otherwise it would permanently disable hover-to-show
-    if (!hasAutoHideScreens) {
+    _toggledOff = null;
+    for (const token of autoHideBarTokens())
+      setBarHidden(token, true);
+    if (switchedBarsExist())
       isVisible = false;
-    }
   }
 
   // Temporarily show the bar, then auto-hide after the configured delay.
-  // Uses the same pattern as workspace switch: show, then emit unhover
-  // to start the hide timer.
   function peek() {
-    for (var screenName in screenAutoHideState) {
-      if (Settings.getBarDisplayModeForScreen(screenName) === "auto_hide") {
-        setScreenHidden(screenName, false);
-        if (!isBarHovered(screenName)) {
-          barHoverStateChanged(screenName, false);
-        }
-      }
-    }
+    for (const token of autoHideBarTokens())
+      revealBriefly(token);
   }
 
   Component.onCompleted: {
@@ -212,43 +282,26 @@ Singleton {
     }
   }
 
-  // update bar's hidden state when mode changes
+  // Entering auto-hide hides a bar and leaving it shows the bar. Settings
+  // changes that keep a bar's mode leave its current visibility alone.
+  function reconcileBarModes(): void {
+    for (const owner of _barOwners) {
+      const mode = Settings.getBarDisplayModeForScreen(owner.screenName);
+      if (mode !== _barStates[owner.token]?.mode)
+        _updateBarState(owner.token, {
+                          mode: mode,
+                          hidden: mode === "auto_hide"
+                        });
+    }
+  }
+
   Connections {
     target: Settings.data.bar
     function onDisplayModeChanged() {
-      Logger.d("BarService", "Display mode changed to:", Settings.data.bar.displayMode);
-
-      // Only affect screens without displayMode overrides
-      for (let screenName in screenAutoHideState) {
-        if (!Settings.hasScreenOverride(screenName, "displayMode")) {
-          var displayMode = Settings.getBarDisplayModeForScreen(screenName);
-          if (displayMode === "auto_hide") {
-            setScreenHidden(screenName, true);
-          } else {
-            if (screenAutoHideState[screenName].hidden) {
-              setScreenHidden(screenName, false);
-            }
-          }
-        }
-      }
+      root.reconcileBarModes();
     }
-
     function onScreenOverridesChanged() {
-      Logger.d("BarService", "Screen overrides changed, re-evaluating auto-hide states");
-
-      // Re-evaluate auto-hide state for all screens
-      for (let screenName in screenAutoHideState) {
-        var displayMode = Settings.getBarDisplayModeForScreen(screenName);
-        if (displayMode === "auto_hide") {
-          if (!screenAutoHideState[screenName].hidden) {
-            setScreenHidden(screenName, true);
-          }
-        } else {
-          if (screenAutoHideState[screenName].hidden) {
-            setScreenHidden(screenName, false);
-          }
-        }
-      }
+      root.reconcileBarModes();
     }
   }
 
@@ -256,21 +309,16 @@ Singleton {
   property var lastWorkspaceId: null
 
   // Debounce rapid workspace switches to reduce load/unload races (SIGSEGV in QV4)
-  property string _pendingWorkspaceScreen: ""
+  property int _pendingWorkspaceBar: 0
 
   Timer {
     id: workspaceDebounceTimer
     interval: 80
     repeat: false
     onTriggered: {
-      var screen = root._pendingWorkspaceScreen;
-      root._pendingWorkspaceScreen = "";
-      if (screen) {
-        setScreenHidden(screen, false);
-        if (!root.isBarHovered(screen)) {
-          barHoverStateChanged(screen, false);
-        }
-      }
+      const token = root._pendingWorkspaceBar;
+      root._pendingWorkspaceBar = 0;
+      root.revealBriefly(token);
     }
   }
 
@@ -300,23 +348,14 @@ Singleton {
 
       // Debounce: rapid switches (e.g. external monitor ↔ laptop) cause overlapping
       // bar load/unload; 80ms delay coalesces them and reduces QV4 incubation races
-      root._pendingWorkspaceScreen = screenName;
+      root._pendingWorkspaceBar = root.barTokenForScreen(screenName);
       workspaceDebounceTimer.restart();
     }
   }
 
-  // Function for the Bar to call when it's ready
-  function registerBar(screenName) {
-    if (!readyBars[screenName]) {
-      readyBars[screenName] = true;
-      Logger.d("BarService", "Bar is ready on screen:", screenName);
-      barReadyChanged(screenName);
-    }
-  }
-
   // Function for the Dock to check if the bar is ready
-  function isBarReady(screenName) {
-    return readyBars[screenName] || false;
+  function isBarReady(screenName: string): bool {
+    return barState(barTokenForScreen(screenName))?.ready ?? false;
   }
 
   // Register a widget instance

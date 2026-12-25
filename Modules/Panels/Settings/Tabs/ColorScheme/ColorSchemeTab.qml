@@ -105,6 +105,7 @@ ColumnLayout {
     currentIndex: subTabBar.currentIndex
 
     ColorsSubTab {
+      screen: root.screen
       feedback: root.feedback
       timeOptions: timeOptions
       onOpenDownloadPopup: downloadPopupLoader.open()

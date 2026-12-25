@@ -67,11 +67,13 @@ PopupWindow {
   // Show animation
   ParallelAnimation {
     id: showAnimation
+    property real fromOpacity: 0.0
+    property real fromScale: root.animationScale
 
     PropertyAnimation {
       target: tooltipContainer
       property: "opacity"
-      from: 0.0
+      from: showAnimation.fromOpacity
       to: 1.0
       duration: root.animationDuration
       easing.type: Easing.OutCubic
@@ -80,7 +82,7 @@ PopupWindow {
     PropertyAnimation {
       target: tooltipContainer
       property: "scale"
-      from: root.animationScale
+      from: showAnimation.fromScale
       to: 1.0
       duration: root.animationDuration
       easing.type: Easing.OutBack
@@ -111,13 +113,14 @@ PopupWindow {
     }
 
     onFinished: {
-      root.completeHide();
+      if (root.animatingOut)
+        root.completeHide();
     }
   }
 
   // Function to show tooltip (content can be string or array of arrays for grid mode)
   function show(target, content, customDirection, showDelay, fontFamily) {
-    if (!target || !content || content === "" || (Array.isArray(content) && content.length === 0))
+    if (retiring || !target || !content || content === "" || (Array.isArray(content) && content.length === 0))
       return;
 
     root.delay = showDelay;
@@ -133,16 +136,7 @@ PopupWindow {
       hideImmediately();
     }
 
-    // Set content based on type
-    if (Array.isArray(content)) {
-      rows = content;
-      text = "";
-    } else {
-      // Convert \n to <br> for RichText format
-      const processedText = content.replace(/\n/g, '<br>');
-      text = processedText;
-      rows = null;
-    }
+    setContent(content);
 
     targetItem = target;
 
@@ -180,6 +174,44 @@ PopupWindow {
     }
 
     tooltipContainer.family = fontFamily ? fontFamily : Settings.data.ui.fontDefault;
+  }
+
+  // Content is text, or an array of rows for grid mode
+  function setContent(content: var): void {
+    if (Array.isArray(content)) {
+      rows = content;
+      text = "";
+    } else {
+      // Convert \n to <br> for RichText format
+      text = content.replace(/\n/g, '<br>');
+      rows = null;
+    }
+  }
+
+  // Animate to fully shown from the current opacity and scale
+  function startShowAnimation(): void {
+    showAnimation.fromOpacity = tooltipContainer.opacity;
+    showAnimation.fromScale = tooltipContainer.scale;
+    showAnimation.start();
+  }
+
+  // Show this tooltip's target again: withdraw a hide that hasn't finished and
+  // take the new content. Unlike updateContent, this asks for it to be visible.
+  // Returns false when there is nothing left to renew.
+  function renewReveal(content: var): bool {
+    if (retiring || !targetItem || (!visible && !showTimer.running))
+      return false;
+    hideTimer.stop();
+    hideAnimation.stop();
+    const closing = animatingOut;
+    animatingOut = false;
+    setContent(content);
+    if (visible) {
+      if (closing)
+        startShowAnimation();
+      Qt.callLater(updateContentDeferred);
+    }
+    return true;
   }
 
   function _layoutTooltip(chooseDirection) {
@@ -334,7 +366,7 @@ PopupWindow {
   }
 
   function positionAndShow() {
-    if (!targetItem || !targetItem.parent)
+    if (retiring || !targetItem || !targetItem.parent)
       return;
 
     _layoutTooltip(true);
@@ -342,7 +374,7 @@ PopupWindow {
 
     // Now make visible and start animation
     root.visible = true;
-    showAnimation.start();
+    startShowAnimation();
   }
 
   // Function to hide tooltip
@@ -399,16 +431,8 @@ PopupWindow {
 
   // Update content function (supports both text and rows)
   function updateContent(newContent) {
-    if ((visible || hostScreen) && targetItem) {
-      if (Array.isArray(newContent)) {
-        rows = newContent;
-        text = "";
-      } else {
-        // Convert \n to <br> for RichText format
-        const processedText = newContent.replace(/\n/g, '<br>');
-        text = processedText;
-        rows = null;
-      }
+    if (!retiring && (visible || hostScreen) && targetItem) {
+      setContent(newContent);
 
       // Defer dimension recalculation to allow GridLayout to update
       Qt.callLater(updateContentDeferred);
@@ -416,7 +440,7 @@ PopupWindow {
   }
 
   function updateContentDeferred() {
-    if (!visible || !targetItem) {
+    if (retiring || !visible || !targetItem) {
       return;
     }
     _layoutTooltip(false);
