@@ -51,6 +51,13 @@ function placementReady(api) {
     return !!api && (api.placement == null || api.settingsReady === true);
 }
 
+// The settings of this placement can't be opened, so nothing is mounted until
+// its entry changes. A replaced or retired API reports an error too, but there
+// the successor is already on its way.
+function placementFailed(api) {
+    return !!api && api.placement != null && !api.settingsReady && !!api.settingsError && !api._retired && !api._placementReplaced;
+}
+
 // Both shell and standalone locker use this builder. The caller supplies the
 // declared context names (the locker has an explicit, fixed context contract).
 function initialProperties(entryPoint, api, context, declared, url) {

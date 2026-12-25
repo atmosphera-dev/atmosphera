@@ -3,6 +3,7 @@ import Quickshell
 import qs.Commons
 import qs.Services.Plugins
 import qs.Services.UI
+import qs.Widgets
 
 Item {
   id: root
@@ -70,6 +71,11 @@ Item {
     when: !root._isPlugin && !!loader.item && loader.item.hasOwnProperty("tooltipApi")
   }
 
+  Component {
+    id: placeholderComponent
+    PluginPlaceholder {}
+  }
+
   PluginWidgetLoader {
     id: loader
     anchors.fill: parent
@@ -77,6 +83,7 @@ Item {
     entryPoint: "controlCenterWidget"
     pluginEntry: root._isPlugin ? PluginInstances.resolveEntry(root.widgetId.substring(7), entryPoint, root._instancePlacement()) : null
     pluginContext: root._currentContext
+    failureSign: placeholderComponent
     surfaceHostId: "control-center:" + (root.widgetScreen?.name ?? "")
     surfaceHostKind: "control-center"
     surfacePlacement: ({

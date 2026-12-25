@@ -183,7 +183,7 @@ Item {
     }
   }
 
-  // Placeholder for an installed-but-unloadable plugin's widget
+  // Placeholder for an installed plugin's widget that can't be shown
   Component {
     id: placeholderComponent
     PluginPlaceholder {
@@ -199,6 +199,7 @@ Item {
     entryPoint: "barWidget"
     pluginEntry: root._isPlugin ? PluginInstances.resolveEntry(root._pluginKey, entryPoint, root._instancePlacement()) : null
     pluginContext: root._currentContext
+    failureSign: placeholderComponent
     surfaceHostId: "bar:" + (root.widgetScreen?.name ?? "")
     surfaceHostKind: "bar"
     surfacePlacement: ({
