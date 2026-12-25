@@ -576,6 +576,7 @@ Item {
     id: pluginsTab
     PluginsTab {
       feedback: root.feedback
+      viewport: root.activeScrollView?.contentItem ?? null
     }
   }
   Component {
