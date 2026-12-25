@@ -13,6 +13,13 @@ DOCK = dict(enabled=True, displayMode='auto_hide', dockType='floating', position
 OPEN_DOCK = dict(DOCK, displayMode='always_visible', pinnedApps=['dock-window-test'], showDockIndicator=True)
 
 
+def workspace_reveal(args, mode):
+    """Only the first output's bar auto-hides, with either global mode."""
+    other = dict(name='second', displayMode='always_visible') if mode == 'auto_hide' else dict(name='first', displayMode='auto_hide')
+    bar = dict(HIDDEN_BAR, displayMode=mode, showOnWorkspaceSwitch=True, screenOverrides=[other])
+    return run_steps(args, f'workspace-reveal-{mode}', 'workspace-reveal.qml', dict(bar=bar))[0]['passed']
+
+
 def dock_waited(args, name, bar):
     """The dock's reveal strip exists only once the dock stops waiting for the bar."""
     receipt, log = run_steps(args, name, 'live-bar-owner.qml', dict(bar=bar, dock=DOCK),
@@ -25,6 +32,8 @@ def main():
     args = parse_args(__doc__)
     results = [
         run_steps(args, 'records', 'live-bar-owner-units.qml', dict(bar=HIDDEN_BAR))[0]['passed'],
+        workspace_reveal(args, 'always_visible'),
+        workspace_reveal(args, 'auto_hide'),
         run_steps(args, 'commands', 'live-bar-owner.qml', dict(bar=HIDDEN_BAR, dock=dict(enabled=False)))[0]['passed'],
         run_steps(args, 'mixed', 'live-bar-owner.qml',
                   dict(bar=dict(HIDDEN_BAR, displayMode='always_visible'), dock=dict(enabled=False)),
