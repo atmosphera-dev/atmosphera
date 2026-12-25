@@ -50,6 +50,17 @@ def niri_include_path_index(tokens, strict_properties=True):
     return path_index, optional
 
 
+def resolve_niri_include(including, target):
+    """Join an include as niri does: to the including path as written.
+
+    The including path must not have its symlinks resolved first; a linked file's
+    relative includes belong to the directory of the link.
+    """
+    if target.parts[:1] == ('~',):
+        return Path.home().joinpath(*target.parts[1:])
+    return including.parent / target
+
+
 def quoted_value(token):
     def decode(match):
         if match[1] is not None:
