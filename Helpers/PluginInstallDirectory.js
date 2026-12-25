@@ -4,28 +4,35 @@
 // standalone locker. The install store (Scripts/python/plugin-install-store.py)
 // owns the layout: .versions.json names the active version. A plugin it has not
 // versioned yet runs from its flat folder, or from the .flat- folder that an
-// interrupted move left behind.
+// interrupted move left behind. Neither has a .versions.json yet: one without
+// an active version means that the plugin was removed.
 
-const RECORD = "@@PLUGIN_FILE@@";
 const VERSION = /^[0-9]+\.[0-9]+\.[0-9]+$/;
 const KEY = /^(?:(?:[a-f0-9]{6}|builtin):)?[a-zA-Z0-9_-]+$/;
+const HEADER = /^@([0-9]+) ([a-z0-9.]+)$/;
 
-// Prints every file the choice can depend on, each after a "RECORD key/name"
-// line. Only regular files are read, so a damaged install cannot block it.
+// Prints every file the choice can depend on. "@INDEX NAME" starts a file and
+// every line of its contents gets a space in front, so contents can never pass
+// for a header. INDEX is the position of the key in the arguments. Only regular
+// files are read, so a damaged install cannot block it.
 const LIST_SCRIPT = `
 emit() {
-  [ -f "$2" ] || return 0
-  printf '\\n${RECORD}%s/%s\\n' "$key" "$1"
-  cat -- "$2"
+  [ -e "$2" ] || return 0
+  printf '\\n@%s %s\\n' "$index" "$1"
+  [ ! -f "$2" ] || LC_ALL=C sed 's/^/ /' < "$2"
 }
 root=$1
 shift
+index=-1
 for key do
+  index=$((index + 1))
   folder=$root/$key
   [ -L "$folder" ] && continue
   emit selection "$folder/.versions.json"
   for version in "$folder"/[0-9]*; do
-    [ -L "$version" ] || emit "\${version##*/}" "$version/manifest.json"
+    name=\${version##*/}
+    case $name in *[!0-9.]*) continue ;; esac
+    [ -L "$version" ] || emit "$name" "$version/manifest.json"
   done
   emit moving "$root/.flat-$key/manifest.json"
   emit flat "$folder/manifest.json"
@@ -58,20 +65,15 @@ function isVersion(value) {
     return typeof value === "string" && VERSION.test(value);
 }
 
-// The selected version, null when none is selected, undefined when the
-// selection is damaged and says nothing about the folders beside it.
-function activeVersion(text) {
-    if (text === undefined)
-        return null;
+// The selected version, or null when none is selected or the text is damaged.
+function selectedVersion(text) {
     const data = parseObject(text);
-    if (!data || data.active === undefined || data.previous === undefined)
-        return undefined;
-    for (const field of ["active", "previous", "bundled"]) {
+    if (!data || !isVersion(data.active) || data.previous === undefined || data.cleanupPending !== undefined)
+        return null;
+    for (const field of ["previous", "bundled"]) {
         if (data[field] !== undefined && data[field] !== null && !isVersion(data[field]))
-            return undefined;
+            return null;
     }
-    if (data.cleanupPending !== undefined && (data.cleanupPending !== true || data.active !== null || data.previous !== null))
-        return undefined;
     return data.active;
 }
 
@@ -90,35 +92,43 @@ function readManifest(text, key, version) {
 // files: text by name, as LIST_SCRIPT names them. Returns null when the plugin
 // has no usable folder. It never falls back to another version.
 function inUse(pluginsDir, key, files) {
-    const active = activeVersion(files.selection);
-    if (active === undefined)
-        return null;
-    const moving = active === null && files.moving !== undefined;
-    const manifest = readManifest(files[active !== null ? active : moving ? "moving" : "flat"], key, active);
-    if (!manifest)
-        return null;
-    const dir = active !== null ? versionDirectory(pluginsDir, key, active) : pluginsDir + (moving ? "/.flat-" : "/") + key;
-    return {key: key, dir: dir, manifest: manifest};
+    if (files.selection !== undefined) {
+        const active = selectedVersion(files.selection);
+        const selected = active !== null ? readManifest(files[active], key, active) : null;
+        return selected ? {key: key, dir: versionDirectory(pluginsDir, key, active), manifest: selected} : null;
+    }
+    const moving = files.moving !== undefined;
+    const manifest = readManifest(moving ? files.moving : files.flat, key, null);
+    return manifest ? {key: key, dir: pluginsDir + (moving ? "/.flat-" : "/") + key, manifest: manifest} : null;
+}
+
+function installKeys(keys) {
+    return keys.filter(key => KEY.test(key));
 }
 
 function listCommand(pluginsDir, keys) {
-    return ["sh", "-c", LIST_SCRIPT, "sh", pluginsDir].concat(keys.filter(key => KEY.test(key)));
+    return ["sh", "-c", LIST_SCRIPT, "sh", pluginsDir].concat(keys);
 }
 
-// The plugins in LIST_SCRIPT's output that have a folder in use.
-function installed(pluginsDir, output) {
-    const plugins = new Map();
-    for (const record of String(output || "").split("\n" + RECORD).slice(1)) {
-        const end = record.indexOf("\n");
-        const slash = record.indexOf("/");
-        if (slash < 0 || end < slash)
+// The plugins in LIST_SCRIPT's output that have a folder in use. keys are the
+// ones given to listCommand.
+function installed(pluginsDir, keys, output) {
+    const plugins = keys.map(() => Object.create(null));
+    let lines = [];
+    for (const line of String(output || "").split("\n")) {
+        if (line.startsWith(" ")) {
+            lines.push(line.substring(1));
             continue;
-        const key = record.substring(0, slash);
-        if (!plugins.has(key))
-            plugins.set(key, Object.create(null));
-        plugins.get(key)[record.substring(slash + 1, end)] = record.substring(end + 1);
+        }
+        const header = HEADER.exec(line);
+        if (header && plugins[header[1]])
+            plugins[header[1]][header[2]] = lines = [];
     }
-    return Array.from(plugins.keys()).map(key => inUse(pluginsDir, key, plugins.get(key))).filter(plugin => plugin !== null);
+    return plugins.map((files, index) => {
+        for (const name of Object.keys(files))
+            files[name] = files[name].join("\n");
+        return inUse(pluginsDir, keys[index], files);
+    }).filter(plugin => plugin !== null);
 }
 
 // The install store's rule for the files a manifest names.

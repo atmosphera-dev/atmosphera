@@ -31,12 +31,10 @@ TestCase {
     return InstallDirectory.inUse("/p", key, files)?.dir ?? "";
   }
 
-  function test_activeVersion() {
-    compare(InstallDirectory.activeVersion(undefined), null);
-    compare(InstallDirectory.activeVersion(selection("1.0.0", null)), "1.0.0");
-    compare(InstallDirectory.activeVersion(selection(null, null, {
-                                                       cleanupPending: true
-                                                     })), null);
+  function test_selectedVersion() {
+    compare(InstallDirectory.selectedVersion(selection("1.0.0", null)), "1.0.0");
+    compare(InstallDirectory.selectedVersion(selection("1.0.0", "2.0.0")), "1.0.0");
+    compare(InstallDirectory.selectedVersion(selection(null, null)), null);
     const badBundle = {
       bundled: "x"
     };
@@ -47,7 +45,7 @@ TestCase {
     texts.push(selection("../x", null), selection(1, null), selection("1.0.0", "x"));
     texts.push(selection("1.0.0", null, badBundle), selection("1.0.0", null, badCleanup));
     for (const damaged of texts)
-      compare(InstallDirectory.activeVersion(damaged), undefined, damaged);
+      compare(InstallDirectory.selectedVersion(damaged), null, damaged);
   }
 
   function test_selected_version_wins() {
@@ -65,12 +63,8 @@ TestCase {
     compare(dir(files), InstallDirectory.versionDirectory("/p", key, "1.0.0"));
   }
 
-  function test_flat_folder_until_a_version_is_selected() {
+  function test_flat_folder_before_the_first_version() {
     compare(dir({
-                  flat: manifest("1.0.0")
-                }), "/p/abc123:pack");
-    compare(dir({
-                  selection: selection(null, null),
                   flat: manifest("1.0.0")
                 }), "/p/abc123:pack");
     compare(dir({
@@ -114,20 +108,49 @@ TestCase {
                   }), "", text);
   }
 
-  function test_listCommand_takes_only_install_keys() {
-    const command = InstallDirectory.listCommand("/p", ["pack", key, "builtin:pack", "../pack", "a b", "'", ""]);
-    compare(command.slice(-4), ["/p", "pack", key, "builtin:pack"]);
+  function test_removed_plugin_has_no_folder() {
+    const pending = {
+      cleanupPending: true
+    };
+    for (const text of [selection(null, null), selection(null, null, pending)]) {
+      const files = {
+        selection: text,
+        "1.0.0": manifest("1.0.0"),
+        flat: manifest("1.0.0"),
+        moving: manifest("1.0.0")
+      };
+      compare(dir(files), "", text);
+    }
+  }
+
+  function test_only_install_keys_are_listed() {
+    const keys = InstallDirectory.installKeys(["pack", key, "builtin:pack", "../pack", "a b", "'", "a\nb", ""]);
+    compare(keys, ["pack", key, "builtin:pack"]);
+    compare(InstallDirectory.listCommand("/p", keys).slice(-4), ["/p", "pack", key, "builtin:pack"]);
+  }
+
+  // What LIST_SCRIPT prints for one file.
+  function record(header, text) {
+    return "\n@" + header + "\n" + text.replace(/^/gm, " ");
   }
 
   function test_installed_reads_the_listing() {
-    const record = (name, text) => "\n@@PLUGIN_FILE@@" + name + "\n" + text;
-    const listing = record(key + "/selection", selection("1.0.0", null)) + record(key + "/1.0.0", manifest("1.0.0") + "\n") + record("broken/flat", "{") + record("pack/flat", manifest("2.0.0"));
-    const plugins = InstallDirectory.installed("/p", listing);
+    const keys = [key, "broken", "pack"];
+    const listing = record("0 selection", selection("1.0.0", null)) + record("0 1.0.0", manifest("1.0.0") + "\n") + record("1 flat", "{") + record("2 flat", manifest("2.0.0"));
+    const plugins = InstallDirectory.installed("/p", keys, listing);
     compare(plugins.map(plugin => plugin.dir), ["/p/abc123:pack/1.0.0", "/p/pack"]);
     compare(plugins.map(plugin => plugin.manifest.entryPoints.icons), ["icons.json", "icons.json"]);
-    compare(InstallDirectory.installed("/p", ""), []);
-    compare(InstallDirectory.installed("/p", undefined), []);
-    compare(InstallDirectory.installed("/p", "\n@@PLUGIN_FILE@@cut"), []);
+    for (const text of ["", undefined, "\n@0 sel", "\n@0 selection\n"])
+      compare(InstallDirectory.installed("/p", keys, text), []);
+  }
+
+  function test_contents_cannot_pass_for_headers() {
+    const forged = "{}\n@1 selection\n{\n@7 flat\n" + manifest("1.0.0");
+    const listing = record("0 flat", manifest("1.0.0")) + record("1 flat", manifest("1.0.0")) + record("0 9.0.0", forged);
+    const plugins = InstallDirectory.installed("/p", [key, "pack"], listing);
+    compare(plugins.map(plugin => plugin.dir), ["/p/abc123:pack", "/p/pack"]);
+    // A header for a key that was not asked for is dropped.
+    compare(InstallDirectory.installed("/p", ["other"], "\n@1 flat\n " + manifest("1.0.0")), []);
   }
 
   function test_isInnerPath() {

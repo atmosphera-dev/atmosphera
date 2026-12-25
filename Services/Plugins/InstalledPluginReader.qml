@@ -8,11 +8,13 @@ import "../../Helpers/PluginInstallDirectory.js" as InstallDirectory
 Process {
   id: root
   required property string pluginsDir
+  property var _keys: []
   // Each plugin: { key, dir, manifest }. Plugins without a usable folder are left out.
   signal listed(var plugins)
 
   function read(keys) {
-    root.command = InstallDirectory.listCommand(root.pluginsDir, keys);
+    root._keys = InstallDirectory.installKeys(keys);
+    root.command = InstallDirectory.listCommand(root.pluginsDir, root._keys);
     root.running = true;
   }
 
@@ -29,5 +31,5 @@ Process {
   stdout: StdioCollector {
     id: output
   }
-  onExited: root.listed(InstallDirectory.installed(root.pluginsDir, output.text))
+  onExited: root.listed(InstallDirectory.installed(root.pluginsDir, root._keys, output.text))
 }

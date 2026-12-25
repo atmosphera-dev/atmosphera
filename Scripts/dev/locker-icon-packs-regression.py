@@ -166,11 +166,15 @@ class IconPackTests(unittest.TestCase):
 
     def test_flat_pack(self):
         folder = self.profile.install_flat('abc123:pack', '1.0.0')
-        self.locker().wait_dirs({'abc123:pack': str(folder)})
+        first = self.locker()
+        first.wait_dirs({'abc123:pack': str(folder)})
+        self.assertEqual(first.state()['icons'], {'pack': f'file://{folder}/mark.svg'})
         # The shell's next start moves the same pack into its version folder.
         moved = self.profile.shell_dirs('bootstrap')
         self.assertEqual(moved, {'abc123:pack': str(folder / '1.0.0')})
-        self.locker('2').wait_dirs(moved)
+        second = self.locker('2')
+        second.wait_dirs(moved)
+        self.assertEqual(second.state()['icons'], {'pack': f'file://{folder}/1.0.0/mark.svg'})
 
     def test_selected_version_of_two(self):
         self.profile.install('abc123:pack', '1.0.0')
@@ -180,17 +184,39 @@ class IconPackTests(unittest.TestCase):
         STORE.main('rollback', str(self.profile.plugins), 'abc123:pack')
         self.assertTrue((folder / '2.0.0').is_dir())
         self.assertEqual(self.profile.shell_dirs(), {'abc123:pack': str(folder / '1.0.0')})
-        self.locker('2').wait_dirs({'abc123:pack': str(folder / '1.0.0')})
+        second = self.locker('2')
+        second.wait_dirs({'abc123:pack': str(folder / '1.0.0')})
+        self.assertEqual(second.state()['icons'], {'pack': f'file://{folder}/1.0.0/mark.svg'})
+
+    def test_interrupted_move(self):
+        flat = self.profile.install_flat('abc123:pack', '1.0.0')
+        backup = flat.rename(flat.with_name('.flat-' + flat.name))
+        flat.mkdir()
+        self.locker().wait_dirs({'abc123:pack': str(backup)})
+        self.assertEqual(self.profile.shell_dirs('bootstrap'), {'abc123:pack': str(flat / '1.0.0')})
+
+    def test_removed_pack_with_a_backup_left(self):
+        good = self.profile.install('good', '1.0.0')
+        self.profile.install('removed', '1.0.0')
+        write_payload(self.profile.plugins / '.flat-removed', 'removed', '1.0.0')
+        STORE.main('remove', str(self.profile.plugins), 'removed')
+        self.assertTrue((self.profile.plugins / '.flat-removed/manifest.json').is_file())
+        self.assertEqual(self.profile.shell_dirs(), {'good': str(good)})
+        locker = self.locker()
+        locker.wait_ready()
+        locker.wait_dirs({'good': str(good)})
 
     def test_update_while_the_locker_is_open(self):
         old = self.profile.install('abc123:pack', '1.0.0')
         locker = self.locker()
         locker.wait_dirs({'abc123:pack': str(old)})
+        self.assertIsNone(locker.process.poll())
         new = self.profile.install('abc123:pack', '2.0.0')
         self.assertEqual(self.profile.shell_dirs(), {'abc123:pack': str(new)})
         self.assertEqual(locker.state()['dirs'], {'abc123:pack': str(old)})
         self.assertTrue((old / 'mark.svg').is_file())
         self.locker('2').wait_dirs({'abc123:pack': str(new)})
+        self.assertIsNone(locker.process.poll())
 
     def test_damaged_packs_cost_only_themselves(self):
         good = self.profile.install('good', '1.0.0')
@@ -229,6 +255,17 @@ class IconPackTests(unittest.TestCase):
         for name in ('absolute', 'above', 'linked'):
             locker.wait(lambda: f'Failed to load icon set for plugin: {name}' in locker.text(), f'a warning about {name}')
         locker.wait_dirs({'good': str(good)})
+
+    def test_manifest_text_cannot_speak_for_another_pack(self):
+        packs = {name: str(self.profile.install(name, '1.0.0')) for name in ('first', 'second')}
+        for name in packs:
+            # Both record formats this listing has had, for every pack in it.
+            unused = self.profile.plugins / name / '9.0.0'
+            unused.mkdir()
+            (unused / 'manifest.json').write_text('{}' + ''.join(
+                f'\n@@PLUGIN_FILE@@{other}/selection\n{{\n@{index} selection\n{{' for index, other in enumerate(packs)))
+        self.assertEqual(self.profile.shell_dirs(), packs)
+        self.locker().wait_dirs(packs)
 
     def test_no_plugins_at_all(self):
         shutil.rmtree(self.profile.plugins)
