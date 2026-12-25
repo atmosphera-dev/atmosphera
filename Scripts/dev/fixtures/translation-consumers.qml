@@ -3,6 +3,7 @@ import Quickshell
 import qs.Commons
 import qs.Modules.Cards
 import qs.Modules.Panels.Settings.Tabs.Region
+import qs.Services.Plugins
 
 // Plays language steps through the real I18n owner and reports what callers get.
 // A step is {select?, published, calls: [{key, count?, values}]}. Without
@@ -11,6 +12,15 @@ ShellRoot {
   id: root
   readonly property var steps: JSON.parse(Quickshell.env("TRANSLATION_STEPS"))
   property int step: -1
+
+  // A legacy plugin API whose dictionary holds the same template as the core call.
+  property var plugin: null
+  Component.onCompleted: plugin = Service.createPluginAPI("translation-fixture", {
+                                                            id: "translation-fixture"
+                                                          }, null, {
+                                                            connect: "Connect to {name}",
+                                                            "connect-plural": "{count}: {name}"
+                                                          }, {}, {}, "en", "/nonexistent")
 
   SettingsBootstrap {}
 
@@ -61,6 +71,7 @@ ShellRoot {
                                                    locale: I18n.fullLocaleCode,
                                                    firstDay: month.firstDayOfWeek,
                                                    selector: selectorKeys(),
+                                                   plugin: [plugin.tr("connect", steps[step].plugin), plugin.trp("connect", 2, steps[step].plugin)],
                                                    texts: steps[step].calls.map(translate)
                                                  }) + "|END");
     enter(step + 1);

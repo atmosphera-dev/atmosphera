@@ -4,6 +4,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import "../Helpers/I18nState.js" as I18nState
+import "../Helpers/TranslationInterpolation.js" as TranslationInterpolation
 import qs.Commons
 
 Singleton {
@@ -30,6 +31,7 @@ Singleton {
   property string langCode: ""
   property string _requestedLocaleCode: ""
   property string systemDetectedLangCode: ""
+  property string systemDetectedLocaleCode: ""
   property var fallbackTranslations: ({})
 
   // Static list of available translations — update when adding/removing translation files
@@ -119,87 +121,31 @@ Singleton {
   Connections {
     target: Settings.data.general
     function onLanguageChanged() {
-      var userLang = Settings.data.general.language;
-      if (userLang !== "" && userLang !== root.langCode && availableLanguages.includes(userLang)) {
-        Logger.i("I18n", `Applying user language preference: "${userLang}"`);
-        setLanguage(userLang);
-      } else if (userLang === "" && root.systemDetectedLangCode !== "" && root.systemDetectedLangCode !== root.langCode) {
-        Logger.i("I18n", `Language reset to default, reverting to system language: "${root.systemDetectedLangCode}"`);
-        setLanguage(root.systemDetectedLangCode);
-      }
+      const request = root.preferredLanguage();
+      if (request?.language)
+        root.setLanguage(request.language, request.localeCode);
     }
   }
 
   Component.onCompleted: {
     Logger.i("I18n", "Service started");
 
-    var lang = determineFastLanguage();
-    langCode = lang.code;
-    _requestedLocaleCode = lang.fullLocale;
-    systemDetectedLangCode = lang.code;
-    Logger.i("I18n", `Loading "${lang.code}" (locale: "${lang.fullLocale}")`);
+    const system = I18nState.systemLanguage(Qt.locale().name, Qt.locale().uiLanguages, availableLanguages);
+    systemDetectedLangCode = system.language;
+    systemDetectedLocaleCode = system.localeCode;
+    const request = preferredLanguage() ?? system;
+    langCode = request.language;
+    _requestedLocaleCode = request.localeCode;
+    Logger.i("I18n", `Loading "${langCode}" (locale: "${_requestedLocaleCode}")`);
     loadTranslations();
   }
 
-  // Strip 4-letter script subtag from a BCP 47 tag (e.g. "fr-Latn-FR" → "fr-FR")
-  function stripScript(tag) {
-    var parts = tag.split("-");
-    var result = [];
-    for (var i = 0; i < parts.length; i++) {
-      if (parts[i].length === 4 && /^[A-Za-z]{4}$/.test(parts[i])) {
-        continue;
-      }
-      result.push(parts[i]);
-    }
-    return result.join("-");
-  }
-
-  // Determine the best language match against availableLanguages
-  function determineFastLanguage() {
-    // User preference from Settings (defaults to "" if not yet loaded from disk)
-    var userLang = Settings.data.general.language;
-    if (userLang !== "" && availableLanguages.includes(userLang)) {
-      return {
-        code: userLang,
-        fullLocale: userLang
-      };
-    }
-
-    // Match system locale against available translations
-    for (var i = 0; i < Qt.locale().uiLanguages.length; i++) {
-      var fullLang = Qt.locale().uiLanguages[i];
-
-      // Exact match (e.g. "zh-CN")
-      if (availableLanguages.includes(fullLang)) {
-        return {
-          code: fullLang,
-          fullLocale: fullLang
-        };
-      }
-
-      // Script-stripped match (e.g. "zh-Hans-CN" → "zh-CN")
-      var stripped = stripScript(fullLang);
-      if (stripped !== fullLang && availableLanguages.includes(stripped)) {
-        return {
-          code: stripped,
-          fullLocale: fullLang
-        };
-      }
-
-      // Language-only match (e.g. "fr-FR" → "fr")
-      var short_ = fullLang.substring(0, 2);
-      if (availableLanguages.includes(short_)) {
-        return {
-          code: short_,
-          fullLocale: fullLang
-        };
-      }
-    }
-
-    return {
-      code: "en",
-      fullLocale: "en"
-    };
+  // The saved preference, or the system language when it is automatic.
+  function preferredLanguage() {
+    return I18nState.requestedLanguage(Settings.data.general.language, {
+                                         language: systemDetectedLangCode,
+                                         localeCode: systemDetectedLocaleCode
+                                       }, availableLanguages);
   }
 
   function dateFormat() {
@@ -213,14 +159,26 @@ Singleton {
       fullLocale = newLangCode;
     }
 
-    if (newLangCode !== langCode && availableLanguages.includes(newLangCode)) {
-      langCode = newLangCode;
-      _requestedLocaleCode = fullLocale;
-      Logger.i("I18n", `Language set to "${langCode}" with locale "${fullLocale}"`);
+    if (!availableLanguages.includes(newLangCode)) {
+      Logger.w("I18n", `Language "${newLangCode}" is not available`);
+      return;
+    }
+    if (newLangCode === langCode && fullLocale === _requestedLocaleCode)
+      return;
+    const languageDiffers = newLangCode !== langCode;
+    langCode = newLangCode;
+    _requestedLocaleCode = fullLocale;
+    Logger.i("I18n", `Language set to "${langCode}" with locale "${fullLocale}"`);
+    if (languageDiffers) {
       languageChanged(langCode);
       loadTranslations();
-    } else if (!availableLanguages.includes(newLangCode)) {
-      Logger.w("I18n", `Language "${newLangCode}" is not available`);
+    } else if (isLoaded && !degraded && publishedLanguage === langCode) {
+      // Same dictionary, different regional formatting: nothing to read again.
+      publishTranslations({
+                            language: langCode,
+                            localeCode: fullLocale,
+                            translations: translations
+                          });
     }
   }
 
@@ -233,7 +191,7 @@ Singleton {
   }
 
   function publishTranslations(result) {
-    const next = I18nState.nextTranslationState(_translationState, result);
+    const next = I18nState.nextTranslationState(_translationState, result, _requestedLocaleCode);
     if (next !== _translationState) {
       _translationState = next;
       // Notify startup consumers only after the dictionary and its metadata are published.
@@ -244,11 +202,9 @@ Singleton {
 
   function translationFailed(reason, tryShorterCodes) {
     if (!isLoaded && langCode !== "en") {
-      const next = I18nState.startupFallback(langCode, tryShorterCodes, stripScript(langCode));
+      const next = I18nState.startupFallback(langCode, tryShorterCodes, I18nState.stripScript(langCode));
       Logger.d("I18n", `Failed to load translations for "${langCode}" (${reason}), trying "${next}"`);
       langCode = next;
-      if (next === "en")
-        _requestedLocaleCode = "en";
       // Changing the FileView path inside its completion handler does not retrigger it reliably.
       Qt.callLater(loadTranslations);
       return;
@@ -303,7 +259,7 @@ Singleton {
   // Reload translations (useful for development)
   function reload() {
     Logger.d("I18n", "Reloading translations");
-    loadTranslations();
+    fileView.reload();
   }
 
   // -------------------------------------------
@@ -357,13 +313,7 @@ Singleton {
     }
 
     // Handle interpolations (e.g., "Hello {name}!")
-    var result = value;
-    for (var placeholder in interpolations) {
-      const regex = new RegExp(`\\{${placeholder}\\}`, 'g');
-      result = result.replace(regex, interpolations[placeholder]);
-    }
-
-    return result;
+    return TranslationInterpolation.interpolate(value, interpolations);
   }
 
   // -------------------------------------------
