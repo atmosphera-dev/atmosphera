@@ -145,4 +145,27 @@ TestCase {
     place.weather = null;
     verify(Data.forecastDue(place, 100, 1800));
   }
+
+  function test_forecast_rows() {
+    compare(Data.forecastRows(null, 4), []);
+    compare(Data.forecastRows(reply(), 4).length, 2);
+    compare(Data.forecastRows(reply(), 1), [
+              {
+                day: "2026-12-25",
+                code: 3,
+                max: 2,
+                min: -4
+              }
+            ]);
+  }
+
+  function test_humidity_text() {
+    compare(Data.humidityText(null), "");
+    compare(Data.humidityText(reply()), "");
+    compare(Data.humidityText({
+                                current: {
+                                  relativehumidity_2m: 0
+                                }
+                              }), "0% humidity");
+  }
 }

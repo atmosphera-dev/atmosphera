@@ -76,3 +76,17 @@ function forecastPlace(place, reply, now) {
 function forecastDue(place, now, maximumAge) {
     return place.weather === null || now >= place.fetchedAt + maximumAge;
 }
+
+// The first `wanted` forecast days, fewer if the forecast is shorter. A view built
+// from these rows never reads a forecast that has since been withdrawn.
+function forecastRows(weather, wanted) {
+    const daily = weather?.daily;
+    return (entries(daily?.time) ?? []).slice(0, wanted).map((day, i) => ({
+        day: day, code: daily.weathercode[i], max: daily.temperature_2m_max[i], min: daily.temperature_2m_min[i]
+    }));
+}
+
+function humidityText(weather) {
+    const humidity = weather?.current?.relativehumidity_2m;
+    return finite(humidity) ? humidity + "% humidity" : "";
+}
