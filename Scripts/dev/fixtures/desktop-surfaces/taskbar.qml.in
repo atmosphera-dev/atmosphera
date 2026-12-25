@@ -31,15 +31,6 @@
     return ids;
   }
 
-  // Save one field the way the widget's settings page does. An editor refuses with
-  // a conflict if the list is replaced under it, as when a file is read back.
-  function save(section, fields) {
-    BarService.createWidgetSettingsEditor(surfaceScreen.name, section, 0).submit(fields, result => {
-      if (result.error?.code === "list-edit-conflict")
-        save(section, fields);
-    });
-  }
-
   // From here on only the case changes windows and workspaces.
   function takeOverCompositor() {
     const here = surfaceScreen.name;

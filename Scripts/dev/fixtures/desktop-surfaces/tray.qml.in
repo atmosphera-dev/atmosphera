@@ -34,6 +34,12 @@
     return _pointerArea(_find(owner, candidate => candidate.modelData?.id === id));
   }
 
+  // The bar's items, the drawer's items and whether the bar shows a button for the drawer.
+  function split() {
+    const button = _find(barTray(), candidate => typeof candidate.icon === "string" && candidate.icon.startsWith("caret-") && candidate.visible && candidate.width > 0);
+    return [ids(barTray().filteredItems), ids(barTray().dropdownItems), !!button];
+  }
+
   // The item whose menu is open, and whether the drawer is still there.
   function openMenu() {
     const menu = popup().trayMenuLoader.item;
@@ -147,6 +153,25 @@
         },
         actual: () => [surfaceCalls, openMenu()],
         expected: [[], ["bar-app", false]]
+      },
+      {
+        name: "turning the drawer off puts every item in the bar and takes the button away",
+        act: () => {
+          closeMenu();
+          save("right", {
+                 drawerEnabled: false
+               });
+        },
+        actual: split,
+        expected: [["bar-app", "bar-menu", "drawer-app", "drawer-menu"], [], false]
+      },
+      {
+        name: "turning it on again brings back the drawer's items and its button",
+        act: () => save("right", {
+                          drawerEnabled: true
+                        }),
+        actual: split,
+        expected: [["bar-app", "bar-menu"], both, true]
       }
     ];
   }

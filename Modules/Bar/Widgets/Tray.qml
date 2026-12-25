@@ -67,11 +67,10 @@ Item {
   readonly property int iconSize: root.pluginApi.theme.toOdd(capsuleHeight * 0.65)
 
   readonly property var policy: TrayItems.policy(widgetSettings, widgetMetadata)
-  readonly property bool drawerEnabled: policy.drawerEnabled
   readonly property string chevronColorKey: widgetSettings.chevronColor !== undefined ? widgetSettings.chevronColor : widgetMetadata.chevronColor
   readonly property color chevronColor: root.pluginApi.theme.resolveColorKey(chevronColorKey)
   property var filteredItems: [] // Items to show inline (pinned)
-  property var dropdownItems: [] // Items to show in drawer (unpinned)
+  property var dropdownItems: [] // Items to show in drawer (unpinned); none when it is turned off
   property int hoveredItemIndex: -1 // Track hovered item for dot indicator
 
   Timer {
@@ -146,7 +145,7 @@ Item {
   }
 
   // Content dimensions for implicit sizing
-  readonly property int visibleItemCount: (root.drawerEnabled && dropdownItems.length > 0 ? 1 : 0) + filteredItems.length
+  readonly property int visibleItemCount: (dropdownItems.length > 0 ? 1 : 0) + filteredItems.length
   readonly property real capsulePadding: 0
   readonly property real capsuleWidth: isVertical ? capsuleHeight : Math.round(trayFlow.implicitWidth + capsulePadding * 2)
   readonly property real capsuleContentHeight: isVertical ? Math.round(trayFlow.implicitHeight + capsulePadding * 2) : capsuleHeight
@@ -181,7 +180,7 @@ Item {
     AtmoIconButton {
       id: chevronIconBefore
       tooltipApi: root.pluginApi
-      visible: root.drawerEnabled && dropdownItems.length > 0 && (root.layout?.pillOppositeDirection ?? BarService.getPillDirection(root))
+      visible: dropdownItems.length > 0 && (root.layout?.pillOppositeDirection ?? BarService.getPillDirection(root))
       width: isVertical ? barHeight : capsuleHeight
       height: isVertical ? capsuleHeight : barHeight
       tooltipText: {
@@ -400,7 +399,7 @@ Item {
     AtmoIconButton {
       id: chevronIconAfter
       tooltipApi: root.pluginApi
-      visible: root.drawerEnabled && dropdownItems.length > 0 && !(root.layout?.pillOppositeDirection ?? BarService.getPillDirection(root))
+      visible: dropdownItems.length > 0 && !(root.layout?.pillOppositeDirection ?? BarService.getPillDirection(root))
       width: isVertical ? barHeight : capsuleHeight
       height: isVertical ? capsuleHeight : barHeight
       tooltipText: I18n.tr("tooltips.open-tray-dropdown")

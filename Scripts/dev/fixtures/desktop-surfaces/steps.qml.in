@@ -4,6 +4,7 @@
   property var _steps: null
   property int _step: 0
   property int _looks: 0
+  property bool _saving: false
 
   readonly property var surfaceScreen: Quickshell.screens[0]
 
@@ -32,7 +33,22 @@
     pointer.mouseWheel(area, area.width / 2, area.height / 2, Qt.NoButton, Qt.NoModifier, x, y, -1);
   }
 
+  // Save one field the way the widget's settings page does. An editor refuses with
+  // a conflict if the list is replaced under it, as when a file is read back. There
+  // is no editor while a save is on its way, so the steps wait until it has settled.
+  function save(section, fields) {
+    _saving = true;
+    BarService.createWidgetSettingsEditor(surfaceScreen.name, section, 0).submit(fields, result => {
+      if (result.error?.code === "list-edit-conflict")
+        save(section, fields);
+      else
+        _saving = false;
+    });
+  }
+
   function _look() {
+    if (_saving)
+      return;
     if (!_steps) {
       if (delayedInitTimer.running || !surfacesReady())
         return;
