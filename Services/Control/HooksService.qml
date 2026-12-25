@@ -329,8 +329,10 @@ Singleton {
                                               proceed: callback
                                             });
     root._sessionHooks = next.queue;
-    if (!next.start)
+    if (next.queue.waiting)
       Logger.i("HooksService", `Request for ${action} waits for the session hook for ${next.queue.running.action}`);
+    else if (!next.start)
+      Logger.i("HooksService", `The session hook for ${action} is already running`);
     advanceSessionHooks(next);
   }
 

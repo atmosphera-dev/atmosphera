@@ -142,6 +142,22 @@ SERVICE = HARNESS + r'''
                                    ["start shutdown\nend shutdown\nstart rebootToUefi\nend rebootToUefi\n", ["rebootToUefi"]])
       },
       {
+        name: "return to the running power request",
+        run: () => {
+          root.events = [];
+          for (const action of ["shutdown", "reboot", "shutdown"])
+            HooksService.executeSessionHook(action, () => root.note(action));
+          root.release("shutdown");
+        },
+        until: () => root.seen("shutdown"),
+        then: () => root.readSessions("sleep 0.5")
+      },
+      {
+        name: "hooks of the repeated request",
+        until: () => root.read,
+        then: () => sequence.equal("shutdown, reboot, shutdown is one hook run and one shutdown", [root.log.split("\n").slice(4), root.events], [["start shutdown", "end shutdown", ""], ["shutdown"]])
+      },
+      {
         name: "power request without a hook during a session hook",
         run: () => {
           root.events = [];
@@ -383,19 +399,27 @@ ShellRoot {
       {
         name: "session hook queue",
         then: () => {
-          const ids = next => [next.start, next.proceed, next.dropped].map(request => request?.id ?? null);
-          const first = Queue.requested(Queue.idle(), {id: 1});
-          sequence.equal("a first request starts", ids(first), [1, null, null]);
-          sequence.equal("alone, its action follows", ids(Queue.settled(first.queue)), [null, 1, null]);
+          const names = next => [next.start, next.proceed, next.dropped].map(request => request?.action ?? null);
+          const ask = (queue, action) => Queue.requested(queue, {action: action});
+          const first = ask(Queue.idle(), "shutdown");
+          sequence.equal("a first request starts", names(first), ["shutdown", null, null]);
+          sequence.equal("alone, its action follows", names(Queue.settled(first.queue)), [null, "shutdown", null]);
           sequence.equal("and leaves nothing behind", Queue.settled(first.queue).queue, Queue.idle());
-          const second = Queue.requested(first.queue, {id: 2});
-          sequence.equal("a second one waits", ids(second), [null, null, null]);
-          const third = Queue.requested(second.queue, {id: 3});
-          sequence.equal("a third one replaces it", ids(third), [null, null, 2]);
+          const second = ask(first.queue, "reboot");
+          sequence.equal("a second one waits", names(second), [null, null, null]);
+          const third = ask(second.queue, "rebootToUefi");
+          sequence.equal("a third one replaces it", names(third), [null, null, "reboot"]);
           const after = Queue.settled(third.queue);
-          sequence.equal("then the last one starts and the first is not carried out", ids(after), [3, null, 1]);
-          sequence.equal("and the last action follows its hook", ids(Queue.settled(after.queue)), [null, 3, null]);
-          sequence.equal("queues are replaced, not edited", [first.queue.waiting, second.queue.waiting.id], [null, 2]);
+          sequence.equal("then the last one starts and the first is not carried out", names(after), ["rebootToUefi", null, "shutdown"]);
+          sequence.equal("and the last action follows its hook", names(Queue.settled(after.queue)), [null, "rebootToUefi", null]);
+          const joined = ask(first.queue, "shutdown");
+          sequence.equal("a repeat of the running action starts and keeps nothing", [names(joined), joined.queue.waiting], [[null, null, null], null]);
+          const back = ask(second.queue, "shutdown");
+          sequence.equal("it clears what was waiting", [names(back), back.queue.waiting], [[null, null, "reboot"], null]);
+          sequence.equal("and the running hook is followed by its action", names(Queue.settled(back.queue)), [null, "shutdown", null]);
+          const again = ask(second.queue, "reboot");
+          sequence.equal("a repeat of the waiting action keeps one entry", [names(again), names(Queue.settled(again.queue))], [[null, null, null], ["reboot", null, "shutdown"]]);
+          sequence.equal("queues are replaced, not edited", [first.queue.waiting, second.queue.waiting.action], [null, "reboot"]);
         }
       },
       {
