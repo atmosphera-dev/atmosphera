@@ -69,6 +69,16 @@ Item {
                       }
                         property int failures: 0
 
+                        // An action that throws fails the run and ends it.
+                        function act(step) {
+                          try {
+                            step[2]();
+                          } catch (error) {
+                            check(false, `${step[0]}: ${error}`);
+                            root.step = steps.length;
+                          }
+                        }
+
                         function finish() {
                           if (!failures)
                             console.info("NOTIFICATION_PASS");
@@ -99,7 +109,7 @@ Item {
                             if (!current[1]())
                               return;
                             root.step++;
-                            current[2]();
+                            root.act(current);
                           }
                         }
 
