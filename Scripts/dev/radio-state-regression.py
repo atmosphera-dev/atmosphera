@@ -4,8 +4,11 @@
 Needs TMPDIR inside the assigned VM. Name cases to run only those.
 """
 import importlib.util
+import os
 from pathlib import Path
 import re
+import shutil
+import subprocess
 import sys
 
 
@@ -74,9 +77,52 @@ QtObject {
     return controlled_timers(source)
 
 
-CASES = {'radio-power': radios}
+def network(work, source):
+    """Both real services. Only NetworkManager and rfkill are stand-ins."""
+    source = radios(work, source)
+    qmldir = work / 'Mocks/qmldir'
+    qmldir.write_text(lease.replace_once(qmldir.read_text(), 'singleton NetworkService NetworkService.qml\n', ''))
+    lease.mock_singletons(work, {
+        'NmState': '''property bool available: true
+                      property int epoch: 1
+                      property var manager: ({})
+                      property var devices: ({"/wifi": {path: "/wifi", ready: true, deviceType: 2, ifname: "wlan0"}})
+                      property var profiles: ({})
+                      property var accessPoints: ({})
+                      property var activeConnections: ({})
+                      property var scans: []
+                      property var refreshed: []
+                      function requestScan(path, done) { scans.push(path); return "scan"; }
+                      function reconcileDevice(path) { refreshed.push(path); }''',
+        'Detached': '''property var commands: []
+                       function run(command) { commands.push(command); }
+                       function take() { return commands.splice(0); }'''})
+    # The parent of these changes has no such helper.
+    helper = ROOT / 'Helpers/RadioState.js'
+    if helper.exists():
+        lease.write(work, 'Helpers/RadioState.js', helper.read_text())
+    service = (ROOT / 'Services/Networking/NetworkService.qml').read_text()
+    service = lease.replace_once(service, 'import qs.Commons\n', 'import "../../Mocks"\n')
+    service = lease.replace_once(service, 'import qs.Services.Networking\nimport qs.Services.UI\n', '')
+    service = lease.replace_once(service, 'Quickshell.execDetached(', 'Detached.run(')
+    lease.write(work, 'Services/Networking/NetworkService.qml', controlled_timers(service))
+    with (work / 'Services/Networking/qmldir').open('a') as module:
+        module.write('singleton NetworkService NetworkService.qml\n')
+    return source
+
+
+def units():
+    runner = shutil.which('qmltestrunner') or '/usr/lib/qt6/bin/qmltestrunner'
+    subprocess.run([runner, '-input', str(ROOT / 'Scripts/dev/fixtures/tst_radio_state.qml')], check=True,
+                   env=dict(os.environ, QT_QPA_PLATFORM='offscreen'), timeout=60)
+
+
+CASES = {'radio-power': radios, 'radio-airplane': network}
 
 
 if __name__ == '__main__':
-    for case in sys.argv[1:] or CASES:
-        lease.run(case, 'Networking/BluetoothService.qml', CASES[case])
+    for case in sys.argv[1:] or ('units', *CASES):
+        if case == 'units':
+            units()
+        else:
+            lease.run(case, 'Networking/BluetoothService.qml', CASES[case])

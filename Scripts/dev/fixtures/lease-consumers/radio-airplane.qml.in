@@ -1,0 +1,142 @@
+import QtQuick
+import Quickshell
+import "Helpers/OwnedProcess.js" as Children
+import "Services/Networking"
+import "Mocks"
+
+// Airplane mode and its notices, from what NetworkManager and BlueZ report.
+Scope {
+  QtObject {
+    id: adapter
+    property string dbusPath: "/org/bluez/hci0"
+    property int state: 1
+    property bool enabled: true
+    property var devices: null
+  }
+
+  readonly property var airplaneOn: ["toast.airplane-mode.title", "common.enabled", "plane"]
+  readonly property var airplaneOff: ["toast.airplane-mode.title", "common.disabled", "plane-off"]
+  readonly property var wifiOff: ["common.wifi", "common.disabled", "wifi-off"]
+  readonly property var bluetoothOff: ["common.bluetooth", "common.disabled", "bluetooth-off"]
+
+  function wifi(on) {
+    NmState.manager = on === null ? {} : {WirelessEnabled: on};
+  }
+
+  function bluetooth(state) {
+    SystemBus.deliver(adapter.dbusPath, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+                      ["org.bluez.Adapter1", {Powered: state === 1}, []]);
+    adapter.enabled = state === 1;
+    adapter.state = state;
+  }
+
+  // Let everything that waits for quiet run, then see what the user was told.
+  function told() {
+    Clock.expire();
+    return ToastService.take();
+  }
+
+  function begin() {
+    // These also start both services the first time.
+    NetworkService.scanningActive = false;
+    BluetoothService.retirePowerRequest();
+    Hardware.adapter = adapter;
+    wifi(true);
+    bluetooth(1);
+    told();
+    Trace.expect(NetworkService.airplaneModeEnabled, false);
+  }
+
+  readonly property var cases: ({
+    "Bluetooth first, then Wi-Fi": () => {
+      begin();
+      bluetooth(4);
+      wifi(false);
+      Trace.expect(NetworkService.airplaneModeEnabled, true);
+      Trace.expect(told(), [airplaneOn]);
+    },
+    "Wi-Fi first, then Bluetooth": () => {
+      begin();
+      wifi(false);
+      bluetooth(4);
+      Trace.expect(NetworkService.airplaneModeEnabled, true);
+      Trace.expect(told(), [airplaneOn]);
+    },
+    "Wi-Fi alone ends it": () => {
+      begin();
+      wifi(false);
+      bluetooth(4);
+      told();
+      wifi(true);
+      Trace.expect(NetworkService.airplaneModeEnabled, false);
+      Trace.expect(told(), [airplaneOff]);
+    },
+    "Bluetooth alone ends it": () => {
+      begin();
+      wifi(false);
+      bluetooth(4);
+      told();
+      bluetooth(0);
+      Trace.expect(NetworkService.airplaneModeEnabled, false);
+      Trace.expect(told(), [airplaneOff]);
+    },
+    "one radio off is only that radio": () => {
+      begin();
+      wifi(false);
+      Trace.expect(told(), [wifiOff]);
+      begin();
+      bluetooth(0);
+      Trace.expect(told(), [bluetoothOff]);
+      Trace.expect(NetworkService.airplaneModeEnabled, false);
+    },
+    "a NetworkManager restart is not a change": () => {
+      begin();
+      wifi(null);
+      bluetooth(4);
+      Trace.expect(NetworkService.airplaneModeEnabled, false);
+      Trace.expect(told(), [bluetoothOff]);
+      wifi(true);
+      Trace.expect(told(), []);
+    },
+    "Wi-Fi that comes back is scanned": () => {
+      begin();
+      wifi(false);
+      bluetooth(4);
+      told();
+      NetworkService.scanningActive = false;
+      NmState.scans = [];
+      wifi(true);
+      told();
+      Trace.expect(NmState.scans.length, 1);
+    },
+    "airplane mode ends a request to turn Bluetooth on": () => {
+      begin();
+      bluetooth(4);
+      told();
+      SystemBus.calls = [];
+      BluetoothService.setBluetoothEnabled(true);
+      const unblock = Children.take();
+      NetworkService.setAirplaneMode(true);
+      Trace.expect(Detached.take(), [["rfkill", "block", "all"]]);
+      Children.finish(unblock);
+      told();
+      Trace.expect(SystemBus.calls.filter(call => call.request.member === "Set").length, 0);
+    }
+  })
+
+  Component.onCompleted: Qt.callLater(function () {
+    let failed = 0;
+    for (const name in cases) {
+      try {
+        cases[name]();
+        console.info("ok:", name);
+      } catch (error) {
+        failed++;
+        console.error("FAILED:", name, "-", String(error));
+      }
+    }
+    if (!failed)
+      console.info("PASS lease-radio-airplane");
+    Qt.exit(failed ? 1 : 0);
+  })
+}

@@ -22,6 +22,7 @@ Singleton {
   readonly property bool bluetoothAvailable: !!adapter
   readonly property bool enabled: !!adapter && (_observedPowered ?? adapter.enabled)
   readonly property bool blocked: adapter?.state === BluetoothAdapter.Blocked
+  readonly property bool powerChanging: adapter?.state === BluetoothAdapter.Enabling || adapter?.state === BluetoothAdapter.Disabling
 
   // Exposed scanning flag for UI button state; reflects adapter discovery when available
   readonly property bool scanningActive: adapter?.discovering ?? false
@@ -115,17 +116,6 @@ Singleton {
     iface: "org.freedesktop.DBus.Properties"
     member: "PropertiesChanged"
     onReceived: (member, args) => root.receiveConnectProperties(args)
-  }
-
-  // Track adapter state changes
-  Connections {
-    target: adapter
-    function onStateChanged() {
-      if (!adapter || adapter.state === BluetoothAdapter.Enabling || adapter.state === BluetoothAdapter.Disabling) {
-        return;
-      }
-      checkAirplaneMode();
-    }
   }
 
   on_AutoConnectAllowedChanged: syncAutoConnect()
@@ -293,28 +283,6 @@ Singleton {
       return;
     Logger.w("Bluetooth", "Enable/Disable failed", error);
     ToastService.showWarning(I18n.tr("common.bluetooth"), I18n.tr("toast.bluetooth.state-change-failed"));
-  }
-
-  // Check if airplane mode has been toggled
-  function checkAirplaneMode() {
-    var isAirplaneModeActive = !NetworkService.wifiEnabled && adapter.state === BluetoothAdapter.Blocked;
-    if (isAirplaneModeActive && !NetworkService.airplaneModeEnabled) {
-      NetworkService.airplaneModeToggled = true;
-      NetworkService.airplaneModeEnabled = true;
-      ToastService.showNotice(I18n.tr("toast.airplane-mode.title"), I18n.tr("common.enabled"), "plane");
-      Logger.i("AirplaneMode", "Enabled");
-    } else if (!isAirplaneModeActive && NetworkService.airplaneModeEnabled) {
-      NetworkService.airplaneModeToggled = true;
-      NetworkService.airplaneModeEnabled = false;
-      ToastService.showNotice(I18n.tr("toast.airplane-mode.title"), I18n.tr("common.disabled"), "plane-off");
-      Logger.i("AirplaneMode", "Disabled");
-    } else if (root.enabled) {
-      ToastService.showNotice(I18n.tr("common.bluetooth"), I18n.tr("common.enabled"), "bluetooth");
-      Logger.d("Bluetooth", "Adapter enabled");
-    } else {
-      ToastService.showNotice(I18n.tr("common.bluetooth"), I18n.tr("common.disabled"), "bluetooth-off");
-      Logger.d("Bluetooth", "Adapter disabled");
-    }
   }
 
   Helpers.BusLease {

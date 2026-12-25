@@ -2,6 +2,7 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
+import "../../Helpers/RadioState.js" as RadioState
 import qs.Commons
 import qs.Services.Networking
 import qs.Services.UI
@@ -77,8 +78,16 @@ Singleton {
   property var existingProfiles: Object.create(null)
   property var _profileChoices: Object.create(null)
   property var _apPaths: Object.create(null)
-  property bool airplaneModeEnabled: false
-  property bool airplaneModeToggled: false
+  readonly property bool _wifiKnown: typeof NmState.manager.WirelessEnabled === "boolean"
+  readonly property var _radios: RadioState.observe(_wifiKnown, wifiEnabled, {
+                                                      adapter: BluetoothService.adapterPath,
+                                                      enabled: BluetoothService.enabled,
+                                                      blocked: BluetoothService.blocked,
+                                                      changing: BluetoothService.powerChanging
+                                                    })
+  property var _radiosSeen: RadioState.unknown()
+  // Only ever what the radios show, whoever switched them and in which order.
+  readonly property bool airplaneModeEnabled: _radios.airplane === true
   readonly property var _devices: NmState.devices
   property string _connectOperation: ""
   property string _scanOperation: ""
@@ -109,6 +118,8 @@ Singleton {
   }
   onWifiEnabledChanged: if (wifiInit)
                           wifiDebounce.restart()
+  on_RadiosChanged: if (wifiInit)
+                      radioDebounce.restart()
   Component.onCompleted: {
     Logger.i("Network", "Service started (NetworkManager events)");
     _applyConnectivity();
@@ -125,27 +136,41 @@ Singleton {
       root.wifiInit = true;
       if (root.wifiEnabled)
         root.scan();
-      if (!root.wifiEnabled && BluetoothService.blocked)
-        root.airplaneModeEnabled = true;
+      root._showRadioChanges();
     }
   }
   Timer {
     id: wifiDebounce
     interval: 300
     repeat: false
-    onTriggered: {
-      if (!NmState.available)
-        return;
-      if (root.airplaneModeToggled) {
-        root.airplaneModeToggled = false;
-        if (root.wifiEnabled)
-          root.scan();
-        return;
-      }
-      ToastService.showNotice(I18n.tr("common.wifi"), I18n.tr(root.wifiEnabled ? "common.enabled" : "common.disabled"), root.wifiEnabled ? "wifi" : "wifi-off");
-      if (root.wifiEnabled)
-        root.scan();
-    }
+    onTriggered: root.scan()
+  }
+  // Airplane mode switches the radios one after the other. Look once they are done.
+  Timer {
+    id: radioDebounce
+    interval: 300
+    repeat: false
+    onTriggered: root._showRadioChanges()
+  }
+  function _showRadioChanges() {
+    var result = RadioState.compare(_radiosSeen, _radios);
+    _radiosSeen = result.seen;
+    for (var notice of result.notices)
+      _showRadioNotice(notice.radio, notice.on);
+  }
+  function _showRadioNotice(radio, on) {
+    var titles = {
+      airplane: "toast.airplane-mode.title",
+      wifi: "common.wifi",
+      bluetooth: "common.bluetooth"
+    };
+    var icons = {
+      airplane: on ? "plane" : "plane-off",
+      wifi: on ? "wifi" : "wifi-off",
+      bluetooth: on ? "bluetooth" : "bluetooth-off"
+    };
+    Logger.i("Network", "Radio changed:", radio, on ? "on" : "off");
+    ToastService.showNotice(I18n.tr(titles[radio]), I18n.tr(on ? "common.enabled" : "common.disabled"), icons[radio]);
   }
   function setWifiEnabled(enabled) {
     if (!NmState.available)
