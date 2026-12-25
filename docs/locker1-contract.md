@@ -58,7 +58,9 @@ authenticate the user (for example, the compositor refused or finished it).
 `unknown` means the service has never seen the ID or no longer remembers it.
 
 Request IDs are 1 to 128 characters from `[A-Za-z0-9._:-]`. Reject anything
-else with the error `app.atmosphera.Locker1.Error.InvalidRequest`. A service
+else with the error `app.atmosphera.Locker1.Error.InvalidRequest`. Every ID in
+that grammar is plain data, including ones such as `constructor`, `toString` or
+`__proto__`. A service
 that is ending its lock and cannot take a new request replies with
 `app.atmosphera.Locker1.Error.Ended`.
 
