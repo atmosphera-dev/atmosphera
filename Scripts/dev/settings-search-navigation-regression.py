@@ -5,6 +5,7 @@ Runs the full tree on the guest's Wayland display with a private profile, once a
 a niri session and once without a known compositor, where the Compositor tab is hidden.
 """
 import importlib.util
+import json
 import os
 from pathlib import Path
 import shutil
@@ -67,6 +68,24 @@ Item {
     return provider.getResults(">settings").filter(item => item.name === I18n.tr(labelKey));
   }
 
+  // Six pages have a setting called "Position". Each result opens its own page.
+  function checkPositions() {
+    // The session menu has a position only without large buttons.
+    Settings.data.sessionMenu.largeButtonsStyle = false;
+    const tabs = [SettingsPanel.Tab.ControlCenter, SettingsPanel.Tab.Launcher, SettingsPanel.Tab.Notifications,
+                  SettingsPanel.Tab.OSD, SettingsPanel.Tab.SessionMenu, SettingsPanel.Tab.Wallpaper];
+    const places = results("common.position").map(item => item.description);
+    content.searchText = I18n.tr("common.position");
+    const entries = content.searchResults.filter(entry => entry.labelKey === "common.position");
+    check(tabs.every(tab => entries.filter(entry => entry.tab === tab).length === 1) && entries.length === tabs.length,
+          "Position results for tabs " + entries.map(entry => entry.tab));
+    for (const entry of entries) {
+      check(places.includes(I18n.tr(entry.tabLabel) + " \u203a " + I18n.tr(entry.subTabLabel)), "launcher misses Position in tab " + entry.tab);
+      check(content.navigateToResult(entry) === true && currentTab() === entry.tab, "Position result opened tab " + currentTab());
+      check(content.currentSubTabBar.currentIndex === entry.subTab, "Position result opened subtab " + content.currentSubTabBar.currentIndex);
+    }
+  }
+
   function currentTab() {
     return content.tabsModel[content.currentTabIndex].id;
   }
@@ -97,6 +116,7 @@ Item {
       const local = content.searchResults.find(entry => entry.labelKey === "common.wifi");
       check(!!local && content.navigateToResult(local) === true, "Settings search opens Wi-Fi");
       check(currentTab() === SettingsPanel.Tab.Connections, "Settings search opened tab " + currentTab());
+      checkPositions();
       console.info("SETTINGS_SEARCH_NAVIGATION: PASS");
       Qt.exit(0);
     });
@@ -199,6 +219,30 @@ class SearchIndexTest(unittest.TestCase):
         self.assertEqual(self.index.build_tab_mappings(self.CONTENT % 'CompositorService.isNiri', tab_ids), (
             {'SecondTab': 2, 'FirstTab': 0}, {'SecondTab': 'second.title', 'FirstTab': 'first.title'},
             {2: 'CompositorService.isNiri'}))
+
+    def test_a_label_is_kept_once_per_page(self):
+        def entry(tab, sub_tab, label, widget='NToggle'):
+            return {'tab': tab, 'subTab': sub_tab, 'labelKey': label, 'widget': widget}
+        first = entry(1, 0, 'common.position')
+        others = [entry(2, 0, 'common.position'), entry(1, 1, 'common.position'), entry(1, None, 'common.position'),
+                  entry(1, 0, 'common.size')]
+        repeated = entry(1, 0, 'common.position', 'NComboBox')
+        self.assertEqual(self.index.unique_entries([first, *others, repeated]), [first, *others])
+        self.assertEqual(self.index.unique_entries([]), [])
+
+    def test_the_shipped_index_has_every_control(self):
+        settings = SOURCE / 'Modules/Panels/Settings'
+        mappings = self.index.build_tab_mappings((settings / 'SettingsContent.qml').read_text(),
+                                                 self.index.parse_tab_ids((settings / 'SettingsPanel.qml').read_text()))
+
+        def places(entries):
+            return {(entry['tab'], entry['subTab'], entry['labelKey']) for entry in entries}
+        shipped = json.loads((SOURCE / 'Assets/settings-search-index.json').read_text())
+        in_source = [entry for path in sorted((settings / 'Tabs').rglob('*.qml'))
+                     for entry in self.index.extract_entries(path, *mappings)]
+        self.assertGreater(len(in_source), 300)
+        self.assertEqual(places(in_source) - places(shipped), set())
+        self.assertEqual(len(places(shipped)), len(shipped))
 
     def test_unreadable_tabs_are_refused(self):
         with self.assertRaises(ValueError):
