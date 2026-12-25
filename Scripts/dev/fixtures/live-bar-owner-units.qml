@@ -64,7 +64,6 @@ ShellRoot {
     return [firstToken, secondToken].map(token => BarService.barState(token)?.mode ?? "").join(",");
   }
 
-  // One output at a time: an override has to land before the next one is set
   function setMode(name: string, mode: string): void {
     Settings.setScreenOverride(name, "displayMode", mode);
   }
@@ -206,25 +205,53 @@ ShellRoot {
                     detail: out
                   },
                   {
-                    name: "entering auto-hide hides a shown bar",
+                    name: "mixed modes: a switched bar that starts to auto-hide after a toggle",
                     act: () => {
-                      BarService.setBarHidden(firstToken, true);
-                      Settings.setScreenOverride("second", "displayMode", "auto_hide");
+                      BarService.show();
+                      BarService.toggleVisibility();
+                      setMode("second", "auto_hide");
                     },
-                    until: () => hidden() === "[true,true]",
-                    detail: hidden
-                  },
-                  {
-                    name: "one bar leaves auto-hide",
-                    act: () => setMode("first", "always_visible"),
-                    until: () => modes() === "always_visible,auto_hide",
-                    detail: modes
-                  },
-                  {
-                    name: "with both always visible, both are out",
-                    act: () => setMode("second", "always_visible"),
-                    until: () => modes() === "always_visible,always_visible" && out() === "[true,true]",
+                    until: () => modes() === "auto_hide,auto_hide" && out() === "[false,false]",
                     detail: () => [modes(), out()]
+  },
+                {
+                  name: "comes back with the others on the next one",
+                  act: () => BarService.toggleVisibility(),
+                  until: () => out() === "[true,true]",
+                  detail: out
+                },
+                {
+                  name: "and is a switched bar again",
+                  act: () => setMode("second", "always_visible"),
+                  until: () => modes() === "auto_hide,always_visible",
+                  detail: modes
+                },
+                {
+                  name: "mixed modes: every bar is out again",
+                  act: () => BarService.show(),
+                  until: () => out() === "[true,true]",
+                  detail: out
+                },
+                {
+                  name: "entering auto-hide hides a shown bar",
+                  act: () => {
+                    BarService.setBarHidden(firstToken, true);
+                    Settings.setScreenOverride("second", "displayMode", "auto_hide");
+                  },
+                  until: () => hidden() === "[true,true]",
+                  detail: hidden
+                },
+                {
+                  name: "one bar leaves auto-hide",
+                  act: () => setMode("first", "always_visible"),
+                  until: () => modes() === "always_visible,auto_hide",
+                  detail: modes
+                },
+                {
+                  name: "with both always visible, both are out",
+                  act: () => setMode("second", "always_visible"),
+                  until: () => modes() === "always_visible,always_visible" && out() === "[true,true]",
+                  detail: () => [modes(), out()]
   },
                 {
                   name: "toggling them twice hides and shows them",

@@ -204,15 +204,24 @@ Singleton {
   // The bars the last toggle hid, so that the next one brings back the same ones
   property var _toggledOff: null
 
-  // The bars that are out: those isVisible switches, and each auto-hiding one
+  // Whether one bar is out. An auto-hiding one has its own state, isVisible
+  // switches every other one.
+  function isBarOut(token: int): bool {
+    const state = barState(token);
+    return state?.mode === "auto_hide" ? !state.hidden : state !== null && isVisible;
+  }
+
+  // The bars that are out. A frame on an output without a bar is switched too,
+  // but has no token.
   function shownBars(): var {
     return {
       switched: isVisible && switchedBarsExist(),
-      tokens: autoHideBarTokens().filter(token => !barState(token).hidden)
+      tokens: _barOwners.map(owner => owner.token).filter(token => isBarOut(token))
     };
   }
 
   // What is left of the bars the last toggle hid. Empty if another command came since.
+  // tokens are the ones that auto-hide by now, whatever they did when they were hidden.
   function barsToRestore(): var {
     return {
       switched: (_toggledOff?.switched ?? false) && switchedBarsExist(),
@@ -238,9 +247,11 @@ Singleton {
       show();
       return;
     }
-    _toggledOff = null;
-    if (restored.switched)
+    // Also when none of the bars it switched off is a switched one by now: a bar
+    // that stops auto-hiding later must not find itself turned off.
+    if (_toggledOff.switched)
       isVisible = true;
+    _toggledOff = null;
     for (const token of restored.tokens)
       setBarHidden(token, false);
   }
