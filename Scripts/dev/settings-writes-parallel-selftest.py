@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Serial/parallel equivalence, progress as it happens and pool lifetime controls."""
+import errno
 import importlib.util
 import json
 import os
@@ -80,6 +81,38 @@ def starts_are_reported_while_a_file_is_held(root):
         held.parent.rmdir()
     require(process.returncode == 0 and b'SETTINGS_WRITES: PASS (2 files' in output, 'the held run did not pass')
     require_settled(read_records(received+rest), ['held/0.qml', 'held/1.qml'])
+
+
+def exits(pid, seconds):
+    """Whether a process is gone, or goes within the wait.
+
+    SIGKILL is asynchronous for a grandchild, so wait for its exit notification instead
+    of sampling /proc. A reaped group leader's number stays in use while its group has
+    another member; pidfd_open then fails with EINVAL, not with ESRCH.
+    """
+    try:
+        descriptor = os.pidfd_open(pid)
+    except OSError as error:
+        if error.errno in (errno.ESRCH, errno.EINVAL):
+            return True
+        raise
+    try:
+        return bool(select.select([descriptor], [], [], seconds)[0])
+    finally:
+        os.close(descriptor)
+
+
+def a_reaped_leader_counts_as_gone_and_its_child_does_not():
+    code = ('import os,signal\nchild=os.fork()\nif child: print(child,flush=True); os._exit(0)\n'
+            'os.close(1)\nwhile True: signal.pause()\n')
+    leader = subprocess.Popen([sys.executable, '-B', '-c', code], stdout=subprocess.PIPE, start_new_session=True)
+    try:
+        child = int(leader.communicate(timeout=60)[0])
+        require(exits(leader.pid, 0), 'a reaped group leader was taken for a running process')
+        require(not exits(child, 0), 'a running process was taken for a finished one')
+    finally:
+        os.killpg(leader.pid, signal.SIGKILL)
+    require(exits(child, 10), 'a killed process was not seen to exit')
 
 
 def main():
@@ -165,17 +198,8 @@ def main():
         parent, child, group = json.loads(receipt.read_text())
         require(group == parent and group != os.getpgrp(), 'command did not own a private process group')
         for pid in (parent, child):
-            # SIGKILL is asynchronous for the grandchild. Wait for its actual
-            # exit notification, not a racy /proc sample immediately after wait.
-            try:
-                descriptor = os.pidfd_open(pid)
-            except ProcessLookupError:
-                continue
-            try:
-                require(bool(select.select([descriptor], [], [], 1)[0]),
-                        'timeout left a parent or worker running')
-            finally:
-                os.close(descriptor)
+            require(exits(pid, 10), 'timeout left a parent or worker running')
+        a_reaped_leader_counts_as_gone_and_its_child_does_not()
     print(f'SETTINGS_WRITES_PARALLEL_SELFTEST: PASS ({len(cases)} cases, workers 1/2/4/auto, ordered bytes, failures, group timeout)')
 
 
