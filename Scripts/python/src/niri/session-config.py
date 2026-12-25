@@ -385,7 +385,7 @@ def confirm_requested_route(args):
     """Setup acts on an earlier probe; refuse when systemd no longer agrees."""
     expected = 'yes' if args.systemd_route == 'enroll' else 'no' if args.setup and args.systemd_route == 'no' else None
     if expected is not None and available_systemd_route() != expected:
-        raise ConfigError('Systemd did not confirm how the shell should start, so nothing was changed; run the setup again')
+        raise ConfigError('Systemd did not confirm how the shell should start, so no niri config was published; run the setup again')
 
 
 def baseline_strips_spawn(content):

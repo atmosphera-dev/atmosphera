@@ -92,9 +92,12 @@ class SessionConfig(unittest.TestCase):
         systemctl = tools / 'systemctl'
         systemctl.write_text('''#!/bin/sh
 if [ -n "$MOCK_FAILURES" ] && [ -s "$MOCK_FAILURES" ]; then
+  outcome=$(head -n 1 "$MOCK_FAILURES")
   sed -i 1d "$MOCK_FAILURES"
-  echo 'Failed to get properties: Connection timed out' >&2
-  exit 1
+  if [ "$outcome" != pass ]; then
+    echo 'Failed to get properties: Connection timed out' >&2
+    exit 1
+  fi
 fi
 printf '%s\\n' "$*" >> "$MOCK_CALLS"
 case "$2 $3" in
@@ -246,6 +249,18 @@ fi
                 self.assertFalse(i18n.exists())
         self.failures.unlink()
         self.assert_ok(self.setup())
+
+    def test_setup_stopped_at_its_second_probe_does_not_deny_its_files(self):
+        self.mock_systemd()
+        self.mock_real_enrollment()
+        self.base.write_text('prefer-no-csd\n')
+        self.failures.write_text('pass\npass\nfail\n')  # The first probe asks twice.
+        result = self.setup()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('did not confirm', result.stderr)
+        self.assertTrue((self.niri / 'atmosphera-i18n.kdl').exists())
+        self.assertFalse(self.wrapper.exists() or self.baseline.exists() or self.wants_link.is_symlink())
+        self.assertNotIn('nothing was changed', result.stderr)
 
     def test_failed_probe_keeps_the_published_route_on_regeneration(self):
         self.enrolled_setup()
