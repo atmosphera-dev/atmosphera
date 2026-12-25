@@ -53,6 +53,12 @@ Singleton {
   // The caller waits for a reply, so it gets the same empty one as for Cancel.
   function replyEmpty(replyPath: string, reason: string) {
     Logger.w("IPC", reason + ", sending empty reply");
-    Quickshell.execDetached(["sh", "-c", "printf '%s' \"$1\" > \"$2\"", "dialog-reply", "", replyPath]);
+    sendReply(replyPath, "");
+  }
+
+  // Opening a caller's pipe blocks until somebody reads it, and a caller that
+  // gave up never will. One that starts reading a moment late still gets it.
+  function sendReply(replyPath: string, text: string) {
+    Quickshell.execDetached(["timeout", "5", "sh", "-c", "printf '%s' \"$1\" > \"$2\"", "dialog-reply", text, replyPath]);
   }
 }
