@@ -197,6 +197,14 @@ ColumnLayout {
     target: DesktopEntries.applications
     function onValuesChanged() {
       rebuildAppList();
+      rebuildTerminalList();
+    }
+  }
+
+  Connections {
+    target: TerminalRegistry
+    function onTerminalsChanged() {
+      rebuildTerminalList();
     }
   }
 
@@ -212,7 +220,7 @@ ColumnLayout {
     onToggled: c => {
       root.valueTerminalMode = c;
       // Only auto-pick a terminal if we don't already have one selected
-      if (c && terminalListModel.count > 0 && !(root.valueAppId in TerminalRegistry.terminals)) {
+      if (c && terminalListModel.count > 0 && !TerminalRegistry.hasTerminal(root.valueAppId)) {
         var firstTermId = terminalListModel.get(0).key;
         root.valueAppId = firstTermId;
         var runArgs = TerminalRegistry.defaultRunArgs(firstTermId).slice();
