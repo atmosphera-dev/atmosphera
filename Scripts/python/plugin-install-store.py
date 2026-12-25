@@ -254,7 +254,7 @@ def unsupported_wallpaper_row(folder):
     """Inspect active and pre-version-store payloads without owning a write lock."""
     selected = selection(folder)
     active = selected["active"]
-    paths = [folder, folder.with_name(".flat-" + folder.name)]
+    paths = [folder, flat_backup(folder)]
     if active is not None:
         paths.insert(0, version_path(folder, active))
     for payload in paths:
@@ -328,24 +328,51 @@ def ensure_data(folder):
         data.mkdir(mode=0o700, exist_ok=True)
 
 
+def flat_backup(folder):
+    """Where the first move to version folders keeps the payload until it is done."""
+    return folder.with_name(".flat-" + folder.name)
+
+
+def is_removed(folder, selected):
+    """A selection file without an active version is what an uninstall leaves."""
+    return selected["active"] is None and (folder / SELECTION).exists()
+
+
+def delete_owned(path):
+    """Delete a folder, file or link itself. A previous attempt may have done it already."""
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return
+    if stat.S_ISDIR(mode):
+        shutil.rmtree(path)
+    else:
+        path.unlink()
+
+
+def retire_backup(folder):
+    """Delete the backup of an interrupted move, as part of an uninstall.
+
+    Settings outlive an uninstall, so the ones only the backup has are kept
+    where a finished move would have put them.
+    """
+    backup = flat_backup(folder)
+    settings = backup / "settings.json"
+    if not backup.is_symlink() and settings.is_file() and not os.path.lexists(folder / "settings.json"):
+        settings.replace(folder / "settings.json")
+    delete_owned(backup)
+
+
 def finish_removal(folder, selected):
     if not selected.get("cleanupPending"):
         return
-    data = folder / "data"
     try:
-        try:
-            mode = data.lstat().st_mode
-        except FileNotFoundError:
-            pass  # A previous attempt may have deleted it already.
-        else:
-            if stat.S_ISDIR(mode):
-                shutil.rmtree(data)
-            else:
-                data.unlink()
+        retire_backup(folder)
+        delete_owned(folder / "data")
         del selected["cleanupPending"]
         publish(folder, selected)
     except OSError as err:
-        raise StoreFailure("cleanup-pending", f"Could not complete removal of {data}: {err}") from err
+        raise StoreFailure("cleanup-pending", f"Could not complete removal of {folder}: {err}") from err
 
 
 def remove(folder):
@@ -454,7 +481,8 @@ def change_capture(folder, selected, action, token):
 
 
 def migrate(root, key):
-    folder, legacy = root / key, root / (".flat-" + key)
+    folder = root / key
+    legacy = flat_backup(folder)
     if not legacy.exists():
         if not (folder / "manifest.json").is_file():
             return
@@ -466,7 +494,8 @@ def migrate(root, key):
 
 def migrate_payload(folder, legacy):
     selected = selection(folder)
-    if legacy.exists():
+    # A backup next to a removed plugin is not an install that was interrupted.
+    if legacy.exists() and not is_removed(folder, selected):
         version = payload_manifest(legacy, folder.name)["version"]
         target = version_path(folder, version)
         # Copy into a scratch sibling and rename whole, so a crash never
@@ -533,7 +562,7 @@ def unmodified_wallpaper_copy(folder):
 
 def seed_local_disk(root, source_hash, builtin):
     folder = root / f"{source_hash}:local-disk"
-    backup = folder.with_name(".flat-" + folder.name)
+    backup = flat_backup(folder)
     if folder.is_symlink() or backup.exists() or backup.is_symlink():
         return False
     with install_transaction(folder):
@@ -568,7 +597,7 @@ def migrate_wallpapers(root, folder, builtin, cache_path, old_keys, settings=(),
     with install_transaction(folder):
         preserved = set()
         for path in sorted(old):
-            backup = path.with_name(".flat-" + path.name)
+            backup = flat_backup(path)
             if (backup.exists() or backup.is_symlink() or path.is_symlink()
                     or (path.exists() and not unmodified_wallpaper_copy(path))):
                 preserved.add(path)

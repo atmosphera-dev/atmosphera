@@ -198,9 +198,9 @@ class IconPackTests(unittest.TestCase):
     def test_removed_pack_with_a_backup_left(self):
         good = self.profile.install('good', '1.0.0')
         self.profile.install('removed', '1.0.0')
-        write_payload(self.profile.plugins / '.flat-removed', 'removed', '1.0.0')
         STORE.main('remove', str(self.profile.plugins), 'removed')
-        self.assertTrue((self.profile.plugins / '.flat-removed/manifest.json').is_file())
+        # Uninstalling used to leave the backup behind.
+        write_payload(self.profile.plugins / '.flat-removed', 'removed', '1.0.0')
         self.assertEqual(self.profile.shell_dirs(), {'good': str(good)})
         locker = self.locker()
         locker.wait_ready()
