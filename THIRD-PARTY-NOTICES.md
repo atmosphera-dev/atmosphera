@@ -47,4 +47,11 @@ SOFTWARE.
 Built-in wallpaper parallax is based on the Parallax Wallpaper plugin by Qholin,
 released under the MIT License reproduced above.
 
+## GNU coreutils and gnulib
+
+`Scripts/python/src/system/disk_records.py` translates how `df` chooses mounts
+and calculates their usage from GNU coreutils 9.7 and gnulib. Copyright (C)
+1991-2025 Free Software Foundation, Inc., licensed under the GNU General Public
+License, version 3 or later. See [LICENSE](./LICENSE).
+
 For a list of other third-party dependencies and assets used in this project, see [CREDITS.md](./CREDITS.md).
