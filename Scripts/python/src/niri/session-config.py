@@ -495,13 +495,11 @@ class Publication:
         if self.settled:
             return
         with cancellation_deferred():
-            newer = self.has_newer_files()
+            if self.has_newer_files():
+                return  # The wrapper includes the baseline; never pair one's edit with the other's past.
             for file in (self.wrapper, self.baseline):
-                if not file.written or not file.holds_content():
-                    continue
-                if file.previous is None and newer:
-                    continue  # A newer wrapper may include the baseline we created.
-                restore_file(file.path, file.previous)
+                if file.written and file.holds_content():
+                    restore_file(file.path, file.previous)
 
 
 def write_regular(path, content, mode):
@@ -692,11 +690,13 @@ def handoff_answer():
 def restore_prior_wrapper(args, destination, target, publication):
     """Leave a wrapper that niri can load again after the caller refused ours."""
     legacy_removed = args.exclude_i18n and not (destination.parent / 'atmosphera-i18n.kdl').is_file()
-    if publication.wrapper.is_newer() or (publication.wrapper.previous is not None and not legacy_removed):
+    returnable = publication.wrapper.previous is not None and not legacy_removed and not publication.baseline.is_newer()
+    if publication.wrapper.is_newer() or returnable:
         publication.rollback()
         return
-    # There is no earlier wrapper to return to, or it names the removed legacy
-    # layer. Compose from the saved selection and the files that exist now.
+    # There is no earlier wrapper to return to, it names the removed legacy layer
+    # or the baseline it included has changed. Compose from the saved selection
+    # and the files that exist now.
     fallback = copy(args)
     fallback.exclude_i18n = fallback.handoff = False
     fallback.enabled_snippet, fallback.required_snippet = args.saved_snippet, None

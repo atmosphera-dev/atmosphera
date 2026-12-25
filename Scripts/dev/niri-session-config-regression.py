@@ -563,18 +563,19 @@ fi
                 self.assertIn('preserved', output)
                 self.assertEqual(file.read_bytes(), newer)
 
-    def test_rollback_restores_each_file_that_is_still_its_own(self):
+    def test_refused_handoff_keeps_a_newer_wrapper_with_its_baseline(self):
         self.base.write_text('prefer-no-csd\n')
         self.assert_ok(self.generate())
-        baseline = self.baseline.read_bytes()
         self.baseline_source.write_text('hotkey-overlay { skip-at-startup; }\n')
         worker = self.open_handoff(self.candidate())
         self.event(worker, 'published')
-        self.assertNotEqual(self.baseline.read_bytes(), baseline)
-        self.wrapper.write_bytes(b'// Newer external publication\n')
+        newer = self.wrapper.read_bytes() + b'// Edited by the user\n'
+        self.wrapper.write_bytes(newer)
         output, error = worker.communicate('rollback\ndone\n', timeout=30)
-        self.assertEqual(self.baseline.read_bytes(), baseline, output + error)
-        self.assertEqual(self.wrapper.read_bytes(), b'// Newer external publication\n')
+        self.assertEqual(worker.returncode, 0, output + error)
+        self.assertEqual(self.wrapper.read_bytes(), newer)
+        self.assertEqual(self.baseline.read_bytes(), self.baseline_source.read_bytes(), output + error)
+        self.assertIn('"hasWrapper": false', output)
 
     def test_rollback_without_a_prior_wrapper_offers_the_saved_selection(self):
         self.base.write_text('prefer-no-csd\n')
@@ -612,8 +613,9 @@ fi
         legacy = self.niri / 'atmosphera-i18n.kdl'
         for replaced in (True, False):
             for kind in ('edit', 'link'):
-                for retiring in (False, True):
-                    with self.subTest(replaced=replaced, kind=kind, retiring=retiring):
+                for case in ('first', 'prior', 'retiring'):
+                    with self.subTest(replaced=replaced, kind=kind, case=case):
+                        retiring = case == 'retiring'
                         self.baseline.unlink(missing_ok=True)
                         self.baseline_source.write_text('prefer-no-csd\n')
                         if retiring:
@@ -621,7 +623,7 @@ fi
                         self.assert_ok(self.generate())
                         if replaced:
                             self.baseline_source.write_text('hotkey-overlay { skip-at-startup; }\n')
-                        if not retiring:
+                        if case == 'first':
                             self.wrapper.unlink()
                         worker = self.open_handoff(self.candidate(), '--saved-snippet=saved.kdl',
                                                    *(['--exclude-i18n'] if retiring else []))
@@ -645,10 +647,8 @@ fi
         first.write_text('// First\n')
         self.wrapper.symlink_to(first)
         self.assert_ok(self.generate())
-        previous = first.read_bytes()
         worker = self.open_handoff(self.candidate())
         self.event(worker, 'published')
-        self.assertNotEqual(first.read_bytes(), previous)
         second.write_text('// Second\n')
         self.wrapper.unlink()
         self.wrapper.symlink_to(second)
@@ -656,7 +656,6 @@ fi
         self.event(worker, 'preserved')
         self.assertFalse(self.event(worker, 'restored')['hasWrapper'])
         worker.communicate('done\n', timeout=30)
-        self.assertEqual(first.read_bytes(), previous)
         self.assertEqual(second.read_text(), '// Second\n')
 
     def test_link_retargeted_after_validation_is_not_followed(self):
@@ -769,10 +768,8 @@ runpy.run_path(helper, run_name='__main__')
                         if newer:
                             self.assertEqual(newer.read_text(), '// Newer external publication\n')
                         for path in previous:
-                            if path == newer:
-                                continue
-                            if newer and previous[path] is None:
-                                continue  # Kept: the newer file may need it.
+                            if newer and path in (newer, stop_after):
+                                continue  # Both files are kept as they were at the stop.
                             current = path.read_bytes() if path.exists() else None
                             self.assertEqual(current, previous[path], f'{path.name}: {output}{error}')
                         self.assertEqual([path.name for path in self.niri.glob('.atmosphera-*.kdl')], [])
