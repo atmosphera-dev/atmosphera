@@ -77,6 +77,13 @@ class StoreOutcomeTest(unittest.TestCase):
         self.assertTrue((self.root / "aa123b:builtin-wallpapers/.versions.json").is_file())
         self.assertTrue((self.root / "aa123b:local-disk/.versions.json").is_file())
 
+    def test_install_keys_are_the_folders_and_the_backups_of_a_move(self):
+        self.assertEqual(self.worker("install-keys")["value"], [])
+        for name in ("aa123b:one", "two", ".flat-aa123b:three", ".flat-two", ".stage", "not a key"):
+            (self.root / name).mkdir(parents=True)
+        (self.root / "file").write_text("")
+        self.assertEqual(self.worker("install-keys")["value"], ["aa123b:one", "aa123b:three", "two"])
+
     def test_store_decoder_preserves_finite_numbers(self):
         parse = import_worker().decode_store_json
         for literal, expected in (("0.0", 0.0), ("-1.25", -1.25), ("2.5e4", 25000.0)):

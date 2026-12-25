@@ -25,7 +25,7 @@ function validValue(action, value, args = []) {
     const objectValue = value && typeof value === "object" && !Array.isArray(value);
     if (action === "ensure-data")
         return value === null;
-    if (action === "protected-migration-keys")
+    if (action === "install-keys" || action === "protected-migration-keys")
         return validInstallKeys(value);
     if (value === null)
         return action === "seed" || action.startsWith("capture-");

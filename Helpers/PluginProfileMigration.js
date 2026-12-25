@@ -32,6 +32,13 @@ function has(obj, key) {
     return Object.prototype.hasOwnProperty.call(obj, key);
 }
 
+function withoutKeys(states, keys) {
+    const kept = Object.assign({}, states);
+    for (const key of keys)
+        delete kept[key];
+    return kept;
+}
+
 function clone(value) {
     return JSON.parse(JSON.stringify(value));
 }
@@ -307,7 +314,10 @@ function rewriteSettingsReferences(refs, keyMap) {
 // v6: the Hot Corners plugin is built into the shell. Every install of it is
 // removed; enabled installs hand their corner commands to general.hotCorners.
 // input: { states, settings: { <key>: { primary: text|null, legacy: text|null } },
-//          core: { topLeft, topRight, bottomLeft, bottomRight } }
+//          core: { topLeft, topRight, bottomLeft, bottomRight },
+//          installed: keys with a folder, protectedKeys }
+// An install known only from its folder has no enabled state, so it is removed
+// without importing its commands.
 // Returns: { corners, removals, files, warnings }
 var HOT_CORNERS_ID = "hot-corners";
 var HOT_CORNERS_FIELDS = [
@@ -321,16 +331,23 @@ function isHotCornersKey(key) {
     return typeof key === "string" && key.indexOf("/") < 0 && bareId(key) === HOT_CORNERS_ID;
 }
 
-function hotCornersMigrationKeys(states, protectedKeys = []) {
+function hotCornersMigrationKeys(states, protectedKeys = [], installed = []) {
     // Code-unit order, so the first install to provide a corner is deterministic.
-    return Object.keys(states).filter(key => isHotCornersKey(key) && !protectedKeys.includes(key)).sort();
+    const keys = new Set(Object.keys(states).concat(installed));
+    return Array.from(keys).filter(key => isHotCornersKey(key) && !protectedKeys.includes(key)).sort();
+}
+
+// What an install can have in the plugins folder: itself and the copy that an
+// interrupted move to version folders left. That copy would be installed again.
+function installFolders(keys) {
+    return [].concat(...keys.map(key => [key, ".flat-" + key]));
 }
 
 function planV6(input) {
     var states = input.states || {};
     var settings = input.settings || {};
     var core = input.core || {};
-    var keys = hotCornersMigrationKeys(states, input.protectedKeys);
+    var keys = hotCornersMigrationKeys(states, input.protectedKeys, input.installed);
 
     var corners = {};
     var files = [];

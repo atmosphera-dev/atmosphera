@@ -63,9 +63,11 @@ TestCase {
   }
 
   function test_validValue() {
-    verify(Store.validValue("protected-migration-keys", ["aa123b:legacy", "flat"]));
-    verify(!Store.validValue("protected-migration-keys", ["bad/key"]));
-    verify(!Store.validValue("protected-migration-keys", {}));
+    for (const action of ["install-keys", "protected-migration-keys"]) {
+      verify(Store.validValue(action, ["aa123b:legacy", "flat"]));
+      verify(!Store.validValue(action, ["bad/key"]));
+      verify(!Store.validValue(action, {}));
+    }
     verify(Store.validValue("migrate-wallpapers", {
                               retired: ["aa123b:legacy"],
                               preserved: [],
