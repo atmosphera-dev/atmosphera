@@ -25,6 +25,15 @@ Item {
   // This property will be set by MainScreen
   property ShellScreen screen: null
 
+  // Set by the window that owns this bar in BarService; 0 for a bar without one
+  property int barToken: 0
+  onBarTokenChanged: publishReadiness()
+
+  function publishReadiness(): void {
+    if (barToken && screen?.name)
+      BarService.setBarReady(barToken);
+  }
+
   readonly property PluginViewFeedback commandFeedback: PluginViewFeedback {
     view: root
     api: root
@@ -208,7 +217,7 @@ Item {
     if (screen && screen.name) {
       Logger.d("Bar", "Bar screen set to:", screen.name);
       Logger.d("Bar", "  Position:", barPosition, "Floating:", barFloating);
-      BarService.registerBar(screen.name);
+      publishReadiness();
     }
   }
 
