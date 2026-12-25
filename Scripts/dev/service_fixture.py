@@ -22,6 +22,30 @@ COMMONS = {
     'I18n': 'function tr(key, args) { return key; }',
 }
 
+# A `sh` for the front of PATH: scripts about backlights see $WORK instead of /sys/class.
+# They wait while $WORK/hold-scan exists.
+BACKLIGHT_SH = r'''#!/bin/bash
+case "$*" in
+*backlight*)
+  while [ -e "$WORK/hold-scan" ]; do sleep 0.02; done
+  exec /bin/sh "${@//\/sys\/class/$WORK}" ;;
+esac
+exec /bin/sh "$@"
+'''
+
+
+def add_backlight(work, name, level, connector='', place=''):
+    """A backlight under $WORK, hanging off `connector`, off `place`, or off neither."""
+    place = place or (f'card1/card1-{connector}' if connector else 'pci')
+    device = work / 'devices' / place / name
+    device.mkdir(parents=True)
+    (device / 'brightness').write_text(f'{level}\n')
+    (device / 'max_brightness').write_text('100\n')
+    link = work / 'backlight' / name
+    link.parent.mkdir(exist_ok=True)
+    link.unlink(missing_ok=True)
+    link.symlink_to(device)
+
 
 def singleton(body, imports='import QtQuick'):
     return f'pragma Singleton\n{imports}\nQtObject {{\n{body}\n}}\n'

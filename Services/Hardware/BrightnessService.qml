@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/BacklightOwners.js" as Backlights
 import "../../Helpers/BrightnessBackend.js" as Backend
 import "../../Helpers/BrightnessIntent.js" as Intent
 import "../../Helpers" as Helpers
@@ -14,11 +15,19 @@ Singleton {
   property list<var> ddcMonitors: []
   readonly property list<Monitor> monitors: variants.instances
   property bool appleDisplayPresent: false
-  property list<var> availableBacklightDevices: []
+  // What the last scan found; null until the first one is done.
+  property var backlights: null
+  readonly property list<var> availableBacklightDevices: (backlights ?? []).map(backlight => backlight.device)
+  // The backlight of each output that has one, by output name.
+  readonly property var backlightOwners: Backlights.assign(Quickshell.screens.map(screen => screen.name), backlights ?? [], chosenBacklightName)
+  readonly property Helpers.BoundedProcess backlightScanner: Helpers.BoundedProcess {}
+  property bool _scanWanted: false
 
   function getMonitorForScreen(screen: ShellScreen): var {
     return monitors.find(m => m.modelData === screen);
   }
+
+  signal backlightsScanned
 
   // Signal emitted when a specific monitor's brightness changes, includes monitor context
   signal monitorBrightnessChanged(var monitor, real newBrightness)
@@ -98,6 +107,17 @@ Singleton {
     return "";
   }
 
+  function chosenBacklightName(outputName): string {
+    return getBacklightDeviceName(getMappedBacklightDevice(outputName));
+  }
+
+  // The backlight this output has while the user picks none for it, or "".
+  function automaticBacklightDevice(outputName): string {
+    const outputs = Quickshell.screens.map(screen => screen.name);
+    const owners = Backlights.assign(outputs, backlights ?? [], output => output === outputName ? "" : chosenBacklightName(output));
+    return owners[outputName]?.device ?? "";
+  }
+
   function setMappedBacklightDevice(outputName, devicePath): void {
     var normalizedOutput = String(outputName || "").trim();
     if (normalizedOutput === "")
@@ -145,8 +165,18 @@ Singleton {
   }
 
   function scanBacklightDevices(): void {
-    if (!scanBacklightProc.running)
-      scanBacklightProc.running = true;
+    // What changed during a scan is covered by one more afterwards.
+    _scanWanted = backlightScanner.running;
+    if (!_scanWanted)
+      backlightScanner.run(Backlights.scanCommand(), result => finishBacklightScan(result));
+  }
+
+  function finishBacklightScan(result): void {
+    // A failed scan says nothing about the backlights already known.
+    backlights = result.success ? Backlights.parseScan(result.stdout) : (backlights ?? []);
+    backlightsScanned();
+    if (_scanWanted)
+      scanBacklightDevices();
   }
 
   reloadableId: "brightness"
@@ -199,34 +229,6 @@ Singleton {
     }
   }
 
-  // Detect available internal backlight devices
-  Process {
-    id: scanBacklightProc
-    command: ["sh", "-c", "for dev in /sys/class/backlight/*; do if [ -f \"$dev/brightness\" ] && [ -f \"$dev/max_brightness\" ]; then echo \"$dev\"; fi; done"]
-    stdout: StdioCollector {
-      onStreamFinished: {
-        var data = text.trim();
-        if (data === "") {
-          root.availableBacklightDevices = [];
-          return;
-        }
-
-        var lines = data.split("\n");
-        var found = [];
-        var seen = ({});
-        for (var i = 0; i < lines.length; i++) {
-          var path = root.normalizeBacklightDevicePath(lines[i]);
-          if (path === "" || seen[path])
-            continue;
-          seen[path] = true;
-          found.push(path);
-        }
-
-        root.availableBacklightDevices = found;
-      }
-    }
-  }
-
   // Detect DDC monitors
   Process {
     id: ddcProc
@@ -265,7 +267,9 @@ Singleton {
     readonly property string busNum: root.ddcMonitors.find(m => m.connector === modelData.name)?.busNum ?? ""
     readonly property bool isAppleDisplay: root.appleDisplayPresent && modelData.model.startsWith("StudioDisplay")
     readonly property string method: isAppleDisplay ? "apple" : (isDdc ? "ddcutil" : "internal")
-    readonly property string backendKey: Backend.key(method, busNum, root.getMappedBacklightDevice(modelData.name))
+    // The backlight that belongs to this output; null when it has none.
+    readonly property var backlight: root.backlightOwners[modelData.name] ?? null
+    readonly property string backendKey: Backend.key(method, busNum, backlight?.identity ?? "")
 
     // Check if brightness control is available for this monitor
     readonly property bool brightnessControlAvailable: {
@@ -273,7 +277,7 @@ Singleton {
         return true;
       if (isDdc)
         return true;
-      // For internal displays, check if we have a brightness path
+      // For internal displays, check if its own backlight could be read
       return brightnessPath !== "";
     }
 
@@ -295,6 +299,8 @@ Singleton {
     property bool _ready: false
     property bool _probed: false
     property bool _readWanted: false
+    // A scan has to say which backlight this is before anything is asked of it.
+    property bool _awaitsScan: false
 
     readonly property Helpers.BoundedProcess reader: Helpers.BoundedProcess {}
     readonly property Helpers.BoundedProcess writer: Helpers.BoundedProcess {}
@@ -307,8 +313,7 @@ Singleton {
         epoch: backendEpoch,
         method: method,
         bus: busNum,
-        mapped: root.getMappedBacklightDevice(modelData.name),
-        device: backlightDevice
+        device: method === "internal" ? (backlight?.device ?? "") : ""
       };
     }
 
@@ -321,15 +326,49 @@ Singleton {
     // Start over with the current way of controlling this display. A write that
     // is already running finishes first; it cannot be redirected or undone.
     function changeBackend(): void {
-      backendEpoch++;
-      timer.stop();
-      Intent.discard(intent);
-      commandError = "";
+      // Requests made during a scan are for the backlight it finds.
+      if (_awaitsScan && method === "internal")
+        backendEpoch++;
+      else
+        endRequests();
+      _awaitsScan = method === "internal" && !root.backlights;
       // Only a reading from before the change is stopped; the new one follows it.
       const reading = reader.running;
       findDevice();
       if (reading)
         reader.stop("The display is controlled another way now");
+    }
+
+    // Requests accepted for one device are never sent to the next.
+    function endRequests(): void {
+      backendEpoch++;
+      timer.stop();
+      Intent.discard(intent);
+      commandError = "";
+    }
+
+    // The backlight is gone, or there was none. See what is there now.
+    function lookForBacklight(): void {
+      endRequests();
+      _probed = false;
+      useDevice("");
+      _awaitsScan = true;
+      root.scanBacklightDevices();
+    }
+
+    // A scan that gave this output another backlight has already started over.
+    function finishScan(): void {
+      if (!_awaitsScan)
+        return;
+      _awaitsScan = false;
+      findDevice();
+    }
+
+    readonly property Connections scans: Connections {
+      target: root
+      function onBacklightsScanned() {
+        monitor.finishScan();
+      }
     }
 
     function findDevice(): void {
@@ -341,6 +380,8 @@ Singleton {
 
     // Function to actively refresh the brightness from system
     function refreshBrightnessFromSystem(): void {
+      if (_awaitsScan)
+        return;
       const probing = !_probed;
       const settled = Intent.idle(intent);
       // Requests made meanwhile are covered by one more reading afterwards.
@@ -349,7 +390,7 @@ Singleton {
         return;
       const backend = currentBackend();
       const serial = intent.serial;
-      const command = probing ? Backend.probeCommand(backend) : Backend.readCommand(backend);
+      const command = Backend.readCommand(backend);
       if (command)
         reader.run(command, result => finishReading(backend, probing, settled ? serial : -1, result));
       else
@@ -358,22 +399,19 @@ Singleton {
 
     function finishReading(backend, probing, serial, result): void {
       if (backend.epoch === backendEpoch) {
-        const parse = probing ? Backend.parseProbe : Backend.parseReading;
-        const reading = result?.success ? parse(backend, result.stdout) : null;
-        if (probing) {
-          _probed = true;
-          useDevice(reading?.device ?? "");
+        const reading = result?.success ? Backend.parseReading(backend, result.stdout) : null;
+        if (!reading && !probing && backend.method === "internal") {
+          lookForBacklight();
+          return;
         }
+        _probed = true;
+        useDevice(reading ? backend.device : "");
         if (reading) {
           maxBrightness = reading.maximum;
           if (serial === intent.serial && Intent.idle(intent))
             showReading(reading.value, probing);
           else
             _readWanted = true;
-        } else if (!probing && backend.method === "internal") {
-          // The backlight is gone. Look for one again.
-          findDevice();
-          return;
         }
       }
       sendLatest();
@@ -420,7 +458,14 @@ Singleton {
       return Intent.clamp(value, Settings.data.brightness.enforceMinimum && isDdc ? 0.01 : 0);
     }
 
+    // A display without a control takes no requests, also not from "all displays".
+    function acceptsRequests(): bool {
+      return !_probed || brightnessControlAvailable;
+    }
+
     function setBrightnessDebounced(value: real): void {
+      if (!acceptsRequests())
+        return;
       Intent.request(intent, clampBrightness(value), false);
       timer.start();
     }
@@ -434,6 +479,8 @@ Singleton {
     }
 
     function setBrightness(value: real): void {
+      if (!acceptsRequests())
+        return;
       timer.stop();
       Intent.request(intent, clampBrightness(value), true);
       publishRequested();

@@ -7,6 +7,7 @@ Usage: python3 -B Scripts/dev/control-center-brightness-regression.py --workspac
 import os
 
 from fixture_steps import check, parse_args, run_steps
+from service_fixture import BACKLIGHT_SH, add_backlight
 
 BRIGHTNESSCTL = '''#!/bin/sh
 percent=${4%\\%}
@@ -18,17 +19,15 @@ def main():
     args = parse_args(__doc__)
     backlight, programs = args.workspace / 'backlight', args.workspace / 'bin'
     for name, level in (('first', 80), ('second', 30)):
-        device = backlight / name
-        device.mkdir(parents=True)
-        (device / 'brightness').write_text(f'{level}\n')
-        (device / 'max_brightness').write_text('100\n')
+        add_backlight(args.workspace, name, level)
     programs.mkdir()
-    (programs / 'brightnessctl').write_text(BRIGHTNESSCTL)
-    (programs / 'brightnessctl').chmod(0o755)
+    for name, script in (('brightnessctl', BRIGHTNESSCTL), ('sh', BACKLIGHT_SH)):
+        (programs / name).write_text(script)
+        (programs / name).chmod(0o755)
     receipt, _log = run_steps(args, 'brightness', 'control-center-brightness.qml',
                               dict(brightness=dict(enableDdcSupport=False),
                                    controlCenter=dict(cards=[dict(id='brightness-card', enabled=True)])),
-                              dict(BACKLIGHT=str(backlight), PATH=f'{programs}:{os.environ["PATH"]}'))
+                              dict(BACKLIGHT=str(backlight), WORK=str(args.workspace), PATH=f'{programs}:{os.environ["PATH"]}'))
     levels = [(backlight / name / 'brightness').read_text().strip() for name in ('first', 'second')]
     return 0 if check('only the second backlight was written', levels == ['80', '31'], levels) and receipt['passed'] else 1
 
