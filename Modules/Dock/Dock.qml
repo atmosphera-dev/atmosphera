@@ -24,7 +24,11 @@ Loader {
       required property ShellScreen modelData
 
       // Wait only for a bar that will appear: position "none" never becomes ready.
-      readonly property bool barSettled: !BarService.isBarConfigured(modelData?.name ?? "") || BarService.isBarReady(modelData.name)
+      // Once seen ready it stays so, or replacing the bar window would rebuild the dock.
+      readonly property bool barReadyNow: BarService.isBarReady(modelData?.name ?? "")
+      property bool barWasReady: false
+      onBarReadyNowChanged: barWasReady = barWasReady || barReadyNow
+      readonly property bool barSettled: barWasReady || !BarService.isBarConfigured(modelData?.name ?? "")
 
       // Update dock apps when window list change
       Connections {

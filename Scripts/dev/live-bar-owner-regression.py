@@ -10,6 +10,8 @@ HIDDEN_BAR = dict(barType='simple', position='top', displayMode='auto_hide', aut
                   showOnWorkspaceSwitch=False)
 DOCK = dict(enabled=True, displayMode='auto_hide', dockType='floating', position='bottom')
 
+OPEN_DOCK = dict(DOCK, displayMode='always_visible', pinnedApps=['dock-window-test'], showDockIndicator=True)
+
 
 def dock_waited(args, name, bar):
     """The dock's reveal strip exists only once the dock stops waiting for the bar."""
@@ -24,6 +26,8 @@ def main():
     results = [
         run_steps(args, 'records', 'live-bar-owner-units.qml', dict(bar=HIDDEN_BAR))[0]['passed'],
         run_steps(args, 'commands', 'live-bar-owner.qml', dict(bar=HIDDEN_BAR, dock=dict(enabled=False)))[0]['passed'],
+        run_steps(args, 'dock-windows', 'live-bar-owner.qml', dict(bar=HIDDEN_BAR, dock=OPEN_DOCK),
+                  dict(BAR_CASE='dock'))[0]['passed'],
         dock_waited(args, 'no-bar-edge', dict(HIDDEN_BAR, position='none', displayMode='always_visible')),
         dock_waited(args, 'cold-hidden-bar', HIDDEN_BAR),
     ]
