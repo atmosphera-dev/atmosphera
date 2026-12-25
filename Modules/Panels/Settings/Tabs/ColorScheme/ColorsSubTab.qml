@@ -266,7 +266,7 @@ ColumnLayout {
       }
       return m;
     }
-    currentKey: Settings.data.colorSchemes.monitorForColors || (screen ? screen.name : "")
+    currentKey: AppThemeService.colorMonitor()
     onSelected: key => {
       Settings.data.colorSchemes.monitorForColors = key;
       AppThemeService.generate();

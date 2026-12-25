@@ -43,10 +43,11 @@ Singleton {
       retire(activeTooltip);
     }
 
-    // If we already have a tooltip for this target, just update it
-    if (activeTooltip && activeTooltip.targetItem === target) {
-      activeTooltip.updateContent(content);
-      return activeTooltip;
+    // Showing the same target again keeps its tooltip, even if it was hiding
+    if (activeTooltip) {
+      if (activeTooltip.renewReveal(content))
+        return activeTooltip;
+      retire(activeTooltip);
     }
 
     // Create new tooltip instance

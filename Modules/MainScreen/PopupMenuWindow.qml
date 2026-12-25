@@ -22,6 +22,21 @@ PanelWindow {
   property int presentationGeneration: 0
   property int _contentGeneration: 0
   property bool _closing: false
+  // Keeps auto-hidden bars shown while this window presents content; 0 if none
+  property int _barDemand: 0
+
+  function retainBar(): void {
+    if (!_barDemand)
+      _barDemand = BarService.acquirePopupDemand();
+  }
+
+  function releaseBar(): void {
+    const demand = _barDemand;
+    _barDemand = 0;
+    if (demand)
+      BarService.releasePopupDemand(demand);
+  }
+
   onVisibleChanged: {
     presentationGeneration++;
     if (!visible && !_closing)
@@ -91,7 +106,8 @@ PanelWindow {
   }
 
   Component.onDestruction: {
-    PanelService.unregisterPopupMenuWindow(shellScreen);
+    releaseBar();
+    PanelService.unregisterPopupMenuWindow(shellScreen, root);
   }
 
   // Load TrayMenu as the default content
@@ -258,7 +274,8 @@ PanelWindow {
     if (!popupContentItem)
       popupContentItem = trayMenuLoader.item;
     visible = true;
-    BarService.popupOpen = true;
+    if (popupContentItem)
+      retainBar();
   }
 
   // Adopt the actual menu, including caller-supplied tray/context menus.
@@ -324,7 +341,7 @@ PanelWindow {
       const accepted = content.requestClose();
       if (accepted !== true) {
         visible = true;
-        BarService.popupOpen = true;
+        retainBar();
         _closing = false;
         // Hiding the native window also hides its Qt Popup surface. Restore
         // that presentation after the window's visibility transition settles.
@@ -343,7 +360,7 @@ PanelWindow {
     }
     presentationGeneration++;
     visible = false;
-    BarService.popupOpen = false;
+    releaseBar();
     // Detach before asking the child to close: its signals cannot reenter
     // this transition or accidentally close a replacement presentation.
     popupContentItem = null;
