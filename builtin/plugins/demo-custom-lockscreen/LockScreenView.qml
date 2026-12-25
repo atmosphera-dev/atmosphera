@@ -22,6 +22,7 @@ Item {
   property var lockScreenApi: null
 
   readonly property bool _mediaVisible: (lockScreenApi?.showMediaControls !== false) && (pluginApi?.pluginSettings?.showMediaControls !== false) && MediaService.currentPlayer && MediaService.canPlay
+  readonly property bool _sessionButtonsVisible: (lockScreenApi?.showSessionButtons !== false) && (pluginApi?.pluginSettings?.showSessionButtons !== false)
 
   // Wallpaper background
   AtmoWallpaperBackground {
@@ -226,6 +227,7 @@ Item {
         colorFg: "white"
         colorBgHover: Qt.rgba(1, 1, 1, 0.25)
         colorBorderHover: Qt.rgba(1, 1, 1, 0.4)
+        visible: root._sessionButtonsVisible
         onEntered: topRightRow.hoverLabel = "suspend session"
         onExited: topRightRow.hoverLabel = ""
         onClicked: CompositorService.suspend()
@@ -240,7 +242,7 @@ Item {
         colorFg: "white"
         colorBgHover: Qt.rgba(1, 1, 1, 0.25)
         colorBorderHover: Qt.rgba(1, 1, 1, 0.4)
-        visible: lockScreenApi?.showHibernate === true
+        visible: root._sessionButtonsVisible && lockScreenApi?.showHibernate === true
         onEntered: topRightRow.hoverLabel = "hibernate session"
         onExited: topRightRow.hoverLabel = ""
         onClicked: CompositorService.hibernate()
@@ -255,6 +257,7 @@ Item {
         colorFg: "white"
         colorBgHover: Qt.rgba(1, 1, 1, 0.25)
         colorBorderHover: Qt.rgba(1, 1, 1, 0.4)
+        visible: root._sessionButtonsVisible
         onEntered: topRightRow.hoverLabel = "reboot laptop"
         onExited: topRightRow.hoverLabel = ""
         onClicked: CompositorService.reboot()
@@ -269,6 +272,7 @@ Item {
         colorFg: "white"
         colorBgHover: Qt.rgba(1, 1, 1, 0.25)
         colorBorderHover: Qt.rgba(1, 1, 1, 0.4)
+        visible: root._sessionButtonsVisible
         onEntered: topRightRow.hoverLabel = "shut down laptop"
         onExited: topRightRow.hoverLabel = ""
         onClicked: CompositorService.shutdown()
