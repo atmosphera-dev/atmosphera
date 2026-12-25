@@ -4,6 +4,7 @@ import DBus 1.0
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/LockerRequestKeys.js" as RequestKeys
 import qs.Commons
 
 // Lock actuation presence + universal lock state for the out-of-process
@@ -54,7 +55,7 @@ Singleton {
   // replies and signals carry that lifetime, never a mutable name's identity.
   readonly property string contractOwner: _contractOwner
   readonly property var contractObservations: _contractObservations
-  property var _contractObservations: ({})
+  property var _contractObservations: RequestKeys.empty()
   property string _contractOwner: ""
   property int _contractRevision: 0
   property var _contractSubscription: null
@@ -133,17 +134,19 @@ Singleton {
   function _observe(owner, revision, requestId, event) {
     if (typeof requestId !== "string" || requestId === "" || owner !== _contractOwner || revision !== _contractRevision)
       return;
-    var next = Object.assign({}, root._contractObservations);
-    var senders = Object.assign({}, next[requestId] || {});
+    var senders = RequestKeys.get(root._contractObservations, requestId, null);
     // A new name owner cannot overwrite facts already delivered by the owner
     // that accepted this request, especially its authenticated Unlocked.
-    var entry = Object.assign({}, senders[owner] || {});
+    var entry = Object.assign({}, RequestKeys.get(senders, owner, null));
     entry.owner = owner;
     entry[event] = true;
-    senders[owner] = entry;
-    next[requestId] = senders;
-    root._contractObservations = next;
+    root._contractObservations = RequestKeys.put(root._contractObservations, requestId, RequestKeys.put(senders, owner, entry));
     contractObserved(requestId);
+  }
+
+  // What one owner has said about one request, or null.
+  function contractObservation(requestId, owner) {
+    return RequestKeys.get(RequestKeys.get(root._contractObservations, requestId, null), owner, null);
   }
 
   // Class-3 invocation. A v2 service receives the generation's request ID;

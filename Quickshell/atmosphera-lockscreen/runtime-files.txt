@@ -36,6 +36,7 @@ Helpers/LocationData.js
 Helpers/LocationRetry.js
 Helpers/LockerEvents.js
 Helpers/LockerLifecycle.js
+Helpers/LockerRequestKeys.js
 Helpers/LockerSettingsInput.js
 Helpers/ImageFill.js
 Helpers/NiriEdgeNavigation.js
