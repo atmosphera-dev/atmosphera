@@ -579,10 +579,9 @@ Singleton {
     });
   }
 
-  // The helper exits with 1 when there is no extension. Any other failure says
-  // nothing about what is installed, so what was known stays.
+  // A failed look says nothing about what is installed, so what was known stays.
   function themePathsAfter(result, known) {
-    if (!result.success && result.exitCode !== 1) {
+    if (!result.success) {
       Logger.w("TemplateRegistry", "Could not look for editor theme extensions:", result.stderr || result.error);
       return known;
     }

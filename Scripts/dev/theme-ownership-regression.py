@@ -283,6 +283,30 @@ class ShellAnswer(unittest.TestCase):
         self.assertFalse((folder / 'app').exists())
 
 
+class EditorLookup(unittest.TestCase):
+    def test_only_a_failed_look_is_an_error(self):
+        require_disk_backed_paths(os.environ.get('TMPDIR', ''))
+        with TemporaryDirectory(dir=os.environ['TMPDIR']) as temp:
+            folder = Path(temp).resolve() / 'extensions'
+
+            def look():
+                run = subprocess.run([sys.executable, '-B', str(ROOT / 'Scripts/python/src/theming/vscode-helper.py'),
+                                      str(folder)], capture_output=True, text=True, timeout=60)
+                return run.returncode == 0, run.stdout.splitlines()
+
+            self.assertEqual(look(), (True, []))
+            folder.mkdir()
+            self.assertEqual(look(), (True, []))
+            extension = folder / 'atmosphera.atmospheratheme-1.0.0'
+            extension.mkdir()
+            self.assertEqual(look(), (True, [str(extension / 'themes/AtmospheraTheme-color-theme.json')]))
+            folder.chmod(0)
+            try:
+                self.assertEqual(look(), (False, []))
+            finally:
+                folder.chmod(0o700)
+
+
 class ThemeOwnership(unittest.TestCase):
     def run_case(self, case, hold='', installed=False):
         require_disk_backed_paths(os.environ.get('TMPDIR', ''))

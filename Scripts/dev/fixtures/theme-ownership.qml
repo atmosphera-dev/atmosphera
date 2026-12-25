@@ -293,13 +293,13 @@ ShellRoot {
                                                    }, []);
     check(JSON.stringify(found) === '["/a","/b"]', "wrong paths " + JSON.stringify(found));
     check(TemplateRegistry.themePathsAfter({
-                                             success: false,
-                                             exitCode: 1,
+                                             success: true,
+                                             exitCode: 0,
                                              stdout: ""
                                            }, found).length === 0, "a removed extension stayed");
     check(TemplateRegistry.themePathsAfter({
                                              success: false,
-                                             exitCode: 124,
+                                             exitCode: 1,
                                              stdout: "",
                                              stderr: "",
                                              error: "stopped"
