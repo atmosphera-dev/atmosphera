@@ -35,6 +35,10 @@ if [[ ! "$QMLLINT_VERSION" =~ ^qmllint\ [6-9]\. ]]; then
 fi
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# Settle the inputs first: no check below may pass on a part of them.
+# shellcheck source=Scripts/dev/qml-inputs.sh
+source "$REPO_ROOT/Scripts/dev/qml-inputs.sh"
+collect_qml_inputs "$@" || { echo "qmllint: FAILED" >&2; exit 1; }
 # A direct singleton call can be hidden by informational missing-property
 # diagnostics or unresolved composite imports. Check its declared surface too.
 python3 -B "$REPO_ROOT/Scripts/dev/qml-singleton-calls.py" "$@"
@@ -66,18 +70,11 @@ ENFORCED_CATEGORIES=(
     syntax
 )
 
-# Collect all .qml files or use provided args
-if [ $# -gt 0 ]; then
-    mapfile -t all_files < <(find "$@" -name "*.qml" -type f | sort)
-else
-    mapfile -t all_files < <(find . -name "*.qml" -type f ! -path "./.git/*" | sort)
-fi
+[ ${#QML_INPUTS[@]} -eq 0 ] && { echo "No QML files found"; exit 0; }
 
-[ ${#all_files[@]} -eq 0 ] && { echo "No QML files found"; exit 0; }
-
-echo "Linting ${#all_files[@]} QML files..."
+echo "Linting ${#QML_INPUTS[@]} QML files..."
 ec=0
-output=$("$QMLLINT" "${IMPORT_OPTS[@]}" "${all_files[@]}" 2>&1) || ec=$?
+output=$("$QMLLINT" "${IMPORT_OPTS[@]}" "${QML_INPUTS[@]}" 2>&1) || ec=$?
 
 has_errors=0
 

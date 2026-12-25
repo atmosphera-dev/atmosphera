@@ -99,11 +99,13 @@ noise. Exceeding that budget fails the test. Imports are outside that measured
 fixture interval. This small regression guard does not replace or increase the
 full scanner's 300-second deadline or reduce its input coverage.
 
-`--timings` emits flushed per-file start/finish JSON records to stderr, including
-completed/total file counts and cumulative elapsed seconds. The full contract
-runner enables it so an actual CI timeout identifies its last completed file
-and the unfinished file's start time. Default CLI stdout, stderr and report
-bytes are unchanged; timings are opt-in diagnostics, not another optimization.
+`--timings` emits flushed per-file JSON records to stderr, including completed/total
+file counts and cumulative elapsed seconds. The worker writes `started` when it takes
+a file and `finished` or `failed` when it is done with it, so records of different
+files interleave and their order varies. The full contract runner enables it so an
+actual CI timeout identifies the files that were started and not finished. Default
+CLI stdout, stderr and report bytes are unchanged; timings are opt-in diagnostics,
+not another optimization.
 
 In the assigned VM, use a disk-backed venv with
 `.devcontainer/settings-check-requirements.txt`, then bounded commands through

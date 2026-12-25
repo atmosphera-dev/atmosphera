@@ -290,10 +290,10 @@ Qt/Quickshell toolchain, qualify it and update the exact version checks and
 [native metadata](Scripts/dev/native-metadata/README.md) together.
 
 The launcher builds a local image tagged `localhost/atmosphera-dev:<fingerprint>`,
-where the fingerprint covers the Dockerfile, its copied inputs (including the
-Arch installer), and the image's dev-account IDs. Editing those inputs yields a new
-tag on the next run; old images are left alone. Build and run always use the
-same selected engine.
+where the fingerprint covers everything in `.devcontainer` and the image's
+dev-account IDs. Editing any of it yields a new tag on the next run, built from
+cached layers where the image itself didn't change; old images are left alone.
+Build and run always use the same selected engine.
 
 - **Podman (rootless):** the image keeps the default `dev` account
   (UID/GID 1000); the launcher maps you onto it with

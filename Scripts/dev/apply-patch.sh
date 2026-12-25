@@ -8,7 +8,7 @@ set -euo pipefail
 # Options:
 #   -y    Skip confirmation prompt (auto-yes, auto-stash)
 #   -r    Auto-yes to --reject fallback when git am fails
-#   -d    Delete patch file after successful apply
+#   -d    Delete patch file after it was committed
 #
 # Steps:
 #   1. Shows patch summary
@@ -16,175 +16,259 @@ set -euo pipefail
 #   3. Stashes any uncommitted changes (unless declined)
 #   4. Applies with git am (preserves author + message)
 #   5. If am fails, offers --reject (auto-yes if -r)
-#   6. Restores stashed changes (if any)
-#   7. Asks to delete patch file (unless -d)
+#   6. Puts the stashed changes back; the stash entry stays as a copy
+#   7. Asks to delete the patch file (unless -d)
+#
+# Exits 0 only when the patch was committed and your changes are back, or when you
+# skipped it. Otherwise the patch file is kept, and so is the stash entry.
 
 AUTO_APPLY=false
 AUTO_REJECT=false
 AUTO_DELETE=false
+SCRATCH=""  # Private directory of this run, below the worktree's Git directory.
+STASH=""    # Commit of this run's stash entry, until the changes are back.
 
-while getopts ":dry" opt; do
-  case $opt in
-    d) AUTO_DELETE=true ;;
-    r) AUTO_REJECT=true ;;
-    y) AUTO_APPLY=true ;;
-    *) echo "Usage: $0 [-y] [-r] [-d] <patch-file>" >&2; exit 1 ;;
-  esac
-done
-shift $((OPTIND-1))
+usage() { echo "Usage: $0 [-y] [-r] [-d] <patch-file>" >&2; exit 1; }
+fail() { echo "❌ $*" >&2; exit 1; }
 
-PATCH_FILE="${1:?Usage: $0 [-y] [-r] [-d] <patch-file>}"
+# No answer, for example without a terminal, is the default answer.
+ask() {
+  local prompt="$1" default="$2" REPLY=""
+  read -r -p "$prompt" || echo ""
+  [[ "${REPLY:-$default}" =~ ^[Yy]$ ]]
+}
 
-if [ ! -f "$PATCH_FILE" ]; then
-  echo "❌ Patch file not found: $PATCH_FILE"
-  exit 1
-fi
+# Prints the Git operation the worktree is in the middle of, if any.
+pending_operation() {
+  local name path
+  for name in rebase-apply rebase-merge MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD; do
+    path="$(git rev-parse --git-path "$name")" || return 1
+    if [ -e "$path" ]; then
+      printf '%s\n' "$name"
+      return
+    fi
+  done
+}
 
-echo ""
-echo "╔══════════════════════════════════════╗"
-echo "║        Upstream Patch Review         ║"
-echo "╚══════════════════════════════════════╝"
-echo ""
+# Stops before anything is touched. Another operation's state is never cleaned up here.
+require_no_operation() {
+  local name
+  name="$(pending_operation)" || fail "Could not read the repository's state."
+  [ -z "$name" ] || fail "Another Git operation is in progress ($name). Finish or abort it first; nothing was changed."
+}
 
-echo "Subject: $(head -1 "$PATCH_FILE" | sed 's/^From //' || true)"
-grep -m1 "^Date:" "$PATCH_FILE" || true
-grep -m1 "^From:" "$PATCH_FILE" || true
-echo ""
+# Whether tracked files differ from HEAD. A Git error is not an answer.
+has_changes() {
+  local status=0
+  git diff --quiet HEAD -- || status=$?
+  if [ "$status" -eq 0 ]; then git diff --cached --quiet HEAD -- || status=$?; fi
+  [ "$status" -le 1 ] || fail "Could not compare the worktree with HEAD. Nothing was changed."
+  [ "$status" -eq 1 ]
+}
 
-echo "Files changed:"
-git apply --stat "$PATCH_FILE" 2>/dev/null || echo "  (could not parse)"
-echo ""
+# Sets STASH only once the entry is known to be this run's own.
+stash_changes() {
+  local marker entry
+  marker="apply-patch: ${SCRATCH##*.}"
+  echo "📦 Stashing uncommitted changes..."
+  git stash push --quiet -m "$marker" || fail "Could not stash your changes. The patch was not applied."
+  entry="$(git rev-parse --verify --quiet refs/stash)" || fail "Git made no stash entry. The patch was not applied."
+  [[ "$(git show -s --format=%s "$entry")" == *"$marker" ]] \
+    || fail "The newest stash entry isn't this run's. Look for '$marker' in 'git stash list'. The patch was not applied."
+  STASH="$entry"
+  if has_changes; then fail "Some changes could not be stashed. The patch was not applied."; fi
+}
 
-echo "Full diff:"
-cat "$PATCH_FILE"
-echo ""
+explain_stash() {
+  echo "   Your changes are safe in stash entry $STASH." >&2
+  echo "   Bring them back with: git stash apply --index $STASH" >&2
+}
 
-if ! $AUTO_APPLY; then
-  read -p "Apply this patch? [y/N] " -r
-  if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+# Puts the stashed changes back once. They go by commit, so an entry somebody else
+# added meanwhile isn't taken instead, and the entry stays in the stash list.
+restore_changes() {
+  [ -n "$STASH" ] || return 0
+  local entry="$STASH" name
+  name="$(pending_operation)" || name="unknown"
+  if [ -n "$name" ]; then
+    echo "⚠️  A Git operation is unfinished ($name), so your changes were not put back." >&2
+    echo "   Settle it first; for this patch that is: git am --abort" >&2
+    explain_stash
+    STASH=""
+    return 1
+  fi
+  if ! git stash apply --quiet --index "$entry"; then
+    echo "⚠️  Your changes conflict with the patch and could not be put back completely." >&2
+    explain_stash
+    STASH=""
+    return 1
+  fi
+  STASH=""
+  echo "📦 Restored your uncommitted changes. A copy stays in the stash: $entry"
+}
+
+# Last step of every exit, also a failed or interrupted one.
+finish() {
+  local status=$?
+  trap - EXIT
+  restore_changes || status=1
+  if [ -n "$SCRATCH" ]; then
+    if [ "$status" -ne 0 ] && ! cmp -s -- "$SCRATCH/patch" "$PATCH_FILE"; then
+      echo "   The patch file has changed since the start. The one that was used: $SCRATCH/patch" >&2
+    else
+      rm -rf -- "$SCRATCH"
+    fi
+  fi
+  exit "$status"
+}
+
+# Commits the whole mailbox, or undoes all of it and returns 1.
+commit_patch() {
+  local start status=0
+  start="$(git rev-parse --verify HEAD)" || fail "Could not read HEAD. The patch was not applied."
+  git am "$SCRATCH/patch" 2>&1 || status=$?
+  if [ "$status" -eq 0 ]; then
+    [ "$(git rev-parse --verify HEAD)" != "$start" ] || fail "git am reported success without a commit."
+    return 0
+  fi
+  if [ -e "$(git rev-parse --git-path rebase-apply)" ]; then
+    git am --abort || fail "git am failed and could not be aborted. See 'git status'; the patch file is kept."
+  fi
+  [ "$(git rev-parse --verify HEAD)" = "$start" ] && [ -z "$(pending_operation)" ] \
+    || fail "git am failed and HEAD is not back at $start. The patch file is kept."
+  return 1
+}
+
+show_problem_files() {
+  local problems
+  problems="$(git apply --check "$SCRATCH/patch" 2>&1 | grep '^error:' | head -3 | sed 's/^error: /  • /' || true)"
+  if [ -n "$problems" ]; then
+    printf 'Problem files:\n%s\n\n' "$problems"
+  fi
+}
+
+# Every untracked .rej file with its change time, so that one an earlier patch left
+# isn't blamed on this run, and one that is written again is.
+list_rejects() {
+  git ls-files -z --others -- '*.rej' | xargs -0 -r stat --printf='%z %i %n\0' -- | LC_ALL=C sort -z
+}
+
+# Applies what fits, without a commit. Returns the status of git apply.
+apply_with_rejects() {
+  local status=0 file
+  local -a rejects=()
+  list_rejects > "$SCRATCH/rejects-before" || fail "Could not list the .rej files. Nothing was applied."
+  git apply --reject "$SCRATCH/patch" || status=$?
+  list_rejects > "$SCRATCH/rejects-after" || fail "Could not list the .rej files. The patch may be partly applied."
+  mapfile -d '' -t rejects < <(LC_ALL=C comm -z -13 "$SCRATCH/rejects-before" "$SCRATCH/rejects-after")
+  if [ "${#rejects[@]}" -gt 0 ]; then
+    echo ""
+    echo "Rejected hunks (resolve manually):"
+    # Each record is "date time zone inode name".
+    for file in "${rejects[@]}"; do echo "  • ${file#* * * * }"; done
+  fi
+  return "$status"
+}
+
+show_patch() {
+  echo ""
+  echo "╔══════════════════════════════════════╗"
+  echo "║        Upstream Patch Review         ║"
+  echo "╚══════════════════════════════════════╝"
+  echo ""
+
+  echo "Subject: $(head -1 "$SCRATCH/patch" | sed 's/^From //' || true)"
+  grep -m1 "^Date:" "$SCRATCH/patch" || true
+  grep -m1 "^From:" "$SCRATCH/patch" || true
+  echo ""
+
+  echo "Files changed:"
+  git apply --stat "$SCRATCH/patch" 2>/dev/null || echo "  (could not parse)"
+  echo ""
+
+  echo "Full diff:"
+  cat "$SCRATCH/patch"
+  echo ""
+}
+
+# Only the file that was applied is deleted, not one that took its place since.
+delete_patch() {
+  $AUTO_DELETE || ask "Delete patch file? [y/N] " n || return 0
+  cmp -s -- "$SCRATCH/patch" "$PATCH_FILE" \
+    || { echo "⚠️  The patch file has changed since it was applied; it is kept." >&2; return 0; }
+  rm -- "$PATCH_FILE"
+  echo "✅ Patch file deleted."
+}
+
+main() {
+  local opt git_dir
+  while getopts ":dry" opt; do
+    case $opt in
+      d) AUTO_DELETE=true ;;
+      r) AUTO_REJECT=true ;;
+      y) AUTO_APPLY=true ;;
+      *) usage ;;
+    esac
+  done
+  shift $((OPTIND-1))
+  [ $# -eq 1 ] && [ -n "$1" ] || usage
+  [ -f "$1" ] || fail "Patch file not found: $1"
+  PATCH_FILE="$(realpath -s -- "$1")"
+
+  # git apply ignores files outside the current directory, so work from the top.
+  cd "$(git rev-parse --show-toplevel)"
+  git_dir="$(git rev-parse --absolute-git-dir)"
+  require_no_operation
+
+  trap finish EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM HUP
+  # Stashing can change or remove a tracked patch file, so apply a copy.
+  SCRATCH="$(mktemp -d "$git_dir/apply-patch.XXXXXXXX")"
+  cp -- "$PATCH_FILE" "$SCRATCH/patch"
+
+  show_patch
+  if ! $AUTO_APPLY && ! ask "Apply this patch? [y/N] " n; then
     echo "Skipped."
     exit 0
   fi
-fi
 
-STASHED=false
-if ! git diff --quiet --exit-code 2>/dev/null || ! git diff --cached --quiet --exit-code 2>/dev/null; then
-  if $AUTO_APPLY; then
-    STASHED=true
-    echo "📦 Stashing uncommitted changes..."
-    git stash push -m "apply-patch: temporary stash" >/dev/null 2>&1
+  if has_changes; then
+    if ! $AUTO_APPLY; then
+      echo ""
+      ask "Uncommitted changes detected. Stash them? [Y/n] " y \
+        || fail "Aborting — cannot apply with uncommitted changes."
+    fi
+    stash_changes
+  fi
+
+  echo ""
+  echo "Applying..."
+  if commit_patch; then
+    restore_changes || fail "The patch was committed, but your changes are not back. The patch file is kept."
+    echo ""
+    echo "✅ Patch applied successfully."
+    delete_patch
+    exit 0
+  fi
+
+  echo ""
+  echo "⚠️  git am failed; its message is above. Nothing was committed."
+  echo ""
+  show_problem_files
+  $AUTO_REJECT || ask "Apply with --reject? [y/N] " n || fail "Patch not applied. The patch file is kept."
+
+  echo ""
+  echo "Applying with --reject..."
+  if apply_with_rejects; then
+    echo ""
+    echo "⚠️  Patch applied to your files, but not committed."
   else
     echo ""
-    read -p "Uncommitted changes detected. Stash them? [Y/n] " -r
-    if [[ -z "$REPLY" || $REPLY =~ ^[Yy]$ ]]; then
-      STASHED=true
-      echo "📦 Stashing uncommitted changes..."
-      git stash push -m "apply-patch: temporary stash" >/dev/null 2>&1
-    else
-      echo "Aborting — cannot apply with uncommitted changes."
-      exit 1
-    fi
+    echo "⚠️  Patch not applied completely. What did not apply is listed above; 'git status' shows what did."
   fi
-fi
-
-cleanup() {
-  if $STASHED; then
-    git stash pop >/dev/null 2>&1 || true
-    echo "📦 Restored stashed changes."
-  fi
+  echo "   The patch file is kept. To finish: resolve any .rej files, 'git add' the patched files and commit."
+  exit 1
 }
-trap cleanup EXIT
 
-echo ""
-echo "Applying..."
-
-if [ -d ".git/rebase-apply" ]; then
-  echo "⚠️  Stale git am state detected. Cleaning up..."
-  git am --abort 2>/dev/null || rm -rf ".git/rebase-apply"
-fi
-
-APPLIED=false
-
-if git am "$PATCH_FILE" 2>&1; then
-  APPLIED=true
-else
-  git am --abort 2>/dev/null || true
-  echo ""
-  echo "⚠️  git am failed — patch does not apply cleanly."
-  echo ""
-
-  conflict_file=$(git apply --check "$PATCH_FILE" 2>&1 | grep "^error:" | head -3 || true)
-  if [ -n "$conflict_file" ]; then
-    echo "Problem files:"
-    echo "$conflict_file" | sed 's/^error: //' | while IFS= read -r line; do
-      echo "  • $line"
-    done
-    echo ""
-  fi
-
-  DO_REJECT=$AUTO_REJECT
-  if ! $DO_REJECT; then
-    echo ""
-    read -p "Apply with --reject? [y/N] " -r
-    if [[ $REPLY =~ ^[Yy]$ ]]; then
-      DO_REJECT=true
-    fi
-  fi
-  if $DO_REJECT; then
-    echo ""
-    echo "Applying with --reject..."
-    reject_output=$(git apply --reject "$PATCH_FILE" 2>&1) || true
-
-    rej_files=()
-    while IFS= read -r -d '' f; do
-      rej_files+=("$f")
-    done < <(find . -name '*.rej' 2>/dev/null)
-
-    missing_files=$(echo "$reject_output" | grep "No such file or directory" | sed 's/^error: //; s/: No such file or directory//' | head -3 || true)
-
-    if [ ${#rej_files[@]} -gt 0 ] || [ -n "$missing_files" ]; then
-      echo ""
-      echo "⚠️  Patch applied partially."
-      if [ ${#rej_files[@]} -gt 0 ]; then
-        echo ""
-        echo "Rejected hunks (resolve manually):"
-        for f in "${rej_files[@]}"; do
-          echo "  • $f"
-        done
-      fi
-      if [ -n "$missing_files" ]; then
-        echo ""
-        echo "Files that don't exist in our fork (skipped):"
-        echo "$missing_files" | while IFS= read -r line; do
-          echo "  • $line"
-        done
-      fi
-      echo ""
-      echo "To commit: resolve .rej files, then:"
-      echo "    git add -A"
-      echo "    git commit -m \"$(head -1 "$PATCH_FILE" | sed 's/^From [^ ]* //' || true)\""
-      APPLIED=true
-    else
-      echo ""
-      echo "✅ Patch applied with --reject (no rejects)."
-      APPLIED=true
-    fi
-  else
-    exit 1
-  fi
-fi
-
-if $APPLIED; then
-  echo ""
-  echo "✅ Patch applied successfully."
-  if $AUTO_DELETE; then
-    rm "$PATCH_FILE"
-    echo "✅ Patch file deleted."
-  else
-    read -p "Delete patch file? [y/N] " -r
-    if [[ $REPLY =~ ^[Yy]$ ]]; then
-      rm "$PATCH_FILE"
-      echo "✅ Patch file deleted."
-    fi
-  fi
-fi
+main "$@"

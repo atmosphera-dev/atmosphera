@@ -2,7 +2,9 @@
 
 Sources are in `Shaders/frag`; the shell loads the compiled files in `Shaders/qsb`.
 After changing a source or `coverage.glsl`, run `Scripts/dev/shaders-compile.sh` in
-the test VM and commit the source and the `.qsb` files together.
+the test VM and commit the source and the `.qsb` files together. Name files, for
+example `graph.frag`, to compile only those. If one can't be read or compiled, the
+script fails and leaves every `.qsb` file as it was. `QSB_BIN` selects another `qsb`.
 
 - The uniform block starts with `mat4 qt_Matrix; float qt_Opacity;`. Qt's default
   vertex shader uses the same block, so other members go after these two. Multiply
