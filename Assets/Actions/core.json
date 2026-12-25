@@ -54,7 +54,7 @@
     {"id": "keep-awake", "group": "Toggles", "label": "Keep awake", "description": "Prevent idle sleep and automatic locking.", "icon": "coffee", "command": "atmosphera ipc idleInhibitor toggle"},
     {"id": "keep-awake-for", "group": "Toggles", "label": "Keep awake for", "description": "Prevent idle sleep for a set time.", "icon": "coffee", "command": "atmosphera ipc idleInhibitor enableFor", "arguments": [{"name": "seconds", "label": "Seconds", "type": "number", "default": 900, "min": 1, "max": 86400, "unit": "seconds"}]},
     {"id": "dark-mode", "group": "Toggles", "label": "Dark mode", "description": "Switch between light and dark colors.", "icon": "moon", "command": "atmosphera ipc darkMode toggle"},
-    {"id": "night-light", "group": "Toggles", "label": "Night light", "description": "Toggle warmer screen colors.", "icon": "sun", "command": "atmosphera ipc nightLight toggle"},
+    {"id": "night-light", "group": "Toggles", "label": "Night light", "description": "Toggle warmer screen colors.", "icon": "sun", "command": "atmosphera ipc nightLight toggle", "requiresProgram": "wlsunset"},
     {"id": "desktop-widgets", "group": "Toggles", "label": "Desktop widgets", "description": "Toggle desktop widgets, not open windows.", "icon": "layout-dashboard", "command": "atmosphera ipc desktopWidgets toggle"},
     {"id": "desktop-widgets-edit", "group": "Toggles", "label": "Edit desktop widgets", "description": "Toggle desktop widget editing.", "icon": "pencil", "command": "atmosphera ipc desktopWidgets edit"},
     {"id": "bar", "group": "Toggles", "label": "Bar visibility", "description": "Toggle the shell bar.", "icon": "layout-navbar", "command": "atmosphera ipc bar toggle"},

@@ -7,6 +7,8 @@ var ID = /^[a-z][a-z0-9-]*$/;
 var ARG_NAME = /^[a-z][A-Za-z0-9]*$/;
 var GROUPS = ["Panels", "Launcher", "Session", "Toggles", "Compositor"];
 var COMPOSITORS = ["niri", "hyprland", "sway", "mango"];
+// Programs an action can depend on. ProgramCheckerService looks for each of them.
+var PROGRAMS = ["wlsunset"];
 
 function owns(object, key) {
     return Object.prototype.hasOwnProperty.call(object, key);
@@ -46,7 +48,7 @@ function validate(action, origin) {
         return fail("action must be an object");
     var allowed = ["id", "label", "description", "icon", "command", "arguments"];
     if (origin === "core")
-        allowed = allowed.concat(["group", "requiresPlugin", "compositor"]);
+        allowed = allowed.concat(["group", "requiresPlugin", "compositor", "requiresProgram"]);
     else
         allowed.push("panel");
     if (unknown(action, allowed))
@@ -79,6 +81,8 @@ function validate(action, origin) {
             return fail("invalid required plugin id");
         if (owns(action, "compositor") && COMPOSITORS.indexOf(action.compositor) < 0)
             return fail("unknown compositor");
+        if (owns(action, "requiresProgram") && PROGRAMS.indexOf(action.requiresProgram) < 0)
+            return fail("unknown required program");
     }
     if (owns(action, "arguments") && !Array.isArray(action.arguments))
         return fail("arguments must be a list");
@@ -119,7 +123,8 @@ function validate(action, origin) {
 
 function available(action, context) {
     return (!action.compositor || action.compositor === context.compositor)
-        && (!action.requiresPlugin || context.loadedPluginIds.indexOf(action.requiresPlugin) >= 0);
+        && (!action.requiresPlugin || context.loadedPluginIds.indexOf(action.requiresPlugin) >= 0)
+        && (!action.requiresProgram || context.programs.indexOf(action.requiresProgram) >= 0);
 }
 
 function panelCommand(operation, pluginKey) {

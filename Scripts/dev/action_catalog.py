@@ -16,6 +16,7 @@ ARG_NAME = re.compile(r"[a-z][A-Za-z0-9]*\Z")
 SAFE_WORD = re.compile(r"[A-Za-z0-9_@%+=:,./-]+\Z")
 GROUPS = {"Panels", "Launcher", "Session", "Toggles", "Compositor"}
 COMPOSITORS = {"niri", "hyprland", "sway", "mango"}
+PROGRAMS = {"wlsunset"}
 # ECMAScript WhiteSpace + LineTerminator, matching QML String.trim(). Python's
 # default strip differs for BOM and several control characters.
 ECMA_SPACE = "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
@@ -48,7 +49,7 @@ def validate_action(action, origin):
         return fail("action must be an object")
     allowed = {"id", "label", "description", "icon", "command", "arguments"}
     if origin == "core":
-        allowed |= {"group", "requiresPlugin", "compositor"}
+        allowed |= {"group", "requiresPlugin", "compositor", "requiresProgram"}
     else:
         allowed.add("panel")
     if action.keys() - allowed:
@@ -81,6 +82,8 @@ def validate_action(action, origin):
             return fail("invalid required plugin id")
         if "compositor" in action and (not isinstance(action["compositor"], str) or action["compositor"] not in COMPOSITORS):
             return fail("unknown compositor")
+        if "requiresProgram" in action and (not isinstance(action["requiresProgram"], str) or action["requiresProgram"] not in PROGRAMS):
+            return fail("unknown required program")
     if "arguments" in action and not isinstance(action["arguments"], list):
         return fail("arguments must be a list")
     names = set()

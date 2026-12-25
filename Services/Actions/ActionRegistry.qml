@@ -7,6 +7,7 @@ import "ActionCommand.js" as ActionCommand
 import qs.Commons
 import qs.Services.Compositor
 import qs.Services.Plugins
+import qs.Services.System
 
 Singleton {
   id: root
@@ -16,6 +17,8 @@ Singleton {
   property int revision: 0
   property bool _coreLoaded: false
   property var _coreActions: []
+  // The programs that were found, of those that an action can depend on.
+  readonly property var _programs: ActionCommand.PROGRAMS.filter(program => ProgramCheckerService[program + "Available"])
   readonly property string _compositor: CompositorService.isNiri ? "niri" : CompositorService.isHyprland ? "hyprland" : CompositorService.isSway ? "sway" : CompositorService.isMango ? "mango" : ""
 
   function match(command) {
@@ -39,6 +42,7 @@ Singleton {
     });
     var context = {
       compositor: _compositor,
+      programs: _programs,
       loadedPluginIds: keys.map(function (key) {
         return plugins[key].manifest.id;
       })
@@ -157,5 +161,6 @@ Singleton {
   }
 
   on_CompositorChanged: rebuild()
+  on_ProgramsChanged: rebuild()
   Component.onCompleted: rebuild()
 }

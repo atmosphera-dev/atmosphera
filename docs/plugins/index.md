@@ -969,7 +969,8 @@ Types are `choice` (non-empty unique `{value, label}` choices), `number` (intege
 optional integer `min`/`max` and string `unit`) and `text` (non-empty single line).
 Unknown keys are rejected, including on arguments and choices. Every argument
 needs a valid default; placeholders are not commands. Plugin actions do not set
-`group`, `requiresPlugin` or `compositor`: those are core-catalog fields only.
+`group`, `requiresPlugin`, `requiresProgram` or `compositor`: those are
+core-catalog fields only.
 
 The compatibility gate checks icons, duplicate IDs and commands. It checks
 Main actions against the plugin's real Main entry point for target/function,
