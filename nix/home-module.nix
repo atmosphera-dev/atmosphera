@@ -224,9 +224,9 @@ in
           ) cfg.pluginSettings;
       };
 
-      Service = {
-        ExecStart = lib.getExe cfg.package;
-        Restart = "on-failure";
+      Service = import ./session-service-options.nix {
+        inherit lib;
+        inherit (cfg) package;
       };
 
       Install.WantedBy = [ config.wayland.systemd.target ];

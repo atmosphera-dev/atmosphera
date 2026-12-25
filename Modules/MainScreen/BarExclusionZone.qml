@@ -40,8 +40,8 @@ PanelWindow {
   WlrLayershell.layer: WlrLayer.Top
   WlrLayershell.namespace: "atmosphera-bar-exclusion-" + edge + "-" + (screen?.name || "unknown")
   // When auto-hide, non-exclusive mode is enabled, OR bar is explicitly hidden via IPC, don't reserve space
-  // Note: We check BarService.isVisible directly, NOT effectivelyVisible, because we want
-  // the exclusion zone to stay during overview (effectivelyVisible is false during overview
+  // Note: We check BarService.isVisible directly, NOT isBarAllowed, because we want
+  // the exclusion zone to stay during overview (isBarAllowed is false during overview
   // when hideOnOverview is enabled, but isVisible remains true)
   WlrLayershell.exclusionMode: (autoHide || nonExclusive || !BarService.isVisible) ? ExclusionMode.Ignore : ExclusionMode.Auto
 

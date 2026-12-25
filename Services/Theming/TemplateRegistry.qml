@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import qs.Commons
 
 Singleton {
@@ -11,6 +12,7 @@ Singleton {
   Component.onCompleted: {
     if (Settings.data.templates.enableUserTheming)
       writeUserTemplatesToml();
+    findEditorThemes();
   }
 
   readonly property string templateApplyScript: Quickshell.shellDir + '/Scripts/bash/template-apply.sh'
@@ -21,6 +23,11 @@ Singleton {
   // Dynamically resolved VSCode extension theme paths (all matching noctalia extensions)
   property var resolvedCodePaths: []
   property var resolvedCodiumPaths: []
+  property bool _findingEditorThemes: false
+  property bool _findEditorThemesAgain: false
+
+  // The resolved paths are those of a look that started after the last request
+  signal editorThemesFound
 
   // Terminal configurations (for wallpaper-based templates)
   // Each terminal must define a postHook that sets up config includes and triggers reload
@@ -84,11 +91,11 @@ Singleton {
       "input": "gtk4.css",
       "outputs": [
         {
-          "path": "~/.config/gtk-3.0/noctalia.css",
+          "path": "~/.config/gtk-3.0/atmosphera.css",
           "input": "gtk3.css"
         },
         {
-          "path": "~/.config/gtk-4.0/noctalia.css",
+          "path": "~/.config/gtk-4.0/atmosphera.css",
           "input": "gtk4.css"
         }
       ],
@@ -544,40 +551,44 @@ Singleton {
     return clients;
   }
 
-  // Resolve VSCode extension paths dynamically
-  Process {
-    id: codeResolverProcess
-    command: ["python3", vscodeHelperScript, "~/.vscode/extensions"]
-    running: true
-    property var paths: []
-    stdout: SplitParser {
-      onRead: data => {
-        var line = data.trim();
-        if (line)
-          codeResolverProcess.paths.push(line);
-      }
+  // Look for the theme extensions installed now. A request during a look gets
+  // another one, because the first may already have passed that directory.
+  function findEditorThemes() {
+    if (_findingEditorThemes) {
+      _findEditorThemesAgain = true;
+      return;
     }
-    onExited: {
-      root.resolvedCodePaths = paths;
-    }
+    _findingEditorThemes = true;
+    _findEditorThemesAgain = false;
+    _listThemeExtensions("~/.vscode/extensions", resolvedCodePaths, codePaths => {
+      _listThemeExtensions("~/.vscode-oss/extensions", resolvedCodiumPaths, codiumPaths => {
+        resolvedCodePaths = codePaths;
+        resolvedCodiumPaths = codiumPaths;
+        _findingEditorThemes = false;
+        if (_findEditorThemesAgain)
+          findEditorThemes();
+        else
+          editorThemesFound();
+      });
+    });
   }
 
-  Process {
-    id: codiumResolverProcess
-    command: ["python3", vscodeHelperScript, "~/.vscode-oss/extensions"]
-    running: true
-    property var paths: []
-    stdout: SplitParser {
-      onRead: data => {
-        var line = data.trim();
-        if (line)
-          codiumResolverProcess.paths.push(line);
-      }
-    }
-    onExited: {
-      root.resolvedCodiumPaths = paths;
-    }
+  function _listThemeExtensions(directory, known, complete) {
+    OwnedProcess.run(root, ["timeout", "10", "python3", vscodeHelperScript, directory], null, result => {
+      complete(themePathsAfter(result, known));
+    });
   }
+
+  // A failed look says nothing about what is installed, so what was known stays.
+  function themePathsAfter(result, known) {
+    if (!result.success) {
+      Logger.w("TemplateRegistry", "Could not look for editor theme extensions:", result.stderr || result.error);
+      return known;
+    }
+    const paths = result.stdout.split("\n").map(line => line.trim()).filter(line => line).sort();
+    return JSON.stringify(paths) === JSON.stringify(known) ? known : paths;
+  }
+
   // Build user templates TOML content
   function buildUserTemplatesToml() {
     var lines = [];

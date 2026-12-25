@@ -60,6 +60,19 @@ Rectangle {
   property int selectedIndex: 0
   property var results: []
   property var providers: []
+  // The selection as one object, replaced after every refresh and navigation.
+  // Read this rather than results[selectedIndex] with activeProvider, which
+  // change one after another.
+  property var selection: LauncherSelection.snapshot([], -1, null)
+  property bool _refreshing: false
+  property int _refreshes: 0
+  onSelectedIndexChanged: publishSelection()
+  onResultsChanged: publishSelection()
+  onActiveProviderChanged: publishSelection()
+  function publishSelection() {
+    if (!_refreshing)
+      selection = LauncherSelection.snapshot(results, selectedIndex, activeProvider);
+  }
   // The views' model, derived from results and owned here (projectRows). Rows
   // are keyed by item identity. results stays the source for selection and
   // activation; the model only decides which delegates the views keep.
@@ -309,6 +322,8 @@ Rectangle {
 
   function onOpened() {
     selectionAnimated = false;
+    // Nothing is selected until this opening has its own results.
+    selection = LauncherSelection.snapshot([], -1, null);
     LauncherActionService.finishSession(actionSession);
     actionSession = LauncherActionService.beginSession(screen);
     pasteContext();
@@ -452,6 +467,7 @@ Rectangle {
   function updateResults(resetSelection) {
     if (!isOpen || !openReady)
       return;
+    const refresh = ++_refreshes;
     selectionAnimated = false;
     const previousItem = results[selectedIndex];
     const previousIndex = selectedIndex;
@@ -515,11 +531,20 @@ Rectangle {
       nextResults = allResults;
     }
 
+    // A provider refreshed the launcher while it was asked for results.
+    if (refresh !== _refreshes)
+      return;
     // Update activeProvider only after computing new state to avoid UI flicker
-    activeProvider = newActiveProvider;
-    projectRows(nextResults);
-    results = nextResults;
-    selectedIndex = LauncherSelection.afterRefresh(nextResults, previousItem, previousIndex, !!resetSelection);
+    _refreshing = true;
+    try {
+      activeProvider = newActiveProvider;
+      projectRows(nextResults);
+      results = nextResults;
+      selectedIndex = LauncherSelection.afterRefresh(nextResults, previousItem, previousIndex, !!resetSelection);
+    } finally {
+      _refreshing = false;
+      publishSelection();
+    }
     // The view applies the refresh's row moves now, not at its next polish, so
     // every highlight change the refresh causes happens here, unanimated.
     if (resultsView && resultsView.revealSelection)
@@ -596,8 +621,8 @@ Rectangle {
   }
 
   function activate() {
-    if (results.length > 0 && results[selectedIndex]) {
-      const item = results[selectedIndex];
+    const item = selection.item;
+    if (item) {
       const provider = item.provider || currentProvider;
 
       // Track usage for providers that opt in (cross-provider "most used" tracking)
@@ -685,7 +710,7 @@ Rectangle {
   }
 
   function removeSelectedItem() {
-    const item = results[selectedIndex];
+    const item = selection.item;
     const provider = item ? (item.provider || currentProvider) : null;
     if (provider && provider.canDeleteItem && provider.canDeleteItem(item))
       provider.deleteItem(item);

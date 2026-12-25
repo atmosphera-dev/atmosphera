@@ -33,24 +33,10 @@ DraggableDesktopWidget {
   // Keep widget visible in edit mode so users can move/configure it
   visible: !root.isHidden || DesktopWidgetRegistry.editMode
 
-  readonly property string spectrumComponentId: "desktop:audiovisualizer:" + (root.screen ? root.screen.name : "unknown") + ":" + root.widgetIndex
-
-  onShouldRegisterSpectrumChanged: {
-    if (root.shouldRegisterSpectrum) {
-      SpectrumService.registerComponent(root.spectrumComponentId);
-    } else {
-      SpectrumService.unregisterComponent(root.spectrumComponentId);
-    }
-  }
-
-  Component.onCompleted: {
-    if (root.shouldRegisterSpectrum) {
-      SpectrumService.registerComponent(root.spectrumComponentId);
-    }
-  }
-
-  Component.onDestruction: {
-    SpectrumService.unregisterComponent(root.spectrumComponentId);
+  SpectrumDemand {
+    label: "desktop:audiovisualizer:" + (root.screen ? root.screen.name : "unknown")
+    needed: root.shouldRegisterSpectrum
+    view: root
   }
 
   implicitWidth: Math.round(visualizerWidth * widgetScale)

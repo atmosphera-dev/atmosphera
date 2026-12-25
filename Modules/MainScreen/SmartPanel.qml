@@ -239,6 +239,10 @@ Item {
   // Leave panel-level commands active, but let the focused content navigate.
   property bool contentOwnsNavigation: false
 
+  // Whether a request made in this panel may still act. False from the moment
+  // a close is accepted, while the exit animation is still on screen.
+  readonly property bool interactionActive: _requestedOpen && isPanelOpen && !isClosing
+
   // Closing and coexisting panels must not retain focus-based key handlers.
   readonly property bool keyboardActive: isPanelOpen && !isClosing && (exclusiveOpen ? PanelService.openedPanel === root : PanelService.coexistingPanel === root)
 
@@ -265,13 +269,7 @@ Item {
   readonly property real attachmentOverlap: 1 // Panel extends into bar area to fix hairline gap with fractional scaling
 
   // Check if bar should be visible on this screen
-  readonly property bool barShouldShow: {
-    if (!BarService.effectivelyVisible)
-      return false;
-    var monitors = Settings.data.bar.monitors || [];
-    var screenName = screen?.name || "";
-    return monitors.length === 0 || monitors.includes(screenName);
-  }
+  readonly property bool barShouldShow: BarService.isBarAllowed(screen?.name ?? "")
 
   // Helper to detect if any anchor is explicitly set
   readonly property bool hasExplicitHorizontalAnchor: panelAnchorHorizontalCenter || panelAnchorLeft || panelAnchorRight

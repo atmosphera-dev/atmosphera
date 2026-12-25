@@ -1,0 +1,16 @@
+# Shaders
+
+Sources are in `Shaders/frag`; the shell loads the compiled files in `Shaders/qsb`.
+After changing a source or `coverage.glsl`, run `Scripts/dev/shaders-compile.sh` in
+the test VM and commit the source and the `.qsb` files together.
+
+- The uniform block starts with `mat4 qt_Matrix; float qt_Opacity;`. Qt's default
+  vertex shader uses the same block, so other members go after these two. Multiply
+  the output by `qt_Opacity` once.
+- `color` properties and sampled textures are premultiplied, and so is the output.
+  Fade them with `attenuatePremultiplied`; don't multiply by `color.a` again.
+- `smoothstep` needs its first edge below its second. For coverage that falls from
+  inside to outside, use `inverseCoverage(inner, outer, value)`.
+
+`Scripts/dev/shader-contracts-regression.py` renders the compiled files and checks
+pixels. `--baseline` also compares opaque output with another tree.

@@ -20,6 +20,10 @@ SCRIPT_PATH="$(readlink -f "$0")"
 SHELL_DIR="$(dirname "$(dirname "$(dirname "$SCRIPT_PATH")")")"
 FRAG_SRC="${SHELL_DIR}/Configs/mango/atmosphera.conf"
 
+# Refuse a damaged user config before writing anything.
+source "${SHELL_DIR}/Scripts/bash/managed-block.sh"
+managed_block_check "$USER_CONF" "$MARK_BEGIN" "$MARK_END"
+
 mkdir -p "$MANGO_DIR"
 
 # --- Install the drop-in (baseline fragment + startup line) ---
@@ -43,10 +47,7 @@ if [ ! -f "$USER_CONF" ] && [ -f /etc/mango/config.conf ]; then
 fi
 
 if [ -f "$USER_CONF" ]; then
-  if grep -qF -- "$MARK_BEGIN" "$USER_CONF"; then
-    sed -i "\|${MARK_BEGIN}|,\|${MARK_END}|d" "$USER_CONF"
-    echo "Refreshed source line in: ${USER_CONF}"
-  fi
+  managed_block_strip "$USER_CONF" "$MARK_BEGIN" "$MARK_END"
   {
     echo "$MARK_BEGIN"
     echo "source=./atmosphera.conf"

@@ -25,15 +25,36 @@ PanelWindow {
   // Window invisible when auto-hidden (blocks input) or toggled off via IPC.
   // windowVisible stays true briefly after isHidden to allow fade-out animation.
   property bool windowVisible: !isHidden
-  visible: contentLoaded && windowVisible && BarService.effectivelyVisible
+  visible: contentLoaded && windowVisible && allowed
+  // Given by the owner. Reading this window's screen here would be a binding loop,
+  // because showing the window announces its screen again.
+  property bool allowed: true
 
   Component.onCompleted: {
     Logger.d("BarContentWindow", "Bar content window created for screen:", barWindow.screen?.name);
+    updateBarToken();
     if (!isHidden)
       contentLoaded = true;
-    BarService.registerBarContentWindow(barWindow);
   }
-  Component.onDestruction: BarService.unregisterBarContentWindow(barWindow)
+  Component.onDestruction: BarService.unregisterBarContentWindow(barToken)
+  onScreenChanged: updateBarToken()
+
+  // Identifies this window's bar to BarService; 0 until it is registered.
+  property int barToken: 0
+  readonly property var barState: BarService.barState(barToken)
+
+  function updateBarToken(): void {
+    const token = BarService.registerBarContentWindow(barWindow);
+    if (token === barToken)
+      return;
+    hideTimer.stop();
+    showTimer.stop();
+    barToken = token;
+    // A bar that starts hidden loads no content yet, so nothing else would
+    // tell the dock that it can go ahead.
+    if (BarService.barState(token)?.hidden)
+      BarService.setBarReady(token);
+  }
 
   // Wayland layer configuration
   WlrLayershell.namespace: "atmosphera-bar-content-" + (barWindow.screen?.name || "unknown")
@@ -55,7 +76,7 @@ PanelWindow {
   readonly property bool autoHide: Settings.getBarDisplayModeForScreen(barWindow.screen?.name) === "auto_hide"
   readonly property int hideDelay: Settings.data.bar.autoHideDelay || 500
   readonly property int showDelay: Settings.data.bar.autoShowDelay || 100
-  property bool isHidden: autoHide
+  readonly property bool isHidden: barState?.hidden ?? autoHide
 
   // Hover tracking
   property bool barHovered: false
@@ -66,10 +87,11 @@ PanelWindow {
   // Timer for delayed hide
   Timer {
     id: hideTimer
+    property int token: 0
     interval: barWindow.hideDelay
     onTriggered: {
       if (barWindow.autoHide && !barWindow.barHovered && !barWindow.panelOpen && !BarService.popupOpen) {
-        BarService.setScreenHidden(barWindow.screen?.name, true);
+        BarService.setBarHidden(token, true);
       }
     }
   }
@@ -77,26 +99,30 @@ PanelWindow {
   // Timer for delayed show
   Timer {
     id: showTimer
+    property int token: 0
     interval: barWindow.showDelay
     onTriggered: {
       // Only show if still hovered (via trigger zone or bar itself)
-      if (barWindow.autoHide && BarService.isBarHovered(barWindow.screen?.name)) {
-        BarService.setScreenHidden(barWindow.screen?.name, false);
-      }
+      if (barWindow.autoHide && BarService.barState(token)?.hovered)
+        BarService.setBarHidden(token, false);
     }
   }
 
-  // React to auto-hide state changes from BarService
+  // Each delayed request belongs to the bar it was made for.
+  function requestHide(): void {
+    hideTimer.token = barToken;
+    hideTimer.restart();
+  }
+  function requestShow(): void {
+    showTimer.token = barToken;
+    showTimer.restart();
+  }
+
+  // React to hover reported by this bar or its trigger zone
   Connections {
     target: BarService
-    function onBarAutoHideStateChanged(screenName, hidden) {
-      Logger.d("BarContentWindow", "onBarAutoHideStateChanged:", screenName, hidden, "my screen:", barWindow.screen?.name);
-      if (screenName === barWindow.screen?.name) {
-        barWindow.isHidden = hidden;
-      }
-    }
-    function onBarHoverStateChanged(screenName, hovered) {
-      if (screenName === barWindow.screen?.name && barWindow.autoHide) {
+    function onBarHoverStateChanged(token, hovered) {
+      if (token === barWindow.barToken && barWindow.autoHide) {
         if (hovered) {
           hideTimer.stop();
           // If bar is already visible, no need to delay
@@ -104,11 +130,11 @@ PanelWindow {
             showTimer.stop();
           } else {
             // Bar is hidden, use show delay
-            showTimer.restart();
+            barWindow.requestShow();
           }
         } else if (!barWindow.barHovered && !barWindow.panelOpen) {
           showTimer.stop();
-          hideTimer.restart();
+          barWindow.requestHide();
         }
       }
     }
@@ -118,9 +144,9 @@ PanelWindow {
   onPanelOpenChanged: {
     if (panelOpen && autoHide) {
       hideTimer.stop();
-      BarService.setScreenHidden(barWindow.screen?.name, false);
+      BarService.setBarHidden(barToken, false);
     } else if (!panelOpen && autoHide && !barHovered) {
-      hideTimer.restart();
+      requestHide();
     }
   }
 
@@ -129,20 +155,16 @@ PanelWindow {
     target: BarService
     function onPopupOpenChanged() {
       if (!BarService.popupOpen && barWindow.autoHide && !barWindow.barHovered && !barWindow.panelOpen) {
-        hideTimer.restart();
+        barWindow.requestHide();
       }
     }
   }
 
-  // React to displayMode changes
+  // BarService decides visibility when the display mode changes; delays
+  // requested under the old mode no longer apply.
   onAutoHideChanged: {
-    if (!autoHide) {
-      // Show bar when auto-hide is disabled
-      hideTimer.stop();
-      showTimer.stop();
-      barWindow.isHidden = false;
-    }
-    // When auto-hide is enabled, don't immediately hide - wait for mouse to leave
+    hideTimer.stop();
+    showTimer.stop();
   }
 
   // Anchor to the bar's edge
@@ -177,19 +199,17 @@ PanelWindow {
       windowHideTimer.restart();
     } else {
       windowHideTimer.stop();
+      // A delay from before the bar was hidden says nothing about showing it again
+      hideTimer.stop();
       windowVisible = true;
       if (!contentLoaded)
         contentLoaded = true;
     }
   }
 
-  Connections {
-    target: BarService
-    function onEffectivelyVisibleChanged() {
-      if (BarService.effectivelyVisible && !barWindow.isHidden && !barWindow.contentLoaded) {
-        barWindow.contentLoaded = true;
-      }
-    }
+  onAllowedChanged: {
+    if (allowed && !isHidden && !contentLoaded)
+      contentLoaded = true;
   }
 
   // Handle floating margins and framed mode offsets
@@ -248,6 +268,7 @@ PanelWindow {
       id: barContent
       anchors.fill: parent
       screen: barWindow.screen
+      barToken: barWindow.barToken
       screenOrigin: barWindow.screenOrigin
 
       // Hover detection using HoverHandler (doesn't block child hover events)
@@ -257,20 +278,20 @@ PanelWindow {
         onHoveredChanged: {
           if (hovered) {
             barWindow.barHovered = true;
-            BarService.setScreenHovered(barWindow.screen?.name, true);
+            BarService.setBarHovered(barWindow.barToken, true);
             if (barWindow.autoHide) {
               hideTimer.stop();
-              showTimer.restart();
+              barWindow.requestShow();
             }
           } else {
             // Skip if already hidden (being destroyed)
             if (barWindow.isHidden)
               return;
             barWindow.barHovered = false;
-            BarService.setScreenHovered(barWindow.screen?.name, false);
+            BarService.setBarHovered(barWindow.barToken, false);
             if (barWindow.autoHide && !barWindow.panelOpen) {
               showTimer.stop();
-              hideTimer.restart();
+              barWindow.requestHide();
             }
           }
         }

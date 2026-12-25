@@ -25,7 +25,8 @@ ShellRoot {
   property bool _settingsReady: false
   property bool _i18nReady: false
   property var _uiComponent: null
-  property bool _spectrumRegistered: false
+  // The spectrum runs for the lock UI only, and only as long as the lock does.
+  readonly property bool wantsSpectrum: _settingsReady && !client.terminal && Settings.data.general.enableLockScreenMediaControls && !Settings.data.general.compactLockScreen && Settings.data.audio.visualizerType !== "" && Settings.data.audio.visualizerType !== "none"
   readonly property bool ready: _settingsReady && _i18nReady && lockContext.pamReady && _uiComponent !== null
   property bool _defaultUi: true
   readonly property LockContext authContext: lockContext
@@ -67,7 +68,6 @@ ShellRoot {
     prepared: root.ready
     onSettled: reason => {
       LockKeysService.unregisterComponent("lockscreen");
-      SpectrumService.unregisterComponent("lockscreen");
       iconManifestProc.running = false;
       Logger.i("LockScreen", "Locker settled:", reason);
     }
@@ -100,19 +100,12 @@ ShellRoot {
       Logger.e("LockScreen", "Lock UI unavailable:", component.errorString());
   }
 
-  function registerSpectrumIfWanted() {
-    if (!_settingsReady || client.terminal || _spectrumRegistered)
-      return;
-    if (Settings.data.general.enableLockScreenMediaControls && !Settings.data.general.compactLockScreen && Settings.data.audio.visualizerType !== "" && Settings.data.audio.visualizerType !== "none") {
-      SpectrumService.registerComponent("lockscreen");
-      _spectrumRegistered = true;
-    }
+  SpectrumDemand {
+    label: "lockscreen"
+    needed: root.wantsSpectrum
   }
 
-  on_SettingsReadyChanged: {
-    prepareUi();
-    registerSpectrumIfWanted();
-  }
+  on_SettingsReadyChanged: prepareUi()
   on_I18nReadyChanged: prepareUi()
 
   Connections {
@@ -143,17 +136,14 @@ ShellRoot {
     // process does not boot. The FileView below registers the enabled
     // sets directly so AtmoIcon resolves here.
 
-    // Parity with the in-process LockScreen's component registrations
-    // (caps-lock indicator; audio visualizer when the UI wants it).
+    // Parity with the in-process LockScreen's caps-lock indicator.
     LockKeysService.registerComponent("lockscreen");
-    registerSpectrumIfWanted();
 
     prepareUi();
   }
 
   Component.onDestruction: {
     LockKeysService.unregisterComponent("lockscreen");
-    SpectrumService.unregisterComponent("lockscreen");
   }
 
   // --- icon-set bootstrap (see Component.onCompleted) ---
@@ -175,50 +165,33 @@ ShellRoot {
     }
     if (keys.length === 0)
       return;
-    var base = Settings.configDir + "plugins";
-    var cmd = "for d in " + keys.map(function (k) {
-      return "'" + base + "/" + k.replace(/'/g, "'\\''") + "'";
-    }).join(" ") + "; do [ -f \"$d/manifest.json\" ] || continue; echo \"@@ID@@$(basename \"$d\")\"; cat \"$d/manifest.json\"; done";
-    iconManifestProc.command = ["sh", "-c", cmd];
-    iconManifestProc.running = true;
+    iconManifestProc.read(keys);
   }
 
-  Process {
+  InstalledPluginReader {
     id: iconManifestProc
-    stdout: StdioCollector {
-      id: iconManifestOutput
-    }
-    onExited: function () {
-      var chunks = (iconManifestOutput.text || "").split("@@ID@@");
-      for (var i = 1; i < chunks.length; i++) {
-        var nl = chunks[i].indexOf("\n");
-        if (nl < 0)
-          continue;
-        var id = chunks[i].substring(0, nl).trim();
-        var manifest;
-        try {
-          manifest = JSON.parse(chunks[i].substring(nl + 1));
-        } catch (e) {
-          continue;
-        }
-        if (manifest.entryPoints && manifest.entryPoints.icons)
-          root._loadIconSet(id, Settings.configDir + "plugins/" + id, manifest.entryPoints.icons);
+    pluginsDir: Settings.configDir + "plugins"
+    onListed: plugins => {
+      for (const plugin of plugins) {
+        if (plugin.manifest.entryPoints.icons)
+          root._loadIconSet(plugin, plugin.manifest.entryPoints.icons);
       }
     }
   }
 
-  function _loadIconSet(pluginId, pluginDir, iconsFile) {
-    // The standalone locker cannot import the plugin Registry; keep reading the installed path here.
-    var proc = Qt.createQmlObject('import QtQuick; import Quickshell.Io; Process { command: ["cat", "' + pluginDir + "/" + iconsFile + '"]; stdout: StdioCollector {} }', root, "iconRead_" + pluginId);
-    proc.exited.connect(function () {
+  function _loadIconSet(plugin, iconsFile) {
+    iconManifestProc.readFile(plugin, iconsFile, text => {
       try {
-        IconRegistry.register(pluginId, JSON.parse(proc.stdout.text), pluginDir);
-      } catch (e) {
-        Logger.w("LockScreen", "Failed to load icon set for plugin:", pluginId);
+        if (text === null)
+          throw new Error("unreadable");
+        IconRegistry.register(plugin.key, JSON.parse(text), plugin.dir);
+      } catch (error) {
+        Logger.w("LockScreen", "Failed to load icon set for plugin:", plugin.key);
+        // A damaged set that stays registered would stop the others from resolving.
+        if (IconRegistry.iconSets[plugin.key])
+          IconRegistry.unregister(plugin.key);
       }
-      proc.destroy();
     });
-    proc.running = true;
   }
 
   // Which bundled UI to render. lockScreenPlugin selects: "default" (or

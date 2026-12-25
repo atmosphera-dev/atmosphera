@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
-import Quickshell.Io
+import "../../../../Helpers/OwnedProcess.js" as OwnedProcess
+import "../../../../Helpers/ShortcutChecks.js" as ShortcutChecks
 import qs.Commons
 import qs.Widgets
 
@@ -14,114 +15,99 @@ Item {
   property string onClickedCommand: ""
   property string onRightClickedCommand: ""
   property string onMiddleClickedCommand: ""
-  property string stateChecksJson: "[]" // Store state checks as JSON string
 
   property string generalTooltipText: ""
   property bool enableOnStateLogic: false
   property bool showExecTooltip: true
   property bool _hasCustomTooltip: false
 
-  property string _currentIcon: "heart" // Default icon
   property bool _isHot: false
-  property var _parsedStateChecks: [] // Local array for parsed state checks
-
-  property int _currentStateCheckIndex: -1
   property string _activeStateIcon: ""
+  property var _stateChecks: []
+
+  // The refresh that owns the icon: its checks and fallback, captured when it
+  // starts. A newer refresh replaces it, so results of an older one are dropped.
+  property var _refresh: null
+  property bool _checkRunning: false
 
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
-  Connections {
-    target: root
+  onWidgetSettingsChanged: applySettings()
+  Component.onCompleted: applySettings()
 
-    function _updatePropertiesFromSettings() {
-      if (!widgetSettings) {
-        return;
-      }
-
-      onClickedCommand = widgetSettings.onClicked || "";
-      onRightClickedCommand = widgetSettings.onRightClicked || "";
-      onMiddleClickedCommand = widgetSettings.onMiddleClicked || "";
-      stateChecksJson = widgetSettings.stateChecksJson || "[]"; // Populate from widgetSettings
-      try {
-        _parsedStateChecks = JSON.parse(stateChecksJson);
-      } catch (e) {
-        Logger.e("CustomButton", "Failed to parse stateChecksJson:", e.message);
-        _parsedStateChecks = [];
-      }
-      generalTooltipText = widgetSettings.generalTooltipText || "";
-      _hasCustomTooltip = !!(widgetSettings.generalTooltipText && widgetSettings.generalTooltipText.trim() !== "");
-      enableOnStateLogic = widgetSettings.enableOnStateLogic || false;
-      showExecTooltip = widgetSettings.showExecTooltip !== undefined ? widgetSettings.showExecTooltip : true;
-
-      updateState();
-    }
-
-    function onWidgetSettingsChanged() {
-      if (widgetSettings) {
-        _updatePropertiesFromSettings();
-      }
-    }
+  function applySettings() {
+    const settings = widgetSettings || {};
+    onClickedCommand = settings.onClicked || "";
+    onRightClickedCommand = settings.onRightClicked || "";
+    onMiddleClickedCommand = settings.onMiddleClicked || "";
+    _stateChecks = ShortcutChecks.parseChecks(settings.stateChecksJson, message => Logger.e("CustomButton", message));
+    generalTooltipText = settings.generalTooltipText || "";
+    _hasCustomTooltip = generalTooltipText.trim() !== "";
+    enableOnStateLogic = settings.enableOnStateLogic || false;
+    showExecTooltip = settings.showExecTooltip !== undefined ? settings.showExecTooltip : true;
+    updateState();
   }
 
-  Process {
-    id: stateCheckProcessExecutor
-    running: false
-    command: _currentStateCheckIndex !== -1 && _parsedStateChecks.length > _currentStateCheckIndex ? ["sh", "-lc", _parsedStateChecks[_currentStateCheckIndex].command] : []
-    onExited: function (exitCode) {
-      var currentCheckItem = _parsedStateChecks[_currentStateCheckIndex];
-      var currentCommand = currentCheckItem.command;
-      if (exitCode === 0) {
-        // Command succeeded, this is the active state
-        _isHot = true;
-        _activeStateIcon = currentCheckItem.icon || widgetSettings.icon || "heart";
-      } else {
-        // Command failed, try next one
-        _currentStateCheckIndex++;
-        _checkNextState();
-      }
-    }
+  function fallbackIcon() {
+    return widgetSettings?.icon || "heart";
+  }
+
+  function showState(icon, hot) {
+    _activeStateIcon = icon;
+    _isHot = hot;
+  }
+
+  // Requests close together become one refresh. The previous one loses the icon
+  // now, not when the timer fires.
+  function updateState() {
+    _refresh = null;
+    stateUpdateTimer.stop();
+    if (!enableOnStateLogic || _stateChecks.length === 0)
+      showState(fallbackIcon(), false);
+    else
+      stateUpdateTimer.restart();
   }
 
   Timer {
     id: stateUpdateTimer
     interval: 200
-    running: false
-    repeat: false
-    onTriggered: {
-      if (enableOnStateLogic && _parsedStateChecks.length > 0) {
-        _currentStateCheckIndex = 0;
-        _checkNextState();
-      } else {
-        _isHot = false;
-        _activeStateIcon = widgetSettings.icon || "heart";
-      }
-    }
+    onTriggered: root.startRefresh()
   }
 
-  function _checkNextState() {
-    if (_currentStateCheckIndex < _parsedStateChecks.length) {
-      var currentCheckItem = _parsedStateChecks[_currentStateCheckIndex];
-      if (currentCheckItem && currentCheckItem.command) {
-        stateCheckProcessExecutor.running = true;
-      } else {
-        _currentStateCheckIndex++;
-        _checkNextState();
-      }
-    } else {
-      // All checks failed
-      _isHot = false;
-      _activeStateIcon = widgetSettings.icon || "heart";
-    }
+  function startRefresh() {
+    _refresh = {
+      checks: _stateChecks,
+      fallbackIcon: fallbackIcon()
+    };
+    // Otherwise the running check starts this refresh when it ends.
+    if (!_checkRunning)
+      runCheck(_refresh, 0);
   }
 
-  function updateState() {
-    if (!enableOnStateLogic || _parsedStateChecks.length === 0) {
-      _isHot = false;
-      _activeStateIcon = widgetSettings.icon || "heart";
+  // Checks run one at a time; the first that succeeds sets the icon.
+  function runCheck(refresh, index) {
+    if (index >= refresh.checks.length) {
+      showState(refresh.fallbackIcon, false);
       return;
     }
-    stateUpdateTimer.restart();
+    const check = refresh.checks[index];
+    _checkRunning = true;
+    OwnedProcess.runStatus(root, ["sh", "-lc", check.command], result => {
+      root._checkRunning = false;
+      if (root._refresh !== refresh) {
+        if (root._refresh)
+          root.runCheck(root._refresh, 0);
+        return;
+      }
+      if (result.success) {
+        root.showState(check.icon || refresh.fallbackIcon, true);
+        return;
+      }
+      if (result.exitCode === null)
+        Logger.w("CustomButton", "State check did not run:", result.error);
+      root.runCheck(refresh, index + 1);
+    });
   }
 
   function _buildTooltipText() {

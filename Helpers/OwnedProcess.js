@@ -4,6 +4,7 @@
 // Recompiling inline QML per invocation retains native compilation state even
 // after the child is destroyed. Only the component is shared, not its children.
 var childComponent = null;
+var statusComponent = null;
 var streamComponent = null;
 
 // Run a cooperative foreground worker. Its stdin stays open for the entire
@@ -50,6 +51,28 @@ function open(parent, command, receive, complete) {
 // A fresh child/collectors per invocation. No queue, retries, caller state or
 // settings payload in command construction. The parent owns stage settlement.
 function run(parent, command, input, complete) {
+    return start(parent, command, input, collectingChild, complete);
+}
+
+// As run(), for a caller that only needs the exit status: output is read and
+// dropped, so stdout and stderr of the result are empty.
+function runStatus(parent, command, complete) {
+    return start(parent, command, null, statusChild, complete);
+}
+
+function collectingChild() {
+    if (childComponent === null)
+        childComponent = Qt.createComponent(Qt.resolvedUrl("OwnedProcessChild.qml"));
+    return childComponent;
+}
+
+function statusChild() {
+    if (statusComponent === null)
+        statusComponent = Qt.createComponent(Qt.resolvedUrl("OwnedProcessStatus.qml"));
+    return statusComponent;
+}
+
+function start(parent, command, input, childFor, complete) {
     var process = null;
     var terminal = false;
     var started = false;
@@ -74,11 +97,10 @@ function run(parent, command, input, complete) {
             finish(false, "Empty child command", null, null);
             return null;
         }
-        if (childComponent === null)
-            childComponent = Qt.createComponent(Qt.resolvedUrl("OwnedProcessChild.qml"));
-        process = childComponent.createObject(parent);
+        const component = childFor();
+        process = component.createObject(parent);
         if (!process)
-            throw new Error(childComponent.errorString());
+            throw new Error(component.errorString());
         process.command = command;
         process.stdinEnabled = input !== undefined && input !== null;
         process.started.connect(function () {

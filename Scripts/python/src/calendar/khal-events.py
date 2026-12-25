@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 from datetime import datetime
@@ -60,6 +61,8 @@ def main():
         duration
     ]
 
+    # Leaving run() by an exception also ends khal, which would go on otherwise.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.stderr:
         sys.stderr.write(result.stderr)

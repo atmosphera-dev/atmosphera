@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Wayland
+import "../../Helpers/DialogFields.js" as DialogFields
 import qs.Commons
 import qs.Services.UI
 import qs.Widgets
@@ -17,7 +18,8 @@ PanelWindow {
   property int presentationGeneration: 0
   property string replyPath: ""
   property var _surveyFields: []
-  property var _surveyInputs: ({})
+  // One input per field position, as labels may repeat. Every survey gets a new list.
+  property var _surveyInputs: []
   readonly property int _maxCardHeight: screen ? Math.round(screen.height * 0.75) : 600
 
   objectName: "dialogPanel-" + (screen?.name || "unknown")
@@ -34,24 +36,25 @@ PanelWindow {
     PanelService.registerPanel(root);
   }
 
-  function showFor(type, question, defaultText, path) {
+  // initial: the default text, or the fields of a survey
+  function showFor(type, question, initial, path) {
+    const fields = type === 3 ? DialogFields.read(initial, Qt.atob) : [];
+    if (!fields) {
+      DialogService.replyEmpty(path, "Malformed survey fields");
+      return;
+    }
+    const defaultText = type === 3 ? "" : initial || "";
     presentationGeneration++;
     dialogType = type;
     dialogQuestion = question;
-    dialogDefault = defaultText || "";
+    dialogDefault = defaultText;
     replyPath = path;
     responded = false;
-    _surveyFields = [];
-    _surveyInputs = ({});
-
-    if (type === 3) {
-      try {
-        _surveyFields = JSON.parse(defaultText || "[]");
-      } catch (e) {}
-    }
+    _surveyInputs = [];
+    _surveyFields = fields;
 
     if (inputField)
-      inputField.text = defaultText || "";
+      inputField.text = defaultText;
 
     if (screen) {
       width = screen.width;
@@ -82,10 +85,18 @@ PanelWindow {
     if (root.dialogType === 2 && inputField && inputField.inputItem)
       inputField.inputItem.forceActiveFocus();
     else if (root.dialogType === 3) {
-      var firstKey = Object.keys(root._surveyInputs)[0];
-      if (firstKey && root._surveyInputs[firstKey] && root._surveyInputs[firstKey].inputItem)
-        root._surveyInputs[firstKey].inputItem.forceActiveFocus();
+      const first = root._surveyInputs[0];
+      if (first && first.inputItem)
+        first.inputItem.forceActiveFocus();
     }
+  }
+
+  function _registerInput(index, input) {
+    _surveyInputs[index] = input;
+  }
+
+  function _surveyReply() {
+    return DialogFields.reply(_surveyFields, _surveyFields.map((field, index) => _surveyInputs[index] ? _surveyInputs[index].text : ""));
   }
 
   function writeReply(text) {
@@ -186,6 +197,7 @@ PanelWindow {
 
               delegate: ColumnLayout {
                 required property var modelData
+                required property int index
                 Layout.fillWidth: true
                 spacing: 2
 
@@ -198,11 +210,10 @@ PanelWindow {
                 }
 
                 NTextInput {
+                  id: fieldInput
                   Layout.fillWidth: true
                   text: modelData.default || ""
-                  Component.onCompleted: {
-                    root._surveyInputs[modelData.label] = this;
-                  }
+                  Component.onCompleted: root._registerInput(index, fieldInput)
                 }
               }
             }
@@ -234,15 +245,7 @@ PanelWindow {
               if (root.dialogType === 2) {
                 v = inputField.text;
               } else if (root.dialogType === 3) {
-                var pairs = [];
-                for (var fi = 0; fi < root._surveyFields.length; fi++) {
-                  var f = root._surveyFields[fi];
-                  var inp = root._surveyInputs[f.label];
-                  pairs.push(f.label);
-                  var val = inp ? inp.text : "";
-                  pairs.push(val === "" ? "-" : val);
-                }
-                v = pairs.join(" ");
+                v = root._surveyReply();
               } else if (root.dialogType === 1) {
                 v = "true";
               }

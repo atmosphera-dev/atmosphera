@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import "../../../Helpers/I18nState.js" as I18nState
+import "../../../Helpers/TranslationInterpolation.js" as TranslationInterpolation
 import "../../../Helpers/WallpaperModelLabels.js" as WallpaperModelLabels
 
 Scope {
@@ -58,6 +59,7 @@ Scope {
     const degraded = I18nState.nextTranslationState(pending, null);
     expect(degraded.isLoaded && degraded.degraded && !Object.keys(degraded.translations).length, "initial failure makes an explicit empty degraded dictionary available");
     expect(I18nState.nextTranslationState(degraded, null) === degraded, "another failure retains degraded startup state");
+    expect(degraded.localeCode === "en" && I18nState.nextTranslationState(pending, null, "fr_CA").localeCode === "fr_CA", "degraded startup keeps the requested formatting locale");
     const recovered = I18nState.nextTranslationState(degraded, english);
     expect(recovered.isLoaded && !recovered.degraded && recovered.version === degraded.version + 1 && recovered.translations === english.translations, "first later success recovers from degradation");
   }
@@ -82,12 +84,57 @@ Scope {
     expect(I18nState.startupFallback("zh-CN", false, "zh-CN") === "en", "parse failure falls directly back to English at startup");
   }
 
+  function checkLanguageSelection() {
+    const available = ["en", "fr", "ko-KR", "zh-CN"];
+    const cases = [["en_AU", ["en-AU", "en"], "en", "en_AU"], ["fr_CA", ["fr-Latn-CA", "fr-CA"], "fr", "fr_CA"], ["zh_CN", ["zh-Hans-CN", "zh"], "zh-CN", "zh_CN"], ["el_GR", ["el-GR", "el"], "en", "el_GR"], ["el_GR", ["el-GR", "fr-FR"], "fr", "el_GR"], ["C", ["C"], "en", "en"], ["", [], "en", "en"]];
+    for (const [name, tags, language, localeCode] of cases) {
+      const found = I18nState.systemLanguage(name, tags, available);
+      expect(found.language === language && found.localeCode === localeCode, `system ${name} selects ${JSON.stringify(found)}`);
+    }
+    const system = I18nState.systemLanguage("en_AU", ["en-AU"], available);
+    expect(I18nState.requestedLanguage("", system, available) === system, "automatic is the whole system selection");
+    const explicit = I18nState.requestedLanguage("en", system, available);
+    expect(explicit.language === "en" && explicit.localeCode === "en", "explicit English keeps its own formatting");
+    expect(I18nState.requestedLanguage("el", system, available) === null, "an unsupported preference selects nothing");
+    expect(I18nState.stripScript("zh-Hans-CN") === "zh-CN" && I18nState.stripScript("en-GB") === "en-GB", "only the script subtag is removed");
+  }
+
+  function checkInterpolation() {
+    const cases = [["{a} on {b}",
+                    {
+                      a: "$$ $& $` $'",
+                      b: "{a}"
+                    },
+                    "$$ $& $` $' on {a}"], ["{a}{a} {missing}",
+                                            {
+                                              a: "é{missing}"
+                                            },
+                                            "é{missing}é{missing} {missing}"], ["{a}|{b}|{c}|{d}",
+                                                                                {
+                                                                                  a: "",
+                                                                                  b: null,
+                                                                                  c: undefined,
+                                                                                  d: 0
+                                                                                },
+                                                                                "|null|undefined|0"], ["{a.b*} {toString}",
+                                                                                                       {
+                                                                                                         "a.b*": "x"
+                                                                                                       },
+                                                                                                       "x {toString}"], ["{a}", null, "{a}"], ["{a}", undefined, "{a}"]];
+    for (const [template, values, expected] of cases) {
+      const text = TranslationInterpolation.interpolate(template, values);
+      expect(text === expected, `${template} gave ${text}`);
+    }
+  }
+
   function run() {
     try {
       checkPublication();
       checkStartupFallback();
+      checkLanguageSelection();
+      checkInterpolation();
       checkWallpaperLabels();
-      console.log("I18N_UNITS: PASS (publication, degraded startup, wallpaper labels)");
+      console.log("I18N_UNITS: PASS (publication, degraded startup, selection, interpolation, wallpaper labels)");
       Qt.quit();
     } catch (error) {
       console.error("I18N_UNITS: FAIL", error);

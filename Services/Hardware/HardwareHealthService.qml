@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/ThermalWarnings.js" as ThermalWarnings
 import qs.Commons
 import qs.Services.System
 import qs.Services.UI
@@ -39,52 +40,25 @@ Singleton {
 
   Connections {
     target: SystemStatService
-    function onSensorsChanged() {
-      root._evaluate();
+    function onSensorsSampled(readings) {
+      root._evaluate(readings);
     }
   }
 
-  function _evaluate() {
+  function _evaluate(readings) {
     if (!Settings.data.hardwareHealth.thermalWarnings) {
+      root._warnState = ThermalWarnings.interrupted(root._warnState);
       return;
     }
-    var now = Date.now();
-    var offset = Settings.data.hardwareHealth.warnOffsetC;
-    var need = Settings.data.hardwareHealth.sustainedPolls;
-    var sensors = SystemStatService.sensors;
-    var state = root._warnState;
-    var newState = {};
-    for (var i = 0; i < sensors.length; i++) {
-      var s = sensors[i];
-      if (s.crit <= 0 || s.temp <= 0) {
-        continue;
-      }
-      var threshold = s.crit - offset;
-      var prev = state[s.id] || {
-        "strikes": 0,
-        "active": false,
-        "mutedUntil": 0,
-        "lastWarnedAt": 0
-      };
-      var entry = Object.assign({}, prev);
-      if (s.temp >= threshold) {
-        entry.strikes = prev.strikes + 1;
-        if (!prev.active && entry.strikes >= need && now >= prev.mutedUntil && now - prev.lastWarnedAt >= rateLimitMs) {
-          entry.active = true;
-          entry.lastWarnedAt = now;
-          root._warn(s, threshold);
-        }
-      } else if (s.temp < threshold - hysteresisC) {
-        entry.strikes = 0;
-        entry.active = false;
-      } else {
-        // Below threshold but inside the hysteresis band — keep `active`,
-        // reset strikes so re-crossing needs a fresh sustained run.
-        entry.strikes = 0;
-      }
-      newState[s.id] = entry;
-    }
-    root._warnState = newState;
+    const result = ThermalWarnings.evaluate(root._warnState, readings, {
+                                              "offset": Settings.data.hardwareHealth.warnOffsetC,
+                                              "sustained": Settings.data.hardwareHealth.sustainedPolls,
+                                              "hysteresis": root.hysteresisC,
+                                              "rateLimit": root.rateLimitMs,
+                                              "now": Date.now()
+                                            });
+    root._warnState = result.state;
+    result.warnings.forEach(warning => root._warn(warning.sensor, warning.threshold));
   }
 
   function _warn(sensor, threshold) {
@@ -118,6 +92,10 @@ Singleton {
     command: ["python3", "-B", root._loggerScript, root._logPath]
     stdinEnabled: true
     running: false
+    onExited: {
+      if (historyTimer.running)
+        Logger.w("HardwareHealth", "Thermal history logger exited, restarting at the next line");
+    }
   }
 
   Timer {
@@ -153,9 +131,9 @@ Singleton {
   }
 
   function _writeHistoryLine() {
-    if (!logProcess.running) {
-      return;
-    }
+    // Also starts a logger that exited. The first line waits in its input.
+    if (!logProcess.running)
+      logProcess.running = true;
     var pkg = SystemStatService.cpuTemp;
     var hottest = SystemStatService.hottestCoreTemp || pkg;
     var fan = SystemStatService.fanRpm;

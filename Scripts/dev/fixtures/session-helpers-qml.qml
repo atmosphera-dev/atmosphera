@@ -91,6 +91,22 @@ Item {
     });
   }
 
+  function migrationNotStarted() {
+    InputMethodBinds.importLegacyI18n(function (count, error) {
+      const refused = root.check(count === 0 && error && Settings.data.inputMethod.switches.length === 0, "a removal that never started was reported as done");
+      root.run(["sh", "-c", 'cmp "$1" "$2/original" && grep -q atmosphera-i18n.kdl "$2/accepted" && grep -q atmosphera-i18n.kdl "$3"', "sh", InputMethodBinds.i18nFile, Settings.configDir, NiriSessionInit.sessionConfig], function (included) {
+        root.finish(root.check(included, "the kept legacy file is not included: " + error) && refused);
+      });
+    });
+  }
+
+  function migrationUnapplied(reason) {
+    InputMethodBinds.importLegacyI18n(function (added, error) {
+      const retired = root.check(added === 2 && !error, "the finished removal was not reported: " + added + " " + error);
+      root.finish(root.check(Logger.warnings.some(text => text.includes(reason)), "the unapplied config was not reported: " + Logger.warnings) && retired);
+    });
+  }
+
   Component {
     id: commandFactory
     Process {}
@@ -122,6 +138,12 @@ Item {
       root.handoff();
     else if (mode === "migration")
       root.migration();
+    else if (mode === "migration-not-started")
+      root.migrationNotStarted();
+    else if (mode === "migration-unapplied")
+      root.migrationUnapplied("not applied yet");
+    else if (mode === "migration-reinstated")
+      root.migrationUnapplied("still includes the removed atmosphera-i18n.kdl");
     else if (mode === "migration-race")
       root.migrationRace();
     else

@@ -11,6 +11,7 @@ Supported schemes (matching Matugen):
 - SchemeContent: Preserves source color's chroma
 """
 
+from .color import Color
 from .hct import Hct, TonalPalette, TemperatureCache, fix_if_disliked
 
 
@@ -142,11 +143,7 @@ class _BaseScheme:
     @classmethod
     def from_hex(cls, hex_color: str) -> '_BaseScheme':
         """Create scheme from hex color string."""
-        hex_color = hex_color.lstrip('#')
-        r = int(hex_color[0:2], 16)
-        g = int(hex_color[2:4], 16)
-        b = int(hex_color[4:6], 16)
-        return cls.from_rgb(r, g, b)
+        return cls.from_rgb(*Color.from_hex(hex_color).to_rgb())
 
     def get_dark_scheme(self) -> dict[str, str]:
         """Generate dark theme color dictionary."""

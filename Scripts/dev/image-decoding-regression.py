@@ -953,6 +953,11 @@ class Run:
         self.check(prefix+'-failure-reason', all(row['reason'] for row in result['snapshots']
                    if row['name'] in ('invalid','solid-invalid')), result['snapshots'])
         self.check(prefix+'-only-requested-pictures-acknowledged-in-order', result['completionsInOrder'], result['completions'])
+        reopened = {row['name']: (row['path'], row['announcements'], pixel(output/(row['name']+'-reopened-overview.png')))
+                    for row in result['reopenedOverviews']}
+        self.check(prefix+'-new-overview-shows-the-current-wallpaper', reopened == dict(
+                   newest=(str(inputs/'Motion.webp'), 0, list(COLORS[0])),
+                   solid=(result['completions'][-1]['path'], 0, [18, 52, 86, 255])), reopened)
         self.check(prefix+'-destruction-retires-all-interests', result['destroyed'] and not self.retired_acquisitions(prefix), result)
         return result
 

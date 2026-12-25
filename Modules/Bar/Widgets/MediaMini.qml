@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
+import "../../../Helpers/MediaMiniVisibility.js" as MediaMiniVisibility
 import qs.Commons
 import qs.Modules.Bar.Extras
 import qs.Services.Media
@@ -47,7 +48,7 @@ Item {
   readonly property real barFontSize: layout?.barFontSize ?? root.pluginApi.theme.getBarFontSizeForScreen(screenName)
 
   // Widget settings
-  readonly property string hideMode: widgetSettings.hideMode !== undefined ? widgetSettings.hideMode : widgetMetadata.hideMode
+  readonly property string hideMode: MediaMiniVisibility.effectiveHideMode(widgetSettings.hideMode !== undefined ? widgetSettings.hideMode : widgetMetadata.hideMode, hideWhenIdle)
   readonly property bool hideWhenIdle: widgetSettings.hideWhenIdle !== undefined ? widgetSettings.hideWhenIdle : widgetMetadata.hideWhenIdle
   readonly property bool showAlbumArt: widgetSettings.showAlbumArt !== undefined ? widgetSettings.showAlbumArt : widgetMetadata.showAlbumArt
   readonly property bool showArtistFirst: widgetSettings.showArtistFirst !== undefined ? widgetSettings.showArtistFirst : widgetMetadata.showArtistFirst
@@ -68,7 +69,7 @@ Item {
 
   // State
   readonly property bool hasPlayer: MediaService.currentPlayer !== null
-  readonly property bool shouldHideIdle: (hideMode === "idle" || hideWhenIdle) && !MediaService.isPlaying
+  readonly property bool shouldHideIdle: hideMode === "idle" && !MediaService.isPlaying
   readonly property bool shouldHideEmpty: !hasPlayer && hideMode === "hidden"
   readonly property bool isHidden: shouldHideIdle || shouldHideEmpty
 
@@ -81,8 +82,6 @@ Item {
     return showArtistFirst ? (artist ? `${artist} - ${track}` : track) : (artist ? `${track} - ${artist}` : track);
   }
 
-  // SpectrumService registration for visualizer
-  readonly property string spectrumComponentId: "bar:mediamini:" + root.screen?.name + ":" + root.section + ":" + root.sectionWidgetIndex
   readonly property bool needsSpectrum: root.showVisualizer && root.visualizerType !== "" && root.visualizerType !== "none" && !root.isHidden
 
   Layout.preferredHeight: root.isVertical ? -1 : (layout?.barHeight ?? root.pluginApi.theme.getBarHeightForScreen(screenName))
@@ -90,22 +89,10 @@ Item {
   Layout.fillHeight: false
   Layout.fillWidth: false
 
-  onNeedsSpectrumChanged: {
-    if (root.needsSpectrum) {
-      SpectrumService.registerComponent(root.spectrumComponentId);
-    } else {
-      SpectrumService.unregisterComponent(root.spectrumComponentId);
-    }
-  }
-
-  Component.onCompleted: {
-    if (root.needsSpectrum) {
-      SpectrumService.registerComponent(root.spectrumComponentId);
-    }
-  }
-
-  Component.onDestruction: {
-    SpectrumService.unregisterComponent(root.spectrumComponentId);
+  SpectrumDemand {
+    label: "bar:mediamini:" + root.screenName
+    needed: root.needsSpectrum
+    view: root
   }
 
   // Layout
@@ -168,6 +155,7 @@ Item {
 
   // Context menu
   function openWidgetMenu(item) {
+    var players = [];
     root.pluginApi?.showContextMenu(item, () => {
       var items = [];
       if (hasPlayer && MediaService.canPlay) {
@@ -193,7 +181,7 @@ Item {
       }
 
       // Append available players (like in Control Center) so user can switch from the bar
-      var players = MediaService.getAvailablePlayers ? MediaService.getAvailablePlayers() : [];
+      players = MediaService.getAvailablePlayers ? MediaService.getAvailablePlayers() : [];
       if (players && players.length > 1) {
         for (var i = 0; i < players.length; i++) {
           var isCurrent = (i === MediaService.selectedPlayerIndex);
@@ -216,10 +204,7 @@ Item {
       else if (action === "next")
         MediaService.next();
       else if (action && action.indexOf("player-") === 0) {
-        var idx = parseInt(action.split("-")[1]);
-        if (!isNaN(idx)) {
-          MediaService.switchToPlayer(idx);
-        }
+        MediaService.selectPlayer(players[parseInt(action.split("-")[1])]);
       }
     });
   }

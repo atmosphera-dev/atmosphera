@@ -42,9 +42,8 @@ def main():
             assert qml.count(endpoint) == 1
             write(root, 'Services/Location/LocationService.qml', qml.replace(endpoint, f'http://127.0.0.1:{server.server_port}'))
             write(root, 'Services/Location/qmldir', 'singleton LocationService 1.0 LocationService.qml\n')
-            retry = src / 'Helpers/LocationRetry.js'
-            if retry.exists():
-                write(root, 'Helpers/LocationRetry.js', retry.read_text())
+            for helper in src.glob('Helpers/Location*.js'):
+                write(root, f'Helpers/{helper.name}', helper.read_text())
             write(root, 'qs/Commons/qmldir', '\n'.join(f'singleton {name} 1.0 {name}.qml' for name in ('Settings', 'Time', 'Logger')) + '\n')
             write(root, 'qs/Commons/Settings.qml', '''pragma Singleton
 import QtQuick

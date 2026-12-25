@@ -1,4 +1,5 @@
 import QtQuick
+import "../../Helpers/ActivationKey.js" as ActivationKey
 import qs.Commons
 import qs.Widgets
 
@@ -14,9 +15,18 @@ FocusScope {
   activeFocusOnTab: true
   Accessible.role: Accessible.CheckBox
   Accessible.name: accessibleName
+  Accessible.checkable: true
   Accessible.checked: checked
-  Accessible.onToggleAction: root.toggled(!root.checked)
-  Keys.onSpacePressed: root.toggled(!root.checked)
+  Accessible.onPressAction: root.activate()
+  Accessible.onToggleAction: root.activate()
+  Keys.onPressed: event => {
+    if (ActivationKey.isActivation(event))
+      root.activate();
+  }
+  function activate() {
+    if (visible && enabled)
+      toggled(!checked);
+  }
   NInputGuard {
     target: root
   }
@@ -26,6 +36,7 @@ FocusScope {
   NCheckbox {
     id: check
     anchors.fill: parent
+    keyboardAccessible: false
     label: root.label
     labelSize: Style.fontSizeM
     checked: root.checked

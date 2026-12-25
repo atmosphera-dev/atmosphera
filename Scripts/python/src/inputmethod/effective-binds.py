@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from path_watch import nearest_directory, path_stamp
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'niri'))
-from kdl_nodes import kdl_nodes, parse_niri_include
+from kdl_nodes import kdl_nodes, parse_niri_include, resolve_niri_include
 
 MODS = {'super': 'Super', 'mod4': 'Super', 'win': 'Super', 'logo': 'Super',
         'mod': 'Super', 'ctrl': 'Ctrl', 'control': 'Ctrl', 'ctl': 'Ctrl',
@@ -222,7 +222,8 @@ class Inventory:
             self.stack.pop()
 
     def niri(self, path, optional=False):
-        path, text = self.read(path, optional)
+        including = Path(path).absolute()
+        path, text = self.read(including, optional)
         if text is None:
             return
         self.stack.append(path)
@@ -237,7 +238,7 @@ class Inventory:
                     except ValueError:
                         self.problem(f'unparsed include at {path}:{line}')
                         continue
-                    self.niri(path.parent / target.expanduser(), optional_include)
+                    self.niri(resolve_niri_include(including, target), optional_include)
                 elif name == 'binds':
                     for key, props, actions, bind_line in children:
                         if path in self.generated:

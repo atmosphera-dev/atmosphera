@@ -2,8 +2,9 @@ import Qt.labs.folderlistmodel
 import QtQml.Models
 import QtQuick
 import Quickshell
-import Quickshell.Io
+import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import "../../Helpers/PortalPaths.js" as PortalPaths
+import "FileBrowserState.js" as State
 import "FilePaths.js" as Paths
 import qs.Commons
 
@@ -12,7 +13,7 @@ Scope {
 
   Component.onCompleted: FileTypes.refreshMounts()
 
-  readonly property string currentPath: _currentPath
+  readonly property string currentPath: _publication ? _publication.path : ""
   readonly property var model: _listingInitialized ? listing : null
   readonly property string status: _status
   readonly property string errorText: _errorText
@@ -29,9 +30,12 @@ Scope {
     void _listingRevision;
     return entryCount();
   }
-  readonly property bool canBack: _historyIndex > 0
-  readonly property bool canForward: _historyIndex >= 0 && _historyIndex < _history.length - 1
-  readonly property bool hasHidden: _hasHidden
+  // Entry snapshots are plain values: read this to notice a replaced row whose
+  // count, path and position all stayed the same.
+  readonly property int listingRevision: _listingRevision
+  readonly property bool canBack: _publication !== null && _publication.index > 0
+  readonly property bool canForward: _publication !== null && _publication.index < _publication.history.length - 1
+  readonly property bool hasHidden: _publication !== null && _publication.hidden
   readonly property var pathParts: breadcrumbParts(currentPath, FilePlaces.home)
   readonly property var breadcrumbs: Paths.breadcrumbs(currentPath, FilePlaces.home)
   readonly property var operations: fileOperations
@@ -40,21 +44,15 @@ Scope {
   readonly property string createFolderError: fileOperations.createFolderError
   property alias newFolderName: fileOperations.newFolderName
   signal folderCreated(string path)
-  signal navigationRequested(string path)
+  // context is whatever the caller of navigate() passed, so that caller can
+  // tell its own navigation from any other.
+  signal navigationRequested(string path, var context)
+  signal navigationFinished(var navigation, bool ready)
   signal historyLeaving
   signal historyRestored(var state)
-  property var _restoreHistory: null
   function rememberHistory(key, value) {
-    if (_historyIndex < 0)
-      return;
-    var history = _history.slice(), entry = history[_historyIndex];
-    history[_historyIndex] = {
-      path: entry.path,
-      state: Object.assign({}, entry.state, {
-                             [key]: value
-                           })
-    };
-    _history = history;
+    if (_publication)
+      _publication = State.rememberState(_publication, key, value);
   }
 
   function breadcrumbParts(path, home) {
@@ -62,23 +60,35 @@ Scope {
     return inside ? ["Home"].concat(path.slice(home.length).split("/").filter(part => part !== "")) : (path === "/" ? ["/"] : path.split("/").filter(part => part !== ""));
   }
 
-  property string _currentPath: ""
   property string _status: "loading"
   property string _errorText: ""
-  property var _history: []
-  property int _historyIndex: -1
-  property int _serial: 0
-  property bool _hasHidden: false
+  // Which owner reported the current error: "navigation" or "health".
+  property string _errorOwner: ""
+  // The folder on screen: path, model, hidden flag and history change together.
+  property var _publication: null
+  // Typed, so history and hidden updates never look like a new model.
+  readonly property FolderListModel _source: _publication ? _publication.source : null
+  // The one replacement being checked and loaded. Every later stage belongs to
+  // this exact object, so a superseded stage has nothing to apply to.
+  property var _navigation: null
+  // The one running check of the published folder.
+  property var _health: null
+  property bool _healthAgain: false
   property bool _listingInitialized: false
   property int _listingRevision: 0
   property int _pathIndexRevision: -1
   property var _pathIndices: ({})
-  property bool _validating: false
-  property var _folderSource: null
-  property var _loadingSource: null
+
+  // The published model is between removing its rows and listing them again.
+  // That empty moment is not a listing: it would drop the selection.
+  property bool _relisting: false
 
   signal listingChanged
   onListingChanged: _listingRevision++
+  function _rowsChanged() {
+    if (!_relisting)
+      listingChanged();
+  }
   FileOperations {
     id: fileOperations
     browser: root
@@ -115,138 +125,180 @@ except OSError as e:
     print(json.dumps({'ok': False, 'reason': reason, 'path': p, 'parent': parent, 'missing': e.errno == errno.ENOENT}))
 `
 
-  Component {
-    id: checkFactory
-    Process {
-      id: check
-      property int serial
-      property string target
-      property int historyIndex: -1
-      property bool monitor: false
-      command: ["timeout", "5", "python3", "-c", root._checkCode, target]
-      stdout: StdioCollector {
-        id: checkOutput
-      }
-      onExited: function (code) {
-        if (serial === root._serial) {
-          var result;
-          try {
-            result = JSON.parse(checkOutput.text);
-          } catch (e) {
-            result = {
-              ok: false,
-              reason: "unavailable"
-            };
-          }
-          root._checked(result, target, historyIndex, monitor);
-        }
-        destroy();
-      }
-    }
+  function _inspectFolder(path, complete) {
+    OwnedProcess.run(root, ["timeout", "5", "python3", "-c", _checkCode, path], null, result => complete(State.checkAnswer(result)));
   }
 
-  function _check(path, historyIndex, monitor) {
-    if (!monitor) {
-      _validating = true;
-      _status = "loading";
-    }
-    var check = checkFactory.createObject(root, {
-                                            serial: ++_serial,
-                                            target: path,
-                                            historyIndex: historyIndex,
-                                            monitor: monitor
-                                          });
-    check.running = true;
-  }
-
-  function navigate(path) {
-    navigationRequested(path);
+  // Returns the navigation that navigationFinished reports, or null when the
+  // path is refused. A navigation that is replaced never finishes.
+  function navigate(path, context) {
+    navigationRequested(path, context);
     if (typeof path !== "string" || path.indexOf("\u0000") >= 0 || !(path[0] === "/" || path === "~" || path.startsWith("~/"))) {
-      ++_serial;
-      _validating = false;
-      _errorText = I18n.tr("widgets.file-picker.absolute-folder");
-      _status = "error";
-      return;
+      _retire();
+      _report("navigation", I18n.tr("widgets.file-picker.absolute-folder"));
+      return null;
     }
-    _status = "loading";
     _errorText = "";
-    _check(path, -1, false);
+    return _begin(path, -1, false);
   }
 
-  function _checked(result, target, historyIndex, monitor) {
-    if (!result.ok) {
-      _validating = false;
-      var path = (result.path || target).replace(/\/+$/, "") || "/";
-      var folder = path.slice(path.lastIndexOf("/") + 1) || "/";
-      _errorText = I18n.tr("widgets.file-picker.open-folder-error", {
-                             path: folder,
-                             reason: I18n.tr("widgets.file-picker.folder-reason-" + result.reason)
-                           });
-      _status = "error";
-      if (monitor && result.missing && result.parent !== target)
-        _check(result.parent, -1, false);
+  function _navigateHistory(index) {
+    var path = _publication.history[index].path;
+    navigationRequested(path, null);
+    _begin(path, index, false);
+  }
+
+  // Ends the authority of whatever was pending, for a replacement or an error.
+  function _retire() {
+    var source = _navigation ? _navigation.source : null;
+    _navigation = null;
+    _health = null;
+    _healthAgain = false;
+    if (source && source !== _source)
+      source.destroy();
+  }
+
+  function _begin(target, historyIndex, recovering) {
+    _retire();
+    var navigation = {
+      target: target,
+      historyIndex: historyIndex,
+      recovering: recovering,
+      path: "",
+      hidden: false,
+      source: null,
+      restore: null
+    };
+    _navigation = navigation;
+    _status = "loading";
+    _inspectFolder(target, answer => root._admit(navigation, answer));
+    return navigation;
+  }
+
+  function _admit(navigation, answer) {
+    if (navigation !== _navigation)
+      return;
+    if (!answer.ok) {
+      _reject(navigation, answer.path || navigation.target, answer.reason);
       return;
     }
-    _hasHidden = result.hidden;
-    if (monitor)
-      return;
     FileTypes.refreshMounts();
-    if (_folderSource && _folderSource.targetPath === currentPath)
-      historyLeaving();
-    if (historyIndex >= 0) {
-      _historyIndex = historyIndex;
-      _restoreHistory = _history[historyIndex].state;
-    } else if (result.path !== currentPath) {
-      _restoreHistory = null;
-      _history = _history.slice(0, _historyIndex + 1).concat([
-                                                               {
-                                                                 path: result.path,
-                                                                 state: {}
-                                                               }
-                                                             ]);
-      _historyIndex = _history.length - 1;
-    }
-    _currentPath = result.path;
+    navigation.path = answer.path;
+    navigation.hidden = answer.hidden;
     // The labs model also removes watches through its once-decoded URL. Retire
     // the complete per-folder model, so encoded names cannot retain old watches.
-    if (_loadingSource)
-      _loadingSource.destroy();
-    _loadingSource = sourceFactory.createObject(root, {
-                                                  targetPath: currentPath
-                                                });
-    _validating = false;
+    navigation.source = sourceFactory.createObject(root, {
+                                                     targetPath: answer.path
+                                                   });
   }
 
-  function _publishReady() {
-    var source = _folderSource;
-    if (!source)
+  function _reject(navigation, path, reason) {
+    _retire();
+    _reportFolder(navigation.recovering ? "health" : "navigation", path, reason);
+    navigationFinished(navigation, false);
+  }
+
+  function _report(owner, text) {
+    _errorOwner = owner;
+    _errorText = text;
+    _status = "error";
+  }
+
+  function _reportFolder(owner, path, reason) {
+    path = path.replace(/\/+$/, "") || "/";
+    _report(owner, I18n.tr("widgets.file-picker.open-folder-error", {
+                             path: path.slice(path.lastIndexOf("/") + 1) || "/",
+                             reason: I18n.tr("widgets.file-picker.folder-reason-" + reason)
+                           }));
+  }
+
+  // The new model has listed its target. Until here the previous folder, its
+  // rows and its history stayed published together.
+  function _publish(navigation) {
+    if (_publication)
+      historyLeaving();
+    if (navigation !== _navigation)
       return;
-    var loaded = PortalPaths.folderModelPath(source.folder.toString());
-    if (!_validating && _status !== "error" && currentPath && source.status === FolderListModel.Ready && loaded.ok && loaded.path === currentPath) {
-      _status = "ready";
-      listingChanged();
-      if (_restoreHistory !== null) {
-        var state = _restoreHistory;
-        _restoreHistory = null;
-        historyRestored(state);
-      }
+    var previous = _source;
+    var next = State.publish(_publication, navigation);
+    navigation.restore = next.restore;
+    _relisting = false;
+    _publication = next.publication;
+    if (previous)
+      previous.destroy();
+    Qt.callLater(_complete, navigation);
+  }
+
+  function _complete(navigation) {
+    if (navigation !== _navigation)
+      return;
+    _navigation = null;
+    if (navigation.recovering)
+      _errorText = "";
+    _status = "ready";
+    listingChanged();
+    if (navigation.restore !== null)
+      historyRestored(navigation.restore);
+    navigationFinished(navigation, true);
+  }
+
+  // refused: the target was already gone when the model was pointed at it.
+  function _sourceReported(source, refused) {
+    var navigation = _navigation;
+    if (!navigation || source !== navigation.source || source === _source)
+      return;
+    if (refused || source.status === FolderListModel.Null) {
+      _reject(navigation, navigation.path, "missing");
+    } else if (source.status === FolderListModel.Ready) {
+      var loaded = PortalPaths.folderModelPath(source.folder.toString());
+      if (loaded.ok && loaded.path === navigation.path)
+        _publish(navigation);
+      else
+        _reject(navigation, navigation.path, "unavailable");
     }
+  }
+
+  // One check at a time. A tick during a slow check asks for one more after it
+  // and never discards the answer that is on its way.
+  function _checkHealth() {
+    if (_health) {
+      _healthAgain = true;
+      return;
+    }
+    var health = {};
+    _health = health;
+    _inspectFolder(currentPath, answer => root._healthChecked(health, answer));
+  }
+
+  function _healthChecked(health, answer) {
+    if (health !== _health)
+      return;
+    var again = _healthAgain;
+    _health = null;
+    _healthAgain = false;
+    var action = State.healthAction(answer, currentPath, _status === "error" && _errorOwner === "health");
+    if (!answer.ok)
+      _reportFolder("health", answer.path || currentPath, answer.reason);
+    else if (answer.hidden !== _publication.hidden)
+      _publication = Object.assign({}, _publication, {
+                                     hidden: answer.hidden
+                                   });
+    if (action === "leave")
+      _begin(answer.parent, -1, false);
+    else if (action === "recover")
+      _begin(currentPath, -1, true);
+    else if (again)
+      _checkHealth();
   }
 
   function back() {
-    if (canBack) {
-      navigationRequested(_history[_historyIndex - 1].path);
-      _status = "loading";
-      _check(_history[_historyIndex - 1].path, _historyIndex - 1, false);
-    }
+    if (canBack)
+      _navigateHistory(_publication.index - 1);
   }
 
   function forward() {
-    if (canForward) {
-      navigationRequested(_history[_historyIndex + 1].path);
-      _status = "loading";
-      _check(_history[_historyIndex + 1].path, _historyIndex + 1, false);
-    }
+    if (canForward)
+      _navigateHistory(_publication.index + 1);
   }
 
   function parentPath(path) {
@@ -257,20 +309,30 @@ except OSError as e:
     navigate(parentPath(currentPath));
   }
   function refresh() {
-    navigate(currentPath);
+    // Another folder on its way in is already a fresh read.
+    if (!_navigation || (_navigation.path || _navigation.target) === currentPath)
+      navigate(currentPath);
   }
 
   // Consumers use this projection for cursor/selection lookup, never a copied
   // listing. The model itself is passed straight to grid/list delegates.
   function entryCount() {
-    return _listingInitialized ? listing.rowCount() : 0;
+    return _listedSource() ? listing.rowCount() : 0;
+  }
+
+  // The published model, once the proxy has switched to it. Between the two,
+  // proxy rows belong to the previous folder and must not be read through it.
+  // Asks the publication itself: _source may not have followed it yet.
+  function _listedSource() {
+    var source = _publication ? _publication.source : null;
+    return _listingInitialized && source && listing.model === source ? source : null;
   }
 
   function entry(index) {
     if (index < 0 || index >= entryCount())
       return null;
     var row = listing.mapToSource(listing.index(index, 0)).row;
-    var source = _folderSource;
+    var source = _listedSource();
     return {
       name: source.get(row, "fileName"),
       path: source.get(row, "filePath"),
@@ -281,6 +343,8 @@ except OSError as e:
   }
 
   function indexOfPath(path) {
+    if (!_listedSource())
+      return -1;
     // Selection may resolve every selected path during a range/filter update.
     // One derived index per model revision avoids quadratic model traversals.
     if (_pathIndexRevision !== _listingRevision) {
@@ -322,23 +386,40 @@ except OSError as e:
       showHidden: true
       showDotAndDotDot: false
       sortField: FolderListModel.Unsorted
+      property bool pointing: false
+      property bool refused: false
+      // A target that no longer exists resets the model at once and reports no
+      // new status, since clearing the folder already left it Null.
+      onModelReset: if (pointing)
+                      refused = true
       onStatusChanged: {
-        if (status !== FolderListModel.Ready)
+        if (pointing)
           return;
-        if (!primed) {
-          primed = true;
+        if (primed) {
+          root._sourceReported(folderModel, false);
+        } else if (status === FolderListModel.Ready) {
+          pointing = true;
           folder = "";
+          refused = false;
           folder = PortalPaths.folderModelUri(targetPath).uri;
-        } else if (root._loadingSource === folderModel && targetPath === root.currentPath) {
-          var old = root._folderSource;
-          root._folderSource = folderModel;
-          root._loadingSource = null;
-          if (old)
-            old.destroy();
-          Qt.callLater(root._publishReady);
-        } else if (root._folderSource === folderModel)
-          Qt.callLater(root._publishReady);
+          pointing = false;
+          primed = true;
+          if (refused)
+            root._sourceReported(folderModel, true);
+        }
       }
+      // The proxy stays silent when the row Qt names here is filtered out, and
+      // for a replaced file Qt names the last row, not the one that changed.
+      onDataChanged: if (root._source === folderModel)
+                       root.listingChanged()
+      // Qt removes every row and inserts them again when a file appears or
+      // goes, and reports the count once both are done.
+      onRowsAboutToBeRemoved: if (root._source === folderModel)
+                                root._relisting = true
+      onCountChanged: if (root._source === folderModel) {
+                        root._relisting = false;
+                        root.listingChanged();
+                      }
     }
   }
 
@@ -349,7 +430,7 @@ except OSError as e:
   }
   SortFilterProxyModel {
     id: listing
-    model: root._folderSource || emptySource
+    model: root._source || emptySource
     Component.onCompleted: {
       root._listingInitialized = true;
       root.listingChanged();
@@ -409,19 +490,19 @@ except OSError as e:
   Connections {
     target: listing
     function onModelReset() {
-      root.listingChanged();
+      root._rowsChanged();
     }
     function onRowsInserted() {
-      root.listingChanged();
+      root._rowsChanged();
     }
     function onRowsRemoved() {
-      root.listingChanged();
+      root._rowsChanged();
     }
     function onLayoutChanged() {
-      root.listingChanged();
+      root._rowsChanged();
     }
     function onDataChanged() {
-      root.listingChanged();
+      root._rowsChanged();
     }
   }
 
@@ -429,6 +510,6 @@ except OSError as e:
     interval: 1500
     repeat: true
     running: root.currentPath !== "" && root.status !== "loading"
-    onTriggered: root._check(root.currentPath, -1, true)
+    onTriggered: root._checkHealth()
   }
 }

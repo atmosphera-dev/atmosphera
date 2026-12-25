@@ -48,21 +48,10 @@ Item {
 
   readonly property bool shouldShow: (currentVisualizerType !== "" && currentVisualizerType !== "none") && (!hideWhenIdle || MediaService.isPlaying)
 
-  // Register/unregister with SpectrumService based on visibility (use screenName — screen can be null after DPMS/output changes)
-  readonly property string spectrumComponentId: "bar:audiovisualizer:" + screenName + ":" + root.section + ":" + root.sectionWidgetIndex
-
-  onShouldShowChanged: {
-    if (root.shouldShow) {
-      SpectrumService.registerComponent(root.spectrumComponentId);
-    } else {
-      SpectrumService.unregisterComponent(root.spectrumComponentId);
-    }
-  }
-
-  Component.onDestruction: {
-    if (root.shouldShow) {
-      SpectrumService.unregisterComponent(root.spectrumComponentId);
-    }
+  SpectrumDemand {
+    label: "bar:audiovisualizer:" + root.screenName
+    needed: root.shouldShow
+    view: root
   }
 
   // Content dimensions for implicit sizing

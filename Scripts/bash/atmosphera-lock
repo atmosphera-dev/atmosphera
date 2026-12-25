@@ -1,9 +1,7 @@
 #!/usr/bin/env -S bash
 set -euo pipefail
 
-QS_BIN="qs"
-
-source "$(dirname "$(readlink -f "$0")")/shell-owner.sh"
+SELF_DIR="$(dirname "$(readlink -f "$0")")"
 
 ACTION="${1:-lock}"
 
@@ -23,7 +21,7 @@ usage() {
 
 case "$ACTION" in
   help|--help|-h) usage; exit 0 ;;
-  lock)     PID=$(shell_owner_require); exec timeout 5 "$QS_BIN" ipc --pid "$PID" call lockScreen lock ;;
-  preview)  PID=$(shell_owner_require); exec timeout 5 "$QS_BIN" ipc --pid "$PID" call lockScreen preview ;;
+  # `atmosphera ipc` finds the shell and turns a rejected call into a failure.
+  lock|preview) exec "$SELF_DIR/atmosphera" ipc lockScreen "$ACTION" ;;
   *)        echo "Unknown action: $ACTION"; usage; exit 1 ;;
 esac

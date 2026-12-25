@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import Quickshell
 
+import "Helpers/LauncherSelection.js" as LauncherSelection
 import qs.Commons
 import qs.Modules.MainScreen
 import qs.Services.UI
@@ -35,16 +36,7 @@ SmartPanel {
   }
 
   // Preview panel support
-  readonly property bool previewActive: {
-    if (!launcherCoreRef)
-      return false;
-    var provider = launcherCoreRef.activeProvider;
-    if (!provider || !provider.hasPreview)
-      return false;
-    if (!Settings.data.appLauncher.enableClipPreview)
-      return false;
-    return selectedIndex >= 0 && results && !!results[selectedIndex];
-  }
+  readonly property bool previewActive: !!launcherCoreRef && LauncherSelection.previewable(launcherCoreRef.selection, Settings.data.appLauncher.enableClipPreview)
   readonly property int previewPanelWidth: Math.round(400 * Style.uiScaleRatio)
 
   // Panel sizing
@@ -146,32 +138,10 @@ SmartPanel {
         }
       }
 
-      Loader {
-        id: previewLoader
+      LauncherPreview {
         anchors.fill: parent
         active: root.previewActive
-        source: {
-          if (!active)
-            return "";
-          var provider = launcherCore.activeProvider;
-          if (provider && provider.previewComponentPath)
-            return provider.previewComponentPath;
-          return "";
-        }
-
-        onLoaded: updatePreviewItem()
-        onItemChanged: updatePreviewItem()
-
-        function updatePreviewItem() {
-          if (!item || launcherCore.selectedIndex < 0 || !launcherCore.results[launcherCore.selectedIndex])
-            return;
-          var provider = launcherCore.activeProvider;
-          if (provider && provider.getPreviewData) {
-            item.currentItem = provider.getPreviewData(launcherCore.results[launcherCore.selectedIndex]);
-          } else {
-            item.currentItem = launcherCore.results[launcherCore.selectedIndex];
-          }
-        }
+        selection: launcherCore.selection
       }
     }
 
@@ -185,15 +155,6 @@ SmartPanel {
       // Defer so the signal emission completes before SmartPanel
       // sets isPanelOpen=false and the contentLoader destroys us.
       onRequestCloseImmediately: immediateCloseTimer.restart()
-    }
-
-    // Update preview when selection changes
-    Connections {
-      target: launcherCore
-      function onSelectedIndexChanged() {
-        if (previewLoader.item)
-          previewLoader.updatePreviewItem();
-      }
     }
   }
 }
