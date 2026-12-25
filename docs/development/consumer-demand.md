@@ -20,6 +20,13 @@ away, clipped, covered or fully transparent still counts. If that matters, put
 the condition in `needed`. `Helpers/DemandLease.qml` and `Helpers/DemandRegistry.js` hold the
 logic and know nothing about audio.
 
+A lock hides every view, whoever holds it. The shell then pauses its spectrum and
+the system statistics for views, and keeps the claims, so both go on after the
+unlock. Hardware health reads on. This follows `LockObservationService.active`, a
+lock that is seen right now, and not `held`: pausing only saves work, and a view
+that stood still after an unlock nobody saw would be worse. The locker is a process
+of its own, so its music bars aren't affected.
+
 Plugins may keep using `registerComponent(name)` and `unregisterComponent(name)`.
 A name is one shared slot: registering it twice counts once, and unregistering it
 ends it for everyone using that name. Use a name no other instance uses, or call

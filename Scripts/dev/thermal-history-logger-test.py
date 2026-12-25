@@ -2,11 +2,11 @@
 """Regression tests for HardwareHealthService thermal history logging."""
 
 import importlib.util
-import io
 import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -104,6 +104,67 @@ def test_self_trim_and_continued_append():
                 proc.wait()
 
 
+class RunningLogger:
+    """A logger that has written one line and waits for the next."""
+
+    def __init__(self, folder):
+        self.log = Path(folder) / "thermal-history.log"
+        self.process = subprocess.Popen([sys.executable, "-B", str(LOGGER), str(self.log)], stdin=subprocess.PIPE)
+
+    def __enter__(self):
+        self.send(b"first\n")
+        deadline = time.monotonic() + 30
+        while self.lines() != ["first"]:
+            assert time.monotonic() < deadline, "the logger never wrote its first line"
+            time.sleep(0.02)
+        return self
+
+    def __exit__(self, *_):
+        self.process.kill()
+        self.process.stdin.close()
+        self.process.wait()
+
+    def send(self, data):
+        self.process.stdin.write(data)
+        self.process.stdin.flush()
+
+    def lines(self):
+        return self.log.read_text(encoding="utf-8").splitlines() if self.log.exists() else []
+
+    def ended(self, what):
+        try:
+            assert self.process.wait(timeout=30) == 0, what
+        except subprocess.TimeoutExpired:
+            raise AssertionError(f"{what}: the logger went on waiting") from None
+
+
+def test_stops_while_it_waits_for_a_line():
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        with tempfile.TemporaryDirectory() as tmp, RunningLogger(tmp) as logger:
+            logger.process.send_signal(signum)
+            logger.ended(signum.name)
+            assert logger.lines() == ["first"], logger.lines()
+
+
+def test_stop_keeps_every_line_that_arrived():
+    with tempfile.TemporaryDirectory() as tmp, RunningLogger(tmp) as logger:
+        # Held still, it finds the lines and the signal together.
+        logger.process.send_signal(signal.SIGSTOP)
+        logger.send(b"second\nthird\nfourth\nunfinish")
+        logger.process.send_signal(signal.SIGTERM)
+        logger.process.send_signal(signal.SIGCONT)
+        logger.ended("SIGTERM with lines waiting")
+        assert logger.lines() == ["first", "second", "third", "fourth"], logger.lines()
+
+
+def test_end_of_input_completes_the_last_line():
+    with tempfile.TemporaryDirectory() as tmp, RunningLogger(tmp) as logger:
+        logger.send(b"second\nlast")
+        logger.process.stdin.close()
+        logger.ended("end of input")
+        assert logger.log.read_bytes() == b"first\nsecond\nlast\n", logger.lines()
+
+
 def test_strace_only_per_file_fdatasync():
     strace = shutil.which("strace")
     if not strace:
@@ -155,13 +216,15 @@ def test_per_file_fdatasync_only_no_sync_or_fork():
         def forbid(*_args, **_kwargs):
             raise AssertionError("forbidden whole-filesystem sync or subprocess call")
 
-        fake_stdin = io.TextIOWrapper(
-            io.BytesIO(
-                b"2026-12-21T00:00:00.000Z pkg=50 hottest=55 fan=1600 load=2.0 ac=1 bat=99\n"
-                b"2026-12-21T00:00:30.000Z pkg=51 hottest=56 fan=1600 load=2.1 ac=1 bat=99\n"
-            )
+        received, sent = os.pipe()
+        os.write(
+            sent,
+            b"2026-12-21T00:00:00.000Z pkg=50 hottest=55 fan=1600 load=2.0 ac=1 bat=99\n"
+            b"2026-12-21T00:00:30.000Z pkg=51 hottest=56 fan=1600 load=2.1 ac=1 bat=99\n",
         )
+        os.close(sent)
         with (
+            open(received) as fake_stdin,
             mock.patch.object(os, "fdatasync", side_effect=spy_fdatasync),
             mock.patch.object(os, "sync", side_effect=forbid),
             mock.patch.object(os, "fsync", side_effect=forbid),
@@ -181,6 +244,9 @@ def main() -> int:
     test_per_file_fdatasync_only_no_sync_or_fork()
     test_append_and_reopen_after_unlink()
     test_self_trim_and_continued_append()
+    test_stops_while_it_waits_for_a_line()
+    test_stop_keeps_every_line_that_arrived()
+    test_end_of_input_completes_the_last_line()
     test_strace_only_per_file_fdatasync()
     print("PASS: thermal-history-logger tests")
     return 0
