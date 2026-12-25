@@ -6,6 +6,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Bluetooth
 import Quickshell.Io
+import "../../Helpers/BluetoothPairing.js" as BluetoothPairing
 import "../../Helpers/BluetoothUtils.js" as BluetoothUtils
 import "../../Helpers" as Helpers
 import qs.Commons
@@ -48,9 +49,15 @@ Singleton {
   property int connectRetryIntervalMs: 2000
 
   // Interaction state
-  property bool pinRequired: false
+  // The question or code of the current pairing attempt: id, kind, code, entered, service, deviceName.
+  property var pairingPrompt: null
 
   // Internal variables
+  property int _pairingSerial: 0
+  property int _pairingAttempt: 0 // The attempt the user wants, 0 for none
+  property int _pairingProcessAttempt: 0 // The attempt the helper was last started for
+  property string _pairingDeviceName: ""
+  property var _pairingCommand: []
   property list<QtObject> _scanViews: []
   property bool _pairingSuspended: false
   property var _observedPowered: null
@@ -456,22 +463,49 @@ Singleton {
     }
   }
 
-  function submitPin(pin) {
-    if (pairingProcess.running) {
-      pairingProcess.write(pin + "\n");
-      root.pinRequired = false;
-    }
+  // Answer the prompt with this ID. An ID that is no longer shown answers nothing.
+  function answerPairing(id, accept, value) {
+    const line = BluetoothPairing.answerLine(root.pairingPrompt, id, accept, value);
+    if (!line)
+      return;
+    pairingProcess.write(line);
+    root.pairingPrompt = null;
   }
 
   function cancelPairing() {
+    root._pairingAttempt = 0;
+    root.pairingPrompt = null;
     pairingProcess.running = false;
     reconcilePairing();
-    root.pinRequired = false;
   }
 
+  // One helper runs at a time, so each line has exactly one attempt. A replaced
+  // helper finishes before the wanted attempt starts.
   function reconcilePairing() {
-    if (!pairingProcess.running)
+    if (pairingProcess.running)
+      return;
+    if (root._pairingAttempt !== 0 && root._pairingAttempt !== root._pairingProcessAttempt)
+      startPairingProcess();
+    else
       _pairingSuspended = false;
+  }
+
+  function startPairingProcess() {
+    root._pairingProcessAttempt = root._pairingAttempt;
+    pairingProcess.command = root._pairingCommand;
+    pairingProcess.running = true;
+  }
+
+  function receivePairingLine(line) {
+    // Prompt lines can hold a code. Only their kind may reach a log.
+    if (!BluetoothPairing.isPromptLine(line)) {
+      Logger.d("Bluetooth", line);
+      return;
+    }
+    const previous = root.pairingPrompt;
+    root.pairingPrompt = BluetoothPairing.nextPrompt(previous, line, root._pairingProcessAttempt, root._pairingAttempt, root._pairingDeviceName);
+    if (root.pairingPrompt && root.pairingPrompt.id !== previous?.id)
+      Logger.i("Bluetooth", "Pairing prompt:", root.pairingPrompt.kind);
   }
 
   // Pair using bluetoothctl which registers its own BlueZ agent internally.
@@ -487,10 +521,9 @@ Singleton {
 
     Logger.i("Bluetooth", "pairWithBluetoothctl", addr);
 
-    if (pairingProcess.running) {
-      pairingProcess.running = false;
-    }
-    root.pinRequired = false;
+    root.pairingPrompt = null;
+    root._pairingAttempt = ++root._pairingSerial;
+    root._pairingDeviceName = device.name || device.deviceName || addr;
 
     const pairWait = Math.max(5, Number(root.pairWaitSeconds) | 0);
     const attempts = Math.max(1, Number(root.connectAttempts) | 0);
@@ -501,8 +534,9 @@ Singleton {
     root._pairingSuspended = true;
 
     const scriptPath = Quickshell.shellDir + "/Scripts/python/src/network/bluetooth-pair.py";
-    pairingProcess.command = ["python3", scriptPath, String(addr), String(pairWait), String(attempts), String(intervalSec)];
-    pairingProcess.running = true;
+    root._pairingCommand = ["python3", scriptPath, String(addr), String(pairWait), String(attempts), String(intervalSec)];
+    pairingProcess.running = false;
+    reconcilePairing();
   }
 
   // Helper to run bluetoothctl and scripts with consistent error logging
@@ -670,14 +704,9 @@ Singleton {
   // Interactive pairing process
   Process {
     id: pairingProcess
+    stdinEnabled: true // Answers go to the helper here
     stdout: SplitParser {
-      onRead: data => {
-        Logger.d("Bluetooth", data);
-        if (data.indexOf("PIN_REQUIRED") !== -1) {
-          root.pinRequired = true;
-          Logger.i("Bluetooth", "PIN required for pairing");
-        }
-      }
+      onRead: data => root.receivePairingLine(data)
     }
     onRunningChanged: Qt.callLater(root.reconcilePairing)
     onExited: root.pairingExited()
@@ -687,7 +716,10 @@ Singleton {
   }
 
   function pairingExited() {
-    pinRequired = false;
+    if (BluetoothPairing.isCurrentAttempt(root._pairingProcessAttempt, root._pairingAttempt)) {
+      root._pairingAttempt = 0;
+      root.pairingPrompt = null;
+    }
     Logger.i("Bluetooth", "Pairing process exited.");
     // Check after a queued replacement has had the chance to begin.
     Qt.callLater(reconcilePairing);

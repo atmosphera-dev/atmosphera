@@ -113,7 +113,8 @@ def bluetooth(work, source, events=False):
         'Hardware': '''property QtObject adapter: null
                        property QtObject pairing: null''',
     })
-    write(work, 'Helpers/BluetoothUtils.js', (ROOT / 'Helpers/BluetoothUtils.js').read_text())
+    for helper in ('BluetoothPairing.js', 'BluetoothUtils.js'):
+        write(work, 'Helpers/' + helper, (ROOT / 'Helpers' / helper).read_text())
     write(work, 'Services/Networking/qmldir', 'BluetoothRssi BluetoothRssi.qml\nPairingStub PairingStub.qml\n')
     if events:
         source = replace_once(source, 'import DBus 1.0\n', '')
@@ -138,11 +139,20 @@ QtObject {
 import "../../Mocks"
 QtObject {
     property bool running: false
+    property bool stdinEnabled: false
     property var command
     property var stdout
     property var environment
+    property var written: []
     signal exited()
-    function finish() { running = false; exited(); }
+    function write(line) { if (running && stdinEnabled) written.push(line); }
+    // Like Quickshell, running stays set until the child exits.
+    property bool alive: false
+    onRunningChanged: {
+        if (running) alive = true;
+        else if (alive) running = true;
+    }
+    function finish() { alive = false; running = false; exited(); }
     Component.onCompleted: Hardware.pairing = this
 }
 ''')

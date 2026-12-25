@@ -7,6 +7,7 @@ import QtQuick.Window
 import Quickshell
 import Quickshell.Bluetooth
 
+import "../../../../../Helpers/BluetoothPairing.js" as BluetoothPairing
 import qs.Commons
 import qs.Services.Hardware
 import qs.Services.Networking
@@ -690,10 +691,57 @@ Item {
     }
   }
 
-  // PIN Authentication Overlay (This part needs some love :P)
+  // Pairing prompt overlay. Its content depends on what the device asks for.
   Rectangle {
-    id: pinOverlay
-    visible: !root.showOnlyLists && BluetoothService.pinRequired
+    id: pairingOverlay
+    readonly property var prompt: BluetoothService.pairingPrompt
+    readonly property int promptId: prompt?.id ?? 0
+    readonly property bool takesCode: BluetoothPairing.takesCode(prompt)
+    readonly property bool asksConsent: BluetoothPairing.asksConsent(prompt)
+    readonly property string instructions: {
+      switch (prompt?.kind) {
+      case "confirm":
+        return I18n.tr("panels.connections.pairing-check-code");
+      case "authorize":
+        return I18n.tr("panels.connections.pairing-authorize");
+      case "service":
+        return I18n.tr("panels.connections.pairing-authorize-service");
+      case "display":
+        return I18n.tr("panels.connections.pairing-type-code");
+      default:
+        return I18n.tr("panels.connections.pin-instructions");
+      }
+    }
+
+    // Enter on a consent question must not accept it, so Cancel has the focus.
+    function focusPrompt() {
+      pinInput.text = "";
+      if (!visible)
+        return;
+      if (takesCode)
+        pinInput.inputItem.forceActiveFocus();
+      else
+        cancelButton.forceActiveFocus();
+    }
+
+    function submitAnswer() {
+      if (!visible || (takesCode && pinInput.text.length === 0))
+        return;
+      BluetoothService.answerPairing(promptId, true, pinInput.text);
+    }
+
+    function refuse() {
+      if (!visible)
+        return;
+      if (asksConsent)
+        BluetoothService.answerPairing(promptId, false, "");
+      else
+        BluetoothService.cancelPairing();
+    }
+
+    visible: !root.showOnlyLists && prompt !== null
+    onVisibleChanged: Qt.callLater(focusPrompt)
+    onPromptIdChanged: Qt.callLater(focusPrompt)
     anchors.centerIn: parent
     width: Math.min(parent.width * 0.9, 400)
     height: pinCol.implicitHeight + Style.margin2L
@@ -731,7 +779,34 @@ Item {
         Layout.fillWidth: true
       }
       NText {
-        text: I18n.tr("panels.connections.pin-instructions")
+        visible: !pairingOverlay.takesCode
+        text: pairingOverlay.prompt?.deviceName ?? ""
+        pointSize: Style.fontSizeL
+        color: AtmoColor.mOnSurface
+        horizontalAlignment: Text.AlignHCenter
+        Layout.fillWidth: true
+      }
+      NText {
+        visible: text !== ""
+        text: pairingOverlay.prompt?.code ?? ""
+        pointSize: Style.fontSizeXXXL
+        font.weight: Style.fontWeightBold
+        color: AtmoColor.mPrimary
+        wrapMode: Text.WrapAnywhere
+        horizontalAlignment: Text.AlignHCenter
+        Layout.fillWidth: true
+      }
+      NText {
+        visible: text !== ""
+        text: BluetoothPairing.serviceName(pairingOverlay.prompt?.service ?? "")
+        pointSize: Style.fontSizeM
+        color: AtmoColor.mOnSurface
+        wrapMode: Text.WrapAnywhere
+        horizontalAlignment: Text.AlignHCenter
+        Layout.fillWidth: true
+      }
+      NText {
+        text: pairingOverlay.instructions
         pointSize: Style.fontSizeM
         color: AtmoColor.mOnSurfaceVariant
         wrapMode: Text.WordWrap
@@ -740,40 +815,31 @@ Item {
       }
       NTextInput {
         id: pinInput
+        visible: pairingOverlay.takesCode
         Layout.fillWidth: true
         placeholderText: "123456"
         inputIconName: "key"
-        onVisibleChanged: {
-          if (visible) {
-            text = "";
-            inputItem.forceActiveFocus();
-          }
-        }
-        inputItem.onEditingFinished: {
-          if (text.length > 0) {
-            BluetoothService.submitPin(text);
-            text = "";
-          }
-        }
+        onAccepted: pairingOverlay.submitAnswer()
       }
       RowLayout {
         Layout.alignment: Qt.AlignHCenter
         spacing: Style.marginM
         NButton {
+          id: cancelButton
           text: I18n.tr("common.cancel")
           icon: Icon.close
-          onClicked: BluetoothService.cancelPairing()
+          keyboardAccessible: !pairingOverlay.takesCode
+          onClicked: pairingOverlay.refuse()
         }
         NButton {
           text: I18n.tr("common.confirm")
           icon: Icon.check
           backgroundColor: AtmoColor.mPrimary
           textColor: AtmoColor.mOnPrimary
-          enabled: pinInput.text.length > 0
-          onClicked: {
-            BluetoothService.submitPin(pinInput.text);
-            pinInput.text = "";
-          }
+          visible: pairingOverlay.takesCode || pairingOverlay.asksConsent
+          enabled: !pairingOverlay.takesCode || pinInput.text.length > 0
+          keyboardAccessible: !pairingOverlay.takesCode
+          onClicked: pairingOverlay.submitAnswer()
         }
       }
     }

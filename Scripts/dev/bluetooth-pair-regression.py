@@ -2,6 +2,7 @@
 """Drive the pairing CLI against an isolated, event-driven BlueZ service."""
 
 import importlib.util
+import json
 import os
 from pathlib import Path
 import signal
@@ -26,6 +27,17 @@ DBUS = "org.freedesktop.DBus"
 OBJECTS = DBUS + ".ObjectManager"
 PROPERTIES = DBUS + ".Properties"
 DEVICE = "org.bluez.Device1"
+AGENT = "org.bluez.Agent1"
+ERROR = "org.bluez.Error."
+# Codes the fake BlueZ or the user supplies. None may reach a log.
+CODES = ("0123", "456789", "100200", "31415", "271828")
+CONSENT = {
+    "confirm": ("RequestConfirmation", GLib.Variant("(ou)", (DEVICE_PATH, 100200))),
+    "authorize": ("RequestAuthorization", GLib.Variant("(o)", (DEVICE_PATH,))),
+    "service": ("AuthorizeService", GLib.Variant("(os)", (DEVICE_PATH, "0000110b-0000-1000-8000-00805f9b34fb"))),
+}
+ACTIONS = {"accept": None, "reject": "Rejected", "signal": "Canceled", "eof": "Canceled",
+           "timeout": "Canceled", "revoke": "Canceled"}
 BLUEZ_XML = """
 <node>
   <interface name="org.freedesktop.DBus.ObjectManager">
@@ -75,6 +87,7 @@ def check_units():
             pass
         else:
             raise AssertionError(f"Accepted unrepresentable clock arguments {options!r}")
+    check_prompt_units(helper)
     devices = {
         "/first": {DEVICE: {"Address": ADDRESS, "Adapter": "/hci0"}},
         "/second": {DEVICE: {"Address": ADDRESS, "Adapter": "/hci1"}},
@@ -84,10 +97,45 @@ def check_units():
     assert helper.find_device(devices, "00:00:00:00:00:00") is None
 
 
+def check_prompt_units(helper):
+    describe = helper.describe_prompt
+    assert describe("RequestPinCode", ("/d",)) == {"kind": "pin"}
+    assert describe("RequestPasskey", ("/d",)) == {"kind": "passkey"}
+    assert describe("RequestConfirmation", ("/d", 12)) == {"kind": "confirm", "code": "000012"}
+    assert describe("RequestAuthorization", ("/d",)) == {"kind": "authorize"}
+    assert describe("AuthorizeService", ("/d", "uuid")) == {"kind": "service", "service": "uuid"}
+    assert describe("DisplayPinCode", ("/d", "0a")) == {"kind": "display", "code": "0a"}
+    assert describe("DisplayPasskey", ("/d", 12, 3)) == {"kind": "display", "code": "000012", "entered": 3}
+    pin, confirm = {"id": 1, "kind": "pin"}, {"id": 1, "kind": "confirm"}
+    assert helper.parse_answer(b'{"id": 1, "accept": true, "value": "0123"}', pin) == (True, "0123")
+    assert helper.parse_answer(b'{"id": 1, "accept": false}', pin) == (False, None)
+    assert helper.parse_answer(b'{"id": 1, "accept": true}', confirm) == (True, None)
+    for line in UNUSABLE_ANSWERS:
+        assert helper.parse_answer(line, confirm) is None, line
+    for line in (b'{"id": 1, "accept": true}', b'{"id": 1, "accept": true, "value": 123}'):
+        assert helper.parse_answer(line, pin) is None, line
+
+
+# Each would accept prompt 1 if its defect were overlooked.
+UNUSABLE_ANSWERS = (b'{"id": 2, "accept": true}', b'{"id": 0, "accept": true}', b'{"id": true, "accept": true}',
+                    b'{"id": "1", "accept": true}', b'{"accept": true}', b'{"id": 1}', b'{"id": 1, "accept": 1}',
+                    b'{"id": 1, "accept": true', b'[1, true]', b'yes', b'\xff', b'')
+
+
 class MockBlueZ:
     def __init__(self, bus, case):
         self.bus = bus
         self.case = case
+        # "<action>-<kind>" cases hold one consent request; "early" ones finish Pair first.
+        self.action, _, kind = case.removeprefix("early-").partition("-")
+        self.consent = kind if self.action in ACTIONS and kind in CONSENT else None
+        self.early = case.startswith("early-")
+        self.expected_error = {"cancel": "Canceled", "closed-pin": "Canceled", "invalid-pin": "Rejected",
+                               "qml-enter": "Rejected"}.get(case)
+        if self.consent:
+            self.expected_error = ACTIONS[self.action]
+        self.answered = False
+        self.prompts = []
         self.loop = GLib.MainLoop()
         self.agent = None
         self.agent_owner = None
@@ -141,9 +189,13 @@ class MockBlueZ:
             self.pair_request = invocation
             if self.case == "timely-bond":
                 GLib.timeout_add(1000, self.report_bond)
+            elif self.consent:
+                self.request_agent(*CONSENT[self.consent], self.consented)
+            elif self.case == "display":
+                self.request_agent("DisplayPinCode", GLib.Variant("(os)", (DEVICE_PATH, "31415")),
+                                   lambda _reply: self.display_passkey(0))
             elif self.case != "timeout":
-                self.request_agent("RequestConfirmation", GLib.Variant("(ou)", (DEVICE_PATH, 100200)),
-                                   self.confirmed)
+                self.request_agent(*CONSENT["confirm"], self.confirmed)
         elif method == "CancelPairing":
             self.trail.append(method)
             invocation.return_value(None)
@@ -203,8 +255,9 @@ class MockBlueZ:
 
     def request_agent(self, method, value, callback):
         self.trail.append(method)
-        self.bus.call(self.agent_owner, self.agent, "org.bluez.Agent1", method, value, None,
-                      Gio.DBusCallFlags.NONE, 4000, None, self.agent_response, (method, callback))
+        self.answered = False
+        self.bus.call(self.agent_owner, self.agent, AGENT, method, value, None,
+                      Gio.DBusCallFlags.NONE, 8000, None, self.agent_response, (method, callback))
 
     def agent_response(self, bus, result, request):
         method, callback = request
@@ -212,15 +265,72 @@ class MockBlueZ:
             reply = bus.call_finish(result).unpack()
         except GLib.Error as error:
             self.agent_errors.append((method, Gio.DBusError.get_remote_error(error)))
-            if self.case not in ("cancel", "closed-pin"):
+            if not self.expected_error:
                 self.error = str(error)
             self.finish_if_settled()
             return
         try:
+            assert (self.answered or method.startswith("Display") or method == "Cancel"
+                    or self.case.startswith("qml")), f"{method} returned before the user answered"
             callback(reply)
         except AssertionError as error:
             self.error = str(error)
             self.loop.quit()
+
+    def consented(self, reply):
+        assert reply == () and self.action == "accept", reply
+        if self.pair_request:
+            self.pair_success()
+
+    def display_passkey(self, entered):
+        """Show a passkey, report two typed digits, then end the display like BlueZ does."""
+        following = self.display_done if entered == 2 else lambda _reply: self.display_passkey(entered + 1)
+        self.request_agent("DisplayPasskey", GLib.Variant("(ouq)", (DEVICE_PATH, 271828, entered)), following)
+
+    def display_done(self, _reply):
+        if self.case == "display":
+            self.end_display()
+
+    def end_display(self):
+        self.request_agent("Cancel", None, lambda _reply: self.pair_success())
+
+    def request_second(self):
+        """BlueZ asks again while the first request is held."""
+        self.bus.call(self.agent_owner, self.agent, AGENT, *CONSENT["authorize"], None,
+                      Gio.DBusCallFlags.NONE, 8000, None, self.second_response, None)
+
+    def second_response(self, bus, result, _data):
+        try:
+            bus.call_finish(result)
+        except GLib.Error as error:
+            refused = Gio.DBusError.get_remote_error(error) == ERROR + "Rejected"
+        else:
+            refused = False
+        if not refused or len(self.prompts) != 1 or self.agent_errors or "Trusted" in self.trail:
+            self.error = "The second request disturbed the first"
+            self.loop.quit()
+            return
+        self.act(self.prompts[0]["id"])
+
+    def act(self, prompt_id):
+        self.answered = True
+        if self.action in ("accept", "reject"):
+            self.answer(prompt_id, self.action == "accept")
+        elif self.action == "signal":
+            self.child.send_signal(signal.SIGTERM)
+        elif self.action == "eof":
+            self.child.stdin.close()
+        elif self.action == "revoke":
+            self.bus.call(self.agent_owner, self.agent, AGENT, "Cancel", None, None,
+                          Gio.DBusCallFlags.NONE, 8000, None, None, None)
+
+    def write_line(self, line):
+        self.child.stdin.write(line + b"\n")
+        self.child.stdin.flush()
+
+    def answer(self, prompt_id, accept, value=None):
+        self.answered = True
+        self.write_line(json.dumps({"id": prompt_id, "accept": accept, "value": value}).encode())
 
     def confirmed(self, reply):
         assert reply == (), reply
@@ -235,7 +345,10 @@ class MockBlueZ:
 
     def passkey_entered(self, reply):
         assert reply == (456789,), reply
-        self.pair_success()
+        if self.case == "qml":
+            self.display_passkey(0)
+        else:
+            self.pair_success()
 
     def pair_success(self):
         self.update("Paired", True)
@@ -261,20 +374,31 @@ class MockBlueZ:
         chunk = os.read(self.child.stdout.fileno(), 4096)
         if not chunk:
             return GLib.SOURCE_REMOVE
-        new_output = self.received.count(b"PIN_REQUIRED")
+        seen = self.received.count(b"\n")
         self.received += chunk
-        if self.case == "qml":
-            return GLib.SOURCE_CONTINUE
-        while new_output < self.received.count(b"PIN_REQUIRED"):
-            new_output += 1
-            if self.case == "cancel":
-                self.child.send_signal(signal.SIGTERM)
-            elif self.case == "closed-pin":
-                self.child.stdin.close()
-            else:
-                self.child.stdin.write(b"0123\n" if new_output == 1 else b"456789\n")
-                self.child.stdin.flush()
+        for line in self.received.split(b"\n")[seen:-1]:
+            if line == b"BLUEZ_QML: DISPLAYED" or line.endswith(b" BLUEZ_QML: DISPLAYED"):
+                self.end_display()
+            elif line.startswith(b"PROMPT "):
+                self.prompts.append(json.loads(line.split(b" ", 1)[1]))
+                self.prompted(self.prompts[-1])
         return GLib.SOURCE_CONTINUE
+
+    def prompted(self, prompt):
+        if self.consent:
+            for line in UNUSABLE_ANSWERS:
+                self.write_line(line)
+            if self.early:
+                self.pair_success()
+            self.request_second()
+        elif prompt["kind"] == "pin" and self.case == "cancel":
+            self.child.send_signal(signal.SIGTERM)
+        elif prompt["kind"] == "pin" and self.case == "closed-pin":
+            self.child.stdin.close()
+        elif prompt["kind"] == "pin" and self.case == "invalid-pin":
+            self.answer(prompt["id"], True, "9" * 17)
+        elif prompt["kind"] != "display":
+            self.answer(prompt["id"], True, {"pin": "0123", "passkey": "456789"}.get(prompt["kind"]))
 
     def child_exited(self, _fd, _condition):
         self.exited = True
@@ -283,7 +407,7 @@ class MockBlueZ:
 
     def finish_if_settled(self):
         if self.exited and not self.pair_request:
-            if self.case not in ("cancel", "closed-pin") or self.agent_errors:
+            if not self.expected_error or self.agent_errors:
                 self.loop.quit()
 
     def watchdog(self):
@@ -291,19 +415,18 @@ class MockBlueZ:
         self.loop.quit()
         return GLib.SOURCE_REMOVE
 
-    def run(self, env, fixture=None):
+    def run(self, env, stderr, fixture=None):
         command = [sys.executable, "-B", str(HELPER), ADDRESS, "30", "2", "0.05"]
-        if self.case in ("timeout", "timely-bond"):
+        if self.case in ("timeout", "timely-bond") or self.action == "timeout":
             command = [sys.executable, "-B", __file__, "--short-deadline"]
         elif fixture is not None:
             command = ["qs", "-p", str(fixture), "--no-color"]
-        self.child = subprocess.Popen(command, env=env, stdin=subprocess.PIPE,
-                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.child = subprocess.Popen(command, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr)
         with_fd = os.pidfd_open(self.child.pid)
         conditions = GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR
         sources = [GLib.io_add_watch(self.child.stdout.fileno(), GLib.PRIORITY_DEFAULT, conditions, self.read_output),
                    GLib.io_add_watch(with_fd, GLib.PRIORITY_DEFAULT, conditions, self.child_exited),
-                   GLib.timeout_add_seconds(8, self.watchdog)]
+                   GLib.timeout_add_seconds(30 if fixture else 8, self.watchdog)]
         try:
             self.loop.run()
             if self.error:
@@ -322,22 +445,87 @@ class MockBlueZ:
                 self.bus.unregister_object(registration)
 
 
+PROFILE = ("r", "home", "config", "cache", "data", "state")
+
+
+def check_logs(name, stdout, stderr, profile):
+    """Only the helper's own PROMPT lines may carry a code."""
+    logged = [line for line in stdout.splitlines() if not line.startswith("PROMPT ")] + [stderr]
+    if name.startswith("qml"):
+        shell_logs = [path for folder in PROFILE for path in (profile / folder).rglob("*log*")
+                      if path.is_file() and not path.is_symlink()]
+        assert shell_logs, f"{name}: found no shell log to check"
+        logged += [path.read_bytes().decode("latin-1") for path in shell_logs]
+    for code in CODES:
+        assert not any(code in text for text in logged), f"{name}: a pairing code reached a log"
+    for typed in ("0123", "456789"):
+        assert typed not in stdout, f"{name}: the helper repeated the typed code"
+
+
+def consent_cases():
+    for kind, (method, _) in CONSENT.items():
+        for action, error in ACTIONS.items():
+            start = ["RegisterAgent", "Pair", method]
+            if error:
+                yield f"{action}-{kind}", 1, start + ["UnregisterAgent", "PairOwnerLost"]
+            else:
+                yield f"{action}-{kind}", 0, start + ["Trusted", "Connect", "UnregisterAgent"]
+    start = ["RegisterAgent", "Pair", "AuthorizeService"]
+    yield "early-accept-service", 0, start + ["Trusted", "Connect", "UnregisterAgent"]
+    yield "early-reject-service", 1, start + ["UnregisterAgent"]
+
+
+def check_prompts(service, stdout):
+    """The helper's own output, where the case reads it directly."""
+    lines = stdout.splitlines()
+    prompts = [json.loads(line.split(" ", 1)[1]) for line in lines if line.startswith("PROMPT ")]
+    cleared = [int(line.split()[1]) for line in lines if line.startswith("PROMPT_CLEARED ")]
+    if service.consent:
+        method, _ = CONSENT[service.consent]
+        code = {"code": "100200"} if service.consent == "confirm" else {}
+        uuid = {"service": "0000110b-0000-1000-8000-00805f9b34fb"} if service.consent == "service" else {}
+        assert prompts == [{"id": 1, "kind": service.consent, **code, **uuid}], prompts
+        assert cleared == [1], cleared
+        error = service.expected_error
+        assert service.agent_errors == ([(method, ERROR + error)] if error else []), service.agent_errors
+    elif service.case == "display":
+        progress = [{"id": 2, "kind": "display", "code": "271828", "entered": entered} for entered in range(3)]
+        assert prompts == [{"id": 1, "kind": "display", "code": "31415"}, *progress], prompts
+        assert cleared == [1, 2], cleared
+    elif service.case in ("success", "late-device"):
+        assert [prompt["kind"] for prompt in prompts] == ["confirm", "pin", "passkey"], prompts
+        assert cleared == [1, 2, 3], cleared
+    elif service.case in ("closed-pin", "cancel", "invalid-pin"):
+        assert service.agent_errors == [("RequestPinCode", ERROR + service.expected_error)], service.agent_errors
+    elif service.case == "qml-enter":
+        assert service.agent_errors == [("RequestConfirmation", ERROR + "Rejected")], service.agent_errors
+
+
 def qml_fixture(work):
     shell = work / "source"
     shutil.copytree(SOURCE, shell, copy_function=link_or_copy,
                     ignore=shutil.ignore_patterns(".git", ".qmlls.ini", ".envrc", "__pycache__"))
     fixture = shell / "bluetooth-pairing-test.qml"
     shutil.copyfile(shell / "Scripts/dev/fixtures/BluetoothPairingRegression.qml", fixture)
-    for name in ("r", "home", "config", "cache", "data", "state"):
+    units = (shell / "Scripts/dev/fixtures/BluetoothPairingUnits.qml").read_text()
+    (shell / "bluetooth-pairing-units.qml").write_text(units.replace('"../../../Helpers/', '"./Helpers/', 1))
+    for name in PROFILE:
         (work / name).mkdir(mode=0o700)
     wayland = Path(os.environ["XDG_RUNTIME_DIR"]) / os.environ["WAYLAND_DISPLAY"]
     return fixture, {"XDG_RUNTIME_DIR": str(work / "r"), "WAYLAND_DISPLAY": str(wayland),
-                     "QT_QPA_PLATFORM": "wayland", "HOME": str(work / "home"),
+                     "QT_QPA_PLATFORM": "wayland", "ATMOSPHERA_DEBUG": "1", "HOME": str(work / "home"),
                      "XDG_CONFIG_HOME": str(work / "config"), "XDG_CACHE_HOME": str(work / "cache"),
                      "XDG_DATA_HOME": str(work / "data"), "XDG_STATE_HOME": str(work / "state")}
 
 
-def run_cases():
+def run_units(shell, env):
+    result = subprocess.run(["qs", "-p", str(shell / "bluetooth-pairing-units.qml"), "--no-color"], env=env,
+                            capture_output=True, text=True, timeout=30)
+    assert "BLUETOOTH_PAIRING_UNITS: PASS" in result.stdout, result.stdout + result.stderr
+    print("Bluetooth pairing units: PASS", flush=True)
+
+
+def run_cases(selected):
     bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
     reply = bus.call_sync(DBUS, "/org/freedesktop/DBus", DBUS, "RequestName",
                           GLib.Variant("(su)", ("org.bluez", 4)), None, Gio.DBusCallFlags.NONE, 2000, None)
@@ -361,25 +549,38 @@ def run_cases():
             ("timeout", 1, ["RegisterAgent", "Pair", "UnregisterAgent", "PairOwnerLost"]),
             ("closed-pin", 1, short + ["RequestPinCode", "UnregisterAgent", "PairOwnerLost"]),
             ("cancel", 1, short + ["RequestPinCode", "UnregisterAgent", "PairOwnerLost"]),
-            ("qml", 0, normal),
+            ("invalid-pin", 1, short + ["RequestPinCode", "UnregisterAgent", "PairOwnerLost"]),
+            ("display", 0, ["RegisterAgent", "Pair", "DisplayPinCode"] + ["DisplayPasskey"] * 3
+             + ["Cancel", "Trusted", "Connect", "UnregisterAgent"]),
+            *consent_cases(),
+            ("qml", 0, normal[:5] + ["DisplayPasskey"] * 3 + ["Cancel"] + normal[5:]),
+            ("qml-enter", 0, short + ["UnregisterAgent", "PairOwnerLost"]),
         ]
+        unknown = set(selected) - {case[0] for case in cases}
+        assert not unknown, f"Unknown cases: {sorted(unknown)}"
+        cases = [case for case in cases if not selected or case[0] in selected]
+        fixture = profile = None
+        if any(case[0].startswith("qml") for case in cases):
+            fixture, profile = qml_fixture(directory)
+            run_units(fixture.parent, dict(env, **profile))
         for name, status, trail in cases:
             service = MockBlueZ(bus, name)
-            if name == "qml":
-                fixture, profile = qml_fixture(directory)
-                rc, stdout = service.run(dict(env, **profile), fixture)
-                assert "BLUEZ_QML: PASS" in stdout, stdout
-            else:
-                rc, stdout = service.run(env)
+            with tempfile.TemporaryFile(dir=work) as errors:
+                if name.startswith("qml"):
+                    rc, stdout = service.run(dict(env, BLUEZ_QML_CASE=name, **profile), errors, fixture)
+                else:
+                    rc, stdout = service.run(env, errors)
+                errors.seek(0)
+                stderr = errors.read().decode(errors="replace")
             assert not (directory / "legacy-spawn").exists(), f"{name}: spawned bluetoothctl"
-            assert rc == status and trail == service.trail and not service.error, (name, rc, service.trail, stdout, service.error)
-            assert "0123" not in stdout and "456789" not in stdout, stdout
-            if name in ("success", "late-device"):
-                assert stdout.count("[pair] PIN_REQUIRED\n") == 2, stdout
+            assert rc == status and trail == service.trail and not service.error, (
+                name, rc, service.trail, stdout, stderr, service.error)
+            check_logs(name, stdout, stderr, directory)
+            check_prompts(service, stdout)
+            if name.startswith("qml"):
+                assert "BLUEZ_QML: PASS" in stdout, stdout + stderr
             if name == "timeout":
                 assert "Failed to pair within timeout." in stdout, stdout
-            if name in ("closed-pin", "cancel"):
-                assert service.agent_errors == [("RequestPinCode", "org.bluez.Error.Canceled")], service.agent_errors
             print(f"BlueZ {name}: PASS", flush=True)
 
 
@@ -388,13 +589,13 @@ def main():
         helper = load_helper()
         bus = helper.open_system_bus()
         return helper.Pairing(bus, ADDRESS, 2.0, 1, 0, sys.stdin.fileno()).run()
-    if sys.argv[1:] == ["--private-bus"]:
-        run_cases()
+    if sys.argv[1:2] == ["--private-bus"]:
+        run_cases(sys.argv[2:])
         check_units()
         return 0
     with tempfile.TemporaryDirectory(prefix="bus-") as runtime:
-        command = private_session(Path(runtime), [sys.executable, "-B", __file__, "--private-bus"])
-        return subprocess.run(command, timeout=90).returncode
+        command = private_session(Path(runtime), [sys.executable, "-B", __file__, "--private-bus", *sys.argv[1:]])
+        return subprocess.run(command, timeout=180).returncode
 
 
 if __name__ == "__main__":

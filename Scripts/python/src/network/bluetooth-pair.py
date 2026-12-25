@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Pair one selected device with BlueZ using Atmosphera's line protocol."""
 
+import json
 import math
 import os
 import signal
@@ -31,6 +32,14 @@ OBJECTS = DBUS + ".ObjectManager"
 CALL_TIMEOUT = 5000
 # GDBus reserves the largest signed millisecond timeout for caller-owned deadlines.
 DBUS_NO_TIMEOUT = (1 << 31) - 1
+# Agent1 methods whose D-Bus reply waits for the user's answer.
+HELD_REQUESTS = {
+    "RequestPinCode": "pin",
+    "RequestPasskey": "passkey",
+    "RequestConfirmation": "confirm",
+    "RequestAuthorization": "authorize",
+    "AuthorizeService": "service",
+}
 AGENT_XML = """
 <node><interface name="org.bluez.Agent1">
   <method name="Release"/>
@@ -48,6 +57,11 @@ AGENT_XML = """
 
 def log(message):
     print(f"[pair] {message}", flush=True)
+
+
+def emit(line):
+    """Write one protocol line. Only these lines may carry a pairing code."""
+    print(line, flush=True)
 
 
 def parse_args(argv):
@@ -90,6 +104,36 @@ def pin_reply(method, pin):
     raise ValueError("Invalid Bluetooth PIN.")
 
 
+def describe_prompt(method, args):
+    """Return what the user must see for one Agent1 request, without its ID."""
+    if method == "DisplayPinCode":
+        return {"kind": "display", "code": args[1]}
+    if method == "DisplayPasskey":
+        return {"kind": "display", "code": f"{args[1]:06d}", "entered": args[2]}
+    prompt = {"kind": HELD_REQUESTS[method]}
+    if method == "RequestConfirmation":
+        prompt["code"] = f"{args[1]:06d}"
+    elif method == "AuthorizeService":
+        prompt["service"] = args[1]
+    return prompt
+
+
+def parse_answer(line, prompt):
+    """Return (accept, value) when the line answers this prompt, otherwise None."""
+    try:
+        answer = json.loads(line)
+    except ValueError:
+        return None
+    if not isinstance(answer, dict) or type(answer.get("id")) is not int or answer["id"] != prompt["id"]:
+        return None
+    accept, value = answer.get("accept"), answer.get("value")
+    if not isinstance(accept, bool):
+        return None
+    if accept and prompt["kind"] in ("pin", "passkey") and not isinstance(value, str):
+        return None
+    return accept, value
+
+
 def open_system_bus():
     address = Gio.dbus_address_get_for_bus_sync(Gio.BusType.SYSTEM, None)
     flags = Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION
@@ -119,8 +163,10 @@ class Pairing:
         self.signal_ids = []
         self.subscriptions = []
         self.registered = False
-        self.pin_request = None
-        self.pin_buffer = b""
+        self.prompt = None
+        self.prompt_id = 0
+        self.held = None
+        self.input_buffer = b""
         self.result = 1
 
     def call_sync(self, path, interface, method, args=None, destination=None):
@@ -264,9 +310,13 @@ class Pairing:
             self.finish(f"Failed to pair: {error.message}")
 
     def trust_device(self):
+        self.stop_timer("retry_id")
+        if self.held:
+            # BlueZ can finish Pair first. The user's answer still decides.
+            self.phase = "awaiting-answer"
+            return
         self.phase = "trusting"
         self.stop_timer("deadline_id")
-        self.stop_timer("retry_id")
         log("Device is paired. Trusting...")
         self.call(self.device, PROPERTIES, "Set",
                   GLib.Variant("(ssv)", (DEVICE, "Trusted", GLib.Variant("b", True))), self.trusted)
@@ -321,49 +371,97 @@ class Pairing:
         if sender != self.owner or (args and args[0] != self.device) or self.phase == "done":
             invocation.return_dbus_error(BLUEZ + ".Error.Rejected", "This pairing request is not owned by Atmosphera.")
             return
-        if method in ("RequestPinCode", "RequestPasskey"):
-            self.request_pin(method, invocation)
+        if method in HELD_REQUESTS:
+            self.hold_request(method, args, invocation)
+        elif method in ("DisplayPinCode", "DisplayPasskey"):
+            self.display_code(method, args, invocation)
+        else:
+            invocation.return_value(None)
+            if method == "Cancel":
+                self.agent_cancelled()
+            elif method == "Release":
+                self.registered = False
+                self.finish("BlueZ released the pairing agent.")
+
+    def reject_second_request(self, invocation):
+        invocation.return_dbus_error(BLUEZ + ".Error.Rejected", "Another pairing request is already pending.")
+
+    def hold_request(self, method, args, invocation):
+        if self.held:
+            self.reject_second_request(invocation)
+            return
+        self.held = method, invocation
+        self.show_prompt(describe_prompt(method, args))
+        self.stdin_id = GLib.io_add_watch(self.input_fd, GLib.PRIORITY_DEFAULT,
+                                          GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, self.read_answers)
+
+    def display_code(self, method, args, invocation):
+        if self.held:
+            self.reject_second_request(invocation)
             return
         invocation.return_value(None)
-        if method == "Cancel":
+        self.show_prompt(describe_prompt(method, args))
+
+    def agent_cancelled(self):
+        # BlueZ also uses Cancel to end a display. Pair then reports the outcome.
+        if self.prompt and not self.held:
+            self.clear_prompt()
+        else:
             self.finish("BlueZ cancelled pairing.")
-        elif method == "Release":
-            self.registered = False
-            self.finish("BlueZ released the pairing agent.")
-        elif method == "DisplayPinCode":
-            log(f"Enter PIN {args[1]} on the Bluetooth device.")
-        elif method == "DisplayPasskey":
-            log(f"Enter passkey {args[1]:06d} on the Bluetooth device.")
 
-    def request_pin(self, method, invocation):
-        if self.pin_request:
-            invocation.return_dbus_error(BLUEZ + ".Error.Rejected", "Another PIN request is already pending.")
-            return
-        self.pin_request = method, invocation
-        self.pin_buffer = b""
-        self.stdin_id = GLib.io_add_watch(self.input_fd, GLib.PRIORITY_DEFAULT,
-                                          GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, self.read_pin)
-        log("PIN_REQUIRED")
+    def show_prompt(self, prompt):
+        """Show a prompt. Progress on the code already displayed keeps its ID."""
+        current = self.prompt
+        if not (current and current["kind"] == prompt["kind"] == "display" and current["code"] == prompt["code"]):
+            self.clear_prompt()
+            self.prompt_id += 1
+        self.prompt = {"id": self.prompt_id, **prompt}
+        emit("PROMPT " + json.dumps(self.prompt))
 
-    def read_pin(self, _channel, _condition):
-        chunk = os.read(self.input_fd, 256)
-        self.pin_buffer += chunk
-        if chunk and b"\n" not in self.pin_buffer and len(self.pin_buffer) <= 128:
-            return GLib.SOURCE_CONTINUE
-        self.stdin_id = 0
-        method, invocation = self.pin_request
-        self.pin_request = None
+    def clear_prompt(self):
+        if self.prompt:
+            prompt, self.prompt = self.prompt, None
+            emit(f"PROMPT_CLEARED {prompt['id']}")
+
+    def settle_request(self, reply=None, error=None, message=""):
+        """Reply to the held request once and end its prompt."""
+        _, invocation = self.held
+        self.held = None
+        self.stop_timer("stdin_id")
+        if error:
+            invocation.return_dbus_error(f"{BLUEZ}.Error.{error}", message)
+        else:
+            invocation.return_value(reply)
+        self.clear_prompt()
+
+    def read_answers(self, _channel, _condition):
+        chunk = os.read(self.input_fd, 4096)
         if not chunk:
-            invocation.return_dbus_error(BLUEZ + ".Error.Canceled", "PIN input closed.")
+            self.settle_request(error="Canceled", message="Pairing input closed.")
             self.finish("Pairing cancelled while waiting for input.")
-            return GLib.SOURCE_REMOVE
+            return GLib.SOURCE_CONTINUE
+        *lines, self.input_buffer = (self.input_buffer + chunk).split(b"\n")
+        for line in lines:
+            answer = parse_answer(line, self.prompt) if self.held else None
+            if answer:
+                self.apply_answer(*answer)
+        return GLib.SOURCE_CONTINUE
+
+    def apply_answer(self, accept, value):
+        if not accept:
+            self.settle_request(error="Rejected", message="The user rejected pairing.")
+            self.finish("Pairing rejected.")
+            return
+        method, _ = self.held
         try:
-            pin = self.pin_buffer.split(b"\n", 1)[0].decode().strip()
-            invocation.return_value(pin_reply(method, pin))
+            reply = pin_reply(method, value.strip()) if method in ("RequestPinCode", "RequestPasskey") else None
         except ValueError as error:
-            invocation.return_dbus_error(BLUEZ + ".Error.Rejected", str(error))
+            self.settle_request(error="Rejected", message=str(error))
             self.finish(str(error))
-        return GLib.SOURCE_REMOVE
+            return
+        self.settle_request(reply)
+        if self.phase == "awaiting-answer":
+            self.trust_device()
 
     def pair_timeout(self):
         self.deadline_id = 0
@@ -391,11 +489,11 @@ class Pairing:
             setattr(self, name, 0)
 
     def close(self):
-        for name in ("deadline_id", "retry_id", "check_id", "stdin_id"):
+        for name in ("deadline_id", "retry_id", "check_id"):
             self.stop_timer(name)
-        if self.pin_request:
-            _, invocation = self.pin_request
-            invocation.return_dbus_error(BLUEZ + ".Error.Canceled", "Pairing ended.")
+        if self.held:
+            self.settle_request(error="Canceled", message="Pairing ended.")
+        self.clear_prompt()
         if self.registered:
             self.cleanup_call("/org/bluez", MANAGER, "UnregisterAgent", GLib.Variant("(o)", (AGENT_PATH,)))
         self.cancellable.cancel()

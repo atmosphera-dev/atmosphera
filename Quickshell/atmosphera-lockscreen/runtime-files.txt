@@ -22,6 +22,7 @@ Commons/ShellState.qml
 Commons/Style.qml
 Commons/Time.qml
 Helpers/AsyncLease.js
+Helpers/BluetoothPairing.js
 Helpers/BluetoothUtils.js
 Helpers/BusLease.qml
 Helpers/ColorsConvert.js

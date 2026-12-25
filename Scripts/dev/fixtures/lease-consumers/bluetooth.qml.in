@@ -32,7 +32,7 @@ Scope {
     try {
       // Pairing exit must use today's demand, not the scan intent at start.
       expectWanted(null);
-      Trace.expect(BluetoothService.pinRequired, false);
+      Trace.expect(BluetoothService.pairingPrompt, null);
       discovery(secondView, true);
       expectWanted({ key: "discovery" });
       adapter.enabled = false;
@@ -58,9 +58,58 @@ Scope {
     Trace.expect(Hardware.pairing.running, true);
     expectWanted(null);
     discovery(secondView, false);
-    BluetoothService.pinRequired = true;
+    checkPrompts();
     Hardware.pairing.finish();
     Qt.callLater(finishTest);
+  }
+
+  function say(line) {
+    Hardware.pairing.stdout.read(line);
+  }
+
+  function expectPrompt(id, kind) {
+    const prompt = BluetoothService.pairingPrompt;
+    Trace.expect(prompt ? [prompt.id, prompt.kind] : null, id ? [id, kind] : null);
+  }
+
+  function checkPrompts() {
+    const written = Hardware.pairing.written;
+    say('PROMPT {"id": 1, "kind": "confirm", "code": "012345"}');
+    expectPrompt(1, "confirm");
+    say("PROMPT_CLEARED 7");
+    say("PROMPT broken");
+    expectPrompt(1, "confirm");
+    // An answer for another prompt reaches nobody and leaves this one open.
+    BluetoothService.answerPairing(2, true, "");
+    Trace.expect(written, []);
+    expectPrompt(1, "confirm");
+    BluetoothService.answerPairing(1, true, "");
+    Trace.expect(written, ['{"id":1,"accept":true}\n']);
+    expectPrompt(0);
+    say('PROMPT {"id": 2, "kind": "display", "code": "012345", "entered": 0}');
+    say('PROMPT {"id": 2, "kind": "display", "code": "012345", "entered": 3}');
+    Trace.expect(BluetoothService.pairingPrompt.entered, 3);
+    BluetoothService.answerPairing(2, true, "");
+    Trace.expect(written.length, 1);
+    say("PROMPT_CLEARED 2");
+    expectPrompt(0);
+    say('PROMPT {"id": 3, "kind": "pin"}');
+    // The helper of a replaced attempt can still speak until it exits.
+    BluetoothService.pairWithBluetoothctl({ address: "01:23:45:67:89:AC" });
+    expectPrompt(0);
+    say('PROMPT {"id": 3, "kind": "confirm", "code": "012345"}');
+    expectPrompt(0);
+    Trace.expect(Hardware.pairing.command[2], "01:23:45:67:89:AB");
+    Hardware.pairing.finish();
+    BluetoothService.reconcilePairing();
+    Trace.expect(Hardware.pairing.command[2], "01:23:45:67:89:AC");
+    Trace.expect(Hardware.pairing.alive, true);
+    say('PROMPT {"id": 1, "kind": "passkey"}');
+    expectPrompt(1, "passkey");
+    BluetoothService.cancelPairing();
+    expectPrompt(0);
+    say('PROMPT {"id": 2, "kind": "passkey"}');
+    expectPrompt(0);
   }
 
   Component.onCompleted: {
