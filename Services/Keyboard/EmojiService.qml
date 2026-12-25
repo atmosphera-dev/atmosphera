@@ -4,6 +4,8 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import "../../Helpers/EmojiData.js" as EmojiData
+import "../../Helpers/EmojiHistory.js" as EmojiHistory
+import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import qs.Commons
 
 // Manages emoji data loading, searching, and clipboard operations
@@ -19,6 +21,14 @@ Singleton {
 
   // File path for persisting usage data
   readonly property string usageFilePath: Settings.cacheDir + "emoji_usage.json"
+
+  // Uses recorded before the stored history was read; they join it, never replace it.
+  property bool _historyRead: false
+  property var _earlyUses: []
+  property string _historyReadProblem: ""
+  // The exact text being saved, or null. Newer uses wait for it to settle.
+  property var _savingHistory: null
+  property bool _historyChanged: false
 
   // Searches emojis based on query
   function search(query) {
@@ -103,14 +113,51 @@ Singleton {
   // Record emoji usage
   function recordUsage(emojiChar) {
     if (emojiChar) {
-      usageCounts = EmojiData.recordedUsage(usageCounts, emojiChar, Date.now());
-      _saveUsageData();
+      const now = Date.now();
+      usageCounts = EmojiData.recordedUsage(usageCounts, emojiChar, now);
+      if (_historyRead)
+        _saveUsageData();
+      else
+        _earlyUses = _earlyUses.concat([
+                                         {
+                                           emoji: emojiChar,
+                                           at: now
+                                         }
+                                       ]);
     }
   }
 
-  // Ensure usage file exists with default content
+  // Create the history file only when nothing is there. A file that appeared
+  // since the failed read is left alone and read on the next try.
   function _ensureUsageFileExists() {
-    Quickshell.execDetached(["sh", "-c", `mkdir -p "$(dirname "${root.usageFilePath}")" && echo '{}' > "${root.usageFilePath}"`]);
+    const helper = Quickshell.shellDir + "/Scripts/python/src/keyboard/ensure-emoji-history.py";
+    OwnedProcess.run(root, ["timeout", "10", "python3", "-B", helper, root.usageFilePath], null, function (result) {
+      const outcome = result.stdout.trim();
+      if (result.success && outcome === "created")
+        root._settleHistoryRead(EmojiHistory.parse(""));
+      else if (result.success && outcome === "existing")
+        root._retryHistoryRead("the path is already taken");
+      else
+        root._retryHistoryRead("could not create the file: " + (result.stderr.trim().split("\n").pop() || result.error));
+    });
+  }
+
+  function _settleHistoryRead(stored) {
+    const uses = _earlyUses;
+    _earlyUses = [];
+    _historyRead = true;
+    _historyReadProblem = "";
+    usageCounts = EmojiHistory.replay(stored, uses);
+    if (uses.length > 0)
+      _saveUsageData();
+  }
+
+  // The stored history is unknown, so nothing may be written over it yet.
+  function _retryHistoryRead(problem) {
+    if (problem !== _historyReadProblem)
+      Logger.w("EmojiService", "Emoji history not read, will retry:", problem);
+    _historyReadProblem = problem;
+    historyReadRetry.restart();
   }
 
   // File paths
@@ -124,7 +171,6 @@ Singleton {
 
   // Initialize on component completion
   Component.onCompleted: {
-    _loadUsageData();
     _loadEmojis();
   }
 
@@ -192,7 +238,7 @@ Singleton {
     loaded = true;
   }
 
-  // FileView for usage data
+  // Reads the stored history once, as soon as the path is known.
   FileView {
     id: usageFile
     path: root.usageFilePath
@@ -200,27 +246,56 @@ Singleton {
     watchChanges: false
 
     onLoaded: {
-      try {
-        const content = text();
-        if (content && content.trim() !== "") {
-          const parsed = JSON.parse(content);
-          if (parsed && typeof parsed === 'object') {
-            root.usageCounts = parsed;
-          } else {
-            root.usageCounts = {};
-          }
-        } else {
-          root.usageCounts = {};
-        }
-      } catch (e) {
-        root.usageCounts = {};
-      }
+      if (!root._historyRead)
+        root._settleHistoryRead(EmojiHistory.parse(text()));
     }
 
     onLoadFailed: function (error) {
-      root.usageCounts = {};
-      Qt.callLater(_ensureUsageFileExists);
+      if (root._historyRead)
+        return;
+      if (error === FileViewError.FileNotFound)
+        Qt.callLater(root._ensureUsageFileExists);
+      else
+        root._retryHistoryRead(FileViewError.toString(error));
     }
+  }
+
+  Timer {
+    id: historyReadRetry
+    interval: 5000
+    onTriggered: root._loadUsageData()
+  }
+
+  // Writes a temporary file and renames it over the history.
+  FileView {
+    id: usageWriter
+    preload: false
+    atomicWrites: true
+    printErrors: false
+
+    // A FileView forgets an operation started from its own completion signal,
+    // so whatever follows a failed write starts later.
+    onSaved: root._checkSavedHistory()
+    onSaveFailed: function (error) {
+      Qt.callLater(root._settleHistorySave, FileViewError.toString(error));
+    }
+  }
+
+  // A failed rename is not reported by the writer; the file itself is the proof.
+  FileView {
+    id: usageReadback
+    printErrors: false
+
+    onLoaded: root._settleHistorySave(text() === root._savingHistory ? "" : "the file holds other content")
+    onLoadFailed: function (error) {
+      root._settleHistorySave(FileViewError.toString(error));
+    }
+  }
+
+  Timer {
+    id: historySaveRetry
+    interval: 5000
+    onTriggered: root._doSaveUsageData()
   }
 
   // Timer for debouncing usage data saves
@@ -241,21 +316,50 @@ Singleton {
     saveTimer.restart();
   }
 
-  // Actually save usage data to file
+  // Save the newest history, one write at a time
   function _doSaveUsageData() {
-    try {
-      const content = JSON.stringify(root.usageCounts);
-      Quickshell.execDetached(["sh", "-c", `mkdir -p "$(dirname "${root.usageFilePath}")" && echo '${content}' > "${root.usageFilePath}"`]);
-    } catch (e) {
-      Logger.e("EmojiService", "Failed to save usage data: " + e.message);
+    if (_savingHistory !== null) {
+      _historyChanged = true;
+      return;
     }
+    historySaveRetry.stop();
+    _historyChanged = false;
+    _savingHistory = JSON.stringify(root.usageCounts);
+    _setFile(usageWriter);
+    usageWriter.setText(_savingHistory);
+  }
+
+  // Clearing the path first drops what the view remembers of the file: a retry of
+  // the same text is written again, and a check reads the disk.
+  function _setFile(view) {
+    view.path = "";
+    view.path = root.usageFilePath;
+  }
+
+  function _checkSavedHistory() {
+    _setFile(usageReadback);
+  }
+
+  function _settleHistorySave(problem) {
+    if (_savingHistory === null)
+      return;
+    _savingHistory = null;
+    if (problem)
+      Logger.w("EmojiService", "Emoji history not saved, will retry:", problem);
+    if (_historyChanged)
+      _doSaveUsageData();
+    else if (problem)
+      historySaveRetry.restart();
   }
 
   // Copies emoji to clipboard
   function copy(emojiChar) {
     if (emojiChar) {
       recordUsage(emojiChar);  // Record usage before copying
-      Quickshell.execDetached(["sh", "-c", `echo -n "${emojiChar}" | wl-copy`]);
+      OwnedProcess.run(root, ["wl-copy"], emojiChar, function (result) {
+        if (!result.success)
+          Logger.w("EmojiService", "Could not copy the emoji:", result.error);
+      });
     }
   }
 }
