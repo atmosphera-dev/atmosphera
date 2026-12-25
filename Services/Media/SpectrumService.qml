@@ -3,6 +3,7 @@ import PipewireSpectrum
 
 import QtQuick
 import Quickshell
+import "../../Helpers/DemandRegistry.js" as DemandRegistry
 import qs.Commons
 import qs.Services.UI
 
@@ -14,29 +15,41 @@ Singleton {
     _setBandsCount();
   }
 
-  // Register a component that needs audio data, call this when a visualizer becomes active.
-  // Pass a unique identifier (e.g., "lockscreen", "controlcenter:screen1", "plugin:fancy-audiovisualizer")
+  // Demand of one view, given back with the receipt this returns. Views use
+  // SpectrumDemand, which does both.
+  function acquireDemand(label) {
+    const receipt = root._demand.acquire(label);
+    Logger.d("Spectrum", "Component registered:", label, "- total:", root._registeredCount);
+    return receipt;
+  }
+
+  function releaseDemand(receipt): bool {
+    const released = root._demand.release(receipt);
+    if (released)
+      Logger.d("Spectrum", "Component unregistered:", receipt.label, "- total:", root._registeredCount);
+    return released;
+  }
+
+  // For plugins: register a component by a name that no other instance uses
+  // (e.g., "plugin:fancy-audiovisualizer"). Everyone using a name shares it.
   function registerComponent(componentId) {
-    root._registeredComponents[componentId] = true;
-    root._registeredComponents = Object.assign({}, root._registeredComponents);
+    root._demand.registerName(componentId);
     Logger.d("Spectrum", "Component registered:", componentId, "- total:", root._registeredCount);
   }
 
   // Unregister a component when it no longer needs audio data.
   function unregisterComponent(componentId) {
-    delete root._registeredComponents[componentId];
-    root._registeredComponents = Object.assign({}, root._registeredComponents);
+    root._demand.unregisterName(componentId);
     Logger.d("Spectrum", "Component unregistered:", componentId, "- total:", root._registeredCount);
   }
 
   // Check if a component is registered
   function isRegistered(componentId) {
-    return root._registeredComponents[componentId] === true;
+    return root._demand.hasName(componentId);
   }
 
-  // Component registration - any component needing audio data registers here
-  property var _registeredComponents: ({})
-  readonly property int _registeredCount: Object.keys(_registeredComponents).length
+  readonly property var _demand: DemandRegistry.create(count => root._registeredCount = count)
+  property int _registeredCount: 0
   property bool _shouldRun: _registeredCount > 0
 
   property var values: []

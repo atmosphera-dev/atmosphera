@@ -4,8 +4,9 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import Quickshell.Services.Pipewire
-import "../../Helpers/WpctlVolume.js" as WpctlVolume
+import "../../Helpers/AudioStreamState.js" as AudioStreamState
 import qs.Commons
+import qs.Services.Media
 import qs.Services.System
 
 Singleton {
@@ -28,14 +29,23 @@ Singleton {
   readonly property real maxVolume: Settings.data.audio.volumeOverdrive ? 1.5 : 1.0
   readonly property real epsilon: 0.005
 
-  // Fallback state sourced from wpctl when PipeWire node values go stale.
   property bool wpctlAvailable: false
-  property bool wpctlStateValid: false
-  property real wpctlOutputVolume: 0
-  property bool wpctlOutputMuted: true
-  property bool wpctlInputStateValid: false
-  property real wpctlInputVolume: 0
-  property bool wpctlInputMuted: true
+
+  // wpctl's view of the default devices; PipeWire node values can go stale.
+  WpctlDevice {
+    id: outputDevice
+    label: "output"
+    defaultTarget: "@DEFAULT_AUDIO_SINK@"
+    available: root.wpctlAvailable
+    node: root.sink
+  }
+  WpctlDevice {
+    id: inputDevice
+    label: "input"
+    defaultTarget: "@DEFAULT_AUDIO_SOURCE@"
+    available: root.wpctlAvailable
+    node: root.source
+  }
 
   signal volumeAtMaximum
   signal volumeAtMinimum
@@ -48,65 +58,17 @@ Singleton {
   }
 
   function refreshWpctlOutputState(): void {
-    if (!wpctlAvailable || wpctlStateProcess.running || wpctlSetVolumeProcess.request !== null) {
-      return;
-    }
-    wpctlStateProcess.writeSerial = wpctlSetVolumeProcess.serial;
-    wpctlStateProcess.deviceId = sink?.id ?? -1;
-    wpctlStateProcess.command = ["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"];
-    wpctlStateProcess.running = true;
+    outputDevice.refresh();
   }
 
   function refreshWpctlInputState(): void {
-    if (!wpctlAvailable || wpctlInputStateProcess.running || wpctlSetInputVolumeProcess.request !== null) {
-      return;
-    }
-    wpctlInputStateProcess.writeSerial = wpctlSetInputVolumeProcess.serial;
-    wpctlInputStateProcess.deviceId = source?.id ?? -1;
-    wpctlInputStateProcess.command = ["wpctl", "get-volume", "@DEFAULT_AUDIO_SOURCE@"];
-    wpctlInputStateProcess.running = true;
-  }
-
-  function applyWpctlOutputState(raw: string): bool {
-    const text = String(raw || "").trim();
-    const match = text.match(/Volume:\s*([0-9]*\.?[0-9]+)/i);
-    if (!match || match.length < 2) {
-      return false;
-    }
-
-    const parsedVolume = Number(match[1]);
-    if (isNaN(parsedVolume)) {
-      return false;
-    }
-
-    wpctlOutputVolume = clampOutputVolume(parsedVolume);
-    wpctlOutputMuted = /\[MUTED\]/i.test(text);
-    wpctlStateValid = true;
-    return true;
-  }
-
-  function applyWpctlInputState(raw: string): bool {
-    const text = String(raw || "").trim();
-    const match = text.match(/Volume:\s*([0-9]*\.?[0-9]+)/i);
-    if (!match || match.length < 2) {
-      return false;
-    }
-
-    const parsedVolume = Number(match[1]);
-    if (isNaN(parsedVolume)) {
-      return false;
-    }
-
-    wpctlInputVolume = Math.max(0, Math.min(root.maxVolume, parsedVolume));
-    wpctlInputMuted = /\[MUTED\]/i.test(text);
-    wpctlInputStateValid = true;
-    return true;
+    inputDevice.refresh();
   }
 
   // Output volume (prefer wpctl state when available)
   readonly property real volume: {
-    if (wpctlAvailable && wpctlStateValid) {
-      return clampOutputVolume(wpctlOutputVolume);
+    if (outputDevice.level !== null) {
+      return clampOutputVolume(outputDevice.level.volume);
     }
 
     if (!sink?.audio) {
@@ -115,16 +77,16 @@ Singleton {
     return clampOutputVolume(sink.audio.volume);
   }
   readonly property bool muted: {
-    if (wpctlAvailable && wpctlStateValid) {
-      return wpctlOutputMuted;
+    if (outputDevice.level !== null) {
+      return outputDevice.level.muted;
     }
     return sink?.audio?.muted ?? true;
   }
 
   // Input volume (prefer wpctl state when available — matches set-volume % round-trip)
   readonly property real inputVolume: {
-    if (wpctlAvailable && wpctlInputStateValid) {
-      return Math.max(0, Math.min(root.maxVolume, wpctlInputVolume));
+    if (inputDevice.level !== null) {
+      return clampOutputVolume(inputDevice.level.volume);
     }
     if (!source?.audio) {
       return 0;
@@ -136,8 +98,8 @@ Singleton {
     return Math.max(0, Math.min(root.maxVolume, vol));
   }
   readonly property bool inputMuted: {
-    if (wpctlAvailable && wpctlInputStateValid) {
-      return wpctlInputMuted;
+    if (inputDevice.level !== null) {
+      return inputDevice.level.muted;
     }
     return source?.audio?.muted ?? true;
   }
@@ -211,8 +173,10 @@ Singleton {
   }
 
   // Internal state for feedback loop prevention
-  property bool isSettingOutputVolume: false
-  property bool isSettingInputVolume: false
+  readonly property bool isSettingOutputVolume: _settingSinkVolume || outputDevice.settingVolume
+  readonly property bool isSettingInputVolume: _settingSourceVolume || inputDevice.settingVolume
+  property bool _settingSinkVolume: false
+  property bool _settingSourceVolume: false
 
   // Bind default sink and source to ensure their properties are available
   PwObjectTracker {
@@ -354,16 +318,9 @@ Singleton {
     objects: [...root.sinks, ...root.sources]
   }
 
-  // Per-stream volume overrides (app + media identity) so concurrent streams do not share one entry.
+  // Volume and mute kept per live stream, by getAppKey(); see AudioStreamState.js.
   property var appVolumeOverrides: ({})
-  // Panel sticky: single stream per process base → store by base (survives track / node churn).
-  // Multiple streams same base → store by full stream key; base-only locks migrate when n grows.
-  property var panelAppVolumeByBase: ({})
-  property var panelAppMutedByBase: ({})
-  property var panelAppVolumeByStreamKey: ({})
-  property var panelAppMutedByStreamKey: ({})
-  property var _knownAppStreamIds: ({})
-  property bool _isApplyingAppOverride: false
+  readonly property var _streams: AudioStreamState.create()
 
   PwObjectTracker {
     objects: root.streamNodes
@@ -385,29 +342,11 @@ Singleton {
           target: modelData?.audio ?? null
 
           function onVolumeChanged() {
-            if (root._isApplyingAppOverride || !modelData?.audio) {
-              return;
-            }
-            if (root._skipPipewireVolumeSyncForNode(modelData)) {
-              return;
-            }
-            var key = root.getAppKey(modelData);
-            if (key) {
-              root.setAppStreamVolume(key, modelData.audio.volume);
-            }
+            root._observeStream(modelData, "volume");
           }
 
           function onMutedChanged() {
-            if (root._isApplyingAppOverride || !modelData?.audio) {
-              return;
-            }
-            if (root._skipPipewireMuteSyncForNode(modelData)) {
-              return;
-            }
-            var key = root.getAppKey(modelData);
-            if (key) {
-              root.setAppStreamMuted(key, modelData.audio.muted);
-            }
+            root._observeStream(modelData, "muted");
           }
         }
       }
@@ -440,322 +379,69 @@ Singleton {
     return base;
   }
 
-  function _concurrentStreamsForSameBase(base: string): int {
-    if (!base) {
-      return 0;
-    }
-    var streams = root.appStreams;
-    if (!streams) {
-      return 0;
-    }
-    var n = 0;
-    for (var i = 0; i < streams.length; i++) {
-      var s = streams[i];
-      if (s && getAppBaseKey(s) === base) {
-        n++;
-      }
-    }
-    return n;
-  }
-
+  // Names one live stream; empty for a stream that is gone.
   function getAppKey(node): string {
-    if (!node || !node.properties) {
-      return "";
-    }
-    var props = node.properties;
-    var base = root.getAppBaseKey(node);
-    if (!base) {
-      return "";
-    }
-
-    var mediaName = (props["media.name"] || "").trim().toLowerCase();
-    var mediaRole = (props["media.role"] || "").trim().toLowerCase();
-    var tagParts = [];
-    if (mediaName) {
-      tagParts.push(mediaName);
-    }
-    if (mediaRole) {
-      tagParts.push(mediaRole);
-    }
-    if (tagParts.length > 0) {
-      return base + "\u001f" + tagParts.join("\u001e");
-    }
-    return base + "\u001f" + String(node.id);
+    root._updateStreams();
+    return root._streams.keyOf(node);
   }
 
-  function setPanelAppStreamVolume(node, volume: real): void {
-    _writePanelStickyVolume(node, volume);
-    var key = getAppKey(node);
-    if (key) {
-      setAppStreamVolume(key, volume);
-    }
+  // An edit made in the panel. False when that stream is gone.
+  function setPanelAppStreamVolume(node, volume: real): bool {
+    return root._editStream(node, "volume", volume);
   }
 
-  function setPanelAppStreamMuted(node, muted: bool): void {
-    _writePanelStickyMute(node, muted);
-    var key = getAppKey(node);
-    if (key) {
-      setAppStreamMuted(key, muted);
-    }
-  }
-
-  function setAppStreamVolume(appKey: string, volume: real): void {
-    if (!appKey) {
-      return;
-    }
-    var o = appVolumeOverrides;
-    if (!o[appKey]) {
-      o[appKey] = {};
-    }
-
-    o[appKey].volume = volume;
-    appVolumeOverrides = o;
-  }
-
-  function setAppStreamMuted(appKey: string, muted: bool): void {
-    if (!appKey) {
-      return;
-    }
-    var o = appVolumeOverrides;
-    if (!o[appKey]) {
-      o[appKey] = {};
-    }
-    o[appKey].muted = muted;
-    appVolumeOverrides = o;
+  function setPanelAppStreamMuted(node, muted: bool): bool {
+    return root._editStream(node, "muted", muted);
   }
 
   function getAppVolumeOverride(appKey: string) {
     return appKey ? (appVolumeOverrides[appKey] || null) : null;
   }
 
-  function _cloneStrMap(m) {
-    var d = {};
-    for (var k in m) {
-      if (Object.prototype.hasOwnProperty.call(m, k)) {
-        d[k] = m[k];
-      }
-    }
-    return d;
+  function _updateStreams(): void {
+    root._streams.update(root.streamNodes, root.appStreams, root.getAppBaseKey);
   }
 
-  function _cloneOverrideMap(ovSrc) {
-    var out = {};
-    for (var ok in ovSrc) {
-      if (!Object.prototype.hasOwnProperty.call(ovSrc, ok)) {
-        continue;
-      }
-      var inner = ovSrc[ok];
-      out[ok] = inner ? {
-                          "volume": inner.volume,
-                          "muted": inner.muted
-                        } : {};
-    }
-    return out;
+  function _publishOverrides(): void {
+    const overrides = root._streams.overrides();
+    if (JSON.stringify(overrides) !== JSON.stringify(root.appVolumeOverrides))
+      root.appVolumeOverrides = overrides;
   }
 
-  function _ensureOverrideSlot(o, key) {
-    if (!o[key]) {
-      o[key] = {};
-    }
-    return o[key];
+  function _editStream(node, field: string, value): bool {
+    root._updateStreams();
+    if (!node?.audio || !root._streams.edit(node, field, value))
+      return false;
+    root._writeStream(node, field, value);
+    root._publishOverrides();
+    return true;
   }
 
-  function _panelStickyVolume(key, base) {
-    if (key && panelAppVolumeByStreamKey[key] !== undefined) {
-      return panelAppVolumeByStreamKey[key];
-    }
-    if (base && panelAppVolumeByBase[base] !== undefined) {
-      return panelAppVolumeByBase[base];
-    }
-    return undefined;
-  }
-
-  function _panelStickyMute(key, base) {
-    if (key && panelAppMutedByStreamKey[key] !== undefined) {
-      return panelAppMutedByStreamKey[key];
-    }
-    if (base && panelAppMutedByBase[base] !== undefined) {
-      return panelAppMutedByBase[base];
-    }
-    return undefined;
-  }
-
-  function _writePanelStickyVolume(node, volume: real): void {
-    var base = getAppBaseKey(node);
-    var key = getAppKey(node);
-    if (_concurrentStreamsForSameBase(base) > 1 && key) {
-      var psk = panelAppVolumeByStreamKey;
-      psk[key] = volume;
-      panelAppVolumeByStreamKey = psk;
-    } else if (base) {
-      var pvb = panelAppVolumeByBase;
-      pvb[base] = volume;
-      panelAppVolumeByBase = pvb;
-    }
-  }
-
-  function _writePanelStickyMute(node, muted: bool): void {
-    var base = getAppBaseKey(node);
-    var key = getAppKey(node);
-    if (_concurrentStreamsForSameBase(base) > 1 && key) {
-      var msk = panelAppMutedByStreamKey;
-      msk[key] = muted;
-      panelAppMutedByStreamKey = msk;
-    } else if (base) {
-      var pmb = panelAppMutedByBase;
-      pmb[base] = muted;
-      panelAppMutedByBase = pmb;
-    }
-  }
-
-  function _skipPipewireVolumeSyncForNode(node): bool {
-    var base = getAppBaseKey(node);
-    var key = getAppKey(node);
-    if (key && panelAppVolumeByStreamKey[key] !== undefined) {
-      return true;
-    }
-    return !!(base && panelAppVolumeByBase[base] !== undefined && _concurrentStreamsForSameBase(base) <= 1);
-  }
-
-  function _skipPipewireMuteSyncForNode(node): bool {
-    var base = getAppBaseKey(node);
-    var key = getAppKey(node);
-    if (key && panelAppMutedByStreamKey[key] !== undefined) {
-      return true;
-    }
-    return !!(base && panelAppMutedByBase[base] !== undefined && _concurrentStreamsForSameBase(base) <= 1);
-  }
-
-  function _migrateBasePanelLocksToPerStreamIfNeeded(): void {
-    var streams = root.appStreams;
-    if (!streams || streams.length === 0) {
+  function _observeStream(node, field: string): void {
+    if (!node?.audio)
       return;
-    }
-
-    var bases = {};
-    for (var i = 0; i < streams.length; i++) {
-      var b = getAppBaseKey(streams[i]);
-      if (b) {
-        bases[b] = true;
-      }
-    }
-
-    var psk = _cloneStrMap(panelAppVolumeByStreamKey);
-    var msk = _cloneStrMap(panelAppMutedByStreamKey);
-    var pvb = _cloneStrMap(panelAppVolumeByBase);
-    var pmb = _cloneStrMap(panelAppMutedByBase);
-    var oNew = _cloneOverrideMap(appVolumeOverrides);
-    var changed = false;
-
-    for (var base in bases) {
-      if (!Object.prototype.hasOwnProperty.call(bases, base)) {
-        continue;
-      }
-      if (_concurrentStreamsForSameBase(base) <= 1) {
-        continue;
-      }
-      var volB = pvb[base];
-      var muteB = pmb[base];
-      if (volB === undefined && muteB === undefined) {
-        continue;
-      }
-
-      for (var j = 0; j < streams.length; j++) {
-        var s = streams[j];
-        if (!s || getAppBaseKey(s) !== base) {
-          continue;
-        }
-        var key = getAppKey(s);
-        if (!key) {
-          continue;
-        }
-        if (volB !== undefined && psk[key] === undefined) {
-          psk[key] = volB;
-          _ensureOverrideSlot(oNew, key).volume = volB;
-          changed = true;
-        }
-        if (muteB !== undefined && msk[key] === undefined) {
-          msk[key] = muteB;
-          _ensureOverrideSlot(oNew, key).muted = muteB;
-          changed = true;
-        }
-      }
-      if (volB !== undefined) {
-        delete pvb[base];
-        changed = true;
-      }
-      if (muteB !== undefined) {
-        delete pmb[base];
-        changed = true;
-      }
-    }
-
-    if (!changed) {
-      return;
-    }
-    panelAppVolumeByStreamKey = psk;
-    panelAppMutedByStreamKey = msk;
-    panelAppVolumeByBase = pvb;
-    panelAppMutedByBase = pmb;
-    appVolumeOverrides = oNew;
+    root._updateStreams();
+    if (root._streams.observe(node, field, node.audio[field]))
+      root._publishOverrides();
   }
 
-  function _seedNewStreamOverride(key, base, audio) {
-    var seeded = appVolumeOverrides;
-    if (!seeded[key]) {
-      seeded[key] = {};
-    }
-    var pv = _panelStickyVolume(key, base);
-    var pm = _panelStickyMute(key, base);
-    seeded[key].volume = (pv !== undefined) ? pv : audio.volume;
-    seeded[key].muted = (pm !== undefined) ? pm : audio.muted;
-    appVolumeOverrides = seeded;
-    return seeded[key];
+  function _writeStream(node, field: string, value): void {
+    root._streams.write(node, field, () => node.audio[field] = value);
   }
 
   function _applyAppOverrides(): void {
-    var streams = root.appStreams;
-    if (!streams) {
-      return;
-    }
-
-    root._migrateBasePanelLocksToPerStreamIfNeeded();
-
-    var prevKnown = root._knownAppStreamIds;
-    var currentIds = {};
-    _isApplyingAppOverride = true;
-    for (var i = 0; i < streams.length; i++) {
-      var s = streams[i];
-      if (!s) {
+    root._updateStreams();
+    for (const node of root.appStreams) {
+      if (!node?.audio)
         continue;
-      }
-
-      currentIds[s.id] = true;
-      var key = getAppKey(s);
-      var base = getAppBaseKey(s);
-      var ov = key ? appVolumeOverrides[key] : null;
-
-      if (key && s.audio && !prevKnown[s.id]) {
-        ov = _seedNewStreamOverride(key, base, s.audio);
-      }
-
-      if (!s.audio) {
-        continue;
-      }
-
-      var panelVol = _panelStickyVolume(key, base);
-      var panelMute = _panelStickyMute(key, base);
-      var targetVol = (panelVol !== undefined) ? panelVol : (ov && ov.volume !== undefined ? ov.volume : undefined);
-      var targetMuted = (panelMute !== undefined) ? panelMute : (ov && ov.muted !== undefined ? ov.muted : undefined);
-      if (targetVol !== undefined && Math.abs(s.audio.volume - targetVol) > root.epsilon) {
-        s.audio.volume = targetVol;
-      }
-      if (targetMuted !== undefined && s.audio.muted !== targetMuted) {
-        s.audio.muted = targetMuted;
-      }
+      const volume = root._streams.target(node, "volume");
+      if (volume !== undefined && Math.abs(node.audio.volume - volume) > root.epsilon)
+        root._writeStream(node, "volume", volume);
+      const muted = root._streams.target(node, "muted");
+      if (muted !== undefined && node.audio.muted !== muted)
+        root._writeStream(node, "muted", muted);
     }
-    _knownAppStreamIds = currentIds;
-    _isApplyingAppOverride = false;
+    root._publishOverrides();
   }
 
   Connections {
@@ -783,23 +469,6 @@ Singleton {
     wpctlAvailabilityProcess.running = true;
   }
 
-  Connections {
-    target: root
-    function onSinkChanged() {
-      root.wpctlStateValid = false;
-      if (root.wpctlAvailable) {
-        root.refreshWpctlOutputState();
-      }
-    }
-
-    function onSourceChanged() {
-      root.wpctlInputStateValid = false;
-      if (root.wpctlAvailable) {
-        root.refreshWpctlInputState();
-      }
-    }
-  }
-
   Timer {
     id: wpctlPollTimer
     // Safety net only; regular updates are event-driven from sink audio signals.
@@ -819,126 +488,6 @@ Singleton {
 
     onExited: function (code) {
       root.wpctlAvailable = (code === 0);
-      root.wpctlStateValid = false;
-      root.wpctlInputStateValid = false;
-      if (root.wpctlAvailable) {
-        root.refreshWpctlOutputState();
-        root.refreshWpctlInputState();
-      }
-    }
-  }
-
-  Process {
-    id: wpctlStateProcess
-    running: false
-    property int writeSerial: 0
-    property int deviceId: -1
-
-    onExited: function (code) {
-      if (writeSerial !== wpctlSetVolumeProcess.serial || deviceId !== (root.sink?.id ?? -1)) {
-        root.refreshWpctlOutputState();
-        return;
-      }
-      if (code !== 0 || !root.applyWpctlOutputState(stdout.text)) {
-        root.wpctlStateValid = false;
-      }
-    }
-
-    stdout: StdioCollector {}
-  }
-
-  Process {
-    id: wpctlSetVolumeProcess
-    running: false
-    property int serial: 0
-    property var request: null
-
-    function finish(code) {
-      const completed = request;
-      if (completed === null)
-        return;
-      request = null;
-      if (code !== 0) {
-        Logger.w("AudioService", "wpctl set-volume failed, falling back to PipeWire node audio");
-        root.wpctlStateValid = false;
-        const node = completed.scoped ? completed.node : root.sink;
-        if (node?.audio) {
-          node.audio.muted = false;
-          node.audio.volume = root.clampOutputVolume(completed.volume);
-        }
-      }
-      root.isSettingOutputVolume = false;
-      root.refreshWpctlOutputState();
-    }
-
-    onExited: code => finish(code)
-    onRunningChanged: if (!running && request !== null)
-                        finish(1)
-  }
-
-  Process {
-    id: wpctlSetMuteProcess
-    running: false
-
-    onExited: function (_code) {
-      root.refreshWpctlOutputState();
-    }
-  }
-
-  Process {
-    id: wpctlInputStateProcess
-    running: false
-    property int writeSerial: 0
-    property int deviceId: -1
-
-    onExited: function (code) {
-      if (writeSerial !== wpctlSetInputVolumeProcess.serial || deviceId !== (root.source?.id ?? -1)) {
-        root.refreshWpctlInputState();
-        return;
-      }
-      if (code !== 0 || !root.applyWpctlInputState(stdout.text)) {
-        root.wpctlInputStateValid = false;
-      }
-    }
-
-    stdout: StdioCollector {}
-  }
-
-  Process {
-    id: wpctlSetInputVolumeProcess
-    running: false
-    property int serial: 0
-    property var request: null
-
-    function finish(code) {
-      const completed = request;
-      if (completed === null)
-        return;
-      request = null;
-      if (code !== 0) {
-        Logger.w("AudioService", "wpctl set-volume failed for default source, falling back to PipeWire node audio");
-        root.wpctlInputStateValid = false;
-        const node = completed.scoped ? completed.node : root.source;
-        if (node?.audio) {
-          node.audio.muted = false;
-          node.audio.volume = Math.max(0, Math.min(root.maxVolume, completed.volume));
-        }
-      }
-      root.isSettingInputVolume = false;
-      root.refreshWpctlInputState();
-    }
-
-    onExited: code => finish(code)
-    onRunningChanged: if (!running && request !== null)
-                        finish(1)
-  }
-
-  Process {
-    id: wpctlSetInputMuteProcess
-    running: false
-
-    onExited: function (_code) {
-      root.refreshWpctlInputState();
     }
   }
 
@@ -947,9 +496,7 @@ Singleton {
     target: sink?.audio ?? null
 
     function onVolumeChanged() {
-      if (root.wpctlAvailable) {
-        root.refreshWpctlOutputState();
-      }
+      root.refreshWpctlOutputState();
 
       // Ignore volume changes if we're the one setting it (to prevent feedback loop)
       if (root.isSettingOutputVolume) {
@@ -973,20 +520,18 @@ Singleton {
 
       // If volume exceeds max, clamp it (but only if we didn't just set it)
       if (vol > root.maxVolume) {
-        root.isSettingOutputVolume = true;
+        root._settingSinkVolume = true;
         Qt.callLater(() => {
           if (root.sink?.audio && root.sink.audio.volume > root.maxVolume) {
             root.sink.audio.volume = root.maxVolume;
           }
-          root.isSettingOutputVolume = false;
+          root._settingSinkVolume = false;
         });
       }
     }
 
     function onMutedChanged() {
-      if (root.wpctlAvailable) {
-        root.refreshWpctlOutputState();
-      }
+      root.refreshWpctlOutputState();
     }
   }
 
@@ -995,9 +540,7 @@ Singleton {
     target: source?.audio ?? null
 
     function onVolumeChanged() {
-      if (root.wpctlAvailable) {
-        root.refreshWpctlInputState();
-      }
+      root.refreshWpctlInputState();
 
       // Ignore volume changes if we're the one setting it (to prevent feedback loop)
       if (root.isSettingInputVolume) {
@@ -1015,20 +558,18 @@ Singleton {
 
       // If volume exceeds max, clamp it (but only if we didn't just set it)
       if (vol > root.maxVolume) {
-        root.isSettingInputVolume = true;
+        root._settingSourceVolume = true;
         Qt.callLater(() => {
           if (root.source?.audio && root.source.audio.volume > root.maxVolume) {
             root.source.audio.volume = root.maxVolume;
           }
-          root.isSettingInputVolume = false;
+          root._settingSourceVolume = false;
         });
       }
     }
 
     function onMutedChanged() {
-      if (root.wpctlAvailable) {
-        root.refreshWpctlInputState();
-      }
+      root.refreshWpctlInputState();
     }
   }
 
@@ -1055,54 +596,39 @@ Singleton {
     setVolume(Math.max(0, volume - stepVolume));
   }
 
-  function setVolume(newVolume: real) {
-    root.setDeviceVolume(newVolume, -1);
+  // The setters return false for a change that was refused: nothing was sent.
+  function setVolume(newVolume: real): bool {
+    return root.setDeviceVolume(newVolume, -1);
   }
 
-  function setDeviceVolume(newVolume: real, deviceId: int) {
+  function setDeviceVolume(newVolume: real, deviceId: int): bool {
     if (deviceId >= 0 && sink?.id !== deviceId)
-      return;
+      return false;
     if (!Pipewire.ready || (!sink?.audio && !wpctlAvailable)) {
       Logger.w("AudioService", "No sink available or not ready");
-      return;
+      return false;
     }
 
     const clampedVolume = clampOutputVolume(newVolume);
     const delta = Math.abs(clampedVolume - volume);
     if (deviceId < 0 && delta < root.epsilon) {
-      return;
+      return true;
     }
 
-    if (wpctlAvailable) {
-      if (wpctlSetVolumeProcess.running) {
-        return;
-      }
-
-      wpctlSetVolumeProcess.serial++;
-      wpctlSetVolumeProcess.request = {
-        scoped: deviceId >= 0,
-        node: sink,
-        volume: clampedVolume
-      };
-      isSettingOutputVolume = true;
-      wpctlOutputMuted = false;
-      wpctlOutputVolume = clampedVolume;
-      wpctlStateValid = true;
-
-      wpctlSetVolumeProcess.command = WpctlVolume.command(deviceId, "@DEFAULT_AUDIO_SINK@", clampedVolume);
-      wpctlSetVolumeProcess.running = true;
-
+    if (outputDevice.request({
+                               volume: clampedVolume
+                             })) {
       playVolumeFeedback(clampedVolume);
-      return;
+      return true;
     }
 
     if (!sink?.ready || !sink?.audio) {
       Logger.w("AudioService", "No sink available or not ready");
-      return;
+      return false;
     }
 
     // Set flag to prevent feedback loop, then set the actual volume
-    isSettingOutputVolume = true;
+    _settingSinkVolume = true;
     sink.audio.muted = false;
     sink.audio.volume = clampedVolume;
 
@@ -1110,29 +636,30 @@ Singleton {
 
     // Clear flag after a short delay to allow external changes to be detected
     Qt.callLater(() => {
-      isSettingOutputVolume = false;
+      _settingSinkVolume = false;
     });
+    return true;
   }
 
-  function setOutputMuted(muted: bool) {
+  function setOutputMuted(muted: bool): bool {
     if (!Pipewire.ready || (!sink?.audio && !wpctlAvailable)) {
       Logger.w("AudioService", "No sink available or Pipewire not ready");
-      return;
+      return false;
     }
 
-    if (wpctlAvailable) {
-      if (wpctlSetMuteProcess.running) {
-        return;
-      }
+    if (outputDevice.request({
+                               muted: muted
+                             })) {
+      return true;
+    }
 
-      wpctlOutputMuted = muted;
-      wpctlStateValid = true;
-      wpctlSetMuteProcess.command = ["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", muted ? "1" : "0"];
-      wpctlSetMuteProcess.running = true;
-      return;
+    if (!sink?.audio) {
+      Logger.w("AudioService", "No sink available");
+      return false;
     }
 
     sink.audio.muted = muted;
+    return true;
   }
 
   function getOutputIcon() {
@@ -1170,62 +697,42 @@ Singleton {
     setInputVolume(Math.max(0, inputVolume - stepVolume));
   }
 
-  function setInputVolume(newVolume: real) {
-    root.setDeviceInputVolume(newVolume, -1);
+  function setInputVolume(newVolume: real): bool {
+    return root.setDeviceInputVolume(newVolume, -1);
   }
 
-  function setDeviceInputVolume(newVolume: real, deviceId: int) {
+  function setDeviceInputVolume(newVolume: real, deviceId: int): bool {
     if (deviceId >= 0 && source?.id !== deviceId)
-      return;
+      return false;
     if (!Pipewire.ready) {
-      return;
+      return false;
     }
 
-    const clampedVolume = Math.max(0, Math.min(root.maxVolume, newVolume));
-    var currentVol = 0;
-    if (wpctlAvailable && wpctlInputStateValid) {
-      currentVol = wpctlInputVolume;
-    } else if (source?.audio && source.audio.volume !== undefined && !isNaN(source.audio.volume)) {
-      currentVol = source.audio.volume;
-    }
-    const delta = Math.abs(clampedVolume - currentVol);
+    const clampedVolume = clampOutputVolume(newVolume);
+    const delta = Math.abs(clampedVolume - inputVolume);
     if (deviceId < 0 && delta < root.epsilon) {
-      return;
+      return true;
     }
 
-    if (wpctlAvailable) {
-      if (wpctlSetInputVolumeProcess.running) {
-        return;
-      }
-
-      wpctlSetInputVolumeProcess.serial++;
-      wpctlSetInputVolumeProcess.request = {
-        scoped: deviceId >= 0,
-        node: source,
-        volume: clampedVolume
-      };
-      isSettingInputVolume = true;
-      wpctlInputMuted = false;
-      wpctlInputVolume = clampedVolume;
-      wpctlInputStateValid = true;
-
-      wpctlSetInputVolumeProcess.command = WpctlVolume.command(deviceId, "@DEFAULT_AUDIO_SOURCE@", clampedVolume);
-      wpctlSetInputVolumeProcess.running = true;
-      return;
+    if (inputDevice.request({
+                              volume: clampedVolume
+                            })) {
+      return true;
     }
 
     if (!source?.ready || !source?.audio) {
       Logger.w("AudioService", "No source available or not ready");
-      return;
+      return false;
     }
 
-    isSettingInputVolume = true;
+    _settingSourceVolume = true;
     source.audio.muted = false;
     source.audio.volume = clampedVolume;
 
     Qt.callLater(() => {
-      isSettingInputVolume = false;
+      _settingSourceVolume = false;
     });
+    return true;
   }
 
   function playVolumeFeedback(currentVolume: real) {
@@ -1254,30 +761,25 @@ Singleton {
                            });
   }
 
-  function setInputMuted(muted: bool) {
+  function setInputMuted(muted: bool): bool {
     if (!Pipewire.ready) {
       Logger.w("AudioService", "Pipewire not ready");
-      return;
+      return false;
     }
 
-    if (wpctlAvailable) {
-      if (wpctlSetInputMuteProcess.running) {
-        return;
-      }
-
-      wpctlInputMuted = muted;
-      wpctlInputStateValid = true;
-      wpctlSetInputMuteProcess.command = ["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", muted ? "1" : "0"];
-      wpctlSetInputMuteProcess.running = true;
-      return;
+    if (inputDevice.request({
+                              muted: muted
+                            })) {
+      return true;
     }
 
     if (!source?.audio) {
       Logger.w("AudioService", "No source available");
-      return;
+      return false;
     }
 
     source.audio.muted = muted;
+    return true;
   }
 
   function getInputIcon() {

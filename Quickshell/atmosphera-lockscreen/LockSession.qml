@@ -25,7 +25,8 @@ ShellRoot {
   property bool _settingsReady: false
   property bool _i18nReady: false
   property var _uiComponent: null
-  property bool _spectrumRegistered: false
+  // The spectrum runs for the lock UI only, and only as long as the lock does.
+  readonly property bool wantsSpectrum: _settingsReady && !client.terminal && Settings.data.general.enableLockScreenMediaControls && !Settings.data.general.compactLockScreen && Settings.data.audio.visualizerType !== "" && Settings.data.audio.visualizerType !== "none"
   readonly property bool ready: _settingsReady && _i18nReady && lockContext.pamReady && _uiComponent !== null
   property bool _defaultUi: true
   readonly property LockContext authContext: lockContext
@@ -67,7 +68,6 @@ ShellRoot {
     prepared: root.ready
     onSettled: reason => {
       LockKeysService.unregisterComponent("lockscreen");
-      SpectrumService.unregisterComponent("lockscreen");
       iconManifestProc.running = false;
       Logger.i("LockScreen", "Locker settled:", reason);
     }
@@ -100,19 +100,12 @@ ShellRoot {
       Logger.e("LockScreen", "Lock UI unavailable:", component.errorString());
   }
 
-  function registerSpectrumIfWanted() {
-    if (!_settingsReady || client.terminal || _spectrumRegistered)
-      return;
-    if (Settings.data.general.enableLockScreenMediaControls && !Settings.data.general.compactLockScreen && Settings.data.audio.visualizerType !== "" && Settings.data.audio.visualizerType !== "none") {
-      SpectrumService.registerComponent("lockscreen");
-      _spectrumRegistered = true;
-    }
+  SpectrumDemand {
+    label: "lockscreen"
+    needed: root.wantsSpectrum
   }
 
-  on_SettingsReadyChanged: {
-    prepareUi();
-    registerSpectrumIfWanted();
-  }
+  on_SettingsReadyChanged: prepareUi()
   on_I18nReadyChanged: prepareUi()
 
   Connections {
@@ -143,17 +136,14 @@ ShellRoot {
     // process does not boot. The FileView below registers the enabled
     // sets directly so AtmoIcon resolves here.
 
-    // Parity with the in-process LockScreen's component registrations
-    // (caps-lock indicator; audio visualizer when the UI wants it).
+    // Parity with the in-process LockScreen's caps-lock indicator.
     LockKeysService.registerComponent("lockscreen");
-    registerSpectrumIfWanted();
 
     prepareUi();
   }
 
   Component.onDestruction: {
     LockKeysService.unregisterComponent("lockscreen");
-    SpectrumService.unregisterComponent("lockscreen");
   }
 
   // --- icon-set bootstrap (see Component.onCompleted) ---

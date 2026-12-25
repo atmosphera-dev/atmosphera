@@ -2,6 +2,7 @@
 """Exercise MediaService with a controlled Quickshell player model."""
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -135,6 +136,7 @@ QtObject { property QtObject players: QtObject { property var values: [] } }
 ''')
             service = (ROOT / 'Services/Media/MediaService.qml').read_text()
             (root / 'Services/Media/MediaService.qml').write_text(service.replace('Mpris.players', 'Players.players'))
+            shutil.copytree(ROOT / 'Helpers', root / 'Helpers')
             (root / 'shell.qml').write_text(SHELL)
             env = dict(os.environ, QT_QPA_PLATFORM='offscreen')
             result = subprocess.run(['qs', '--no-color', '-p', str(root / 'shell.qml')],
