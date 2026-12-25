@@ -1127,6 +1127,17 @@ Singleton {
     return invoked;
   }
 
+    // A click on the notification itself. Without a default action it leads to
+    // the sender's window. That one is found by a similar name, so it never
+    // stands in for an action that is gone. Returns false when nothing was done.
+    function activate(id, appName, actionsJson, keepPopup) {
+    if (!NotificationActions.hasDefaultAction(actionsJson)) {
+    focusSenderWindow(appName);
+    return true;
+  }
+    return keepPopup ? invokeActionAndSuppressClose(id, "default") : invokeAction(id, "default");
+  }
+
     function invokeAction(id, actionId) {
     const entry = popupState[id];
     if (!issueAction(entry, actionId)) {

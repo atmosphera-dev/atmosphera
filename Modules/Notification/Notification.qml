@@ -381,6 +381,12 @@ Variants {
               }
             }
 
+            // A clicked card closes, also if its action is gone.
+            function activate() {
+              NotificationService.activate(notificationId, model.appName, model.actionsJson, true);
+              card.animateOut();
+            }
+
             function runAction(actionId, isDismissed) {
               if (!isDismissed) {
                 if (NotificationService.invokeActionAndSuppressClose(notificationId, actionId))
@@ -557,18 +563,7 @@ Variants {
                   if (card.suppressClick)
                     return;
 
-                  var actions = model.actionsJson ? JSON.parse(model.actionsJson) : [];
-                  var hasDefault = actions.some(function (a) {
-                    return a.identifier === "default";
-                  });
-                  if (hasDefault && NotificationService.invokeActionAndSuppressClose(notificationId, "default")) {
-                    card.animateOut();
-                  } else {
-                    // Without a default action, or if invoking it fails,
-                    // the best fallback is focusing the sender window by app identity.
-                    NotificationService.focusSenderWindow(model.appName);
-                    card.animateOut();
-                  }
+                  card.activate();
                 }
                 onCanceled: {
                   card.isSwiping = false;

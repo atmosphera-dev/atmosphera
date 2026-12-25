@@ -31,6 +31,14 @@ ShellRoot {
                                  }, "open"), Actions.currentAction({}, "open"), Actions.currentAction(null, "open")], [null, null, null], "no actions or no producer");
   }
 
+  function testDefaultAction() {
+    const offered = identifiers => Actions.hasDefaultAction(JSON.stringify(identifiers.map(identifier => ({
+      identifier: identifier
+    }))));
+    equal([offered(["open", "default"]), offered(["open"]), offered([])], [true, false, false], "only the default action answers a click");
+    equal(["", undefined, "null", "{}", "[null]", "["].map(Actions.hasDefaultAction), [false, false, false, false, false, false], "unreadable actions offer nothing");
+  }
+
   function testUnread() {
     equal([Intents.isUnread(1001, 1000), Intents.isUnread(new Date(1001), 1000)], [true, true], "a later instant in the same second is unread");
     equal([Intents.isUnread(1000, 1000), Intents.isUnread(999, 1000)], [false, false], "an equal or earlier instant is seen");
@@ -112,6 +120,7 @@ ShellRoot {
   Component.onCompleted: {
     try {
       testCurrentAction();
+      testDefaultAction();
       testUnread();
       testSameContent();
       testDates();

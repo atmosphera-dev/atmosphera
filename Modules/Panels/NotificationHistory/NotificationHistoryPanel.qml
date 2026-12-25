@@ -599,6 +599,12 @@ SmartPanel {
                       x: notificationDelegate.swipeOffset
                     }
 
+                    // As with its buttons, the panel stays open if the action is gone.
+                    function activate() {
+                      if (NotificationService.activate(notificationId, appName, model.actionsJson, false))
+                        root.close();
+                    }
+
                     function dismissBySwipe() {
                       if (isRemoving)
                         return;
@@ -746,18 +752,7 @@ SmartPanel {
                           return;
                         }
 
-                        // Without a default action, or if invoking it fails,
-                        // fall back to focusing the sender window by app identity.
-                        var actions = notificationDelegate.actionsList;
-                        var hasDefault = actions.some(function (a) {
-                          return a.identifier === "default";
-                        });
-                        if (hasDefault && NotificationService.invokeAction(notificationDelegate.notificationId, "default")) {
-                          root.close();
-                        } else {
-                          NotificationService.focusSenderWindow(notificationDelegate.appName);
-                          root.close();
-                        }
+                        notificationDelegate.activate();
                       }
                       onCanceled: {
                         notificationDelegate.isSwiping = false;
