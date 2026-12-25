@@ -30,3 +30,8 @@ function read(payload, atob) {
     }
     return null;
 }
+
+// The survey's reply: label and value pairs in field order, "-" for an empty value.
+function reply(fields, values) {
+    return fields.map((field, index) => field.label + " " + (values[index] || "-")).join(" ");
+}

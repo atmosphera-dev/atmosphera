@@ -18,7 +18,8 @@ PanelWindow {
   property int presentationGeneration: 0
   property string replyPath: ""
   property var _surveyFields: []
-  property var _surveyInputs: ({})
+  // One input per field position, as labels may repeat. Every survey gets a new list.
+  property var _surveyInputs: []
   readonly property int _maxCardHeight: screen ? Math.round(screen.height * 0.75) : 600
 
   objectName: "dialogPanel-" + (screen?.name || "unknown")
@@ -49,7 +50,7 @@ PanelWindow {
     dialogDefault = defaultText;
     replyPath = path;
     responded = false;
-    _surveyInputs = ({});
+    _surveyInputs = [];
     _surveyFields = fields;
 
     if (inputField)
@@ -84,10 +85,18 @@ PanelWindow {
     if (root.dialogType === 2 && inputField && inputField.inputItem)
       inputField.inputItem.forceActiveFocus();
     else if (root.dialogType === 3) {
-      var firstKey = Object.keys(root._surveyInputs)[0];
-      if (firstKey && root._surveyInputs[firstKey] && root._surveyInputs[firstKey].inputItem)
-        root._surveyInputs[firstKey].inputItem.forceActiveFocus();
+      const first = root._surveyInputs[0];
+      if (first && first.inputItem)
+        first.inputItem.forceActiveFocus();
     }
+  }
+
+  function _registerInput(index, input) {
+    _surveyInputs[index] = input;
+  }
+
+  function _surveyReply() {
+    return DialogFields.reply(_surveyFields, _surveyFields.map((field, index) => _surveyInputs[index] ? _surveyInputs[index].text : ""));
   }
 
   function writeReply(text) {
@@ -188,6 +197,7 @@ PanelWindow {
 
               delegate: ColumnLayout {
                 required property var modelData
+                required property int index
                 Layout.fillWidth: true
                 spacing: 2
 
@@ -200,11 +210,10 @@ PanelWindow {
                 }
 
                 NTextInput {
+                  id: fieldInput
                   Layout.fillWidth: true
                   text: modelData.default || ""
-                  Component.onCompleted: {
-                    root._surveyInputs[modelData.label] = this;
-                  }
+                  Component.onCompleted: root._registerInput(index, fieldInput)
                 }
               }
             }
@@ -236,15 +245,7 @@ PanelWindow {
               if (root.dialogType === 2) {
                 v = inputField.text;
               } else if (root.dialogType === 3) {
-                var pairs = [];
-                for (var fi = 0; fi < root._surveyFields.length; fi++) {
-                  var f = root._surveyFields[fi];
-                  var inp = root._surveyInputs[f.label];
-                  pairs.push(f.label);
-                  var val = inp ? inp.text : "";
-                  pairs.push(val === "" ? "-" : val);
-                }
-                v = pairs.join(" ");
+                v = root._surveyReply();
               } else if (root.dialogType === 1) {
                 v = "true";
               }

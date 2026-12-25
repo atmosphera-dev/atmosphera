@@ -38,6 +38,9 @@ UNITS = r'''
     check("only the known texts are kept", read([{label: "a", default: "b", extra: 1}]), [{label: "a", default: "b"}]);
     for (const value of ["", "text", "{", "{}", "null", "[null]", "[[]]", '[{"label":"a"}]', '[{"label":1,"default":""}]', undefined, null, 4])
       check("not fields: " + JSON.stringify(value), read(value), null);
+    check("reply in field order", DialogFields.reply([{label: "a"}, {label: "same"}, {label: "same"}, {label: ""}], ["1", "x y", "", "z"]),
+          "a 1 same x y same -  z");
+    check("reply without fields", DialogFields.reply([], []), "");
     finish();
   }
 '''
@@ -57,6 +60,51 @@ SURVEY = r'''
     stdout: StdioCollector { id: size }
     onExited: {
       check("a malformed survey is answered", size.text.trim(), "0");
+      finish();
+    }
+  }
+'''
+
+# The real panel in a plain window: layer surfaces need a compositor.
+PANEL = r'''
+  function collect(item, test, found) {
+    if (test(item))
+      found.push(item);
+    for (const child of item.children || [])
+      collect(child, test, found);
+    return found;
+  }
+  function survey(fields, name) { dialog.showFor(3, "Title", JSON.stringify(fields), Quickshell.env("TREE") + "/" + name); }
+  // The prompt's input comes first in the card, then one per survey field.
+  function inputs() { return collect(dialog.contentItem, item => item.inputItem !== undefined, []).slice(1); }
+  function submit() { collect(dialog.contentItem, item => item.text === "OK", [])[0].clicked(); }
+  DialogPanel { id: dialog }
+  Component.onCompleted: Qt.callLater(run)
+  function run() {
+    survey([{label: "", default: "none"}, {label: "same", default: "one"}, {label: "same", default: "two"}], "first");
+    check("defaults", inputs().map(input => input.text), ["none", "one", "two"]);
+    inputs()[1].text = "edited one";
+    inputs()[2].text = "edited two";
+    submit();
+    survey([{label: "old", default: "old"}, {label: "old", default: "old"}], "unused");
+    // Replacing an open survey destroys its inputs, some only later.
+    survey([{label: "new", default: "a"}, {label: "new", default: ""}], "second");
+    Qt.callLater(afterReplacement);
+  }
+  function afterReplacement() {
+    check("a replacing survey has its own inputs", inputs().map(input => input.text), ["a", ""]);
+    inputs()[0].text = "changed";
+    submit();
+    dialog.showFor(2, "Prompt", "typed default", Quickshell.env("TREE") + "/prompt");
+    submit();
+    replies.running = true;
+  }
+  Process {
+    id: replies
+    command: ["sh", "-c", "cd \"$TREE\"; for name in first second prompt; do while [ ! -s $name ]; do sleep .05; done; cat $name; echo; done"]
+    stdout: StdioCollector { id: text }
+    onExited: {
+      check("each field keeps its own value", text.text.split("\n"), [" none same edited one same edited two", "new changed new -", "typed default", ""]);
       finish();
     }
   }
@@ -102,6 +150,27 @@ class DialogServiceTest(TreeTest):
         tree = self.tree()
         tree.product("Helpers/DialogFields.js")
         tree.shell('import "Helpers/DialogFields.js" as DialogFields', UNITS)
+        self.assertShellPasses(tree)
+
+    def test_fields_with_the_same_label_keep_their_own_values(self):
+        tree = self.service()
+        tree.product("Modules/Dialog/DialogPanel.qml")
+        panel = tree.root / "Modules/Dialog/DialogPanel.qml"
+        text = panel.read_text()
+        lines = [line for line in text.splitlines() if "WlrLayershell." not in line]
+        panel.write_text("\n".join(lines).replace("\nPanelWindow {", "\nFloatingWindow {") + "\n")
+        tree.singleton("Services/UI/PanelService.qml", "function registerPanel() {} function getPanel() { return null; }")
+        tree.singleton("Commons/AtmoColor.qml", "\n".join(
+            f'readonly property color {name}: "white"' for name in ("mSurface", "mOutline", "mOnSurface", "mOnSurfaceVariant")))
+        tree.singleton("Commons/Style.qml", "\n".join(
+            f"readonly property int {name}: 4" for name in ("radiusS", "borderS", "marginL", "marginM", "marginXS",
+                                                           "fontSizeL", "fontSizeXS", "fontWeightMedium")))
+        tree.write("Widgets/NTextInput.qml", "import QtQuick\nItem { property alias text: input.text; property Item inputItem: input; "
+                   "signal accepted; implicitHeight: 20; TextInput { id: input } }")
+        tree.write("Widgets/NButton.qml", "import QtQuick\nItem { property string text; property string icon; property bool outlined; signal clicked }")
+        tree.write("Widgets/NImageText.qml", "import QtQuick\nText { property string format; property real pointSize; property bool applyUiScale }")
+        tree.write("Widgets/NScopedShortcut.qml", "import QtQuick\nQtObject { property var scope; property string sequence; signal activated }")
+        tree.shell(IMPORTS + "\nimport qs.Modules.Dialog", PANEL)
         self.assertShellPasses(tree)
 
     def survey_payload(self, tree, *title):
