@@ -215,6 +215,7 @@ QtObject {
 
 
 def night_light(work, source):
+    write(work, 'Helpers/NightLightPosition.js', (ROOT / 'Helpers/NightLightPosition.js').read_text())
     mock_singletons(work, {
         'Time': 'signal resumed()',
         'LocationService': '''property bool coordinatesReady: false
@@ -253,9 +254,7 @@ QtObject {
         qmldir.write('RetryTimer RetryTimer.qml\n')
     source = replace_once(source, 'Timer {\n    id: restartTimer', 'RetryTimer {\n    id: restartTimer')
     # The manual-schedule case moves sunset while staying in the night phase.
-    source = source.replace('var now = new Date();', 'var now = new Date(2026, 0, 1, 20, 0, 0);')
-    # Stub the legacy startup sweep: no fixture may signal an unrelated child.
-    return replace_once(source, 'command: ["pkill", "-x", "wlsunset"]', 'command: ["/usr/bin/true"]')
+    return source.replace('var now = new Date();', 'var now = new Date(2026, 0, 1, 20, 0, 0);')
 
 
 if __name__ == '__main__':

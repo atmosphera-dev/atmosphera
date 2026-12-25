@@ -2,7 +2,7 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
-import Quickshell.Io
+import "../../Helpers/NightLightPosition.js" as Position
 import "../../Helpers" as Helpers
 import qs.Commons
 import qs.Services.UI
@@ -18,24 +18,16 @@ Singleton {
   property int _crashCount: 0
   property int _maxCrashes: 5
   property bool _retryDue: false
+  // The command whose failures are being counted
+  property string _crashCommand: ""
+  // Where the sunset schedule was last calculated for
+  property var _position: null
 
-  // Kill any stale wlsunset processes on startup to prevent issues after shell restart
-  Component.onCompleted: {
-    killStaleProcess.running = true;
-  }
-
-  Process {
-    id: killStaleProcess
-    running: false
-    command: ["pkill", "-x", "wlsunset"]
-    onExited: function (code, status) {
-      if (code === 0) {
-        Logger.i("NightLight", "Killed stale wlsunset process from previous session");
-      }
-      // Now apply the settings after cleanup
-      root.apply();
-    }
-  }
+  // Only the process started here is ever stopped. Another wlsunset may belong
+  // to the user or to another session. Ours ends with this shell, even after a
+  // crash, because a survivor would keep the gamma control from the next one.
+  readonly property var _endWithShell: ["setpriv", "--pdeathsig", "TERM"]
+  Component.onCompleted: apply()
 
   Timer {
     id: restartTimer
@@ -142,6 +134,11 @@ Singleton {
     setRunnerCommand(buildCommand(), force);
   }
 
+  function followLocation() {
+    if (LocationService.coordinatesReady)
+      apply();
+  }
+
   function readyToStart() {
     return params.forced || !params.autoSchedule || LocationService.coordinatesReady;
   }
@@ -153,8 +150,14 @@ Singleton {
       restartTimer.stop();
       _retryDue = false;
     }
+    // Starting is not proof that wlsunset works, so failures add up until a
+    // different command is wanted.
+    if (command && JSON.stringify(command) !== _crashCommand) {
+      _crashCommand = JSON.stringify(command);
+      _crashCount = 0;
+    }
     lastCommand = command || [];
-    runner.setCommand(command, replace);
+    runner.setCommand(command ? _endWithShell.concat(command) : null, replace);
     if (_retryDue) {
       _retryDue = false;
       Logger.w("NightLight", "Restarting after crash...");
@@ -166,6 +169,7 @@ Singleton {
     manualScheduleTimer.stop();
     resumeRetryTimer.stop();
     _crashCount = 0;
+    _crashCommand = "";
     setRunnerCommand(null);
   }
 
@@ -191,7 +195,8 @@ Singleton {
       cmd.push("-d", 1);
     } else if (params.autoSchedule) {
       cmd.push("-t", `${params.nightTemp}`, "-T", `${params.dayTemp}`);
-      cmd.push("-l", `${LocationService.stableLatitude}`, "-L", `${LocationService.stableLongitude}`);
+      _position = Position.follow(_position, LocationService.stableLatitude, LocationService.stableLongitude);
+      cmd.push("-l", _position.latitude, "-L", _position.longitude);
       cmd.push("-d", 60 * 15); // 15min progressive fade at sunset/sunrise
     }
     return cmd;
@@ -231,10 +236,16 @@ Singleton {
 
   Connections {
     target: LocationService
+    // Latitude, longitude and readiness change one after another. Wait for the
+    // whole position instead of starting wlsunset for half of it.
     function onCoordinatesReadyChanged() {
-      if (LocationService.coordinatesReady) {
-        root.apply();
-      }
+      Qt.callLater(root.followLocation);
+    }
+    function onStableLatitudeChanged() {
+      Qt.callLater(root.followLocation);
+    }
+    function onStableLongitudeChanged() {
+      Qt.callLater(root.followLocation);
     }
   }
 
@@ -265,7 +276,6 @@ Singleton {
 
   function runnerStarted(command) {
     Logger.i("NightLight", "Wlsunset started:", command);
-    _crashCount = 0;
   }
 
   function runnerFailed(error) {
@@ -273,7 +283,7 @@ Singleton {
       return;
     _crashCount++;
     if (_crashCount <= _maxCrashes) {
-      Logger.w("NightLight", error + ", restarting in 2s... (attempt " + _crashCount + "/" + _maxCrashes + ")");
+      Logger.w("NightLight", "wlsunset failed: " + error + ", restarting in 2s... (attempt " + _crashCount + "/" + _maxCrashes + ")");
       restartTimer.start();
     } else {
       Logger.e("NightLight", "Wlsunset crashed too many times (" + _maxCrashes + "), giving up");

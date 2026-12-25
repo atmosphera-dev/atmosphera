@@ -39,6 +39,7 @@
   wl-clipboard,
   wlr-randr,
   coreutils,
+  util-linux,
   systemd,
   hyprland,
   xremap,
@@ -173,9 +174,12 @@ stdenvNoCC.mkDerivation {
     done
   '';
 
+  # util-linux has setpriv for Night Light. It comes last in PATH, because its
+  # other tools must not hide the system's setuid ones.
   preFixup = ''
     qtWrapperArgs+=(
       --prefix PATH : ${lib.makeBinPath (runtimeDeps ++ extraPackages ++ requiredTools)}
+      --suffix PATH : ${lib.makeBinPath [ util-linux ]}
       --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ wayland ]}
       --prefix XDG_DATA_DIRS : ${wayland-scanner}/share
       --set-default QS_CONFIG_PATH "$out/share/atmosphera"
