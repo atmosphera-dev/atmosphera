@@ -204,7 +204,8 @@ State sources for `StateChanged`:
 Teardown: an `Inhibit` is held until the daemon closes the impl
 `Request` — on app-initiated `Request.Close` or automatically when the
 app's bus name vanishes. A monitor session is torn down by `Close()` on
-the impl `Session` (the Request at `handle` may never see `Close`).
+the impl `Session`. Its Request ends with the immediate reply, so the backend
+exports nothing at `handle`, and the handle stays free for an `Inhibit`.
 Every grant belongs to the unique bus name that made the call: only that
 caller may close it, and it ends when that caller leaves the bus, so a
 crashed portal daemon cannot leave idle blocked. Losing the backend name or

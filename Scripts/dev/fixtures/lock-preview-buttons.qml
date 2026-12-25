@@ -40,6 +40,24 @@ ShellRoot {
     id: builtIn
     BuiltInLockScreen {}
   }
+  Component {
+    id: passwordEditor
+    LockPasswordInput {
+      ownsInput: false
+    }
+  }
+
+  function closesPreview(context: var, key: int, modifiers: int): bool {
+    const input = passwordEditor.createObject(window.contentItem, {
+                                                lockContext: context
+                                              });
+    const answer = input.closesPreview({
+                                         key: key,
+                                         modifiers: modifiers
+                                       });
+    input.destroy();
+    return answer;
+  }
 
   FileView {
     id: calls
@@ -125,53 +143,57 @@ ShellRoot {
 
   readonly property var cases: [
     {
-      name: "the built-in lock screen's buttons do nothing in the preview",
-      settle: 10,
-      act: () => root.pressAll("built-in", 5),
-      until: () => root.ran().length === 0,
-      detail: () => root.ran()
-    },
-    {
-      name: "the demo's buttons do nothing in the preview",
-      settle: 10,
-      act: () => root.pressAll("demo", 4),
-      until: () => root.ran().length === 0,
-      detail: () => root.ran()
-    },
-    {
-      name: "a countdown in the preview starts",
-      act: () => {
-        Settings.data.general.lockScreenCountdownDuration = 1000;
-        Settings.data.general.enableLockScreenCountdown = true;
-        root.show("built-in", previewContext);
-        root.buttons()[1].clicked();
-      },
-      until: () => root.view.countdownActive,
-      detail: () => root.ran()
-    },
-    {
-      name: "it ends without suspending",
-      until: () => !root.view.countdownActive && root.ran().length === 0,
-      detail: () => root.ran()
-    },
-    {
-      name: "the built-in lock screen still suspends in the locker",
-      act: () => {
-        Settings.data.general.enableLockScreenCountdown = false;
-        root.show("built-in", lockerContext);
-        root.buttons()[1].clicked();
-      },
-      until: () => root.ran().join() === "systemctl suspend",
-      detail: () => root.ran()
-    },
-    {
-      name: "the demo still suspends in the locker",
-      act: () => {
-        root.show("demo", lockerContext);
-        root.buttons()[0].clicked();
-      },
-      until: () => root.ran().join() === "systemctl suspend,systemctl suspend",
-      detail: () => root.ran()
-    }
-  ]
+      name: "only a plain Escape in the preview is left to its shortcut",
+      until: () => [root.closesPreview(previewContext, Qt.Key_Escape, Qt.NoModifier), root.closesPreview(previewContext, Qt.Key_Escape, Qt.ShiftModifier), root.closesPreview(previewContext, Qt.Key_Return, Qt.NoModifier), root.closesPreview(lockerContext, Qt.Key_Escape, Qt.NoModifier)].join() === "true,false,false,false"
+},
+{
+  name: "the built-in lock screen's buttons do nothing in the preview",
+  settle: 10,
+  act: () => root.pressAll("built-in", 5),
+  until: () => root.ran().length === 0,
+  detail: () => root.ran()
+},
+{
+  name: "the demo's buttons do nothing in the preview",
+  settle: 10,
+  act: () => root.pressAll("demo", 4),
+  until: () => root.ran().length === 0,
+  detail: () => root.ran()
+},
+{
+  name: "a countdown in the preview starts",
+  act: () => {
+    Settings.data.general.lockScreenCountdownDuration = 1000;
+    Settings.data.general.enableLockScreenCountdown = true;
+    root.show("built-in", previewContext);
+    root.buttons()[1].clicked();
+  },
+  until: () => root.view.countdownActive,
+  detail: () => root.ran()
+},
+{
+  name: "it ends without suspending",
+  until: () => !root.view.countdownActive && root.ran().length === 0,
+  detail: () => root.ran()
+},
+{
+  name: "the built-in lock screen still suspends in the locker",
+  act: () => {
+    Settings.data.general.enableLockScreenCountdown = false;
+    root.show("built-in", lockerContext);
+    root.buttons()[1].clicked();
+  },
+  until: () => root.ran().join() === "systemctl suspend",
+  detail: () => root.ran()
+},
+{
+  name: "the demo still suspends in the locker",
+  act: () => {
+    root.show("demo", lockerContext);
+    root.buttons()[0].clicked();
+  },
+  until: () => root.ran().join() === "systemctl suspend,systemctl suspend",
+  detail: () => root.ran()
+}
+]
 }

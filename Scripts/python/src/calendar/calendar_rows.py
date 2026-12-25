@@ -1,6 +1,6 @@
 """Convert EDS components into Atmosphera calendar snapshots."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import gi
@@ -43,11 +43,16 @@ def event_time(value):
     return int(datetime(*day, value.get_hour(), value.get_minute(), value.get_second(), tzinfo=zone).timestamp())
 
 
+def next_midnight(start):
+    """Epoch seconds at which the local day of `start` ends, also when clocks skip a midnight."""
+    return int(datetime.combine(date.fromtimestamp(start) + timedelta(days=1), time()).timestamp())
+
+
 def event_end(start, ends, all_day):
     """Epoch seconds at which an event ends. Without an end, an all-day event lasts its one day."""
     end = event_time(ends)
     if all_day and (end is None or end <= start):
-        return int((datetime.fromtimestamp(start) + timedelta(days=1)).timestamp())
+        return next_midnight(start)
     return start + 3600 if end is None else end
 
 

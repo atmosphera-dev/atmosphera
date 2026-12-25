@@ -13,6 +13,11 @@ Scope {
   // The current sample, or null without one. One value, so that losing it can
   // never look like "available and false" halfway through an update.
   readonly property var hint: _path !== "" && _seen.available ? _seen.locked : null
+  // The hint and whether this logind can speak for earlier locks, again as one value.
+  readonly property var sample: _path !== "" && _seen.available ? {
+                                                                    locked: _seen.locked,
+                                                                    witnessed: _seen.witnessed
+                                                                  } : null
   // logind gives no receipt for the watch itself, only samples.
   readonly property bool available: hint !== null
   readonly property bool locked: hint === true

@@ -203,6 +203,21 @@ TestCase {
     verify(CalendarDate.isAllDay(event(start, seconds(2026, 5, 13), true)));
   }
 
+  // Rows saved before the field existed can't be told apart from timed ones.
+  function test_rows_that_say_whether_they_last_whole_days() {
+    const start = seconds(2026, 5, 10), end = seconds(2026, 5, 11);
+    const old = {
+      start: start,
+      end: end
+    };
+    verify(CalendarDate.areComplete([]));
+    verify(CalendarDate.areComplete([event(start, end, true), event(start, end)]));
+    for (const row of [old, null, Object.assign({}, old, {
+                                                  allDay: "true"
+                                                })])
+      verify(!CalendarDate.areComplete([event(start, end, true), row]));
+  }
+
   // The end of an all-day event is the midnight after its last day.
   function test_all_day_over_several_days() {
     const days = event(seconds(2026, 5, 10), seconds(2026, 5, 13), true);
@@ -240,5 +255,13 @@ TestCase {
     const start = month.start / 1000, end = month.end / 1000;
     const events = [event(start - 60, start), event(start - 60, start + 60), event(start, start), event(end - 60, end + 60), event(end, end)];
     compare(Month.receipt(month, "ready", events).appointments.map(row => row.start), [start - 60, start, end - 60]);
+    const next = CalendarDate.dayRange(day(2026, 2, 1)).end;
+    const kinds = [event(start, next, true), event(start, next),
+                   {
+                     start: start,
+                     end: next
+                   }
+          ];
+    compare(Month.receipt(month, "ready", kinds).appointments.map(row => row.allDay), [true, false, false]);
   }
 }

@@ -24,7 +24,7 @@ function receipt(month, status, events) {
       if (!CalendarDate.eventOverlaps(event, seconds))
         continue;
       appointments.push(Object.freeze({
-        start: event.start, end: event.end,
+        start: event.start, end: event.end, allDay: CalendarDate.isAllDay(event),
         uid: stringField(event.uid),
         calendar: stringField(event.calendar),
         summary: stringField(event.summary),

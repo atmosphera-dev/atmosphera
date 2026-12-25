@@ -71,6 +71,18 @@ ShellRoot {
     return preview.active && preview.previewMode && !!context && LockOwnerService.state === "unlocked";
   }
 
+  // Each output has a window with its own password input and lock screen.
+  property bool sawSelection: false
+  function inWindows(matches: var): var {
+    const windows = find(preview.item, item => item.instances !== undefined)?.instances ?? [];
+    return Array.from(windows).map(window => find(window.contentItem, matches)).filter(item => item !== null);
+  }
+
+  // Real keys from a virtual keyboard. Its first key can get lost, so that is a Shift.
+  function type(keys: var): void {
+    Quickshell.execDetached(["wtype", "-s", "500", "-k", "Shift_L", "-s", "200"].concat(keys));
+  }
+
   // Nothing asked for authentication, and the context has none to offer.
   function noAuthentication(): bool {
     return context.pamConfig === undefined && !context.waitingForPassword && !context.unlockInProgress && !context.showFailure;
@@ -144,29 +156,60 @@ ShellRoot {
       detail: () => root.state()
     },
     {
-      name: "an external lock command has no preview",
+      name: "the first Escape closes the preview while the password is selected",
       act: () => {
-        root.preview.active = false;
-        Settings.data.general.lockScreenPlugin = "external";
+        const inputs = root.inWindows(item => item.selectedText !== undefined && item.lockContext !== undefined);
+        if (inputs.length === 0)
+          throw new Error("no password input");
+        for (const input of inputs)
+          input.selectedTextChanged.connect(() => root.sawSelection = root.sawSelection || input.selectedText !== "");
+        root.context.passwordText = "typed";
+        root.type(["-M", "ctrl", "a", "-m", "ctrl", "-s", "200", "-k", "Escape"]);
       },
-      until: () => root.preview.showPreview() === false && !root.preview.active && !root.button.enabled,
-      detail: () => root.state()
-    },
-    {
-      name: "the preview is back with the built-in lock screen",
-      act: () => Settings.data.general.lockScreenPlugin = "",
-      until: () => root.button.enabled,
-      detail: () => root.state()
-    },
-    {
-      name: "a real lock still goes to its owner, and there is no preview meanwhile",
-      act: () => {
-        if (root.lockAsked())
-          throw new Error("something locked before this step");
-        CompositorService.lock();
-      },
-      until: () => root.lockAsked() && LockOwnerService.state === "starting" && !root.button.enabled && root.preview.showPreview() === false && !root.preview.active,
-      detail: () => root.state()
-    }
-  ]
+      until: () => root.sawSelection && !root.preview.active,
+      detail: () => [root.sawSelection, root.state()]
+},
+{
+  name: "the first Escape closes the preview during a countdown",
+  act: () => {
+    root.preview.active = false;
+    Settings.data.general.enableLockScreenCountdown = true;
+    Settings.data.general.lockScreenCountdownDuration = 100000;
+    root.preview.showPreview();
+    const panels = root.inWindows(item => item.startTimer !== undefined && item.timerActive !== undefined);
+    for (const panel of panels)
+      panel.startTimer("logout");
+    if (panels.length === 0 || !panels.every(panel => panel.timerActive))
+      throw new Error("no countdown");
+    root.type(["-k", "Escape"]);
+  },
+  until: () => !root.preview.active,
+  detail: () => root.state()
+},
+{
+  name: "an external lock command has no preview",
+  act: () => {
+    root.preview.active = false;
+    Settings.data.general.lockScreenPlugin = "external";
+  },
+  until: () => root.preview.showPreview() === false && !root.preview.active && !root.button.enabled,
+  detail: () => root.state()
+},
+{
+  name: "the preview is back with the built-in lock screen",
+  act: () => Settings.data.general.lockScreenPlugin = "",
+  until: () => root.button.enabled,
+  detail: () => root.state()
+},
+{
+  name: "a real lock still goes to its owner, and there is no preview meanwhile",
+  act: () => {
+    if (root.lockAsked())
+      throw new Error("something locked before this step");
+    CompositorService.lock();
+  },
+  until: () => root.lockAsked() && LockOwnerService.state === "starting" && !root.button.enabled && root.preview.showPreview() === false && !root.preview.active,
+  detail: () => root.state()
+}
+]
 }

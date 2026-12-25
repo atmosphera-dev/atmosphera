@@ -91,7 +91,7 @@ Singleton {
                                               "rateLimit": root.rateLimitMs,
                                               "now": Date.now(),
                                               // A notice behind a lock is gone before anyone can see it.
-                                              "unseen": LockObservationService.active
+                                              "lock": LockObservationService.snapshot.state
                                             });
     root._warnState = result.state;
     result.withheld.forEach(warning => root._logWarning("Thermal warning, shown after the unlock:", warning.sensor));
@@ -115,11 +115,7 @@ Singleton {
   }
 
   function _mute(sensorId) {
-    var state = Object.assign({}, root._warnState);
-    var entry = Object.assign({}, state[sensorId] || {});
-    entry.mutedUntil = Date.now() + muteDurationMs;
-    state[sensorId] = entry;
-    root._warnState = state;
+    root._warnState = ThermalWarnings.muted(root._warnState, sensorId, Date.now() + muteDurationMs);
   }
 
   // -------------------------------------------------------

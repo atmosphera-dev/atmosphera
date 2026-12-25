@@ -15,17 +15,20 @@ Singleton {
   readonly property bool active: snapshot.active
   // For whatever a lock closes: true from the lock until an unlock is seen or
   // the session ends, also while the evidence is lost in between.
-  readonly property bool held: snapshot.active || _hold.held
-  property var _hold: Observation.noHold()
-  readonly property var snapshot: Observation.project({
-                                                        managedConfirmed: LockOwnerService.secure,
-                                                        managedState: LockOwnerService.state,
-                                                        hintQualified: Observation.hintQualified(NiriIpcStatus.isNiriSession, LockerService.observedSession),
-                                                        session: LockerService.observedSession,
-                                                        sessionEnded: LockerService.observedSessionEnded,
-                                                        hintAvailable: LockerService.lockedHint !== null,
-                                                        hintValue: LockerService.lockedHint === true
-                                                      })
+  readonly property bool held: _observed.hold.held
+  readonly property var snapshot: _observed.snapshot
+  readonly property var _facts: ({
+                                   managedConfirmed: LockOwnerService.secure,
+                                   managedState: LockOwnerService.state,
+                                   hintQualified: Observation.hintQualified(NiriIpcStatus.isNiriSession, LockerService.observedSession),
+                                   session: LockerService.observedSession,
+                                   sessionEnded: LockerService.observedSessionEnded,
+                                   hintAvailable: LockerService.lockedHintSample !== null,
+                                   hintValue: LockerService.lockedHintSample?.locked === true,
+                                   hintWitnessed: LockerService.lockedHintSample?.witnessed === true
+                                 })
+  // The snapshot and the hold depend on each other, so they change together.
+  property var _observed: Observation.observe(Observation.noHold(), Observation.noFacts())
 
-  onSnapshotChanged: _hold = Observation.holdAfter(_hold, snapshot)
+  on_FactsChanged: _observed = Observation.observe(_observed.hold, _facts)
 }
