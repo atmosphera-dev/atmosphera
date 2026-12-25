@@ -2,9 +2,11 @@
 
 import asyncio
 import os
+import re
 import sys
 import shutil
 from pathlib import Path
+from urllib.parse import unquote
 
 
 async def run_command(*args):
@@ -40,23 +42,111 @@ def theme_exists(theme_name: str) -> bool:
     return False
 
 
-GTK_IMPORT = '@import url("atmosphera.css");'
+# The file the GTK templates in TemplateRegistry.qml write, and the name it had before.
+GTK_COLORS_FILE = "atmosphera.css"
+OLD_GTK_COLORS_FILE = "noctalia.css"
+GTK_IMPORT = f'@import url("{GTK_COLORS_FILE}");'
+
+# Comments, quoted strings and unquoted url() arguments are single pieces, so
+# nothing inside them is mistaken for a statement.
+CSS_PIECE = re.compile(
+    r"""(?P<space>[\s\ufeff]+|/\*.*?\*/)
+      | (?P<text>"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|url\(\s*[^\s"'()]+\s*\))
+      | (?P<unclosed>/\*|["'])
+      | (?P<mark>[{};])
+      | (?P<other>\\.|.)""",
+    re.DOTALL | re.VERBOSE,
+)
+CSS_GAP = r"(?:\s|/\*.*?\*/)*"
+CSS_QUOTED = r"""(?:"([^"]*)"|'([^']*)')"""
+CSS_IMPORT = re.compile(
+    rf"""@import{CSS_GAP}(?:{CSS_QUOTED}|url\(\s*(?:{CSS_QUOTED}|([^\s"'()]+))\s*\)){CSS_GAP};""",
+    re.DOTALL,
+)
+
+
+def css_imports(css: str) -> list[tuple[int, int, str]]:
+    """Find the unconditional top-level imports as (start, end, target).
+
+    Raises ValueError if the text ends inside a comment, a string or a rule,
+    because a line added after it would not be read as a statement.
+    """
+    imports = []
+    depth = 0
+    start = None
+    for piece in CSS_PIECE.finditer(css):
+        if piece["unclosed"]:
+            raise ValueError("unclosed comment or string")
+        if piece["space"]:
+            continue
+        if start is None:
+            start = piece.start()
+        mark = piece["mark"]
+        if mark == "{":
+            depth += 1
+        elif mark == "}":
+            depth = max(depth - 1, 0)
+        if mark in ("}", ";") and depth == 0:
+            statement = CSS_IMPORT.fullmatch(css, start, piece.end())
+            if statement:
+                target = next(group for group in statement.groups() if group is not None)
+                imports.append((start, piece.end(), target))
+            start = None
+    if start is not None:
+        raise ValueError("unfinished rule at the end")
+    return imports
+
+
+def is_import_of(target: str, gtk_dir: Path, name: str) -> bool:
+    """Whether an import target written in gtk_dir/gtk.css is the file `name` beside it."""
+    if target.startswith("file://"):
+        target = unquote(target.removeprefix("file://"))
+    return os.path.normpath(gtk_dir / target) == os.path.normpath(gtk_dir / name)
+
+
+def import_gtk_colors(css: str, gtk_dir: Path) -> str:
+    """Return the CSS with one import of the generated colors, all else unchanged.
+
+    An import of the old file name becomes the new import where it stands, or is
+    dropped if the new one is there already.
+    """
+    imports = css_imports(css)
+    has_import = any(is_import_of(target, gtk_dir, GTK_COLORS_FILE) for _, _, target in imports)
+    # From the end, so earlier positions stay valid and the last, which wins, is kept.
+    for start, end, target in reversed(imports):
+        if not is_import_of(target, gtk_dir, OLD_GTK_COLORS_FILE):
+            continue
+        rest = css[end:]
+        if has_import and (start == 0 or css[start - 1] == "\n"):
+            # The import had the line to itself; take the line with it.
+            rest = re.sub(r"\A[ \t]*\r?\n", "", rest)
+        css = css[:start] + ("" if has_import else GTK_IMPORT) + rest
+        has_import = True
+    if has_import:
+        return css
+    newline = "\r\n" if "\r\n" in css else "\n"
+    gap = newline if css.endswith("\n") else newline * 2
+    return (css + gap if css else "") + GTK_IMPORT + newline
 
 
 def ensure_gtk_css_import(gtk_css: Path, colors_file: Path, label: str) -> bool:
     """
-    Append the atmosphera.css import to gtk.css if not already present.
+    Make gtk.css import the generated colors, keeping the user's own CSS.
     If gtk.css doesn't exist, create it with the import.
-    Does not overwrite user modifications (similar to niri template).
     """
     if not colors_file.exists():
-        print(f"Error: {label} atmosphera.css not found at {colors_file}", file=sys.stderr)
+        print(f"Error: {label} {colors_file.name} not found at {colors_file}", file=sys.stderr)
         return False
 
     if gtk_css.exists() or gtk_css.is_symlink():
-        content = gtk_css.read_text()
-        # Already has the import (flexible: allow optional whitespace / different quoting)
-        if "atmosphera.css" in content and "@import" in content:
+        # Bytes, so that line endings and any other encoding survive the round trip
+        content = gtk_css.read_bytes().decode("utf-8", "surrogateescape")
+        try:
+            new_content = import_gtk_colors(content, gtk_css.parent)
+        except ValueError as error:
+            print(f"Error: {label} gtk.css left unchanged: {error} in {gtk_css}", file=sys.stderr)
+            return False
+        if new_content == content:
             return True
         # Need to modify — handle symlinks carefully
         target = gtk_css
@@ -68,32 +158,22 @@ def ensure_gtk_css_import(gtk_css: Path, colors_file: Path, label: str) -> bool:
             else:
                 # Read-only symlink (e.g. NixOS): convert to local file
                 gtk_css.unlink()
-                gtk_css.write_text(resolved.read_text())
-        # Append import to the end
-        new_content = content.rstrip()
-        if new_content and not new_content.endswith("\n"):
-            new_content += "\n"
-        new_content += "\n" + GTK_IMPORT + "\n"
-        target.write_text(new_content)
-        print(f"Appended {label} atmosphera.css import to gtk.css")
+        target.write_bytes(new_content.encode("utf-8", "surrogateescape"))
+        print(f"Added {label} {colors_file.name} import to gtk.css")
     else:
         gtk_css.write_text(GTK_IMPORT + "\n")
-        print(f"Created {label} gtk.css with atmosphera.css import")
+        print(f"Created {label} gtk.css with {colors_file.name} import")
     return True
 
 
 async def apply_gtk3_colors(config_dir: Path):
     gtk3_dir = config_dir / "gtk-3.0"
-    colors_file = gtk3_dir / "atmosphera.css"
-    gtk_css = gtk3_dir / "gtk.css"
-    return ensure_gtk_css_import(gtk_css, colors_file, "GTK3")
+    return ensure_gtk_css_import(gtk3_dir / "gtk.css", gtk3_dir / GTK_COLORS_FILE, "GTK3")
 
 
 async def apply_gtk4_colors(config_dir: Path):
     gtk4_dir = config_dir / "gtk-4.0"
-    colors_file = gtk4_dir / "atmosphera.css"
-    gtk_css = gtk4_dir / "gtk.css"
-    return ensure_gtk_css_import(gtk_css, colors_file, "GTK4")
+    return ensure_gtk_css_import(gtk4_dir / "gtk.css", gtk4_dir / GTK_COLORS_FILE, "GTK4")
 
 
 async def sync_system_appearance(mode: str, *, update_gtk_theme: bool = True) -> None:

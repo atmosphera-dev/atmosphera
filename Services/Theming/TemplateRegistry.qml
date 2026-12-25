@@ -84,11 +84,11 @@ Singleton {
       "input": "gtk4.css",
       "outputs": [
         {
-          "path": "~/.config/gtk-3.0/noctalia.css",
+          "path": "~/.config/gtk-3.0/atmosphera.css",
           "input": "gtk3.css"
         },
         {
-          "path": "~/.config/gtk-4.0/noctalia.css",
+          "path": "~/.config/gtk-4.0/atmosphera.css",
           "input": "gtk4.css"
         }
       ],
