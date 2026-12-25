@@ -9,12 +9,15 @@ In the shell, declare the claim in the view:
 SpectrumDemand {
   label: "mediacard"      // for the log only
   needed: root.needsSpectrum
-  view: root              // optional: counts only while this item is on screen
+  view: root              // optional: counts only while this item is visible
 }
 ```
 
 It is given back when `needed` turns false, the view is hidden, or the view is
-destroyed. `Helpers/DemandLease.qml` and `Helpers/DemandRegistry.js` hold the
+destroyed. `view` checks two things: the item's `visible`, which is false when a
+parent is hidden too, and that its window is visible. An item that is scrolled
+away, clipped, covered or fully transparent still counts. If that matters, put
+the condition in `needed`. `Helpers/DemandLease.qml` and `Helpers/DemandRegistry.js` hold the
 logic and know nothing about audio.
 
 Plugins may keep using `registerComponent(name)` and `unregisterComponent(name)`.

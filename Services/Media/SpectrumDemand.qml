@@ -3,7 +3,7 @@ import "../../Helpers" as Helpers
 import qs.Services.Media
 
 // One view's own claim on the audio spectrum. With `view` set, it counts only
-// while that item is really on screen.
+// while that item and its window are visible; clipping and overlap don't matter.
 Helpers.DemandLease {
   id: root
 
