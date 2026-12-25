@@ -14,6 +14,9 @@ SERVICE = 'Services/Location/LocationService.qml'
 HOSTS = {'https://nominatim.openstreetmap.org': 'geocode', 'https://api.open-meteo.com': 'forecast',
          'https://ip-api.com': 'address'}
 SETTINGS = '''property string cacheDir: "%s/"
+property bool isLoaded: %s
+property bool readOnly: %s
+property bool cacheReadable: %s
 property QtObject data: QtObject {
   property QtObject location: QtObject {
     property string name: "%s"
@@ -25,6 +28,9 @@ property QtObject data: QtObject {
 }'''
 PROBE = probe('''
     function name(name: string): void { Settings.data.location.name = name; }
+    function settingsLoaded(): void { Settings.isLoaded = true; }
+    function autoLocate(on: bool): void { Settings.data.location.autoLocate = on; }
+    function cacheReadable(): void { Settings.cacheReadable = true; }
     function weather(shown: bool): void { Settings.data.location.weatherEnabled = shown; }
     function schedule(mode: string): void { Settings.data.colorSchemes.schedulingMode = mode; }
     function locate(): void { LocationService.geolocateAndApply(); }
@@ -49,6 +55,10 @@ def forecast(latitude, temperature):
             'current_weather': {'temperature': temperature, 'windspeed': 1, 'weathercode': 0, 'is_day': 1},
             'daily': {'time': ['2026-12-25'], 'weathercode': [0], 'temperature_2m_max': [1],
                       'temperature_2m_min': [0], 'sunrise': ['2026-12-25T08:00'], 'sunset': ['2026-12-25T16:00']}}
+
+
+# A place as an earlier run saved it
+ALPHA = {'name': 'Alpha', 'latitude': '11', 'longitude': '10', 'weatherLastFetch': 900, 'weather': forecast(11, 1)}
 
 
 def geocoded(latitude):
@@ -97,7 +107,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class Location(unittest.TestCase):
-    def started(self, name='', weather=True, cache=None, change=lambda source: source):
+    def started(self, name='', weather=True, cache=None, change=lambda source: source, loaded=True, locker=False,
+                readable=True):
         self.server = Services()
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
@@ -110,7 +121,8 @@ class Location(unittest.TestCase):
             self.assertEqual(source.count(host), 1)
             source = source.replace(host, f'http://127.0.0.1:{self.server.server_port}/{kind}')
         fixture.write(SERVICE, change(source))
-        fixture.write('Commons/Settings.qml', singleton(SETTINGS % (fixture.work, name, str(weather).lower())))
+        fixture.write('Commons/Settings.qml', singleton(SETTINGS % (
+            fixture.work, str(loaded).lower(), str(locker).lower(), str(readable).lower(), name, str(weather).lower())))
         fixture.write('Commons/Time.qml', singleton('property double timestamp: 1000\nproperty date now: new Date()'))
         self.cache = Path(fixture.work / 'location.json')
         if cache:
@@ -211,6 +223,41 @@ class Location(unittest.TestCase):
         self.request('geocode', q='Alpha').answer(geocoded(11))
         self.shown('Alpha, looked up again', ready=True, latitude='11')
 
+    def nothing_saved(self):
+        self.saved('nothing', name='', latitude='', longitude='', weather=None, weatherLastFetch=0)
+
+    def test_a_name_cleared_during_auto_locate_goes_when_that_is_turned_off(self):
+        self.started()
+        self.settle('Alpha', 11, 1)
+        self.saved('Alpha', name='Alpha')
+        self.fixture.call('autoLocate', True)
+        self.request('address')
+        self.fixture.call('name', '')
+        self.fixture.call('autoLocate', False)
+        self.nothing_saved()
+
+    def test_a_place_cleared_before_its_file_was_read_stays_away(self):
+        closed = 'path: locationFile\n', 'path: Settings.cacheReadable ? locationFile : ""\n'
+        self.started('Alpha', cache=ALPHA, readable=False, change=lambda source: source.replace(*closed))
+        self.fixture.call('name', '')
+        self.fixture.call('name', 'Alpha')
+        self.fixture.call('cacheReadable')
+        self.request('geocode', q='Alpha').answer(geocoded(12))
+        self.shown('Alpha, looked up again', ready=True, latitude='12')
+
+    def test_a_place_left_over_from_an_earlier_run_is_deleted(self):
+        self.started('', cache=ALPHA)
+        self.nothing_saved()
+
+    def test_a_lock_screen_without_a_place_leaves_the_shared_file(self):
+        self.started('Alpha', cache=ALPHA, locker=True, change=lambda source: source.replace('interval: 1000', 'interval: 1'))
+        self.shown('the saved place', ready=True, latitude='11')
+        self.fixture.call('name', '')
+        self.shown('nothing', ready=False, stable='')
+        self.fixture.call('name', 'Beta')
+        self.request('geocode', q='Beta')
+        self.assertEqual(json.loads(self.cache.read_text())['name'], 'Alpha')
+
     def test_another_place_keeps_the_known_one_until_it_is_found(self):
         self.started()
         self.settle('Alpha', 11, 1)
@@ -222,10 +269,10 @@ class Location(unittest.TestCase):
         self.saved('Beta', name='Beta', latitude='22', weather=None)
 
     def test_settings_that_are_read_late_keep_the_saved_place(self):
-        self.started('', cache={'name': 'Alpha', 'latitude': '11', 'longitude': '10',
-                                'weatherLastFetch': 900, 'weather': forecast(11, 1)})
+        self.started('', cache=ALPHA, loaded=False)
         self.assertFalse(self.fixture.state()['ready'])
         self.fixture.call('name', 'Alpha')
+        self.fixture.call('settingsLoaded')
         self.shown('the saved place', ready=True, latitude='11', temperature=1, busy=False)
         self.assertEqual(self.server.requests, [])
 
