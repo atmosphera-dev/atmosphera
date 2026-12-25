@@ -4,6 +4,7 @@ import Qt.labs.folderlistmodel
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/DiskUsageSnapshot.js" as DiskUsage
 import "../../Helpers/SensorReadings.js" as SensorReadings
 import "../../Helpers/SystemStatValues.js" as StatValues
 import qs.Commons
@@ -55,11 +56,13 @@ Singleton {
   property real swapGb: 0
   property real swapPercent: 0
   property real swapTotalGb: 0
-  property var diskPercents: ({})
-  property var diskAvailPercents: ({}) // available disk space in percent
-  property var diskUsedGb: ({}) // Used space in GB per mount point
-  property var diskAvailableGb: ({}) // available space in GB per mount point
-  property var diskSizeGb: ({}) // Total size in GB per mount point
+  // One disk sample. Read several of its values from one captured snapshot.
+  property var diskSnapshot: DiskUsage.empty()
+  readonly property var diskPercents: diskSnapshot.percents
+  readonly property var diskAvailPercents: diskSnapshot.availPercents // available disk space in percent
+  readonly property var diskUsedGb: diskSnapshot.usedGb // Used space in GB per mount point
+  readonly property var diskAvailableGb: diskSnapshot.availableGb // available space in GB per mount point
+  readonly property var diskSizeGb: diskSnapshot.sizeGb // Total size in GB per mount point
   property real rxSpeed: 0
   property real txSpeed: 0
   property real zfsArcSizeKb: 0 // ZFS ARC cache size in KB
@@ -84,7 +87,7 @@ Singleton {
   property var cpuTempHistory: new Array(cpuHistoryLength).fill(40)  // Reasonable default temp
   property var gpuTempHistory: new Array(gpuHistoryLength).fill(40)  // Reasonable default temp
   property var memHistory: new Array(memHistoryLength).fill(0)
-  property var diskHistories: ({}) // Keyed by mount path, initialized on first update
+  readonly property var diskHistories: diskSnapshot.histories // Keyed by mount path, initialized on first update
   property var rxSpeedHistory: new Array(networkHistoryLength).fill(0)
   property var txSpeedHistory: new Array(networkHistoryLength).fill(0)
 
@@ -141,19 +144,6 @@ Singleton {
     if (h.length > memHistoryLength)
       h.shift();
     memHistory = h;
-  }
-
-  function pushDiskHistory() {
-    let newHistories = {};
-    for (let path in diskPercents) {
-      // Pre-fill with zeros if this is a new path
-      let h = diskHistories[path] ? diskHistories[path].slice() : new Array(diskHistoryLength).fill(0);
-      h.push(diskPercents[path]);
-      if (h.length > diskHistoryLength)
-        h.shift();
-      newHistories[path] = h;
-    }
-    diskHistories = newHistories;
   }
 
   function pushNetworkHistory() {
@@ -315,16 +305,8 @@ Singleton {
       // Trigger initial reads
       zfsArcStatsFile.reload();
       loadAvgFile.reload();
-
-      // Start persistent disk shell
-      if (!dfShell.running) {
-        dfShell.running = true;
-      }
     } else {
-      // Stop persistent disk shell
-      if (dfShell.running) {
-        dfShell.running = false;
-      }
+      diskSampler.stop();
     }
   }
 
@@ -416,11 +398,7 @@ Singleton {
     repeat: true
     running: root.shouldRun
     triggeredOnStart: true
-    onTriggered: {
-      if (dfShell.running) {
-        dfShell.write("df --output=target,pcent,used,size,avail --block-size=1 -x efivarfs 2>/dev/null; echo '@@DF_END@@'\n");
-      }
-    }
+    onTriggered: diskSampler.refresh()
   }
 
   // Timer for network speeds
@@ -498,62 +476,28 @@ Singleton {
   }
 
   // --------------------------------------------
-  // Persistent shell for disk usage queries (avoids fork+exec of large Quickshell process every poll)
-  // Uses 'df' aka 'disk free'
-  // "-x efivarfs" skips efivarfs mountpoints, for which the `statfs` syscall may cause system-wide stuttering
-  // --block-size=1 gives us bytes for precise GB calculation
-  // Timer writes commands to stdin; SplitParser reads output delimited by @@DF_END@@
-  Process {
-    id: dfShell
-    command: ["sh"]
-    stdinEnabled: true
-    running: false
+  // Disk usage, read by one worker for as long as something shows it
+  DiskUsageSampler {
+    id: diskSampler
+    command: ["python3", "-B", Quickshell.shellDir + "/Scripts/python/src/system/disk-usage.py"]
+    onSampled: reply => root.useDiskSample(reply)
+    onFailed: error => Logger.w("SystemStat", "Could not read disk usage:", error)
+  }
 
-    onRunningChanged: {
-      if (!running && root.shouldRun) {
-        // Restart if it died unexpectedly while we still need it
-        Logger.w("SystemStat", "Disk shell exited unexpectedly, restarting");
-        Qt.callLater(() => {
-          dfShell.running = true;
-        });
-      }
-    }
+  property string _unreadableDisks: ""
 
-    stdout: SplitParser {
-      splitMarker: "@@DF_END@@"
-      onRead: data => {
-        const lines = data.trim().split('\n');
-        const newPercents = {};
-        const newAvailPercents = {};
-        const newUsedGb = {};
-        const newSizeGb = {};
-        const newAvailableGb = {};
-        const bytesPerGb = 1000 * 1000 * 1000;
-        // Start from line 1 (skip header)
-        for (var i = 1; i < lines.length; i++) {
-          const parts = lines[i].trim().split(/\s+/);
-          if (parts.length >= 5) {
-            const target = parts[0];
-            const percent = parseInt(parts[1].replace(/[^0-9]/g, '')) || 0;
-            const usedBytes = parseFloat(parts[2]) || 0;
-            const sizeBytes = parseFloat(parts[3]) || 0;
-            const availBytes = parseFloat(parts[4]) || 0;
-            const availPercent = sizeBytes > 0 ? (availBytes / sizeBytes) * 100 : 0;
-            newPercents[target] = percent;
-            newAvailPercents[target] = Math.round(availPercent);
-            newUsedGb[target] = usedBytes / bytesPerGb;
-            newSizeGb[target] = sizeBytes / bytesPerGb;
-            newAvailableGb[target] = availBytes / bytesPerGb;
-          }
-        }
-        root.diskPercents = newPercents;
-        root.diskAvailPercents = newAvailPercents;
-        root.diskUsedGb = newUsedGb;
-        root.diskSizeGb = newSizeGb;
-        root.diskAvailableGb = newAvailableGb;
-        root.pushDiskHistory();
-      }
+  function useDiskSample(reply) {
+    const snapshot = DiskUsage.next(root.diskSnapshot, reply.mounts, root.diskHistoryLength);
+    if (!snapshot) {
+      Logger.w("SystemStat", "Could not read disk usage: unexpected answer");
+      return;
     }
+    root.diskSnapshot = snapshot;
+    // The same mounts tend to fail every time; report a change only.
+    const unreadable = (reply.failed || []).join(", ");
+    if (unreadable !== root._unreadableDisks && unreadable !== "")
+      Logger.w("SystemStat", "Skipped mounts without disk usage:", unreadable);
+    root._unreadableDisks = unreadable;
   }
 
   // One-shot inventory of all hwmon temp/fan inputs (labels, crit, max).
@@ -1407,12 +1351,13 @@ Singleton {
                              available = false,
                              padding = false
 } = {}) {
+    const disks = root.diskSnapshot;
     if (percent) {
-      const raw = available ? root.diskAvailPercents[diskPath] : root.diskPercents[diskPath];
+      const raw = available ? disks.availPercents[diskPath] : disks.percents[diskPath];
       return formatPercentageDisplay(raw, padding);
     } else {
-      const rawGb = available ? root.diskAvailableGb[diskPath] : root.diskUsedGb[diskPath];
-      const maxGb = padding ? root.diskSizeGb[diskPath] : null;
+      const rawGb = available ? disks.availableGb[diskPath] : disks.usedGb[diskPath];
+      const maxGb = padding ? disks.sizeGb[diskPath] : null;
       return formatGigabytesDisplay(rawGb, maxGb);
     }
   }

@@ -1,5 +1,5 @@
 """SystemStatService and HardwareHealthService over controlled sensor files."""
-from service_fixture import service_fixture, singleton
+from service_fixture import ROOT, service_fixture, singleton
 
 
 THRESHOLDS = ('cpu', 'temp', 'gpu', 'mem', 'swap', 'disk', 'diskAvail')
@@ -27,6 +27,8 @@ def system_stats(test):
     context = service_fixture('system-stats')
     fixture = context.__enter__()
     test.addCleanup(context.__exit__, None, None, None)
+    if (ROOT / 'Services/System/DiskUsageSampler.qml').exists():
+        fixture.copy('Services/System/DiskUsageSampler.qml')
     fixture.copy('Services/System/SystemStatService.qml', 'Services/Hardware/HardwareHealthService.qml',
                  'Scripts/python/src/hardware/thermal-history-logger.py')
     fixture.write('Commons/Settings.qml', singleton(SETTINGS, 'import QtQuick\nimport Quickshell'))
