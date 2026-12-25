@@ -67,15 +67,12 @@ let
         /Assets/Screenshots
         /Scripts/dev
         /nix
-        /LICENSE
         /README.md
         /flake.nix
         /flake.lock
         /shell.nix
         /lefthook.yml
         /CLAUDE.md
-        /CREDITS.md
-        /THIRD-PARTY-NOTICES.md
       ]);
   };
 

@@ -24,6 +24,7 @@ from workspace_guard import require_disk_backed_paths
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = Path(os.environ.get('NIX_SOURCE', ROOT)).resolve()
 FIXTURE = ROOT / 'Scripts/dev/fixtures/nix-service-units.nix'
+DOCUMENTS = ('LICENSE', 'CREDITS.md', 'THIRD-PARTY-NOTICES.md')
 # The parts of Nixpkgs' setup functions that the recipe uses.
 STDENV = r'''
 substituteInPlace() {
@@ -106,6 +107,15 @@ class NixPackage(unittest.TestCase):
                 self.assertEqual(unit['Type'], 'exec')
                 self.assertEqual(unit['ExecStart'], str(self.package / 'bin/atmosphera'))
                 self.assertEqual(unit['Restart'], 'on-failure')
+
+    def test_license_credits_and_notices_are_installed(self):
+        payload = self.package / 'share/atmosphera'
+        for name in DOCUMENTS:
+            with self.subTest(document=name):
+                self.assertTrue((payload / name).is_file(), f'{name} is not installed')
+                self.assertEqual((payload / name).read_bytes(), (SOURCE / name).read_bytes())
+                for target in re.findall(r'\]\((?!https?:|#|mailto:)([^)]+)\)', (payload / name).read_text()):
+                    self.assertTrue((payload / target).exists(), f'{name} refers to {target}')
 
 
 if __name__ == '__main__':
