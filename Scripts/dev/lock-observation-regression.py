@@ -92,6 +92,8 @@ ShellRoot {
           const own = [true, "engaged", true, false, false], fading = [false, "engaged", true, false, false], elsewhere = [false, "unlocked", false, false, false];
           sequence.equal("a lost hint does not end a lock, an unlock does", [hold(hinted), hold(hinted, lost), hold(hinted, lost, open)], [true, true, false]);
           sequence.equal("nor does losing our own confirmation", [hold(own, fading), hold(own, fading, lost)], [true, false]);
+          const early = [true, "engaged", true, true, false], both = [true, "engaged", true, true, true], stale = [false, "engaged", true, true, false];
+          sequence.equal("a false hint from before our own lock does not end it, one after a true hint does", [hold(early, stale), hold(early, both, stale)], [true, false]);
           const over = Object.assign(facts(...lost), {sessionEnded: true});
           sequence.equal("the end of the session ends it too", Lock.holdAfter(Lock.holdAfter(Lock.noHold(), Lock.project(facts(...hinted))), Lock.project(over)).held, false);
           const other = Object.assign(facts(...lost), {session: "4"});
@@ -249,6 +251,9 @@ def drive(work):
         expect('a lock under way is not reported as unlocked', seen=['unknown', 'none'])
         shell.fixture('owner', dict(state='engaged(real)', secure=True))
         expect('a confirmed lock is reported without the hint', seen=['locked', 'managed'], unlocks=3, **locked)
+        shell.fixture('owner', dict(state='engaged(real)', secure=False))
+        expect('an older false hint does not end it', hint=False, **locked)
+        shell.fixture('owner', dict(state='engaged(real)', secure=True))
         shell.fixture('preview', True)
         shell.fixture('preview', False)
         expect('closing a preview keeps the lock', **locked)

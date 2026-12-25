@@ -33,13 +33,17 @@ function hintQualified(isNiriSession, observedSession) {
 // end, so the hold lasts until something that saw the lock reports an unlock or
 // the session itself is over.
 function noHold() {
-    return {held: false, managed: false, session: ""};
+    return {held: false, managed: false, hinted: false, session: ""};
 }
 
 function holdAfter(previous, seen) {
+    var hintUsable = seen.hintQualified && seen.hintAvailable;
     if (seen.active)
-        return {held: true, managed: previous.managed || seen.managedConfirmed, session: seen.session};
-    var hintEnded = seen.hintQualified && seen.hintAvailable;
+        return {held: true, managed: previous.managed || seen.managedConfirmed, session: seen.session,
+                hinted: previous.hinted && previous.session === seen.session || hintUsable && seen.hintValue === true};
+    // Our own lock can be confirmed before its hint arrives: a false one from
+    // before the lock says nothing about it.
+    var hintEnded = hintUsable && previous.hinted;
     var ownLockEnded = previous.managed && seen.managedState === "unlocked";
     // A hint is evidence on niri and for its own session only.
     var hintVoid = !previous.managed && (!seen.hintQualified || seen.session !== previous.session);
