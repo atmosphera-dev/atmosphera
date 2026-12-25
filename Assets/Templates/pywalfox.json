@@ -1,5 +1,5 @@
 {
-  "wallpaper": "{{image}}",
+  "wallpaper": {{image | json}},
   "alpha": "100",
   "colors": {
     "color0": "{{colors.surface.dark.hex}}",
