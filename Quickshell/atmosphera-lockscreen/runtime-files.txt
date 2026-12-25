@@ -47,6 +47,7 @@ Helpers/LogindLockObservation.js
 Helpers/OwnedProcess.js
 Helpers/OwnedProcessChild.qml
 Helpers/PortalPaths.js
+Helpers/PowerProfileChoices.js
 Helpers/QtObj2JS.js
 Helpers/SettingsDefaults.js
 Helpers/SettingsDraftEditor.js
@@ -111,6 +112,7 @@ Services/Networking/NmState.qml
 Services/Plugins/PluginContract.js
 Services/Plugins/PluginEntryProperties.qml
 Services/Plugins/PluginShellRequests.js
+Services/Power/PowerProfileProvider.qml
 Services/Power/PowerProfileService.qml
 Services/System/HostService.qml
 Services/System/ProgramCheckerService.qml
