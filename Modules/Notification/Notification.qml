@@ -337,8 +337,12 @@ Variants {
             Connections {
               target: NotificationService
               function onPopupRenewed(id) {
-                if (id === card.notificationId && card.isExpiring)
-                  card.triggerEntryAnimation();
+                if (id !== card.notificationId || !card.isExpiring)
+                  return;
+                card.triggerEntryAnimation();
+                // Its time runs anew. Only a pointer that is still there holds it.
+                if (cardHover.hovered)
+                  card.followPointer(true);
               }
             }
 
@@ -358,11 +362,13 @@ Variants {
             function expire() {
               if (isRemoving)
                 return;
-              isExpiring = true;
               animateOut();
+              isExpiring = true;
             }
 
+            // Closes the card for good, also one that was already expiring.
             function animateOut() {
+              isExpiring = false;
               if (isRemoving)
                 return;
               animInDelayTimer.stop();
@@ -398,6 +404,17 @@ Variants {
               } else {
                 swipeOffset = 0;
                 swipeOffsetY = 0;
+              }
+            }
+
+            // The time stands still while the pointer is on the card.
+            function followPointer(hovered) {
+              isHovered = hovered;
+              if (hovered) {
+                resumeTimer.stop();
+                NotificationService.pauseTimeout(notificationId);
+              } else {
+                resumeTimer.start();
               }
             }
 
@@ -487,15 +504,8 @@ Variants {
               anchors.margins: notifWindow.shadowPadding
 
               HoverHandler {
-                onHoveredChanged: {
-                  isHovered = hovered;
-                  if (isHovered) {
-                    resumeTimer.stop();
-                    NotificationService.pauseTimeout(notificationId);
-                  } else {
-                    resumeTimer.start();
-                  }
-                }
+                id: cardHover
+                onHoveredChanged: card.followPointer(hovered)
               }
 
               Timer {
