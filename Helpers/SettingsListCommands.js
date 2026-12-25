@@ -1,4 +1,5 @@
 .pragma library
+.import "SettingsEditQueue.js" as EditQueue
 
 // Display DTOs and command envelopes only. Selection, raw row mapping, edits,
 // validation and persistent intent belong to ConfigStore.editRecordList.
@@ -133,7 +134,10 @@ function settled(info) {
                 || (info.latestInput.length === info.workerCovered.length && info.latestInput <= info.workerCovered));
 }
 
-function create(store, path, listAddress, additionalLists, captureOptions, later) {
+// With a queue, an editor can also be captured while an earlier input of its lists
+// is on its way. It then shows the published rows, waits for that input, and moves
+// its edits onto the new rows. If those rows were not kept, it is a conflict.
+function create(store, path, listAddress, additionalLists, captureOptions, later, queue) {
     if (!store.ready || (additionalLists !== undefined && !Array.isArray(additionalLists)))
         return null;
     function optionsValid(options) {
@@ -153,29 +157,38 @@ function create(store, path, listAddress, additionalLists, captureOptions, later
             if (!id)
                 return null;
             var info = store.info(selected.path);
-            if (!info.declared || !settled(info))
+            if (!info.declared || (!queue && !settled(info)))
                 return null;
             var target = {policyId: id, path: selected.path.slice(), address: copy(selected.listAddress),
-                          ensure: selected.ensure === true, captured: info};
-            if (display(store, target) === null)
+                          ensure: selected.ensure === true, captured: info, issued: "", shown: 0, grown: 0, lost: false};
+            var shownRows = display(store, target);
+            if (shownRows === null)
                 return null;
+            target.shown = shownRows.length;
             targets.push(target);
         }
     } catch (error) { return null; }
     var closed = false;
     var busy = false;
     var conflicted = false;
+    var disturbed = [];
+    var inTurn = false;
+    var paths = targets.map(function (target) { return target.path; });
+    var waiting = !!queue && queue.pending(paths);
     var editor;
     function failed(code, callback) {
-        later(function () {
-            if (typeof callback === "function")
-                callback({status: "failed", refreshState: "not_refreshed", error: {code: code}});
-        });
+        if (inTurn && closed)
+            queue.unheard(code);
+        else
+            later(function () {
+                if (typeof callback === "function")
+                    callback({status: "failed", refreshState: "not_refreshed", error: {code: code}});
+            });
         return false;
     }
     function current(target) {
         var info = store.info(target.path);
-        return settled(info) && info.pathGeneration === target.captured.pathGeneration
+        return !target.lost && settled(info) && info.pathGeneration === target.captured.pathGeneration
                 && info.publicationGeneration === target.captured.publicationGeneration;
     }
     function registeredEndpoint(endpoint) {
@@ -187,6 +200,91 @@ function create(store, path, listAddress, additionalLists, captureOptions, later
     function selectedEndpoint(endpoint) {
         var target = registeredEndpoint(endpoint);
         return target && target.captured.publicationGeneration === endpoint.generation ? target : null;
+    }
+    function copyKey(target) {
+        return JSON.stringify(target.path) + addressIdentity(target.address);
+    }
+    function copyKeys(from, to) {
+        return copyKey(from) + ">" + copyKey(to);
+    }
+    // The input this editor was captured behind has settled. Its rows are taken
+    // over only when every change since came from edits that kept them.
+    function rebase(ready) {
+        waiting = false;
+        var copies = [];
+        targets.forEach(function (target) {
+            var now = store.info(target.path);
+            var made = queue.rowsKept(target.path, target.captured.contentRevision, now.contentRevision);
+            var rows = made ? display(store, target) : null;
+            target.lost = !ready || !rows || rows.length < target.shown;
+            if (target.lost)
+                return;
+            copies = copies.concat(made);
+            target.issued = target.captured.publicationGeneration;
+            target.grown = rows.length - target.shown;
+            target.captured = now;
+        });
+        conflicted = targets[0].lost;
+        if (conflicted)
+            return;
+        editor.copies = copies;
+        editor.generation = targets[0].captured.publicationGeneration;
+        // The rows that were shown, with their newest content. Rows added since
+        // stay out, so that an index means the same before and after.
+        editor.initialValue = display(store, targets[0]).slice(0, targets[0].shown);
+    }
+    // For an edit that is worked out from the rows at its turn.
+    function recapture() {
+        targets.forEach(function (target) {
+            var rows = display(store, target);
+            if (rows === null)
+                throw new Error("list-edit-conflict");
+            target.captured = store.info(target.path);
+            target.issued = "";
+            target.lost = false;
+            target.shown = rows.length;
+            target.grown = 0;
+        });
+        conflicted = false;
+        editor.generation = targets[0].captured.publicationGeneration;
+        editor.initialValue = display(store, targets[0]);
+    }
+    // Endpoints handed out before the wait carry the generation of that time.
+    function onNewRows(commands) {
+        if (!targets.some(function (target) { return target.issued !== ""; }))
+            return commands;
+        commands.forEach(function (edit) {
+            [edit.from, edit.to, edit.at].forEach(function (value) {
+                var target = registeredEndpoint(value);
+                if (target && target.issued !== "" && value.generation === target.issued)
+                    value.generation = target.captured.publicationGeneration;
+            });
+        });
+        return EditQueue.moveEdits(commands, targets, function (value) {
+            return value === undefined ? 0 : targets.indexOf(registeredEndpoint(value));
+        }, function (from, to) {
+            return editor.copies.indexOf(copyKeys(targets[from], targets[to])) !== -1;
+        });
+    }
+    function stepsMade(active, submitted, commands) {
+        var steps = [];
+        active.forEach(function (target, index) {
+            var now = store.info(target.path);
+            var from = submitted[index].contentRevision;
+            var known = steps.some(function (step) { return JSON.stringify(step.path) === JSON.stringify(target.path); });
+            if (known || from === now.contentRevision || !settled(now) || now.pathGeneration !== submitted[index].pathGeneration)
+                return;
+            steps.push({
+                path: target.path, from: from, to: now.contentRevision,
+                kept: !targets.some(function (other, at) {
+                    return disturbed[at] && JSON.stringify(other.path) === JSON.stringify(target.path);
+                }),
+                copies: commands.filter(function (edit) { return edit.op === "copy"; }).map(function (edit) {
+                    return copyKeys(registeredEndpoint(edit.from), registeredEndpoint(edit.to));
+                })
+            });
+        });
+        return steps;
     }
     function endpoint(targetIndex, ensure) {
         var target = targets[targetIndex === undefined ? 0 : targetIndex];
@@ -202,6 +300,8 @@ function create(store, path, listAddress, additionalLists, captureOptions, later
     // row mapping, schema admission and all actual edits stay on the worker.
     function validateRanges(commands) {
         var lengths = targets.map(function (target) { return display(store, target).length; });
+        // Adding at the end leaves every row at its index, and so does a copy.
+        disturbed = targets.map(function () { return false; });
         function index(value, size, insertion) {
             if (!Number.isSafeInteger(value) || value < 0 || value > size || (!insertion && value === size))
                 throw new Error("list-edit-operation");
@@ -219,6 +319,8 @@ function create(store, path, listAddress, additionalLists, captureOptions, later
                 }
                 index(edit.from.index, lengths[from], false);
                 index(edit.to.index, lengths[to] - (from === to ? 1 : 0), true);
+                disturbed[from] = true;
+                disturbed[to] = disturbed[to] || edit.to.index < lengths[to];
                 lengths[from]--;
                 lengths[to]++;
                 return;
@@ -229,15 +331,22 @@ function create(store, path, listAddress, additionalLists, captureOptions, later
             if (["set", "unset", "remove", "insert", "move"].indexOf(edit.op) === -1)
                 throw new Error("list-edit-operation");
             index(selected, lengths[target], edit.op === "insert");
+            if (edit.op === "remove" || edit.op === "move" || (edit.op === "insert" && selected < lengths[target]))
+                disturbed[target] = true;
             if (edit.op === "insert") lengths[target]++;
             else if (edit.op === "remove") lengths[target]--;
             else if (edit.op === "move") index(edit.to, lengths[target], false);
             else if (typeof edit.field !== "string" || !edit.field.length) throw new Error("list-edit-operation");
+            // This field holds the lists of one monitor, whose rows are now others.
+            else if (edit.field === "widgets") disturbed[target] = true;
         });
     }
     editor = {
         initialValue: display(store, targets[0]),
         generation: targets[0].captured.publicationGeneration,
+        // Captured behind another input, and nothing of its own admitted yet.
+        waited: waiting,
+        copies: [],
         target: endpoint,
         endpoint: function (index, targetIndex, ensure) {
             var value = endpoint(targetIndex, ensure);
@@ -246,19 +355,60 @@ function create(store, path, listAddress, additionalLists, captureOptions, later
             value.index = index;
             return value;
         },
-        submit: function (edits, callback) {
-            if (closed || busy)
+        // edits: an array for the rows this editor shows, or a function that gets
+        // the rows at its turn and returns the edits for them (null: conflict,
+        // empty: nothing to change). stillMeant(rows) can refuse at that turn too.
+        // Returns whether the edit was taken; its result always comes later.
+        submit: function (edits, callback, stillMeant) {
+            if (!inTurn && (closed || busy))
                 return failed(closed ? "list-editor-closed" : "list-editor-busy", callback);
-            if (conflicted || !current(targets[0])) {
+            var composed = typeof edits === "function";
+            if (!inTurn && (waiting || (composed && queue && queue.pending(paths)))) {
+                var owned = edits;
+                if (!composed) {
+                    try { owned = store.copyValue(edits); }
+                    catch (error) { return failed("list-edit-operation", callback); }
+                }
+                busy = true;
+                queue.whenSettled(paths, function (ready) {
+                    busy = false;
+                    inTurn = true;
+                    try {
+                        if (ready)
+                            editor.submit(owned, callback, stillMeant);
+                        else
+                            failed("settings-owner", callback);
+                    } finally { inTurn = false; }
+                });
+                return true;
+            }
+            if (composed) {
+                try {
+                    recapture();
+                    edits = edits(editor.initialValue);
+                    if (!edits)
+                        throw new Error("list-edit-conflict");
+                } catch (error) { return failed(error.message === "list-edit-conflict" ? "list-edit-conflict" : "list-edit-input", callback); }
+                if (edits.length === 0) {
+                    later(function () {
+                        if (typeof callback === "function")
+                            callback({status: "unchanged", refreshState: "current"});
+                    });
+                    return false;
+                }
+            } else if (conflicted || !current(targets[0])) {
                 conflicted = true;
                 return failed("list-edit-conflict", callback);
             }
+            if (typeof stillMeant === "function" && !stillMeant(editor.initialValue))
+                return failed("list-edit-conflict", callback);
             var commands;
             var active = [targets[0]];
             try {
                 commands = store.copyValue(edits);
                 if (!Array.isArray(commands) || commands.length === 0)
                     throw new Error("list-edit-operation");
+                commands = onNewRows(commands);
                 commands.forEach(function (edit) {
                     var endpoints = edit.op === "transfer" || edit.op === "copy" ? [edit.from, edit.to] : edit.at ? [edit.at] : [];
                     endpoints.forEach(function (value) {
@@ -273,7 +423,9 @@ function create(store, path, listAddress, additionalLists, captureOptions, later
                     });
                 });
             } catch (error) { return failed(error.message === "list-edit-conflict" ? "list-edit-conflict" : "list-edit-operation", callback); }
-            if (!active.every(current)) {
+            var activePaths = active.map(function (target) { return target.path; });
+            // An edit that was asked for earlier still goes first, and changes the rows.
+            if (!active.every(current) || (!inTurn && queue && queue.askedFor(activePaths))) {
                 conflicted = true;
                 return failed("list-edit-conflict", callback);
             }
@@ -287,8 +439,13 @@ function create(store, path, listAddress, additionalLists, captureOptions, later
                     ensure: targets[0].ensure, edits: commands
                 }, function (result) {
                     busy = false;
-                    if (closed)
+                    if (queue)
+                        queue.finished(activePaths, result.status === "admitted" ? stepsMade(active, submitted, commands) : []);
+                    if (closed) {
+                        if (queue && result.status !== "admitted")
+                            queue.unheard(result.error?.code || "list-edit-operation");
                         return;
+                    }
                     var fresh = result.status === "admitted" && active.every(function (target, index) {
                         var now = store.info(target.path);
                         return settled(now) && now.pathGeneration === submitted[index].pathGeneration
@@ -298,9 +455,14 @@ function create(store, path, listAddress, additionalLists, captureOptions, later
                         conflicted = !fresh;
                         if (fresh) {
                             targets.forEach(function (target) {
-                                if (active.some(function (selected) { return JSON.stringify(selected.path) === JSON.stringify(target.path); }))
+                                if (active.some(function (selected) { return JSON.stringify(selected.path) === JSON.stringify(target.path); })) {
                                     target.captured = store.info(target.path);
+                                    target.issued = "";
+                                    target.grown = 0;
+                                }
                             });
+                            editor.waited = false;
+                            editor.copies = [];
                             editor.generation = targets[0].captured.publicationGeneration;
                             editor.initialValue = display(store, targets[0]);
                         }
@@ -327,6 +489,8 @@ function create(store, path, listAddress, additionalLists, captureOptions, later
                         }));
                 });
                 submitted = active.map(function (target) { return store.info(target.path); });
+                if (queue)
+                    queue.started(activePaths);
             } catch (error) {
                 busy = false;
                 var code = String(error).match(/configqml: ([a-z-]+)/);
@@ -336,5 +500,7 @@ function create(store, path, listAddress, additionalLists, captureOptions, later
         },
         detach: function () { closed = true; }
     };
+    if (waiting)
+        queue.whenSettled(paths, rebase);
     return editor;
 }

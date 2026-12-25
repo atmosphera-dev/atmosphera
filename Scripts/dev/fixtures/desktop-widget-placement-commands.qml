@@ -129,7 +129,7 @@ PanelWindow {
   }
   function settled() {
     const session = Settings.createRecordListEditor(["desktopWidgets", "monitorWidgets"], []);
-    if (!session)
+    if (!session || session.waited)
       return false;
     session.detach();
     return true;

@@ -671,6 +671,8 @@ Singleton {
             return;
           }
           Settings.saveSelected([ownerPath], callback);
+        }, function () {
+          return route() === capturedRoute;
         });
       },
       detach: function () {

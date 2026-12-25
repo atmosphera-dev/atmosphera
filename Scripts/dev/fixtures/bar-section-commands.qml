@@ -5,9 +5,9 @@ import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Modules.Panels.Settings.Tabs.Bar as Bar
 import qs.Services.UI
 import qs.Widgets
-import qs.Modules.Panels.Settings.Tabs.Bar as Bar
 
 PanelWindow {
   id: root
@@ -24,21 +24,37 @@ PanelWindow {
   property bool exitAfterRepair: false
   readonly property bool verifyOnly: Quickshell.env("I4_VERIFY") === "1"
   readonly property var owner: ownerLoader.item
-  Loader { id: ownerLoader; active: Settings.isLoaded; visible: false; sourceComponent: Bar.BarTab {} }
-  ListModel { id: available; ListElement { key: "Clock"; name: "Clock" } }
+  Loader {
+    id: ownerLoader
+    active: Settings.isLoaded
+    visible: false
+    sourceComponent: Bar.BarTab {}
+  }
+  ListModel {
+    id: available
+    ListElement {
+      key: "Clock"
+      name: "Clock"
+    }
+  }
   ColumnLayout {
     anchors.fill: parent
     anchors.margins: 20
     NSectionEditor {
       id: left
-      sectionName: "Left"; sectionId: "left"; availableWidgets: available
+      sectionName: "Left"
+      sectionId: "left"
+      availableWidgets: available
       widgetRegistry: BarWidgetRegistry
       widgetModel: Settings.isLoaded ? Settings.data.bar.widgets.left : []
       captureWidgetInteraction: owner ? owner.captureWidgetInteraction : null
       onMoveWidget: (section, index, target) => owner._moveWidgetBetweenSections(section, index, target)
       onRemoveWidget: (section, index) => owner._removeWidgetFromSection(section, index)
       onReorderWidget: (section, from, to) => owner._reorderWidgetInSection(section, from, to)
-      captureWidgetSettings: function (section, index) { root.settingsCaptures++; return BarService.createWidgetSettingsEditor("", section, index); }
+      captureWidgetSettings: function (section, index) {
+        root.settingsCaptures++;
+        return BarService.createWidgetSettingsEditor("", section, index);
+      }
       settingsDialogComponent: Quickshell.shellDir + "/i4-bar-section-dialog.qml"
       onWidgetCommandCompleted: result => root.commandResult(result)
       onWidgetSettingsCompleted: result => root.settingsResult(result)
@@ -46,7 +62,9 @@ PanelWindow {
     }
     NSectionEditor {
       id: center
-      sectionName: "Center"; sectionId: "center"; availableWidgets: available
+      sectionName: "Center"
+      sectionId: "center"
+      availableWidgets: available
       widgetRegistry: BarWidgetRegistry
       widgetModel: Settings.isLoaded ? Settings.data.bar.widgets.center : []
       captureWidgetInteraction: owner ? owner.captureWidgetInteraction : null
@@ -57,7 +75,9 @@ PanelWindow {
     }
     NSectionEditor {
       id: right
-      sectionName: "Right"; sectionId: "right"; availableWidgets: available
+      sectionName: "Right"
+      sectionId: "right"
+      availableWidgets: available
       widgetRegistry: BarWidgetRegistry
       widgetModel: Settings.isLoaded ? Settings.data.bar.widgets.right : []
       captureWidgetInteraction: owner ? owner.captureWidgetInteraction : null
@@ -67,7 +87,10 @@ PanelWindow {
       onWidgetCommandCompleted: result => root.commandResult(result)
     }
   }
-  function check(ok, name) { if (!ok) throw new Error("I4_BAR_SECTION_ASSERT: " + name); }
+  function check(ok, name) {
+    if (!ok)
+      throw new Error("I4_BAR_SECTION_ASSERT: " + name);
+  }
   FileView {
     path: Quickshell.env("I4_ICON_DATA")
     onLoaded: {
@@ -76,22 +99,77 @@ PanelWindow {
       root.begin();
     }
   }
-  function fail(error) { console.error(String(error)); if(faultBlocked&&!faultProcess.running){exitAfterRepair=true;fault("repair");return;} Qt.exit(2); }
-  function rows() { return [{id: "Volume", tag: "first", opaque: {keep: true}}, {id: "Volume", tag: "second", opaque: {keep: true}}]; }
+  function fail(error) {
+    console.error(String(error));
+    if (faultBlocked && !faultProcess.running) {
+      exitAfterRepair = true;
+      fault("repair");
+      return;
+    }
+    Qt.exit(2);
+  }
+  function rows() {
+    return [
+          {
+            id: "Volume",
+            tag: "first",
+            opaque: {
+              keep: true
+            }
+          },
+          {
+            id: "Volume",
+            tag: "second",
+            opaque: {
+              keep: true
+            }
+          }
+        ];
+  }
   function seed() {
     Settings.data.bar.widgets.left = rows();
-    Settings.data.bar.widgets.center = [{id: "Clock", tag: "destination"}];
+    Settings.data.bar.widgets.center = [
+          {
+            id: "Clock",
+            tag: "destination"
+          }
+        ];
     Settings.data.bar.widgets.right = [];
   }
-  function later(callback) {check(continuation===null,"one fixture continuation");continuation=callback;readyWait.start();}
+  function later(callback) {
+    check(continuation === null, "one fixture continuation");
+    continuation = callback;
+    readyWait.start();
+  }
   Timer {
-    id:readyWait;interval:20;repeat:true
-    onTriggered:{try{
-      if(!root.owner)return;
-      var probes=["left","center","right"].map(function(section){return Settings.createRecordListEditor(["bar","widgets",section],[]);});
-      var ready=probes.every(function(probe){return !!probe;});probes.forEach(function(probe){if(probe)probe.detach();});
-      if(!ready)return;stop();var next=root.continuation;root.continuation=null;next();
-    }catch(error){stop();root.fail(error);}}
+    id: readyWait
+    interval: 20
+    repeat: true
+    onTriggered: {
+      try {
+        if (!root.owner)
+          return;
+        var probes = ["left", "center", "right"].map(function (section) {
+          return Settings.createRecordListEditor(["bar", "widgets", section], []);
+        });
+        var ready = probes.every(function (probe) {
+          return !!probe && !probe.waited;
+        });
+        probes.forEach(function (probe) {
+          if (probe)
+            probe.detach();
+        });
+        if (!ready)
+          return;
+        stop();
+        var next = root.continuation;
+        root.continuation = null;
+        next();
+      } catch (error) {
+        stop();
+        root.fail(error);
+      }
+    }
   }
   function openLeft(action) {
     check(left.openWidgetMenu(0) && left.widgetMenuVisible, "real menu opened");
@@ -101,10 +179,19 @@ PanelWindow {
     id: capture
     command: ["timeout", "10", "grim", Quickshell.env("I4_BAR_SECTION_CAPTURE")]
     onExited: (code, status) => {
-      try { root.check(code === 0, "guest menu capture"); root.completeFirstMenu(); } catch (error) { root.fail(error); }
+      try {
+        root.check(code === 0, "guest menu capture");
+        root.completeFirstMenu();
+      } catch (error) {
+        root.fail(error);
+      }
     }
   }
-  Timer { id: captureDelay; interval: 100; onTriggered: capture.running = true }
+  Timer {
+    id: captureDelay
+    interval: 100
+    onTriggered: capture.running = true
+  }
   function completeFirstMenu() {
     var original = rows();
     Settings.data.bar.widgets.left = [original[1], original[0]];
@@ -137,12 +224,18 @@ PanelWindow {
             invalid.detach();
             seed();
             firstMenu();
-          } catch (error) { fail(error); }
+          } catch (error) {
+            fail(error);
+          }
         });
-      } catch (error) { fail(error); }
+      } catch (error) {
+        fail(error);
+      }
     });
   }
-  function refused(result) { check(result.status === "failed" && result.error.code === "list-edit-conflict", "stale captured interaction refused"); }
+  function refused(result) {
+    check(result.status === "failed" && result.error.code === "list-edit-conflict", "stale captured interaction refused");
+  }
   function commandResult(result) {
     try {
       if (stage === 1) {
@@ -152,8 +245,18 @@ PanelWindow {
         later(function () {
           stage = 2;
           check(left.openWidgetMenu(0), "ABA menu capture");
-          Settings.data.bar.widgets.center = [{id: "Clock", tag: "intervening"}];
-          Settings.data.bar.widgets.center = [{id: "Clock", tag: "destination"}];
+          Settings.data.bar.widgets.center = [
+                {
+                  id: "Clock",
+                  tag: "intervening"
+                }
+              ];
+          Settings.data.bar.widgets.center = [
+                {
+                  id: "Clock",
+                  tag: "destination"
+                }
+              ];
           check(!left.activateWidgetMenu("center"), "destination ABA admission refused");
         });
       } else if (stage === 2) {
@@ -204,7 +307,9 @@ PanelWindow {
           fault("block");
         });
       }
-    } catch (error) { fail(error); }
+    } catch (error) {
+      fail(error);
+    }
   }
   function settingsResult(result) {
     try {
@@ -221,7 +326,9 @@ PanelWindow {
       } else if (stage === 9) {
         check(result.status !== "failed" && !left.widgetSettingsDirty, "same captured Popup retry acknowledged");
       }
-    } catch (error) { fail(error); }
+    } catch (error) {
+      fail(error);
+    }
   }
   function settingsClosed() {
     if (stage !== 9)
@@ -245,7 +352,9 @@ PanelWindow {
         finalChecks();
         console.log("I4_BAR_SECTION: SAVED_PASS");
         Qt.exit(0);
-      } catch (error) { fail(error); }
+      } catch (error) {
+        fail(error);
+      }
     });
   }
   function begin() {
@@ -260,27 +369,67 @@ PanelWindow {
         return;
       }
       seed();
-      Settings.data.bar.screenOverrides = [{name: Quickshell.screens[0].name, widgets: {left: [{id: "Volume", tag: "screen-untouched"}], center: [], right: []}}];
+      Settings.data.bar.screenOverrides = [
+            {
+              name: Quickshell.screens[0].name,
+              widgets: {
+                left: [
+                  {
+                    id: "Volume",
+                    tag: "screen-untouched"
+                  }
+                ],
+                center: [],
+                right: []
+              }
+            }
+          ];
       later(function () {
-      if (typeof owner.captureWidgetInteraction === "function")
-        optionalActor();
-      else
-        firstMenu();
+        if (typeof owner.captureWidgetInteraction === "function")
+          optionalActor();
+        else
+          firstMenu();
       });
-    } catch (error) { fail(error); }
+    } catch (error) {
+      fail(error);
+    }
   }
-  Connections { target: Settings; function onSettingsLoaded() { root.begin(); } }
-  function fault(mode){faultProcess.command=["python3","-B",Quickshell.env("I5_DESKTOP_FAULT"),Quickshell.env("ATMOSPHERA_CONFIG_DIR"),mode];faultProcess.running=true;}
+  Connections {
+    target: Settings
+    function onSettingsLoaded() {
+      root.begin();
+    }
+  }
+  function fault(mode) {
+    faultProcess.command = ["python3", "-B", Quickshell.env("I5_DESKTOP_FAULT"), Quickshell.env("ATMOSPHERA_CONFIG_DIR"), mode];
+    faultProcess.running = true;
+  }
   Process {
-    id:faultProcess
-    onExited:code=>{try{
-      root.check(code===0,"private real-IO fault prerequisite");
-      root.faultBlocked=command[command.length-1]==="block";
-      if(root.exitAfterRepair){Qt.exit(2);return;}
-      if(root.faultBlocked){left.openWidgetSettings(0,Settings.data.bar.widgets.left[0]);root.check(root.settingsCaptures===1,"settings owner captured before component creation");}
-      else{root.stage=9;left.saveWidgetSettings();}
-    }catch(error){root.fail(error);}}
+    id: faultProcess
+    onExited: code => {
+      try {
+        root.check(code === 0, "private real-IO fault prerequisite");
+        root.faultBlocked = command[command.length - 1] === "block";
+        if (root.exitAfterRepair) {
+          Qt.exit(2);
+          return;
+        }
+        if (root.faultBlocked) {
+          left.openWidgetSettings(0, Settings.data.bar.widgets.left[0]);
+          root.check(root.settingsCaptures === 1, "settings owner captured before component creation");
+        } else {
+          root.stage = 9;
+          left.saveWidgetSettings();
+        }
+      } catch (error) {
+        root.fail(error);
+      }
+    }
   }
   Component.onCompleted: begin()
-  Timer { interval: 90000; running: true; onTriggered: root.fail("bar section watchdog") }
+  Timer {
+    interval: 90000
+    running: true
+    onTriggered: root.fail("bar section watchdog")
+  }
 }

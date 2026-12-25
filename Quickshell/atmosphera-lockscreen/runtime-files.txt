@@ -64,8 +64,10 @@ Helpers/ProgramCheckRun.js
 Helpers/QtObj2JS.js
 Helpers/RadioState.js
 Helpers/RfkillQueue.js
+Helpers/ScreenOverrideEdits.js
 Helpers/SettingsDefaults.js
 Helpers/SettingsDraftEditor.js
+Helpers/SettingsEditQueue.js
 Helpers/SettingsListCommands.js
 Helpers/SettingsPresentation.js
 Helpers/ViewDemand.qml

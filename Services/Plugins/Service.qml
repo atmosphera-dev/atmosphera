@@ -1424,7 +1424,8 @@ Singleton {
 
             // Selection is captured before any delayed submit; all local targets share
             // one batch, so a missing/stale target cannot leave partial placement changes.
-            function _capturePlacementBatch(targets, onChanged) {
+            // It may wait for an earlier edit; stillMeant is asked again at its turn.
+            function _capturePlacementBatch(targets, onChanged, stillMeant) {
               if (!targets.length)
                 return null;
               var first = targets[0];
@@ -1455,7 +1456,7 @@ Singleton {
                       onChanged();
                     if (typeof callback === "function")
                       callback(result);
-                  });
+                  }, stillMeant);
                 },
                 detach: function () {
                   commands.detach();
@@ -1491,8 +1492,9 @@ Singleton {
               };
             }
 
-            function createBarWidgetInsertion(widgetId, section) {
-              section = section || "right";
+            // Where a new widget goes: the shared bar, and every monitor with its own
+            // widgets. Null when the shared bar has it already.
+            function _barInsertionTargets(widgetId, section) {
               var sections = ["left", "center", "right"];
               if (sections.indexOf(section) === -1)
                 return null;
@@ -1537,7 +1539,19 @@ Singleton {
                     ];
                 targets.push(target);
               });
-              return root._capturePlacementBatch(targets);
+              return targets;
+            }
+
+            function _samePlacementLists(first, second) {
+              const lists = targets => JSON.stringify(targets.map(target => [target.path, target.listAddress]));
+              return first !== null && second !== null && lists(first) === lists(second);
+            }
+
+            function createBarWidgetInsertion(widgetId, section) {
+              const list = section || "right";
+              const targets = root._barInsertionTargets(widgetId, list);
+              // Two quick requests must not add the widget twice.
+              return targets ? root._capturePlacementBatch(targets, null, () => root._samePlacementLists(root._barInsertionTargets(widgetId, list), targets)) : null;
             }
 
             function addWidgetToBar(widgetId, section) {

@@ -3,8 +3,10 @@ import ConfigQml 1.0
 
 import QtQuick
 import Quickshell
+import "../Helpers/ScreenOverrideEdits.js" as ScreenOverrides
 import "../Helpers/SettingsDefaults.js" as Defaults
 import "../Helpers/SettingsDraftEditor.js" as DraftEditor
+import "../Helpers/SettingsEditQueue.js" as EditQueue
 import "../Helpers/SettingsListCommands.js" as Lists
 import "../Helpers/SettingsPresentation.js" as Presentation
 import "Migrations"
@@ -36,6 +38,9 @@ Singleton {
   property var _groups: Object.create(null)
   property var _groupOrder: []
   property string _acceptedEnvironment: "none"
+  // Edits that arrive while an earlier one is still being saved have their turn
+  // here. Plain values don't need it: the store reads and orders those itself.
+  readonly property var _editQueue: EditQueue.create(owner, Lists.settled, root._later, code => Logger.w("Settings", "A change was refused after its editor was closed:", code))
 
   signal settingsLoaded
   signal settingsSaved
@@ -65,6 +70,7 @@ Singleton {
     defaultFont: Application.font.family
     fixedFont: "monospace"
     onStatusChanged: {
+      root._editQueue?.advance();
       if (ready && !root.isLoaded) {
         root.isFreshInstall = sourceStates.every(function (state) {
           return state.presence === "absent";
@@ -86,6 +92,7 @@ Singleton {
       }
     }
     onCompleted: result => {
+      root._editQueue?.advance();
       if (["save", "saveSelected", "autosave", "flush", "close", "saveGroup", "retryGroup", "apply", "overlayApply", "overlayReset", "importProfile"].indexOf(result.operation) === -1 && !(result.operation === "retainGroup" && result.status === "failed"))
         return;
       root.settingsSaveCompleted(result);
@@ -175,15 +182,14 @@ Singleton {
   function effectiveDiskEnvironment() {
     return _acceptedEnvironment;
   }
+  function _later(callback) {
+    Qt.callLater(callback);
+  }
   function createRecordListEditor(path, address, additional, options) {
-    return Lists.create(owner, path, address, additional, options, function (callback) {
-      Qt.callLater(callback);
-    });
+    return Lists.create(owner, path, address, additional, options, root._later, root._editQueue);
   }
   function createEditor(path) {
-    return DraftEditor.create(owner, path, function (callback) {
-      Qt.callLater(callback);
-    });
+    return DraftEditor.create(owner, path, root._later, root._editQueue);
   }
   function modelIsCurrent(path, model) {
     var info = owner.info(path);
@@ -378,61 +384,30 @@ Singleton {
   function getScreenOverrideEntry(screenName) {
     return _findScreenOverride(screenName);
   }
-  function setScreenOverride(screenName, field, value) {
-    if (!screenName || typeof field !== "string" || !field)
-      return false;
+  // A change to one monitor's settings, worked out from the monitors as they are at
+  // its turn. The result of a refused change is logged and passed to the callback.
+  function _editScreenOverrides(screenName, edits, callback) {
     var editor = createRecordListEditor(["bar", "screenOverrides"], []);
-    if (!editor)
-      return false;
-    var index = editor.initialValue.findIndex(function (row) {
-      return row.name === screenName;
-    });
-    var edit;
-    if (index === -1) {
-      var row = Object.create(null);
-      row.name = screenName;
-      row[field] = value;
-      edit = {
-        op: "insert",
-        index: editor.initialValue.length,
-        value: row
-      };
-    } else
-      edit = {
-        op: "set",
-        index: index,
-        field: field,
-        value: value
-      };
-    return editor.submit([edit], function () {
-      editor.detach();
-    });
-  }
-  function clearScreenOverride(screenName, field) {
-    var editor = createRecordListEditor(["bar", "screenOverrides"], []);
-    if (!editor)
-      return false;
-    var index = editor.initialValue.findIndex(function (row) {
-      return row.name === screenName;
-    });
-    if (index === -1) {
-      editor.detach();
+    if (!editor) {
+      Logger.w("Settings", "Bar settings of", screenName, "can't be changed before the settings are loaded");
       return false;
     }
-    var remaining = Object.keys(editor.initialValue[index]).filter(function (key) {
-      return key !== field && key !== "name";
-    });
-    var edit = !field || remaining.length === 0 ? {
-                                                    op: "remove",
-                                                    index: index
-                                                  } : {
-      op: "unset",
-      index: index,
-      field: field
-    };
-    return editor.submit([edit], function () {
+    return editor.submit(edits, function (result) {
       editor.detach();
+      if (result.status === "failed")
+        Logger.w("Settings", "Bar settings of", screenName, "not changed:", result.error?.code);
+      if (typeof callback === "function")
+        callback(result);
     });
+  }
+  function setScreenOverride(screenName, field, value, callback) {
+    if (!screenName || typeof field !== "string" || !field || value === undefined)
+      return false;
+    var owned = owner.copyValue([value])[0];
+    return _editScreenOverrides(screenName, rows => ScreenOverrides.setField(rows, screenName, field, owned), callback);
+  }
+  function clearScreenOverride(screenName, field, callback) {
+    return _editScreenOverrides(screenName, rows => ScreenOverrides.clearField(rows, screenName, field), callback);
   }
 
   function _migrationEffects(effects) {
