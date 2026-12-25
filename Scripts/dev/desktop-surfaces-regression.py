@@ -55,6 +55,19 @@ def prepare_tray(work, shell, env):
     shutil.copyfile(FIXTURES / "tray-items.py", shell / "surface-tray-items.py")
 
 
+def prepare_calendar(work, shell, env):
+    shutil.copyfile(FIXTURES / "FixtureClock.qml", shell / "Commons/FixtureClock.qml")
+    replace_name(shell, ["Modules/Cards/CalendarMonthCard.qml"], "Time.now", "FixtureClock.now")
+    launches = work / "launches"
+    launches.touch()
+    program = work / "bin/gnome-calendar"
+    program.parent.mkdir()
+    program.write_text(f'#!/bin/sh\necho "$@" > "{launches}"\n')
+    program.chmod(0o700)
+    env.update(PATH=f"{program.parent}:{env['PATH']}", SURFACE_LAUNCHES=str(launches),
+               TZ="America/Los_Angeles")
+
+
 DOCK = {"enabled": True, "dockType": "floating", "displayMode": "always_visible", "onlySameOutput": True,
         "pinnedApps": [], "showLauncherIcon": False}
 CASES = {
@@ -78,6 +91,10 @@ CASES = {
                         "center": [{"id": "Workspace", "followFocusedScreen": False, "hideUnoccupied": False}],
                         "right": []}},
                         "dock": {"enabled": False, "pinnedApps": ["pinned"]}}),
+    "calendar": dict(probe="calendar.qml.in", prepare=prepare_calendar,
+                     imports={"import qs.Modules.Cards"},
+                     settings={"location": {"firstDayOfWeek": 1, "showCalendarEvents": True,
+                                            "use12hourFormat": False}}),
 }
 
 
