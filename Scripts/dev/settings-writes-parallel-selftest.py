@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Serial/parallel equivalence, ordered diagnostics and pool lifetime controls."""
+"""Serial/parallel equivalence, progress as it happens and pool lifetime controls."""
 import importlib.util
 import json
 import os
 from pathlib import Path
 import select
+import signal
 import subprocess
 import sys
 import tempfile
@@ -27,6 +28,58 @@ def run(root, report, extra=(), cpu_count=None):
                 + '; sys.argv=' + repr(argv) + '; runpy.run_path(sys.argv[0],run_name="__main__")')
         command = [sys.executable, '-B', '-c', code]
     return subprocess.run(command, capture_output=True, timeout=60)
+
+
+def read_records(stderr):
+    prefix = 'SETTINGS_WRITES_TIME: '
+    return [json.loads(line.removeprefix(prefix)) for line in stderr.decode().splitlines() if line.startswith(prefix)]
+
+
+def require_settled(records, paths):
+    """Each file is started once, then finished once; the counts follow the records."""
+    require(len(records) == 2*len(paths), 'timing records lost a file')
+    for path in paths:
+        require([r['status'] for r in records if r['file'] == path] == ['started', 'finished'],
+                path+' was not started once and then finished once')
+    completed = 0
+    for record in records:
+        completed += record['status'] == 'finished'
+        require(record['filesCompleted'] == completed and record['filesTotal'] == len(paths)
+                and record['totalSeconds'] >= 0 and record.get('seconds', 0) >= 0, 'invalid worker timing/progress')
+
+
+def starts_are_reported_while_a_file_is_held(root):
+    """The first file blocks while it is read; the second one's progress must still arrive."""
+    held, other = root/'held/0.qml', root/'held/1.qml'
+    held.parent.mkdir()
+    os.mkfifo(held)
+    other.write_text('import QtQml\nQtObject {}\n')
+    command = [sys.executable, '-B', str(SCRIPT), '--root', str(root), '--check', '--workers', '2', '--timings', 'held']
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+    received = b''
+    try:
+        def seen():
+            return {(r['file'], r['status']) for r in read_records(received[:received.rfind(b'\n')+1])}
+
+        while not seen() >= {('held/0.qml', 'started'), ('held/1.qml', 'finished')}:
+            # Only a guard against waiting forever; the first file can't settle by itself.
+            require(bool(select.select([process.stderr], [], [], 60)[0]), 'a held file hid the progress of the others')
+            part = os.read(process.stderr.fileno(), 65536)
+            require(bool(part), 'the checker stopped before the held file was supplied')
+            received += part
+        require(('held/0.qml', 'finished') not in seen(), 'a file was finished before it was read')
+        held.write_text('import QtQml\nQtObject {}\n')
+        output, rest = process.communicate(timeout=60)
+    except BaseException:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.communicate()
+        raise
+    finally:
+        held.unlink()
+        other.unlink()
+        held.parent.rmdir()
+    require(process.returncode == 0 and b'SETTINGS_WRITES: PASS (2 files' in output, 'the held run did not pass')
+    require_settled(read_records(received+rest), ['held/0.qml', 'held/1.qml'])
 
 
 def main():
@@ -60,18 +113,13 @@ def main():
         timed = run(root, timed_report, ['--workers', '2', '--timings'])
         require(timed.returncode == serial.returncode and timed.stdout == serial.stdout
                 and timed_report.read_bytes() == expected, 'timing mode changes analysis')
-        records = [json.loads(line.removeprefix('SETTINGS_WRITES_TIME: '))
-                   for line in timed.stderr.decode().splitlines()]
         paths = sorted(p.name for p in root.iterdir() if p.suffix in ('.qml', '.js'))
-        require(len(records) == 2*len(paths), 'timing records lost a file')
-        for index, path in enumerate(paths):
-            start, end = records[index*2:index*2+2]
-            require((start['file'], end['file'], start['status'], end['status'])
-                    == (path, path, 'started', 'finished'), 'diagnostics not in deterministic input order')
-            require(start['filesCompleted'] == index and end['filesCompleted'] == index+1
-                    and start['filesTotal'] == len(paths) and end['filesTotal'] == len(paths)
-                    and end['seconds'] >= 0 and end['totalSeconds'] >= start['totalSeconds'],
-                    'invalid worker timing/progress')
+        require_settled(read_records(timed.stderr), paths)
+        one = run(root, root/'timed-one.json', ['--workers', '2', '--timings', paths[0]])
+        require_settled(read_records(one.stderr), paths[:1])
+        empty = run(root, root/'timed-empty.json', ['--workers', '2', '--timings', 'Configs'])
+        require(empty.returncode == 0 and empty.stderr == b'', 'empty input reported progress')
+        starts_are_reported_while_a_file_is_held(root)
         for workers in ('0', '-1', 'invalid'):
             result = run(root, root/'invalid.json', ['--workers', workers])
             require(result.returncode == 2 and b'--workers' in result.stderr, 'invalid override accepted')
@@ -89,6 +137,15 @@ def main():
         require(failed.returncode != 0 and b'UnicodeDecodeError' in failed.stderr
                 and b'SETTINGS_WRITES: PASS' not in failed.stdout and not failure_report.exists(),
                 'worker failure was hidden or published a successful report')
+        for workers in ('1', '2'):
+            failed = run(root, failure_report, ['--workers', workers, '--timings'])
+            records = read_records(failed.stderr)
+            require(failed.returncode != 0 and b'SETTINGS_WRITES: PASS' not in failed.stdout,
+                    'timing mode hid a worker failure')
+            require([r['status'] for r in records if r['file'] == broken.name] == ['started', 'failed'],
+                    'a failed file must be started and then failed, never finished')
+            require(records[-1]['filesCompleted'] == sum(r['status'] == 'finished' for r in records),
+                    'a failed file was counted as completed')
 
         spec = importlib.util.spec_from_file_location('settings_contract_runner', ROOT/'Scripts/dev/settings-contract-check.py')
         runner = importlib.util.module_from_spec(spec)

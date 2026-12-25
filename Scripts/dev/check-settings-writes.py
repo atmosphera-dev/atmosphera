@@ -1216,32 +1216,65 @@ class Checker:
                     self.finish(self.statement(value, [state]))
 
 
+class Progress:
+    """Timing records, written by the process that starts and settles each file."""
+
+    def __init__(self, context, total):
+        self.total = total
+        self.began = time.perf_counter()  # The monotonic clock is shared by all workers.
+        self.completed = context.Value('i', 0)
+
+    def report(self, relative, status, since=None):
+        """Write one record and return its time. The lock keeps records whole and the count in step."""
+        with self.completed.get_lock():
+            now = time.perf_counter()
+            if status == 'finished':
+                self.completed.value += 1
+            record = dict(file=str(relative), status=status, filesCompleted=self.completed.value, filesTotal=self.total)
+            if since is not None:
+                record['seconds'] = now-since
+            record['totalSeconds'] = now-self.began
+            sys.stderr.write('SETTINGS_WRITES_TIME: ' + json.dumps(record) + '\n')
+            sys.stderr.flush()
+        return now
+
+
 _worker_metadata = None
+_worker_progress = None
 
 
-def initialize_file_worker(metadata):
-    global _worker_metadata
+def initialize_file_worker(metadata, progress):
+    global _worker_metadata, _worker_progress
     # Spawned workers receive schema input only, never a parser or proof state.
     _worker_metadata = metadata
+    _worker_progress = progress
 
 
-def analyze_file(task, metadata=None):
-    file, relative, timed = task
-    started = time.perf_counter() if timed else None
-    checker = Checker(_worker_metadata if metadata is None else metadata)
-    checker.check(relative, file.read_text())
-    finished = time.perf_counter() if timed else None
-    return checker.counts, checker.issues, started, finished
+def analyze_file(task):
+    file, relative = task
+    progress = _worker_progress
+    started = progress.report(relative, 'started') if progress else None
+    try:
+        checker = Checker(_worker_metadata)
+        checker.check(relative, file.read_text())
+    except Exception:
+        if progress: progress.report(relative, 'failed', started)
+        raise
+    if progress: progress.report(relative, 'finished', started)
+    return checker.counts, checker.issues
 
 
 def file_results(files, root, metadata, workers, timed):
-    tasks = ((file, file.relative_to(root), timed) for file in files)
+    tasks = ((file, file.relative_to(root)) for file in files)
+    context = get_context('spawn')
+    progress = Progress(context, len(files)) if timed else None
     if workers == 1 or len(files) <= 1:
+        initialize_file_worker(metadata, progress)
         for task in tasks:
-            yield analyze_file(task, metadata)
+            yield analyze_file(task)
     else:
-        with ProcessPoolExecutor(max_workers=min(workers, len(files)), mp_context=get_context('spawn'),
-                                 initializer=initialize_file_worker, initargs=(metadata,)) as pool:
+        with ProcessPoolExecutor(max_workers=min(workers, len(files)), mp_context=context,
+                                 initializer=initialize_file_worker, initargs=(metadata, progress)) as pool:
             # map retires in input order even when workers finish out of order.
             yield from pool.map(analyze_file, tasks)
 
@@ -1266,23 +1299,11 @@ def main():
         files.update(p for p in (path.rglob('*') if path.is_dir() else [path]) if p.suffix in ('.qml', '.js')
                      and '.git' not in p.parts and 'node_modules' not in p.parts
                      and not p.is_relative_to(args.root / 'Scripts/dev/fixtures/settings-writes'))
-    scan_started = time.perf_counter() if args.timings else None
     files = sorted(files)
-    results = file_results(files, args.root, metadata, args.workers, args.timings)
-    for index, (counts, issues, file_started, finished) in enumerate(results):
-        file = files[index]
-        relative = file.relative_to(args.root)
+    for counts, issues in file_results(files, args.root, metadata, args.workers, args.timings):
         for name, count in counts.items():
             checker.counts[name] += count
         checker.issues.extend(issues)
-        if args.timings:
-            # Publish progress deterministically, using the actual worker times.
-            print('SETTINGS_WRITES_TIME: ' + json.dumps(dict(file=str(relative), status='started',
-                  filesCompleted=index, filesTotal=len(files), totalSeconds=file_started-scan_started)),
-                  file=sys.stderr, flush=True)
-            print('SETTINGS_WRITES_TIME: ' + json.dumps(dict(file=str(relative), status='finished',
-                  filesCompleted=index+1, filesTotal=len(files), seconds=finished-file_started,
-                  totalSeconds=finished-scan_started)), file=sys.stderr, flush=True)
     issues = list({(i['file'], i['line'], i['code'], i['level']): i for i in checker.issues}.values())
     result = {'files': len(files), 'counts': checker.counts, 'issues': issues}
     if args.report: args.report.write_text(json.dumps(result, indent=2) + '\n')
