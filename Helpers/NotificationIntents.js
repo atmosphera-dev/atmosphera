@@ -9,7 +9,8 @@ function isUnread(timestamp, seen) {
 }
 
 // What the sender decides about a history row. A replacement keeps the row's
-// ID, so only these fields tell a newer notification from the one acted on.
+// ID, so only these fields tell a newer notification from the one acted on. The
+// Markdown texts can differ alone: the plain ones drop tags they don't know.
 function sameContent(left, right) {
-    return ["summary", "body", "appName", "urgency", "iconName", "originalImage", "actionsJson"].every(field => left[field] === right[field]);
+    return ["summary", "summaryMarkdown", "body", "bodyMarkdown", "appName", "urgency", "iconName", "originalImage", "actionsJson"].every(field => left[field] === right[field]);
 }

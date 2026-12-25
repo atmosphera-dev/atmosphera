@@ -40,7 +40,9 @@ ShellRoot {
   function testSameContent() {
     const row = {
       summary: "Copying",
+      summaryMarkdown: "Copying",
       body: "1 of 2",
+      bodyMarkdown: "1 of 2",
       appName: "Files",
       urgency: 1,
       iconName: "folder",
@@ -61,6 +63,12 @@ ShellRoot {
               body: "2 of 2"
             },
             {
+              summaryMarkdown: "Copying &lt;x&gt;"
+            },
+            {
+              bodyMarkdown: "1 of 2 &lt;x&gt;"
+            },
+            {
               appName: "Other"
             },
             {
@@ -75,7 +83,7 @@ ShellRoot {
             {
               actionsJson: "[1]"
             }
-          ].map(changed), [false, false, false, false, false, false, false], "each field the sender changes does");
+          ].map(changed), [false, false, false, false, false, false, false, false, false], "each field the sender changes does");
   }
 
   function testAvailableArea() {
