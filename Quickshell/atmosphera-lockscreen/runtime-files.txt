@@ -49,6 +49,7 @@ Helpers/SettingsListCommands.js
 Helpers/SettingsPresentation.js
 Helpers/StyleMath.js
 Helpers/sha256.js
+Helpers/PluginInstallDirectory.js
 Helpers/PluginSourceIdentity.js
 Helpers/SwayWorkspace.js
 Helpers/WallpaperFavorites.js
@@ -101,6 +102,7 @@ Services/Networking/NmProfile.qml
 Services/Networking/NmReadRetry.qml
 Services/Networking/NmSsid.js
 Services/Networking/NmState.qml
+Services/Plugins/InstalledPluginReader.qml
 Services/Plugins/PluginContract.js
 Services/Plugins/PluginEntryProperties.qml
 Services/Plugins/PluginShellRequests.js
