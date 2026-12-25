@@ -160,6 +160,7 @@ def run_with_peer(args, profile, plugin, resources):
         (case / part).mkdir(parents=True)
     dest = case / ('config/plugins/' + plugin)
     shutil.copytree(args.plugins / plugin, dest)
+    dest = runner.select_fixture_version(dest)
     manifest = json.loads((dest / 'manifest.json').read_text())
     runner.write_json(case / 'config/settings.json', dict(settingsVersion=62))
     runner.write_json(case / 'config/plugins.json', dict(version=6, states={}, sources=[]))

@@ -4,6 +4,7 @@ import Quickshell
 import Quickshell.Io
 import "Services/Plugins/PluginSettingsRead.js" as Read
 import qs.Commons
+import qs.Services.Plugins
 import qs.Services.UI
 
 ShellRoot {
@@ -96,13 +97,13 @@ ShellRoot {
     }
   }
   Connections {
-    target: ToastService
-    function onNotify(title, description, icon, type, duration, actionLabel, actionCallback) {
+    target: ToastService.host
+    function onRequested(toast) {
       root.toasts = root.toasts.concat([
                                          {
-                                           title: title,
-                                           description: description,
-                                           type: type
+                                           title: toast.title,
+                                           description: toast.description,
+                                           type: toast.type
                                          }
                                        ]);
     }
@@ -112,6 +113,7 @@ ShellRoot {
     QtObject {
       id: api
       property var manifest: root.data.manifest
+      readonly property var theme: Service.nativeTheme
       property string pluginDir: root.data.directory
       required property var pluginSettings
       property var mainInstance: root.main
@@ -124,8 +126,17 @@ ShellRoot {
       readonly property var settingsContext: Read.context(lifetime, function () {
         return api.pluginSettings;
       }, function () {
+        return api.pluginSettings;
+      }, function () {
         return api.alive;
       })
+      // No bar holds these views.
+      function layoutFor(item) {
+        return null;
+      }
+      function showToast(itemOrRequest, request) {
+        return ToastService.host.show(request ?? itemOrRequest, () => api.alive);
+      }
       function tr(key, params) {
         return key;
       }

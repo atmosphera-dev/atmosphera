@@ -32,6 +32,20 @@ def write_json(path, value):
     path.write_text(json.dumps(value, indent=2) + '\n')
 
 
+def select_fixture_version(plugin, version=None):
+    """Move a copied plugin into the installed layout, <key>/<version>, and return that folder."""
+    # Both the writer and independent cold readers can start the Registry.
+    # Seed its native selected layout so neither migrates away the other's input.
+    version = version or json.loads((plugin / 'manifest.json').read_text())['version']
+    staging = plugin.with_name('payload')
+    plugin.rename(staging)
+    plugin.mkdir()
+    selected = plugin / version
+    staging.rename(selected)
+    write_json(plugin / '.versions.json', dict(active=version, previous=None))
+    return selected
+
+
 def input_fingerprints(args):
     def selected(root, names):
         return {name: hashlib.sha256((root / name).read_bytes()).hexdigest()

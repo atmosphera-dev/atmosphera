@@ -4,6 +4,7 @@ import Quickshell
 import Quickshell.Io
 import "Services/Plugins/PluginSettingsRead.js" as Read
 import qs.Commons
+import qs.Services.Plugins
 
 ShellRoot {
   id: root
@@ -60,6 +61,7 @@ ShellRoot {
       id: api
       required property var pluginSettings
       property var manifest: root.data.manifest
+      readonly property var theme: Service.nativeTheme
       property string pluginDir: root.data.directory
       property var mainInstance: root.main
       property bool alive: true
@@ -71,8 +73,23 @@ ShellRoot {
       readonly property var settingsContext: Read.context(lifetime, function () {
         return api.pluginSettings;
       }, function () {
+        return api.pluginSettings;
+      }, function () {
         return api.alive;
       })
+      // No bar holds these views.
+      function layoutFor(item) {
+        return null;
+      }
+      // The menu a view asked for: its rows, and what choosing one does.
+      property var menu: null
+      function showContextMenu(item, itemsOrBuilder, onTriggered) {
+        menu = {
+          ids: (typeof itemsOrBuilder === "function" ? itemsOrBuilder() : itemsOrBuilder).map(row => row.id),
+          choose: onTriggered
+        };
+        return true;
+      }
       function tr(key, params) {
         return key;
       }
@@ -187,11 +204,11 @@ ShellRoot {
       if (oldEvent.text() !== "delivered")
         return;
       check(client.currentLyric === "new lyric" && sharedClient.currentLyric === "base lyric", "old player metadata cannot overwrite selected or shared lyric");
-      var menu = find(bar, item => item.triggered !== undefined && item.model !== undefined);
-      check(menu, "actual MPRIS Bar action menu");
-      menu.triggered("next", {});
-      menu.triggered("previous", {});
-      menu.triggered("play-pause", {});
+      bar.openWidgetMenu();
+      check(["next", "previous", "play-pause"].every(id => selected.menu?.ids.includes(id)), "actual MPRIS Bar action menu");
+      selected.menu.choose("next");
+      selected.menu.choose("previous");
+      selected.menu.choose("play-pause");
       phase = "mpris-actions";
     } else if (phase === "mpris-actions" && !client.isPlaying) {
       selected.pluginSettings = Object.assign({}, data.replacement, {

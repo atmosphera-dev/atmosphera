@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Plugin panel ownership regression. Run inside an assigned Wayland test VM.
 
-Uses real PluginPanelSlot/SmartPanel content creation, including destruction on
-close. The fixture declares its behavior in its entry point just like plugins.
+Installs two plugins and opens their panels with the shell's own request, which
+picks the slot. Covers real PluginPanelSlot/SmartPanel content creation,
+including destruction on close. Each plugin declares its behavior in its entry
+point just like any other.
 """
 import argparse
 import json
@@ -19,6 +21,7 @@ PANEL = '''import QtQuick
 Item {
   property var pluginApi: null
   property var screen: null
+  property int clicks: 0
   readonly property bool exclusiveOpen: %s
   readonly property bool exclusiveKeyboard: exclusiveOpen
   readonly property bool closeOnClickOutside: exclusiveOpen
@@ -27,7 +30,7 @@ Item {
   readonly property real contentPreferredHeight: 180
   MouseArea {
     anchors.fill: parent
-    onClicked: parent.pluginApi.clicks++
+    onClicked: parent.clicks++
   }
 }
 '''
@@ -38,12 +41,6 @@ PROBE = r'''
   property int lifecycleStep: 0
   property int lifecycleTicks: 0
 
-  QtObject {
-    id: lifecycleApi
-    property var panelHost: null
-    property int clicks: 0
-  }
-
   function lifecycleCheck(name, passed) {
     console.log("PLUGIN_PANEL_CASE " + JSON.stringify({name: name, passed: passed,
       open: lifecyclePanel.isPanelOpen, visible: lifecyclePanel.isPanelVisible,
@@ -53,13 +50,17 @@ PROBE = r'''
       slots: PanelService.backgroundSlotAssignments.map(p => p?.objectName || "")}));
   }
 
+  // Request the panel as the bar, IPC and plugins do, then follow the slot
+  // that took the request.
   function lifecycleLoad(id) {
-    LifecycleFixtures.PluginLifecycleFixture.replace(Object.assign({}, Service.loadedPlugins, {
-      [id]: {manifest: {entryPoints: {panel: "Panel.qml"}}, api: lifecycleApi}
-    }));
-    lifecyclePanel.currentPluginId = id;
-    lifecyclePanel.currentPluginApi = lifecycleApi;
-    lifecyclePanel.open();
+    const accepted = Service.invokePluginPanel(id, "open", Quickshell.screens[0]);
+    const host = PluginInstances.latestInvocationApi(Service.getPluginAPI(id))?.panelHost;
+    if (!accepted || !host) {
+      console.log("PLUGIN_PANEL_REFUSED " + id + " at step " + lifecycleStep);
+      Qt.exit(2);
+      return;
+    }
+    lifecyclePanel = host;
   }
 
   Timer {
@@ -82,8 +83,10 @@ PROBE = r'''
           return;
         shellRoot.lifecyclePanel = PanelService.getPanel("pluginPanel1", screen, false);
         shellRoot.lifecycleModal = PanelService.getPanel("clockPanel", screen, false);
-        if (!shellRoot.lifecyclePanel || !shellRoot.lifecycleModal)
+        if (!shellRoot.lifecyclePanel || !shellRoot.lifecycleModal || !Service.getPluginAPI("panel-overlay") || !Service.getPluginAPI("panel-modal")) {
+          shellRoot.lifecyclePanel = null;
           return;
+        }
         if (PanelService.openedPanel)
           PanelService.openedPanel.closeImmediately();
         shellRoot.lifecycleModal.open();
@@ -139,7 +142,7 @@ PROBE = r'''
         p.closeImmediately();
         shellRoot.lifecycleCheck("modal-close-releases-owner", PanelService.openedPanel !== p && !PanelService.backgroundSlotAssignments.includes(p));
         shellRoot.lifecycleLoad("panel-overlay");
-        p.closeImmediately();
+        shellRoot.lifecyclePanel.closeImmediately();
         shellRoot.lifecycleStep++;
         break;
       case 6:
@@ -167,7 +170,7 @@ def main():
     shutil.copytree(args.source, shell, ignore=shutil.ignore_patterns('.git', '.envrc', '__pycache__', '*.bak'))
     entry = probe_owner_path(shell)
     original = entry.read_text()
-    entry.write_text(inject_probe("import qs.Scripts.dev.fixtures as LifecycleFixtures\n" + original, PROBE))
+    entry.write_text(inject_probe(original, PROBE))
     env = dict(os.environ, QT_QPA_PLATFORM='wayland', QT_QUICK_BACKEND='software')
     for key, leaf in (('HOME', 'home'), ('XDG_CONFIG_HOME', 'config'),
                       ('XDG_DATA_HOME', 'data'), ('XDG_CACHE_HOME', 'cache'),
@@ -177,10 +180,17 @@ def main():
         env[key] = str(directory)
     config = work / 'config' / 'atmosphera'
     env['ATMOSPHERA_CONFIG_DIR'] = str(config) + '/'
+    states = {}
     for name, exclusive in (('panel-overlay', False), ('panel-modal', True)):
         plugin = config / 'plugins' / name
         plugin.mkdir(parents=True)
         (plugin / 'Panel.qml').write_text(PANEL % str(exclusive).lower())
+        (plugin / 'manifest.json').write_text(json.dumps(dict(
+            id=name, name=name, version='1.0.0', minAtmospheraVersion=(shell / 'VERSION').read_text().strip(),
+            author='Atmosphera', description='Panel lifecycle regression fixture.', entryPoints=dict(panel='Panel.qml'),
+            metadata=dict(settingsSchema=dict(version=1, fields={})))))
+        states[name] = dict(enabled=True)
+    (config / 'plugins.json').write_text(json.dumps(dict(version=5, sources=[], states=states)))
     execution = run_harness(['dbus-run-session', '--', 'qs', '-p', str(shell), '--no-color'], work, env, args.budget)
     text = (work / 'shell.log').read_text(errors='replace')
     rows = [json.loads(line.split('PLUGIN_PANEL_CASE ', 1)[1]) for line in text.splitlines()

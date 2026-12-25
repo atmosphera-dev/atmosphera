@@ -26,6 +26,7 @@ def run(args, profile, plugin):
         (case / part).mkdir(parents=True)
     dest = case / ('config/plugins/' + plugin)
     shutil.copytree(args.plugins / plugin, dest)
+    dest = runner.select_fixture_version(dest)
     manifest = json.loads((dest / 'manifest.json').read_text())
     runner.write_json(case / 'input.json', dict(plugin=plugin, directory=str(dest), manifest=manifest))
     runner.write_json(case / 'config/settings.json', dict(settingsVersion=62))

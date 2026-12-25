@@ -59,12 +59,12 @@ ShellRoot {
   }
   FileView {
     id: manifest
-    path: Settings.configDir + "plugins/shell-profiles/manifest.json"
+    path: Quickshell.env("PHA_PROFILES_PLUGIN") + "/manifest.json"
     blockLoading: true
   }
   FileView {
     id: dictionary
-    path: Settings.configDir + "plugins/shell-profiles/i18n/en.json"
+    path: Quickshell.env("PHA_PROFILES_PLUGIN") + "/i18n/en.json"
     blockLoading: true
   }
   FileView {
@@ -201,6 +201,8 @@ ShellRoot {
                                 });
         fake.settingsContext = Read.context({
                                               alive: true
+                                            }, function () {
+                                              return root.fakeCfg;
                                             }, function () {
                                               return root.fakeCfg;
                                             }, function () {

@@ -1205,6 +1205,22 @@ def state_main_starts(text):
             if r.get("id") == STATE_FIXTURE and r.get("entry") == "main" and r.get("phase") == "completed"]
 
 
+def stop_group(proc, seconds=20):
+    """End the shell and everything it started. The first process ends before the shell does,
+    and the next start is refused while the old shell still runs."""
+    for sent in (signal.SIGTERM, signal.SIGKILL):
+        end = time.time() + seconds
+        try:
+            os.killpg(proc.pid, sent)
+            while time.time() < end:
+                proc.poll()
+                os.killpg(proc.pid, 0)
+                time.sleep(.1)
+        except ProcessLookupError:
+            break
+    proc.wait()
+
+
 def run_state_shell(shell_qml, profile_dir, state_dir, niri_sock, log_path, ready):
     """Start the shell with the case's state dir; stop it once ready(log) holds."""
     env = qs_env(profile_dir, niri_sock)
@@ -1225,13 +1241,7 @@ def run_state_shell(shell_qml, profile_dir, state_dir, niri_sock, log_path, read
             time.sleep(1)
         time.sleep(2)  # the last state write is a detached process; let it land
     finally:
-        if proc.poll() is None:
-            os.killpg(proc.pid, signal.SIGTERM)
-            try:
-                proc.wait(20)
-            except subprocess.TimeoutExpired:
-                os.killpg(proc.pid, signal.SIGKILL)
-                proc.wait()
+        stop_group(proc)
         logf.close()
     return {"reached": reached, "shell_exit": proc.returncode, "log": log_path.read_text(errors="replace")}
 

@@ -5,6 +5,7 @@ import Quickshell.Io
 import "Services/Plugins/PluginSettingsRead.js" as Read
 import qs.Commons
 import qs.Services.Hardware
+import qs.Services.Plugins
 
 ShellRoot {
   id: root
@@ -71,6 +72,7 @@ ShellRoot {
     QtObject {
       id: selected
       property var manifest: root.data.manifest
+      readonly property var theme: Service.nativeTheme
       property string pluginDir: root.data.directory
       required property var pluginSettings
       property var mainInstance: root.main
@@ -82,8 +84,14 @@ ShellRoot {
       readonly property var settingsContext: Read.context(lifetime, function () {
         return selected.pluginSettings;
       }, function () {
+        return selected.pluginSettings;
+      }, function () {
         return selected.alive;
       })
+      // No bar holds these views.
+      function layoutFor(item) {
+        return null;
+      }
       function tr(key, params) {
         return key;
       }

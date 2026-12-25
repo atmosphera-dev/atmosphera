@@ -2,6 +2,7 @@
 """Assigned-guest plugin destruction, publication and reload consumers."""
 import argparse
 from contextlib import closing
+import importlib.util
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
@@ -15,6 +16,10 @@ from native_settings_controls import prepare
 from probe_files import ProbeFiles
 from presentation_harness import run_harness
 
+
+SPEC = importlib.util.spec_from_file_location('host_regression', Path(__file__).with_name('plugin-settings-host-assets-regression.py'))
+runner = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(runner)
 
 CASES = ('destruction', 'closed-api', 'panel-slot', 'placement', 'reload-held',
          'placement-held', 'manual-unsaved', 'failed-save', 'editor-discard',
@@ -46,6 +51,7 @@ def main():
         (config / 'plugins.json').write_text('{"version":5,"states":{},"sources":[]}')
         plugin = config / 'plugins/notes-scratchpad'
         shutil.copytree(plugins / 'notes-scratchpad', plugin)
+        plugin = runner.select_fixture_version(plugin)
         if case.startswith('popup-'):
             (plugin / 'Settings.qml').write_text('''import QtQuick
 Item {
