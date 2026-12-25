@@ -7,7 +7,6 @@ import Quickshell
 import Quickshell.Bluetooth
 import Quickshell.Io
 import "../../Helpers/BluetoothUtils.js" as BluetoothUtils
-import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import "../../Helpers" as Helpers
 import qs.Commons
 import qs.Services.UI
@@ -221,7 +220,7 @@ Singleton {
 
   function unblockAdapter(request) {
     Logger.d("Bluetooth", "Adapter blocked, attempting rfkill unblock");
-    OwnedProcess.run(root, ["timeout", "--kill-after=5s", "10s", "rfkill", "unblock", "bluetooth"], null, function (result) {
+    RfkillService.setBlocked("bluetooth", false, function (result) {
       root.adapterUnblocked(request, result);
     });
   }

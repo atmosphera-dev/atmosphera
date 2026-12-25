@@ -44,7 +44,8 @@ Scope {
     first.state = state;
     powered(first, false);
     SystemBus.calls = [];
-    Children.started.length = 0;
+    while (Children.started.length)
+      Children.finish(Children.take());
     ToastService.take();
   }
 

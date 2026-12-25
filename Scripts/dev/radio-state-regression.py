@@ -51,12 +51,22 @@ def controlled_timers(source):
     return re.sub(r'\bTimer \{\n    id: (\w+)\n', r'ControlledTimer {\n    id: \1\n    name: "\1"\n', source)
 
 
+def copy(work, *names):
+    """Files that an older source doesn't have are left out, so its cases fail by themselves."""
+    for name in names:
+        if (ROOT / name).exists():
+            lease.write(work, name, (ROOT / name).read_text())
+
+
 def radios(work, source):
     source = lease.bluetooth(work, source, events=True)
     lease.write(work, 'Helpers/OwnedProcess.js', CHILDREN)
     lease.write(work, 'Services/Networking/ControlledTimer.qml', TIMER)
     with (work / 'Services/Networking/qmldir').open('a') as qmldir:
         qmldir.write('ControlledTimer ControlledTimer.qml\n')
+        if (ROOT / 'Services/Networking/RfkillService.qml').exists():
+            qmldir.write('singleton RfkillService RfkillService.qml\n')
+    copy(work, 'Helpers/RfkillQueue.js', 'Services/Networking/RfkillService.qml')
     lease.mock_singletons(work, {
         'Clock': '''property var timers: []
                     function expire() {
@@ -95,16 +105,13 @@ def network(work, source):
                       function requestScan(path, done) { scans.push(path); return "scan"; }
                       function reconcileDevice(path) { refreshed.push(path); }''',
         'Detached': '''property var commands: []
-                       function run(command) { commands.push(command); }
-                       function take() { return commands.splice(0); }'''})
-    # The parent of these changes has no such helper.
-    helper = ROOT / 'Helpers/RadioState.js'
-    if helper.exists():
-        lease.write(work, 'Helpers/RadioState.js', helper.read_text())
+                       function run(command) { commands.push(command); }'''})
+    copy(work, 'Helpers/RadioState.js')
     service = (ROOT / 'Services/Networking/NetworkService.qml').read_text()
     service = lease.replace_once(service, 'import qs.Commons\n', 'import "../../Mocks"\n')
     service = lease.replace_once(service, 'import qs.Services.Networking\nimport qs.Services.UI\n', '')
-    service = lease.replace_once(service, 'Quickshell.execDetached(', 'Detached.run(')
+    # No radio command may start this way. One that does is recorded, not run.
+    service = service.replace('Quickshell.execDetached(', 'Detached.run(')
     lease.write(work, 'Services/Networking/NetworkService.qml', controlled_timers(service))
     with (work / 'Services/Networking/qmldir').open('a') as module:
         module.write('singleton NetworkService NetworkService.qml\n')
@@ -113,8 +120,9 @@ def network(work, source):
 
 def units():
     runner = shutil.which('qmltestrunner') or '/usr/lib/qt6/bin/qmltestrunner'
-    subprocess.run([runner, '-input', str(ROOT / 'Scripts/dev/fixtures/tst_radio_state.qml')], check=True,
-                   env=dict(os.environ, QT_QPA_PLATFORM='offscreen'), timeout=60)
+    for name in ('tst_radio_state.qml', 'tst_rfkill_queue.qml'):
+        subprocess.run([runner, '-input', str(ROOT / 'Scripts/dev/fixtures' / name)], check=True,
+                       env=dict(os.environ, QT_QPA_PLATFORM='offscreen'), timeout=60)
 
 
 CASES = {'radio-power': radios, 'radio-airplane': network, 'ethernet-details': network}
