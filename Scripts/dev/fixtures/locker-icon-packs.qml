@@ -14,13 +14,17 @@ ShellRoot {
     function onResolvedChanged() {
       const dirs = {};
       const icons = {};
-      for (const key of Object.keys(IconRegistry.iconSets))
+      const fonts = {};
+      for (const key of Object.keys(IconRegistry.iconSets)) {
         dirs[key] = IconRegistry.iconSets[key].dir;
+        fonts[key] = String(IconRegistry.iconSets[key]._fontLoader?.source ?? "");
+      }
       for (const name of Object.keys(IconRegistry.resolved))
         icons[name] = IconRegistry.resolved[name]?.source ?? "";
       console.info("ICON_PACKS " + JSON.stringify({
                                                     dirs: dirs,
-                                                    icons: icons
+                                                    icons: icons,
+                                                    fonts: fonts
                                                   }));
     }
   }
