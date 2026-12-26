@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 import subprocess
 
+from fixtures.idle_package_observer import foreign_modules, without_python_overrides
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -21,18 +23,8 @@ def main():
     work = args.work.resolve()
     work.mkdir(parents=True, exist_ok=False)
     assert subprocess.check_output(['findmnt', '-T', str(work), '-n', '-o', 'FSTYPE'], text=True).strip() not in ('tmpfs', 'ramfs')
-    observer = work / 'observe.py'
+    observer = Path(__file__).resolve().parent / 'fixtures/idle_package_observer.py'
     receipt = work / 'child.json'
-    observer.write_text('''import json, os, runpy, sys
-from pathlib import Path
-probe = runpy.run_path(sys.argv[1])
-supported = probe['supported']()
-libraries = sorted({line.split()[-1] for line in Path('/proc/self/maps').read_text().splitlines() if 'libwayland-client.so' in line})
-parent = str(Path('/proc').joinpath(str(os.getppid()), 'exe').resolve())
-Path(sys.argv[2]).write_text(json.dumps(dict(supported=supported, libraries=libraries,
-    parent=parent, python=sys.executable, library_path=os.environ.get('LD_LIBRARY_PATH', '')), indent=2))
-sys.exit(0 if supported else 1)
-''')
     command = ['python3', '-B', str(observer), str(package / 'share/atmosphera/Scripts/python/idle-input-protocol.py'), str(receipt)]
     fixture = work / 'shell.qml'
     fixture.write_text('''import QtQuick
@@ -47,7 +39,7 @@ ShellRoot {
     Timer { interval: 30000; running: true; onTriggered: Qt.exit(124) }
 }
 '''.replace('COMMAND', json.dumps(command)))
-    environment = dict(os.environ, TMPDIR=os.environ['TMPDIR'], WAYLAND_DISPLAY='wayland-1',
+    environment = dict(without_python_overrides(os.environ), TMPDIR=os.environ['TMPDIR'], WAYLAND_DISPLAY='wayland-1',
         XDG_RUNTIME_DIR='/run/user/1000', PATH='/usr/bin', QT_QUICK_BACKEND='software',
         XDG_CONFIG_HOME=str(work / 'config'), XDG_CACHE_HOME=str(work / 'cache'),
         XDG_STATE_HOME=str(work / 'state'), ATMOSPHERA_STATE_DIR=str(work / 'state'))
@@ -61,6 +53,7 @@ ShellRoot {
     assert result.returncode == 0, (result.returncode, result.stdout, result.stderr)
     child = json.loads(receipt.read_text())
     assert child['supported'], child
+    assert not foreign_modules(child, package), child
     assert child['libraries'] and all(path.startswith('/nix/store/') for path in child['libraries']), child
     assert all('/wayland' in path or '-wayland-' in path for path in child['libraries']), child
     assert child['parent'].startswith('/nix/store/'), child
