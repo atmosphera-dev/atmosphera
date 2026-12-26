@@ -11,7 +11,6 @@ import argparse
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import time
 
@@ -19,6 +18,8 @@ import dbus
 import dbus.mainloop.glib
 import dbus.service
 from gi.repository import GLib
+
+from locker_contract_state import LockContract, Refused
 
 
 IFACE = 'app.atmosphera.Locker1'
@@ -36,8 +37,6 @@ bus = dbus.SessionBus()
 loop = GLib.MainLoop()
 calls = 0
 child = None
-native = {'secure': False, 'authenticated': False}
-requests = {}
 
 
 def record(name, value):
@@ -59,17 +58,11 @@ class Locker(dbus.service.Object):
             GLib.timeout_add(50, lambda: loop.quit())
         if args.variant != 'capable':
             return
-        if request_id is not None and not re.fullmatch(r'[A-Za-z0-9._:-]{1,128}', request_id):
-            raise dbus.exceptions.DBusException('invalid request ID', name='app.atmosphera.Locker1.Error.InvalidRequest')
-        if native['authenticated']:
-            raise dbus.exceptions.DBusException('lock is ending', name='app.atmosphera.Locker1.Error.Ended')
-        if child is None:
-            start_native()
-        if request_id is not None and request_id not in requests:
-            requests[request_id] = 'secure' if native['secure'] else 'pending'
-            record('request', request_id)
-            if requests[request_id] == 'secure':
-                GLib.idle_add(lambda: (self.Secured(request_id), False)[1])
+        try:
+            if contract.join(request_id):
+                record('request', request_id)
+        except Refused as refusal:
+            raise dbus.exceptions.DBusException(str(refusal), name=IFACE + '.Error.' + refusal.error)
 
     @dbus.service.method(IFACE, in_signature='', out_signature='')
     def Lock(self):
@@ -86,7 +79,7 @@ class Locker(dbus.service.Object):
         if args.variant != 'capable':
             raise dbus.exceptions.DBusException('unknown method', name='org.freedesktop.DBus.Error.UnknownMethod')
         record('request-state', str(request_id))
-        return requests.get(str(request_id), 'unknown')
+        return contract.state(str(request_id))
 
     @dbus.service.signal(IFACE, signature='s')
     def Secured(self, request_id):
@@ -113,57 +106,49 @@ class Locker(dbus.service.Object):
         (self.Secured if kind == 'Secured' else self.Unlocked)(str(request_id))
 
 
-pending = b''
-
-
-def native_event(fd, condition):
+def native_output(fd, condition, occurrence):
     # Raw reads: one readiness callback can carry several events, and a
     # buffered readline would strand later lines in a Python-side buffer.
-    global child, pending
     chunk = os.read(fd, 4096)
-    pending += chunk
-    while b'\n' in pending:
-        line, pending = pending.split(b'\n', 1)
-        native_line(line.decode())
+    for event in occurrence.events(chunk):
+        record('native', event)
+        contract.observe(occurrence, event)
     if chunk:
         return True
-    else:
-        status = child.wait()
-        record('native-exit', status)
-        for request_id, state in list(requests.items()):
-            if native['authenticated'] and status == 0 and state == 'secure':
-                # Exit 0 follows unlock_and_destroy plus a display round trip.
-                requests[request_id] = 'unlocked'
-                service.Unlocked(request_id)
-            elif state in ('pending', 'secure'):
-                requests[request_id] = 'failed'
-        child = None
-        return False
+    os.close(fd)
+    status = occurrence.process.wait()
+    record('native-exit', status)
+    contract.exited(occurrence, status)
+    return False
 
 
-def native_line(line):
-    event = json.loads(line)['event']
-    record('native', event)
-    if event == 'locked':
-        native['secure'] = True
-        for request_id, state in list(requests.items()):
-            if state == 'pending':
-                requests[request_id] = 'secure'
-                service.Secured(request_id)
-    elif event == 'authenticated-unlock':
-        native['authenticated'] = True
+def start_native(occurrence):
+    # The watch comes first: a client may lock the screen as soon as it runs,
+    # so none may run whose events nobody reads.
+    output, client_output = os.pipe()
+    try:
+        watch = GLib.io_add_watch(output, GLib.PRIORITY_DEFAULT, GLib.IO_IN | GLib.IO_HUP, native_output, occurrence)
+        try:
+            # The client maps surfaces at once when its release path exists.
+            occurrence.process = subprocess.Popen([str(args.native_client), str(args.work)], stdout=client_output)
+        except BaseException:
+            GLib.source_remove(watch)
+            raise
+    except BaseException:
+        os.close(output)
+        raise
+    finally:
+        os.close(client_output)
+    record('native-start', occurrence.process.pid)
 
 
-def start_native():
-    global child
-    # The client maps surfaces at once when its release path exists.
-    child = subprocess.Popen([str(args.native_client), str(args.work)], stdout=subprocess.PIPE)
-    record('native-start', child.pid)
-    GLib.io_add_watch(child.stdout.fileno(), GLib.PRIORITY_DEFAULT, GLib.IO_IN | GLib.IO_HUP, native_event)
+def later(call):
+    GLib.idle_add(lambda: (call(), False)[1])
 
 
 name = dbus.service.BusName('app.atmosphera.Locker', bus=bus, do_not_queue=True)
 service = Locker(bus, '/app/atmosphera/Locker')
+contract = LockContract(start_native, later, service.Secured, service.Unlocked)
 (args.work / 'ready.json').write_text(json.dumps({'pid': os.getpid(), 'owner': bus.get_unique_name()}))
 loop.run()
 (args.work / 'voluntary-exit.json').write_text(json.dumps({'monotonic': time.monotonic()}))
