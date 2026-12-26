@@ -136,6 +136,9 @@ PanelWindow {
     }
   }
 
+  // The caller of an open dialog is still waiting when the panel goes.
+  Component.onDestruction: writeReply("")
+
   onVisibleChanged: {
     presentationGeneration++;
     if (!visible && !responded && replyPath) {

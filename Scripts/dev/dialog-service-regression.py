@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Guest-only: every dialog request is answered on its own, and survey fields arrive intact."""
 import base64
+import contextlib
 import importlib.util
 import json
 import os
@@ -377,8 +378,81 @@ REQUESTS = r'''
     stdout: StdioCollector { id: text }
     onExited: {
       check("each closed request has an empty reply, the open one none", text.text.trim().split(/\s+/), ["0", "0", "0"]);
-      finish();
+      // Its reply must not arrive while the test cleans up.
+      DialogService.cancel(path("same"));
+      last.running = true;
     }
+  }
+  Process {
+    id: last
+    command: ["sh", "-c", "until [ -e \"$TREE/same\" ]; do sleep .05; done"]
+    onExited: finish()
+  }
+'''
+
+# Panels that go away: one with an open request, one that was answered, one that was cancelled.
+GONE = r'''
+  function path(name) { return Quickshell.env("TREE") + "/" + name; }
+  function press(item, text) {
+    if (item.text === text && item.clicked) {
+      item.clicked();
+      return true;
+    }
+    return Array.from(item.children || []).some(child => press(child, text));
+  }
+  Component { id: panel; DialogPanel {} }
+  property var dialogs: []
+  property var until: null
+  property var next: null
+  function when(condition, action) {
+    until = condition;
+    next = action;
+  }
+  Timer {
+    interval: 20
+    repeat: true
+    running: true
+    onTriggered: {
+      if (!root.until || !root.until())
+        return;
+      const action = root.next;
+      root.until = null;
+      action();
+    }
+  }
+  Component.onCompleted: {
+    dialogs = ["open", "answered", "cancelled"].map(() => panel.createObject(root));
+    when(() => dialogs.length === 3, ask);
+  }
+  function ask() {
+    ["open", "answered", "cancelled"].forEach((name, index) => dialogs[index].showFor(1, name, "", path(name)));
+    when(() => dialogs.every(dialog => dialog.visible), reply);
+  }
+  function reply() {
+    check("a button answers", press(dialogs[1].contentItem, "OK"), true);
+    DialogService.cancel(path("cancelled"));
+    when(() => !dialogs[1].visible && !dialogs[2].visible, remove);
+  }
+  function remove() {
+    check("the open request waits", Receipt.shown, [[path("answered"), "true"], [path("cancelled"), ""]]);
+    let left = 3;
+    for (const dialog of dialogs) {
+      dialog.Component.destruction.connect(() => {
+        if (--left === 0)
+          Qt.callLater(gone);
+      });
+      dialog.destroy();
+    }
+  }
+  function gone() {
+    check("only the open request is answered then, as cancelled", Receipt.shown.slice(2), [[path("open"), ""]]);
+    waiting.running = true;
+  }
+  // Ends when all callers have read their reply.
+  Process {
+    id: waiting
+    command: ["sh", "-c", "cd \"$TREE\"; for name in open answered cancelled; do while [ ! -e $name.read ]; do sleep .05; done; done"]
+    onExited: finish()
   }
 '''
 
@@ -483,22 +557,30 @@ class DialogServiceTest(TreeTest):
         tree.singleton("Commons/Logger.qml", "function w(...words) { Receipt.warnings.push(words.join(' ')); }")
         return tree
 
+    @contextlib.contextmanager
+    def waiting_callers(self, tree, *names):
+        """Callers that wait for a reply. What each read, and its exit code, is known at the end."""
+        readers, replies = {}, {}
+        for name in names:
+            os.mkfifo(tree.root / name)
+            # The same bounded reader the command-line dialogs use.
+            readers[name] = subprocess.Popen(
+                ["sh", "-c", 'timeout 15 cat "$1"; status=$?; touch "$1.read"; exit $status', "reader", tree.root / name],
+                stdout=subprocess.PIPE)
+        try:
+            yield replies
+        finally:
+            for name, reader in readers.items():
+                replies[name] = (reader.communicate(timeout=20)[0], reader.returncode)
+
     def test_missing_panel_sends_an_empty_reply(self):
         tree = self.service()
         tree.singleton("Services/UI/PanelService.qml", "function getPanel() { return null; }")
-        readers = {}
-        for kind in ("alert", "confirm", "prompt", "survey"):
-            os.mkfifo(tree.root / kind)
-            # The same bounded reader the command-line dialogs use.
-            readers[kind] = subprocess.Popen(
-                ["sh", "-c", 'timeout 15 cat "$1"; status=$?; touch "$1.read"; exit $status', "reader", tree.root / kind],
-                stdout=subprocess.PIPE)
         tree.shell(IMPORTS, NO_PANEL)
-        try:
+        kinds = ("alert", "confirm", "prompt", "survey")
+        with self.waiting_callers(tree, *kinds) as replies:
             self.assertShellPasses(tree)
-        finally:
-            replies = {kind: (reader.communicate(timeout=20)[0], reader.returncode) for kind, reader in readers.items()}
-        self.assertEqual(replies, dict.fromkeys(readers, (b"", 0)))
+        self.assertEqual(replies, dict.fromkeys(kinds, (b"", 0)))
 
     def test_field_rules(self):
         tree = self.tree()
@@ -560,6 +642,18 @@ class DialogServiceTest(TreeTest):
         tree = self.panel()
         tree.shell(IMPORTS + "\nimport qs.Modules.Dialog", REQUESTS)
         self.assertShellPasses(tree)
+
+    def test_a_request_is_answered_when_its_panel_goes(self):
+        tree = self.panel()
+        # Note each reply as it is sent; the shipped program still sends it.
+        service = tree.root / "Services/UI/DialogService.qml"
+        head = "function sendReply(replyPath: string, text: string) {"
+        self.assertEqual(service.read_text().count(head), 1)
+        service.write_text(service.read_text().replace(head, head + "\n    Receipt.shown.push([replyPath, text]);"))
+        tree.shell(IMPORTS + "\nimport qs.Modules.Dialog", GONE)
+        with self.waiting_callers(tree, "open", "answered", "cancelled") as replies:
+            self.assertShellPasses(tree)
+        self.assertEqual(replies, dict(open=(b"", 0), answered=(b"true", 0), cancelled=(b"", 0)))
 
     def writers(self, tree):
         """Processes that still hold a reply for one of this tree's pipes."""
