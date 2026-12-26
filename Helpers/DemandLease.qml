@@ -1,4 +1,5 @@
 import QtQuick
+import "ObjectsInUse.js" as ObjectsInUse
 
 // Holds one demand while `wanted` is true and gives back exactly that one, at
 // the latest when this object goes away. The owner says where demand is kept.
@@ -16,10 +17,12 @@ QtObject {
 
   onWantedChanged: reconcile()
   Component.onCompleted: {
+    ObjectsInUse.hold(root);
     _alive = true;
     reconcile();
   }
   Component.onDestruction: {
+    ObjectsInUse.release(root);
     _alive = false;
     reconcile();
   }

@@ -1,4 +1,5 @@
 import QtQuick
+import "../../Helpers/ObjectsInUse.js" as ObjectsInUse
 
 // Only user input can queue a write. The active device and the backend value
 // are observed inputs, so a backend change cannot echo back as a write.
@@ -17,6 +18,9 @@ QtObject {
   property bool _pressed: false
   property int _gestureDevice: -1
   property int _displayRevision: 0
+
+  Component.onCompleted: ObjectsInUse.hold(root)
+  Component.onDestruction: ObjectsInUse.release(root)
 
   function reconcile(pending, activeDevice, currentValue) {
     if (pending === null || pending.deviceId !== activeDevice || (!pending.needsWrite && pending.value === currentValue))

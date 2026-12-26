@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import Quickshell
+import "../../Helpers/ObjectsInUse.js" as ObjectsInUse
 import "../../Helpers/PresentationIdentity.js" as PresentationIdentity
 import "PluginViewLayout.js" as ViewLayout
 import qs.Commons
@@ -61,6 +62,9 @@ QtObject {
       retire: root.retireStaleTip
     }
   }
+
+  Component.onCompleted: ObjectsInUse.hold(root)
+  Component.onDestruction: ObjectsInUse.release(root)
 
   function identity(item): var {
     return item && "presentationIdentity" in item ? item.presentationIdentity : null;

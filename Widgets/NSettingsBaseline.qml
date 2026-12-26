@@ -1,4 +1,5 @@
 import QtQuick
+import "../Helpers/ObjectsInUse.js" as ObjectsInUse
 import "../Helpers/SettingsValues.js" as SettingsValues
 
 // Consumers declare readonly typed inputs here. Native QML owns scalar coercion;
@@ -7,6 +8,9 @@ import "../Helpers/SettingsValues.js" as SettingsValues
 QtObject {
   id: root
   property list<NSettingsRange> ranges
+
+  Component.onCompleted: ObjectsInUse.hold(root)
+  Component.onDestruction: ObjectsInUse.release(root)
 
   function project(name) {
     if (!(name in root))

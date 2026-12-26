@@ -1,4 +1,5 @@
 import QtQuick
+import "../../Helpers/ObjectsInUse.js" as ObjectsInUse
 
 // Turns one slider's input into a seek that stays with the track it started on.
 // The owner supplies the player's side; when that ends the seek, what is left of
@@ -80,7 +81,11 @@ QtObject {
     if (!root.available)
       root.drop();
   }
-  Component.onDestruction: root.drop()
+  Component.onCompleted: ObjectsInUse.hold(root)
+  Component.onDestruction: {
+    ObjectsInUse.release(root);
+    root.drop();
+  }
 
   readonly property Timer _debounce: Timer {
     id: debounce

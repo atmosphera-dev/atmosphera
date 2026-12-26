@@ -1,5 +1,6 @@
 import ConfigQml 1.0
 import QtQuick
+import "../../Helpers/ObjectsInUse.js" as ObjectsInUse
 import "PluginSettingsRead.js" as Read
 import qs.Commons
 import qs.Services.Plugins
@@ -522,7 +523,9 @@ QtObject {
     currentInstanceApi = null;
     _instanceSession = false;
   }
+  Component.onCompleted: ObjectsInUse.hold(root)
   Component.onDestruction: {
+    ObjectsInUse.release(root);
     _lifetime.alive = false;
     _releaseSelection();
   }

@@ -59,6 +59,7 @@ Helpers/NiriStateApi.js
 Helpers/NiriRowMove.js
 Helpers/LogindLockObservation.js
 Helpers/OutputPower.js
+Helpers/ObjectsInUse.js
 Helpers/OwnedProcess.js
 Helpers/OwnedProcessChild.qml
 Helpers/PowerProfileChoices.js
