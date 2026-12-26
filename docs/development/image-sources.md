@@ -36,6 +36,7 @@ when it needs a still frame. A plugin that needs a real video thumbnail file
 property var thumbnailRequest: null
 
 function requestVideoThumbnail(path) {
+  cancelVideoThumbnail() // a cancelled request never calls back
   thumbnailRequest = ImageCacheService.exportVideoFrame(path, (file, ok, detail) => {
     thumbnailRequest = null
     if (ok)
@@ -45,7 +46,7 @@ function requestVideoThumbnail(path) {
   })
 }
 
-// Cancel a pending request before its consumer is destroyed.
+// Also call this before the consumer is destroyed.
 function cancelVideoThumbnail() {
   thumbnailRequest?.cancel()
   thumbnailRequest = null
