@@ -120,6 +120,9 @@ complete selecting QML file in `sourceSelectionFiles`, so a sibling handler
 cannot change the source while the image node remains unchanged. Cross-file
 selection helpers retain their explicit definition pins. Inventory adoption
 requires an exact current owner site, not just a historical renderer name.
+The manifest also keeps the inventory this work started from (`baseline` and
+`researchRows`). It describes pinned revisions, so its rows and hashes never
+change, not even when a site is removed; the check fails if they do.
 Run it in the dev container:
 
 ```sh
