@@ -9,19 +9,24 @@ import shared_control_owners as owners
 
 class Owners(unittest.TestCase):
     def found(self, body):
-        return [row[:2] for row in owners.without_callback('import QtQuick\nimport qs.Widgets as W\nItem {\n' + body + '\n}\n')]
+        return [row for row in owners.without_callback('import QtQuick\nimport qs.Widgets as W\nItem {\n' + body + '\n}\n')]
 
-    def test_each_control_needs_its_own_callback(self):
-        for control, callback in owners.CALLBACKS.items():
-            self.assertEqual(self.found(f'{control} {{ {callback}: x => root.stored = x }}'), [])
-            self.assertEqual(self.found(f'{control} {{ }}'), [(4, control)])
-            self.assertEqual(self.found(f'W.{control} {{ onSelected: x => root.stored = x }}'), [(4, control)])
-            self.assertEqual(self.found(f'{control} {{ {callback}: null }}'), [(4, control)])
+    def test_each_control_needs_all_its_callbacks(self):
+        for control, callbacks in owners.CALLBACKS.items():
+            every = [(4, control, callback) for callback in callbacks]
+            given = [f'{callback}: x => root.stored = x' for callback in callbacks]
+            self.assertEqual(self.found(f'{control} {{ {"; ".join(given)} }}'), [])
+            self.assertEqual(self.found(f'{control} {{ }}'), every)
+            self.assertEqual(self.found(f'W.{control} {{ onSelected: x => root.stored = x }}'), every)
+            for missing, callback in enumerate(callbacks):
+                others = given[:missing] + given[missing + 1:]
+                self.assertEqual(self.found(f'{control} {{ {"; ".join(others)} }}'), [(4, control, callback)])
+                self.assertEqual(self.found(f'{control} {{ {"; ".join(others + [callback + ": null"])} }}'), [(4, control, callback)])
 
     def test_nested_uses_and_a_callback_of_something_else(self):
-        control, callback = next(iter(owners.CALLBACKS.items()))
+        control, (callback,) = next(iter(owners.CALLBACKS.items()))
         self.assertEqual(self.found(f'Repeater {{ delegate: Item {{ {control} {{ Item {{ property var {callback}: 1 }} }} }} }}'),
-                         [(4, control)])
+                         [(4, control, callback)])
         self.assertEqual(self.found(f'Item {{ {callback}: 1 }}\n// {control} {{ }}'), [])
 
     def test_only_the_shell_is_searched(self):

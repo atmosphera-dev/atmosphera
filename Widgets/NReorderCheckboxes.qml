@@ -8,6 +8,11 @@ Item {
 
   // Public API
   property var model: []
+  // A host that passes requestToggle(index, enabled) and requestReorder(fromIndex, toIndex)
+  // owns model: the control only asks and the host may refuse. Without them the control
+  // keeps the changed list itself.
+  property var requestToggle: null
+  property var requestReorder: null
   property var disabledIds: []
   property color activeColor: AtmoColor.mPrimary
   property color activeOnColor: AtmoColor.mOnPrimary
@@ -31,7 +36,19 @@ Item {
     if (item.required)
       return;
 
-    root.itemToggled(index, !item.enabled);
+    if (root.requestToggle !== null) {
+      root.requestToggle(index, !item.enabled);
+      return;
+    }
+
+    // Create a new array to trigger binding update
+    var newModel = root.model.slice();
+    newModel[index] = Object.assign({}, item, {
+                                      "enabled": !item.enabled
+                                    });
+    root.model = newModel;
+
+    root.itemToggled(index, newModel[index].enabled);
   }
 
   function moveItem(fromIndex, toIndex) {
@@ -41,6 +58,17 @@ Item {
       return;
     if (toIndex < 0 || toIndex >= root.model.length)
       return;
+
+    if (root.requestReorder !== null) {
+      root.requestReorder(fromIndex, toIndex);
+      return;
+    }
+
+    // Create a new array with item moved
+    var newModel = root.model.slice();
+    var item = newModel.splice(fromIndex, 1)[0];
+    newModel.splice(toIndex, 0, item);
+    root.model = newModel;
 
     root.itemsReordered(fromIndex, toIndex);
   }

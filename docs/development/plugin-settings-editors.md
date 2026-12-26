@@ -33,14 +33,17 @@ its setter as `requestValue: proposed => field.set(proposed)`. Typed and
 stepped edits then propose a value without replacing the binding. `valueModified`
 is the legacy notification for a spin box that owns its own edits.
 
-The color controls and the tab bar take the same kind of callback: `requestKey: key
-=> ...` on `NColorChoice`, `requestColor: color => ...` on `NColorPicker` and
-`requestIndexChange: index => root.activeIndex = index` on `NTabBar`. Prefer it. The
+The color controls, the tab bar and the sortable checkboxes take the same kind of
+callback: `requestKey: key => ...` on `NColorChoice`, `requestColor: color => ...` on
+`NColorPicker`, `requestIndexChange: index => root.activeIndex = index` on `NTabBar`,
+and both `requestToggle: (index, enabled) => ...` and
+`requestReorder: (fromIndex, toIndex) => ...` on `NReorderCheckboxes`. Prefer it. The
 host then owns the value: the control only asks, shows what the host stores, and
 keeps following later changes. A host may refuse by storing nothing; `NTabBar` also
 wants `false` returned then. Without the callback a control keeps working as it
 always did: it assigns its own value, then emits its signal (`selected`,
-`colorSelected`, `valueModified`; a tab's `clicked` comes before the new index). A
+`colorSelected`, `valueModified`, `itemToggled`, `itemsReordered`; a tab's `clicked`
+comes before the new index). A
 binding on that value ends with the first edit, so later changes of the stored value
 no longer show.
 
