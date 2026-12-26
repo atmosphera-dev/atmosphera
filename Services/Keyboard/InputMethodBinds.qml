@@ -527,6 +527,51 @@ Singleton {
     return names.join("+");
   }
 
+  // Whether `switches` has one that does the same as sw: same keys, target and mode.
+  function _holdsSwitch(switches, sw) {
+    var chords = root._legacyChordInventory([sw]);
+    for (var i = 0; i < switches.length; i++) {
+      var held = root._legacyChordInventory([switches[i]]);
+      if (switches[i]?.target === sw.target && switches[i].mode === sw.mode && held.size === chords.size && Array.from(chords).every(chord => held.has(chord)))
+        return true;
+    }
+    return false;
+  }
+
+  // Whether every switch comes from the legacy file: none yet, or those of an import
+  // that was interrupted before it removed the file.
+  function _onlyImported(switches, legacy) {
+    for (var i = 0; i < switches.length; i++) {
+      if (!root._holdsSwitch(legacy, switches[i]))
+        return false;
+    }
+    return true;
+  }
+
+  // {switches, count}: `switches` with those of `added` whose keys are free, and how many
+  // of `added` are in the result.
+  function _mergeImported(switches, added) {
+    var merged = [];
+    for (var i = 0; i < switches.length; i++)
+      merged.push(switches[i]);
+    var known = root._legacyChordInventory(merged);
+    var count = 0;
+    added.forEach(function (sw) {
+      if (root._holdsSwitch(merged, sw)) {
+        count++;
+      } else if (root._stageLegacySwitch(known, sw)) {
+        merged.push(sw);
+        count++;
+      } else {
+        Logger.w("InputMethodBinds", "legacy i18n bind no longer free at retirement:", sw.keys.join(", "));
+      }
+    });
+    return {
+      "switches": merged,
+      "count": count
+    };
+  }
+
   // Check every key of each switch, including alternates of existing switches.
   function _legacyChordInventory(switches) {
     var known = new Set();
@@ -550,7 +595,7 @@ Singleton {
   //
   // 0.8.0 shipped this file with the Alt+Space and Ctrl+Space switches. Once
   // fcitx5's lists are loaded, a start with legacyI18nChecked unset either
-  // converts the shipped file (identical bytes, no switches yet) into switches,
+  // converts the shipped file (identical bytes, no other switches yet) into switches,
   // or keeps any other file untouched. The flag is then set. customI18nFile
   // reports a kept file on every start.
 
@@ -573,7 +618,7 @@ Singleton {
         } else if (state.missing) {
           root.customI18nFile = false;
           root._legacyBusy = false;
-        } else if (!im.legacyI18nChecked && root._shippedI18nHashes.includes(state.sha256) && im.switches.length === 0) {
+        } else if (!im.legacyI18nChecked && root._shippedI18nHashes.includes(state.sha256) && root._onlyImported(im.switches, root._legacyBinds(state.content))) {
           root._convertLegacy(state, function (error) {
             root._legacyBusy = false;
             if (!error) {
@@ -624,9 +669,9 @@ Singleton {
     });
   }
 
-  // Imports the binds of a hand-edited legacy file as switches, skipping combos a
+  // Imports the binds of a hand-edited legacy file as switches, skipping combos another
   // switch already holds. The file is retired as in _convertLegacy.
-  // done(count, error): count switches added; on error nothing has changed.
+  // done(count, error): count binds that are switches now; on error nothing has changed.
   function importLegacyI18n(done) {
     if (root._legacyBusy) {
       done(0, "another legacy i18n update is running");
@@ -646,14 +691,15 @@ Singleton {
         finish(0, "no legacy i18n file at " + root.i18nFile);
         return;
       }
-      var known = root._legacyChordInventory(Settings.data.inputMethod.switches);
+      var switches = Settings.data.inputMethod.switches;
+      var known = root._legacyChordInventory(switches);
       var parsed = root._legacyBinds(state.content);
       var added = [];
       var skipped = [];
       parsed.forEach(function (sw) {
         if (InputMethodService.validateSwitch(sw))
           skipped.push(sw.keys[0] + " (invalid)");
-        else if (root._stageLegacySwitch(known, sw))
+        else if (root._holdsSwitch(switches, sw) || root._stageLegacySwitch(known, sw))
           added.push(sw);
         else
           skipped.push(sw.keys[0] + " (already a switch)");
@@ -678,8 +724,10 @@ Singleton {
     });
   }
 
-  // Publish switches only after the accepted exclusion and hash-checked
-  // retirement both succeed. Automatic conversion and manual import share this.
+  // Moves the binds of the legacy file into the settings, then removes the file. Automatic
+  // conversion and manual import share this. Until the switches are known to be saved the
+  // file stays, so an interruption leaves the file, the switches or both, and the next
+  // conversion or import completes it.
   function _retire(state, added, done) {
     // The file belongs to niri's config directory: without a niri session nothing is retired.
     if (!CompositorService.isNiri) {
@@ -690,8 +738,12 @@ Singleton {
     var backups = Settings.configDir + "backups";
     var stamp = Qt.formatDateTime(new Date(), "yyyyMMdd-hhmmss");
     var backupName = "atmosphera-i18n.kdl." + stamp;
+    var count = 0;
     NiriSessionInit.retireI18n(environment, function (complete) {
-      root._removeLegacy(state.sha256, backups, backupName, complete);
+      root._moveLegacy(state.sha256, added, backups, backupName, function (error, moved) {
+        count = moved;
+        complete(error);
+      });
     }, function (error, unapplied) {
       if (error) {
         done(error);
@@ -699,38 +751,87 @@ Singleton {
       }
       if (unapplied)
         Logger.w("InputMethodBinds", "legacy i18n file retired, but:", unapplied);
-      var im = Settings.data.inputMethod;
-      var merged = [];
-      for (var i = 0; i < im.switches.length; i++)
-        merged.push(im.switches[i]);
-      var known = root._legacyChordInventory(merged);
-      var count = 0;
-      added.forEach(function (sw) {
-        if (root._stageLegacySwitch(known, sw)) {
-          merged.push(sw);
-          count++;
-        } else {
-          Logger.w("InputMethodBinds", "legacy i18n bind no longer free at retirement:", sw.keys.join(", "));
-        }
-      });
-      im.switches = merged;
-      im.legacyI18nChecked = true;
+      Settings.data.inputMethod.legacyI18nChecked = true;
       root.customI18nFile = false;
-      Logger.i("InputMethodBinds", "legacy i18n file retired; backup at", backups + "/" + backupName, "- switches added:", count);
+      Logger.i("InputMethodBinds", "legacy i18n file retired; backup at", backups + "/" + backupName, "- switches imported:", count);
       root.schedule();
       done("", count);
     });
   }
 
-  function _removeLegacy(sha256, backups, backupName, done) {
+  // Backup, confirmed save, removal. done(error, count); after an error the file is still there.
+  function _moveLegacy(sha256, added, backups, backupName, done) {
     OwnedProcess.run(root, ["sh", "-c", root._legacyBackupScript, "sh", root.i18nFile, backups, backupName, sha256], null, function (copied) {
       if (!copied.success) {
-        done("legacy i18n backup failed: " + copied.error);
+        done("legacy i18n backup failed: " + copied.error, 0);
         return;
       }
-      OwnedProcess.run(root, ["sh", "-c", root._legacyRemoveScript, "sh", root.i18nFile, sha256], null, function (removed) {
-        done(removed.success ? "" : "legacy i18n file not removed: " + removed.error);
+      root._saveImported(added, function (error, count, takeBack) {
+        if (error) {
+          done(error, 0);
+          return;
+        }
+        OwnedProcess.run(root, ["sh", "-c", root._legacyRemoveScript, "sh", root.i18nFile, sha256], null, function (removed) {
+          if (removed.success) {
+            done("", count);
+            return;
+          }
+          root._readLegacy(function (now) {
+            if (now.missing) {
+              done("", count);
+              return;
+            }
+            var problem = "legacy i18n file not removed: " + removed.error;
+            // Only a file that is seen to be there can stand in for the switches.
+            if (now.error)
+              done(problem, 0);
+            else
+              takeBack(() => done(problem, 0));
+          });
+        });
       });
+    });
+  }
+
+  // Adds the switches to the settings. done(error, count, takeBack) runs once they are on
+  // disk; takeBack(then) removes them again, unless they were changed since.
+  function _saveImported(added, done) {
+    var current = Settings.data.inputMethod.switches;
+    if (added.length === 0) {
+      done("", 0, then => then());
+      return;
+    }
+    // Also when all of them are there already: they may not be on disk yet.
+    var merge = root._mergeImported(current, added);
+    var before = merge.switches.slice(0, current.length);
+    root._saveSwitches(merge.switches, function (error) {
+      done(error, error ? 0 : merge.count, function (then) {
+        root._saveSwitches(before, function (undone) {
+          if (undone)
+            Logger.w("InputMethodBinds", "imported switches kept:", undone);
+          then();
+        }, merge.switches);
+      });
+    });
+  }
+
+  // Writes the switches; done("") runs once they are on disk, done(error) if they aren't.
+  // expected: the switches this replaces, when it must not replace others.
+  function _saveSwitches(switches, done, expected) {
+    var current = Settings.data.inputMethod.switches;
+    if (expected && (expected.length !== current.length || !expected.every((sw, i) => root._holdsSwitch([current[i]], sw)))) {
+      done("the switches were changed");
+      return;
+    }
+    var editor = Settings.createEditor("inputMethod.switches");
+    if (!editor) {
+      done("input method switches could not be opened for saving");
+      return;
+    }
+    editor.apply(switches, function (result) {
+      editor.discard();
+      var durable = result?.status === "saved" || result?.status === "nothing_to_save";
+      done(durable ? "" : "input method switches not saved: " + (result?.error?.code || "settings save failed"));
     });
   }
 
