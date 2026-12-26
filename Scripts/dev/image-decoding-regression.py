@@ -1289,6 +1289,15 @@ os.execv('/usr/bin/find', ['find', *args])
                    dict(main=result, extra=extra))
         return result
 
+    def locker_minimal_graph(self, name, lock):
+        """Of the shell's plugin services the locker has exactly the files its list names, and no portals."""
+        listed = (self.args.source / 'Quickshell/atmosphera-lockscreen/runtime-files.txt').read_text().splitlines()
+        reviewed = sorted(line for line in listed if line.startswith('Services/Plugins/'))
+        installed = sorted(str(path.relative_to(lock)) for path in (lock / 'Services/Plugins').rglob('*') if path.is_file())
+        self.check(name, installed == reviewed and not (lock / 'Portals').exists()
+                   and not {'Services/Plugins/Registry.qml', 'Services/Plugins/Service.qml'}.intersection(installed),
+                   dict(root=str(lock), installed=installed, reviewed=reviewed))
+
     def wallpaper_setup(self):
         installed = self.command(['pacman', '-Q', 'qt6-imageformats']).returncode == 0
         self.check('genuine-qt-webp-package-condition', installed == (self.args.qt_webp == 'present'), dict(installed=installed))
@@ -1565,7 +1574,7 @@ os.execv('/usr/bin/find', ['find', *args])
                      pkgdir=str(stage), pkgver=(self.args.source / 'VERSION').read_text().strip()))
         self.check('backdrops-locker-package-assembly', packaged.returncode == 0, dict(exit=packaged.returncode,stderr=packaged.stderr))
         lock = stage / 'etc/xdg/quickshell/atmosphera-lockscreen'
-        self.check('backdrops-locker-minimal-graph', not (lock/'Services/Plugins').exists() and not (lock/'Portals').exists(),str(lock))
+        self.locker_minimal_graph('backdrops-locker-minimal-graph', lock)
         locked, locked_output, locked_held = with_held_request(lock, 'backdrops-locker', assembled=True)
         review(locked, locked_output, locked_held, 'backdrops-installed-')
         return result
@@ -2435,8 +2444,7 @@ os.execv('/usr/bin/find', ['find', *args])
                                 pkgdir=str(stage), pkgver=(self.args.source / 'VERSION').read_text().strip()))
         self.check('owner-locker-package-assembly', packaged.returncode == 0, dict(exit=packaged.returncode, stderr=packaged.stderr))
         lock = stage / 'etc/xdg/quickshell/atmosphera-lockscreen'
-        self.check('owner-locker-minimal-graph', not (lock / 'Services/Plugins').exists()
-                   and not (lock / 'Portals').exists(), dict(root=str(lock)))
+        self.locker_minimal_graph('owner-locker-minimal-graph', lock)
         locked, lock_output = self.qt(lock, self.args.source / 'Scripts/dev/fixtures/image-decoding/owner.qml',
                                      inputs, 'owner-locker', assembled=True)
         centers = [pixel(path) for path in lock_output.glob('motion-*.png')]
