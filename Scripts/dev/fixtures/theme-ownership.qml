@@ -103,8 +103,19 @@ ShellRoot {
   }
 
   function releaseGeneration(next) {
-    receive("done", next);
-    send("release", () => {});
+    send("release", next);
+  }
+
+  // Continue once the held generation's process is gone.
+  function awaitFirstGone(next) {
+    Workers.run(root, ["sh", "-c", 'pid=$(cat "$1"); while [ -e "/proc/$pid" ]; do sleep 0.05; done', "sh", pipes + "/first"], null, result => {
+      root.check(result.success, "could not watch the held generation");
+      next();
+    });
+  }
+
+  function profileText(name, next) {
+    Workers.run(root, ["cat", Settings.configDir + name], null, result => next(result.stdout.trim()));
   }
 
   function checkWallpaperColors(templates) {
@@ -192,14 +203,14 @@ ShellRoot {
   }
 
   function checkLateGeneration() {
-    startHeldGeneration(() => root.chooseScheme(() => root.releaseGeneration(() => {
+    startHeldGeneration(() => root.chooseScheme(() => root.awaitFirstGone(() => {
       const primary = root.savedPrimary();
       root.check(primary === root.schemeColor, "a generation for the old mode replaced the scheme with " + primary);
       root.pass();
     })));
   }
 
-  // With app templates on, the scheme runs a generation of its own before the old one ends.
+  // With app templates on, the scheme runs a generation of its own.
   function checkLateGenerationWithTemplates() {
     enableTemplates(["helix"]);
     startHeldGeneration(() => {
@@ -207,7 +218,8 @@ ShellRoot {
       const settled = () => {
         if (++steps < 2)
           return;
-        root.releaseGeneration(() => {
+        Workers.run(root, ["test", "!", "-e", root.pipes + "/overlap"], null, result => {
+          root.check(result.success, "the next generation started while the old one was there");
           const primary = root.savedPrimary();
           root.check(primary === root.schemeColor, "a generation for the old mode replaced the scheme with " + primary);
           root.pass();
@@ -215,6 +227,72 @@ ShellRoot {
       };
       root.whenGenerated = settled;
       root.chooseScheme(settled);
+    });
+  }
+
+  function requestScheme(primary) {
+    const palette = JSON.parse(JSON.stringify(ColorSchemeService.lastPredefinedSchemeData));
+    palette.dark.mPrimary = primary;
+    TemplateProcessor.processPredefinedScheme(palette, "dark", "");
+  }
+
+  // Two schemes, the second while the first one's hook still waits.
+  function checkInterruptedHook(first, second) {
+    chooseScheme(() => {
+      Settings.data.templates.enableUserTheming = true;
+      root.whenGenerated = () => {
+        // Opening the pipe fails when nobody reads it any more.
+        const probe = "import os, sys; os.open(sys.argv[1], os.O_WRONLY | os.O_NONBLOCK)";
+        Workers.run(root, ["python3", "-c", probe, root.pipes + "/release"], null, result => {
+          root.check(result.stderr.includes("No such device"), "the old hook still waits to apply its colors");
+          root.profileText("applied", applied => {
+            root.check(applied === second, "the app has " + applied + ", not " + second);
+            root.pass();
+          });
+        });
+      };
+      root.receive("held", () => root.requestScheme(second));
+      root.requestScheme(first);
+    });
+  }
+
+  function checkFailedHook() {
+    Settings.data.templates.enableUserTheming = true;
+    whenGenerated = () => {
+      const primary = root.savedPrimary();
+      root.check(primary !== "#000000", "the colors were not published");
+      root.check(ToastService.warnings.length === 1, "expected one warning, saw " + JSON.stringify(ToastService.warnings));
+      root.check(ToastService.warnings[0].description.includes("[first] post_hook ended with exit code 7"), "wrong warning " + ToastService.warnings[0].description);
+      root.profileText("second", second => {
+        root.check(second === primary, "the other template got " + second);
+        root.pass();
+      });
+    };
+    sampleWallpaper(ticket => ImvSamples.deliver(ticket, root.solidSample()));
+  }
+
+  function checkFailureTexts() {
+    const text = TemplateProcessor.failureText;
+    check(text(0, "Applying theme\n") === "", "success was reported");
+    check(text(4, "noise\nTemplate error: a\nmore") === "Template error: a", "wrong error line");
+    check(text(4, "Template error: 1\nTemplate error: 2\nTemplate error: 3\nTemplate error: 4") === "Template error: 1\nTemplate error: 2\nTemplate error: 3\n... (+1 more)", "wrong summary");
+    check(text(1, "Error: Scheme file not found\n\n") === "Error: Scheme file not found", "lost the reason");
+    check(text(9, "") === "Theme generator ended with exit code 9", "a silent failure was lost");
+    check(TemplateProcessor.madeColors(0) && TemplateProcessor.madeColors(4) && !TemplateProcessor.madeColors(1), "wrong outcome");
+    pass();
+  }
+
+  function checkRequests() {
+    const ended = [];
+    TemplateProcessor.generationEnded.connect(generation => ended.push(generation));
+    const first = TemplateProcessor.processWallpaperColors("/a.png", "dark");
+    check(TemplateProcessor.processWallpaperColors("/a.png", "dark") === first, "the same request became another generation");
+    const second = TemplateProcessor.processWallpaperColors("/b.png", "dark");
+    check(second !== first && !TemplateProcessor.isUnderway(first) && TemplateProcessor.isUnderway(second), "a new request did not replace the old one");
+    check(!TemplateProcessor.isUnderway(0), "no generation is underway");
+    Qt.callLater(() => {
+      root.check(ended.join() === String(first), "ended: " + ended.join());
+      root.pass();
     });
   }
 
@@ -354,6 +432,11 @@ ShellRoot {
       "sample": checkLateSample,
       "generation": checkLateGeneration,
       "generation-templates": checkLateGenerationWithTemplates,
+      "late-hook": () => checkInterruptedHook("#112233", "#445566"),
+      "owed-hook": () => checkInterruptedHook("#112233", "#112233"),
+      "failed-hook": checkFailedHook,
+      "failure-texts": checkFailureTexts,
+      "requests": checkRequests,
       "hook": checkHeldHook,
       "lines": checkOutputLines,
       "editor-installed": () => checkInstalledEditor(() => chooseScheme(() => {})),

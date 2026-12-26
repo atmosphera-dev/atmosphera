@@ -16,6 +16,7 @@ from .contrast import ensure_contrast, contrast_ratio, is_dark
 from .palette import extract_palette
 from .quantizer import extract_source_color, source_color_to_rgb
 from .theme import generate_theme
+from .owed_hooks import OwedHooks
 from .renderer import TemplateRenderer
 from .scheme import expand_predefined_scheme, inject_terminal_colors
 
@@ -48,6 +49,7 @@ __all__ = [
     # Theme
     "generate_theme",
     # Renderer
+    "OwedHooks",
     "TemplateRenderer",
     # Scheme
     "expand_predefined_scheme",

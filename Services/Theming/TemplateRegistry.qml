@@ -335,7 +335,8 @@ Singleton {
       "name": "Emacs",
       "category": "editor",
       "input": "emacs.el",
-      "postProcess": () => `emacsclient -e "(load-theme 'noctalia t)"`
+      // Without a running server there is nothing to reload.
+      "postProcess": () => `command -v emacsclient >/dev/null || exit 127; if emacsclient -e t >/dev/null 2>&1; then emacsclient -e "(load-theme 'noctalia t)"; fi`
     },
     {
       "id": "labwc",

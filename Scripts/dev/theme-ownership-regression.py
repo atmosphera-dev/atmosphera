@@ -71,7 +71,7 @@ Singleton {
   function showNotice(...request) {}
   property var warnings: []
   function showWarning(...request) { warnings = warnings.concat([request]); }
-  function showWarningRequest(request) {}
+  function showWarningRequest(request) { warnings = warnings.concat([request]); }
   function showError(...request) {}
 }
 ''',
@@ -146,15 +146,15 @@ import runpy
 import sys
 
 pipes = Path(os.environ['THEME_PIPES'])
-held = os.environ['THEME_HOLD'] == 'generation' and '--sample-stdin' in sys.argv
+first = pipes / 'first'
+held = os.environ['THEME_HOLD'] == 'generation' and '--sample-stdin' in sys.argv and not first.exists()
 if held:
+    first.write_text(str(os.getpid()))
     (pipes / 'held').write_text('held')
     (pipes / 'release').read_text()
-try:
-    runpy.run_path(str(Path(__file__).with_name('production-template-processor.py')), run_name='__main__')
-finally:
-    if held:
-        (pipes / 'done').write_text('done')
+elif first.exists() and Path('/proc', first.read_text()).exists():
+    (pipes / 'overlap').write_text('overlap')
+runpy.run_path(str(Path(__file__).with_name('production-template-processor.py')), run_name='__main__')
 '''
 
 # Holds only the first look for VS Code extensions.
@@ -169,6 +169,28 @@ if os.environ['THEME_HOLD'] == 'look' and sys.argv[1] == '~/.vscode/extensions' 
     look.read_text()
     look.unlink()
 runpy.run_path(str(Path(__file__).with_name('production-vscode-helper.py')), run_name='__main__')
+'''
+
+# Waits in its first run only, with the colors of that run.
+HELD_HOOK = '''
+[templates.held]
+input_path = "profile/primary.in"
+output_path = "profile/primary"
+post_hook = """
+[ -e "$THEME_PIPES/first" ] || { touch "$THEME_PIPES/first"; echo held > "$THEME_PIPES/held"; cat "$THEME_PIPES/release"; }
+echo '{{colors.primary.default.hex}}' > profile/applied
+"""
+'''
+
+FAILING_HOOK = '''
+[templates.first]
+input_path = "profile/primary.in"
+output_path = "profile/first"
+post_hook = "exit 7"
+
+[templates.second]
+input_path = "profile/primary.in"
+output_path = "profile/second"
 '''
 
 
@@ -311,7 +333,7 @@ class EditorLookup(unittest.TestCase):
 
 
 class ThemeOwnership(unittest.TestCase):
-    def run_case(self, case, hold='', installed=False, folders=None):
+    def run_case(self, case, hold='', installed=False, folders=None, user_templates=''):
         """Run one case. folders names variables and the folder or file, below the work folder, each points to."""
         require_disk_backed_paths(os.environ.get('TMPDIR', ''))
         with TemporaryDirectory(dir=os.environ['TMPDIR']) as temp:
@@ -319,12 +341,14 @@ class ThemeOwnership(unittest.TestCase):
             shell = create_shell(root / 'shell')
             for name in ('home', 'runtime', 'state', 'data', 'xdg-cache', 'pipes'):
                 (root / name).mkdir(mode=0o700)
-            for name in ('held', 'release', 'done', 'hook', 'look'):
+            for name in ('held', 'release', 'hook', 'look'):
                 os.mkfifo(root / 'pipes' / name)
             (root / 'home/.config').mkdir()
             if folders and 'THEME_HYPR' in folders:
                 (root / folders['THEME_HYPR']).mkdir(parents=True)
                 (root / folders['THEME_HYPR'] / 'hyprland.conf').touch()
+            (root / 'shell/profile/user-templates.toml').write_text(user_templates)
+            (root / 'shell/profile/primary.in').write_text('{{colors.primary.default.hex}}')
             if installed:
                 (root / 'home/.vscode/extensions/atmosphera.atmospheratheme-1.0.0').mkdir(parents=True)
             env = dict(os.environ, QT_QPA_PLATFORM='offscreen', HOME=str(root / 'home'),
@@ -385,11 +409,26 @@ class ThemeOwnership(unittest.TestCase):
     def test_late_sample_starts_nothing(self):
         self.run_case('sample')
 
-    def test_late_generation_keeps_the_scheme(self):
+    def test_replaced_generation_is_gone_and_the_scheme_stays(self):
         self.run_case('generation', hold='generation')
 
-    def test_late_generation_keeps_the_scheme_with_app_templates(self):
+    def test_replaced_generation_is_gone_before_the_next_one_writes(self):
         self.run_case('generation-templates', hold='generation')
+
+    def test_replaced_hook_cannot_apply_old_colors(self):
+        self.run_case('late-hook', user_templates=HELD_HOOK)
+
+    def test_interrupted_hook_runs_again_for_the_same_colors(self):
+        self.run_case('owed-hook', user_templates=HELD_HOOK)
+
+    def test_failed_hook_is_shown_and_keeps_colors_and_other_templates(self):
+        self.run_case('failed-hook', user_templates=FAILING_HOOK)
+
+    def test_failure_texts(self):
+        self.run_case('failure-texts')
+
+    def test_same_waiting_request_is_one_generation(self):
+        self.run_case('requests')
 
     def test_held_wallpaper_hook_still_runs(self):
         self.run_case('hook')

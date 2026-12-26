@@ -54,10 +54,14 @@ from pathlib import Path
 # Import from lib package
 from lib import (
     extract_palette, generate_theme,
-    TemplateRenderer, expand_predefined_scheme,
+    OwedHooks, TemplateRenderer, expand_predefined_scheme,
     extract_source_color, source_color_to_rgb, Color,
 )
 from lib.scheme import inject_terminal_colors
+
+# Exit codes besides 0 and 1 (no colors). TemplateProcessor.qml tells them apart.
+ABANDONED = 3  # the shell moved on to other colors
+APPS_FAILED = 4  # the colors were made, but a template or hook failed
 
 
 def read_rgba_sample(stream):
@@ -173,6 +177,11 @@ Examples (from the source checkout, with ImvQml and Quickshell installed):
         '--shell-answer-fd',
         type=int,
         help='After --shell-colors, wait for a line on this descriptor before processing --config'
+    )
+    parser.add_argument(
+        '--owed-hooks',
+        type=Path,
+        help='File that remembers which outputs still need their hooks, for the next run'
     )
     parser.add_argument(
         '--mode',
@@ -359,7 +368,8 @@ def main() -> int:
     # Process templates
     if args.render or args.config or args.shell_colors:
         image_path = str(args.image) if args.image else None
-        renderer = TemplateRenderer(result, default_mode=args.default_mode, image_path=image_path, scheme_type=args.scheme_type)
+        renderer = TemplateRenderer(result, default_mode=args.default_mode, image_path=image_path, scheme_type=args.scheme_type,
+                                    owed_hooks=OwedHooks(args.owed_hooks))
 
         if args.shell_colors:
             try:
@@ -368,31 +378,27 @@ def main() -> int:
                     print(line, flush=True)
                     # App hooks may read the shell's colors, so those are saved first.
                     if args.shell_answer_fd is not None and not shell_colors_saved(args.shell_answer_fd):
-                        return 1
+                        return ABANDONED
             except (OSError, ValueError) as e:
-                print(f"Template error: [{args.shell_colors}] {e}", file=sys.stderr)
+                renderer._log_error(f"[{args.shell_colors}] {e}")
 
         if args.render:
             for render_spec in args.render:
                 if ':' not in render_spec:
-                    print(f"Error: Invalid render spec (must be input:output): {render_spec}", file=sys.stderr)
+                    renderer._log_error(f"Invalid render spec (must be input:output): {render_spec}")
                     continue
 
                 input_str, output_str = render_spec.split(':', 1)
                 input_path = Path(input_str).expanduser()
                 output_path = Path(output_str).expanduser()
 
-                if not input_path.exists():
-                    print(f"Error: Template not found: {input_path}", file=sys.stderr)
-                    continue
-
                 renderer.render_file(input_path, output_path)
 
         if args.config:
-            if not args.config.exists():
-                print(f"Error: Config file not found: {args.config}", file=sys.stderr)
-            else:
-                renderer.process_config_file(args.config)
+            renderer.process_config_file(args.config)
+
+        if renderer.failures:
+            return APPS_FAILED
 
     return 0
 

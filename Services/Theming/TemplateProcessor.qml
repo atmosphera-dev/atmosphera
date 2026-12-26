@@ -15,11 +15,21 @@ import qs.Services.UI
 Singleton {
   id: root
 
-  // Signal emitted when color generation completes successfully (for wallpaper-based theming)
+  // Emitted when a generation has made its colors, also if an app could not take them over
   signal colorsGenerated
+  // Emitted once for each generation: it is done, failed, or was replaced. Nothing of it runs any more.
+  signal generationEnded(int generation)
 
   readonly property string dynamicConfigPath: Settings.cacheDir + "theming.dynamic.toml"
+  readonly property string generationRunnerScript: Quickshell.shellDir + "/Scripts/python/src/theming/run-generation.py"
   readonly property string templateProcessorScript: Quickshell.shellDir + "/Scripts/python/src/theming/template-processor.py"
+
+  // Exit code of template-processor.py: the colors were made, but a template or hook failed
+  readonly property int appsFailedCode: 4
+  readonly property string generatorCommand: `python3 "${templateProcessorScript}" --owed-hooks '${(Settings.cacheDir + "theming.owed-hooks.json").replace(/'/g, "'\\''")}'`
+  // A failed app theme must not keep the user's own templates from running, but the
+  // script still ends with that failure. Without colors there is nothing to go on with.
+  readonly property string keepFailureFunction: `status=0\nkeep_failure() { [ "$1" = ${appsFailedCode} ] || exit "$1"; status=$1; }\n`
 
   // Debounce state for wallpaper processing
   property var pendingWallpaperRequest: null
@@ -29,7 +39,13 @@ Singleton {
   property var _sampling: null
   property int _sampleTicket: 0
   property string _samplePayload: ""
-  // The running generation may still publish wallpaper colors for the shell.
+  // Every request is a generation with its own number. A new one replaces the one
+  // before it, at whatever stage that is. Only the current one, if any, may publish.
+  property int _lastGeneration: 0
+  property int _generation: 0
+  // The generation in the generator process. It stays here until nothing of it is left.
+  property int _running: 0
+  // The current generation takes its colors from a wallpaper.
   property bool _wallpaperGeneration: false
   // Editor themes in the last built configuration, null while they are not wanted
   property var _editorThemes: null
@@ -96,18 +112,92 @@ Singleton {
   * Process wallpaper colors using internal themer
   * Dual-path architecture (wallpaper generation)
   * Uses debouncing to prevent spawning multiple processes when spamming wallpaper changes
+  * Returns the number of the generation
   */
   function processWallpaperColors(wallpaperPath, mode) {
-    retireSample();
     Logger.d("TemplateProcessor", `processWallpaperColors called: path=${wallpaperPath}, mode=${mode}`);
-    pendingWallpaperRequest = {
+    const request = {
       wallpaperPath: wallpaperPath,
       mode: mode
     };
-    _lastRequest = pendingWallpaperRequest;
-    pendingPredefinedRequest = null;
+    if (!isSameRequest(pendingWallpaperRequest, request))
+      beginGeneration(true);
+    pendingWallpaperRequest = request;
+    _lastRequest = request;
     debounceTimer.restart();
     refreshEditorThemes();
+    return _generation;
+  }
+
+  // One change can ask for the same thing twice, for instance dark mode, which also
+  // selects another wallpaper. While it has not started, that is one generation.
+  function isSameRequest(waiting, request) {
+    return waiting !== null && JSON.stringify(waiting) === JSON.stringify(request);
+  }
+
+  function beginGeneration(fromWallpaper) {
+    retireGeneration();
+    _wallpaperGeneration = fromWallpaper;
+    _generation = ++_lastGeneration;
+  }
+
+  // Take the current generation's right to publish and stop its work.
+  function retireGeneration() {
+    const generation = _generation;
+    if (generation === 0)
+      return;
+    _generation = 0;
+    retireSample();
+    pendingWallpaperRequest = null;
+    pendingPredefinedRequest = null;
+    debounceTimer.stop();
+    if (generation === _running) {
+      generateProcess.running = false;
+      // A start that Quickshell had not carried out yet ends without a signal.
+      if (!generateProcess.running)
+        settleGenerator(-1, "");
+    } else {
+      // Later, so that listeners see the other settings changed along with this one.
+      Qt.callLater(() => root.generationEnded(generation));
+    }
+  }
+
+  // Whether something of this generation is still to come.
+  function isUnderway(generation) {
+    return generation > 0 && (generation === _generation || generation === _running);
+  }
+
+  // The current generation ends without a generator.
+  function endGeneration() {
+    const generation = _generation;
+    _generation = 0;
+    generationEnded(generation);
+  }
+
+  function startGenerator(script, sample) {
+    _samplePayload = sample;
+    _running = _generation;
+    generateProcess.command = ["python3", generationRunnerScript].concat(sample ? ["--relay-input"] : [], ["sh", "-c", script]);
+    generateProcess.running = true;
+  }
+
+  // The generator and all it started are gone, or it could not start.
+  function settleGenerator(exitCode, errors) {
+    const generation = _running;
+    if (generation === 0)
+      return;
+    _running = 0;
+    _samplePayload = "";
+    const current = generation === _generation;
+    if (current) {
+      _generation = 0;
+      reportFailure(exitCode, errors);
+    }
+    generationEnded(generation);
+    if (current && madeColors(exitCode))
+      colorsGenerated();
+    if (!debounceTimer.running)
+      executePendingRequest();
   }
 
   function executeWallpaperColors(wallpaperPath, mode) {
@@ -116,6 +206,7 @@ Singleton {
     const source = wallpaperPath.startsWith("/") ? PortalPaths.pathToUri(wallpaperPath).uri : wallpaperPath;
     if (!source) {
       Logger.w("TemplateProcessor", "Invalid wallpaper source");
+      endGeneration();
       return;
     }
     _sampling = {
@@ -137,17 +228,10 @@ Singleton {
   }
 
   // Without wallpaper colors, nothing sampled or generated from a wallpaper may
-  // reach the shell. Stopping the process is not enough: its children live on.
+  // reach the shell.
   function retireWallpaperWork() {
-    retireSample();
-    if (pendingWallpaperRequest) {
-      pendingWallpaperRequest = null;
-      debounceTimer.stop();
-    }
-    if (_wallpaperGeneration) {
-      _wallpaperGeneration = false;
-      generateProcess.running = false;
-    }
+    if (_wallpaperGeneration)
+      retireGeneration();
   }
 
   Connections {
@@ -172,7 +256,7 @@ Singleton {
 
   function publishWallpaperColors(line) {
     const colors = shellColorsFrom(line);
-    if (!colors || !_wallpaperGeneration)
+    if (!colors || _running === 0 || _running !== _generation)
       return;
     if (!ColorSchemeService.writeWallpaperColors(colors)) {
       const error = "Could not save " + ColorSchemeService.colorsJsonFilePath;
@@ -181,7 +265,6 @@ Singleton {
     }
     // The generator holds the app templates until this answer.
     generateProcess.write("saved\n");
-    generateProcess.stdinEnabled = false;
   }
 
   function admitSample() {
@@ -197,6 +280,7 @@ Singleton {
     } else {
       retireSample();
       Logger.w("TemplateProcessor", "Wallpaper sample admission failed:", ticket);
+      endGeneration();
     }
   }
 
@@ -210,17 +294,15 @@ Singleton {
       root._sampleTicket = 0;
       if (result.code || !result.rgba) {
         Logger.w("TemplateProcessor", "Wallpaper sample failed:", result.stage, result.code);
+        root.endGeneration();
         return;
       }
-      root._samplePayload = JSON.stringify({
-                                             width: result.width,
-                                             height: result.height,
-                                             rgba: ImageBytes.base64(result.rgba)
-                                           });
-      generateProcess.command = ["sh", "-c", root.buildGenerationScript(request.content, request.wallpaper, request.mode)];
-      generateProcess.stdinEnabled = true;
-      root._wallpaperGeneration = true;
-      generateProcess.running = true;
+      const sample = JSON.stringify({
+                                      width: result.width,
+                                      height: result.height,
+                                      rgba: ImageBytes.base64(result.rgba)
+                                    });
+      root.startGenerator(root.buildGenerationScript(request.content, request.wallpaper, request.mode), sample);
     }
   }
 
@@ -237,18 +319,21 @@ Singleton {
   * Process predefined color scheme using Python template processor
   * Uses --scheme flag to expand 14-color scheme to full 48-color palette
   * Uses debouncing to prevent spawning multiple processes when spamming scheme changes
+  * Returns the number of the generation
   */
   function processPredefinedScheme(schemeData, mode, wallpaperPath) {
-    retireSample();
-    pendingPredefinedRequest = {
+    const request = {
       schemeData: schemeData,
       mode: mode,
       wallpaperPath: wallpaperPath || ""
     };
-    _lastRequest = pendingPredefinedRequest;
-    pendingWallpaperRequest = null;
+    if (!isSameRequest(pendingPredefinedRequest, request))
+      beginGeneration(false);
+    pendingPredefinedRequest = request;
+    _lastRequest = request;
     debounceTimer.restart();
     refreshEditorThemes();
+    return _generation;
   }
 
   // Extensions come and go while the shell runs, so look whenever a theme is applied.
@@ -293,13 +378,14 @@ Singleton {
     const tomlContent = buildPredefinedTemplateConfig(mode);
     if (!tomlContent && !Settings.data.templates.enableUserTheming) {
       Logger.d("TemplateProcessor", "No application templates enabled for predefined scheme");
+      endGeneration();
       return;
     }
 
     // 3. Build script to write files and run Python
     const schemeJsonPathEsc = schemeJsonPath.replace(/'/g, "'\\''");
 
-    let script = "";
+    let script = keepFailureFunction;
 
     // Write scheme JSON (needed by both built-in and user templates)
     const schemeDelimiter = "SCHEME_JSON_EOF_" + Math.random().toString(36).substr(2, 9);
@@ -322,15 +408,14 @@ Singleton {
       // Pass --default-mode so "default" in templates resolves to the current theme mode
       // Pass wallpaper as positional arg so image_path is available in templates (no extraction occurs when --scheme is used)
       const wpArg = wallpaperPath ? `'${wallpaperPath.replace(/'/g, "'\\''")}'` : "";
-      script += `python3 "${templateProcessorScript}" ${wpArg} --scheme '${schemeJsonPathEsc}' --config '${configPathEsc}' --default-mode ${mode}\n`;
+      script += `${generatorCommand} ${wpArg} --scheme '${schemeJsonPathEsc}' --config '${configPathEsc}' --default-mode ${mode} || keep_failure $?\n`;
     }
 
     // Add user templates if enabled
     script += buildUserTemplateCommandForPredefined(schemeData, mode, wallpaperPath);
+    script += "\nexit $status\n";
 
-    generateProcess.command = ["sh", "-c", script];
-    _wallpaperGeneration = false;
-    generateProcess.running = true;
+    startGenerator(script, "");
   }
 
   /**
@@ -492,12 +577,38 @@ Singleton {
     return validKeys.includes(method) ? method : "tonal-spot";
   }
 
+  // What to tell the user about a generation, "" if it went well.
+  function failureText(exitCode, output) {
+    const lines = output.split("\n").map(line => line.trim()).filter(line => line);
+    const errors = lines.filter(line => line.includes("Template error:"));
+    if (errors.length > 0)
+      return errors.slice(0, 3).join("\n") + (errors.length > 3 ? `\n... (+${errors.length - 3} more)` : "");
+    if (exitCode === 0)
+      return "";
+    return lines.length > 0 ? lines[lines.length - 1] : `Theme generator ended with exit code ${exitCode}`;
+  }
+
+  function madeColors(exitCode) {
+    return exitCode === 0 || exitCode === appsFailedCode;
+  }
+
+  function reportFailure(exitCode, output) {
+    const failure = failureText(exitCode, output);
+    if (!failure)
+      return;
+    Logger.w("TemplateProcessor", failure);
+    ToastService.showWarningRequest({
+                                      title: I18n.tr("toast.theming-processor-failed.title"),
+                                      description: failure
+                                    });
+  }
+
   function buildGenerationScript(content, wallpaper, mode) {
     const pathEsc = dynamicConfigPath.replace(/'/g, "'\\''");
     const wpDelimiter = "WALLPAPER_PATH_EOF_" + Math.random().toString(36).substr(2, 9);
 
     // Use heredoc for wallpaper path to avoid all escaping issues
-    let script = `set -e\nIFS= read -r ATMO_SAMPLE\nexec 3<&0\nNOCTALIA_WP_PATH=$(cat << '${wpDelimiter}'\n${wallpaper}\n${wpDelimiter}\n)\n`;
+    let script = `set -e\n${keepFailureFunction}IFS= read -r ATMO_SAMPLE\nexec 3<&0\nNOCTALIA_WP_PATH=$(cat << '${wpDelimiter}'\n${wallpaper}\n${wpDelimiter}\n)\n`;
 
     // The shell's own colors are always generated; app templates only when configured
     let configArg = "";
@@ -513,11 +624,11 @@ Singleton {
     // The shell's colors come back on stdout, because only the shell knows whether they still apply.
     // It answers on this script's stdin, kept as descriptor 3 because the sample takes the generator's own
     const schemeType = getSchemeType();
-    script += `printf '%s\\n' "$ATMO_SAMPLE" | python3 "${templateProcessorScript}" --sample-stdin --scheme-type ${schemeType} --shell-colors "${Quickshell.shellDir}/Assets/Templates/noctalia.json" --shell-answer-fd 3 ${configArg} --default-mode ${mode} -- "$NOCTALIA_WP_PATH"\n`;
+    script += `printf '%s\\n' "$ATMO_SAMPLE" | ${generatorCommand} --sample-stdin --scheme-type ${schemeType} --shell-colors "${Quickshell.shellDir}/Assets/Templates/noctalia.json" --shell-answer-fd 3 ${configArg} --default-mode ${mode} -- "$NOCTALIA_WP_PATH" || keep_failure $?\n`;
 
     script += buildUserTemplateCommand("$NOCTALIA_WP_PATH", mode);
 
-    return script + "\n";
+    return script + "\nexit $status\n";
   }
 
   // ================================================================================
@@ -537,7 +648,7 @@ Singleton {
     const schemeType = getSchemeType();
     // Don't pass --mode so user templates get both dark and light colors
     // Pass --default-mode so "default" in templates resolves to the current theme mode
-    script += `  printf '%s\\n' "$ATMO_SAMPLE" | python3 "${templateProcessorScript}" --sample-stdin --scheme-type ${schemeType} --config '${userConfigPath}' --default-mode ${mode} -- ${inputQuoted}\n`;
+    script += `  printf '%s\\n' "$ATMO_SAMPLE" | ${generatorCommand} --sample-stdin --scheme-type ${schemeType} --config '${userConfigPath}' --default-mode ${mode} -- ${inputQuoted} || keep_failure $?\n`;
     script += "fi";
 
     return script;
@@ -559,7 +670,7 @@ Singleton {
     // Don't pass --mode so user templates get both dark and light colors
     // Pass --default-mode so "default" in templates resolves to the current theme mode
     // Pass wallpaper as positional arg so image_path is available in templates
-    script += `  python3 "${templateProcessorScript}" ${wpArg} --scheme '${schemeJsonPathEsc}' --config '${userConfigPath}' --default-mode ${mode}\n`;
+    script += `  ${generatorCommand} ${wpArg} --scheme '${schemeJsonPathEsc}' --config '${userConfigPath}' --default-mode ${mode} || keep_failure $?\n`;
     script += "fi";
 
     return script;
@@ -573,9 +684,6 @@ Singleton {
   // DEBOUNCE TIMER
   // ================================================================================
   function executePendingRequest() {
-    // The process-exit path can consume the request before its timer fires.
-    // Once consumed, only a newer request may arm cancellation again.
-    debounceTimer.stop();
     Logger.d("TemplateProcessor", `executePendingRequest: hasWallpaper=${!!pendingWallpaperRequest}, hasPredefined=${!!pendingPredefinedRequest}`);
     if (pendingWallpaperRequest) {
       const req = pendingWallpaperRequest;
@@ -595,25 +703,22 @@ Singleton {
     interval: 150
     repeat: false
     onTriggered: {
-      Logger.d("TemplateProcessor", `debounceTimer fired: processRunning=${generateProcess.running}`);
-      // Kill any running process before starting new one
-      if (generateProcess.running) {
-        Logger.d("TemplateProcessor", "debounceTimer: stopping running process");
-        generateProcess.running = false;
-        // executePendingRequest will be called from onExited
-      } else {
-        executePendingRequest();
-      }
+      Logger.d("TemplateProcessor", `debounceTimer fired: running=${root._running}`);
+      // A replaced generation that is still ending starts the next one when it is gone.
+      if (root._running === 0)
+        root.executePendingRequest();
     }
   }
 
   // ================================================================================
   // PROCESSES
   // ================================================================================
+  // Its open stdin is the generation's permission to go on; see run-generation.py.
   Process {
     id: generateProcess
     workingDirectory: Quickshell.shellDir
     running: false
+    stdinEnabled: true
     onStarted: {
       if (root._samplePayload) {
         write(root._samplePayload + "\n");
@@ -621,18 +726,11 @@ Singleton {
       }
     }
 
-    onExited: function (exitCode) {
-      root._samplePayload = "";
-      root._wallpaperGeneration = false;
-      stdinEnabled = false;
-      // Execute any pending request (handles both kill case and debounce timer interval case)
-      if (pendingWallpaperRequest || pendingPredefinedRequest) {
-        Logger.d("TemplateProcessor", "generateProcess onExited: has pending request, executing");
-        executePendingRequest();
-      } else if (exitCode === 0) {
-        // No pending request and successful completion - emit signal
-        root.colorsGenerated();
-      }
+    onExited: exitCode => root.settleGenerator(exitCode, generatorErrors.text)
+    // Quickshell reports a failed start only here, without exited.
+    onRunningChanged: {
+      if (!running)
+        root.settleGenerator(-1, "Could not start the theme generator");
     }
 
     stdout: SplitParser {
@@ -640,18 +738,7 @@ Singleton {
     }
 
     stderr: StdioCollector {
-      onStreamFinished: {
-        const text = this.text.trim();
-        if (text && text.includes("Template error:")) {
-          const errorLines = text.split("\n").filter(l => l.includes("Template error:"));
-          const errors = errorLines.slice(0, 3).join("\n") + (errorLines.length > 3 ? `\n... (+${errorLines.length - 3} more)` : "");
-          Logger.w("TemplateProcessor", errors);
-          ToastService.showWarningRequest({
-                                            title: I18n.tr("toast.theming-processor-failed.title"),
-                                            description: errors
-                                          });
-        }
-      }
+      id: generatorErrors
     }
   }
 }
