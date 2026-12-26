@@ -46,7 +46,7 @@ PanelWindow {
     }
     // The caller of the dialog this one replaces is still waiting.
     if (path !== replyPath)
-      writeReply("");
+      leaveUnanswered();
     const defaultText = type === 3 ? "" : initial || "";
     presentationGeneration++;
     dialogType = type;
@@ -122,11 +122,25 @@ PanelWindow {
     replyPath = "";
   }
 
+  // The dialog goes and nobody answered or cancelled it.
+  function leaveUnanswered() {
+    if (!replyPath)
+      return;
+    DialogService.sendUnanswered(replyPath);
+    replyPath = "";
+  }
+
+  // Cancelled by the user or the caller.
+  function dismiss() {
+    writeReply("");
+    visible = false;
+  }
+
   // Only the request that is open here: a late cancel must not close the dialog
   // that replaced it.
   function cancelRequest(path) {
     if (path && path === replyPath)
-      visible = false;
+      dismiss();
   }
 
   Connections {
@@ -137,13 +151,13 @@ PanelWindow {
   }
 
   // The caller of an open dialog is still waiting when the panel goes.
-  Component.onDestruction: writeReply("")
+  Component.onDestruction: leaveUnanswered()
 
   onVisibleChanged: {
     presentationGeneration++;
-    if (!visible && !responded && replyPath) {
-      writeReply("");
-    }
+    // Also closed by the compositor, as when its monitor goes.
+    if (!visible && !responded)
+      leaveUnanswered();
   }
 
   NScopedShortcut {
@@ -155,14 +169,14 @@ PanelWindow {
   NScopedShortcut {
     scope: root.contentItem
     sequence: "Escape"
-    onActivated: root.visible = false
+    onActivated: root.dismiss()
   }
 
   // Background click = dismiss (cancel)
   MouseArea {
     anchors.fill: parent
     z: 0
-    onClicked: root.visible = false
+    onClicked: root.dismiss()
   }
 
   // Dialog card
@@ -267,7 +281,7 @@ PanelWindow {
             keyboardAccessible: true
             visible: root.dialogType !== 0
             outlined: true
-            onClicked: root.visible = false
+            onClicked: root.dismiss()
           }
 
           NButton {
