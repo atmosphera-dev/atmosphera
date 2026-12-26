@@ -62,7 +62,7 @@ Loader {
       readonly property bool isVertical: dockPosition === "left" || dockPosition === "right"
 
       // Bar detection and positioning properties
-      readonly property bool hasBar: modelData && modelData.name ? (Settings.data.bar.monitors.includes(modelData.name) || (Settings.data.bar.monitors.length === 0)) : false
+      readonly property bool hasBar: modelData && modelData.name ? BarService.isBarMonitor(modelData.name) : false
       readonly property bool barAtSameEdge: hasBar && Settings.getBarPositionForScreen(modelData?.name) === dockPosition
       readonly property string barPosition: Settings.getBarPositionForScreen(modelData?.name)
       readonly property bool barIsVertical: barPosition === "left" || barPosition === "right"

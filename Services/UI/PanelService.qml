@@ -2,6 +2,7 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
+import "../../Helpers/BarMonitors.js" as BarMonitors
 import "../Plugins/PluginShellRequests.js" as Requests
 import qs.Commons
 import qs.Services.Compositor
@@ -247,9 +248,8 @@ Singleton {
   // Check if panels can be shown on a given screen (has bar enabled or allowPanelsOnScreenWithoutBar)
   function canShowPanelsOnScreen(screen) {
     const name = screen?.name || "";
-    const monitors = Settings.data.bar.monitors || [];
     const allowPanelsOnScreenWithoutBar = Settings.data.general.allowPanelsOnScreenWithoutBar;
-    return allowPanelsOnScreenWithoutBar || monitors.length === 0 || monitors.includes(name);
+    return allowPanelsOnScreenWithoutBar || BarMonitors.includes(Settings.data.bar.monitors, name);
   }
 
   // Find a screen that can show panels

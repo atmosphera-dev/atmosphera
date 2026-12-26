@@ -24,6 +24,7 @@ Commons/Style.qml
 Commons/Time.qml
 Helpers/ActivationKey.js
 Helpers/AsyncLease.js
+Helpers/BarMonitors.js
 Helpers/BatteryWarnings.js
 Helpers/BluetoothUtils.js
 Helpers/BusLease.qml

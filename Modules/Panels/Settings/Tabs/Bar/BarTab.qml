@@ -14,19 +14,6 @@ ColumnLayout {
   property var feedback: null
   spacing: 0
 
-  // Helper functions to update arrays immutably
-  function addMonitor(list, name) {
-    const arr = (list || []).slice();
-    if (!arr.includes(name))
-      arr.push(name);
-    return arr;
-  }
-  function removeMonitor(list, name) {
-    return (list || []).filter(function (n) {
-      return n !== name;
-    });
-  }
-
   // Signal functions for widgets sub-tab (global widgets only).
   // These intentionally edit Settings.data.bar.widgets (global defaults),
   // not per-screen overrides. Per-screen editing is handled by MonitorWidgetsConfig.qml.
@@ -287,8 +274,6 @@ ColumnLayout {
     BehaviorSubTab {}
     MonitorsSubTab {
       feedback: root.feedback
-      addMonitor: root.addMonitor
-      removeMonitor: root.removeMonitor
     }
   }
 

@@ -25,8 +25,7 @@ Variants {
       let shouldLoad = true;
       if (!Settings.data.general.allowPanelsOnScreenWithoutBar) {
         // Check if bar is configured for this screen
-        var monitors = Settings.data.bar.monitors || [];
-        shouldLoad = monitors.length === 0 || monitors.includes(modelData?.name);
+        shouldLoad = BarService.isBarMonitor(modelData.name);
       }
 
       if (shouldLoad) {
@@ -150,8 +149,7 @@ Variants {
           return false;
 
         // Check if bar is configured for this screen
-        var monitors = Settings.data.bar.monitors || [];
-        return monitors.length === 0 || monitors.includes(modelData?.name);
+        return BarService.isBarMonitor(modelData?.name ?? "");
       }
       asynchronous: false
 
