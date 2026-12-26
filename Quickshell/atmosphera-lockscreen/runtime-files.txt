@@ -26,6 +26,7 @@ Helpers/ActivationKey.js
 Helpers/AsyncLease.js
 Helpers/BatteryWarnings.js
 Helpers/BluetoothUtils.js
+Helpers/BluetoothPairing.js
 Helpers/BusLease.qml
 Helpers/ColorsConvert.js
 Helpers/CompositorEnvironment.js

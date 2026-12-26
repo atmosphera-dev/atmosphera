@@ -1033,6 +1033,10 @@
       "disable-discoverability-label": "Disable device visibility",
       "hide-unnamed-devices-description": "Hide devices that appear only as Bluetooth addresses.",
       "hide-unnamed-devices-label": "Hide unnamed devices",
+      "pairing-authorize": "Allow this device to pair?",
+      "pairing-authorize-service": "Allow this device to use this service?",
+      "pairing-check-code": "Check that this code matches the one on the device",
+      "pairing-type-code": "Type this code on the device, then press Enter",
       "pin-instructions": "Please enter the PIN code displayed on your device.",
       "title": "Connections",
       "wifi-header-text": "Use Wi-Fi to see available networks and connect to the internet."

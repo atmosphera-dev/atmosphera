@@ -1,0 +1,48 @@
+import QtQuick
+import Quickshell
+import "Services/Networking"
+import "Mocks"
+
+// Changes both records in the turn that creates the service, before its first read can end.
+// lease-consumer-units.py checks what is in the file afterwards.
+Scope {
+  QtObject {
+    id: device
+    readonly property string address: "01:00:00:00:00:09"
+    readonly property string dbusPath: "/org/bluez/hci0/dev_01_00_00_00_00_09"
+    property string name: "Changed"
+    property bool connected: false
+    property bool paired: true
+    property bool trusted: false
+    property bool blocked: false
+    property bool pairing: false
+  }
+
+  QtObject {
+    id: adapter
+    property string dbusPath: "/org/bluez/hci0"
+    property bool enabled: true
+    property int state: 0
+    property QtObject devices: QtObject { property var values: [device] }
+  }
+
+  Timer {
+    interval: 20
+    running: true
+    repeat: true
+    onTriggered: {
+      if (!BluetoothService.getDeviceAutoConnect(device))
+        return;
+      console.info("PASS lease-bluetooth-cache");
+      Qt.quit();
+    }
+  }
+
+  Component.onCompleted: {
+    // The address of the adapter is not known yet either. The refusal is recorded once it is.
+    Hardware.adapter = adapter;
+    BluetoothService.setDeviceAutoConnect(device, true);
+    BluetoothService.pairWithBluetoothctl(device);
+    Hardware.pairing.stdout.read('PROMPT {"id": 1, "kind": "confirm"}');
+  }
+}
