@@ -39,6 +39,7 @@
   wl-clipboard,
   wlr-randr,
   coreutils,
+  gnused,
   util-linux,
   systemd,
   hyprland,
@@ -84,6 +85,7 @@ let
     quickshell
     python3
     coreutils # dispatcher path resolution and bounded shell-owner calls
+    gnused # the listing of installed plugins, for the shell and the locker
     systemd # busctl used by shell-owner discovery
   ];
   sessionHelper = "$out/share/atmosphera/Scripts/python/src/session/session-helpers.py";
