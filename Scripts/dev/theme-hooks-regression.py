@@ -178,15 +178,20 @@ class Hooks(unittest.TestCase):
                 with self.subTest(app=app, bus=bus):
                     self.assertEqual(self.run_hook(app, bus), 0, self.output)
 
-    def test_kde_without_a_bus_for_the_python_library(self):
+    def test_kde_through_the_python_library(self):
         module = self.home / 'python/jeepney'
         (module / 'io').mkdir(parents=True)
         (module / '__init__.py').write_text('DBusAddress = lambda *a, **k: None\nnew_signal = lambda *a: None\n')
         (module / 'io/__init__.py').write_text('')
-        for error in ('KeyError("DBUS_SESSION_BUS_ADDRESS")', 'FileNotFoundError(2, "No such file")'):
-            with self.subTest(error=error):
-                (module / 'io/blocking.py').write_text(f'def open_dbus_connection(bus):\n    raise {error}\n')
-                self.assertEqual(self.run_hook('kcolorscheme', PYTHONPATH=str(module.parent)), 0, self.output)
+        missing, failed = 'KeyError("DBUS_SESSION_BUS_ADDRESS")', 'ConnectionResetError(104, "reset")'
+        for opening, sending, code in ((missing, None, 0), ('FileNotFoundError(2, "No such file")', None, 0),
+                                       (None, None, 0), (None, failed, 1)):
+            with self.subTest(opening=opening, sending=sending):
+                (module / 'io/blocking.py').write_text(
+                    'class Bus:\n    __enter__ = lambda self: self\n    __exit__ = lambda *a: None\n'
+                    f'    def send(self, message):\n        {f"raise {sending}" if sending else "pass"}\n'
+                    f'def open_dbus_connection(bus):\n    {f"raise {opening}" if opening else "return Bus()"}\n')
+                self.assertEqual(self.run_hook('kcolorscheme', PYTHONPATH=str(module.parent)), code, self.output)
                 self.assertIn('Name', (self.home / '.config/kdeglobals').read_text())
 
     def test_a_missing_command_is_a_failure(self):
