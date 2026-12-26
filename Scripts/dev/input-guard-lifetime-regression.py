@@ -3,7 +3,7 @@
 
 Usage: python3 -B Scripts/dev/input-guard-lifetime-regression.py --workspace /guest/disk/fresh-run
 """
-from fixture_steps import check, parse_args, run_steps
+from fixture_steps import check, parse_args, place_fixture, run_steps
 
 # The second run splits every garbage collection into many small steps.
 RUNS = (('default', {}), ('small-collection-steps', dict(QV4_GC_TIMELIMIT='1')))
@@ -30,6 +30,7 @@ def make_clearable(guard):
 
 def main():
     args = parse_args(__doc__)
+    place_fixture(args.shell, 'HeldGuards.qml')
     passed = True
     for name, env in RUNS:
         receipt, _log = run_steps(args, name, 'input-guard-lifetime.qml', {}, env=env)
