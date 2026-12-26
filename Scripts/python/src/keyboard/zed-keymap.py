@@ -7,7 +7,10 @@ context Zed uses the later binding, so the user's own wins.
 """
 import argparse
 from contextlib import contextmanager
+import ctypes
 from dataclasses import dataclass, field
+import errno
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -15,12 +18,15 @@ import re
 import stat
 import sys
 import tempfile
+import time
 
 # A line comment includes its line break, so text after it can be cut without ending up inside it.
 TOKEN = re.compile(r'(?P<space>[ \t\r\n]+)|(?P<comment>//[^\n]*(?:\n|\Z)|/\*.*?\*/)|(?P<string>"(?:\\.|[^"\\])*")'
                    r'|(?P<mark>[\[\]{},:])|(?P<word>[^ \t\r\n\[\]{},:"/]+)', re.DOTALL)
 
 ATTEMPTS = 5  # Each starts over from what was saved in the meantime.
+WRITER_CHECKS, WRITER_PAUSE = 100, 0.02
+RENAME_NOREPLACE, RENAME_EXCHANGE = 1, 2  # renameat2(2)
 
 
 @dataclass
@@ -59,6 +65,14 @@ class Snapshot:
     """The file behind the keymap's path; data is None if there is none."""
     target: Path
     data: bytes
+    mode: int
+
+
+@dataclass
+class Version:
+    """One file as it is under its name; a link has its target as data, what can't be read has None."""
+    inode: tuple
+    data: object
     mode: int
 
 
@@ -179,10 +193,69 @@ def has_own_content(text, shipped):
     return bool(text.strip()) and len(tokenize(without_shipped(text, shipped))) > 2
 
 
+def version(path):
+    info, data = os.lstat(path), None
+    if stat.S_ISLNK(info.st_mode):
+        data = os.readlink(path)
+    elif stat.S_ISREG(info.st_mode) and os.access(path, os.R_OK):
+        data = path.read_bytes()
+    return Version((info.st_dev, info.st_ino), data, info.st_mode)
+
+
+def without_writers(path):
+    """Wait until nobody has the file open for writing; False if somebody keeps it open.
+
+    For a file that was taken from its name: a program that opened it before can still save into it,
+    and a new one can't get at it. A read lease is only granted while there is no writer.
+    """
+    if version(path).data is None or path.is_symlink():
+        return True
+    with path.open('rb') as file:
+        for _ in range(WRITER_CHECKS):
+            try:
+                fcntl.fcntl(file, fcntl.F_SETLEASE, fcntl.F_RDLCK)
+                fcntl.fcntl(file, fcntl.F_SETLEASE, fcntl.F_UNLCK)
+                return True
+            except BlockingIOError:
+                time.sleep(WRITER_PAUSE)
+            except OSError:
+                return True  # This file system has no leases.
+    return False
+
+
+def rename(source, destination, flags):
+    """renameat2, or False where the system or the file system can't do it."""
+    try:
+        call = ctypes.CDLL(None, use_errno=True).renameat2
+    except AttributeError:
+        return False
+    call.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    call.restype = ctypes.c_int
+    at_fdcwd = -100
+    if call(at_fdcwd, os.fsencode(source), at_fdcwd, os.fsencode(destination), flags) == 0:
+        return True
+    code = ctypes.get_errno()
+    if code in (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP):
+        return False
+    raise OSError(code, os.strerror(code), os.fspath(source))
+
+
+def create(staged, path):
+    """Move a staged file to a free name. False if there is a file, which stays."""
+    try:
+        if not rename(staged, path, RENAME_NOREPLACE):
+            os.link(staged, path)
+            staged.unlink()
+    except FileExistsError:
+        return False
+    return True
+
+
 @contextmanager
 def staged_file(path, data, mode):
-    """A complete new file beside path, gone again unless it was moved there."""
-    descriptor, name = tempfile.mkstemp(prefix=f'.{path.name}-', dir=path.parent)
+    """A complete new file beside path. Afterwards it is removed only if it is still this file:
+    anything exchanged into its place is the user's and stays."""
+    descriptor, name = tempfile.mkstemp(prefix=f'{path.name}.atmosphera-', dir=path.parent)
     staged = Path(name)
     try:
         with os.fdopen(descriptor, 'wb') as file:
@@ -190,9 +263,29 @@ def staged_file(path, data, mode):
             file.flush()
             os.fchmod(file.fileno(), mode)
             os.fsync(file.fileno())
-        yield staged
+    except BaseException:
+        staged.unlink()
+        raise
+    ours = version(staged)
+    try:
+        yield staged, ours
     finally:
-        staged.unlink(missing_ok=True)
+        if os.path.lexists(staged) and without_writers(staged) and version(staged) == ours:
+            staged.unlink()
+
+
+@contextmanager
+def one_at_a_time(directory):
+    """Let a second run wait. What the user saves doesn't depend on it, so go on where it isn't possible."""
+    descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+        except OSError:
+            pass
+        yield
+    finally:
+        os.close(descriptor)
 
 
 def look(path):
@@ -203,21 +296,62 @@ def look(path):
         return Snapshot(target, None, 0o644)
 
 
-def replace_seen(path, seen, data, backup=None):
+def put_back(held, target, ours):
+    """Give the name its newest file again, after ours displaced one that wasn't seen before.
+
+    If the exchange returns what was put there last, nothing newer came in between. Otherwise that is
+    the newest one, and goes back in turn.
+    """
+    expected = ours
+    while True:
+        returned = version(held)
+        try:
+            rename(held, target, RENAME_EXCHANGE)
+        except FileNotFoundError:
+            if create(held, target):
+                return
+            continue
+        without_writers(held)
+        if version(held) == expected:
+            return
+        expected = returned
+
+
+def replace_seen(path, seen, data, kept):
     """Replace the keymap that was seen, or return False if it is another one by now.
 
-    Only a save between the last look and the rename right after it can still be lost.
+    The exchange leaves no moment in which a save could get lost: whatever it displaced is looked at
+    afterwards, and goes back unless it is what was seen. An older save that a newer one had replaced
+    by then stays beside the keymap and is added to kept.
     """
-    with staged_file(seen.target, data, seen.mode) as staged:
-        if backup:
-            with staged_file(backup, seen.data, seen.mode) as copy:
-                os.replace(copy, backup)
-        if look(path) == seen:
+    with staged_file(seen.target, data, seen.mode) as (staged, ours):
+        if look(path) != seen:
+            return False
+        if seen.data is None:
+            return create(staged, seen.target)
+        try:
+            exchanged = rename(staged, seen.target, RENAME_EXCHANGE)
+        except FileNotFoundError:
+            return False  # Deleted just now.
+        if not exchanged:
+            # Only here a save between the look above and this rename is still lost.
             os.replace(staged, seen.target)
             return True
-        if backup:
-            backup.unlink()  # The next try copies the newer file.
+        settled, displaced = without_writers(staged), version(staged)
+        if (settled and (displaced.data, stat.S_IMODE(displaced.mode)) == (seen.data, seen.mode)
+                and look(path).target == seen.target):
+            staged.unlink()
+            return True
+        put_back(staged, seen.target, ours)
+    if os.path.lexists(staged):
+        kept.append(staged)
     return False
+
+
+def back_up(backup, seen):
+    """Keep the first copy: one that is there, from any run, is never replaced or removed."""
+    with staged_file(backup, seen.data, seen.mode) as (copy, _):
+        create(copy, backup)
 
 
 def edited(action, text, shipped):
@@ -226,25 +360,37 @@ def edited(action, text, shipped):
     return without_shipped(text, shipped) if text.strip() else text
 
 
+def attempt(action, path, shipped, kept):
+    """What was done, or None if the keymap was changed in the meantime."""
+    seen = look(path)
+    if seen.data is None:
+        if action == 'remove':
+            return 'there is none'
+        return 'created with the shipped shortcuts' if replace_seen(path, seen, shipped.text.encode(), kept) else None
+    before = seen.data.decode('utf-8')
+    after = edited(action, before, shipped)
+    if after == before:
+        return 'nothing to change'
+    backup = path.with_name(path.name + '.pre-atmosphera')
+    if not os.path.lexists(backup) and has_own_content(before, shipped):
+        back_up(backup, seen)
+    if not replace_seen(path, seen, after.encode(), kept):
+        return None
+    return 'shipped shortcuts added' if action == 'apply' else 'shipped shortcuts removed'
+
+
 def update(action, path, shipped):
     """Apply or remove the shipped shortcuts and say what was done."""
-    backup = path.with_name(path.name + '.pre-atmosphera')
-    for _ in range(ATTEMPTS):
-        seen = look(path)
-        if seen.data is None:
-            if action == 'remove':
-                return 'there is none'
-            if replace_seen(path, seen, shipped.text.encode()):
-                return 'created with the shipped shortcuts'
-            continue
-        before = seen.data.decode('utf-8')
-        after = edited(action, before, shipped)
-        if after == before:
-            return 'nothing to change'
-        first = not os.path.lexists(backup) and has_own_content(before, shipped)
-        if replace_seen(path, seen, after.encode(), backup if first else None):
-            return 'shipped shortcuts added' if action == 'apply' else 'shipped shortcuts removed'
-    raise ValueError('it kept changing while it was edited')
+    if action == 'remove' and not path.parent.is_dir():
+        return 'there is none'
+    kept = []
+    with one_at_a_time(path.parent):
+        results = (attempt(action, path, shipped, kept) for _ in range(ATTEMPTS))
+        result = next((result for result in results if result), None)
+    note = ''.join(f'; an older save is in {file}' for file in kept)
+    if result is None:
+        raise ValueError(f'it kept changing while it was edited{note}')
+    return result + note
 
 
 def main():

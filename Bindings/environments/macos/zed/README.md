@@ -22,3 +22,5 @@ user's own one:
 - A file that isn't a valid keymap, or keeps changing during the edit, is left as it is and reported.
 - Before the first change the file is copied to `keymap.json.pre-atmosphera`. An
   existing copy is never replaced.
+- Saves during the edit are kept: the edit starts over from the newest one. If two come
+  in at the same moment, the older one stays beside the keymap as `keymap.json.atmosphera-*`.

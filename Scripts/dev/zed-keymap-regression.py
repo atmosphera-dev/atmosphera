@@ -3,6 +3,9 @@
 
 The deployment script runs offline as a copy whose keyd paths point into the disposable tree.
 """
+from contextlib import contextmanager
+import fcntl
+from functools import partial
 import hashlib
 from importlib.util import module_from_spec, spec_from_file_location
 import json
@@ -19,6 +22,7 @@ APPLY = "Scripts/bash/atmosphera-bindings-apply"
 HELPER = "Scripts/python/src/keyboard/zed-keymap.py"
 SHIPPED = "Bindings/environments/macos/zed"
 SERVICE = "Services/Keyboard/BindingsService.qml"
+REPLACE = os.replace
 # When this no longer matches: copy the old keymap.json to previous/ beside it, then update the value.
 SHIPPED_SHA256 = "e48e7dda6222df55477dd48f9fd31fbc477d3e53ec314fa2b9ae18f559808f42"
 
@@ -261,12 +265,12 @@ class ZedKeymapTest(TreeTest):
         newer = USER.replace("f2", "f9")
         merged = shipped.rstrip().removesuffix("]").rstrip() + ",\n  " + newer.split("[", 1)[1].lstrip()
         for name, action, text, saves, expected, copy in (
-                ("apply", "apply", USER, [newer], parsed(shipped) + parsed(newer), newer),
-                ("apply, saved twice", "apply", USER, ["[]", newer], parsed(shipped) + parsed(newer), newer),
+                ("apply", "apply", USER, [newer], parsed(shipped) + parsed(newer), USER),
+                ("apply, saved twice", "apply", USER, ["[]", newer], parsed(shipped) + parsed(newer), USER),
                 ("remove", "remove", shipped, [merged], parsed(newer), merged),
                 ("created", "apply", None, [newer], parsed(shipped) + parsed(newer), newer),
-                ("deleted", "apply", USER, [None], parsed(shipped), None),
-                ("broken", "apply", USER, ["[ broken"], "[ broken", None)):
+                ("deleted", "apply", USER, [None], parsed(shipped), USER),
+                ("broken", "apply", USER, ["[ broken"], "[ broken", USER)):
             with self.subTest(name):
                 if isinstance(expected, str):
                     with self.assertRaises(ValueError):
@@ -292,7 +296,213 @@ class ZedKeymapTest(TreeTest):
                 with self.assertRaisesRegex(ValueError, "kept changing"):
                     self.update_during_saves(action, text, saves())
                 self.assertEqual(self.text(), written[-1])
-                self.assertEqual(os.listdir(self.keymap.parent), [self.keymap.name])
+                self.assertEqual(self.extras(), [])
+
+    def extras(self):
+        """What is left beside the keymap and its first backup."""
+        return sorted(set(self.keymap.parent.iterdir()) - {self.keymap, self.backup})
+
+    def saved(self, text):
+        """The user's editor saves a new file and moves it there."""
+        def save():
+            file = self.keymap.parent.parent / "saved"
+            file.write_text(text)
+            REPLACE(file, os.path.realpath(self.keymap))
+        return save
+
+    def saved_in_place(self, text):
+        return lambda: self.write(text)
+
+    @contextmanager
+    def around_exchanges(self, helper, *hooks):
+        """Run the (before, after) of each hook right around the next time a file takes the keymap's place."""
+        waiting = iter(hooks)
+
+        def surrounded(real, source, target, *flags):
+            if Path(target) != Path(os.path.realpath(self.keymap)) or flags == (1,):
+                return real(source, target, *flags)
+            before, after = next(waiting, (None, None))
+            if before:
+                before()
+            result = real(source, target, *flags)
+            if after:
+                after()
+            return result
+
+        with patch.object(helper.os, "replace", partial(surrounded, os.replace)):
+            if not hasattr(helper, "rename"):
+                yield
+                return
+            with patch.object(helper, "rename", partial(surrounded, helper.rename)):
+                yield
+
+    def edit(self, action, text, *hooks):
+        """One run on this keymap with the hooks; what it reported."""
+        helper = self.helper()
+        self.deployment(text)
+        with self.around_exchanges(helper, *hooks):
+            return helper.update(action, self.keymap, helper.read_shipped(self.source / SHIPPED))
+
+    def own(self, key, action="apply"):
+        """A keymap of the user's with its own key: before an apply, or one with our blocks before a remove."""
+        text = USER.replace("f2", key)
+        if action == "apply":
+            return text
+        shipped = (self.source / SHIPPED / "keymap.json").read_text()
+        return shipped.rstrip().removesuffix("]").rstrip() + ",\n  " + text.split("[", 1)[1].lstrip()
+
+    def assertEdited(self, action, key):
+        shipped = parsed((self.source / SHIPPED / "keymap.json").read_text())
+        self.assertEqual(parsed(self.text()), (shipped if action == "apply" else []) + parsed(self.own(key)))
+
+    def test_a_save_right_before_the_exchange(self):
+        for action in ("apply", "remove"):
+            for save in (self.saved, self.saved_in_place):
+                with self.subTest(action, save=save.__name__):
+                    first, newer = self.own("f2", action), self.own("f9", action)
+                    self.edit(action, first, (save(newer), None))
+                    self.assertEdited(action, "f9")
+                    self.assertEqual(self.extras(), [])
+                    self.assertEqual(self.backup.read_text(), first)
+
+    def test_a_save_right_after_the_exchange(self):
+        for action in ("apply", "remove"):
+            for save in (self.saved, self.saved_in_place):
+                with self.subTest(action, save=save.__name__):
+                    newer = self.own("f9", action)
+                    self.edit(action, self.own("f2", action), (None, save(newer)))
+                    self.assertEqual(self.text(), newer)
+                    self.assertEqual(self.extras(), [])
+
+    def test_saves_before_and_after_the_exchange(self):
+        """The newest one is edited. The one it replaced was displaced by us, so it is kept and named."""
+        for name, *hooks in (("around the first", (0, 1)), ("before the first and the way back", (0, None), (1, None))):
+            for action in ("apply", "remove"):
+                for save in (self.saved, self.saved_in_place):
+                    with self.subTest(name, action=action, save=save.__name__):
+                        saves = [save(self.own(key, action)) for key in ("f8", "f9")]
+                        result = self.edit(action, self.own("f2", action),
+                                           *(tuple(None if i is None else saves[i] for i in hook) for hook in hooks))
+                        self.assertEdited(action, "f9")
+                        self.assertEqual([file.read_text() for file in self.extras()], [self.own("f8", action)])
+                        self.assertIn(str(self.extras()[0]), result)
+
+    def test_a_program_that_still_has_the_displaced_file_open(self):
+        """Zed empties the file and writes into it; the exchange can come in between."""
+        for name, late in (("saves at once", False), ("saves while we wait", True)):
+            with self.subTest(name):
+                newer, opened = self.own("f9"), []
+
+                def finish(*_):
+                    while opened:
+                        with opened.pop() as file:
+                            file.write(newer)
+
+                before = lambda: opened.append(self.keymap.open("w"))
+                with patch("time.sleep", finish):
+                    self.edit("apply", USER, (before, None if late else finish))
+                finish()
+                self.assertEdited("apply", "f9")
+                self.assertEqual(self.extras(), [])
+
+    def test_deleted_around_the_exchange(self):
+        shipped = parsed((self.source / SHIPPED / "keymap.json").read_text())
+        delete = lambda: self.keymap.unlink()
+        self.edit("apply", USER, (delete, None))
+        self.assertEqual(parsed(self.text()), shipped)
+        self.edit("apply", USER, (self.saved(self.own("f9")), delete))
+        self.assertEdited("apply", "f9")
+        self.assertEqual(self.extras(), [])
+
+    def test_a_link_that_changes_right_before_the_exchange(self):
+        for name in ("saved behind it", "points elsewhere"):
+            with self.subTest(name):
+                helper, tree = self.helper(), self.deployment("")
+                self.keymap.unlink()
+                old, new = tree.write("home/old.json", USER), tree.write("home/new.json", self.own("f9"))
+                self.keymap.symlink_to(old)
+
+                def point_elsewhere():
+                    self.keymap.unlink()
+                    self.keymap.symlink_to(new)
+
+                before = self.saved(self.own("f9")) if name == "saved behind it" else point_elsewhere
+                with self.around_exchanges(helper, (before, None)):
+                    helper.update("apply", self.keymap, helper.read_shipped(self.source / SHIPPED))
+                self.assertTrue(self.keymap.is_symlink())
+                self.assertEdited("apply", "f9")
+                if name == "points elsewhere":
+                    self.assertEqual(old.read_text(), USER)
+                self.assertEqual(sorted(path.name for path in old.parent.iterdir()), ["new.json", "old.json"])
+
+    def test_a_second_run_in_the_middle_of_the_first(self):
+        """Where runs can't wait for each other: the second does all its work right around the exchange."""
+        for first in ("apply", "remove"):
+            for second in ("apply", "remove"):
+                for place in ("before", "after"):
+                    with self.subTest(first=first, second=second, place=place):
+                        helper = self.helper()
+                        self.deployment(self.own("f2", first))
+                        shipped = helper.read_shipped(self.source / SHIPPED)
+
+                        def run():
+                            self.saved(self.own("f9", second))()
+                            helper.update(second, self.keymap, shipped)
+
+                        unlocked = patch.object(fcntl, "flock", side_effect=OSError("no locks here"))
+                        with unlocked, self.around_exchanges(helper, (run, None) if place == "before" else (None, run)):
+                            helper.update(first, self.keymap, shipped)
+                        self.assertEdited(first if place == "before" else second, "f9")
+                        self.assertEqual(self.backup.read_text(), self.own("f2", first))
+                        self.assertEqual(self.extras(), [])
+
+    def test_a_second_run_waits_for_the_first(self):
+        helper = self.helper()
+        self.deployment(USER)
+        runs = []
+
+        def start():
+            run = subprocess.Popen([sys.executable, "-B", self.source / HELPER, "remove", self.keymap, self.source / SHIPPED],
+                                   stdout=subprocess.PIPE, text=True)
+            runs.append(run)
+            waiting = re.compile(rf"-> FLOCK .* {run.pid} ")
+            while run.poll() is None and not waiting.search(Path("/proc/locks").read_text()):
+                pass
+            self.assertIsNone(run.poll(), "the second run went on while the first was at work")
+
+        with self.around_exchanges(helper, (start, None)):
+            helper.update("apply", self.keymap, helper.read_shipped(self.source / SHIPPED))
+        self.assertEqual(runs[0].communicate(timeout=60)[0], "shipped shortcuts removed\n")
+        self.assertEqual(self.text(), USER)
+        self.assertEqual(self.extras(), [])
+
+    def test_the_first_backup_wins(self):
+        """A backup that appears while ours is being written, as from another run."""
+        helper, real = self.helper(), os.fsync
+        self.deployment(USER)
+
+        def appears(descriptor):
+            real(descriptor)
+            if not self.backup.exists():
+                self.backup.write_text("the first")
+
+        with patch.object(helper.os, "fsync", appears):
+            helper.update("apply", self.keymap, helper.read_shipped(self.source / SHIPPED))
+        self.assertEdited("apply", "f2")
+        self.assertEqual(self.backup.read_text(), "the first")
+        self.assertEqual(self.extras(), [])
+
+    def test_without_the_exchange(self):
+        helper = self.helper()
+        for name, keymap in (("a keymap", USER), ("none", None)):
+            with self.subTest(name):
+                self.deployment(keymap)
+                self.keymap.parent.mkdir(exist_ok=True)
+                with patch.object(helper, "rename", return_value=False):
+                    helper.update("apply", self.keymap, helper.read_shipped(self.source / SHIPPED))
+                self.assertApplied(parsed(USER) if keymap else [])
+                self.assertEqual(self.backup.exists(), keymap is not None)
+                self.assertEqual(self.extras(), [])
 
     def test_edits(self):
         helper = self.helper()
