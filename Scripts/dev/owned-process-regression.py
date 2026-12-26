@@ -14,7 +14,7 @@ from urllib.parse import quote
 from filechooser_isolation import enter, profile_env
 from filechooser_profile import current_profile, exact_source, profile_argument
 from filechooser_leaks import build_probe, native_query
-from owned_process_consumers import CONTRACTS, problems_in
+from owned_process_consumers import CONTRACTS, RUN_APART, problems_in
 
 
 def main():
@@ -205,8 +205,7 @@ def main():
             growth = samples[-1]['native']['allocated_bytes'] - samples[0]['native']['allocated_bytes']
             check('1000-children-native-retention-bounded', growth < 1024 * 1024,
                   {'measured_children': 1000, 'warmup_children': 200, 'growth_bytes': growth, 'limit_bytes': 1024 * 1024})
-            # The private-bus one needs a counterpart: owned-process-contract-regression.py.
-            check('every-contract-ran', contracts == set(CONTRACTS) - {'bus-lease'}, sorted(contracts))
+            check('every-contract-ran', contracts == set(CONTRACTS) - RUN_APART, sorted(contracts))
             ipc('quit'); app.wait(timeout=15)
             check('cold-subject-exit', app.returncode == 0)
             complete = True
