@@ -24,7 +24,7 @@ from pathlib import Path
 ESSENTIAL_TOOLS = [
     "bash", "dirname", "sha256sum", "cut", "id", "mkdir", "touch", "cat",
     "grep", "git", "chmod", "cp", "mv", "rm", "ln", "sort", "head", "tr",
-    "nproc", "awk",
+    "nproc", "awk", "mktemp", "tar", "realpath",
 ]
 
 MOCK_TEMPLATE = """#!/usr/bin/env bash
@@ -114,10 +114,12 @@ class Sandbox:
         self.bin = case_dir / "bin"
         self.ess = case_dir / "ess"
         self.state = case_dir / "state"
+        self.tmp = case_dir / "tmp"
         self.log = case_dir / "engine.log"
         self.bin.mkdir(parents=True)
         self.ess.mkdir()
         self.state.mkdir()
+        self.tmp.mkdir()
         make_essentials(self.ess)
         for name, kind in engines.items():
             write_mock(self.bin / name, kind)
@@ -128,6 +130,7 @@ class Sandbox:
             "MOCK_LOG": str(self.log),
             "MOCK_STATE": str(self.state),
             "HOME": str(self.dir),
+            "TMPDIR": str(self.tmp),
         }
         if override is not None:
             env["ATMOSPHERA_CONTAINER_ENGINE"] = override
@@ -349,18 +352,40 @@ def case_spaces_in_qml_args(source, out):
     expect("spaces_in_qml_args", ok)
 
 
-def _expected_run_prefix(root, kind):
+def _expected_run_prefix(root, kind, env, *, overlay, snapshot_mount=None):
+    # Use the same environment as the launcher, but compute the expected caps
+    # independently of its shell arithmetic and output.
+    cpus = min(int(subprocess.check_output(["nproc"], env=env, text=True)), 12)
+    with Path("/proc/meminfo").open() as meminfo:
+        mem_kib = next(int(line.split()[1]) for line in meminfo
+                       if line.startswith("MemTotal:"))
+    mem_mib = min(mem_kib * 3 // (4 * 1024), 12288)
     common = [
-        "--rm", "--cap-add", "SYS_ADMIN",
-        "--tmpfs", "/tmp/overlay:size=256m,mode=1777",
-        "--memory=12g", "--memory-swap=12g", "--pids-limit=2048", "--cpus=12",
+        "run", "--rm",
+        f"--memory={mem_mib}m", f"--memory-swap={mem_mib}m",
+        "--pids-limit=2048", f"--cpus={cpus}",
         "-v", f"{root}:/workspaces/atmosphera",
         "-w", "/workspaces/atmosphera",
     ]
+    if overlay:
+        common += ["--cap-add", "SYS_ADMIN", "--tmpfs", "/tmp/overlay:size=256m,mode=1777"]
+    if snapshot_mount is not None:
+        common += ["-v", snapshot_mount]
     if kind == "podman":
         return common + ["--userns=keep-id:uid=1000,gid=1000", "--user", "dev",
                          "--env", "ATMOSPHERA_DEV_USERXATTR=1"]
     return common + ["--user", "dev", "--env", "ATMOSPHERA_DEV_USERXATTR=0"]
+
+
+def _built_image(sandbox):
+    builds = sandbox.build_invocations()
+    if len(builds) == 1:
+        args = builds[0]["args"]
+        if "--tag" in args:
+            tag_idx = args.index("--tag") + 1
+            if tag_idx < len(args) and IMAGE_RE.fullmatch(args[tag_idx]):
+                return args[tag_idx]
+    return None
 
 
 def case_exact_run_args(source, out):
@@ -369,17 +394,15 @@ def case_exact_run_args(source, out):
         cmd = (".devcontainer/precommit-check.sh", "a.qml", "b.qml")
         p = run_launcher(source, sb, args=cmd)
         runs = sb.run_invocations()
-        ok = p.returncode == 0 and len(runs) == 1
-        detail = ""
-        if ok:
-            args = runs[0]["args"]
-            image_idx = next((i for i, a in enumerate(args)
-                              if IMAGE_RE.match(a)), None)
-            expected = ["run"] + _expected_run_prefix(Path(source).resolve(), kind)
-            ok = image_idx is not None and args[1:image_idx] == expected[1:] \
-                and args[image_idx + 1:] == list(cmd)
-            detail = f"args={args}"
-        expect(f"exact_run_args_{kind}", ok, detail[:400])
+        image = _built_image(sb)
+        expected = _expected_run_prefix(source, kind, sb.env(), overlay=True) + [image, *cmd]
+        ok = p.returncode == 0 and image is not None and runs == [
+            {"argv0": str(sb.bin / kind), "args": expected},
+        ]
+        detail = f"runs={runs}"
+        if not ok:
+            detail += f" expected_args={expected} rc={p.returncode} stderr={p.stderr.strip()}"
+        expect(f"exact_run_args_{kind}", ok, detail)
 
 
 def case_engine_consistency(source, out):
@@ -464,17 +487,27 @@ def case_profile_parity(source, out):
     expect("profile_parity", not problems, "; ".join(problems))
 
 
-def _make_scratch_repo(path, source, hook_source):
+def _make_scratch_repo(path, hook_source, env, source=None):
     """Scratch git repo with the given pre-commit hook and a staged QML file."""
     if path.exists():
         shutil.rmtree(path)
     path.mkdir(parents=True)
-    subprocess.run(["git", "init", "-q"], cwd=path, check=True,
+    subprocess.run(["git", "init", "-q"], cwd=path, env=env, check=True,
                    capture_output=True)
     (path / ".githooks").mkdir()
     shutil.copy(hook_source, path / ".githooks" / "pre-commit")
     (path / "a.qml").write_text("import QtQuick\n\nItem {}\n")
-    subprocess.run(["git", "add", "a.qml"], cwd=path, check=True,
+    staged = ["a.qml"]
+    if source is not None:
+        copy_devcontainer(source, path)
+        helpers = Path("Scripts/dev")
+        (path / helpers).mkdir(parents=True)
+        for name in ("qml-format-staged.sh", "plugin-lint-staged.sh", "plugin-lint.py",
+                     "settings-check-staged.sh", "settings-contract-check.py"):
+            shutil.copy(source / helpers / name, path / helpers / name)
+        # The settings launcher runs the checker from the exported index.
+        staged.append(str(helpers / "settings-contract-check.py"))
+    subprocess.run(["git", "add", "--", *staged], cwd=path, env=env, check=True,
                    capture_output=True)
 
 
@@ -489,29 +522,46 @@ def case_baseline_hook_gap(source, out):
 
     # Baseline: only podman available -> old hook fails 'docker not found'.
     repo = case_dir / "repo-baseline"
-    _make_scratch_repo(repo, source, hook)
     sb = Sandbox(case_dir / "sb-baseline", {"podman": "podman"})
     env = sb.env()
+    _make_scratch_repo(repo, hook, env)
     p = subprocess.run([str(repo / ".githooks" / "pre-commit")],
                        cwd=repo, env=env, capture_output=True, text=True)
     baseline_ok = p.returncode == 1 and "docker not found" in p.stderr \
         and not sb.run_invocations()
 
-    # Corrected: new hook selects podman through the launcher.
+    # Current: formatting and settings checks both use plain Podman runs.
     repo2 = case_dir / "repo-new"
-    _make_scratch_repo(repo2, source, Path(source) / ".githooks" / "pre-commit")
-    shutil.copytree(Path(source) / ".devcontainer", repo2 / ".devcontainer")
     sb2 = Sandbox(case_dir / "sb-new", {"podman": "podman"})
+    env2 = sb2.env()
+    _make_scratch_repo(repo2, source / ".githooks" / "pre-commit", env2, source=source)
     p2 = subprocess.run([str(repo2 / ".githooks" / "pre-commit")],
-                        cwd=repo2, env=sb2.env(), capture_output=True, text=True)
+                        cwd=repo2, env=env2, capture_output=True, text=True)
     runs = sb2.run_invocations()
-    new_ok = p2.returncode == 0 and runs and \
-        ".devcontainer/precommit-check.sh" in runs[0]["args"] and \
-        "a.qml" in runs[0]["args"]
-
-    expect("baseline_hook_gap", baseline_ok and new_ok,
-           f"baseline_rc={p.returncode} new_rc={p2.returncode} "
-           f"baseline_err={p.stderr.strip()[:120]}")
+    image = _built_image(sb2)
+    snapshot_re = re.compile(re.escape(str(repo2 / ".git")) +
+                             r"/settings-lint\.[^/:]+:/atmosphera-settings-snapshot:ro")
+    snapshot_mount = None
+    if len(runs) == 2:
+        snapshot_mount = next((a for a in runs[1]["args"] if snapshot_re.fullmatch(a)), None)
+    formatter = _expected_run_prefix(repo2, "podman", env2, overlay=False) + [
+        image, ".devcontainer/precommit-check.sh", "a.qml",
+    ]
+    settings = _expected_run_prefix(repo2, "podman", env2, overlay=False,
+                                    snapshot_mount=snapshot_mount) + [
+        image, "python3", "-B",
+        "/atmosphera-settings-snapshot/index/Scripts/dev/settings-contract-check.py", "--quick",
+    ]
+    podman = str(sb2.bin / "podman")
+    new_ok = p2.returncode == 0 and image is not None and snapshot_mount is not None and runs == [
+        {"argv0": podman, "args": formatter},
+        {"argv0": podman, "args": settings},
+    ]
+    detail = (f"baseline_rc={p.returncode} new_rc={p2.returncode} "
+              f"baseline_err={p.stderr.strip()[:120]} runs={runs}")
+    if not baseline_ok or not new_ok:
+        detail += f" new_stderr={p2.stderr.strip()!r} expected_args={[formatter, settings]}"
+    expect("baseline_hook_gap", baseline_ok and new_ok, detail)
 
 
 CASES = [

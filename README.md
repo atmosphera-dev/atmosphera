@@ -67,6 +67,13 @@ https://github.com/user-attachments/assets/bf46f233-8d66-439a-a1ae-ab0446270f2d
 **New to Atmosphera?**
 Check the [installation guide](https://github.com/atmosphera-dev/atmosphera/releases) and [FAQ](https://github.com/atmosphera-dev/atmosphera/issues) to get up and running!
 
+On a new profile, Atmosphera reads its installed version, bundled changelog,
+and built-in plugins from disk. It does not check GitHub for version metadata at
+startup. To browse the official online plugin catalog, enable **Atmosphera
+Plugins** under **Settings > Plugins > Sources**. Existing profiles keep their
+saved source choices. Plugins and other online features may make their own
+network requests.
+
 ---
 
 ### Arch Linux (AUR)

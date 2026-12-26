@@ -7,8 +7,8 @@ import "../Helpers/PluginSourceIdentity.js" as SourceIdentity
 import qs.Commons
 import qs.Services.UI
 
-// Version service: installed-version detection, upstream GitHub data fetching
-// (releases, main commit, contributors), version math, and changelog UX.
+// Version service: local installed-version detection and bundled changelog,
+// version comparisons, and GitHub metadata refresh on explicit request.
 Singleton {
   id: root
 
@@ -104,7 +104,7 @@ Singleton {
   // ─────────────────────────────────────────────────────────────
   // GitHub data (latest release, latest QS release, main commit, contributors)
   property string githubDataFile: Quickshell.env("ATMOSPHERA_GITHUB_FILE") || (Settings.cacheDir + "github.json")
-  property int githubUpdateFrequency: 60 * 60 // 1 hour expressed in seconds
+  property int githubCacheMaxAge: 60 * 60 // seconds
   property bool isFetchingData: false
   readonly property alias data: adapter // Used to access via Version.data.xxx.yyy
 
@@ -121,22 +121,14 @@ Singleton {
     path: githubDataFile
     printErrors: false
     watchChanges: false  // Disable to prevent reload on our own writes
-    Component.onCompleted: {
-      // Data loading handled by FileView onLoaded
-    }
     onLoaded: {
       if (!root.isInitialized) {
+        root.loadFromCache();
         root.isInitialized = true;
-        loadFromCache();
       }
     }
-    onLoadFailed: function (error) {
-      if (error.toString().includes("No such file") || error === 2) {
-        // No cache file exists, fetch fresh data
-        root.isInitialized = true;
-        fetchFromGitHub();
-      }
-    }
+    // Missing or unreadable metadata does not trigger a remote request.
+    onLoadFailed: root.isInitialized = true
 
     JsonAdapter {
       id: adapter
@@ -150,15 +142,10 @@ Singleton {
 
   function loadFromCache() {
     const now = Time.timestamp;
-    var needsRefetch = false;
-
-    Logger.i("GitHub", "Checking cache - timestamp:", data.timestamp, "now:", now, "age:", data.timestamp ? Math.round((now - data.timestamp) / 60) : "N/A", "minutes");
-
-    if (!data.timestamp || (now >= data.timestamp + githubUpdateFrequency)) {
-      needsRefetch = true;
-      Logger.i("GitHub", "Cache expired or missing, scheduling fetch (update frequency:", Math.round(githubUpdateFrequency / 60), "minutes)");
-    } else {
-      Logger.i("GitHub", "Cache is fresh, using cached data (age:", Math.round((now - data.timestamp) / 60) + " minutes)");
+    if (!Number.isFinite(data.timestamp) || data.timestamp <= 0 || now >= data.timestamp + githubCacheMaxAge) {
+      // Do not display stale metadata or carry it into a partial refresh.
+      root._clearCacheFields();
+      return;
     }
 
     if (data.version) {
@@ -170,10 +157,6 @@ Singleton {
     if (data.contributors && data.contributors.length > 0) {
       root.contributors = data.contributors;
       Logger.d("GitHub", "Loaded", data.contributors.length, "contributors from cache");
-    }
-
-    if (needsRefetch) {
-      fetchFromGitHub();
     }
   }
 
@@ -251,10 +234,9 @@ Singleton {
         root.saveData();
         Logger.d("GitHub", "Successfully fetched data from GitHub");
       } else if (wasRateLimited) {
-        root.saveData();
-        Logger.w("GitHub", "API rate limited - using cached data (retry in", Math.round(githubUpdateFrequency / 60), "minutes)");
+        Logger.w("GitHub", "API rate limited - cache timestamp unchanged");
       } else {
-        Logger.w("GitHub", "API request failed - using cached data without updating timestamp");
+        Logger.w("GitHub", "API request failed - cache timestamp unchanged");
       }
 
       // Reset fetch flags for next time
@@ -267,14 +249,16 @@ Singleton {
     }
   }
 
-  function resetCache() {
+  function _clearCacheFields() {
     data.version = I18n.tr("common.unknown");
     data.qsVersion = I18n.tr("common.unknown");
     data.contributors = [];
     data.timestamp = 0;
+  }
 
-    // Try to fetch immediately
-    fetchFromGitHub();
+  function resetCache() {
+    root._clearCacheFields();
+    root.fetchFromGitHub();
   }
 
   Process {
@@ -502,7 +486,7 @@ Singleton {
 
     initialized = true;
     versionDetectProcess.running = true;
-    Logger.i("GitHub", "Service started");
+    Logger.i("Version", "Service started");
 
     // Load changelog state from ShellState
     Qt.callLater(() => {

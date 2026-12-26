@@ -2,8 +2,9 @@
 """Guest-side gate: plugins.json v5 profile migration and built-in refresh (M14).
 
 Run inside the verified niri guest only. For every fixture the script builds
-a private profile, cold-starts a copy of --source twice (15 s each), and checks
-the profile after each start. Legacy wallpaper packs come from --release.
+a private profile, cold-starts a copy of --source twice, and checks the profile
+after each start. The fresh fixture then exercises source opt-in. Legacy
+wallpaper packs come from --release.
 
 --output receives small files only: logs, per-start profile inventories, copies
 of the small settings and plugins.json files, and result.json (written last).
@@ -27,6 +28,7 @@ from guest_profile import activate_profile, profile_argument
 from qml_probe import inject_probe, probe_owner_path
 
 REGISTRY_URL = 'https://github.com/atmosphera-dev/atmosphera-plugins'
+LEGACY_REGISTRY_URL = 'https://github.com/alexindigo/atmosphera-plugins'
 REGISTRY_HASH = '57e8d5'
 START_SECONDS = 15
 MARKER = 'OLD-COPY'
@@ -39,11 +41,44 @@ OLD_NICON_VIEW = ('import QtQuick\n\n// Pre-0.8 lock screen view.\n'
 CATALOG_PROBE = '''
   Connections {
     target: Service
+    property bool optedIn: false
     function onAvailablePluginsUpdated() {
       const ids = Service.availablePlugins.filter(row => row.source?.url === Registry.builtinSourceUrl).map(row => row.id);
       console.info("PROFILE_BUILTIN_CATALOG: " + JSON.stringify(ids.sort()));
+      console.info("PROFILE_ENABLED_SOURCES: " + JSON.stringify(Registry.getEnabledSources().map(source => source.url)));
+      if (ids.length && !optedIn && Quickshell.env("PROFILE_OPT_IN") === "1") {
+        optedIn = true;
+        Qt.callLater(function () {
+          // Same registry action as the toggle in Settings > Plugins > Sources.
+          Registry.setSourceEnabled(Registry.officialSourceUrl, true);
+          console.info("PROFILE_ENABLED_SOURCES: " + JSON.stringify(Registry.getEnabledSources().map(source => source.url)));
+        });
+      }
     }
   }
+'''
+
+# Record the real worker commands for the official registry without reaching
+# GitHub. Everything else goes through the original worker in the shell copy.
+STORE_RECORDER = '''
+import json
+import os
+from pathlib import Path
+import sys
+
+action = sys.argv[1]
+if action in ('catalog-source', 'stage-source'):
+    url = sys.argv[3] if action == 'catalog-source' else json.loads(sys.argv[3])
+    if isinstance(url, dict):
+        url = url.get('url')
+    if url in {official_urls!r}:
+        with open(os.environ['PROFILE_STORE_COMMANDS'], 'a', encoding='utf-8') as log:
+            print(action, file=log)
+        print(json.dumps(dict(v=1, ok=False, code='source-unreachable', phase='acquire', detail='fixture')))
+        sys.exit(1)
+
+worker = Path(__file__).with_name('plugin-install-store-real.py')
+os.execv(sys.executable, [sys.executable, str(worker), *sys.argv[1:]])
 '''
 
 
@@ -176,21 +211,25 @@ class Ctx:
         self.version = int(m.group(1))
 
 
-def cold_start(ctx, profile, name):
+def cold_start(ctx, profile, name, *, opt_in=False):
     before = qs_pids()
     if before:
         raise SetupError('quickshell already running before %s: %s' % (name, before))
     cmd = ['timeout', '--kill-after=5s', str(START_SECONDS), 'dbus-run-session', '--',
            'qs', '-p', str(ctx.shell / 'shell.qml')]
+    commands = ctx.out_dir / (name + '-store-commands.log')
+    commands.touch()
     with TemporaryDirectory(prefix='p5-', dir=ctx.guest.runtime_base) as runtime:
-        r = subprocess.run(cmd, cwd=str(ctx.shell), env=shell_env(profile, ctx.guest, runtime), capture_output=True,
+        env = dict(shell_env(profile, ctx.guest, runtime), PROFILE_STORE_COMMANDS=str(commands),
+                   PROFILE_OPT_IN='1' if opt_in else '0')
+        r = subprocess.run(cmd, cwd=str(ctx.shell), env=env, capture_output=True,
                            timeout=START_SECONDS + 60)
     text = (r.stdout + r.stderr).decode('utf-8', 'replace')
     (ctx.out_dir / (name + '.log')).write_text(text)
     deadline = time.monotonic() + 20
     while qs_pids() and time.monotonic() < deadline:
         time.sleep(1)
-    return {'rc': r.returncode, 'log': text, 'leftover': qs_pids()}
+    return {'rc': r.returncode, 'log': text, 'leftover': qs_pids(), 'store_commands': commands.read_text().splitlines()}
 
 
 def snapshot(ctx, profile, name):
@@ -205,8 +244,20 @@ def snapshot(ctx, profile, name):
     return {'small': small, 'backups': backups}
 
 
-def expected_sources(ctx):
-    return [('Built-in', ctx.B, True), ('Atmosphera Plugins', REGISTRY_URL, True)]
+def check_source_preferences(ctx, official_enabled, start, snap, res, tag):
+    expected = [('Built-in', ctx.B, True), ('Atmosphera Plugins', REGISTRY_URL, official_enabled)]
+    raw = snap['small'].get('plugins.json')
+    sources = json.loads(raw).get('sources', []) if raw else []
+    got = [(s.get('name'), s.get('url'), s.get('enabled')) for s in sources]
+    check(res, tag + ' saved source preferences', got == expected, got)
+    rows = re.findall(r'PROFILE_ENABLED_SOURCES: (\[[^\n]*\])', start['log'])
+    enabled = json.loads(rows[-1]) if rows else None
+    check(res, tag + ' enabled sources in use', enabled == [url for _, url, on in expected if on], enabled)
+    commands = start['store_commands']
+    if official_enabled:
+        check(res, tag + ' requests the enabled official catalog', 'catalog-source' in commands, commands)
+    else:
+        check(res, tag + ' no official catalog or payload request', not commands, commands)
 
 
 def check_first_start(ctx, exp, start, snap, res, tag):
@@ -224,9 +275,7 @@ def check_first_start(ctx, exp, start, snap, res, tag):
     pj = json.loads(raw)
     check(res, tag + ' plugins.json version is current (%d)' % ctx.version,
           pj.get('version') == ctx.version, pj.get('version'))
-    got_sources = [(s.get('name'), s.get('url'), s.get('enabled')) for s in pj.get('sources', [])]
-    check(res, tag + ' sources: Built-in and Atmosphera Plugins',
-          got_sources == expected_sources(ctx), got_sources)
+    check_source_preferences(ctx, exp['official_enabled'], start, snap, res, tag)
     check(res, tag + ' states match the expected layout', pj.get('states') == exp['states'],
           diff_dicts(pj.get('states'), exp['states']))
     catalogs = re.findall(r'PROFILE_BUILTIN_CATALOG: (\[[^\n]*\])', log)
@@ -299,6 +348,13 @@ def run_layout_fixture(ctx, name, build):
     start2 = cold_start(ctx, prof, 'start2')
     snap2 = snapshot(ctx, prof, 'start2')
     check_second_start(start1, snap1, start2, snap2, res)
+    check_source_preferences(ctx, exp['official_enabled'], start2, snap2, res, 'start 2')
+    if build is build_fresh:
+        start3 = cold_start(ctx, prof, 'opt-in', opt_in=True)
+        snap3 = snapshot(ctx, prof, 'opt-in')
+        check(res, 'opt-in completed without shell errors', start3['rc'] == 124 and not start3['leftover']
+              and not ERRORS.search(start3['log']), start3['log'][-800:])
+        check_source_preferences(ctx, True, start3, snap3, res, 'opt-in')
     return res
 
 
@@ -325,7 +381,8 @@ def reg_states():
 
 def manifest_for(mid):
     return {'id': mid, 'name': mid, 'version': '1.0.0', 'author': 'M14 fixture',
-            'description': 'Synthetic fixture plugin', 'entryPoints': {}}
+            'description': 'Synthetic fixture plugin', 'entryPoints': {},
+            'metadata': {'settingsSchema': {'version': 1, 'fields': {}}}}
 
 
 def put_builtin_copy(ctx, dst, shipped_id, marker=False):
@@ -360,10 +417,11 @@ def put_registry(plugins):
     return trees
 
 
-def expect(ctx, states, lock, built_in_ids, log_has, backup=True, input_plugins=None, retired=(), extra=None):
+def expect(ctx, states, lock, built_in_ids, log_has, backup=True, input_plugins=None, retired=(), extra=None,
+           official_enabled=True):
     return {'states': states, 'registry': reg_trees_cache(ctx), 'built_in_ids': built_in_ids,
             'retired': list(retired), 'lock': lock, 'log_has': log_has, 'backup': backup,
-            'input_plugins': input_plugins, 'extra': extra}
+            'input_plugins': input_plugins, 'extra': extra, 'official_enabled': official_enabled}
 
 
 def reg_trees_cache(ctx):
@@ -431,7 +489,7 @@ def build_user_shaped(ctx, prof):
 
 
 def build_pre06_hashes(ctx, prof):
-    """Fixture 2: built-in keys hashed from file://<shellDir>/Plugins, sourceUrl the old payload path."""
+    """Fixture 2: old built-in keys and a disabled source with installed and missing plugins."""
     cfg = prof / 'config'
     plugins = cfg / 'plugins'
     O, HO = ctx.O, ctx.HO
@@ -441,18 +499,22 @@ def build_pre06_hashes(ctx, prof):
         HO + ':demo-custom-lockscreen': {'enabled': True, 'sourceUrl': O},
     }
     states.update(reg_states())
+    missing = REGISTRY_HASH + ':missing-remote'
+    states[missing] = {'enabled': True, 'sourceUrl': REGISTRY_URL}
     put_builtin_copy(ctx, plugins / (HO + ':atmosphera-icons'), 'atmosphera-icons', marker=True)
     put_builtin_copy(ctx, plugins / (HO + ':atmosphera-wallpapers'), 'atmosphera-wallpapers')
     put_builtin_copy(ctx, plugins / (HO + ':demo-custom-lockscreen'), 'demo-custom-lockscreen')
     ctx.reg_trees = put_registry(plugins)
-    raw = write_plugins(cfg, 4, [REG_SOURCE], states)
+    raw = write_plugins(cfg, 4, [dict(REG_SOURCE, enabled=False)], states)
     write_section(cfg, 'general', {'lockScreenPlugin': HO + ':demo-custom-lockscreen',
                                    'showChangelogOnStartup': False})
     want = layout_states(ctx, {'atmosphera-icons': True, 'demo-custom-lockscreen': True})
     key = HO + ':atmosphera-wallpapers'
     want[key] = states[key]
+    want[missing] = states[missing]
     result = expect(ctx, want, ctx.H + ':demo-custom-lockscreen', list(SHIPPED_IDS),
-                  common_log(ctx, ['rekeyed ' + HO + ':demo-custom-lockscreen']), input_plugins=raw)
+                  common_log(ctx, ['rekeyed ' + HO + ':demo-custom-lockscreen', 'Plugin loaded: 57e8d5:pomodoro']),
+                  input_plugins=raw, official_enabled=False)
     result['preserved'] = {key: tree_of(plugins / key)}
     return result
 
@@ -560,7 +622,7 @@ def build_fresh(ctx, prof):
     """Fixtures 5 and 6: no profile; seed all four shipped built-ins at the current version."""
     ctx.reg_trees = {}
     want = {ctx.H + ':' + i: {'enabled': ctx.shipped_enabled[i], 'sourceUrl': ctx.B} for i in SHIPPED_IDS}
-    return expect(ctx, want, None, list(SHIPPED_IDS), common_log(ctx), backup=False)
+    return expect(ctx, want, None, list(SHIPPED_IDS), common_log(ctx), backup=False, official_enabled=False)
 
 
 def run_fresh_content_refresh(ctx, prof):
@@ -585,7 +647,8 @@ def run_fresh_content_refresh(ctx, prof):
     wall = installed_payload(prof / 'config/plugins' / (ctx.H + ':builtin-wallpapers')) / 'manifest.json'
     wall_mtime = wall.stat().st_mtime_ns
     start2 = cold_start(ctx, prof, 'start2')
-    snapshot(ctx, prof, 'start2')
+    snap2 = snapshot(ctx, prof, 'start2')
+    check_source_preferences(ctx, False, start2, snap2, res, 'start 2')
     check(res, 'start 2 ran the full %d s (exit 124)' % START_SECONDS, start2['rc'] == 124, 'exit %s' % start2['rc'])
     check(res, 'start 2 leaves no quickshell running', not start2['leftover'], start2['leftover'])
     m = ERRORS.search(start2['log'])
@@ -631,13 +694,16 @@ def main():
     runtime = guest.work_base / ('plugin-profile-' + output.name)
     if output.exists() or runtime.exists():
         raise SetupError('output or runtime for %s already exists' % output.name)
-    if short_hash('https://github.com/alexindigo/atmosphera-plugins') != REGISTRY_HASH:
+    if short_hash(LEGACY_REGISTRY_URL) != REGISTRY_HASH:
         raise SetupError('hash helper does not reproduce the registry key hash')
     output.mkdir(parents=True)
     runtime.mkdir(parents=True)
     before = tree_of(source)
     shell = runtime / 'shell'
     shutil.copytree(source, shell, symlinks=True, ignore=shutil.ignore_patterns('.git', '.a-tmp', '.envrc'))
+    worker = shell / 'Scripts/python/plugin-install-store.py'
+    worker.rename(worker.with_name('plugin-install-store-real.py'))
+    worker.write_text(STORE_RECORDER.format(official_urls=(REGISTRY_URL, LEGACY_REGISTRY_URL)))
     owner = probe_owner_path(shell)
     owner.write_text(inject_probe(owner.read_text(), CATALOG_PROBE))
     ctx = Ctx(shell.resolve(), runtime, output, guest, release)

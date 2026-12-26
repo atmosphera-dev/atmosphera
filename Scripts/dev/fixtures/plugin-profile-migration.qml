@@ -242,7 +242,7 @@ Item {
                                                          {
                                                            "name": "Atmosphera Plugins",
                                                            "url": registryUrl,
-                                                           "enabled": true
+                                                           "enabled": false
                                                          },
                                                          {
                                                            "name": "Atmosphera Wallpapers",

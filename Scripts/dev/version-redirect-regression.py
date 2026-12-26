@@ -9,7 +9,7 @@ from pathlib import Path
 import shutil
 import subprocess
 from threading import Lock, Thread
-from time import sleep
+from time import sleep, time
 
 from qml_probe import inject_probe, probe_owner_path
 from workspace_guard import require_disk_backed_paths
@@ -22,23 +22,33 @@ CONTRIBUTORS = '/repos/noctalia-dev/noctalia-shell/contributors?per_page=100'
 SHA = 'ab' * 20
 ANSWERS = {RELEASE: {'tag_name': 'v91.2.3'}, MAIN: {'sha': SHA},
            QS: {'tag_name': 'v8.7.6'}, CONTRIBUTORS: [{'login': 'redirect-fixture'}]}
+CACHED = {'version': 'v90.1.2', 'qsVersion': 'v7.6.5', 'contributors': [{'login': 'cache-fixture'}]}
 
 PROBE = r'''
   Timer {
     interval: 50; running: true; repeat: true
+    property bool refreshRequested: false
     onTriggered: {
-      if (!Settings.isLoaded || Version.redirectFixtureFinished !== 4)
+      if (!Settings.isLoaded || !Version.versionKnown || !Version.isInitialized)
         return;
+      if (Quickshell.env("FIXTURE_REFRESH") === "1" && !refreshRequested) {
+        refreshRequested = true;
+        Version.fetchFromGitHub();
+      }
+      if (Version.redirectFixtureFinished < 4 * Version.redirectFixtureFetches)
+        return;
+      stop();
       console.log("VERSION_REDIRECT|" + JSON.stringify({release: Version.latestVersion,
         sha: Version.latestMainCommit, qs: Version.latestQSVersion,
-        contributor: Version.contributors[0]?.login ?? ""}));
+        contributor: Version.contributors[0]?.login ?? "", unknown: I18n.tr("common.unknown"),
+        fetches: Version.redirectFixtureFetches}));
       Qt.callLater(Qt.quit);
     }
   }
 '''
 
 
-def run(source, work, loop, response_delay):
+def run(source, work, response_delay, *, refresh=False, loop=False, cache=None):
     work.mkdir()
     requests = Counter()
     request_lock = Lock()
@@ -69,17 +79,27 @@ def run(source, work, loop, response_delay):
     shutil.copytree(source, shell, ignore=shutil.ignore_patterns('.git', '.envrc', '.qmlls.ini', '__pycache__'))
     probe = probe_owner_path(shell)
     probe.write_text(inject_probe(probe.read_text(), PROBE))
-    # Instrument only the throwaway copy: count after each real collector's
-    # handler returns, including a failed curl or an empty response body.
+    # Instrument only the throwaway copy. Observe dispatch before a curl could
+    # reach loopback, then wait for every collector of any dispatched refresh.
     version = shell / 'Services/Version.qml'
     source_text = version.read_text()
     singleton = 'Singleton {\n'
     collector = '      onStreamFinished: {\n'
-    assert source_text.count(singleton) == 1 and source_text.count(collector) == len(ANSWERS)
-    version.write_text(source_text.replace(singleton, singleton + '  property int redirectFixtureFinished: 0\n')
+    fetch = '  function fetchFromGitHub() {\n'
+    counters = '  property int redirectFixtureFinished: 0\n  property int redirectFixtureFetches: 0\n'
+    assert source_text.count(singleton) == source_text.count(fetch) == 1
+    assert source_text.count(collector) == len(ANSWERS)
+    version.write_text(source_text.replace(singleton, singleton + counters)
+                       .replace(fetch, fetch + '    root.redirectFixtureFetches++;\n')
                        .replace(collector, collector + '        Qt.callLater(() => root.redirectFixtureFinished++);\n'))
     for name in ('tmp', 'home', 'config', 'data', 'cache', 'state', 'bin'):
         (work / name).mkdir()
+    cache_file = work / 'cache/github.json'
+    if cache == 'malformed':
+        cache_file.write_text('{not json')
+    elif cache is not None:
+        timestamp = 1 if cache == 'expired' else int(time())
+        cache_file.write_text(json.dumps(dict(CACHED, timestamp=timestamp)))
     config = work / 'config/atmosphera/settings'
     config.mkdir(parents=True)
     (config / 'general.json').write_text('{"showChangelogOnStartup":false,"autoUpdatePlugins":false}')
@@ -103,8 +123,9 @@ os.execv('/usr/bin/curl', ['curl', '--noproxy', '*', *sys.argv[1:-1],
         try:
             env = dict(os.environ, HOME=str(work / 'home'), TMPDIR=str(work / 'tmp'),
                        PATH=f'{curl.parent}:{os.environ["PATH"]}', FIXTURE_ORIGIN=f'http://127.0.0.1:{server.server_port}',
+                       FIXTURE_REFRESH='1' if refresh else '0',
                        QT_QPA_PLATFORM='wayland', QT_QUICK_BACKEND='software', ATMOSPHERA_DEBUG='0',
-                       ATMOSPHERA_GITHUB_FILE=str(work / 'cache/github.json'), ATMOSPHERA_UPGRADELOG_URL='http://127.0.0.1:9',
+                       ATMOSPHERA_GITHUB_FILE=str(cache_file), ATMOSPHERA_UPGRADELOG_URL='http://127.0.0.1:9',
                        **{f'XDG_{name.upper()}_HOME': str(work / name) for name in ('config', 'data', 'cache', 'state')})
             result = subprocess.run(['timeout', '--kill-after=5s', '20s', 'dbus-run-session',
                                      '--config-file=' + str(bus), '--', 'qs', '--no-color', '-p', str(shell / 'shell.qml')],
@@ -117,7 +138,18 @@ os.execv('/usr/bin/curl', ['curl', '--noproxy', '*', *sys.argv[1:-1],
     assert result.returncode == 0 and 'Configuration Loaded' in output, output[-2000:]
     values = [json.loads(line.split('VERSION_REDIRECT|', 1)[1]) for line in output.splitlines() if 'VERSION_REDIRECT|' in line]
     assert len(values) == 1, (values, requests)
-    print(json.dumps({'case': work.name, 'requests': dict(requests), 'version': values[0]}), flush=True)
+    value = values[0]
+    print(json.dumps({'case': work.name, 'requests': dict(requests), 'version': value}), flush=True)
+    fetches = value.pop('fetches')
+    unknown = value.pop('unknown')
+    if not refresh:
+        assert not requests and fetches == 0, (requests, fetches)
+        expected = {'release': unknown, 'sha': '', 'qs': unknown, 'contributor': ''}
+        if cache == 'fresh':
+            expected.update(release=CACHED['version'], qs=CACHED['qsVersion'], contributor=CACHED['contributors'][0]['login'])
+        assert value == expected, (value, expected)
+        return
+    assert fetches == 1, (requests, fetches)
     for endpoint in ANSWERS:
         if loop and endpoint == RELEASE:
             assert requests[endpoint] == 4 and not requests['/moved' + endpoint], requests
@@ -125,9 +157,8 @@ os.execv('/usr/bin/curl', ['curl', '--noproxy', '*', *sys.argv[1:-1],
             assert requests[endpoint] == requests['/moved' + endpoint] == 1, requests
     expected = {'release': 'v91.2.3', 'sha': SHA, 'qs': 'v8.7.6', 'contributor': 'redirect-fixture'}
     if loop:
-        assert values[0]['release'] != expected['release'], values
-        del values[0]['release'], expected['release']
-    assert values[0] == expected, values
+        expected['release'] = unknown
+    assert value == expected, (value, expected)
 
 
 if __name__ == '__main__':
@@ -141,5 +172,7 @@ if __name__ == '__main__':
     if output.is_relative_to(source):
         parser.error('output must be outside the source tree')
     output.mkdir()
-    run(source, output / 'redirect', False, args.response_delay)
-    run(source, output / 'loop', True, args.response_delay)
+    for cache in (None, 'expired', 'malformed', 'fresh'):
+        run(source, output / f'startup-{cache or "missing"}', args.response_delay, cache=cache)
+    run(source, output / 'redirect', args.response_delay, refresh=True)
+    run(source, output / 'loop', args.response_delay, refresh=True, loop=True)

@@ -1222,7 +1222,7 @@ Singleton {
           "url": sourceUrl
         },
         {
-          "enabled": true,
+          "enabled": false,
           "name": "Atmosphera Plugins",
           "url": root.officialSourceUrl
         }
