@@ -19,6 +19,6 @@ user's own one:
   the user's own wins.
 - Only blocks and comments that are exactly as shipped are replaced, or removed by the
   style "none". A shipped block the user edited is theirs and stays.
-- A file that isn't a valid keymap is left as it is and reported.
+- A file that isn't a valid keymap, or keeps changing during the edit, is left as it is and reported.
 - Before the first change the file is copied to `keymap.json.pre-atmosphera`. An
   existing copy is never replaced.

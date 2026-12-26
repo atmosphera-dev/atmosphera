@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from unittest.mock import patch
 
 from qml_tree import TreeTest, main
 
@@ -228,12 +229,73 @@ class ZedKeymapTest(TreeTest):
         digest = hashlib.sha256((self.source / SHIPPED / "keymap.json").read_bytes()).hexdigest()
         self.assertEqual(digest, SHIPPED_SHA256, "see the comment at SHIPPED_SHA256")
 
-    def test_edits(self):
+    def helper(self):
         spec = spec_from_file_location("zed_keymap", self.source / HELPER)
         helper = module_from_spec(spec)
         sys.modules[spec.name] = helper
-        self.addCleanup(sys.modules.pop, spec.name)
+        self.addCleanup(sys.modules.pop, spec.name, None)
         spec.loader.exec_module(helper)
+        return helper
+
+    def update_during_saves(self, action, text, saves):
+        """Edit the keymap while each new file that is written meets the next of the saves (None deletes)."""
+        helper, saves = self.helper(), iter(saves)
+        self.deployment(text)
+        self.keymap.parent.mkdir(exist_ok=True)
+        real = os.fsync
+
+        def save(descriptor):
+            real(descriptor)
+            for data in saves:
+                if data is None:
+                    self.keymap.unlink()
+                else:
+                    self.write(data)
+                break
+
+        with patch.object(helper.os, "fsync", save):
+            return helper.update(action, self.keymap, helper.read_shipped(self.source / SHIPPED))
+
+    def test_a_save_during_the_edit_is_kept(self):
+        shipped = (self.source / SHIPPED / "keymap.json").read_text()
+        newer = USER.replace("f2", "f9")
+        merged = shipped.rstrip().removesuffix("]").rstrip() + ",\n  " + newer.split("[", 1)[1].lstrip()
+        for name, action, text, saves, expected, copy in (
+                ("apply", "apply", USER, [newer], parsed(shipped) + parsed(newer), newer),
+                ("apply, saved twice", "apply", USER, ["[]", newer], parsed(shipped) + parsed(newer), newer),
+                ("remove", "remove", shipped, [merged], parsed(newer), merged),
+                ("created", "apply", None, [newer], parsed(shipped) + parsed(newer), newer),
+                ("deleted", "apply", USER, [None], parsed(shipped), None),
+                ("broken", "apply", USER, ["[ broken"], "[ broken", None)):
+            with self.subTest(name):
+                if isinstance(expected, str):
+                    with self.assertRaises(ValueError):
+                        self.update_during_saves(action, text, saves)
+                    self.assertEqual(self.text(), expected)
+                else:
+                    self.update_during_saves(action, text, saves)
+                    self.assertEqual(parsed(self.text()), expected)
+                self.assertEqual(self.backup.read_text() if self.backup.exists() else None, copy)
+                self.assertLessEqual(set(os.listdir(self.keymap.parent)), {self.keymap.name, self.backup.name})
+
+    def test_a_file_that_keeps_changing_is_left_alone(self):
+        shipped = (self.source / SHIPPED / "keymap.json").read_text()
+        for action, text in (("apply", USER), ("remove", shipped)):
+            with self.subTest(action):
+                written = []
+
+                def saves():
+                    while True:
+                        written.append(text + f"// save {len(written)}\n")
+                        yield written[-1]
+
+                with self.assertRaisesRegex(ValueError, "kept changing"):
+                    self.update_during_saves(action, text, saves())
+                self.assertEqual(self.text(), written[-1])
+                self.assertEqual(os.listdir(self.keymap.parent), [self.keymap.name])
+
+    def test_edits(self):
+        helper = self.helper()
         folder = Path(self.tree().root)
         ours, mine = '{"a": 1}', '{"b": [2, 3]}'
         (folder / "keymap.json").write_text(f"[\n  // ours\n  {ours}\n]\n")

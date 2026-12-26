@@ -6,6 +6,7 @@ in the file is the user's and stays byte for byte. The shipped blocks go first: 
 context Zed uses the later binding, so the user's own wins.
 """
 import argparse
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 import json
 import os
@@ -18,6 +19,8 @@ import tempfile
 # A line comment includes its line break, so text after it can be cut without ending up inside it.
 TOKEN = re.compile(r'(?P<space>[ \t\r\n]+)|(?P<comment>//[^\n]*(?:\n|\Z)|/\*.*?\*/)|(?P<string>"(?:\\.|[^"\\])*")'
                    r'|(?P<mark>[\[\]{},:])|(?P<word>[^ \t\r\n\[\]{},:"/]+)', re.DOTALL)
+
+ATTEMPTS = 5  # Each starts over from what was saved in the meantime.
 
 
 @dataclass
@@ -49,6 +52,14 @@ class Shipped:
     text: str
     blocks: set
     comments: set
+
+
+@dataclass
+class Snapshot:
+    """The file behind the keymap's path; data is None if there is none."""
+    target: Path
+    data: bytes
+    mode: int
 
 
 def tokenize(text):
@@ -168,8 +179,9 @@ def has_own_content(text, shipped):
     return bool(text.strip()) and len(tokenize(without_shipped(text, shipped))) > 2
 
 
-def replace_file(path, data, mode):
-    """Put a complete new file at path, or leave what is there if that fails."""
+@contextmanager
+def staged_file(path, data, mode):
+    """A complete new file beside path, gone again unless it was moved there."""
     descriptor, name = tempfile.mkstemp(prefix=f'.{path.name}-', dir=path.parent)
     staged = Path(name)
     try:
@@ -178,34 +190,61 @@ def replace_file(path, data, mode):
             file.flush()
             os.fchmod(file.fileno(), mode)
             os.fsync(file.fileno())
-        os.replace(staged, path)
+        yield staged
     finally:
         staged.unlink(missing_ok=True)
 
 
-def update(action, path, shipped):
-    """Apply or remove the shipped shortcuts and say what was done."""
+def look(path):
     target = Path(os.path.realpath(path))  # A linked keymap stays a link.
     try:
-        before = target.read_bytes()
-        mode = stat.S_IMODE(target.stat().st_mode)
+        return Snapshot(target, target.read_bytes(), stat.S_IMODE(target.stat().st_mode))
     except FileNotFoundError:
-        if action == 'remove':
-            return 'there is none'
-        replace_file(target, shipped.text.encode(), 0o644)
-        return 'created with the shipped shortcuts'
-    text = before.decode('utf-8')
+        return Snapshot(target, None, 0o644)
+
+
+def replace_seen(path, seen, data, backup=None):
+    """Replace the keymap that was seen, or return False if it is another one by now.
+
+    Only a save between the last look and the rename right after it can still be lost.
+    """
+    with staged_file(seen.target, data, seen.mode) as staged:
+        if backup:
+            with staged_file(backup, seen.data, seen.mode) as copy:
+                os.replace(copy, backup)
+        if look(path) == seen:
+            os.replace(staged, seen.target)
+            return True
+        if backup:
+            backup.unlink()  # The next try copies the newer file.
+    return False
+
+
+def edited(action, text, shipped):
     if action == 'apply':
-        after = with_shipped(text, shipped)
-    else:
-        after = without_shipped(text, shipped) if text.strip() else text
-    if after == text:
-        return 'nothing to change'
+        return with_shipped(text, shipped)
+    return without_shipped(text, shipped) if text.strip() else text
+
+
+def update(action, path, shipped):
+    """Apply or remove the shipped shortcuts and say what was done."""
     backup = path.with_name(path.name + '.pre-atmosphera')
-    if not os.path.lexists(backup) and has_own_content(text, shipped):
-        replace_file(backup, before, mode)
-    replace_file(target, after.encode(), mode)
-    return 'shipped shortcuts added' if action == 'apply' else 'shipped shortcuts removed'
+    for _ in range(ATTEMPTS):
+        seen = look(path)
+        if seen.data is None:
+            if action == 'remove':
+                return 'there is none'
+            if replace_seen(path, seen, shipped.text.encode()):
+                return 'created with the shipped shortcuts'
+            continue
+        before = seen.data.decode('utf-8')
+        after = edited(action, before, shipped)
+        if after == before:
+            return 'nothing to change'
+        first = not os.path.lexists(backup) and has_own_content(before, shipped)
+        if replace_seen(path, seen, after.encode(), backup if first else None):
+            return 'shipped shortcuts added' if action == 'apply' else 'shipped shortcuts removed'
+    raise ValueError('it kept changing while it was edited')
 
 
 def main():
