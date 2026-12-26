@@ -25,9 +25,12 @@ QtObject {
     'Services/Locker/LockOwnerService.qml': 'pragma Singleton\nimport QtQuick\nQtObject {\n'
         '  property var requests: []\n'
         '  function requestLock(reason, suspend) { requests = requests.concat([[reason, suspend]]); }\n}\n',
-    'Services/Theming/TemplateProcessor.qml': 'pragma Singleton\nimport QtQuick\nQtObject { signal colorsGenerated }\n',
-    'Services/UI/WallpaperService.qml': 'pragma Singleton\nimport QtQuick\n'
-        'QtObject { signal wallpaperChanged(string screenName, string path) }\n',
+    'Services/Theming/TemplateProcessor.qml': 'pragma Singleton\nimport QtQuick\nQtObject {\n'
+        '  signal colorsGenerated\n  signal generationEnded(int generation)\n'
+        '  function isUnderway(generation) { return generation > 0; }\n}\n',
+    'Services/Theming/AppThemeService.qml': 'pragma Singleton\nimport QtQuick\n'
+        'QtObject { signal wallpaperThemed(string screenName, string path, int generation) }\n',
+    'Services/UI/WallpaperService.qml': 'pragma Singleton\nimport QtQuick\nQtObject {}\n',
 }
 
 HARNESS = r'''
@@ -508,17 +511,17 @@ WALLPAPER = HARNESS + r'''
         until: () => root.read
       },
       {
-        name: "wallpaper colors turned off during two session hooks",
+        name: "replaced wallpaper colors during two session hooks",
         run: () => {
           root.configure({}, root.session, {wallpaperChange: `echo $1 $2 >> "$CASE_WORK/wallpaper"`,
                                                             colorGeneration: `echo colors >> "$CASE_WORK/wallpaper"`});
-          Settings.data.colorSchemes.monitorForColors = "TEST";
-          Settings.data.colorSchemes.useWallpaperColors = true;
           root.power("shutdown");
           root.power("reboot");
-          WallpaperService.wallpaperChanged("TEST", "/fixture.png");
-          sequence.check("the wallpaper hook waits for its colors", HooksService.pendingWallpaperHook !== null);
-          Settings.data.colorSchemes.useWallpaperColors = false;
+          AppThemeService.wallpaperThemed("TEST", "/fixture.png", 2);
+          AppThemeService.wallpaperThemed("TEST", "/fixture.png", 2);
+          TemplateProcessor.generationEnded(1);
+          sequence.equal("the wallpaper hook waits for its own colors, once", HooksService._heldWallpaperHooks.length, 1);
+          TemplateProcessor.generationEnded(2);
           root.readHookOutput("/fixture.png TEST");
         },
         until: () => root.read,

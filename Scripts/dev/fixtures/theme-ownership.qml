@@ -296,14 +296,69 @@ ShellRoot {
     });
   }
 
+  function listenWallpaper(command) {
+    Settings.data.hooks.listeners = {
+      wallpaperChange: command
+    };
+  }
+
+  // The hook copies the shell's colors: they must be those its own change made.
+  function checkHookColors(changeWallpaper) {
+    listenWallpaper('cp profile/colors.json profile/seen; echo ran > "$THEME_PIPES/hook"'.replace(/profile\//g, Settings.configDir));
+    receive("hook", () => root.profileText("seen", seen => {
+      root.check(JSON.parse(seen).mPrimary !== "#000000", "the hook ran before the new colors were saved");
+      root.pass();
+    }));
+    whenSampled = ticket => ImvSamples.deliver(ticket, root.solidSample());
+    changeWallpaper();
+  }
+
+  function changeWorkspaceWallpaper() {
+    WallpaperService.perWorkspace = true;
+    WallpaperService.wallpaperChanged("TEST", "/fixture.png");
+    WallpaperService.colorWallpaperChanged("TEST");
+  }
+
+  // Another workspace has another wallpaper, but the colors stay those of the first one.
+  function checkHookWithoutColors() {
+    WallpaperService.perWorkspace = true;
+    receive("hook", () => {
+      root.check(root.generations === 0, "fixture made colors");
+      root.pass();
+    });
+    WallpaperService.wallpaperChanged("TEST", "/fixture.png");
+  }
+
+  function checkHookAfterFailedColors() {
+    receive("hook", pass);
+    whenSampled = ticket => ImvSamples.deliver(ticket, {
+                                                 code: "unreadable",
+                                                 stage: "decode"
+                                               });
+    WallpaperService.wallpaperChanged("TEST", "/fixture.png");
+  }
+
+  function checkReplacedHook() {
+    listenWallpaper('echo $1 >> profile/seen; [ $1 != /b.png ] || echo ran > "$THEME_PIPES/hook"'.replace("profile/", Settings.configDir));
+    receive("held", () => {
+      root.receive("hook", () => root.profileText("seen", seen => {
+        root.check(seen === "/a.png\n/b.png", "hooks ran for " + seen);
+        root.pass();
+      }));
+      WallpaperService.wallpaperChanged("TEST", "/b.png");
+    });
+    whenSampled = ticket => ImvSamples.deliver(ticket, root.solidSample());
+    WallpaperService.wallpaperChanged("TEST", "/a.png");
+  }
+
   // The hook waits for colors. Leaving wallpaper colors must release it, not lose it.
   function checkHeldHook() {
-    check(HooksService.pendingWallpaperHook === null, "fixture started with a held hook");
     receive("hook", pass);
-    whenSampled = ticket => ImvSamples.deliver(ticket, root.solidSample());
+    // The colors never come: the sample is not delivered.
+    whenSampled = () => {
+      Settings.data.colorSchemes.useWallpaperColors = false;
+    };
     WallpaperService.wallpaperChanged("TEST", "/fixture.png");
-    check(HooksService.pendingWallpaperHook !== null, "fixture did not hold the wallpaper hook");
-    Settings.data.colorSchemes.useWallpaperColors = false;
   }
 
   // Call next once a generation has written the editor's theme, missing after each that has not.
@@ -420,6 +475,7 @@ ShellRoot {
 
   function start() {
     AppThemeService.init();
+    HooksService.init();
     Settings.data.colorSchemes.predefinedScheme = Quickshell.shellDir + "/Assets/ColorScheme/MacOS/MacOS.json";
     const cases = {
       "colors": () => checkWallpaperColors([]),
@@ -437,6 +493,11 @@ ShellRoot {
       "failed-hook": checkFailedHook,
       "failure-texts": checkFailureTexts,
       "requests": checkRequests,
+      "hook-colors": () => checkHookColors(() => WallpaperService.wallpaperChanged("TEST", "/fixture.png")),
+      "hook-workspace-colors": () => checkHookColors(changeWorkspaceWallpaper),
+      "hook-no-colors": checkHookWithoutColors,
+      "hook-failed-colors": checkHookAfterFailedColors,
+      "hook-replaced": checkReplacedHook,
       "hook": checkHeldHook,
       "lines": checkOutputLines,
       "editor-installed": () => checkInstalledEditor(() => chooseScheme(() => {})),

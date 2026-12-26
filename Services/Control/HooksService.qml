@@ -8,7 +8,6 @@ import qs.Commons
 import qs.Services.Locker
 import qs.Services.Power
 import qs.Services.Theming
-import qs.Services.UI
 
 Singleton {
   id: root
@@ -19,54 +18,48 @@ Singleton {
     function onDarkModeChanged() {
       executeDarkModeHook(Settings.data.colorSchemes.darkMode);
     }
-    function onUseWallpaperColorsChanged() {
-      // The colors a held hook waits for are no longer generated.
-      // Later, so that the hook sees the other settings changed along with this one.
-      if (!Settings.data.colorSchemes.useWallpaperColors)
-        Qt.callLater(root.runPendingWallpaperHook);
+  }
+
+  // Wallpaper hooks waiting for the theme generation their own change started
+  property var _heldWallpaperHooks: []
+
+  Connections {
+    target: AppThemeService
+    function onWallpaperThemed(screenName, path, generation) {
+      if (TemplateProcessor.isUnderway(generation))
+        root.holdWallpaperHook(screenName, path, generation);
+      else
+        root.executeWallpaperHook(path, screenName);
     }
   }
 
-  // Pending wallpaper hook when waiting for color generation
-  property var pendingWallpaperHook: null
+  // The same change announced twice runs its hook once.
+  function holdWallpaperHook(screenName, path, generation) {
+    const others = _heldWallpaperHooks.filter(hook => hook.generation !== generation || hook.screenName !== screenName);
+    _heldWallpaperHooks = others.concat([
+                                          {
+                                            screenName: screenName,
+                                            path: path,
+                                            generation: generation
+                                          }
+                                        ]);
+  }
 
-  function runPendingWallpaperHook() {
-    const hook = pendingWallpaperHook;
-    pendingWallpaperHook = null;
-    if (hook)
+  function releaseWallpaperHooks(generation) {
+    const released = _heldWallpaperHooks.filter(hook => hook.generation === generation);
+    _heldWallpaperHooks = _heldWallpaperHooks.filter(hook => hook.generation !== generation);
+    for (const hook of released)
       executeWallpaperHook(hook.path, hook.screenName);
   }
 
   Connections {
-    target: WallpaperService
-    function onWallpaperChanged(screenName, path) {
-      // Check if we need to wait for color generation
-      if (Settings.data.colorSchemes.useWallpaperColors) {
-        var effectiveMonitor = Settings.data.colorSchemes.monitorForColors;
-        if (effectiveMonitor === "" || effectiveMonitor === undefined) {
-          effectiveMonitor = Screen.name;
-        }
-
-        if (screenName === effectiveMonitor) {
-          // Store pending hook and wait for colors to be generated
-          root.pendingWallpaperHook = {
-            path: path,
-            screenName: screenName
-          };
-          return;
-        }
-      }
-      // No color generation, execute immediately
-      executeWallpaperHook(path, screenName);
-    }
-  }
-
-  Connections {
     target: TemplateProcessor
+    // However it ended: the hook is about the wallpaper, which did change.
+    function onGenerationEnded(generation) {
+      root.releaseWallpaperHooks(generation);
+    }
     function onColorsGenerated() {
-      // Execute pending wallpaper hook after colors are ready
-      root.runPendingWallpaperHook();
-      executeColorGenerationHook();
+      root.executeColorGenerationHook();
     }
   }
 

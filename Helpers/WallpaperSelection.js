@@ -48,15 +48,16 @@ function samePath(path, other, normalize) {
     return !!path && !!other && normalize(path) === normalize(other);
 }
 
+// Returns the number of the theme generation this started, 0 if it started none.
 function refreshWallpaperTheme(name, monitor, useWallpaperColors, lastScheme, refresh) {
     if (name !== monitor)
-        return;
+        return 0;
     if (useWallpaperColors)
-        refresh.wallpaper();
-    else if (lastScheme)
-        refresh.templates(lastScheme);
-    else
-        refresh.scheme();
+        return refresh.wallpaper();
+    if (lastScheme)
+        return refresh.templates(lastScheme);
+    refresh.scheme();
+    return 0;
 }
 
 function resolveChangeSlot(slot, darkMode) {

@@ -430,6 +430,21 @@ class ThemeOwnership(unittest.TestCase):
     def test_same_waiting_request_is_one_generation(self):
         self.run_case('requests')
 
+    def test_wallpaper_hook_sees_the_colors_of_its_change(self):
+        self.run_case('hook-colors')
+
+    def test_wallpaper_hook_sees_the_colors_of_its_workspace_change(self):
+        self.run_case('hook-workspace-colors')
+
+    def test_wallpaper_hook_does_not_wait_for_colors_nobody_makes(self):
+        self.run_case('hook-no-colors')
+
+    def test_wallpaper_hook_runs_when_its_colors_failed(self):
+        self.run_case('hook-failed-colors')
+
+    def test_wallpaper_hooks_run_when_their_colors_were_replaced(self):
+        self.run_case('hook-replaced', hold='generation')
+
     def test_held_wallpaper_hook_still_runs(self):
         self.run_case('hook')
 
