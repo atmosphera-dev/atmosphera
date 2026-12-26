@@ -11,6 +11,7 @@ ColumnLayout {
 
   NTabBar {
     id: subTabBar
+    changeAdmission: SettingsPanelService.admitPresentationChange
     Layout.fillWidth: true
     Layout.bottomMargin: Style.marginM
     distributeEvenly: true

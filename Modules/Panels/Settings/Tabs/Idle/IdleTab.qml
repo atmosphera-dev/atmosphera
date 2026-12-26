@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import qs.Commons
+import qs.Services.UI
 import qs.Widgets
 
 ColumnLayout {
@@ -13,6 +14,7 @@ ColumnLayout {
 
   NTabBar {
     id: subTabBar
+    changeAdmission: SettingsPanelService.admitPresentationChange
     Layout.fillWidth: true
     Layout.bottomMargin: Style.marginM
     distributeEvenly: true

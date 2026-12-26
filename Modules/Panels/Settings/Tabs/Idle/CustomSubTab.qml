@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import qs.Commons
 import qs.Services.Power
+import qs.Services.UI
 import qs.Widgets
 
 ColumnLayout {
@@ -119,6 +120,7 @@ ColumnLayout {
   IdleCommandEditPopup {
     id: editPopup
     parent: Overlay.overlay
+    registerPresentation: SettingsPanelService.registerEditorPresentation
     onSaved: {
       var index = editPopup.editIndex < 0 ? entriesModel.count - 1 : editPopup.editIndex;
       entriesModel.setProperty(index, "rememberedTimeout", editPopup.rememberedTimeoutValue);

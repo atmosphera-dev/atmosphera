@@ -23,6 +23,7 @@ Popup {
   readonly property bool busy: session.busy
   readonly property bool saveFailed: session.failed
   readonly property bool discardPending: session.discardPending
+  property var registerPresentation: null
 
   signal saved(string newValue)
   signal test(string value)
@@ -52,11 +53,11 @@ Popup {
   }
 
   function requestClose() {
-    session.requestClose();
+    return session.requestClose();
   }
 
   function confirmDiscard() {
-    session.confirmDiscard();
+    return session.confirmDiscard();
   }
 
   function keepEditing() {
@@ -66,6 +67,7 @@ Popup {
   NSettingsEditSession {
     id: session
     inputGuard: inputEdits
+    registerPresentation: root.registerPresentation
     value: commandInput.text
     onAccepted: value => {
       root.saved(value);
@@ -93,6 +95,8 @@ Popup {
     border.color: AtmoColor.mOutline
     border.width: Style.borderS
   }
+
+  onClosed: session.presentationHidden(() => root.open())
 
   onOpened: {
     commandInput.forceActiveFocus();
