@@ -25,7 +25,7 @@ Rounded artwork uses ImvQml's rounded mask through `AtmoImage.roundedRadius`.
 ImvQml owns decoding, texture upload, animation and masks; the shell supplies
 presentation and input policy.
 
-## Thumbnails held by plugins
+## Images held by plugins
 
 A display-only delegate opens its source through `AtmoImage`, including a video
 when it needs a still frame. A plugin that needs a real video thumbnail file
@@ -129,6 +129,9 @@ complete selecting QML file in `sourceSelectionFiles`, so a sibling handler
 cannot change the source while the image node remains unchanged. Cross-file
 selection helpers retain their explicit definition pins. Inventory adoption
 requires an exact current owner site, not just a historical renderer name.
+The manifest also keeps the inventory this work started from (`baseline` and
+`researchRows`). It describes pinned revisions, so its rows and hashes never
+change, not even when a site is removed; the check fails if they do.
 Run it in the dev container:
 
 ```sh
@@ -185,16 +188,16 @@ failure retains the primary consumer error and reaps only the captured daemon
 group; activation-isolation and failure controls run in
 `Scripts/dev/image-decoding-bus-selftest.py` and the final `all` aggregate.
 
-Run source/setup cohorts before package installation: the wizard fixture needs
-no managed keyd layer or installed xremap unit. Packaging builds and installs
-the actual AUR candidate, builds the locked Nix candidate, invokes both installed
-shell and locker image graphs, and builds the tooling container. Nix-on-Arch
-image probes use software rendering on real Wayland, not incidental host GPU
-drivers, Qt imports or PATH entries.
+The wizard fixture needs a guest without a managed keyd layer or an installed
+xremap unit. The `packaging` cohort reads metadata only: the dependencies that
+`makepkg --printsrcinfo` reports for both AUR recipes, and the build inputs and
+wrapper paths of the Nix package as `nix eval` computes them from the lock file.
+It builds, installs and starts nothing, neither a package nor the tooling
+container, so a pass says nothing about an installed shell or lock screen.
 
 `review-results --results <saved-artifacts>` checks exact current input hashes,
 all IDs in `fixtures/image-decoding/required-cases.json`, raw Qt observations,
-saved PNGs, animation frame colors and actual package receipts. Historical trees
+saved PNGs, animation frame colors and the saved package metadata. Historical trees
 cannot satisfy a current cohort. Its rejection controls and real guest Linger
 lease checks are in `Scripts/dev/image-decoding-review-selftest.py`.
 

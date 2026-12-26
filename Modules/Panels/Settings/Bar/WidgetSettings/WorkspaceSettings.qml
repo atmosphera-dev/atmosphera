@@ -68,7 +68,9 @@ ColumnLayout {
     currentKey: widgetData.labelMode || widgetMetadata.labelMode
     onSelected: key => {
       valueLabelMode = key;
-      saveSettings({labelMode: valueLabelMode});
+      saveSettings({
+                     labelMode: valueLabelMode
+                   });
     }
     minimumWidth: 200
   }
@@ -80,9 +82,11 @@ ColumnLayout {
     from: 1
     to: 10
     value: valueCharacterCount
-    onValueModified: {
+    requestValue: value => {
       valueCharacterCount = value;
-      saveSettings({characterCount: valueCharacterCount});
+      saveSettings({
+                     characterCount: valueCharacterCount
+                   });
     }
     visible: valueLabelMode === "name"
   }
@@ -98,7 +102,9 @@ ColumnLayout {
     showReset: true
     onMoved: value => {
       valuePillSize = value;
-      saveSettings({pillSize: valuePillSize});
+      saveSettings({
+                     pillSize: valuePillSize
+                   });
     }
     text: Math.round(valuePillSize * 100) + "%"
     visible: !valueShowApplications
@@ -129,7 +135,9 @@ ColumnLayout {
     currentKey: widgetData.fontWeight || widgetMetadata.fontWeight
     onSelected: key => {
       valueFontWeight = key;
-      saveSettings({fontWeight: valueFontWeight});
+      saveSettings({
+                     fontWeight: valueFontWeight
+                   });
     }
     minimumWidth: 200
   }
@@ -140,7 +148,9 @@ ColumnLayout {
     checked: valueHideUnoccupied
     onToggled: checked => {
       valueHideUnoccupied = checked;
-      saveSettings({hideUnoccupied: valueHideUnoccupied});
+      saveSettings({
+                     hideUnoccupied: valueHideUnoccupied
+                   });
     }
   }
 
@@ -150,7 +160,9 @@ ColumnLayout {
     checked: valueShowLabelsOnlyWhenOccupied
     onToggled: checked => {
       valueShowLabelsOnlyWhenOccupied = checked;
-      saveSettings({showLabelsOnlyWhenOccupied: valueShowLabelsOnlyWhenOccupied});
+      saveSettings({
+                     showLabelsOnlyWhenOccupied: valueShowLabelsOnlyWhenOccupied
+                   });
     }
   }
 
@@ -160,7 +172,9 @@ ColumnLayout {
     checked: valueFollowFocusedScreen
     onToggled: checked => {
       valueFollowFocusedScreen = checked;
-      saveSettings({followFocusedScreen: valueFollowFocusedScreen});
+      saveSettings({
+                     followFocusedScreen: valueFollowFocusedScreen
+                   });
     }
   }
 
@@ -170,7 +184,9 @@ ColumnLayout {
     checked: valueEnableScrollWheel
     onToggled: checked => {
       valueEnableScrollWheel = checked;
-      saveSettings({enableScrollWheel: valueEnableScrollWheel});
+      saveSettings({
+                     enableScrollWheel: valueEnableScrollWheel
+                   });
     }
   }
 
@@ -184,7 +200,9 @@ ColumnLayout {
     checked: valueShowApplications
     onToggled: checked => {
       valueShowApplications = checked;
-      saveSettings({showApplications: valueShowApplications});
+      saveSettings({
+                     showApplications: valueShowApplications
+                   });
     }
   }
 
@@ -194,7 +212,9 @@ ColumnLayout {
     checked: valueShowApplicationsHover
     onToggled: checked => {
       valueShowApplicationsHover = checked;
-      saveSettings({showApplicationsHover: valueShowApplicationsHover});
+      saveSettings({
+                     showApplicationsHover: valueShowApplicationsHover
+                   });
     }
     visible: valueShowApplications
   }
@@ -205,7 +225,9 @@ ColumnLayout {
     checked: valueShowBadge
     onToggled: checked => {
       valueShowBadge = checked;
-      saveSettings({showBadge: valueShowBadge});
+      saveSettings({
+                     showBadge: valueShowBadge
+                   });
     }
     visible: valueShowApplications
   }
@@ -216,7 +238,9 @@ ColumnLayout {
     checked: valueColorizeIcons
     onToggled: checked => {
       valueColorizeIcons = checked;
-      saveSettings({colorizeIcons: valueColorizeIcons});
+      saveSettings({
+                     colorizeIcons: valueColorizeIcons
+                   });
     }
     visible: valueShowApplications
   }
@@ -232,7 +256,9 @@ ColumnLayout {
     defaultValue: widgetMetadata.unfocusedIconsOpacity
     onMoved: value => {
       valueUnfocusedIconsOpacity = value;
-      saveSettings({unfocusedIconsOpacity: valueUnfocusedIconsOpacity});
+      saveSettings({
+                     unfocusedIconsOpacity: valueUnfocusedIconsOpacity
+                   });
     }
     text: Math.floor(valueUnfocusedIconsOpacity * 100) + "%"
     visible: valueShowApplications
@@ -249,7 +275,9 @@ ColumnLayout {
     defaultValue: widgetMetadata.groupedBorderOpacity
     onMoved: value => {
       valueGroupedBorderOpacity = value;
-      saveSettings({groupedBorderOpacity: valueGroupedBorderOpacity});
+      saveSettings({
+                     groupedBorderOpacity: valueGroupedBorderOpacity
+                   });
     }
     text: Math.floor(valueGroupedBorderOpacity * 100) + "%"
     visible: valueShowApplications
@@ -266,7 +294,9 @@ ColumnLayout {
     defaultValue: widgetMetadata.iconScale
     onMoved: value => {
       valueIconScale = value;
-      saveSettings({iconScale: valueIconScale});
+      saveSettings({
+                     iconScale: valueIconScale
+                   });
     }
     text: Math.round(valueIconScale * 100) + "%"
     visible: valueShowApplications
@@ -280,9 +310,11 @@ ColumnLayout {
     label: I18n.tr("bar.workspace.focused-color-label")
     description: I18n.tr("bar.workspace.focused-color-description")
     currentKey: valueFocusedColor
-    onSelected: key => {
+    requestKey: key => {
       valueFocusedColor = key;
-      saveSettings({focusedColor: valueFocusedColor});
+      saveSettings({
+                     focusedColor: valueFocusedColor
+                   });
     }
   }
 
@@ -290,9 +322,11 @@ ColumnLayout {
     label: I18n.tr("bar.workspace.occupied-color-label")
     description: I18n.tr("bar.workspace.occupied-color-description")
     currentKey: valueOccupiedColor
-    onSelected: key => {
+    requestKey: key => {
       valueOccupiedColor = key;
-      saveSettings({occupiedColor: valueOccupiedColor});
+      saveSettings({
+                     occupiedColor: valueOccupiedColor
+                   });
     }
   }
 
@@ -300,9 +334,11 @@ ColumnLayout {
     label: I18n.tr("bar.workspace.empty-color-label")
     description: I18n.tr("bar.workspace.empty-color-description")
     currentKey: valueEmptyColor
-    onSelected: key => {
+    requestKey: key => {
       valueEmptyColor = key;
-      saveSettings({emptyColor: valueEmptyColor});
+      saveSettings({
+                     emptyColor: valueEmptyColor
+                   });
     }
   }
 }

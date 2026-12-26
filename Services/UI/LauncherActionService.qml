@@ -2,6 +2,7 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
+import "../../Helpers/LaunchCommand.js" as LaunchCommand
 import qs.Commons
 import qs.Services.Compositor
 import qs.Services.Keyboard
@@ -166,16 +167,25 @@ Singleton {
     Qt.callLater(root.drain);
   }
 
-  function launchApplication(app) {
+  // Every way to start an application ends here: launcher, dock, taskbar and
+  // desktop shortcuts. A shortcut adds its own arguments and environment.
+  function launchApplication(app, extras) {
+    const launcher = Settings.data.appLauncher;
+    const prefix = launcher.customLaunchPrefixEnabled ? launcher.customLaunchPrefix.trim() : "";
     enqueue({
               kind: "application",
               entry: app,
               name: String(app.name || ""),
-              command: app.command && app.command.length !== undefined ? Array.from(app.command) : [],
-              exec: String(app.exec || ""),
-              terminal: !!app.runInTerminal,
-              terminalCommand: Settings.data.appLauncher.terminalCommand.trim(),
-              prefix: Settings.data.appLauncher.customLaunchPrefixEnabled ? Settings.data.appLauncher.customLaunchPrefix.trim() : ""
+              prefixed: prefix !== "",
+              command: LaunchCommand.compose({
+                                               command: app.command,
+                                               arguments: extras?.arguments,
+                                               environment: extras?.environment,
+                                               directory: app.workingDirectory,
+                                               terminal: !!app.runInTerminal,
+                                               terminalCommand: launcher.terminalCommand,
+                                               prefix: prefix
+                                             })
             });
   }
   function runCommand(expression) {
@@ -296,18 +306,12 @@ Singleton {
 
   function executeApplication(action) {
     const app = action.entry; // canonical DesktopEntries object, not UI-owned
-    const args = action.command;
-    const nativeArguments = action.exec.includes('"') || action.exec.includes("'") || args.some(arg => /["' ]/.test(String(arg)));
-    if (app && app.execute && nativeArguments) {
-      app.execute();
-      return;
-    }
-    const terminal = action.terminal && action.terminalCommand ? action.terminalCommand.split(" ") : [];
-    const command = terminal.concat(args);
-    if (action.prefix) {
-      Quickshell.execDetached(action.prefix.split(" ").concat(command));
-    } else if (command.length > 0) {
-      CompositorService.spawn(command);
+    if (action.command.length > 0) {
+      // The prefix takes the compositor's place as the one starting the app.
+      if (action.prefixed)
+        Quickshell.execDetached(action.command);
+      else
+        CompositorService.spawn(action.command);
     } else if (app && app.execute) {
       app.execute();
     } else {

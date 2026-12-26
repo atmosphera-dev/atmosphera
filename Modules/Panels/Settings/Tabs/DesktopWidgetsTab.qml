@@ -114,6 +114,7 @@ ColumnLayout {
         sectionId: layoutOwner
         captureWidgetInteraction: root.captureWidgetInteraction
         captureWidgetSettings: DesktopWidgetRegistry.createWidgetSettingsEditor
+        registerPresentation: SettingsPanelService.registerEditorPresentation
         screen: modelData
         settingsDialogComponent: Qt.resolvedUrl(Quickshell.shellDir + "/Modules/Panels/Settings/DesktopWidgets/DesktopWidgetSettingsDialog.qml")
         widgetRegistry: DesktopWidgetRegistry

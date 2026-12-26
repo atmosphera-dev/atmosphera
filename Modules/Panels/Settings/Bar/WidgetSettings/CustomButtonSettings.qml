@@ -59,35 +59,39 @@ ColumnLayout {
                  });
   }
 
+  property int activeIndex: 0
+
   NTabBar {
     id: subTabBar
     Layout.fillWidth: true
     Layout.bottomMargin: Style.marginM
     distributeEvenly: true
-    currentIndex: tabView.currentIndex
+    currentIndex: root.activeIndex
+    requestIndexChange: (index, options) => {
+      tabView.prepareIndex(index, options);
+      root.activeIndex = index;
+    }
 
     NTabButton {
       text: I18n.tr("bar.custom-button.tab-actions")
       tabIndex: 0
-      checked: tabView.currentIndex === 0
-      onClicked: tabView.currentIndex = 0
+      checked: subTabBar.currentIndex === 0
     }
     NTabButton {
       text: I18n.tr("bar.custom-button.tab-icon")
       tabIndex: 1
-      checked: tabView.currentIndex === 1
-      onClicked: tabView.currentIndex = 1
+      checked: subTabBar.currentIndex === 1
     }
     NTabButton {
       text: I18n.tr("bar.custom-button.tab-text")
       tabIndex: 2
-      checked: tabView.currentIndex === 2
-      onClicked: tabView.currentIndex = 2
+      checked: subTabBar.currentIndex === 2
     }
   }
 
   NTabView {
     id: tabView
+    currentIndex: root.activeIndex
     Layout.fillWidth: true
 
     // ============ Actions Tab ============
@@ -425,7 +429,7 @@ ColumnLayout {
         label: I18n.tr("common.select-icon-color")
         description: I18n.tr("bar.custom-button.icon-color-selection-description")
         currentKey: valueColorizeSystemIcon
-        onSelected: key => {
+        requestKey: key => {
           valueColorizeSystemIcon = key;
           saveSettings({
                          colorizeSystemIcon: valueColorizeSystemIcon
@@ -504,7 +508,7 @@ ColumnLayout {
         label: I18n.tr("common.select-text-color")
         description: I18n.tr("bar.custom-button.text-color-selection-description")
         currentKey: valueColorizeSystemText
-        onSelected: key => {
+        requestKey: key => {
           valueColorizeSystemText = key;
           saveSettings({
                          colorizeSystemText: valueColorizeSystemText
@@ -520,7 +524,7 @@ ColumnLayout {
         from: 0
         to: 100
         value: valueMaxTextLengthHorizontal
-        onValueModified: {
+        requestValue: value => {
           valueMaxTextLengthHorizontal = value;
           saveTextLength();
         }
@@ -534,7 +538,7 @@ ColumnLayout {
         from: 0
         to: 100
         value: valueMaxTextLengthVertical
-        onValueModified: {
+        requestValue: value => {
           valueMaxTextLengthVertical = value;
           saveTextLength();
         }

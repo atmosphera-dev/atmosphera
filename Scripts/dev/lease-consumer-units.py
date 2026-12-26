@@ -95,7 +95,14 @@ def run(case, service, prepare):
             raise SystemExit(1)
 
 
-def idle(_work, source):
+def idle(work, source):
+    for name in ('PluginSourceIdentity.js', 'sha256.js'):
+        write(work, 'Helpers/' + name, (ROOT / 'Helpers' / name).read_text())
+    # Holds each command until the case answers it.
+    write(work, 'Helpers/OwnedProcess.js', '''.pragma library
+var pending = [];
+function run(parent, command, input, complete) { pending.push({command, complete}); }
+''')
     return source
 
 

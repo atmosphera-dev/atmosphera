@@ -52,6 +52,7 @@ ColumnLayout {
     sectionId: "left"
     captureWidgetInteraction: root.captureWidgetInteraction
     captureWidgetSettings: root.captureWidgetSettings
+    registerPresentation: SettingsPanelService.registerEditorPresentation
     barIsVertical: root.barIsVertical
     settingsDialogComponent: Qt.resolvedUrl(Quickshell.shellDir + "/Modules/Panels/Settings/Bar/BarWidgetSettingsDialog.qml")
     widgetRegistry: BarWidgetRegistry
@@ -73,6 +74,7 @@ ColumnLayout {
     sectionId: "center"
     captureWidgetInteraction: root.captureWidgetInteraction
     captureWidgetSettings: root.captureWidgetSettings
+    registerPresentation: SettingsPanelService.registerEditorPresentation
     barIsVertical: root.barIsVertical
     settingsDialogComponent: Qt.resolvedUrl(Quickshell.shellDir + "/Modules/Panels/Settings/Bar/BarWidgetSettingsDialog.qml")
     widgetRegistry: BarWidgetRegistry
@@ -94,6 +96,7 @@ ColumnLayout {
     sectionId: "right"
     captureWidgetInteraction: root.captureWidgetInteraction
     captureWidgetSettings: root.captureWidgetSettings
+    registerPresentation: SettingsPanelService.registerEditorPresentation
     barIsVertical: root.barIsVertical
     settingsDialogComponent: Qt.resolvedUrl(Quickshell.shellDir + "/Modules/Panels/Settings/Bar/BarWidgetSettingsDialog.qml")
     widgetRegistry: BarWidgetRegistry

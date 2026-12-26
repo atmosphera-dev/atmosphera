@@ -6,8 +6,12 @@ import "../../Helpers/DialogFields.js" as DialogFields
 import qs.Commons
 import qs.Services.UI
 
+// A request is identified by its reply path, which every caller makes for itself.
 Singleton {
   id: root
+
+  // The panel that shows this request closes it.
+  signal cancelRequested(string replyPath)
 
   function alert(question: string, replyPath: string) {
     var panel = PanelService.getPanel("dialogPanel", Quickshell.screens[0]);
@@ -48,6 +52,10 @@ Singleton {
     } else {
       replyEmpty(replyPath, "Dialog panel not available");
     }
+  }
+
+  function cancel(replyPath: string) {
+    cancelRequested(replyPath);
   }
 
   // The caller waits for a reply, so it gets the same empty one as for Cancel.

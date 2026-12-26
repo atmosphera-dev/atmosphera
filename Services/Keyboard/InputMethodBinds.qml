@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/InputBindGrammar.js" as BindGrammar
 import "../../Helpers/InputBindReceipts.js" as BindReceipts
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import "../../Helpers" as Helpers
@@ -161,7 +162,7 @@ Singleton {
         root._owners = parsed.owners;
         root._coverage = parsed.unknown;
         dialect.dir = parsed.directory;
-        var plan = root._plan(parsed.fcitx5, dialect.plain);
+        var plan = root._plan(parsed.fcitx5, dialect.grammar);
         var outputs = dialect.outputs(plan, parsed.route).map(function (out) {
           return {
             "path": dialect.dir + "/" + out.name,
@@ -245,7 +246,7 @@ Singleton {
   //   dir      initial config directory; inventory resolves the effective root
   //   inventory read-only effective-config scanner dialect
   //   liveInventory the scanner compares the files with the binds of the running compositor
-  //   plain    the syntax cannot escape a comma or blank: such combos and targets are refused
+  //   grammar  which keys and targets the syntax can carry (InputBindGrammar): others are refused
   //   reload   argv run after a change, or null (niri watches its session include)
   //   outputs  (plan, routed) -> [{name, content}] for the files this compositor reads
   function _dialect() {
@@ -255,7 +256,7 @@ Singleton {
         "dir": root.niriDir,
         "inventory": "niri",
         "liveInventory": false,
-        "plain": false,
+        "grammar": "niri",
         "reload": null,
         "outputs": function (plan) {
           return [
@@ -273,7 +274,7 @@ Singleton {
         "dir": root.hyprDir,
         "inventory": "hypr",
         "liveInventory": true,
-        "plain": true,
+        "grammar": "hyprland",
         "reload": ["hyprctl", "reload"],
         "outputs": function (plan, routed) {
           var files = [
@@ -297,7 +298,7 @@ Singleton {
         "dir": root.mangoDir,
         "inventory": "mango",
         "liveInventory": false,
-        "plain": true,
+        "grammar": "mango",
         "reload": ["mmsg", "dispatch", "reload_config"],
         "outputs": function (plan) {
           return [
@@ -315,9 +316,9 @@ Singleton {
   // ——— Rendering ———
 
   // The binds the settings ask for: {binds: [{combo, title, args}]}.
-  // Nothing when fcitx5 is not installed (the header-only file). plain: a comma or
-  // blank in a combo or target is refused (logged), since the syntax cannot escape it.
-  function _plan(installed, plain) {
+  // Nothing when fcitx5 is not installed (the header-only file). A key or target that
+  // `grammar` cannot carry is refused (logged): its line would say something else.
+  function _plan(installed, grammar) {
     var plan = {
       "binds": []
     };
@@ -332,14 +333,14 @@ Singleton {
         Logger.w("InputMethodBinds", "skipped switch", i, refusal);
         continue;
       }
-      if (plain && /[\s,]/.test(String(sw.target))) {
-        Logger.w("InputMethodBinds", "skipped switch", i, "- target has a comma or blank");
+      if (!BindGrammar.carriesTarget(sw.target, grammar)) {
+        Logger.w("InputMethodBinds", "skipped switch", i, "- target has a character the compositor config cannot carry");
         continue;
       }
       var verb = sw.mode === "set" ? "setIM" : "toggleIM";
       var title = "Input method: " + root._labelFor(sw);
       var args = ["atmosphera", "ipc", "inputmethod", verb, String(sw.target)];
-      root._addBinds(plan.binds, claimed, sw.keys, title, args, "switch " + sw.target, plain);
+      root._addBinds(plan.binds, claimed, sw.keys, title, args, "switch " + sw.target, grammar);
     }
     for (var n = 0; n < im.nextKeys.length; n++) {
       var combo = im.nextKeys[n];
@@ -348,14 +349,14 @@ Singleton {
         Logger.w("InputMethodBinds", "skipped next key", n, comboRefusal);
         continue;
       }
-      root._addBinds(plan.binds, claimed, [combo], "Input method: next", ["atmosphera", "ipc", "inputmethod", "next"], "next key", plain);
+      root._addBinds(plan.binds, claimed, [combo], "Input method: next", ["atmosphera", "ipc", "inputmethod", "next"], "next key", grammar);
     }
     return plan;
   }
 
   // Adds one bind per combo of a switch, or none when any combo is refused:
   // the switch is skipped as a whole, each refused combo logged.
-  function _addBinds(binds, claimed, combos, title, args, what, plain) {
+  function _addBinds(binds, claimed, combos, title, args, what, grammar) {
     var found = [];
     var seen = {};
     for (var j = 0; j < combos.length; j++) {
@@ -370,13 +371,14 @@ Singleton {
         Logger.w("InputMethodBinds", "skipped", what, "- " + combo + " is already used by another switch");
         return;
       }
-      if (plain && /[\s,]/.test(combo)) {
-        Logger.w("InputMethodBinds", "skipped", what, "- " + combo + " has a comma or blank");
+      var spelled = BindGrammar.spelledCombo(combo, grammar);
+      if (!spelled) {
+        Logger.w("InputMethodBinds", "skipped", what, "- " + combo + " has a key the compositor doesn't know");
         return;
       }
       seen[canonical] = true;
       found.push({
-                   "combo": combo,
+                   "combo": spelled,
                    "title": title,
                    "args": args
                  });
@@ -394,7 +396,7 @@ Singleton {
       out.push("binds {");
       for (var b = 0; b < plan.binds.length; b++) {
         var bind = plan.binds[b];
-        out.push("    " + bind.combo + ' repeat=false allow-when-locked=true hotkey-overlay-title=' + root._kdl(bind.title) + ' { spawn ' + bind.args.map(root._kdl).join(" ") + "; }");
+        out.push("    " + BindGrammar.kdlNode(bind.combo) + ' repeat=false allow-when-locked=true hotkey-overlay-title=' + root._kdl(bind.title) + ' { spawn ' + bind.args.map(root._kdl).join(" ") + "; }");
       }
       out.push("}");
     }
@@ -406,7 +408,7 @@ Singleton {
     var out = ["# " + root.headerText];
     for (var b = 0; b < plan.binds.length; b++) {
       var bind = plan.binds[b];
-      out.push("bindld = " + root._modsOf(bind.combo, " ") + ", " + root._keyOf(bind.combo) + ", " + root._plain(bind.title) + ", exec, " + bind.args.join(" "));
+      out.push("bindld = " + root._modsOf(bind.combo, " ") + ", " + root._keyOf(bind.combo) + ", " + BindGrammar.hyprlangTitle(bind.title) + ", exec, " + bind.args.join(" "));
     }
     return out.join("\n") + "\n";
   }
@@ -465,11 +467,6 @@ Singleton {
     return '"' + String(text).replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/[\r\n]/g, " ") + '"';
   }
 
-  // Text for a comma-separated hyprlang field: commas and line breaks become blanks.
-  function _plain(text) {
-    return String(text).replace(/[,\r\n]/g, " ");
-  }
-
   function _labelFor(sw) {
     if (sw.label)
       return String(sw.label);
@@ -502,20 +499,15 @@ Singleton {
     };
     var keys = {
       "spacebar": "space",
-      "esc": "escape",
-      "enter": "return",
-      "pgup": "prior",
       "page_up": "prior",
       "pageup": "prior",
       "pgdown": "next",
-      "pgdn": "next",
       "page_down": "next",
       "pagedown": "next",
-      "backtab": "iso_left_tab",
-      "del": "delete"
+      "backtab": "iso_left_tab"
     };
     var parts = String(combo).split("+");
-    var key = parts.pop().trim().toLowerCase();
+    var key = BindGrammar.keyName(parts.pop().trim()).toLowerCase();
     var names = [];
     for (var i = 0; i < parts.length; i++) {
       var raw = parts[i].trim();
@@ -533,6 +525,51 @@ Singleton {
     });
     names.push(keys[key] || key);
     return names.join("+");
+  }
+
+  // Whether `switches` has one that does the same as sw: same keys, target and mode.
+  function _holdsSwitch(switches, sw) {
+    var chords = root._legacyChordInventory([sw]);
+    for (var i = 0; i < switches.length; i++) {
+      var held = root._legacyChordInventory([switches[i]]);
+      if (switches[i]?.target === sw.target && switches[i].mode === sw.mode && held.size === chords.size && Array.from(chords).every(chord => held.has(chord)))
+        return true;
+    }
+    return false;
+  }
+
+  // Whether every switch comes from the legacy file: none yet, or those of an import
+  // that was interrupted before it removed the file.
+  function _onlyImported(switches, legacy) {
+    for (var i = 0; i < switches.length; i++) {
+      if (!root._holdsSwitch(legacy, switches[i]))
+        return false;
+    }
+    return true;
+  }
+
+  // {switches, count}: `switches` with those of `added` whose keys are free, and how many
+  // of `added` are in the result.
+  function _mergeImported(switches, added) {
+    var merged = [];
+    for (var i = 0; i < switches.length; i++)
+      merged.push(switches[i]);
+    var known = root._legacyChordInventory(merged);
+    var count = 0;
+    added.forEach(function (sw) {
+      if (root._holdsSwitch(merged, sw)) {
+        count++;
+      } else if (root._stageLegacySwitch(known, sw)) {
+        merged.push(sw);
+        count++;
+      } else {
+        Logger.w("InputMethodBinds", "legacy i18n bind no longer free at retirement:", sw.keys.join(", "));
+      }
+    });
+    return {
+      "switches": merged,
+      "count": count
+    };
   }
 
   // Check every key of each switch, including alternates of existing switches.
@@ -558,7 +595,7 @@ Singleton {
   //
   // 0.8.0 shipped this file with the Alt+Space and Ctrl+Space switches. Once
   // fcitx5's lists are loaded, a start with legacyI18nChecked unset either
-  // converts the shipped file (identical bytes, no switches yet) into switches,
+  // converts the shipped file (identical bytes, no other switches yet) into switches,
   // or keeps any other file untouched. The flag is then set. customI18nFile
   // reports a kept file on every start.
 
@@ -581,7 +618,7 @@ Singleton {
         } else if (state.missing) {
           root.customI18nFile = false;
           root._legacyBusy = false;
-        } else if (!im.legacyI18nChecked && root._shippedI18nHashes.includes(state.sha256) && im.switches.length === 0) {
+        } else if (!im.legacyI18nChecked && root._shippedI18nHashes.includes(state.sha256) && root._onlyImported(im.switches, root._legacyBinds(state.content))) {
           root._convertLegacy(state, function (error) {
             root._legacyBusy = false;
             if (!error) {
@@ -632,9 +669,9 @@ Singleton {
     });
   }
 
-  // Imports the binds of a hand-edited legacy file as switches, skipping combos a
+  // Imports the binds of a hand-edited legacy file as switches, skipping combos another
   // switch already holds. The file is retired as in _convertLegacy.
-  // done(count, error): count switches added; on error nothing has changed.
+  // done(count, error): count binds that are switches now; on error nothing has changed.
   function importLegacyI18n(done) {
     if (root._legacyBusy) {
       done(0, "another legacy i18n update is running");
@@ -654,14 +691,15 @@ Singleton {
         finish(0, "no legacy i18n file at " + root.i18nFile);
         return;
       }
-      var known = root._legacyChordInventory(Settings.data.inputMethod.switches);
+      var switches = Settings.data.inputMethod.switches;
+      var known = root._legacyChordInventory(switches);
       var parsed = root._legacyBinds(state.content);
       var added = [];
       var skipped = [];
       parsed.forEach(function (sw) {
         if (InputMethodService.validateSwitch(sw))
           skipped.push(sw.keys[0] + " (invalid)");
-        else if (root._stageLegacySwitch(known, sw))
+        else if (root._holdsSwitch(switches, sw) || root._stageLegacySwitch(known, sw))
           added.push(sw);
         else
           skipped.push(sw.keys[0] + " (already a switch)");
@@ -686,8 +724,10 @@ Singleton {
     });
   }
 
-  // Publish switches only after the accepted exclusion and hash-checked
-  // retirement both succeed. Automatic conversion and manual import share this.
+  // Moves the binds of the legacy file into the settings, then removes the file. Automatic
+  // conversion and manual import share this. Until the switches are known to be saved the
+  // file stays, so an interruption leaves the file, the switches or both, and the next
+  // conversion or import completes it.
   function _retire(state, added, done) {
     // The file belongs to niri's config directory: without a niri session nothing is retired.
     if (!CompositorService.isNiri) {
@@ -698,8 +738,12 @@ Singleton {
     var backups = Settings.configDir + "backups";
     var stamp = Qt.formatDateTime(new Date(), "yyyyMMdd-hhmmss");
     var backupName = "atmosphera-i18n.kdl." + stamp;
+    var count = 0;
     NiriSessionInit.retireI18n(environment, function (complete) {
-      root._removeLegacy(state.sha256, backups, backupName, complete);
+      root._moveLegacy(state.sha256, added, backups, backupName, function (error, moved) {
+        count = moved;
+        complete(error);
+      });
     }, function (error, unapplied) {
       if (error) {
         done(error);
@@ -707,38 +751,94 @@ Singleton {
       }
       if (unapplied)
         Logger.w("InputMethodBinds", "legacy i18n file retired, but:", unapplied);
-      var im = Settings.data.inputMethod;
-      var merged = [];
-      for (var i = 0; i < im.switches.length; i++)
-        merged.push(im.switches[i]);
-      var known = root._legacyChordInventory(merged);
-      var count = 0;
-      added.forEach(function (sw) {
-        if (root._stageLegacySwitch(known, sw)) {
-          merged.push(sw);
-          count++;
-        } else {
-          Logger.w("InputMethodBinds", "legacy i18n bind no longer free at retirement:", sw.keys.join(", "));
-        }
-      });
-      im.switches = merged;
-      im.legacyI18nChecked = true;
+      Settings.data.inputMethod.legacyI18nChecked = true;
       root.customI18nFile = false;
-      Logger.i("InputMethodBinds", "legacy i18n file retired; backup at", backups + "/" + backupName, "- switches added:", count);
+      Logger.i("InputMethodBinds", "legacy i18n file retired; backup at", backups + "/" + backupName, "- switches imported:", count);
       root.schedule();
       done("", count);
     });
   }
 
-  function _removeLegacy(sha256, backups, backupName, done) {
+  // Backup, confirmed save, removal. done(error, count); after an error the file is still there.
+  function _moveLegacy(sha256, added, backups, backupName, done) {
     OwnedProcess.run(root, ["sh", "-c", root._legacyBackupScript, "sh", root.i18nFile, backups, backupName, sha256], null, function (copied) {
       if (!copied.success) {
-        done("legacy i18n backup failed: " + copied.error);
+        done("legacy i18n backup failed: " + copied.error, 0);
         return;
       }
-      OwnedProcess.run(root, ["sh", "-c", root._legacyRemoveScript, "sh", root.i18nFile, sha256], null, function (removed) {
-        done(removed.success ? "" : "legacy i18n file not removed: " + removed.error);
+      root._saveImported(added, function (error, count, takeBack) {
+        if (error) {
+          done(error, 0);
+          return;
+        }
+        OwnedProcess.run(root, ["sh", "-c", root._legacyRemoveScript, "sh", root.i18nFile, sha256], null, function (removed) {
+          if (removed.success) {
+            done("", count);
+            return;
+          }
+          root._readLegacy(function (now) {
+            if (now.missing) {
+              done("", count);
+              return;
+            }
+            var problem = "legacy i18n file not removed: " + removed.error;
+            // Only a file that is seen to be there can stand in for the switches.
+            if (now.error)
+              done(problem, 0);
+            else
+              takeBack(() => done(problem, 0));
+          });
+        });
       });
+    });
+  }
+
+  // Adds the switches to the settings. done(error, count, takeBack) runs once they are on
+  // disk; takeBack(then) removes them again, unless they were changed since.
+  function _saveImported(added, done) {
+    var current = Settings.data.inputMethod.switches;
+    if (added.length === 0) {
+      done("", 0, then => then());
+      return;
+    }
+    // Also when all of them are there already: they may not be on disk yet.
+    var merge = root._mergeImported(current, added);
+    var before = merge.switches.slice(0, current.length);
+    // As text: the records themselves follow later changes.
+    var saved = merge.switches.map(root._recordText);
+    root._saveSwitches(merge.switches, function (error) {
+      done(error, error ? 0 : merge.count, function (then) {
+        root._saveSwitches(before, function (undone) {
+          if (undone)
+            Logger.w("InputMethodBinds", "imported switches kept:", undone);
+          then();
+        }, saved);
+      });
+    });
+  }
+
+  // Every field of a switch as text, whatever their order.
+  function _recordText(sw) {
+    return JSON.stringify(Object.keys(sw || {}).sort().map(name => [name, sw[name]]));
+  }
+
+  // Writes the switches; done("") runs once they are on disk, done(error) if they aren't.
+  // expected: the text of each switch this replaces, when it must not replace others.
+  function _saveSwitches(switches, done, expected) {
+    var current = Settings.data.inputMethod.switches;
+    if (expected && (expected.length !== current.length || !expected.every((text, i) => root._recordText(current[i]) === text))) {
+      done("the switches were changed");
+      return;
+    }
+    var editor = Settings.createEditor("inputMethod.switches");
+    if (!editor) {
+      done("input method switches could not be opened for saving");
+      return;
+    }
+    editor.apply(switches, function (result) {
+      editor.discard();
+      var durable = result?.status === "saved" || result?.status === "nothing_to_save";
+      done(durable ? "" : "input method switches not saved: " + (result?.error?.code || "settings save failed"));
     });
   }
 

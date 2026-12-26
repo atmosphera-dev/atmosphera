@@ -66,6 +66,20 @@ function runBuilt(build, complete) {
     return own(build, null, complete);
 }
 
+// As run(), for a command made by CommandGroup.command(): it ends with all it
+// started when the parent goes away or stop() is called.
+function runGroup(parent, command, complete) {
+    return own(builder(parent, command, collectingChild), null, complete, true);
+}
+
+// End a process of runGroup() whose result is no longer wanted.
+function stop(process) {
+    process.running = false;
+    // A start that Quickshell had not carried out yet ends without a signal.
+    if (!process.running)
+        process.destroy();
+}
+
 // Whether the command ended by itself, with any exit code. If it could not
 // start or crashed, its result says nothing about what it was asked.
 function ranToEnd(result) {
@@ -94,7 +108,11 @@ function statusChild() {
 }
 
 function start(parent, command, input, childFor, complete) {
-    return own(function () {
+    return own(builder(parent, command, childFor), input, complete);
+}
+
+function builder(parent, command, childFor) {
+    return function () {
         if (!command || command.length === 0 || !command[0])
             return null;
         const component = childFor();
@@ -103,11 +121,12 @@ function start(parent, command, input, childFor, complete) {
             throw new Error(component.errorString());
         child.command = command;
         return child;
-    }, input, complete);
+    };
 }
 
 // Owns the process that build() returns until it ends, and completes once.
-function own(build, input, complete) {
+// holdsStdin: without input, stdin stays open instead of being closed.
+function own(build, input, complete, holdsStdin) {
     var process = null;
     var terminal = false;
     var started = false;
@@ -133,7 +152,7 @@ function own(build, input, complete) {
             finish(false, "Empty child command", null, null);
             return null;
         }
-        process.stdinEnabled = input !== undefined && input !== null;
+        process.stdinEnabled = holdsStdin === true || (input !== undefined && input !== null);
         process.started.connect(function () {
             started = true;
             if (input !== undefined && input !== null) {

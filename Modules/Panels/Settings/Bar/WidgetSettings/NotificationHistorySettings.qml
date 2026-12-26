@@ -33,7 +33,9 @@ ColumnLayout {
     checked: valueShowUnreadBadge
     onToggled: checked => {
       valueShowUnreadBadge = checked;
-      saveSettings({showUnreadBadge: valueShowUnreadBadge});
+      saveSettings({
+                     showUnreadBadge: valueShowUnreadBadge
+                   });
     }
     defaultValue: widgetMetadata.showUnreadBadge
   }
@@ -41,9 +43,11 @@ ColumnLayout {
   NColorChoice {
     label: I18n.tr("common.select-icon-color")
     currentKey: valueIconColor
-    onSelected: key => {
+    requestKey: key => {
       valueIconColor = key;
-      saveSettings({iconColor: valueIconColor});
+      saveSettings({
+                     iconColor: valueIconColor
+                   });
     }
     defaultValue: widgetMetadata.iconColor
   }
@@ -52,9 +56,11 @@ ColumnLayout {
     label: I18n.tr("bar.notification-history.unread-badge-color-label")
     description: I18n.tr("bar.notification-history.unread-badge-color-description")
     currentKey: valueUnreadBadgeColor
-    onSelected: key => {
+    requestKey: key => {
       valueUnreadBadgeColor = key;
-      saveSettings({unreadBadgeColor: valueUnreadBadgeColor});
+      saveSettings({
+                     unreadBadgeColor: valueUnreadBadgeColor
+                   });
     }
     visible: valueShowUnreadBadge
     defaultValue: widgetMetadata.unreadBadgeColor
@@ -66,7 +72,9 @@ ColumnLayout {
     checked: valueHideWhenZero
     onToggled: checked => {
       valueHideWhenZero = checked;
-      saveSettings({hideWhenZero: valueHideWhenZero});
+      saveSettings({
+                     hideWhenZero: valueHideWhenZero
+                   });
     }
     enabled: !valueHideWhenZeroUnread
     defaultValue: widgetMetadata.hideWhenZero
@@ -78,7 +86,9 @@ ColumnLayout {
     checked: valueHideWhenZeroUnread
     onToggled: checked => {
       valueHideWhenZeroUnread = checked;
-      saveSettings({hideWhenZeroUnread: valueHideWhenZeroUnread});
+      saveSettings({
+                     hideWhenZeroUnread: valueHideWhenZeroUnread
+                   });
     }
     defaultValue: widgetMetadata.hideWhenZeroUnread
   }

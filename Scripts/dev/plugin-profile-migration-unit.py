@@ -208,6 +208,20 @@ def expected_cases(hashes):
         "preserve": ["123abc:atmosphera-wallpapers", "builtin:atmosphera-wallpapers", f"{reg}:atmosphera-wallpapers"],
         "local": {"enabled": True, "sourceUrl": "file:///home/tester/collection/builtin/plugins"},
     }
+    key_map = {f"builtin:{name}": f"{cur}:{name}" for name in ("clock", "launcher", "noctalia-icons")}
+    cases["merged-key-maps"] = {
+        "firstRun": key_map,
+        "repeat": key_map,
+        "movedAgain": {"builtin:clock": "bbbbbb:clock", "builtin:launcher": "aaaaaa:launcher",
+                       "aaaaaa:clock": "bbbbbb:clock"},
+    }
+    cases["stored-key-map"] = {"maps": [{}, key_map] + [None] * 6}
+    # A key moves on only to a plugin that is there and can be told apart.
+    cases["current-key-map"] = {
+        "map": {"builtin:kept": "aaaaaa:kept", "builtin:moved": "bbbbbb:moved", "builtin:current": "eeeeee:current"},
+        "missing": ["builtin:foreign", "builtin:uninstalled", "builtin:twice", "builtin:gone"],
+    }
+    cases["references-key"] = {"named": True, "unnamed": False}
     return cases
 
 

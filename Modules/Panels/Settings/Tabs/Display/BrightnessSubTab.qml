@@ -175,7 +175,7 @@ ColumnLayout {
       value: Settings.data.brightness.brightnessStep
       stepSize: 1
       suffix: "%"
-      onValueChanged: Settings.data.brightness.brightnessStep = value
+      requestValue: value => Settings.data.brightness.brightnessStep = value
       defaultValue: Settings.getDefaultValue("brightness.brightnessStep")
     }
 

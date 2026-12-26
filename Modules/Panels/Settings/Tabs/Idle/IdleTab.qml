@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import qs.Commons
+import qs.Services.UI
 import qs.Widgets
 
 ColumnLayout {
@@ -11,12 +12,19 @@ ColumnLayout {
   // Input: opens another Settings page as (tab, subTab)
   property var openSettings: null
 
+  property int activeIndex: 0
+
   NTabBar {
     id: subTabBar
+    changeAdmission: SettingsPanelService.admitPresentationChange
     Layout.fillWidth: true
     Layout.bottomMargin: Style.marginM
     distributeEvenly: true
-    currentIndex: tabView.currentIndex
+    currentIndex: root.activeIndex
+    requestIndexChange: (index, options) => {
+      tabView.prepareIndex(index, options);
+      root.activeIndex = index;
+    }
 
     NTabButton {
       text: I18n.tr("panels.idle.tab-behavior")
@@ -37,7 +45,7 @@ ColumnLayout {
 
   NTabView {
     id: tabView
-    currentIndex: subTabBar.currentIndex
+    currentIndex: root.activeIndex
 
     BehaviorSubTab {
       openSettings: root.openSettings

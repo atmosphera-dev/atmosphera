@@ -24,6 +24,7 @@ Commons/Style.qml
 Commons/Time.qml
 Helpers/ActivationKey.js
 Helpers/AsyncLease.js
+Helpers/BarMonitors.js
 Helpers/BatteryWarnings.js
 Helpers/BluetoothUtils.js
 Helpers/BusLease.qml
@@ -57,6 +58,7 @@ Helpers/NiriReply.js
 Helpers/NiriStateApi.js
 Helpers/NiriRowMove.js
 Helpers/LogindLockObservation.js
+Helpers/OutputPower.js
 Helpers/OwnedProcess.js
 Helpers/OwnedProcessChild.qml
 Helpers/PowerProfileChoices.js
@@ -78,6 +80,7 @@ Helpers/sha256.js
 Helpers/PluginEntryPath.js
 Helpers/PluginInstallDirectory.js
 Helpers/PluginSourceIdentity.js
+Helpers/ShellText.js
 Helpers/SwayWorkspace.js
 Helpers/TranslationInterpolation.js
 Helpers/WallpaperFavorites.js
@@ -103,6 +106,7 @@ Services/Compositor/MangoServiceBackend.qml
 Services/Compositor/NiriIpcBackend.qml
 Services/Compositor/NiriIpcStatus.qml
 Services/Compositor/NiriService.qml
+Services/Compositor/OutputPower.qml
 Services/Compositor/SwayService.qml
 Services/Compositor/ToplevelIds.qml
 Services/Control/HookInvocation.qml

@@ -6,7 +6,6 @@ import Quickshell
 import "../../../Helpers/DesktopWidgetGeometry.js" as Geometry
 import qs.Commons
 import qs.Modules.DesktopWidgets
-import qs.Services.Compositor
 import qs.Services.Theming
 import qs.Services.UI
 import qs.Widgets
@@ -103,49 +102,16 @@ DraggableDesktopWidget {
     }
   }
 
-  function _shellQuote(s) {
-    return "'" + String(s).replace(/'/g, "'\\''") + "'";
-  }
-
   function launch() {
     if (!appId)
       return;
-
-    var envVars = (widgetData && widgetData.environmentVars) || [];
-    var params = root._params;
-    var baseCmd = (_entry && _entry.command) || [];
-
-    // Build the full command: entry.command + params
-    var fullCmd = baseCmd.slice();
-    for (var i = 0; i < params.length; i++) {
-      fullCmd.push(String(params[i]));
+    if (!_entry) {
+      Logger.w("DesktopAppShortcut", "No desktop entry for", appId);
+      return;
     }
-
-    if (fullCmd.length > 0) {
-      if (envVars.length > 0) {
-        var envParts = [];
-        for (var i = 0; i < envVars.length; i++) {
-          var kv = envVars[i];
-          if (kv && kv.key && kv.key.trim() !== "") {
-            envParts.push(kv.key.trim() + "=" + _shellQuote(kv.value || ""));
-          }
-        }
-
-        if (envParts.length > 0) {
-          var cmdParts = [];
-          for (var j = 0; j < fullCmd.length; j++) {
-            var c = fullCmd[j];
-            cmdParts.push(c.includes(" ") ? _shellQuote(c) : c);
-          }
-          CompositorService.spawn(["sh", "-c", "env " + envParts.join(" ") + " " + cmdParts.join(" ")]);
-        } else {
-          CompositorService.spawn(fullCmd);
-        }
-      } else {
-        CompositorService.spawn(fullCmd);
-      }
-    } else if (_entry && _entry.execute) {
-      _entry.execute();
-    }
+    LauncherActionService.launchApplication(_entry, {
+                                              arguments: root._params,
+                                              environment: widgetData?.environmentVars
+                                            });
   }
 }

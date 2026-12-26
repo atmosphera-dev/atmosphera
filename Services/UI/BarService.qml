@@ -2,6 +2,7 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
+import "../../Helpers/BarMonitors.js" as BarMonitors
 import qs.Commons
 import qs.Services.Compositor
 import qs.Services.UI
@@ -19,8 +20,7 @@ Singleton {
 
   // Whether settings put the bar or its frame on this output
   function isBarMonitor(screenName: string): bool {
-    const monitors = Settings.data.bar.monitors || [];
-    return monitors.length === 0 || monitors.includes(screenName);
+    return BarMonitors.includes(Settings.data.bar.monitors, screenName);
   }
 
   function isBarTurnedOn(screenName: string): bool {

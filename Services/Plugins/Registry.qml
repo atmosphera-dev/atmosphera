@@ -58,6 +58,13 @@ Singleton {
   // then writes the loaded version, so an interrupted or failed migration is
   // not stamped as done and runs again on the next start.
   property bool _v5Pending: false
+  // Old key -> current key of a v5 migration whose references are not yet saved.
+  // It has a file of its own, which a shell that doesn't know it leaves alone:
+  // plugins.json already uses the new keys and can't tell the old ones.
+  readonly property string _v5KeysFile: Settings.configDir + "plugins-v5-keys.json"
+  property var _v5KeyMap: ({})
+  // The file is there but holds no key map. It is kept; a new map moves it aside.
+  property bool _v5KeysUnusable: false
   // Same for the v6 Hot Corners import (see migrateV6).
   property bool _v6Pending: false
   // v7 installs the new Built-in wallpaper source before rewriting the paths
@@ -202,6 +209,14 @@ Singleton {
     id: workingCopyManifest
     blockLoading: true
     printErrors: false
+  }
+
+  FileView {
+    id: v5KeysFileView
+    property int failure: 0
+    blockLoading: true
+    printErrors: false
+    onLoadFailed: error => failure = error
   }
 
   function reloadFromDisk(callback) {
@@ -588,12 +603,15 @@ Singleton {
   // v5 (planned by Helpers/PluginProfileMigration.js, planV5): built-in plugin
   // keys move to the current source hash, retired built-ins are removed, and
   // the placements and lock-screen reference that use them are rewritten.
-  // Order: list inputs, plan, backup, folder and settings-file moves, then
-  // plugins.json, then settings references. A failed step stops the migration
-  // with _v5Pending still set, so the next start runs it again.
+  // Order: list inputs, plan, backup, key map file, folder and settings-file
+  // moves, then settings references, then plugins.json. A failed step stops the
+  // migration with _v5Pending still set, so the next start runs it again. The
+  // key map file goes once the references are saved. While it is there they are
+  // owed, whatever version another shell gave plugins.json meanwhile.
   function migrateV5(protectedKeys, done) {
+    root._readV5Keys();
     if (root._loadedVersion >= 5) {
-      done();
+      root._resumeV5References(done);
       return;
     }
     var shellPlugins = root._builtinPluginsDir;
@@ -625,6 +643,64 @@ Singleton {
     });
   }
 
+  function _readV5Keys() {
+    // Discard the previous read, so a missing file cannot reuse its contents.
+    v5KeysFileView.path = "";
+    v5KeysFileView.failure = 0;
+    v5KeysFileView.path = root._v5KeysFile;
+    const text = v5KeysFileView.text();
+    const keyMap = PluginProfileMigration.parseKeyMap(text);
+    root._v5KeyMap = keyMap ?? {};
+    root._v5KeysUnusable = !keyMap && v5KeysFileView.failure !== FileViewError.FileNotFound;
+    if (root._v5KeysUnusable)
+      Logger.e("PluginRegistry", "v5 migration: ignoring an unreadable or invalid key map, file kept:", root._v5KeysFile);
+  }
+
+  function _resumeV5References(done) {
+    if (Object.keys(root._v5KeyMap).length === 0) {
+      done();
+      return;
+    }
+    root._whenSettingsLoaded(function (ready) {
+      if (ready) {
+        root._finishV5(done);
+        return;
+      }
+      Logger.e("PluginRegistry", "v5 migration: settings unavailable; will retry next start");
+      done();
+    });
+  }
+
+  // Durable once done(true): the content and its name are both on disk.
+  function _storeV5Keys(keyMap, done) {
+    if (Object.keys(keyMap).length === 0) {
+      done(true);
+      return;
+    }
+    var s = "set -e\n";
+    if (root._v5KeysUnusable)
+      s += 'mv -T "$1" "$1.invalid-$(date +%Y%m%d-%H%M%S)"\n';
+    s += 'printf "%s\\n" "$2" > "$1.new"\nsync "$1.new"\nmv -fT "$1.new" "$1"\nsync "$(dirname "$1")"\n';
+    root.runProcess("StoreV5Keys", ["sh", "-c", s, "sh", root._v5KeysFile, JSON.stringify(keyMap)], function (exitCode, out, err) {
+      if (exitCode !== 0)
+        Logger.e("PluginRegistry", "v5 key map not written:", err.trim());
+      done(exitCode === 0);
+    });
+  }
+
+  function _removeV5Keys(done) {
+    if (Object.keys(root._v5KeyMap).length === 0) {
+      done();
+      return;
+    }
+    root._v5KeyMap = {};
+    root.runProcess("RemoveV5Keys", ["rm", "-f", root._v5KeysFile], function (exitCode, out, err) {
+      if (exitCode !== 0)
+        Logger.w("PluginRegistry", "v5 key map not removed; the next start only repeats a finished rewrite:", err.trim());
+      done();
+    });
+  }
+
   function _v5ListFailed(what, done) {
     Logger.e("PluginRegistry", "v5 migration: could not list", what + "; profile left unchanged");
     done();
@@ -642,7 +718,8 @@ Singleton {
                                                protectedKeys: protectedKeys
                                              });
     var sourcesChanged = JSON.stringify(plan.sources) !== JSON.stringify(root.pluginSources);
-    if (plan.rekeys.length === 0 && plan.removals.length === 0 && plan.dropped.length === 0 && plan.settingsFileMoves.length === 0 && !sourcesChanged) {
+    var planned = plan.rekeys.length !== 0 || plan.removals.length !== 0 || plan.dropped.length !== 0 || plan.settingsFileMoves.length !== 0 || sourcesChanged;
+    if (!planned && Object.keys(root._v5KeyMap).length === 0) {
       root._v5Pending = false;
       done();
       return;
@@ -656,7 +733,10 @@ Singleton {
         done();
         return;
       }
-      root._applyV5Migration(plan, currentHash, done);
+      if (planned)
+        root._applyV5Migration(plan, currentHash, done);
+      else
+        root._finishV5(done);
     });
   }
 
@@ -677,17 +757,42 @@ Singleton {
         done();
         return;
       }
-      root._moveV5Files(plan, function (ok2) {
-        if (!ok2) {
-          Logger.e("PluginRegistry", "v5 migration: file moves failed; plugins.json left at its loaded version");
+      const keyMap = PluginProfileMigration.mergeKeyMaps(root._v5KeyMap, PluginProfileMigration.keyMapFor(plan, currentHash));
+      root._storeV5Keys(keyMap, function (stored) {
+        if (!stored) {
+          Logger.e("PluginRegistry", "v5 migration: could not keep the old keys, profile left unchanged");
           done();
           return;
         }
-        root.pluginStates = plan.states;
-        root.pluginSources = plan.sources;
+        root._v5KeyMap = keyMap;
+        root._moveV5Files(plan, function (ok2) {
+          if (!ok2) {
+            Logger.e("PluginRegistry", "v5 migration: file moves failed; plugins.json left at its loaded version");
+            done();
+            return;
+          }
+          root.pluginStates = plan.states;
+          root.pluginSources = plan.sources;
+          root._finishV5(done);
+        });
+      });
+    });
+  }
+
+  // The states use the current keys. The migration is over once the settings
+  // that name a moved key are saved too; until then the key map file stays.
+  function _finishV5(done) {
+    const current = PluginProfileMigration.currentKeyMap(root._v5KeyMap, root.pluginStates, root.generateSourceHash(root.builtinSourceUrl));
+    root._rewriteSettingsV5(current.map, current.missing, function (saved) {
+      if (!saved) {
+        Logger.e("PluginRegistry", "v5 migration: saving the placement references failed; will retry next start");
+        root.save();
+        done();
+        return;
+      }
+      root._removeV5Keys(function () {
         root._v5Pending = false;
         root.save();
-        root._rewriteSettingsV5(plan, currentHash);
         done();
       });
     });
@@ -724,7 +829,9 @@ Singleton {
 
   // Applies the plan's folder and settings-file moves. Rekeyed folders get a
   // fresh shipped copy (built in a temp dir, then renamed into place) before the
-  // old folder is removed. Every step is idempotent, so a repeat run is safe.
+  // old folder is removed. The old folder leaves its place in one rename, so it
+  // is either complete or gone. Once it is gone the new folder may hold the only
+  // copy of the settings, and a repeat run leaves that folder alone.
   function _moveV5Files(plan, done) {
     var pd = root.pluginsDir;
     var sd = Settings.configDir + "settings/plugins";
@@ -734,7 +841,10 @@ Singleton {
       var rk = plan.rekeys[r];
       var tmp = root._shq(pd + "/.migrating-" + rk.to);
       var dest = root._shq(pd + "/" + rk.to);
-      s += "rm -rf " + tmp + "\n";
+      var old = root._shq(pd + "/" + rk.from);
+      var aside = root._shq(pd + "/.migrated-" + rk.from);
+      s += "rm -rf " + tmp + " " + aside + "\n";
+      s += "if [ -e " + old + " ] || [ ! -e " + dest + " ]; then\n";
       s += "mkdir " + tmp + "\n";
       s += "cp -r " + root._shq(shipped + "/" + rk.id + "/.") + " " + tmp + "/\n";
       // Legacy in-dir settings: still read when settings/plugins/<key>.json is
@@ -742,7 +852,9 @@ Singleton {
       s += "if [ -f " + root._shq(pd + "/" + rk.from + "/settings.json") + " ]; then cp -a " + root._shq(pd + "/" + rk.from + "/settings.json") + " " + tmp + "/settings.json; fi\n";
       s += "rm -rf " + dest + "\n";
       s += "mv " + tmp + " " + dest + "\n";
-      s += "rm -rf " + root._shq(pd + "/" + rk.from) + "\n";
+      s += "if [ -e " + old + " ]; then mv " + old + " " + aside + "; fi\n";
+      s += "rm -rf " + aside + "\n";
+      s += "fi\n";
     }
     var gone = plan.removals.concat(plan.dropped);
     for (var g = 0; g < gone.length; g++)
@@ -763,58 +875,59 @@ Singleton {
   // Rewrites the placements and the lock-screen reference that name a rekeyed
   // or dropped key. Only the id changes; instance settings are kept. Settings
   // are written through Settings.data, and only groups that changed are assigned.
-  function _rewriteSettingsV5(plan, currentHash) {
-    var keyMap = PluginProfileMigration.keyMapFor(plan, currentHash);
-    if (Object.keys(keyMap).length === 0)
+  // A missing key has no plugin to lead to; what names it stays as it is.
+  // done(true) once none of the references waits to be saved.
+  function _rewriteSettingsV5(keyMap, missing, done) {
+    if (Object.keys(keyMap).length === 0 && missing.length === 0) {
+      done(true);
       return;
+    }
 
     var sections = ["left", "center", "right"];
     var bar = Settings.data.bar.widgets;
     var shortcuts = Settings.data.controlCenter.shortcuts;
-    var rw = PluginProfileMigration.rewriteSettingsReferences({
-                                                                barWidgets: {
-                                                                  left: bar.left,
-                                                                  center: bar.center,
-                                                                  right: bar.right
-                                                                },
-                                                                screenOverrides: Settings.data.bar.screenOverrides,
-                                                                controlCenterShortcuts: {
-                                                                  left: shortcuts.left,
-                                                                  right: shortcuts.right
-                                                                },
-                                                                monitorWidgets: Settings.data.desktopWidgets.monitorWidgets,
-                                                                lockScreenPlugin: Settings.data.general.lockScreenPlugin
-                                                              }, keyMap);
+    var refs = {
+      barWidgets: {
+        left: bar.left,
+        center: bar.center,
+        right: bar.right
+      },
+      screenOverrides: Settings.data.bar.screenOverrides,
+      controlCenterShortcuts: {
+        left: shortcuts.left,
+        right: shortcuts.right
+      },
+      monitorWidgets: Settings.data.desktopWidgets.monitorWidgets,
+      lockScreenPlugin: Settings.data.general.lockScreenPlugin
+    };
+    for (const key of missing.filter(key => PluginProfileMigration.referencesKey(refs, key)))
+      Logger.w("PluginRegistry", "v5 migration: a placement still names", key + ", whose plugin is gone; left unchanged");
+    var rw = PluginProfileMigration.rewriteSettingsReferences(refs, keyMap);
 
-    var paths = [];
     if (rw.touched.barWidgets) {
-      for (var i = 0; i < sections.length; i++) {
+      for (var i = 0; i < sections.length; i++)
         Settings.data.bar.widgets[sections[i]] = rw.barWidgets[sections[i]];
-        paths.push(["bar", "widgets", sections[i]]);
-      }
     }
-    if (rw.touched.screenOverrides) {
+    if (rw.touched.screenOverrides)
       Settings.data.bar.screenOverrides = rw.screenOverrides;
-      paths.push(["bar", "screenOverrides"]);
-    }
     if (rw.touched.controlCenterShortcuts) {
       Settings.data.controlCenter.shortcuts.left = rw.controlCenterShortcuts.left;
       Settings.data.controlCenter.shortcuts.right = rw.controlCenterShortcuts.right;
-      paths.push(["controlCenter", "shortcuts", "left"], ["controlCenter", "shortcuts", "right"]);
     }
-    if (rw.touched.monitorWidgets) {
+    if (rw.touched.monitorWidgets)
       Settings.data.desktopWidgets.monitorWidgets = rw.monitorWidgets;
-      paths.push(["desktopWidgets", "monitorWidgets"]);
-    }
-    if (rw.touched.lockScreenPlugin) {
+    if (rw.touched.lockScreenPlugin)
       Settings.data.general.lockScreenPlugin = rw.lockScreenPlugin;
-      paths.push(["general", "lockScreenPlugin"]);
-    }
 
-    if (rw.touched.barWidgets || rw.touched.screenOverrides || rw.touched.controlCenterShortcuts || rw.touched.monitorWidgets || rw.touched.lockScreenPlugin) {
+    if (rw.touched.barWidgets || rw.touched.screenOverrides || rw.touched.controlCenterShortcuts || rw.touched.monitorWidgets || rw.touched.lockScreenPlugin)
       Logger.i("PluginRegistry", "v5 migration: rewrote placement references to rekeyed plugins");
-      Settings.saveSelected(paths);
-    }
+    // Every reference group, not only what this run rewrote: after a failed save
+    // a reload finds the references already current but still unsaved.
+    var paths = sections.map(section => ["bar", "widgets", section]);
+    paths.push(["bar", "screenOverrides"], ["controlCenter", "shortcuts", "left"], ["controlCenter", "shortcuts", "right"], ["desktopWidgets", "monitorWidgets"], ["general", "lockScreenPlugin"]);
+    Settings.saveSelected(paths, function (result) {
+      done(result.status === "saved" || result.status === "nothing_to_save");
+    });
   }
 
   // v6 (planned by PluginProfileMigration.planV6): Hot Corners is built into the

@@ -260,7 +260,7 @@ Item {
   readonly property string barPosition: Settings.getBarPositionForScreen(screen?.name)
   readonly property bool barIsVertical: barPosition === "left" || barPosition === "right"
   readonly property real barHeight: barShouldShow ? Style.getBarHeightForScreen(screen?.name) : 0
-  readonly property bool hasBar: modelData && modelData.name ? (Settings.data.bar.monitors.includes(modelData.name) || (Settings.data.bar.monitors.length === 0)) : false
+  readonly property bool hasBar: modelData && modelData.name ? BarService.isBarMonitor(modelData.name) : false
   readonly property bool isFramed: Settings.data.bar.barType === "framed" && hasBar
   readonly property real frameThickness: Settings.data.bar.frameThickness ?? 12
   readonly property bool barFloating: Settings.data.bar.barType === "floating"
@@ -321,7 +321,7 @@ Item {
   }
 
   function openForShellRequest(buttonItem): bool {
-    if (!root.panelBehaviorReady || !PanelService.admitPanelOpen(root, true))
+    if (!root.panelBehaviorReady || !PanelService.admitPanelOpen(root))
       return false;
     root.prepareOpenAnchor(buttonItem, null);
     root.openPresentation(true);
@@ -1190,9 +1190,7 @@ Item {
       }
 
       // A panel can only be attached to a bar if there is a bar on that screen
-      var monitors = Settings.data.bar.monitors || [];
-      var result = monitors.length === 0 || monitors.includes(root.screen?.name || "");
-      return result;
+      return BarService.isBarMonitor(root.screen?.name || "");
     }
 
     // Edge detection - detect if panel is touching screen edges

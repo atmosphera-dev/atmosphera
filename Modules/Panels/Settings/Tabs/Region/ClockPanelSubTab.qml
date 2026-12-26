@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../../../../../Helpers/OfferedRows.js" as OfferedRows
 import qs.Commons
 import qs.Widgets
 
@@ -9,81 +10,37 @@ ColumnLayout {
   spacing: Style.marginL
   Layout.fillWidth: true
 
-  property list<var> cardsModel: []
-  property list<var> cardsDefault: [
-    {
-      "id": "calendar-header-card",
-      "text": I18n.tr("panels.location.calendar-header-label"),
-      "enabled": true,
-      "required": true
-    },
-    {
-      "id": "calendar-month-card",
-      "text": I18n.tr("panels.location.calendar-month-label"),
-      "enabled": true,
-      "required": false
-    },
-    {
-      "id": "weather-card",
-      "text": I18n.tr("common.weather"),
-      "enabled": true,
-      "required": false
-    }
-  ]
+  readonly property var cardsList: ({
+                                      "key": "id",
+                                      "blank": {
+                                        "enabled": false
+                                      },
+                                      "options": [
+                                        {
+                                          "id": "calendar-header-card",
+                                          "text": I18n.tr("panels.location.calendar-header-label"),
+                                          "required": true
+                                        },
+                                        {
+                                          "id": "calendar-month-card",
+                                          "text": I18n.tr("panels.location.calendar-month-label")
+                                        },
+                                        {
+                                          "id": "weather-card",
+                                          "text": I18n.tr("common.weather")
+                                        }
+                                      ]
+                                    })
+  // The weather card keeps its saved state while weather is off
+  readonly property var disabledIds: Settings.data.location.weatherEnabled ? [] : ["weather-card"]
+  readonly property var cardsModel: OfferedRows.withheld(OfferedRows.shown(Settings.data.calendar.cards, cardsList), disabledIds)
 
-  function saveCards() {
-    var toSave = [];
-    for (var i = 0; i < cardsModel.length; i++) {
-      toSave.push({
-                    "id": cardsModel[i].id,
-                    "enabled": cardsModel[i].enabled
-                  });
-    }
-    Settings.data.calendar.cards = toSave;
+  function cardsEditor() {
+    return Settings.createRecordListEditor(["calendar", "cards"], []);
   }
 
-  Component.onCompleted: {
-    // Starts empty
-    cardsModel = [];
-
-    // Add the cards available in settings
-    for (var i = 0; i < Settings.data.calendar.cards.length; i++) {
-      const settingCard = Settings.data.calendar.cards[i];
-
-      for (var j = 0; j < cardsDefault.length; j++) {
-        if (settingCard.id === cardsDefault[j].id) {
-          var card = cardsDefault[j];
-          card.enabled = settingCard.enabled;
-          // Auto-disable weather card if weather is disabled
-          if (card.id === "weather-card" && !Settings.data.location.weatherEnabled) {
-            card.enabled = false;
-          }
-          cardsModel.push(card);
-        }
-      }
-    }
-
-    // Add any missing cards from default
-    for (var i = 0; i < cardsDefault.length; i++) {
-      var found = false;
-      for (var j = 0; j < cardsModel.length; j++) {
-        if (cardsModel[j].id === cardsDefault[i].id) {
-          found = true;
-          break;
-        }
-      }
-
-      if (!found) {
-        var card = cardsDefault[i];
-        // Auto-disable weather card if weather is disabled
-        if (card.id === "weather-card" && !Settings.data.location.weatherEnabled) {
-          card.enabled = false;
-        }
-        cardsModel.push(card);
-      }
-    }
-
-    saveCards();
+  function cardRefused(code) {
+    Logger.w("ClockPanelSubTab", "Card change refused", code);
   }
 
   // Clock style section
@@ -122,43 +79,12 @@ ColumnLayout {
     spacing: Style.marginXXS
     Layout.fillWidth: true
 
-    Connections {
-      target: Settings.data.location
-      function onWeatherEnabledChanged() {
-        // Auto-disable weather card when weather is disabled
-        var newModel = cardsModel.slice();
-        for (var i = 0; i < newModel.length; i++) {
-          if (newModel[i].id === "weather-card") {
-            newModel[i] = Object.assign({}, newModel[i], {
-                                          "enabled": Settings.data.location.weatherEnabled
-                                        });
-            cardsModel = newModel;
-            saveCards();
-            break;
-          }
-        }
-      }
-    }
-
     NReorderCheckboxes {
       Layout.fillWidth: true
-      model: cardsModel
-      disabledIds: Settings.data.location.weatherEnabled ? [] : ["weather-card"]
-      onItemToggled: function (index, enabled) {
-        var newModel = cardsModel.slice();
-        newModel[index] = Object.assign({}, newModel[index], {
-                                          "enabled": enabled
-                                        });
-        cardsModel = newModel;
-        saveCards();
-      }
-      onItemsReordered: function (fromIndex, toIndex) {
-        var newModel = cardsModel.slice();
-        var item = newModel.splice(fromIndex, 1)[0];
-        newModel.splice(toIndex, 0, item);
-        cardsModel = newModel;
-        saveCards();
-      }
+      model: root.cardsModel
+      disabledIds: root.disabledIds
+      requestToggle: index => OfferedRows.toggle(root.cardsEditor(), root.cardsList, root.cardsModel[index], "enabled", root.cardRefused)
+      requestReorder: (fromIndex, toIndex) => OfferedRows.reorder(root.cardsEditor(), root.cardsList, root.cardsModel, fromIndex, toIndex, root.cardRefused)
     }
   }
 }

@@ -74,6 +74,14 @@ SmartPanel {
       onActivated: panelContent.focusFilter()
     }
 
+    function selectScreen(index) {
+      const output = Quickshell.screens[index];
+      if (!output)
+        return false;
+      selectedScreenName = output.name;
+      return true;
+    }
+
     function selectSource(key) {
       WallpaperSources.selectSource(key);
     }
@@ -202,13 +210,10 @@ SmartPanel {
             spacing: Style.marginM
             distributeEvenly: true
 
-            onCurrentIndexChanged: {
-              if (currentIndex < 0) {
-                return;
-              }
-              panelContent.appearanceTabIndex = currentIndex;
-              WallpaperService.wallpaperSelectionAppearance = currentIndex === 1 ? "dark" : "light";
-              Settings.data.colorSchemes.darkMode = currentIndex === 1;
+            requestIndexChange: index => {
+              panelContent.appearanceTabIndex = index;
+              WallpaperService.wallpaperSelectionAppearance = index === 1 ? "dark" : "light";
+              Settings.data.colorSchemes.darkMode = index === 1;
             }
 
             NTabButton {
@@ -228,6 +233,7 @@ SmartPanel {
             visible: panelContent.headerScreensStripAvailable
             Layout.fillWidth: true
             currentIndex: panelContent.currentScreenIndex
+            requestIndexChange: index => panelContent.selectScreen(index)
             spacing: Style.marginM
             distributeEvenly: true
 
@@ -239,7 +245,6 @@ SmartPanel {
                 text: modelData.name || `Screen ${index + 1}`
                 tabIndex: index
                 checked: panelContent.currentScreenIndex === index
-                onClicked: panelContent.selectedScreenName = modelData.name
               }
             }
           }

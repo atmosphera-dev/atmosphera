@@ -38,6 +38,34 @@ mango_sources_theme() {
     return 1
 }
 
+# Any step that fails is the result of this script, also when later ones succeed.
+FAILED=0
+trap 'FAILED=$?' ERR
+
+# excused CODE CHECK...: a step that failed with CODE is fine if CHECK succeeds.
+# A command that doesn't exist never is.
+excused() {
+    local code=$1
+    shift
+    [ "$code" -ne 127 ] && "$@" >/dev/null 2>&1 && return 0
+    return "$code"
+}
+
+# A program that isn't running reads the new theme when it starts, so a reload that
+# doesn't reach it is excused by "stopped" and a check that finds it running.
+stopped() {
+    ! "$@"
+}
+
+# Whether one of these is the socket of a running compositor.
+has_socket() {
+    local socket
+    for socket in "$@"; do
+        [ -S "$socket" ] && return 0
+    done
+    return 1
+}
+
 # --- Apply theme based on the application name ---
 case "$APP_NAME" in
 kitty)
@@ -52,7 +80,9 @@ kitty)
     fi
     KITTY_CONF="$HOME/.config/kitty/kitty.conf"
     if [ -w "$KITTY_CONF" ]; then
-        kitty +kitten themes --reload-in=all noctalia
+        # It downloads kitty's own themes first, so it fails offline. The include it adds is enough.
+        kitty +kitten themes --reload-in=all noctalia ||
+            excused $? grep -qE '^\s*include\s+(\./)?current-theme\.conf' "$KITTY_CONF"
     else
         kitty +runpy "from kitty.utils import *; reload_conf_in_all_kitties()"
     fi
@@ -192,7 +222,7 @@ walker)
 
 vicinae)
     # Apply the theme
-    vicinae theme set noctalia
+    vicinae theme set noctalia || excused $? stopped vicinae ping
     ;;
 
 pywalfox)
@@ -236,12 +266,10 @@ cava)
             THEME_MODIFIED=true
         fi
 
-        # Reload cava if it's running, but only if it's not using stdin config
-        if pgrep -f cava >/dev/null; then
-            # Check if Cava is running with -p /dev/stdin (standalone cava)
-            if ! pgrep -af cava | grep -q -- "-p.*stdin"; then
-                pkill -USR1 cava
-            fi
+        # Reload cava if it's running, but only if it's not using stdin config (standalone cava).
+        # Not by command line: that would find this script.
+        if ! pgrep -u "$UID" -a cava | grep -q -- "-p.*stdin"; then
+            pkill -USR1 -u "$UID" cava || excused $? stopped pgrep -u "$UID" cava
         fi
     else
         echo "Error: cava config file not found at $CONFIG_FILE" >&2
@@ -256,7 +284,7 @@ yazi)
 
 labwc)
     # Update the theme
-    labwc -r
+    labwc -r || excused $? stopped kill -0 "$LABWC_PID"
     ;;
 
 niri)
@@ -336,7 +364,7 @@ hyprland)
     fi
 
     # Reload hyprland
-    hyprctl reload
+    hyprctl reload || excused $? stopped has_socket "${XDG_RUNTIME_DIR:-/run/user/$UID}/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock"
     ;;
 
 sway)
@@ -369,7 +397,7 @@ sway)
     fi
 
     # Reload sway
-    swaymsg reload
+    swaymsg reload || excused $? stopped has_socket "$SWAYSOCK"
     ;;
 
 scroll)
@@ -402,7 +430,7 @@ scroll)
     fi
 
     # Reload scroll
-    scrollmsg reload
+    scrollmsg reload || excused $? stopped has_socket "$SCROLLSOCK" "$SWAYSOCK"
     ;;
 
 mango)
@@ -473,11 +501,8 @@ mango)
     fi
 
     # Trigger live reload
-    if command -v mmsg >/dev/null 2>&1; then
-        mmsg -s -d reload_config
-    else
-        echo "Warning: mmsg command not found, manual restart may be needed." >&2
-    fi
+    # NixOS runs mango under a wrapped name.
+    mmsg -s -d reload_config || excused $? stopped pgrep -u "$UID" -x '\.?mango(-wrapped)?'
     ;;
 
 btop)
@@ -495,24 +520,22 @@ btop)
             echo 'color_theme = "noctalia"' >>"$CONFIG_FILE"
         fi
 
-        if pgrep -x btop >/dev/null; then
-            pkill -SIGUSR2 -x btop
-        fi
+        pkill -SIGUSR2 -u "$UID" -x btop || excused $? stopped pgrep -u "$UID" -x btop
     else
         echo "Warning: btop config file not found at $CONFIG_FILE" >&2
     fi
     ;;
 
 zathura)
-    ZATHURA_INSTANCES=$(dbus-send --session \
+    # This fails without a session bus, and then no zathura can be reached either.
+    BUS_NAMES=$(dbus-send --session \
         --dest=org.freedesktop.DBus \
         --type=method_call \
         --print-reply \
         /org/freedesktop/DBus \
-        org.freedesktop.DBus.ListNames |
-        grep -o 'org.pwmt.zathura.PID-[0-9]*')
+        org.freedesktop.DBus.ListNames) || excused $? true
 
-    for id in $ZATHURA_INSTANCES; do
+    for id in $(grep -o 'org.pwmt.zathura.PID-[0-9]*' <<<"$BUS_NAMES"); do
         dbus-send --session \
             --dest="$id" \
             --type=method_call \
@@ -544,3 +567,5 @@ starship)
     exit 1
     ;;
 esac
+
+exit "$FAILED"

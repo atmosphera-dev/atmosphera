@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.I3
 import Quickshell.Io
 import Quickshell.Wayland
+import "../../Helpers/ShellText.js" as ShellText
 import "../../Helpers/SwayWorkspace.js" as SwayWorkspace
 import qs.Commons
 import qs.Services.Keyboard
@@ -462,7 +463,7 @@ Item {
 
   function spawn(command) {
     try {
-      Quickshell.execDetached([msgCommand, "exec", "--"].concat(command));
+      Quickshell.execDetached([msgCommand, "exec", "--", ShellText.fromArgv(command)]);
     } catch (e) {
       Logger.e("SwayService", "Failed to spawn command:", e);
     }

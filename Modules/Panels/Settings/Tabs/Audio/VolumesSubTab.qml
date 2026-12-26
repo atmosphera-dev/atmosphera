@@ -139,7 +139,7 @@ ColumnLayout {
       stepSize: 1
       suffix: "%"
       defaultValue: Settings.getDefaultValue("audio.volumeStep")
-      onValueChanged: Settings.data.audio.volumeStep = value
+      requestValue: value => Settings.data.audio.volumeStep = value
     }
   }
 

@@ -15,6 +15,7 @@ import shutil
 
 from fixture_resources import FixtureResources
 from guest_profile import activate_profile, profile_argument
+from plugin_control_scopes import SELECTED, mismatched_rows, shared_reader_witness
 
 def module(name, filename):
     spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(filename))
@@ -118,7 +119,7 @@ def run(args, profile, scope):
 def run_with_endpoint(args, profile, scope, resources):
     case,out=args.work_root/scope,args.output/scope; case.mkdir(); out.mkdir(); (out/'persisted').mkdir()
     install=case/'install'; shutil.copytree(args.source,install,copy_function=link_or_copy,ignore=shutil.ignore_patterns('.git','.envrc','__pycache__'))
-    product=seed(case,args.original_plugins or args.plugins)
+    product=runner.select_fixture_version(seed(case,args.original_plugins or args.plugins))
     if args.shared_reader:
         for name in ('BarWidget.qml','Panel.qml','ControlCenterWidget.qml','components/ObsButton.qml'):
             path=product/name; text=path.read_text(); old='settingsConsumerFor(root.pluginApi.settingsContext)'; assert text.count(old)==1
@@ -137,7 +138,7 @@ def run_with_endpoint(args, profile, scope, resources):
     runner.write_json(case/'input.json',dict(plugin='obs-control'))
     runner.write_json(case/'expectations.json',expected); runner.write_json(case/'config/settings/plugins/obs-control.json',shared); runner.write_json(case/'config/settings/bar.json',initial['bar'])
     runner.write_json(out/'sources.json',{str(p.relative_to(product)):hashlib.sha256(p.read_bytes()).hexdigest() for p in product.rglob('*') if p.is_file()})
-    env=dict(PHA_OBS_CASE=str(case),PHA_OBS_SCOPE=scope,PHA_OBS_DISK=str(args.source/'Scripts/dev/fixtures/plugin-settings-query-disk.py'),PHA_OBS_OUTPUT=str(out),HOME=str(case/'home'),XDG_CONFIG_HOME=str(case/'config'),PATH=str(case/'bin')+':'+os.environ['PATH'])
+    env=dict(PHA_PLUGIN_DIRECTORY=str(product),PHA_OBS_CASE=str(case),PHA_OBS_SCOPE=scope,PHA_OBS_DISK=str(args.source/'Scripts/dev/fixtures/plugin-settings-query-disk.py'),PHA_OBS_OUTPUT=str(out),HOME=str(case/'home'),XDG_CONFIG_HOME=str(case/'config'),PATH=str(case/'bin')+':'+os.environ['PATH'])
     controlled=bool(args.original_plugins or args.shared_reader)
     modes=[('edit','')] if controlled else [('edit',''),('cold','edited'),('reset',''),('cold','reset'),('follow',''),('cold','following')]
     for mode,boundary in modes:
@@ -152,8 +153,10 @@ def run_with_endpoint(args, profile, scope, resources):
         values += [dict(values[0],**row['instanceSettings']) for row in doc['bar']['widgets']['left']]
         good=all(row['mode']==value['barLabelMode'] and row['bar']==value['showBarWhenRecording'] and row['cc']==value['showControlCenterWhenRecording'] and (row['text']=='' if value['barLabelMode']=='icon-only' else row['rendered'] and (bool(re.fullmatch(r'REC \d\d:\d\d',row['text'])) if value['barLabelMode']=='duration' else row['text']=='REC')) and row['client'] for row,value in zip(observed,values))
         assert good != controlled,('actual OBS child consumers',observed,values)
-        if controlled:
-            assert observed[1]['mode'] != values[1]['barLabelMode'], 'control must reach the selected native label mismatch, not just a missing client'
+        # Not just a missing client: the wrong label has to reach the native bar.
+        wrong=mismatched_rows([row['mode'] for row in observed],[value['barLabelMode'] for value in values])
+        if args.shared_reader:assert wrong==[shared_reader_witness(scope)],('labels of a shared reader',wrong,observed)
+        elif controlled:assert SELECTED in wrong,('selected label of the original plugin',wrong,observed)
         runner.write_json(part/'consumer.json',dict(status='REJECTED' if controlled else 'PASS',observed=observed))
     resources.close()
     boundaries=['initial','discarded','edited'] if controlled else list(expected)

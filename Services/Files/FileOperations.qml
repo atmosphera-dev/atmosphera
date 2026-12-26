@@ -1,7 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
-import "../../Helpers/PortalPaths.js" as PortalPaths
+import "../../Helpers/CommandGroup.js" as CommandGroup
 import "FilePaths.js" as Paths
 import qs.Commons
 
@@ -55,6 +55,12 @@ Scope {
   function _valid(name) {
     return typeof name === "string" && name !== "" && ![".", ".."].includes(name) && !name.includes("/") && !name.includes("\u0000");
   }
+  // A change to files is never cut off: it has no time limit and finishes even
+  // if this object is gone. Only looking at files is limited.
+  function _command(kind) {
+    var worker = ["python3", Quickshell.shellDir + "/Scripts/python/file-operations.py"];
+    return CommandGroup.command(Quickshell.shellDir, "finish", kind === "inspect" ? ["timeout", "30"].concat(worker) : worker);
+  }
   function _start(kind, paths, extra) {
     if (!available || !browser.currentPath || !paths.length)
       return;
@@ -69,6 +75,7 @@ Scope {
                            names: paths.map(Paths.leaf),
                            generation: _generation
                          }, extra || {});
+    worker.command = _command(kind);
     worker.running = true;
     worker.write(JSON.stringify(_job));
     worker.stdinEnabled = false;
@@ -251,7 +258,6 @@ Scope {
   }
     Process {
     id: worker
-    command: ["timeout", "30", "python3", PortalPaths.uriToPath(Qt.resolvedUrl("../../Scripts/python/file-operations.py").toString()).path]
     onRunningChanged: if (!running)
     stdinEnabled = true
     stdinEnabled: true

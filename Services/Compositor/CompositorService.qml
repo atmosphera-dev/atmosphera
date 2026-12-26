@@ -639,7 +639,8 @@ Singleton {
       completed(false, "Niri IPC unavailable", null);
   }
 
-  // Spawn command
+  // Runs one program with exactly these words. Each backend that can only send
+  // text encodes the list itself.
   function spawn(command) {
     // Ensure command is a proper JS array (QML lists can behave unexpectedly in some contexts)
     const cmdArray = Array.isArray(command) ? command : (command && typeof command === "object" && command.length !== undefined) ? Array.from(command) : [command];

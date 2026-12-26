@@ -176,7 +176,7 @@ ColumnLayout {
 
   NColorChoice {
     currentKey: valueTextColor
-    onSelected: key => {
+    requestKey: key => {
       valueTextColor = key;
       saveSettings({
                      textColor: valueTextColor

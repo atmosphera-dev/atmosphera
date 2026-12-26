@@ -71,7 +71,7 @@ Singleton {
   function showNotice(...request) {}
   property var warnings: []
   function showWarning(...request) { warnings = warnings.concat([request]); }
-  function showWarningRequest(request) {}
+  function showWarningRequest(request) { warnings = warnings.concat([request]); }
   function showError(...request) {}
 }
 ''',
@@ -146,15 +146,15 @@ import runpy
 import sys
 
 pipes = Path(os.environ['THEME_PIPES'])
-held = os.environ['THEME_HOLD'] == 'generation' and '--sample-stdin' in sys.argv
+first = pipes / 'first'
+held = os.environ['THEME_HOLD'] == 'generation' and '--sample-stdin' in sys.argv and not first.exists()
 if held:
+    first.write_text(str(os.getpid()))
     (pipes / 'held').write_text('held')
     (pipes / 'release').read_text()
-try:
-    runpy.run_path(str(Path(__file__).with_name('production-template-processor.py')), run_name='__main__')
-finally:
-    if held:
-        (pipes / 'done').write_text('done')
+elif first.exists() and Path('/proc', first.read_text()).exists():
+    (pipes / 'overlap').write_text('overlap')
+runpy.run_path(str(Path(__file__).with_name('production-template-processor.py')), run_name='__main__')
 '''
 
 # Holds only the first look for VS Code extensions.
@@ -171,6 +171,28 @@ if os.environ['THEME_HOLD'] == 'look' and sys.argv[1] == '~/.vscode/extensions' 
 runpy.run_path(str(Path(__file__).with_name('production-vscode-helper.py')), run_name='__main__')
 '''
 
+# Waits in its first run only, with the colors of that run.
+HELD_HOOK = '''
+[templates.held]
+input_path = "profile/primary.in"
+output_path = "profile/primary"
+post_hook = """
+[ -e "$THEME_PIPES/first" ] || { touch "$THEME_PIPES/first"; echo held > "$THEME_PIPES/held"; cat "$THEME_PIPES/release"; }
+echo '{{colors.primary.default.hex}}' > profile/applied
+"""
+'''
+
+FAILING_HOOK = '''
+[templates.first]
+input_path = "profile/primary.in"
+output_path = "profile/first"
+post_hook = "exit 7"
+
+[templates.second]
+input_path = "profile/primary.in"
+output_path = "profile/second"
+'''
+
 
 def create_shell(root):
     """Copy the theming services and their scripts; stub everything around them."""
@@ -182,6 +204,8 @@ def create_shell(root):
                  'TemplateProcessor.qml', 'TemplateRegistry.qml'):
         (root / 'Services/Theming').mkdir(exist_ok=True)
         shutil.copy2(ROOT / 'Services/Theming' / name, root / 'Services/Theming')
+    shutil.copy2(ROOT / 'Commons/SettingsPaths.qml', root / 'Commons')
+    shutil.copytree(ROOT / 'Scripts/bash', root / 'Scripts/bash')
     (root / 'Services/Control').mkdir()
     for path in (ROOT / 'Services/Control').glob('Hook*.qml'):
         shutil.copy2(path, root / 'Services/Control')
@@ -190,6 +214,7 @@ def create_shell(root):
         shutil.copy2(path, root / 'Helpers')
     for name in ('Assets/Templates', 'Assets/ColorScheme/MacOS', 'Scripts/python/src/theming'):
         shutil.copytree(ROOT / name, root / name)
+    shutil.copy2(ROOT / 'Scripts/python/src/settings_profile.py', root / 'Scripts/python/src')
     for name, wrapper in (('template-processor.py', HELD_GENERATOR), ('vscode-helper.py', HELD_LOOK)):
         script = root / 'Scripts/python/src/theming' / name
         script.rename(script.with_name('production-' + name))
@@ -207,20 +232,27 @@ def create_shell(root):
 
 class ShellColors(unittest.TestCase):
     def generate(self, template):
-        """Run the production generator on a solid sample with this palette template."""
+        """Run the production generator on a solid sample with this palette template and one app template."""
         require_disk_backed_paths(os.environ.get('TMPDIR', ''))
         with TemporaryDirectory(dir=os.environ['TMPDIR']) as temp:
             path = Path(temp) / 'palette.json'
-            path.write_text(template)
+            if template is not None:
+                path.write_text(template)
+            app = Path(temp) / 'app'
+            (Path(temp) / 'app.toml').write_text(f'[templates.app]\ninput_path = "{ROOT}/Assets/Templates/helix.toml"\n'
+                                                 f'output_path = "{app}"\n')
             sample = {'width': 4, 'height': 4, 'rgba': base64.b64encode(bytes((32, 160, 64, 255)) * 16).decode()}
-            return subprocess.run([sys.executable, '-B', str(ROOT / 'Scripts/python/src/theming/template-processor.py'),
-                                   '--sample-stdin', '--shell-colors', str(path)],
-                                  input=json.dumps(sample) + '\n', capture_output=True, text=True, timeout=60)
+            run = subprocess.run([sys.executable, '-B', str(ROOT / 'Scripts/python/src/theming/template-processor.py'),
+                                  '--sample-stdin', '--shell-colors', str(path), '--config', str(Path(temp) / 'app.toml')],
+                                 input=json.dumps(sample) + '\n', capture_output=True, text=True, timeout=60)
+            self.app_themed = app.exists()
+            return run
 
     def test_palette_is_one_line_with_every_role(self):
         template = (ROOT / 'Assets/Templates/noctalia.json').read_text()
         run = self.generate(template)
         self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertTrue(self.app_themed)
         lines = run.stdout.splitlines()
         self.assertEqual(len(lines), 1, run.stdout)
         self.assertTrue(lines[0].startswith('{"shellColors":'), lines[0])
@@ -229,11 +261,11 @@ class ShellColors(unittest.TestCase):
         for role, color in colors.items():
             self.assertRegex(color, r'^#[0-9a-fA-F]{6}$', role)
 
-    def test_broken_palette_is_reported_and_not_sent(self):
-        for template in ('{"mPrimary": "{{colors.no_such_color.default.hex}}"}', '{"mPrimary": '):
+    def test_broken_palette_is_no_colors_and_themes_no_app(self):
+        for template in ('{"mPrimary": "{{colors.no_such_color.default.hex}}"}', '{"mPrimary": ', None):
             with self.subTest(template=template):
                 run = self.generate(template)
-                self.assertEqual(run.stdout, '')
+                self.assertEqual((run.returncode, run.stdout, self.app_themed), (1, '', False))
                 self.assertIn('Template error:', run.stderr)
 
 
@@ -308,18 +340,22 @@ class EditorLookup(unittest.TestCase):
 
 
 class ThemeOwnership(unittest.TestCase):
-    def run_case(self, case, hold='', installed=False):
+    def run_case(self, case, hold='', installed=False, folders=None, user_templates=''):
+        """Run one case. folders names variables and the folder or file, below the work folder, each points to."""
         require_disk_backed_paths(os.environ.get('TMPDIR', ''))
         with TemporaryDirectory(dir=os.environ['TMPDIR']) as temp:
             root = Path(temp).resolve()
             shell = create_shell(root / 'shell')
             for name in ('home', 'runtime', 'state', 'data', 'xdg-cache', 'pipes'):
                 (root / name).mkdir(mode=0o700)
-            for name in ('held', 'release', 'done', 'hook', 'look'):
+            for name in ('held', 'release', 'hook', 'look'):
                 os.mkfifo(root / 'pipes' / name)
-            # The nano hook reads the shell's colors from the default place.
             (root / 'home/.config').mkdir()
-            (root / 'home/.config/atmosphera').symlink_to(root / 'shell/profile')
+            if folders and 'THEME_HYPR' in folders:
+                (root / folders['THEME_HYPR']).mkdir(parents=True)
+                (root / folders['THEME_HYPR'] / 'hyprland.conf').touch()
+            (root / 'shell/profile/user-templates.toml').write_text(user_templates)
+            (root / 'shell/profile/primary.in').write_text('{{colors.primary.default.hex}}')
             if installed:
                 (root / 'home/.vscode/extensions/atmosphera.atmospheratheme-1.0.0').mkdir(parents=True)
             env = dict(os.environ, QT_QPA_PLATFORM='offscreen', HOME=str(root / 'home'),
@@ -327,7 +363,10 @@ class ThemeOwnership(unittest.TestCase):
                        XDG_CACHE_HOME=str(root / 'xdg-cache'), XDG_STATE_HOME=str(root / 'state'),
                        XDG_DATA_HOME=str(root / 'data'), QML_IMPORT_PATH=str(shell.parent / 'imports'),
                        PYTHONDONTWRITEBYTECODE='1', THEME_CASE=case,
-                       THEME_PIPES=str(root / 'pipes'), THEME_HOLD=hold)
+                       THEME_PIPES=str(root / 'pipes'), THEME_HOLD=hold,
+                       ATMOSPHERA_CONFIG_DIR=str(root / 'shell/profile'))
+            env.pop('HYPRLAND_CONFIG', None)
+            env.update((name, str(root / path)) for name, path in (folders or {}).items())
             process = subprocess.Popen(['qs', '-p', str(shell), '--no-color'], env=env, text=True,
                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                        start_new_session=True)
@@ -359,6 +398,15 @@ class ThemeOwnership(unittest.TestCase):
     def test_nano_gets_the_new_wallpaper_colors(self):
         self.run_case('nano', hold='generation')
 
+    def test_hyprland_gets_colors_where_its_config_includes_them(self):
+        self.run_case('hyprland', folders={'HYPRLAND_CONFIG': 'own/hypr/hyprland.conf', 'THEME_HYPR': 'own/hypr'})
+
+    def test_hyprland_colors_follow_the_config_home(self):
+        self.run_case('hyprland', folders={'XDG_CONFIG_HOME': 'xdg', 'THEME_HYPR': 'xdg/hypr'})
+
+    def test_hyprland_folder(self):
+        self.run_case('hyprland-folder')
+
     def test_unsaved_wallpaper_colors_are_reported(self):
         self.run_case('unsaved')
 
@@ -368,11 +416,41 @@ class ThemeOwnership(unittest.TestCase):
     def test_late_sample_starts_nothing(self):
         self.run_case('sample')
 
-    def test_late_generation_keeps_the_scheme(self):
+    def test_replaced_generation_is_gone_and_the_scheme_stays(self):
         self.run_case('generation', hold='generation')
 
-    def test_late_generation_keeps_the_scheme_with_app_templates(self):
+    def test_replaced_generation_is_gone_before_the_next_one_writes(self):
         self.run_case('generation-templates', hold='generation')
+
+    def test_replaced_hook_cannot_apply_old_colors(self):
+        self.run_case('late-hook', user_templates=HELD_HOOK)
+
+    def test_interrupted_hook_runs_again_for_the_same_colors(self):
+        self.run_case('owed-hook', user_templates=HELD_HOOK)
+
+    def test_failed_hook_is_shown_and_keeps_colors_and_other_templates(self):
+        self.run_case('failed-hook', user_templates=FAILING_HOOK)
+
+    def test_failure_texts(self):
+        self.run_case('failure-texts')
+
+    def test_same_waiting_request_is_one_generation(self):
+        self.run_case('requests')
+
+    def test_wallpaper_hook_sees_the_colors_of_its_change(self):
+        self.run_case('hook-colors')
+
+    def test_wallpaper_hook_sees_the_colors_of_its_workspace_change(self):
+        self.run_case('hook-workspace-colors')
+
+    def test_wallpaper_hook_does_not_wait_for_colors_nobody_makes(self):
+        self.run_case('hook-no-colors')
+
+    def test_wallpaper_hook_runs_when_its_colors_failed(self):
+        self.run_case('hook-failed-colors')
+
+    def test_wallpaper_hooks_run_when_their_colors_were_replaced(self):
+        self.run_case('hook-replaced', hold='generation')
 
     def test_held_wallpaper_hook_still_runs(self):
         self.run_case('hook')

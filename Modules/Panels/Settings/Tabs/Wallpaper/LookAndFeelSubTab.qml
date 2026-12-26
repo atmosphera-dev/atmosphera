@@ -56,7 +56,7 @@ ColumnLayout {
     NColorPicker {
       screen: root.screen
       selectedColor: Settings.data.wallpaper.fillColor
-      onColorSelected: color => Settings.data.wallpaper.fillColor = String(color)
+      requestColor: color => Settings.data.wallpaper.fillColor = String(color)
     }
   }
 

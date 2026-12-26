@@ -393,7 +393,7 @@ Item {
         color: "white"
         font.pointSize: root.pluginApi.theme.fontSizeM
         echoMode: TextInput.Password
-        passwordCharacter: lockScreenApi?.passwordChars ? "●" : undefined
+        passwordCharacter: "●"
         passwordMaskDelay: 0
         onAccepted: root.unlock()
         Keys.onEscapePressed: passInput.text = ""

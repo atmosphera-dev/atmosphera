@@ -6,6 +6,7 @@ import Quickshell
 import Quickshell.Io
 import "../../Helpers/DemandRegistry.js" as DemandRegistry
 import "../../Helpers/DiskUsageSnapshot.js" as DiskUsage
+import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import "../../Helpers/SensorReadings.js" as SensorReadings
 import "../../Helpers/SystemStatValues.js" as StatValues
 import qs.Commons
@@ -312,6 +313,10 @@ Singleton {
   property string gpuTempHwmonPath: ""
   property var foundGpuSensors: [] // [{hwmonPath, type, hasDedicatedVram}]
   property int gpuVramCheckIndex: 0
+  // Every GPU read belongs to the scan it was started in. A rescan retires them
+  // all, and what they still answer must not reach the new scan or its GPU.
+  property int _gpuScan: 0
+  property var _gpuProcess: null // the program the current scan or its GPU waits for
 
   // --------------------------------------------
   Component.onCompleted: {
@@ -365,7 +370,44 @@ Singleton {
     }
   }
 
+  function isCurrentGpuScan(scan): bool {
+    return scan === root._gpuScan;
+  }
+
+  // The next step of a GPU scan, unless the scan is retired before its turn.
+  function continueGpuScan(scan, step) {
+    Qt.callLater(() => {
+      // Qt.callLater is mandatory
+      if (root.isCurrentGpuScan(scan))
+        step();
+    });
+  }
+
+  function retireGpuScan() {
+    root._gpuScan++;
+    if (root._gpuProcess)
+      root._gpuProcess.running = false;
+    root._gpuProcess = null;
+  }
+
+  // Runs a program for the current GPU scan and hands on what it printed.
+  function runForGpuScan(command, use) {
+    const scan = root._gpuScan;
+    let ended = false;
+    const child = OwnedProcess.run(root, command, null, result => {
+      ended = true;
+      if (!root.isCurrentGpuScan(scan))
+        return;
+      root._gpuProcess = null;
+      use(result.stdout.trim());
+    });
+    if (!ended)
+      root._gpuProcess = child;
+  }
+
   function restartGpuDetection() {
+    retireGpuScan();
+
     // Reset GPU state
     root.gpuAvailable = false;
     root.gpuType = "";
@@ -779,6 +821,8 @@ Singleton {
 
   FileView {
     id: thermalZoneScanner
+    property int run: 0
+    property int gpuScan: 0
     property int currentIndex: 0
     property var cpuZones: []
     property var gpuZones: []
@@ -786,11 +830,22 @@ Singleton {
     printErrors: false
 
     function startScan() {
+      run++;
+      gpuScan = root._gpuScan;
       currentIndex = 0;
       cpuZones = [];
       gpuZones = [];
       gpuAvgZonePath = "";
       checkNext();
+    }
+
+    // The CPU and a GPU scan can both ask for a scan; the last one goes on.
+    function checkNextLater() {
+      const started = run;
+      Qt.callLater(() => {
+        if (started === run)
+          checkNext();
+      });
     }
 
     function checkNext() {
@@ -819,16 +874,12 @@ Singleton {
                       });
       }
       currentIndex++;
-      Qt.callLater(() => {
-        checkNext();
-      });
+      checkNextLater();
     }
 
     onLoadFailed: function (error) {
       currentIndex++;
-      Qt.callLater(() => {
-        checkNext();
-      });
+      checkNextLater();
     }
 
     function finishScan() {
@@ -843,6 +894,8 @@ Singleton {
       }
 
       // GPU thermal zones
+      if (!root.isCurrentGpuScan(gpuScan))
+        return;
       if (gpuAvgZonePath !== "") {
         root.gpuThermalZonePath = gpuAvgZonePath;
         root.gpuAvailable = true;
@@ -897,11 +950,14 @@ Singleton {
   // Thermal zone reader for GPU: reads single zone (gpu-avg-thermal) or max of gpu[N] zones
   FileView {
     id: gpuThermalZoneReader
+    property int scan: 0
     property int currentZoneIndex: 0
     property var collectedTemps: []
     printErrors: false
 
     onLoaded: {
+      if (!root.isCurrentGpuScan(scan))
+        return;
       const temp = parseInt(text().trim()) / 1000.0;
       if (!isNaN(temp) && temp > 0)
         collectedTemps.push(temp);
@@ -910,9 +966,7 @@ Singleton {
       if (root.gpuThermalZonePaths && root.gpuThermalZonePaths.length > 0) {
         currentZoneIndex++;
         if (currentZoneIndex < root.gpuThermalZonePaths.length) {
-          Qt.callLater(() => {
-            readNextGpuThermalZone();
-          });
+          root.continueGpuScan(scan, readNextGpuThermalZone);
           return;
         }
         // All zones read, take max
@@ -942,6 +996,7 @@ Singleton {
   // #1 - Scan all hwmon entries to find GPU sensors
   FileView {
     id: gpuTempNameReader
+    property int scan: 0
     property int currentIndex: 0
     printErrors: false
 
@@ -952,7 +1007,7 @@ Singleton {
         // because nvidia-smi wakes up the dGPU on laptops, draining battery
         if (Settings.data.systemMonitor.enableDgpuMonitoring) {
           Logger.d("SystemStat", `Found ${root.foundGpuSensors.length} sysfs GPU sensor(s), checking nvidia-smi (dGPU opt-in enabled)`);
-          nvidiaSmiCheck.running = true;
+          checkNvidiaSmi();
         } else {
           Logger.d("SystemStat", `Found ${root.foundGpuSensors.length} sysfs GPU sensor(s), skipping nvidia-smi (dGPU opt-in disabled)`);
           root.gpuVramCheckIndex = 0;
@@ -961,11 +1016,14 @@ Singleton {
         return;
       }
 
+      scan = root._gpuScan;
       gpuTempNameReader.path = `/sys/class/hwmon/hwmon${currentIndex}/name`;
       gpuTempNameReader.reload();
     }
 
     onLoaded: {
+      if (!root.isCurrentGpuScan(scan))
+        return;
       const name = text().trim();
       if (root.supportedTempGpuSensorNames.includes(name)) {
         // Collect this GPU sensor, don't stop - continue scanning for more
@@ -980,16 +1038,14 @@ Singleton {
       }
       // Continue scanning regardless of whether we found a match
       currentIndex++;
-      Qt.callLater(() => {
-        checkNext();
-      });
+      root.continueGpuScan(scan, checkNext);
     }
 
     onLoadFailed: function (error) {
+      if (!root.isCurrentGpuScan(scan))
+        return;
       currentIndex++;
-      Qt.callLater(() => {
-        checkNext();
-      });
+      root.continueGpuScan(scan, checkNext);
     }
   }
 
@@ -997,9 +1053,12 @@ Singleton {
   // #2 - Read GPU sensor value (AMD/Intel via sysfs)
   FileView {
     id: gpuTempReader
+    property int scan: 0
     printErrors: false
 
     onLoaded: {
+      if (!root.isCurrentGpuScan(scan))
+        return;
       const data = text().trim();
       root.gpuTemp = Math.round(parseInt(data) / 1000.0);
       root.pushGpuHistory();
@@ -1008,26 +1067,21 @@ Singleton {
 
   // ----
   // #3 - Check if nvidia-smi is available (for NVIDIA GPUs)
-  Process {
-    id: nvidiaSmiCheck
-    command: ["sh", "-c", "command -v nvidia-smi"]
-    running: false
-    stdout: StdioCollector {
-      onStreamFinished: {
-        if (text.trim().length > 0) {
-          // Add NVIDIA as a GPU option (always discrete, highest priority)
-          root.foundGpuSensors.push({
-                                      "hwmonPath": "",
-                                      "type": "nvidia",
-                                      "hasDedicatedVram": true // NVIDIA is always discrete
-                                    });
-          Logger.d("SystemStat", "Found NVIDIA GPU (nvidia-smi available)");
-        }
-        // After NVIDIA check, check VRAM for AMD GPUs to distinguish dGPU from iGPU
-        root.gpuVramCheckIndex = 0;
-        checkNextGpuVram();
+  function checkNvidiaSmi() {
+    runForGpuScan(["sh", "-c", "command -v nvidia-smi"], text => {
+      if (text.length > 0) {
+        // Add NVIDIA as a GPU option (always discrete, highest priority)
+        root.foundGpuSensors.push({
+                                    "hwmonPath": "",
+                                    "type": "nvidia",
+                                    "hasDedicatedVram": true // NVIDIA is always discrete
+                                  });
+        Logger.d("SystemStat", "Found NVIDIA GPU (nvidia-smi available)");
       }
-    }
+      // After NVIDIA check, check VRAM for AMD GPUs to distinguish dGPU from iGPU
+      root.gpuVramCheckIndex = 0;
+      checkNextGpuVram();
+    });
   }
 
   // ----
@@ -1035,9 +1089,12 @@ Singleton {
   // dGPUs have dedicated VRAM, iGPUs don't (use system RAM)
   FileView {
     id: gpuVramChecker
+    property int scan: 0
     printErrors: false
 
     onLoaded: {
+      if (!root.isCurrentGpuScan(scan))
+        return;
       // File exists and has content = dGPU with dedicated VRAM
       const vramSize = parseInt(text().trim());
       if (vramSize > 0) {
@@ -1045,36 +1102,31 @@ Singleton {
         Logger.d("SystemStat", `GPU at ${root.foundGpuSensors[root.gpuVramCheckIndex].hwmonPath} has dedicated VRAM (dGPU)`);
       }
       root.gpuVramCheckIndex++;
-      Qt.callLater(() => {
-        checkNextGpuVram();
-      });
+      root.continueGpuScan(scan, checkNextGpuVram);
     }
 
     onLoadFailed: function (error) {
+      if (!root.isCurrentGpuScan(scan))
+        return;
       // File doesn't exist = iGPU (no dedicated VRAM)
       // hasDedicatedVram is already false by default
       root.gpuVramCheckIndex++;
-      Qt.callLater(() => {
-        checkNextGpuVram();
-      });
+      root.continueGpuScan(scan, checkNextGpuVram);
     }
   }
 
   // ----
   // #4 - Read GPU temperature via nvidia-smi (NVIDIA only)
-  Process {
-    id: nvidiaTempProcess
-    command: ["nvidia-smi", "--query-gpu=temperature.gpu", "--format=csv,noheader,nounits"]
-    running: false
-    stdout: StdioCollector {
-      onStreamFinished: {
-        const temp = parseInt(text.trim());
-        if (!isNaN(temp)) {
-          root.gpuTemp = temp;
-          root.pushGpuHistory();
-        }
+  function readNvidiaTemperature() {
+    if (root._gpuProcess)
+      return;
+    runForGpuScan(["nvidia-smi", "--query-gpu=temperature.gpu", "--format=csv,noheader,nounits"], text => {
+      const temp = parseInt(text);
+      if (!isNaN(temp)) {
+        root.gpuTemp = temp;
+        root.pushGpuHistory();
       }
-    }
+    });
   }
 
   // -------------------------------------------------------
@@ -1482,6 +1534,7 @@ Singleton {
       const gpu = root.foundGpuSensors[root.gpuVramCheckIndex];
       if (gpu.type === "amd") {
         // Check for dedicated VRAM at hwmonPath/device/mem_info_vram_total
+        gpuVramChecker.scan = root._gpuScan;
         gpuVramChecker.path = `${gpu.hwmonPath}/device/mem_info_vram_total`;
         gpuVramChecker.reload();
         return;
@@ -1563,11 +1616,13 @@ Singleton {
   // Function to update GPU temperature
   function updateGpuTemperature() {
     if (root.gpuType === "nvidia") {
-      nvidiaTempProcess.running = true;
+      readNvidiaTemperature();
     } else if (root.gpuType === "amd" || root.gpuType === "intel") {
+      gpuTempReader.scan = root._gpuScan;
       gpuTempReader.path = `${root.gpuTempHwmonPath}/temp1_input`;
       gpuTempReader.reload();
     } else if (root.gpuType === "thermal_zone") {
+      gpuThermalZoneReader.scan = root._gpuScan;
       if (root.gpuThermalZonePaths && root.gpuThermalZonePaths.length > 0) {
         // Multiple GPU zones (no gpu-avg), read all and take max
         gpuThermalZoneReader.currentZoneIndex = 0;

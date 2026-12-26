@@ -403,6 +403,7 @@ NBox {
       sectionId: "left"
       captureWidgetInteraction: root.captureWidgetInteraction
       captureWidgetSettings: root.captureWidgetSettings
+      registerPresentation: SettingsPanelService.registerEditorPresentation
       barIsVertical: root.barIsVertical
       screen: root.screen
       settingsDialogComponent: Qt.resolvedUrl(Quickshell.shellDir + "/Modules/Panels/Settings/Bar/BarWidgetSettingsDialog.qml")
@@ -424,6 +425,7 @@ NBox {
       sectionId: "center"
       captureWidgetInteraction: root.captureWidgetInteraction
       captureWidgetSettings: root.captureWidgetSettings
+      registerPresentation: SettingsPanelService.registerEditorPresentation
       barIsVertical: root.barIsVertical
       screen: root.screen
       settingsDialogComponent: Qt.resolvedUrl(Quickshell.shellDir + "/Modules/Panels/Settings/Bar/BarWidgetSettingsDialog.qml")
@@ -445,6 +447,7 @@ NBox {
       sectionId: "right"
       captureWidgetInteraction: root.captureWidgetInteraction
       captureWidgetSettings: root.captureWidgetSettings
+      registerPresentation: SettingsPanelService.registerEditorPresentation
       barIsVertical: root.barIsVertical
       screen: root.screen
       settingsDialogComponent: Qt.resolvedUrl(Quickshell.shellDir + "/Modules/Panels/Settings/Bar/BarWidgetSettingsDialog.qml")

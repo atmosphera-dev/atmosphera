@@ -102,14 +102,36 @@ QtObject {
 
   // Every preview write (new input or replay) uses the same selected-editor
   // ordering. Live source ingress is not a committed selected field edit.
-  function publishPreview(key, value, revision) {
-    if (!_canWriteField(key))
-      return 0;
-    var candidate = revision || ++_editRevision;
-    if (candidate <= Math.max(_committedFields[key] || 0, _stagedFields[key] || 0))
-      return 0;
-    values[key] = value;
-    return candidate;
+  // Returns the revision of each written field, or null when none was written.
+  function publishPreview(edits, revisions) {
+    var keys = Object.keys(edits);
+    if (!keys.every(key => root._canWriteField(key)))
+      return null;
+    var revision = revisions ? 0 : ++_editRevision;
+    var published = Object.create(null);
+    for (var key of keys) {
+      published[key] = revisions ? revisions[key] : revision;
+      if (published[key] <= Math.max(_committedFields[key] || 0, _stagedFields[key] || 0))
+        return null;
+    }
+    _stageTogether(edits);
+    return published;
+  }
+
+  // One native edit for all fields. The native batch checks every value before
+  // it stages any, so a refused value leaves the draft as it was. It throws like
+  // a refused assignment to a single field.
+  function _stageTogether(edits) {
+    var overlay = ConfigPrimitives.forOverlay(handle);
+    var target = overlay || ConfigPrimitives.forStore(handle);
+    // An overlay addresses its fields directly, a draft by their path in the
+    // plugin's store (PluginPreferenceOwner).
+    var reply = target.root.set(Object.keys(edits).map(key => ({
+      path: overlay ? [key] : ["settings", key],
+      value: edits[key]
+    })));
+    if (reply.isError)
+      throw new TypeError(reply.error.message);
   }
 
   function previewScope() {

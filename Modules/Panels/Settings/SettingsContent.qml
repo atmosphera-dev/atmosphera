@@ -194,7 +194,7 @@ Item {
       return;
     _navigationRequest = null;
     if (step === "apply" && request.subTab >= 0)
-      setSubTabRecursive(activeTabContent, request.subTab);
+      showSubTab(request.subTab);
   }
 
   function pageLoaded(tabId, page) {
@@ -267,41 +267,19 @@ Item {
     }
   }
 
-  // Set sub-tab on the currently loaded tab content. Returns true if an NTabBar was found.
+  // Set sub-tab on the currently loaded tab content. Returns whether the page took it.
   function setSubTabIndex(subTabIndex) {
     if (!SettingsPanelService.admitPresentationChange())
       return false;
-    if (activeTabContent) {
-      return setSubTabRecursive(activeTabContent, subTabIndex);
-    }
-    return false;
+    return showSubTab(subTabIndex);
   }
 
-  function setSubTabRecursive(item, subTabIndex) {
-    if (!item)
-      return false;
-
-    if (item.objectName === "NTabBar") {
-      // Prepare the sibling NTabView so the index change doesn't animate
-      if (item.parent) {
-        for (let j = 0; j < item.parent.children.length; j++) {
-          const sibling = item.parent.children[j];
-          if (sibling.objectName === "NTabView" && sibling.setIndexWithoutAnimation) {
-            sibling.setIndexWithoutAnimation(subTabIndex);
-            break;
-          }
-        }
-      }
-      item.currentIndex = subTabIndex;
-      return true;
-    }
-
-    const childCount = item.children ? item.children.length : 0;
-    for (let i = 0; i < childCount; i++) {
-      if (setSubTabRecursive(item.children[i], subTabIndex))
-        return true;
-    }
-    return false;
+  // The caller has been admitted. The page owns its subtab and shows it at once.
+  function showSubTab(subTabIndex) {
+    const tabBar = findNTabBar(activeTabContent);
+    return tabBar ? tabBar.requestIndex(subTabIndex, null, {
+                                          animate: false
+                                        }) : false;
   }
 
   onCurrentTabIndexChanged: {

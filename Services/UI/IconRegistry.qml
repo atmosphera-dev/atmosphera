@@ -55,7 +55,12 @@ Singleton {
     Logger.i("IconRegistry", "Registered icon set:", pluginId);
   }
 
+  // The URL of a file that a set names, or "" when the name leads out of the set.
   function _assetUrl(set, relPath) {
+    if (!EntryPath.staysInside(relPath)) {
+      Logger.w("IconRegistry", "Refused a file name outside the icon set of", set.pluginId + ":", JSON.stringify(relPath));
+      return "";
+    }
     if (set.urlFor)
       return set.urlFor(relPath);
     // Standalone locker and fixture registrations use a local directory.
@@ -148,10 +153,11 @@ Singleton {
       };
     }
     if (entry.filename) {
-      return {
-        type: "svg",
-        source: root._assetUrl(p, entry.filename)
-      };
+      const source = root._assetUrl(p, entry.filename);
+      return source === "" ? null : {
+                               type: "svg",
+                               source: source
+                             };
     }
 
     Logger.w("IconRegistry", "Invalid entry for", ownPlugin.pluginId, ": no codepoint or filename");

@@ -2,6 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
+import "../../../../../Helpers/OfferedRows.js" as OfferedRows
+import "../../../../../Helpers/SessionActionNumbers.js" as SessionActionNumbers
 import qs.Commons
 import qs.Services.UI
 import qs.Widgets
@@ -13,112 +15,70 @@ ColumnLayout {
   spacing: 0
 
   property var _activeDialog: null
-  property list<var> entriesModel: []
-  property list<var> entriesDefault: [
-    {
-      "id": "lock",
-      "text": I18n.tr("common.lock"),
-      "enabled": true,
-      "required": false
-    },
-    {
-      "id": "suspend",
-      "text": I18n.tr("common.suspend"),
-      "enabled": true,
-      "required": false
-    },
-    {
-      "id": "hibernate",
-      "text": I18n.tr("common.hibernate"),
-      "enabled": true,
-      "required": false
-    },
-    {
-      "id": "reboot",
-      "text": I18n.tr("common.reboot"),
-      "enabled": true,
-      "required": false
-    },
-    {
-      "id": "userspaceReboot",
-      "text": I18n.tr("common.userspace-reboot"),
-      "enabled": false,
-      "required": false
-    },
-    {
-      "id": "rebootToUefi",
-      "text": I18n.tr("common.reboot-to-uefi"),
-      "enabled": true,
-      "required": false
-    },
-    {
-      "id": "logout",
-      "text": I18n.tr("common.logout"),
-      "enabled": true,
-      "required": false
-    },
-    {
-      "id": "shutdown",
-      "text": I18n.tr("common.shutdown"),
-      "enabled": true,
-      "required": false
-    }
-  ]
+  readonly property var entriesList: ({
+                                        "key": "action",
+                                        "blank": {
+                                          "enabled": false,
+                                          "countdownEnabled": true,
+                                          "command": "",
+                                          "keybind": ""
+                                        },
+                                        "complete": SessionActionNumbers.renumbered,
+                                        "options": [
+                                          {
+                                            "id": "lock",
+                                            "text": I18n.tr("common.lock")
+                                          },
+                                          {
+                                            "id": "suspend",
+                                            "text": I18n.tr("common.suspend")
+                                          },
+                                          {
+                                            "id": "hibernate",
+                                            "text": I18n.tr("common.hibernate")
+                                          },
+                                          {
+                                            "id": "reboot",
+                                            "text": I18n.tr("common.reboot")
+                                          },
+                                          {
+                                            "id": "userspaceReboot",
+                                            "text": I18n.tr("common.userspace-reboot")
+                                          },
+                                          {
+                                            "id": "rebootToUefi",
+                                            "text": I18n.tr("common.reboot-to-uefi")
+                                          },
+                                          {
+                                            "id": "logout",
+                                            "text": I18n.tr("common.logout")
+                                          },
+                                          {
+                                            "id": "shutdown",
+                                            "text": I18n.tr("common.shutdown")
+                                          }
+                                        ]
+                                      })
+  readonly property var entriesModel: OfferedRows.shown(Settings.data.sessionMenu.powerOptions, entriesList)
 
-  function saveEntries() {
-    var toSave = [];
-    var enabledNumber = 1;
-
-    for (var i = 0; i < entriesModel.length; i++) {
-      var keybind = entriesModel[i].keybind || "";
-
-      if (entriesModel[i].enabled) {
-        // For enabled entries with numeric or empty keybinds, assign sequential number
-        if (keybind === "" || /^\d+$/.test(keybind)) {
-          keybind = String(enabledNumber);
-        }
-        enabledNumber++;
-      } else {
-        // For disabled entries with numeric keybinds, clear them
-        if (/^\d+$/.test(keybind)) {
-          keybind = "";
-        }
-      }
-
-      toSave.push({
-                    "action": entriesModel[i].id,
-                    "enabled": entriesModel[i].enabled,
-                    "countdownEnabled": entriesModel[i].countdownEnabled !== undefined ? entriesModel[i].countdownEnabled : true,
-                    "command": entriesModel[i].command || "",
-                    "keybind": keybind
-                  });
-    }
-
-    // Update local model with renumbered keybinds
-    var newModel = [];
-    for (var i = 0; i < entriesModel.length; i++) {
-      newModel.push(Object.assign({}, entriesModel[i], {
-                                    "keybind": toSave[i].keybind
-                                  }));
-    }
-    entriesModel = newModel;
-
-    Settings.data.sessionMenu.powerOptions = toSave;
+  function entriesEditor() {
+    return Settings.createRecordListEditor(["sessionMenu", "powerOptions"], []);
   }
 
-  function updateEntry(idx, properties) {
-    var newModel = entriesModel.slice();
-    newModel[idx] = Object.assign({}, newModel[idx], properties);
-    entriesModel = newModel;
-    saveEntries();
+  function entryRefused(code) {
+    Logger.w("SessionMenuTab", "Entry change refused", code);
+  }
+
+  function changeEntry(entry, properties) {
+    return OfferedRows.change(entriesEditor(), entriesList, entry, properties, entryRefused);
+  }
+
+  function toggleEntry(idx, field) {
+    return OfferedRows.toggle(entriesEditor(), entriesList, entriesModel[idx], field, entryRefused);
   }
 
   function reorderEntries(fromIndex, toIndex) {
-    var newModel = entriesModel.slice();
-    var item = newModel.splice(fromIndex, 1)[0];
-    newModel.splice(toIndex, 0, item);
-    entriesModel = newModel;
-    saveEntries();
+    return OfferedRows.reorder(entriesEditor(), entriesList, entriesModel, fromIndex, toIndex, entryRefused);
   }
 
   Component.onDestruction: {
@@ -146,7 +106,8 @@ ColumnLayout {
       }
 
       var dialog = component.createObject(Overlay.overlay, {
-                                            "entryIndex": index,
+                                            // Where the entry is saved, also after another change moved it
+                                            "entryIndex": Qt.binding(() => OfferedRows.position(Settings.data.sessionMenu.powerOptions, root.entriesList, entry)),
                                             "feedback": root.feedback,
                                             "entryData": entry,
                                             "entryId": entry.id,
@@ -156,7 +117,7 @@ ColumnLayout {
       if (dialog) {
         root._activeDialog = dialog;
         dialog.updateEntryProperties.connect((idx, properties) => {
-          root.updateEntry(idx, properties);
+          root.changeEntry(entry, properties);
         });
         dialog.closed.connect(() => {
           if (root._activeDialog === dialog) {
@@ -185,57 +146,18 @@ ColumnLayout {
     }
   }
 
-  Component.onCompleted: {
-    entriesModel = [];
-
-    // Add the entries available in settings
-    for (var i = 0; i < Settings.data.sessionMenu.powerOptions.length; i++) {
-      const settingEntry = Settings.data.sessionMenu.powerOptions[i];
-
-      for (var j = 0; j < entriesDefault.length; j++) {
-        if (settingEntry.action === entriesDefault[j].id) {
-          var entry = entriesDefault[j];
-          entry.enabled = settingEntry.enabled;
-          // Default countdownEnabled to true for backward compatibility
-          entry.countdownEnabled = settingEntry.countdownEnabled !== undefined ? settingEntry.countdownEnabled : true;
-          // Load custom command if defined
-          entry.command = settingEntry.command || "";
-          entry.keybind = settingEntry.keybind || "";
-          entriesModel.push(entry);
-        }
-      }
-    }
-
-    // Add any missing entries from default
-    for (var i = 0; i < entriesDefault.length; i++) {
-      var found = false;
-      for (var j = 0; j < entriesModel.length; j++) {
-        if (entriesModel[j].id === entriesDefault[i].id) {
-          found = true;
-          break;
-        }
-      }
-
-      if (!found) {
-        var entry = entriesDefault[i];
-        // Default countdownEnabled to true for new entries
-        entry.countdownEnabled = true;
-        // Default command to empty string for new entries
-        entry.command = "";
-        entry.keybind = "";
-        entriesModel.push(entry);
-      }
-    }
-
-    saveEntries();
-  }
+  property int activeIndex: 0
 
   NTabBar {
     id: subTabBar
     Layout.fillWidth: true
     Layout.bottomMargin: Style.marginM
     distributeEvenly: true
-    currentIndex: tabView.currentIndex
+    currentIndex: root.activeIndex
+    requestIndexChange: (index, options) => {
+      tabView.prepareIndex(index, options);
+      root.activeIndex = index;
+    }
 
     NTabButton {
       text: I18n.tr("common.general")
@@ -256,13 +178,13 @@ ColumnLayout {
 
   NTabView {
     id: tabView
-    currentIndex: subTabBar.currentIndex
+    currentIndex: root.activeIndex
 
     GeneralSubTab {}
     ActionsSubTab {
       feedback: root.feedback
       entriesModel: root.entriesModel
-      updateEntry: root.updateEntry
+      toggleEntry: root.toggleEntry
       reorderEntries: root.reorderEntries
       openEntrySettingsDialog: root.openEntrySettingsDialog
     }

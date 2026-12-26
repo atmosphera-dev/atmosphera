@@ -67,7 +67,7 @@ ColumnLayout {
   NColorChoice {
     label: I18n.tr("common.select-color")
     currentKey: valueTextColor
-    onSelected: key => {
+    requestKey: key => {
       valueTextColor = key;
       saveSettings({
                      textColor: valueTextColor

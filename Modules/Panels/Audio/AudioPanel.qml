@@ -93,7 +93,7 @@ SmartPanel {
             margins: Style.marginS
             currentIndex: panelContent.currentTabIndex
             distributeEvenly: true
-            onCurrentIndexChanged: panelContent.currentTabIndex = currentIndex
+            requestIndexChange: index => panelContent.currentTabIndex = index
 
             NTabButton {
               text: I18n.tr("common.volumes")

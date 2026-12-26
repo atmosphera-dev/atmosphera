@@ -11,6 +11,7 @@ from pathlib import Path
 import subprocess
 
 from locker_test_support import require_guest, run
+from nix_assembly_support import run_install_phase
 
 
 def main():
@@ -37,8 +38,7 @@ def main():
         # install-time symlink to the guest's installed binary for this check.
         stage = work / 'stage'
         phase = recipe['installPhase'].replace('/dependencies/quickshell/bin/qs', '/usr/bin/qs')
-        installed = run(['bash', '-eu', '-c', phase], cwd=recipe['src'],
-            env=dict(environment, out=str(stage)), timeout=90)
+        installed = run_install_phase(phase, recipe['src'], work / 'unpacked', stage, environment)
         (work / 'install-output.txt').write_text(installed.stdout + installed.stderr)
         configs = stage / 'etc/xdg/quickshell'
         assert (configs / 'atmosphera').resolve() == stage / 'share/atmosphera'

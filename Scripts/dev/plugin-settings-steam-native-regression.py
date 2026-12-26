@@ -14,6 +14,7 @@ import shutil
 import time
 
 from guest_profile import activate_profile, profile_argument
+from plugin_control_scopes import control_outcome
 
 spec=importlib.util.spec_from_file_location('steam',Path(__file__).with_name('plugin-settings-steam-regression.py'))
 steam=importlib.util.module_from_spec(spec);spec.loader.exec_module(steam)
@@ -28,9 +29,9 @@ def hashes(case):
 def run(args,profile,scope):
     case,out=args.work_root/scope,args.output/scope;case.mkdir();out.mkdir();(out/'persisted').mkdir()
     install=case/'install';shutil.copytree(args.source,install,copy_function=link_or_copy,ignore=shutil.ignore_patterns('.git','.envrc','__pycache__'))
-    steam.seed(case,args.original_plugins or args.plugins)
+    steam.seed(case,args.original_plugins or args.plugins);installed=runner.select_fixture_version(case/'config/plugins/hyprland-steam-overlay')
     if args.omit_origin:
-        bar=case/'config/plugins/hyprland-steam-overlay/BarWidget.qml'
+        bar=installed/'BarWidget.qml'
         original=bar.read_text();assert original.count('toggleOverlay(pluginApi.settingsContext)')==2
         bar.write_text(original.replace('toggleOverlay(pluginApi.settingsContext)','toggleOverlay()'))
     shared=dict(gapSize=15,opaque='shared',friendsWidth=220,mainWidth=1200,chatWidth=400)
@@ -46,12 +47,12 @@ def run(args,profile,scope):
     runner.write_json(case/'config/settings/bar.json',bar)
     product=(args.original_plugins or args.plugins)/'hyprland-steam-overlay'
     runner.write_json(out/'sources.json',{str(p.relative_to(product)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(product.rglob('*')) if p.is_file()})
-    env=dict(PHA_STEAM_CASE=str(case),PHA_STEAM_SCOPE=scope,PHA_STEAM_OUTPUT=str(out),PHA_STEAM_DISK=str(args.source/'Scripts/dev/fixtures/plugin-settings-query-disk.py'),PHA_STEAM_ORIGINAL='1' if args.original_plugins else '0',PHA_STEAM_LUA='0',HOME=str(case/'home'),PATH=str(case/'bin')+':'+os.environ['PATH'])
-    rejected=False
-    modes=[('edit','')] if args.original_plugins or args.omit_origin else [('edit',''),('cold','edited'),('reset',''),('cold','reset'),('follow',''),('cold','following')]
+    env=dict(PHA_PLUGIN_DIRECTORY=str(installed),PHA_STEAM_CASE=str(case),PHA_STEAM_SCOPE=scope,PHA_STEAM_OUTPUT=str(out),PHA_STEAM_DISK=str(args.source/'Scripts/dev/fixtures/plugin-settings-query-disk.py'),PHA_STEAM_ORIGINAL='1' if args.original_plugins else '0',PHA_STEAM_LUA='0',HOME=str(case/'home'),PATH=str(case/'bin')+':'+os.environ['PATH'])
+    controlled=bool(args.original_plugins or args.omit_origin);rejected=False;outcome='PASS'
+    modes=[('edit','')] if controlled else [('edit',''),('cold','edited'),('reset',''),('cold','reset'),('follow',''),('cold','following')]
     for mode,boundary in modes:
         part=out/(mode+('-'+boundary if boundary else ''));part.mkdir();before=hashes(case)
-        text=runner.run_fixture(profile,install,case,part,args.source/'Scripts/dev/fixtures/plugin-settings-steam-native.qml',extra_env=dict(env,PHA_STEAM_MODE=mode,PHA_STEAM_BOUNDARY=boundary),extra_lint=tuple(sorted((case/'config/plugins/hyprland-steam-overlay').glob('*.qml'))),timeout=120)
+        text=runner.run_fixture(profile,install,case,part,args.source/'Scripts/dev/fixtures/plugin-settings-steam-native.qml',extra_env=dict(env,PHA_STEAM_MODE=mode,PHA_STEAM_BOUNDARY=boundary),extra_lint=tuple(sorted(installed.glob('*.qml'))),timeout=120)
         if 'STEAM_NATIVE: PASS '+scope+' '+mode+' '+boundary not in text:raise RuntimeError('incomplete Steam native case')
         if any(word in text for word in ('TypeError:','ReferenceError:','SyntaxError:','Binding loop detected')):raise RuntimeError('Steam native diagnostic')
         after=hashes(case);runner.write_json(part/'configuration-hashes.json',dict(before=before,after=after,nonpublishing=before==after))
@@ -64,12 +65,14 @@ def run(args,profile,scope):
         last=int(text.split('STEAM_NATIVE_ENDPOINT_OFFSET ')[1].splitlines()[0])
         try:geometry=steam.check_geometry(rows[last:],values)
         except AssertionError as error:
-            if not (args.original_plugins or args.omit_origin) or 'selected geometry reaches actual compositor argv' not in str(error):raise
+            if not controlled or 'selected geometry reaches actual compositor argv' not in str(error):raise
             rejected=True;geometry=dict(status='REJECTED',assertion=str(error))
         runner.write_json(part/'geometry.json',geometry)
-        if args.original_plugins or args.omit_origin:
+        if args.omit_origin:outcome=control_outcome(scope,rejected)
+        elif args.original_plugins:
             if not rejected:raise RuntimeError('wrong Steam origin escaped actual argv')
-    wanted=['initial','discarded','edited'] if rejected else list(expected)
+            outcome='REJECTED'
+    wanted=['initial','discarded','edited'] if controlled else list(expected)
     for boundary in wanted:
         if json.loads((out/'persisted'/(boundary+'.json')).read_text())!=dict(status='PASS',values=expected[boundary]):raise RuntimeError('complete Steam native documents differ')
     shutil.copy2(case/'requests.jsonl',out/'requests.jsonl')
@@ -83,7 +86,7 @@ def run(args,profile,scope):
         if not live:break
         time.sleep(.02)
     if live:raise RuntimeError('live native Steam endpoints '+repr(live))
-    stage_receipt(out/'result.json',dict(status='PASS',scope=scope,kind='original-native-red' if args.original_plugins else 'omitted-origin-control' if args.omit_origin else 'native',completeNativeBoundaries=wanted,nonpublishingColdReaders=[] if rejected else ['edited','reset','following'],endpointRows=len(rows),allEndpointIdentitiesAbsent=True,physicalProof=False))
+    stage_receipt(out/'result.json',dict(status='PASS',scope=scope,kind='original-native-red' if args.original_plugins else 'omitted-origin-control' if args.omit_origin else 'native',outcome=outcome,completeNativeBoundaries=wanted,nonpublishingColdReaders=[] if controlled else ['edited','reset','following'],endpointRows=len(rows),allEndpointIdentitiesAbsent=True,physicalProof=False))
     runner.remove_completed_installs(case,out)
 
 

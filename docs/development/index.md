@@ -6,28 +6,18 @@
 
 ### Arch Linux
 
-```sh
-sudo pacman -S quickshell qt6-multimedia brightnessctl python wlr-randr
-```
+The packages, with their minimum versions, are in step 1 of the
+[manual install](../../README.md#manual-install-from-source); niri and mangowc
+also need their IPC module from step 2 or 3. `packaging/aur/metadata.sh` is the
+list the AUR packages use, optional features included.
 
-Install the AUR libraries listed in the root README's
-[manual install section](../../README.md#manual-install-from-source).
-
-Optional runtime:
-
-```sh
-sudo pacman -S cliphist wlsunset power-profiles-daemon ddcutil wtype
-```
-
-ImvQml (`qt6-imvqml`) decodes images in its own helper process, with no
-ImageMagick or FFmpeg fallback; failures show their reason. Animated images
-keep playing in quick look, and video playback uses Qt Multimedia. Video
-thumbnails also come from ImvQml, whose video frames use libmpv (see
-[image sources](image-sources.md)). ImageMagick and FFmpeg are only needed
-by the regression scripts in `Scripts/dev`, not for shell image decoding.
-Optional `qt6-webengine` provides PDF preview in the file chooser; without
-QtPdf, PDFs show file information. The Nix package's `pdfPreviewSupport`
-option adds `qt6.qtwebengine` for PDF previews.
+`qt6-imvqml` decodes images and video thumbnails; the shell uses neither Qt's
+image plugins nor ImageMagick or FFmpeg for that (see [image-sources.md](image-sources.md)). The
+image tests do need `imagemagick` and `ffmpeg`, to make their fixtures.
+Optional `qt6-webengine` provides PDF preview in the file chooser; without it,
+PDFs show file information. In Nix that is the package's `pdfPreviewSupport`.
+`wlopm` is optional too. On Labwc and other compositors that are only supported
+through generic Wayland protocols, it turns the screens off and on.
 
 ### Nix
 
@@ -47,36 +37,20 @@ No packages available yet — use Nix or build from source.
 
 ## Build
 
-The shell is QML-based and does not need compilation. Install the engine (`quickshell`) as a dependency.
+The shell is QML and needs no compilation.
 
 ## Install
 
-### From source (user install)
+### From source
 
-```sh
-mkdir -p ~/.config/quickshell/atmosphera
-cp -r . ~/.config/quickshell/atmosphera/
-```
+Follow step 4 of the [manual install](../../README.md#manual-install-from-source).
+Copying the tree alone is not enough: the lock screens and the settings query
+are separate Quickshell configurations that
+`Scripts/bash/install-locker-configs` and `Scripts/bash/install-settings-query`
+assemble, and the units, portal and policy files have places of their own.
 
-Then install the CLI dispatcher to your PATH:
-
-```sh
-./install/install_scripts.sh
-```
-
-This places `atmosphera` in `~/.local/bin/`. The shell itself is launched
-with `qs -c atmosphera`, but all helper commands (lock, settings, bindings,
-alerts, IPC, etc.) are reached through `atmosphera <subcommand>`.
-
-Then run `qs -c atmosphera`.
-
-### System-wide (manual)
-
-```sh
-sudo mkdir -p /etc/xdg/quickshell/atmosphera
-sudo cp -r . /etc/xdg/quickshell/atmosphera/
-sudo ./install/install_scripts.sh /usr/local/bin
-```
+`./install/install_scripts.sh` only links the CLI dispatcher of this checkout
+into `~/.local/bin/`, or into the directory you name.
 
 ### Nix
 

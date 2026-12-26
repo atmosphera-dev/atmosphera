@@ -188,6 +188,51 @@ function keyMapFor(plan, currentHash) {
     return map;
 }
 
+// The key map of an earlier v5 run whose references were not saved, followed by
+// this run's map: an earlier target that moved again leads to its new key.
+function mergeKeyMaps(earlier, next) {
+    var map = {};
+    for (var from in earlier)
+        map[from] = has(next, earlier[from]) ? next[earlier[from]] : earlier[from];
+    return Object.assign(map, next);
+}
+
+// The pending key map file: old key -> current key. Null when it holds no map.
+function parseKeyMap(text) {
+    try {
+        const value = JSON.parse(text);
+        return value !== null && typeof value === "object" && !Array.isArray(value)
+                && Object.keys(value).every(key => typeof value[key] === "string") ? value : null;
+    } catch (error) {
+        return null;
+    }
+}
+
+// Where the old keys of a pending map lead in the states there are now. Another
+// shell can have moved a built-in again, or removed it: then its key is missing.
+// An old key that is a plugin itself needs no change.
+function currentKeyMap(keyMap, states, currentHash) {
+    const map = {};
+    const missing = [];
+    const installed = key => has(states, key) && states[key].uninstalled !== true;
+    for (const from of Object.keys(keyMap)) {
+        if (installed(from))
+            continue;
+        const id = bareId(keyMap[from]);
+        const moved = Object.keys(states).filter(key => bareId(key) === id && isBuiltinSourced(key, states[key]) && installed(key));
+        const target = [keyMap[from], currentHash + ":" + id].find(installed) ?? (moved.length === 1 ? moved[0] : null);
+        if (target === null)
+            missing.push(from);
+        else
+            map[from] = target;
+    }
+    return { map: map, missing: missing };
+}
+
+function referencesKey(refs, key) {
+    return Object.values(rewriteSettingsReferences(refs, { [key]: key }).touched).includes(true);
+}
+
 // Rewrites the id of one placement entry ("plugin:<key>") when <key> is in the
 // map. Returns the new entry, or null when the entry is not affected. Every
 // other property of the entry (instanceSettings, position, ...) is kept.

@@ -214,7 +214,7 @@ ColumnLayout {
     noneColor: AtmoColor.mSurfaceVariant
     noneOnColor: AtmoColor.mOnSurfaceVariant
     currentKey: Settings.data.bar.capsuleColorKey
-    onSelected: key => Settings.data.bar.capsuleColorKey = key
+    requestKey: key => Settings.data.bar.capsuleColorKey = key
   }
 
   NValueSlider {
@@ -320,7 +320,7 @@ ColumnLayout {
       suffix: "px"
       value: Settings.data.bar.marginVertical
       defaultValue: Settings.getDefaultValue("bar.marginVertical")
-      onValueChanged: Settings.data.bar.marginVertical = value
+      requestValue: value => Settings.data.bar.marginVertical = value
     }
 
     NSpinBox {
@@ -331,7 +331,7 @@ ColumnLayout {
       suffix: "px"
       value: Settings.data.bar.marginHorizontal
       defaultValue: Settings.getDefaultValue("bar.marginHorizontal")
-      onValueChanged: Settings.data.bar.marginHorizontal = value
+      requestValue: value => Settings.data.bar.marginHorizontal = value
     }
   }
 

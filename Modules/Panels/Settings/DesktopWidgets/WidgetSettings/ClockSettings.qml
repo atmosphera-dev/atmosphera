@@ -102,7 +102,7 @@ ColumnLayout {
     label: I18n.tr("common.select-color")
     description: I18n.tr("common.select-color-description")
     currentKey: valueClockColor
-    onSelected: key => {
+    requestKey: key => {
       valueClockColor = key;
       saveSettings({
                      clockColor: valueClockColor

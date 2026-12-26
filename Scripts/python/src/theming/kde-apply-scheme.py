@@ -37,9 +37,14 @@ try:
     from jeepney.io.blocking import open_dbus_connection
 
     kgs = DBusAddress('/KGlobalSettings', interface='org.kde.KGlobalSettings')
-    with open_dbus_connection(bus='SESSION') as sbus:
-        msg = new_signal(kgs, 'notifyChange', 'ii', (0, 0))
-        reply = sbus.send(msg)
+    try:
+        sbus = open_dbus_connection(bus='SESSION')
+    except (KeyError, OSError) as error:
+        # Without a session bus no application is there to be notified.
+        print(f'No KDE application notified: {error!r}', file=sys.stderr)
+    else:
+        with sbus:
+            sbus.send(new_signal(kgs, 'notifyChange', 'ii', (0, 0)))
 except ModuleNotFoundError:
     from subprocess import run
     run((

@@ -9,6 +9,7 @@ import socket
 import statistics
 import time
 
+from behavior_verdicts import scroll_behaves
 from filechooser_isolation import enter, input_command, checked
 from filechooser_profile import current_profile, exact_source, profile_argument
 from fixture_receipts import case_verdict, receipt_run, stage_progress, stage_receipt
@@ -128,8 +129,7 @@ def main():
                         "scrollGuiCpuExtraMaxMs": max(0, max(cpu_frames, default=0) - statistics.median(idle_cpu)),
                         "idleFrames": idle_frames,
                         "reusesDelegates": last["reused"], "hiddenUnloaded": last["hiddenCount"] == 0}
-                case["passed"] = bool(case["moved"] and case["direct"] and case["noTrailingAnimation"] and case["reusesDelegates"]
-                                      and case["hiddenUnloaded"] and case["scrollGuiCpuExtraMaxMs"] <= 16)
+                case["passed"] = scroll_behaves(case)
                 cases.append(case)
                 stage_progress(output / "scroll-result.json", cases)
     result = case_verdict(cases, ("grid/wheel", "grid/finger", "list/wheel", "list/finger"))
