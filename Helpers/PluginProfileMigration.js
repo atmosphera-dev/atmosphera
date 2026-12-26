@@ -188,6 +188,21 @@ function keyMapFor(plan, currentHash) {
     return map;
 }
 
+// The key map of an earlier v5 run whose references were not saved, followed by
+// this run's map: an earlier target that moved again leads to its new key.
+function mergeKeyMaps(earlier, next) {
+    var map = {};
+    for (var from in earlier)
+        map[from] = has(next, earlier[from]) ? next[earlier[from]] : earlier[from];
+    return Object.assign(map, next);
+}
+
+// A pending key map as stored in plugins.json: old key -> current key.
+function isKeyMap(value) {
+    return value !== null && typeof value === "object" && !Array.isArray(value)
+            && Object.keys(value).every(key => typeof value[key] === "string");
+}
+
 // Rewrites the id of one placement entry ("plugin:<key>") when <key> is in the
 // map. Returns the new entry, or null when the entry is not affected. Every
 // other property of the entry (instanceSettings, position, ...) is kept.

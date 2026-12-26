@@ -556,6 +556,58 @@ def build_settings_refs(ctx, prof):
                   input_plugins=raw, extra=settings_extra)
 
 
+def run_unsaved_references(ctx, prof):
+    """Fixture 7: one settings file can't be written during the migration. The old-to-new keys must outlive
+    that start, and the next one must finish the rewrite."""
+    res = []
+    exp = build_settings_refs(ctx, prof)
+    bar = prof / 'config/settings/bar.json'
+    before = bar.read_bytes()
+    blocked = prof / 'blocked'
+    blocked.mkdir()
+    bar.rename(blocked / 'bar.json')
+    bar.symlink_to(blocked / 'bar.json')
+    blocked.chmod(0o555)
+    try:
+        start1 = cold_start(ctx, prof, 'start1')
+        snap1 = snapshot(ctx, prof, 'start1')
+    finally:
+        blocked.chmod(0o755)
+    check(res, 'start 1 ran the full %d s (exit 124)' % START_SECONDS, start1['rc'] == 124, 'exit %s' % start1['rc'])
+    check(res, 'start 1 could not save the bar', bar.read_bytes() == before, 'the fault did not hold')
+    kept = json.loads(snap1['small']['plugins.json'])
+    moved = {'builtin:' + i: ctx.H + ':' + i for i in ('atmosphera-icons', 'demo-custom-lockscreen')}
+    check(res, 'start 1 leaves the migration pending', kept.get('version') == 4, kept.get('version'))
+    check(res, 'start 1 keeps the old-to-new keys', kept.get('pendingKeyMap') == moved, kept.get('pendingKeyMap'))
+    start2 = cold_start(ctx, prof, 'start2')
+    snap2 = snapshot(ctx, prof, 'start2')
+    # The first start already did and logged the file moves.
+    exp['log_has'] = common_log(ctx)
+    check_first_start(ctx, exp, start2, snap2, res, 'start 2')
+    done = json.loads(snap2['small']['plugins.json'])
+    check(res, 'start 2 drops the old-to-new keys', 'pendingKeyMap' not in done, done.get('pendingKeyMap'))
+    return res
+
+
+def run_unsaved_registry(ctx, prof):
+    """Fixture 8: everything was migrated, but the last write of plugins.json never landed. Repeating the
+    migration must change nothing else."""
+    res = []
+    exp = build_settings_refs(ctx, prof)
+    start1 = cold_start(ctx, prof, 'start1')
+    snap1 = snapshot(ctx, prof, 'start1')
+    check_first_start(ctx, exp, start1, snap1, res, 'start 1')
+    (prof / 'config/plugins.json').write_bytes(exp['input_plugins'])
+    shutil.rmtree(prof / 'config/backups')
+    start2 = cold_start(ctx, prof, 'start2')
+    snap2 = snapshot(ctx, prof, 'start2')
+    check_first_start(ctx, exp, start2, snap2, res, 'start 2')
+    changed = sorted(k for k in set(snap1['small']) | set(snap2['small'])
+                     if snap1['small'].get(k) != snap2['small'].get(k))
+    check(res, 'the repeated migration ends with the same files', not changed, changed)
+    return res
+
+
 def build_fresh(ctx, prof):
     """Fixtures 5 and 6: no profile; seed all four shipped built-ins at the current version."""
     ctx.reg_trees = {}
@@ -599,6 +651,13 @@ def run_fresh_content_refresh(ctx, prof):
     return res
 
 
+CUSTOM_RUNS = {
+    '6-content-refresh': run_fresh_content_refresh,
+    '7-unsaved-references': run_unsaved_references,
+    '8-unsaved-registry': run_unsaved_registry,
+}
+
+
 def build_fixtures():
     return [
         ('1-user-shaped-v4', build_user_shaped),
@@ -607,6 +666,8 @@ def build_fixtures():
         ('4-settings-references', build_settings_refs),
         ('5-fresh', build_fresh),
         ('6-content-refresh', None),
+        ('7-unsaved-references', None),
+        ('8-unsaved-registry', None),
     ]
 
 
@@ -645,9 +706,9 @@ def main():
     for name, build in build_fixtures():
         res = []
         try:
-            if name.startswith('6-'):
+            if name in CUSTOM_RUNS:
                 setup_profile(ctx, name)
-                res = run_fresh_content_refresh(ctx, ctx.runtime_profile)
+                res = CUSTOM_RUNS[name](ctx, ctx.runtime_profile)
             else:
                 setup_profile(ctx, name)
                 res = run_layout_fixture(ctx, name, build)

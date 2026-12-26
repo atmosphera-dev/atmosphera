@@ -58,6 +58,9 @@ Singleton {
   // then writes the loaded version, so an interrupted or failed migration is
   // not stamped as done and runs again on the next start.
   property bool _v5Pending: false
+  // Old key -> current key of a v5 migration whose references are not yet saved.
+  // plugins.json keeps it, because the states there already use the new keys.
+  property var _v5KeyMap: ({})
   // Same for the v6 Hot Corners import (see migrateV6).
   property bool _v6Pending: false
   // v7 installs the new Built-in wallpaper source before rewriting the paths
@@ -233,6 +236,8 @@ Singleton {
       };
       if (root._preservedWallpaperPacks.length)
         profile.preservedWallpaperPacks = root._preservedWallpaperPacks;
+      if (root._v5Pending && Object.keys(root._v5KeyMap).length)
+        profile.pendingKeyMap = root._v5KeyMap;
       const snapshot = JSON.stringify(profile, null, 2) + "\n";
       if (snapshot !== pluginsFileView.text()) {
         _registryWriting = true;
@@ -274,6 +279,8 @@ Singleton {
     if (!object(data) || (data.version !== undefined && (!Number.isInteger(data.version) || data.version < 0)))
       return false;
     if (data.preservedWallpaperPacks !== undefined && (!Array.isArray(data.preservedWallpaperPacks) || !data.preservedWallpaperPacks.every(key => typeof key === "string")))
+      return false;
+    if (data.pendingKeyMap !== undefined && !PluginProfileMigration.isKeyMap(data.pendingKeyMap))
       return false;
     if (data.states !== undefined) {
       if (!object(data.states))
@@ -333,6 +340,7 @@ Singleton {
       root.pluginSources = migration.sources;
       root._loadedVersion = data.version === undefined ? root.currentVersion : data.version;
       root._v5Pending = root._loadedVersion < 5;
+      root._v5KeyMap = root._v5Pending ? data.pendingKeyMap ?? {} : {};
       root._v6Pending = root._loadedVersion < 6;
       root._v7Pending = root._loadedVersion < 7;
       root._preservedWallpaperPacks = data.preservedWallpaperPacks ?? [];
@@ -589,8 +597,9 @@ Singleton {
   // keys move to the current source hash, retired built-ins are removed, and
   // the placements and lock-screen reference that use them are rewritten.
   // Order: list inputs, plan, backup, folder and settings-file moves, then
-  // plugins.json, then settings references. A failed step stops the migration
-  // with _v5Pending still set, so the next start runs it again.
+  // settings references, then plugins.json. A failed step stops the migration
+  // with _v5Pending still set, so the next start runs it again. When only the
+  // references failed, plugins.json also keeps their key map for that run.
   function migrateV5(protectedKeys, done) {
     if (root._loadedVersion >= 5) {
       done();
@@ -642,7 +651,8 @@ Singleton {
                                                protectedKeys: protectedKeys
                                              });
     var sourcesChanged = JSON.stringify(plan.sources) !== JSON.stringify(root.pluginSources);
-    if (plan.rekeys.length === 0 && plan.removals.length === 0 && plan.dropped.length === 0 && plan.settingsFileMoves.length === 0 && !sourcesChanged) {
+    var planned = plan.rekeys.length !== 0 || plan.removals.length !== 0 || plan.dropped.length !== 0 || plan.settingsFileMoves.length !== 0 || sourcesChanged;
+    if (!planned && Object.keys(root._v5KeyMap).length === 0) {
       root._v5Pending = false;
       done();
       return;
@@ -656,7 +666,10 @@ Singleton {
         done();
         return;
       }
-      root._applyV5Migration(plan, currentHash, done);
+      if (planned)
+        root._applyV5Migration(plan, currentHash, done);
+      else
+        root._finishV5(done);
     });
   }
 
@@ -685,11 +698,24 @@ Singleton {
         }
         root.pluginStates = plan.states;
         root.pluginSources = plan.sources;
-        root._v5Pending = false;
-        root.save();
-        root._rewriteSettingsV5(plan, currentHash);
-        done();
+        root._v5KeyMap = PluginProfileMigration.mergeKeyMaps(root._v5KeyMap, PluginProfileMigration.keyMapFor(plan, currentHash));
+        root._finishV5(done);
       });
+    });
+  }
+
+  // The states use the current keys. The migration is over once the settings
+  // that name a moved key are saved too; until then the key map stays.
+  function _finishV5(done) {
+    root._rewriteSettingsV5(root._v5KeyMap, function (saved) {
+      if (saved) {
+        root._v5Pending = false;
+        root._v5KeyMap = {};
+      } else {
+        Logger.e("PluginRegistry", "v5 migration: saving the placement references failed; will retry next start");
+      }
+      root.save();
+      done();
     });
   }
 
@@ -724,7 +750,9 @@ Singleton {
 
   // Applies the plan's folder and settings-file moves. Rekeyed folders get a
   // fresh shipped copy (built in a temp dir, then renamed into place) before the
-  // old folder is removed. Every step is idempotent, so a repeat run is safe.
+  // old folder is removed. The old folder leaves its place in one rename, so it
+  // is either complete or gone. Once it is gone the new folder may hold the only
+  // copy of the settings, and a repeat run leaves that folder alone.
   function _moveV5Files(plan, done) {
     var pd = root.pluginsDir;
     var sd = Settings.configDir + "settings/plugins";
@@ -734,7 +762,10 @@ Singleton {
       var rk = plan.rekeys[r];
       var tmp = root._shq(pd + "/.migrating-" + rk.to);
       var dest = root._shq(pd + "/" + rk.to);
-      s += "rm -rf " + tmp + "\n";
+      var old = root._shq(pd + "/" + rk.from);
+      var aside = root._shq(pd + "/.migrated-" + rk.from);
+      s += "rm -rf " + tmp + " " + aside + "\n";
+      s += "if [ -e " + old + " ] || [ ! -e " + dest + " ]; then\n";
       s += "mkdir " + tmp + "\n";
       s += "cp -r " + root._shq(shipped + "/" + rk.id + "/.") + " " + tmp + "/\n";
       // Legacy in-dir settings: still read when settings/plugins/<key>.json is
@@ -742,7 +773,9 @@ Singleton {
       s += "if [ -f " + root._shq(pd + "/" + rk.from + "/settings.json") + " ]; then cp -a " + root._shq(pd + "/" + rk.from + "/settings.json") + " " + tmp + "/settings.json; fi\n";
       s += "rm -rf " + dest + "\n";
       s += "mv " + tmp + " " + dest + "\n";
-      s += "rm -rf " + root._shq(pd + "/" + rk.from) + "\n";
+      s += "if [ -e " + old + " ]; then mv " + old + " " + aside + "; fi\n";
+      s += "rm -rf " + aside + "\n";
+      s += "fi\n";
     }
     var gone = plan.removals.concat(plan.dropped);
     for (var g = 0; g < gone.length; g++)
@@ -763,10 +796,12 @@ Singleton {
   // Rewrites the placements and the lock-screen reference that name a rekeyed
   // or dropped key. Only the id changes; instance settings are kept. Settings
   // are written through Settings.data, and only groups that changed are assigned.
-  function _rewriteSettingsV5(plan, currentHash) {
-    var keyMap = PluginProfileMigration.keyMapFor(plan, currentHash);
-    if (Object.keys(keyMap).length === 0)
+  // done(true) once none of the references waits to be saved.
+  function _rewriteSettingsV5(keyMap, done) {
+    if (Object.keys(keyMap).length === 0) {
+      done(true);
       return;
+    }
 
     var sections = ["left", "center", "right"];
     var bar = Settings.data.bar.widgets;
@@ -786,35 +821,30 @@ Singleton {
                                                                 lockScreenPlugin: Settings.data.general.lockScreenPlugin
                                                               }, keyMap);
 
-    var paths = [];
     if (rw.touched.barWidgets) {
-      for (var i = 0; i < sections.length; i++) {
+      for (var i = 0; i < sections.length; i++)
         Settings.data.bar.widgets[sections[i]] = rw.barWidgets[sections[i]];
-        paths.push(["bar", "widgets", sections[i]]);
-      }
     }
-    if (rw.touched.screenOverrides) {
+    if (rw.touched.screenOverrides)
       Settings.data.bar.screenOverrides = rw.screenOverrides;
-      paths.push(["bar", "screenOverrides"]);
-    }
     if (rw.touched.controlCenterShortcuts) {
       Settings.data.controlCenter.shortcuts.left = rw.controlCenterShortcuts.left;
       Settings.data.controlCenter.shortcuts.right = rw.controlCenterShortcuts.right;
-      paths.push(["controlCenter", "shortcuts", "left"], ["controlCenter", "shortcuts", "right"]);
     }
-    if (rw.touched.monitorWidgets) {
+    if (rw.touched.monitorWidgets)
       Settings.data.desktopWidgets.monitorWidgets = rw.monitorWidgets;
-      paths.push(["desktopWidgets", "monitorWidgets"]);
-    }
-    if (rw.touched.lockScreenPlugin) {
+    if (rw.touched.lockScreenPlugin)
       Settings.data.general.lockScreenPlugin = rw.lockScreenPlugin;
-      paths.push(["general", "lockScreenPlugin"]);
-    }
 
-    if (rw.touched.barWidgets || rw.touched.screenOverrides || rw.touched.controlCenterShortcuts || rw.touched.monitorWidgets || rw.touched.lockScreenPlugin) {
+    if (rw.touched.barWidgets || rw.touched.screenOverrides || rw.touched.controlCenterShortcuts || rw.touched.monitorWidgets || rw.touched.lockScreenPlugin)
       Logger.i("PluginRegistry", "v5 migration: rewrote placement references to rekeyed plugins");
-      Settings.saveSelected(paths);
-    }
+    // Every reference group, not only what this run rewrote: after a failed save
+    // a reload finds the references already current but still unsaved.
+    var paths = sections.map(section => ["bar", "widgets", section]);
+    paths.push(["bar", "screenOverrides"], ["controlCenter", "shortcuts", "left"], ["controlCenter", "shortcuts", "right"], ["desktopWidgets", "monitorWidgets"], ["general", "lockScreenPlugin"]);
+    Settings.saveSelected(paths, function (result) {
+      done(result.status === "saved" || result.status === "nothing_to_save");
+    });
   }
 
   // v6 (planned by PluginProfileMigration.planV6): Hot Corners is built into the

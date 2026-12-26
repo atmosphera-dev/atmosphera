@@ -208,6 +208,14 @@ def expected_cases(hashes):
         "preserve": ["123abc:atmosphera-wallpapers", "builtin:atmosphera-wallpapers", f"{reg}:atmosphera-wallpapers"],
         "local": {"enabled": True, "sourceUrl": "file:///home/tester/collection/builtin/plugins"},
     }
+    key_map = {f"builtin:{name}": f"{cur}:{name}" for name in ("clock", "launcher", "noctalia-icons")}
+    cases["merged-key-maps"] = {
+        "firstRun": key_map,
+        "repeat": key_map,
+        "movedAgain": {"builtin:clock": "bbbbbb:clock", "builtin:launcher": "aaaaaa:launcher",
+                       "aaaaaa:clock": "bbbbbb:clock"},
+    }
+    cases["stored-key-map"] = {"answers": [True, True, False, False, False, False]}
     return cases
 
 

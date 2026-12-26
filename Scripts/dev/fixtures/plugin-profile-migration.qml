@@ -499,6 +499,27 @@ Item {
            local: earlier.states[local]
          });
 
+    // A run that repeats after its references were not saved.
+    emit("merged-key-maps", {
+           firstRun: PluginProfileMigration.mergeKeyMaps({}, refKeyMap),
+           repeat: PluginProfileMigration.mergeKeyMaps(refKeyMap, {}),
+           movedAgain: PluginProfileMigration.mergeKeyMaps({
+                                                             "builtin:clock": "aaaaaa:clock",
+                                                             "builtin:launcher": "aaaaaa:launcher"
+                                                           }, {
+                                                             "aaaaaa:clock": "bbbbbb:clock"
+                                                           })
+         });
+    emit("stored-key-map", {
+           answers: [
+             {},
+             refKeyMap, null, [], "builtin:clock",
+             {
+               "builtin:clock": 1
+             }
+           ].map(value => PluginProfileMigration.isKeyMap(value))
+         });
+
     console.log("PLUGIN_PROFILE_MIGRATION_DONE");
     finish.start();
   }
