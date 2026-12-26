@@ -520,7 +520,7 @@ ColumnLayout {
         from: 0
         to: 100
         value: valueMaxTextLengthHorizontal
-        onValueModified: {
+        requestValue: value => {
           valueMaxTextLengthHorizontal = value;
           saveTextLength();
         }
@@ -534,7 +534,7 @@ ColumnLayout {
         from: 0
         to: 100
         value: valueMaxTextLengthVertical
-        onValueModified: {
+        requestValue: value => {
           valueMaxTextLengthVertical = value;
           saveTextLength();
         }

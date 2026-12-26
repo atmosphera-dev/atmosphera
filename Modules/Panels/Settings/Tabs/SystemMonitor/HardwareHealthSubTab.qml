@@ -39,7 +39,7 @@ ColumnLayout {
     suffix: "°C"
     enabled: Settings.data.hardwareHealth.thermalWarnings
     visible: enabled
-    onValueChanged: Settings.data.hardwareHealth.warnOffsetC = value
+    requestValue: value => Settings.data.hardwareHealth.warnOffsetC = value
   }
 
   NToggle {

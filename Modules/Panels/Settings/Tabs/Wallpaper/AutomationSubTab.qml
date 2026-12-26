@@ -53,7 +53,7 @@ ColumnLayout {
       suffix: "m"
       value: Math.round(Settings.data.wallpaper.randomIntervalSec / 60)
       defaultValue: Settings.getDefaultValue("wallpaper.randomIntervalSec") !== undefined ? Math.round(Settings.getDefaultValue("wallpaper.randomIntervalSec") / 60) : undefined
-      onValueChanged: {
+      requestValue: value => {
         let newSec = value * 60;
         if (newSec !== Settings.data.wallpaper.randomIntervalSec) {
           Settings.data.wallpaper.randomIntervalSec = newSec;

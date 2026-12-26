@@ -207,19 +207,13 @@ Popup {
               }
 
               NSpinBox {
-                id: redSpinBox
                 from: 0
                 to: 255
-
-                onValueChanged: {
+                value: Math.round(root.selectedColor.r * 255)
+                requestValue: value => {
                   if (!selectedSlider.pressed && !fieldMouse.pressed && !hexInput.activeFocus && value !== Math.round(root.selectedColor.r * 255)) {
                     root.selectedColor = Qt.rgba(value / 255, root.selectedColor.g, root.selectedColor.b, 1);
                   }
-                }
-                Binding {
-                  target: redSpinBox
-                  property: "value"
-                  value: Math.round(root.selectedColor.r * 255)
                 }
               }
             }
@@ -238,19 +232,13 @@ Popup {
               }
 
               NSpinBox {
-                id: greenSpinBox
                 from: 0
                 to: 255
-
-                onValueChanged: {
+                value: Math.round(root.selectedColor.g * 255)
+                requestValue: value => {
                   if (!selectedSlider.pressed && !fieldMouse.pressed && !hexInput.activeFocus && value !== Math.round(root.selectedColor.g * 255)) {
                     root.selectedColor = Qt.rgba(root.selectedColor.r, value / 255, root.selectedColor.b, 1);
                   }
-                }
-                Binding {
-                  target: greenSpinBox
-                  property: "value"
-                  value: Math.round(root.selectedColor.g * 255)
                 }
               }
             }
@@ -269,19 +257,13 @@ Popup {
               }
 
               NSpinBox {
-                id: blueSpinBox
                 from: 0
                 to: 255
-
-                onValueChanged: {
+                value: Math.round(root.selectedColor.b * 255)
+                requestValue: value => {
                   if (!selectedSlider.pressed && !fieldMouse.pressed && !hexInput.activeFocus && value !== Math.round(root.selectedColor.b * 255)) {
                     root.selectedColor = Qt.rgba(root.selectedColor.r, root.selectedColor.g, value / 255, 1);
                   }
-                }
-                Binding {
-                  target: blueSpinBox
-                  property: "value"
-                  value: Math.round(root.selectedColor.b * 255)
                 }
               }
             }
@@ -307,22 +289,15 @@ Popup {
               }
 
               NSpinBox {
-                id: hueSpinBox
                 from: 0
                 to: 360
-
-                onValueChanged: {
+                value: Math.round(root.displayHue * 360)
+                requestValue: value => {
                   if (!selectedSlider.pressed && !fieldMouse.pressed && !hexInput.activeFocus && value !== Math.round(root.displayHue * 360)) {
                     var newHue = value / 360;
                     root.selectedColor = Qt.hsva(newHue, root.selectedColor.hsvSaturation, root.selectedColor.hsvValue, 1);
                     root.stableHue = newHue;
                   }
-                }
-
-                Binding {
-                  target: hueSpinBox
-                  property: "value"
-                  value: Math.round(root.displayHue * 360)
                 }
               }
             }
@@ -341,19 +316,13 @@ Popup {
               }
 
               NSpinBox {
-                id: satSpinBox
                 from: 0
                 to: 100
-
-                onValueChanged: {
+                value: Math.round(root.selectedColor.hsvSaturation * 100)
+                requestValue: value => {
                   if (!selectedSlider.pressed && !fieldMouse.pressed && !hexInput.activeFocus && value !== Math.round(root.selectedColor.hsvSaturation * 100)) {
                     root.selectedColor = Qt.hsva(root.selectedColor.hsvHue, value / 100, root.selectedColor.hsvValue, 1);
                   }
-                }
-                Binding {
-                  target: satSpinBox
-                  property: "value"
-                  value: Math.round(root.selectedColor.hsvSaturation * 100)
                 }
               }
             }
@@ -371,19 +340,13 @@ Popup {
               }
 
               NSpinBox {
-                id: valSpinBox
                 from: 0
                 to: 100
-
-                onValueChanged: {
+                value: Math.round(root.selectedColor.hsvValue * 100)
+                requestValue: value => {
                   if (!selectedSlider.pressed && !fieldMouse.pressed && !hexInput.activeFocus && value !== Math.round(root.selectedColor.hsvValue * 100)) {
                     root.selectedColor = Qt.hsva(root.selectedColor.hsvHue, root.selectedColor.hsvSaturation, value / 100, 1);
                   }
-                }
-                Binding {
-                  target: valSpinBox
-                  property: "value"
-                  value: Math.round(root.selectedColor.hsvValue * 100)
                 }
               }
             }

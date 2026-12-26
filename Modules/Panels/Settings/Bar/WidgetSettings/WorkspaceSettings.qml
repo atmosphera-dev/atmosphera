@@ -82,7 +82,7 @@ ColumnLayout {
     from: 1
     to: 10
     value: valueCharacterCount
-    onValueModified: {
+    requestValue: value => {
       valueCharacterCount = value;
       saveSettings({
                      characterCount: valueCharacterCount

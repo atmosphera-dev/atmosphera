@@ -8,7 +8,7 @@ import tree_sitter_qmljs
 
 from plugin_spin_contract import text, walk
 
-CALLBACKS = {'NColorChoice': 'requestKey', 'NColorPicker': 'requestColor'}
+CALLBACKS = {'NColorChoice': 'requestKey', 'NColorPicker': 'requestColor', 'NSpinBox': 'requestValue'}
 # 'path': 'reason' for a file whose control really has to keep its own value
 EXCEPTIONS = {}
 

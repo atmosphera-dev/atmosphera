@@ -37,6 +37,14 @@ Item {
     input.mouseClick(item, x ?? item.width / 2, y ?? item.height / 2, Qt.LeftButton, Qt.NoModifier, 0);
   }
 
+  function press(item, x, y) {
+    input.mousePress(item, x ?? item.width / 2, y ?? item.height / 2, Qt.LeftButton, Qt.NoModifier, 0);
+  }
+
+  function release(item, x, y) {
+    input.mouseRelease(item, x ?? item.width / 2, y ?? item.height / 2, Qt.LeftButton, Qt.NoModifier, 0);
+  }
+
   // Every descendant that matches, depth first.
   function all(item, matches) {
     let found = [];
