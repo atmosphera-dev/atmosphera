@@ -798,14 +798,77 @@ Singleton {
   // states are on disk as well, and they can only be written after this load.
   function _finishV5(done) {
     const current = PluginProfileMigration.currentKeyMap(root._v5KeyMap, root.pluginStates, root.generateSourceHash(root.builtinSourceUrl));
-    root._rewriteSettingsV5(current.map, current.missing, function (saved) {
-      if (saved) {
-        root._v5Pending = false;
-        root._v5KeysSettled = Object.keys(root._v5KeyMap).length !== 0;
-      } else {
-        Logger.e("PluginRegistry", "v5 migration: saving the placement references failed; will retry next start");
+    root._restoreV5Data(current.followed, function () {
+      root._rewriteSettingsV5(current.map, current.missing, function (saved) {
+        if (saved) {
+          root._v5Pending = false;
+          root._v5KeysSettled = Object.keys(root._v5KeyMap).length !== 0;
+        } else {
+          Logger.e("PluginRegistry", "v5 migration: saving the placement references failed; will retry next start");
+        }
+        root.save();
+        done();
+      });
+    });
+  }
+
+  // An older shell that moves a key again leaves the plugin's data folder behind:
+  // in the folder of the key between, or only in the backup it made of that
+  // folder. That backup is newer than the key map file, has the key's name, and
+  // is the only newer one with data of this plugin. Anything else is reported,
+  // not guessed. Data that is there stays, and so do all backups.
+  function _restoreV5Data(followed, done) {
+    if (followed.length === 0) {
+      done();
+      return;
+    }
+    const script = `
+      filled() { [ -d "$1" ] && [ ! -L "$1" ] && [ -n "$(ls -A "$1")" ]; }
+      restore() {
+        rm -rf "$2/.restored" && cp -a "$1" "$2/.restored" || return 1
+        [ ! -e "$2/data" ] || rmdir "$2/data" || return 1
+        mv -T "$2/.restored" "$2/data"
       }
-      root.save();
+      plugins=$1 backups=$2 keys=$3
+      shift 3
+      while [ $# -ge 2 ]; do
+        between=$1 target=$plugins/$2
+        shift 2
+        if [ -L "$target/data" ] || filled "$target/data"; then continue; fi
+        source= count=0 unsure=
+        if filled "$plugins/$between/data"; then
+          source=$plugins/$between count=1
+        else
+          for folder in "$backups"/plugins-v5-*/plugins/*:"\${between#*:}"; do
+            filled "$folder/data" || continue
+            if [ "\${folder%/plugins/*}" -nt "$keys" ]; then
+              source=$folder count=$((count + 1))
+            elif [ "\${folder##*/}" = "$between" ]; then
+              unsure=1
+            fi
+          done
+        fi
+        [ "$count$unsure" != 0 ] || continue
+        if [ "$count$unsure" = 1 ] && [ "\${source##*/}" = "$between" ] && [ -f "$target/.versions.json" ] && restore "$source/data" "$target"; then
+          printf 'restored\t%s\t%s\n' "\${target##*/}" "$source"
+        else
+          rm -rf "$target/.restored"
+          printf 'left\t%s\t%s\n' "\${target##*/}" "$between"
+        fi
+      done`;
+
+    const args = [root.pluginsDir, Settings.configDir + "backups", root._v5KeysFile];
+    followed.forEach(entry => args.push(entry.between, entry.target));
+    root.runProcess("RestoreV5Data", ["sh", "-c", script, "sh"].concat(args), function (exitCode, out, err) {
+      if (exitCode !== 0 || err.trim())
+        Logger.e("PluginRegistry", "v5 migration: restoring plugin data:", err.trim());
+      for (const line of out.split("\n").filter(line => line !== "")) {
+        const [outcome, target, detail] = line.split("\t");
+        if (outcome === "restored")
+          Logger.i("PluginRegistry", "v5 migration: restored the data of", target, "from", detail);
+        else
+          Logger.w("PluginRegistry", "v5 migration: the data of", target, "was not restored; look for", detail + "/data in", Settings.configDir + "backups/plugins-v5-*/plugins");
+      }
       done();
     });
   }

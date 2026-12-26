@@ -588,7 +588,10 @@ def moved_keys(ctx):
 
 def start_without_bar_save(ctx, prof, res):
     """Start 1 of the settings fixture while bar.json can't be written: the keys move, one reference file doesn't."""
-    exp = build_settings_refs(ctx, prof)
+    return block_bar_save(ctx, prof, build_settings_refs(ctx, prof), res)
+
+
+def block_bar_save(ctx, prof, exp, res):
     bar = prof / 'config/settings/bar.json'
     before = bar.read_bytes()
     blocked = prof / 'blocked'
@@ -1011,7 +1014,7 @@ def run_killed_before_registry(ctx, prof):
     """Fixture 19: killed after the settings are saved, before plugins.json is. An older shell at another path
     then moves the old keys itself and finds this shell's new folders without knowing them."""
     res = []
-    build_settings_refs(ctx, prof)
+    _exp, demo_data, icons_data = build_owned_data(ctx, prof)
     before = (prof / 'config/plugins.json').read_bytes()
     # The wallpaper step is the first program after the references are saved.
     killed_start(ctx, prof, 'python3', '*migrate-wallpapers*', res)
@@ -1033,6 +1036,9 @@ def run_killed_before_registry(ctx, prof):
              small['settings/controlCenter.json']['shortcuts']['left'][0]['id'],
              small['settings/desktopWidgets.json']['monitorWidgets'][0]['widgets'][0]['id'],
              'plugin:' + small['settings/general.json']['lockScreenPlugin']]
+    for key, want in ((demo, demo_data), (icons, icons_data)):
+        got = owned_files(prof / 'config/plugins' / key / 'data')
+        check(res, '%s has the data this shell had moved' % key, got == want, got)
     check(res, 'every placement leads there', named == ['plugin:' + key for key in (demo, icons, demo, demo, demo)], named)
     check(res, 'start 3 owes no references', pending_keys(ctx, prof) is None, pending_keys(ctx, prof))
     return res
@@ -1065,6 +1071,63 @@ def run_unwritable_registry(ctx, prof):
     return res
 
 
+def older_shell_took_data(ctx, prof, res):
+    """Starts 1 and 2: this shell moves the plugins with their data but can't finish; an older shell at another
+    path moves them again and keeps the data only in its backup."""
+    exp, demo, icons = build_owned_data(ctx, prof)
+    block_bar_save(ctx, prof, exp, res)
+    elsewhere, moved = shell_elsewhere(ctx)
+    older_registry_start(ctx, prof, elsewhere, res)
+    plugins = prof / 'config/plugins'
+    folders = plugins / (moved + ':demo-custom-lockscreen'), plugins / (moved + ':atmosphera-icons')
+    for folder in folders:
+        check(res, 'the older shell left the data of %s behind' % folder.name,
+              set(owned_files(folder / 'data') or {}) <= {'.'}, 'still there')
+    backups = list((prof / 'config/backups').glob('plugins-v5-*/plugins/%s:demo-custom-lockscreen' % ctx.H))
+    check(res, 'only the backup of the older shell has it',
+          len(backups) == 1 and owned_files(backups[0] / 'data') == demo, backups)
+    return (*folders, demo, icons, backups[0].parents[1])
+
+
+def run_data_after_older_shell(ctx, prof):
+    """Fixture 21: this shell brings the data back from that backup, but not over data that is there."""
+    res = []
+    demo, icons, demo_data, _icons_data, _backup = older_shell_took_data(ctx, prof, res)
+    (icons / 'data').mkdir(exist_ok=True)
+    (icons / 'data/new').write_text('written since\n')
+    icons_now = owned_files(icons / 'data')
+    backups = owned_files(prof / 'config/backups')
+    start3 = cold_start(ctx, prof, 'start3')
+    snapshot(ctx, prof, 'start3')
+    check(res, 'start 3 ran the full %d s (exit 124)' % START_SECONDS, start3['rc'] == 124, 'exit %s' % start3['rc'])
+    got = owned_files(demo / 'data')
+    check(res, 'start 3 restores the data, names and modes', got == demo_data, got)
+    check(res, 'start 3 reports it', 'restored the data of ' + demo.name in start3['log'], 'not logged')
+    check(res, 'start 3 leaves newer data alone', owned_files(icons / 'data') == icons_now, owned_files(icons / 'data'))
+    check(res, 'start 3 changes no backup', owned_files(prof / 'config/backups') == backups, 'changed')
+    check(res, 'start 3 leaves no working folder', not (demo / '.restored').exists(), 'there')
+    check(res, 'start 3 owes no references', pending_keys(ctx, prof) is None, pending_keys(ctx, prof))
+    return res
+
+
+def run_unclear_data_backup(ctx, prof):
+    """Fixture 22: two backups could hold the data, so none is used and the log says where they are."""
+    res = []
+    demo, icons, _demo_data, _icons_data, backup = older_shell_took_data(ctx, prof, res)
+    shutil.copytree(backup, backup.with_name('plugins-v5-20990101-000000'), symlinks=True)
+    backups = owned_files(prof / 'config/backups')
+    start3 = cold_start(ctx, prof, 'start3')
+    snapshot(ctx, prof, 'start3')
+    check(res, 'start 3 ran the full %d s (exit 124)' % START_SECONDS, start3['rc'] == 124, 'exit %s' % start3['rc'])
+    for folder in (demo, icons):
+        check(res, 'start 3 guesses no data for ' + folder.name, set(owned_files(folder / 'data') or {}) <= {'.'}, 'restored')
+        check(res, 'start 3 says where to look for that of ' + folder.name,
+              'the data of %s was not restored; look for %s:' % (folder.name, ctx.H) in start3['log'], 'not logged')
+    check(res, 'start 3 changes no backup', owned_files(prof / 'config/backups') == backups, 'changed')
+    check(res, 'start 3 owes no references', pending_keys(ctx, prof) is None, pending_keys(ctx, prof))
+    return res
+
+
 CUSTOM_RUNS = {
     '6-content-refresh': run_fresh_content_refresh,
     '7-unsaved-references': run_unsaved_references,
@@ -1081,6 +1144,8 @@ CUSTOM_RUNS = {
     '18-uninstalled': run_uninstalled,
     '19-killed-before-registry': run_killed_before_registry,
     '20-unwritable-registry': run_unwritable_registry,
+    '21-data-after-older-shell': run_data_after_older_shell,
+    '22-unclear-data-backup': run_unclear_data_backup,
 }
 
 

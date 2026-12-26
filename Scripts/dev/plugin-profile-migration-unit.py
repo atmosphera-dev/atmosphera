@@ -222,6 +222,8 @@ def expected_cases(hashes):
                 "aaaaaa:moved": "bbbbbb:moved", "aaaaaa:current": "eeeeee:current",
                 "builtin:found": "bbbbbb:found", "aaaaaa:found": "bbbbbb:found", "builtin:alone": "aaaaaa:alone"},
         "missing": ["builtin:foreign", "builtin:uninstalled", "builtin:twice", "builtin:gone"],
+        "followed": [{"between": "aaaaaa:" + name, "target": target + ":" + name}
+                     for name, target in (("moved", "bbbbbb"), ("current", "eeeeee"), ("found", "bbbbbb"))],
     }
     cases["references-key"] = {"named": True, "unnamed": False}
     return cases

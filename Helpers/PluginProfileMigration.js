@@ -215,6 +215,7 @@ function parseKeyMap(text) {
 function currentKeyMap(keyMap, states, currentHash) {
     const map = {};
     const missing = [];
+    const followed = [];
     const installed = key => has(states, key) && states[key].uninstalled !== true;
     for (const from of Object.keys(keyMap)) {
         if (installed(from))
@@ -229,10 +230,12 @@ function currentKeyMap(keyMap, states, currentHash) {
         }
         map[from] = target;
         // A placement saved before the plugin moved again names the key between.
-        if (target !== keyMap[from])
+        if (target !== keyMap[from] && !has(map, keyMap[from])) {
             map[keyMap[from]] = target;
+            followed.push({ between: keyMap[from], target: target });
+        }
     }
-    return { map: map, missing: missing };
+    return { map: map, missing: missing, followed: followed };
 }
 
 function referencesKey(refs, key) {
