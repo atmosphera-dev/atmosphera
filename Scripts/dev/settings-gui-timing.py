@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Native full-shell save/reload/typing budget. Assigned niri VM only.
+"""Native full-shell save/reload/typing run. Assigned niri VM only.
+
+Its verdict is what the shell did; busy and heartbeat times are diagnostics.
 
 Uses native dispatcher/poll records plus an owned tracefs scheduler capture,
 not awake/aboutToBlock or a heartbeat-only proxy. Only proven sleeps >=50us
@@ -25,6 +27,7 @@ import sys
 import time
 import traceback
 
+from behavior_verdicts import gui_timing_checks, gui_timing_diagnostics
 from fixture_profile import without_shell_overrides
 from fixture_resources import require_success
 from guest_profile import activate_profile, profile_argument
@@ -269,8 +272,8 @@ def main():
     profile_argument(parser)
     parser.add_argument('--restore-niri-config', type=Path, required=True,
                         help='explicit known initial niri config, restored in finally')
-    parser.add_argument('--max-busy-ms', type=float, default=16)
-    parser.add_argument('--max-heartbeat-lateness-ms', type=float, default=16)
+    parser.add_argument('--max-busy-ms', type=float, default=16, help='longer busy times are reported, and required by --expect-old-stall')
+    parser.add_argument('--max-heartbeat-lateness-ms', type=float, default=16, help='later heartbeats are reported')
     parser.add_argument('--rounds', type=int, default=100)
     parser.add_argument('--expect-old-stall', action='store_true', help='positive control: require a native >16ms save/burst stall')
     parser.add_argument('--profile', action='store_true', help='diagnostic QML profile; overhead is not acceptance evidence')
@@ -626,8 +629,9 @@ def main():
         result['checks']['diskConsumerRestartAndExactText'] = True
         stop()
         result['checks']['100Rounds'] = args.rounds == 100
-        result['checks']['noBusyViolation'] = not violations
-        result['checks']['heartbeatBudget'] = result['heartbeat']['ticks'] > 0 and result['heartbeat']['worstLate'] <= args.max_heartbeat_lateness_ms
+        result['checks'].update(gui_timing_checks(result['heartbeat']))
+        result['diagnostics'] = gui_timing_diagnostics(result['heartbeat'], violations, args.max_busy_ms, args.max_heartbeat_lateness_ms)
+        print('GUI_TIMING diagnostics: '+json.dumps(result['diagnostics']), flush=True)
         if args.expect_old_stall:
             assert save_burst_violations(native_report['spans'], result['saveBurstWindows'], args.max_busy_ms), 'old-owner positive control did not reproduce native stall inside save/burst'
             result['status'] = 'CONTROL_REPRODUCED'

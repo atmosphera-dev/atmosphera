@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+from behavior_verdicts import timer_firing
 from guest_profile import activate_profile, profile_argument
 spec = importlib.util.spec_from_file_location('game_life_runner', Path(__file__).with_name('plugin-settings-host-assets-regression.py'))
 runner = importlib.util.module_from_spec(spec); spec.loader.exec_module(runner)
@@ -26,7 +27,7 @@ def run(args, profile):
     case.mkdir(); out.mkdir(); (out/'persisted').mkdir()
     install = case/'install'; shutil.copytree(args.source, install, ignore=shutil.ignore_patterns('.git', '.envrc', '__pycache__'))
     for part in ('config/settings/plugins', 'cache', 'state'): (case/part).mkdir(parents=True)
-    dest = case/'config/plugins/tamagotchi'; shutil.copytree(args.plugins/'tamagotchi', dest)
+    dest = case/'config/plugins/tamagotchi'; shutil.copytree(args.plugins/'tamagotchi', dest); dest = runner.select_fixture_version(dest)
     shared = dict(hunger=80, happiness=90, cleanliness=70, energy=60, difficulty=50, volume=0.5, showDebug=False, showPercentage=False, opaque=dict(keep='shared'))
     bar = dict(widgets=dict(left=[dict(id='plugin:tamagotchi', tag='selected', instanceSettings=dict(hunger=40, happiness=50, cleanliness=30, energy=50, difficulty=0, volume=0.25, showDebug=True, showPercentage=True, opaque=dict(keep='selected'))), dict(id='plugin:tamagotchi', tag='sibling', instanceSettings=dict(difficulty=80, hunger=10, opaque=dict(keep='sibling'))), dict(id='plugin:tamagotchi', tag='inherited', instanceSettings=dict(opaque=dict(keep='inherited')))]))
     expected = {}; current = dict(shared=shared, bar=bar)
@@ -56,7 +57,7 @@ def run(args, profile):
     assert min(v['x'] for v in active.values())==0 and min(v['y'] for v in active.values())==0
     layout = dict(x=geometry['x'],y=geometry['y'],width=max(v['x']+v['width'] for v in active.values()),height=max(v['y']+v['height'] for v in active.values()))
     runner.write_json(out/'pointer-layout.json',dict(outputs=outputs,screen=screen,layout=layout))
-    env = dict(PHA_GAME_CASE=str(case), PHA_GAME_OUTPUT=str(out), PHA_GAME_DISK=str(args.source/'Scripts/dev/fixtures/plugin-settings-game-disk.py'),PHA_POINTER=str(pointer),PHA_GAME_SCREEN=screen,PHA_GAME_LAYOUT=json.dumps(layout))
+    env = dict(PHA_PLUGIN_DIRECTORY=str(dest), PHA_GAME_CASE=str(case), PHA_GAME_OUTPUT=str(out), PHA_GAME_DISK=str(args.source/'Scripts/dev/fixtures/plugin-settings-game-disk.py'),PHA_POINTER=str(pointer),PHA_GAME_SCREEN=screen,PHA_GAME_LAYOUT=json.dumps(layout))
     for mode in ('life','cold'):
         output = out/mode; output.mkdir(); before = hashes(case)
         try:
@@ -77,9 +78,8 @@ def run(args, profile):
         row=json.loads((out/'persisted'/(name+'.json')).read_text()); assert row['status']=='PASS' and row['values'] in (value if isinstance(value,list) else [value]),name
     final=dict(shared=json.loads((case/'config/settings/plugins/tamagotchi.json').read_text()),bar=json.loads((case/'config/settings/bar.json').read_text()))
     assert final==json.loads((out/'persisted/timer.json').read_text())['values']==json.loads((out/'persisted/retired.json').read_text())['values']
-    elapsed = [float(line.split('GAME_TIMER_ELAPSED ',1)[1]) for line in (out/'life/runtime.log').read_text().splitlines() if 'GAME_TIMER_ELAPSED ' in line]
-    assert len(elapsed)==1 and 29500 <= elapsed[0] <= 34000,elapsed
-    stage_receipt(out/'result.json',dict(status='PASS',completeDocuments=len(expected),coldReader=True,timerElapsedMs=elapsed[0],physicalProof=False,completePlanAcceptance=False)); runner.remove_completed_installs(case,out)
+    timer = timer_firing((out/'life/runtime.log').read_text())
+    stage_receipt(out/'result.json',dict(status='PASS',completeDocuments=len(expected),coldReader=True,timer=timer,physicalProof=False,completePlanAcceptance=False)); runner.remove_completed_installs(case,out)
 
 @receipt_run
 def main():
