@@ -27,9 +27,10 @@ Profiles. C has only key cases.
      (keyboard-us, keyboard-ru-mac) first, then US+JP (keyboard-us, mozc).
      A small focus window (qml6) holds a focused input context, because
      fcitx5 reports an empty CurrentInputMethod while no context has focus.
-     Cases 1-3 and 5, 6, 8 with the shell running; case 9 with the shell
-     stopped, drives the secure-mode fixture (Scripts/dev/fixtures/
-     input-method-secure-mode.qml) as the only shell-side client.
+     Cases 1-3 and 5, 6, 8 with the shell running; cases 9 and 9b with the
+     shell stopped, drive the secure-mode fixture (Scripts/dev/fixtures/
+     input-method-secure-mode.qml) as the only shell-side client: 9 locks with
+     fcitx5 running, 9b before fcitx5 starts.
      Cases 10 and 11 (M24) are niri checks on the guest's own ~/.config/niri.
      Case 10: a fresh profile without atmosphera-i18n.kdl
      gets atmosphera-input.kdl without a raw fcitx5 launch, the session does not include the i18n file, and
@@ -164,6 +165,8 @@ SWITCH_JA = {'keys': ['Alt+Space'], 'target': 'mozc', 'mode': 'toggle', 'label':
 BIND_JA = ('Alt+Space repeat=false allow-when-locked=true hotkey-overlay-title="Input method: Japanese" '
            '{ spawn "atmosphera" "ipc" "inputmethod" "toggleIM" "mozc"; }')
 BIND_CTRL_ALT_JA = BIND_JA.replace('Alt+Space', 'Ctrl+Alt+Space', 1)
+# Controller1.State
+FCITX_INACTIVE, FCITX_ACTIVE = 1, 2
 FOCUS_QML = '''import QtQuick
 import QtQuick.Controls
 ApplicationWindow {
@@ -413,7 +416,9 @@ def start_fcitx5(ctx, groups):
     write_fcitx5_profile(ctx, groups)
     systemd_run(ctx, ctx.fcitx_unit, ['/usr/bin/fcitx5'],
                 dict(base_env(), XDG_CONFIG_HOME=str(fcitx5_config_home(ctx))))
-    ok, took = wait_for(lambda: gvalue(ctx, 'CurrentInputMethodGroup') == first, 30)
+    # A call to fcitx5 before it has its name would make the bus start another one.
+    ok = (wait_for(lambda: not fcitx5_unowned(), 30)[0]
+          and wait_for(lambda: gvalue(ctx, 'CurrentInputMethodGroup') == first, 30)[0])
     if not ok:
         raise SetupError(f'fcitx5 did not answer on org.fcitx.Fcitx5 with group {first}')
 
@@ -652,40 +657,102 @@ def case8(ctx):
     return rec
 
 
-def case9(ctx):
-    rec = new_record('9', 'enterSecureMode, group and IM changed while locked, exitSecureMode restores both', 'B')
-    stop_shell(ctx)  # the fixture must be the only shell-side service instance
-    gdbus(ctx, 'SwitchInputMethodGroup', GROUP_JP)
-    gdbus(ctx, 'SetCurrentIM', 'mozc')
-    ok, took = wait_for(lambda: truth_is(ctx, GROUP_JP, 'mozc'), 5)
-    rec['checks']['pre_state_set'] = ok
-    before = truth(ctx)
-    rec['observed']['before'] = before
+def start_secure_fixture(ctx, rec, tag):
+    ctx.fixture_unit = f'imreg-{ctx.name}-fixture-{tag}'  # rows are read from the unit's journal
     systemd_run(ctx, ctx.fixture_unit, ['/usr/bin/qs', '-p', str(ctx.work / 'shell' / FIXTURE_NAME)], qs_env(ctx))
+    rec['checks']['fixture_ready'] = wait_for(lambda: has_fixture_row(ctx, 'ready'), 45, 0.5)[0]
+
+
+def secure_ipc(ctx, fn):
+    r = sh(['qs', '-p', str(ctx.work / 'shell' / FIXTURE_NAME), 'ipc', 'call', 'secureMode', fn], timeout=30)
+    ctx.trace(f'secureMode {fn} -> rc {r.returncode} err {r.stderr.strip()!r}')
+    return r.returncode == 0
+
+
+def fixture_row(ctx, phase):
+    return next((r for r in fixture_rows(ctx) if r.get('phase') == phase), {})
+
+
+def is_restored(state, held):
+    """Does fcitx5 report what the service kept? It has no IM to keep while no input context has focus."""
+    return (state['group'] == held['group'] and (state['state'] == FCITX_ACTIVE) == held['active']
+            and (not held['im'] or state['im'] == held['im']))
+
+
+def check_secure_lock(ctx, rec):
+    """The lock is on in fcitx5 itself, and the service kept what to put back. Returns that snapshot."""
     ok, took = wait_for(lambda: has_fixture_row(ctx, 'entered'), 45, 0.5)
     rec['checks']['fixture_entered'] = ok
-    entered = next((r for r in fixture_rows(ctx) if r.get('phase') == 'entered'), {})
-    rec['checks']['entered_locked_inactive'] = entered.get('secureModeActive') is True and entered.get('active') is False
-    rec['observed']['entered'] = entered
-    # While locked: the exit has not run yet (it comes ~6 s after 'entered').
-    rec['checks']['change_before_exit'] = not has_fixture_row(ctx, 'exited')
-    gdbus(ctx, 'SwitchInputMethodGroup', GROUP_RU)
-    gdbus(ctx, 'SetCurrentIM', 'keyboard-us')
-    ok, took = wait_for(lambda: truth_is(ctx, GROUP_RU, 'keyboard-us'), 3)
+    entered = rec['observed']['entered'] = fixture_row(ctx, 'entered')
+    rec['checks']['entered_locked_inactive'] = (entered.get('fcitx5Available') is True and entered.get('secureModeActive') is True
+                                                and entered.get('active') is False)
+    rec['checks']['fcitx5_deactivated'] = gvalue(ctx, 'State') != FCITX_ACTIVE
+    return entered.get('held')
+
+
+def check_secure_restore(ctx, rec, away_group, away_im, held):
+    """Change fcitx5 while it is locked, unlock, and expect what the service kept."""
+    gdbus(ctx, 'SwitchInputMethodGroup', away_group)
+    gdbus(ctx, 'SetCurrentIM', away_im)
+    ok, took = wait_for(lambda: truth_is(ctx, away_group, away_im), 3)
     rec['checks']['lock_change_applied'] = ok
     rec['observed']['during_lock'] = truth(ctx)
+    rec['checks']['change_before_exit'] = not has_fixture_row(ctx, 'exited')
+    rec['checks']['exit_called'] = secure_ipc(ctx, 'exit')
     ok, took = wait_for(lambda: has_fixture_row(ctx, 'exited'), 45, 0.5)
     rec['checks']['fixture_exited'] = ok
-    ok, took = wait_for(lambda: truth_is(ctx, GROUP_JP, 'mozc'), 5)
-    rec['checks']['restored_group_and_im'] = ok
-    after = truth(ctx)
-    rec['observed']['after'] = after
-    rec['checks']['restored_state'] = after['state'] == before['state']
+    ok, took = wait_for(lambda: is_restored(truth(ctx), held), 5)
+    rec['checks']['restored'] = ok
+    rec['observed']['after'] = truth(ctx)
+
+
+def finish_secure_fixture(ctx, rec):
     errors = [line for line in journal_of(ctx, ctx.fixture_unit).splitlines()
               if 'TypeError' in line or 'ReferenceError' in line or 'non-existent' in line]
     rec['checks']['fixture_no_errors'] = not errors
     rec['observed']['fixture_rows'] = fixture_rows(ctx)
     sh(['systemctl', '--user', 'stop', ctx.fixture_unit], timeout=60)
+
+
+def case9(ctx):
+    rec = new_record('9', 'enterSecureMode, group and IM changed while locked, exitSecureMode restores both', 'B')
+    stop_shell(ctx)  # the fixture must be the only shell-side service instance
+    gdbus(ctx, 'SwitchInputMethodGroup', GROUP_JP)
+    gdbus(ctx, 'SetCurrentIM', 'mozc')
+    gdbus(ctx, 'Activate')
+    before = {'group': GROUP_JP, 'im': 'mozc', 'state': FCITX_ACTIVE}
+    rec['checks']['pre_state_set'] = wait_for(lambda: truth(ctx) == before, 5)[0]
+    rec['observed']['before'] = truth(ctx)
+    start_secure_fixture(ctx, rec, 'running')
+    # fcitx5 has run all along, so only the service's own start can find it.
+    rec['checks']['running_fcitx5_found'] = wait_for(lambda: has_fixture_row(ctx, 'attached'), 20, 0.5)[0]
+    rec['checks']['enter_called'] = secure_ipc(ctx, 'enter')
+    held = check_secure_lock(ctx, rec)
+    rec['checks']['snapshot_is_the_state_before'] = held == {'group': GROUP_JP, 'im': 'mozc', 'active': True}
+    if held:
+        check_secure_restore(ctx, rec, GROUP_RU, 'keyboard-us', held)
+        rec['checks']['state_as_before'] = rec['observed']['after'] == before
+    finish_secure_fixture(ctx, rec)
+    return rec
+
+
+def case9b(ctx):
+    rec = new_record('9b', 'enterSecureMode before fcitx5 runs: the lock is applied when it appears', 'B')
+    for unit in (ctx.focus_unit, ctx.fcitx_unit):
+        sh(['systemctl', '--user', 'stop', unit], timeout=60)
+    rec['checks']['fcitx5_absent'] = wait_for(fcitx5_unowned, 20)[0]
+    start_secure_fixture(ctx, rec, 'late')
+    rec['checks']['enter_called'] = secure_ipc(ctx, 'enter')
+    rec['checks']['nothing_held_without_fcitx5'] = not (has_fixture_row(ctx, 'attached') or has_fixture_row(ctx, 'entered'))
+    start_fcitx5(ctx, PROFILE_GROUPS['B'])
+    held = check_secure_lock(ctx, rec)
+    rec['checks']['attached_first'] = [r['phase'] for r in fixture_rows(ctx)] == ['ready', 'attached', 'entered']
+    # fcitx5 has just started: its first group, and no input context yet.
+    rec['checks']['snapshot_is_the_start_state'] = held == {'group': GROUP_RU, 'im': '', 'active': False}
+    start_focus(ctx)  # also what the cases after this one need
+    if held:
+        check_secure_restore(ctx, rec, GROUP_JP, 'mozc', held)
+    finish_secure_fixture(ctx, rec)
     return rec
 
 
@@ -1737,7 +1804,7 @@ def key_k7b(ctx):
 
 
 CASES = {'A': [case7, case14],
-         'B': [case1, case2, case3, case5, case6, case8, case9, case10, case11, case12, case13, case16, case15],
+         'B': [case1, case2, case3, case5, case6, case8, case9, case9b, case10, case11, case12, case13, case16, case15],
          'D': [case4]}
 # --keys: the key cases of each profile (C has no non-key cases).
 KEY_CASES = {'A': [key_k4], 'B': [key_k1, key_k2, key_k3, key_k5, key_k8], 'C': [key_k6],

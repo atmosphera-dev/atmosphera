@@ -1,76 +1,73 @@
-// Input-method secure-mode probe (M22, case 9). Runs as the qs entry of a
+// Input-method secure-mode probe (M22, cases 9 and 9b). Runs as the qs entry of a
 // disposable shell copy made by inputmethod-regression.py, with the shell itself
 // stopped, so this process is the only InputMethodService client besides fcitx5.
 //
-// Timeline, seconds after start. enterSecureMode() is called before fcitx5 is
-// attached, so the lock is applied on attach, not at the call:
-//   2  enterSecureMode()
-//   5  row "entered" (the harness changes fcitx5 state while locked after this)
-//  11  exitSecureMode()
-//  13  row "exited", then quit
-// Each row is one INPUT_METHOD_SECURE|<json> console line.
+// The harness decides what happens when, through the secureMode IPC target. Each
+// row is one INPUT_METHOD_SECURE|<json> console line, printed when it became true:
+//   ready     the service has started and looked for fcitx5
+//   attached  the service found fcitx5
+//   entered   fcitx5 is deactivated and the service keeps what it will restore
+//   exited    the restore after exit() has ended
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import qs.Services.Keyboard
 
 Item {
   id: root
 
-  property int tick: 0
+  readonly property bool attached: InputMethodService.fcitx5Available
+  readonly property var held: InputMethodService._secureSnapshot
+  readonly property bool entered: held !== null && InputMethodService.secureModeActive && !InputMethodService.active
+  property bool leaving: false
+  readonly property bool exited: leaving && held === null && !InputMethodService._opBusy
 
-  function publish(row) {
-    console.log("INPUT_METHOD_SECURE|" + JSON.stringify(row));
+  onAttachedChanged: {
+    if (attached)
+      publish("attached");
+  }
+  onEnteredChanged: {
+    if (entered)
+      publish("entered");
+  }
+  onExitedChanged: {
+    if (exited)
+      publish("exited");
   }
 
-  function snapshot() {
-    return {
-      "fcitx5Available": InputMethodService.fcitx5Available,
-      "secureModeActive": InputMethodService.secureModeActive,
-      "active": InputMethodService.active,
-      "group": InputMethodService.currentGroup,
-      "im": InputMethodService.currentIM
-    };
+  function publish(phase) {
+    console.log("INPUT_METHOD_SECURE|" + JSON.stringify({
+                                                          "phase": phase,
+                                                          "fcitx5Available": InputMethodService.fcitx5Available,
+                                                          "secureModeActive": InputMethodService.secureModeActive,
+                                                          "active": InputMethodService.active,
+                                                          "group": InputMethodService.currentGroup,
+                                                          "im": InputMethodService.currentIM,
+                                                          "held": root.held
+                                                        }));
   }
 
+  // The session's start does this for the shell; nothing else finds a running fcitx5.
+  Component.onCompleted: {
+    InputMethodService.init();
+    publish("ready");
+  }
+
+  // Only for a harness that is gone; its waits are shorter.
   Timer {
-    interval: 1000
+    interval: 300000
     running: true
-    repeat: true
-    onTriggered: {
-      root.tick++;
-      if (root.tick === 2) {
-        root.publish({
-                       "phase": "call",
-                       "action": "enterSecureMode"
-                     });
-        InputMethodService.enterSecureMode();
-      } else if (root.tick === 5) {
-        root.publish(Object.assign({
-                                     "phase": "entered"
-                                   }, root.snapshot()));
-      } else if (root.tick === 11) {
-        root.publish({
-                       "phase": "call",
-                       "action": "exitSecureMode"
-                     });
-        InputMethodService.exitSecureMode();
-      } else if (root.tick === 13) {
-        root.publish(Object.assign({
-                                     "phase": "exited"
-                                   }, root.snapshot()));
-        Qt.exit(0);
-      }
+    onTriggered: Qt.exit(2)
+  }
+
+  IpcHandler {
+    target: "secureMode"
+    function enter(): void {
+      InputMethodService.enterSecureMode();
     }
-  }
-
-  Timer {
-    interval: 60000
-    running: true
-    onTriggered: {
-      root.publish({
-                     "phase": "timeout"
-                   });
-      Qt.exit(2);
+    function exit(): void {
+      InputMethodService.exitSecureMode();
+      root.leaving = true;
     }
   }
 }
