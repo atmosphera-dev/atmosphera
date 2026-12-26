@@ -36,6 +36,12 @@ class HookReceipts:
             self._outputs.pop(str(output), None)
             self._save()
 
+    def drop(self, output, template):
+        """Drop one template's receipt, before its hooks run. Raises if that can't be saved."""
+        if self._path and (self._differs or template in self._outputs.get(str(output), {})):
+            self._outputs.get(str(output), {}).pop(template, None)
+            self._save()
+
     def add(self, output, template, hooks):
         if self.owes(output, template, hooks):
             self._outputs.setdefault(str(output), {})[template] = list(hooks)

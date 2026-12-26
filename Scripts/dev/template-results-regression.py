@@ -158,6 +158,27 @@ class Results(Workspace):
         self.assertEqual(self.generate(*arguments).returncode, 0)
         self.assertEqual((self.folder / 'runs').read_text().split(), ['first', 'second', 'first', 'changed'])
 
+    def test_a_failed_new_hook_leaves_no_receipt_for_the_old_one(self):
+        old = self.configure(app='echo old >> runs')
+        self.assertEqual(self.generate(*old).returncode, 0)
+        self.assertEqual(self.generate(*self.configure(app='echo new >> runs; exit 1')).returncode, 4)
+        self.configure(app='echo old >> runs')
+        self.assertEqual(self.generate(*old).returncode, 0)
+        self.assertEqual(self.generate(*old).returncode, 0)
+        self.assertEqual((self.folder / 'runs').read_text().split(), ['old', 'new', 'old'])
+
+    def test_no_hook_runs_when_its_receipt_cannot_be_dropped(self):
+        self.assertEqual(self.generate(*self.configure(app='echo old >> runs')).returncode, 0)
+        changed = self.configure(app='echo new >> runs')
+        (self.folder / 'cache').chmod(0o500)
+        try:
+            run = self.generate(*changed)
+        finally:
+            (self.folder / 'cache').chmod(0o700)
+        self.assertEqual(run.returncode, 4)
+        self.assertRegex(run.stderr, 'Template error: .*Could not save theme hooks')
+        self.assertEqual((self.folder / 'runs').read_text().split(), ['old'])
+
 
 class Runner(Workspace):
     def setUp(self):

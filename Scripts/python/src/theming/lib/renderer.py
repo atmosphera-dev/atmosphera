@@ -1243,6 +1243,8 @@ class TemplateRenderer:
         if not owed and not force_hooks:
             return
 
+        # Until all of them have succeeded, no earlier success may let them be skipped.
+        self.hook_receipts.drop(out_path, name)
         succeeded = True
         # Execute pre_hook only when the template output was regenerated
         if owed and pre_hook:
