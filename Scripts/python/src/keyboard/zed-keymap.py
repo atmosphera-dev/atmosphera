@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import stat
 import sys
 import tempfile
@@ -27,6 +28,8 @@ TOKEN = re.compile(r'(?P<space>[ \t\r\n]+)|(?P<comment>//[^\n]*(?:\n|\Z)|/\*.*?\
 ATTEMPTS = 5  # Each starts over from what was saved in the meantime.
 WRITER_CHECKS, WRITER_PAUSE = 100, 0.02
 RENAME_NOREPLACE, RENAME_EXCHANGE = 1, 2  # renameat2(2)
+UNSAFE = 'a save during the edit could get lost here'
+NO_EXCHANGE = f"{UNSAFE}, the file system can't exchange two files"
 
 
 @dataclass
@@ -74,6 +77,14 @@ class Version:
     inode: tuple
     data: object
     mode: int
+
+
+@dataclass
+class Staged:
+    """A new file of ours, and whether it was ever under a name that others open."""
+    path: Path
+    ours: Version
+    exchanged: bool = False
 
 
 def tokenize(text):
@@ -202,24 +213,35 @@ def version(path):
     return Version((info.st_dev, info.st_ino), data, info.st_mode)
 
 
+def has_writer(path):
+    """Whether somebody has the file open for writing: only then a read lease is refused with EAGAIN.
+
+    Any other error means that it can't be known here.
+    """
+    with path.open('rb') as file:
+        try:
+            fcntl.fcntl(file, fcntl.F_SETLEASE, fcntl.F_RDLCK)
+        except BlockingIOError:
+            return True
+        fcntl.fcntl(file, fcntl.F_SETLEASE, fcntl.F_UNLCK)
+        return False
+
+
 def without_writers(path):
-    """Wait until nobody has the file open for writing; False if somebody keeps it open.
+    """Wait until nobody has the file open for writing; False if somebody might.
 
     For a file that was taken from its name: a program that opened it before can still save into it,
-    and a new one can't get at it. A read lease is only granted while there is no writer.
+    and a new one can't get at it.
     """
     if version(path).data is None or path.is_symlink():
         return True
-    with path.open('rb') as file:
-        for _ in range(WRITER_CHECKS):
-            try:
-                fcntl.fcntl(file, fcntl.F_SETLEASE, fcntl.F_RDLCK)
-                fcntl.fcntl(file, fcntl.F_SETLEASE, fcntl.F_UNLCK)
+    for _ in range(WRITER_CHECKS):
+        try:
+            if not has_writer(path):
                 return True
-            except BlockingIOError:
-                time.sleep(WRITER_PAUSE)
-            except OSError:
-                return True  # This file system has no leases.
+        except OSError:
+            return False
+        time.sleep(WRITER_PAUSE)
     return False
 
 
@@ -251,6 +273,20 @@ def create(staged, path):
     return True
 
 
+def check_saves_are_safe(target):
+    """Refuse an edit where a save at the same moment could be lost. This changes nothing."""
+    try:
+        has_writer(target)
+    except OSError as error:
+        raise ValueError(f'{UNSAFE}, open files can\'t be checked ({error.strerror})') from error
+    with tempfile.TemporaryDirectory(prefix=f'{target.name}.atmosphera-', dir=target.parent) as directory:
+        files = Path(directory, 'a'), Path(directory, 'b')
+        for file in files:
+            file.touch()
+        if not rename(*files, RENAME_EXCHANGE):
+            raise ValueError(NO_EXCHANGE)
+
+
 @contextmanager
 def staged_file(path, data, mode):
     """A complete new file beside path. Afterwards it is removed only if it is still this file:
@@ -266,11 +302,11 @@ def staged_file(path, data, mode):
     except BaseException:
         staged.unlink()
         raise
-    ours = version(staged)
+    held = Staged(staged, version(staged))
     try:
-        yield staged, ours
+        yield held
     finally:
-        if os.path.lexists(staged) and without_writers(staged) and version(staged) == ours:
+        if os.path.lexists(staged) and (not held.exchanged or without_writers(staged)) and version(staged) == held.ours:
             staged.unlink()
 
 
@@ -296,62 +332,71 @@ def look(path):
         return Snapshot(target, None, 0o644)
 
 
-def put_back(held, target, ours):
+def put_back(held, target):
     """Give the name its newest file again, after ours displaced one that wasn't seen before.
 
     If the exchange returns what was put there last, nothing newer came in between. Otherwise that is
     the newest one, and goes back in turn.
     """
-    expected = ours
+    expected = held.ours
     while True:
-        returned = version(held)
+        returned = version(held.path)
         try:
-            rename(held, target, RENAME_EXCHANGE)
+            rename(held.path, target, RENAME_EXCHANGE)
         except FileNotFoundError:
-            if create(held, target):
+            if create(held.path, target):
                 return
             continue
-        without_writers(held)
-        if version(held) == expected:
+        without_writers(held.path)
+        if version(held.path) == expected:
             return
         expected = returned
+
+
+def exchange_seen(path, seen, staged):
+    """Put the staged file in the keymap's place, or return False if that is another one by now.
+
+    The exchange leaves no moment in which a save could get lost: whatever it displaced is looked at
+    afterwards, and goes back unless it is what was seen.
+    """
+    try:
+        if not rename(staged.path, seen.target, RENAME_EXCHANGE):
+            raise ValueError(NO_EXCHANGE)
+    except FileNotFoundError:
+        return False  # Deleted just now.
+    staged.exchanged = True
+    settled, displaced = without_writers(staged.path), version(staged.path)
+    if (settled and (displaced.data, stat.S_IMODE(displaced.mode)) == (seen.data, seen.mode)
+            and look(path).target == seen.target):
+        staged.path.unlink()
+        return True
+    put_back(staged, seen.target)
+    return False
 
 
 def replace_seen(path, seen, data, kept):
     """Replace the keymap that was seen, or return False if it is another one by now.
 
-    The exchange leaves no moment in which a save could get lost: whatever it displaced is looked at
-    afterwards, and goes back unless it is what was seen. An older save that a newer one had replaced
-    by then stays beside the keymap and is added to kept.
+    An older save that a newer one had replaced during the exchange stays beside the keymap and is
+    added to kept.
     """
-    with staged_file(seen.target, data, seen.mode) as (staged, ours):
-        if look(path) != seen:
-            return False
-        if seen.data is None:
-            return create(staged, seen.target)
-        try:
-            exchanged = rename(staged, seen.target, RENAME_EXCHANGE)
-        except FileNotFoundError:
-            return False  # Deleted just now.
-        if not exchanged:
-            # Only here a save between the look above and this rename is still lost.
-            os.replace(staged, seen.target)
-            return True
-        settled, displaced = without_writers(staged), version(staged)
-        if (settled and (displaced.data, stat.S_IMODE(displaced.mode)) == (seen.data, seen.mode)
-                and look(path).target == seen.target):
-            staged.unlink()
-            return True
-        put_back(staged, seen.target, ours)
-    if os.path.lexists(staged):
-        kept.append(staged)
-    return False
+    staged = None
+    try:
+        with staged_file(seen.target, data, seen.mode) as staged:
+            if look(path) != seen:
+                return False
+            if seen.data is None:
+                return create(staged.path, seen.target)
+            return exchange_seen(path, seen, staged)
+    finally:
+        if staged and os.path.lexists(staged.path):
+            kept.append(staged.path)
 
 
 def back_up(backup, seen):
     """Keep the first copy: one that is there, from any run, is never replaced or removed."""
-    with staged_file(backup, seen.data, seen.mode) as (copy, _):
-        create(copy, backup)
+    with staged_file(backup, seen.data, seen.mode) as copy:
+        create(copy.path, backup)
 
 
 def edited(action, text, shipped):
@@ -371,6 +416,7 @@ def attempt(action, path, shipped, kept):
     after = edited(action, before, shipped)
     if after == before:
         return 'nothing to change'
+    check_saves_are_safe(seen.target)
     backup = path.with_name(path.name + '.pre-atmosphera')
     if not os.path.lexists(backup) and has_own_content(before, shipped):
         back_up(backup, seen)
@@ -379,18 +425,24 @@ def attempt(action, path, shipped, kept):
     return 'shipped shortcuts added' if action == 'apply' else 'shipped shortcuts removed'
 
 
+def kept_note(kept):
+    return ''.join(f'; an older save is in {file}' for file in kept)
+
+
 def update(action, path, shipped):
     """Apply or remove the shipped shortcuts and say what was done."""
     if action == 'remove' and not path.parent.is_dir():
         return 'there is none'
     kept = []
-    with one_at_a_time(path.parent):
-        results = (attempt(action, path, shipped, kept) for _ in range(ATTEMPTS))
-        result = next((result for result in results if result), None)
-    note = ''.join(f'; an older save is in {file}' for file in kept)
-    if result is None:
-        raise ValueError(f'it kept changing while it was edited{note}')
-    return result + note
+    try:
+        with one_at_a_time(path.parent):
+            results = (attempt(action, path, shipped, kept) for _ in range(ATTEMPTS))
+            result = next((result for result in results if result), None)
+        if result is None:
+            raise ValueError('it kept changing while it was edited')
+    except (OSError, ValueError) as error:
+        raise ValueError(f'{error}{kept_note(kept)}') from error
+    return result + kept_note(kept)
 
 
 def main():
@@ -399,6 +451,8 @@ def main():
     parser.add_argument('keymap', type=Path, help="The user's keymap.json")
     parser.add_argument('shipped', type=Path, help='Folder with the shipped keymap.json')
     args = parser.parse_args()
+    # Sent when a program opens the keymap during the moment we have a lease on it. It just waits that long.
+    signal.signal(signal.SIGIO, signal.SIG_IGN)
     try:
         print(update(args.action, args.keymap, read_shipped(args.shipped)))
     except (OSError, ValueError) as error:

@@ -24,3 +24,5 @@ user's own one:
   existing copy is never replaced.
 - Saves during the edit are kept: the edit starts over from the newest one. If two come
   in at the same moment, the older one stays beside the keymap as `keymap.json.atmosphera-*`.
+  Where the file system can't guarantee this (atomic exchange and file leases), an existing
+  keymap is left as it is and reported.

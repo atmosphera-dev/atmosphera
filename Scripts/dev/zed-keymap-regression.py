@@ -4,6 +4,7 @@
 The deployment script runs offline as a copy whose keyd paths point into the disposable tree.
 """
 from contextlib import contextmanager
+import errno
 import fcntl
 from functools import partial
 import hashlib
@@ -483,7 +484,7 @@ class ZedKeymapTest(TreeTest):
 
         def appears(descriptor):
             real(descriptor)
-            if not self.backup.exists():
+            if self.backup.name in os.readlink(f"/proc/self/fd/{descriptor}"):
                 self.backup.write_text("the first")
 
         with patch.object(helper.os, "fsync", appears):
@@ -492,17 +493,95 @@ class ZedKeymapTest(TreeTest):
         self.assertEqual(self.backup.read_text(), "the first")
         self.assertEqual(self.extras(), [])
 
-    def test_without_the_exchange(self):
-        helper = self.helper()
-        for name, keymap in (("a keymap", USER), ("none", None)):
-            with self.subTest(name):
-                self.deployment(keymap)
-                self.keymap.parent.mkdir(exist_ok=True)
-                with patch.object(helper, "rename", return_value=False):
-                    helper.update("apply", self.keymap, helper.read_shipped(self.source / SHIPPED))
-                self.assertApplied(parsed(USER) if keymap else [])
-                self.assertEqual(self.backup.exists(), keymap is not None)
-                self.assertEqual(self.extras(), [])
+    @contextmanager
+    def limited(self, helper, missing, before=None):
+        """A file system that lacks a feature: "exchange", "renames" of both kinds, or "leases" (from the exchange on)."""
+        broken = [missing == "leases"]
+        rename, lease = helper.rename, fcntl.fcntl
+
+        def renamed(source, target, flags):
+            if missing == "renames" or missing == "exchange" and flags == 2:
+                return False
+            broken[0] = broken[0] or missing == "leases from the exchange on" and Path(target) == self.keymap
+            return rename(source, target, flags)
+
+        def leased(file, command, *args):
+            if broken[0] and command == fcntl.F_SETLEASE:
+                raise OSError(errno.EINVAL, "Invalid argument")
+            return lease(file, command, *args)
+
+        with patch.object(helper, "rename", renamed), patch.object(fcntl, "fcntl", leased):
+            yield
+
+    def test_where_a_save_could_get_lost_the_keymap_stays(self):
+        for missing in ("exchange", "renames", "leases", "leases from the exchange on"):
+            for action in ("apply", "remove"):
+                with self.subTest(missing, action=action):
+                    helper, text = self.helper(), self.own("f2", action)
+                    self.deployment(text)
+                    inode = self.keymap.stat().st_ino
+                    with self.limited(helper, missing), self.assertRaises(ValueError) as raised:
+                        helper.update(action, self.keymap, helper.read_shipped(self.source / SHIPPED))
+                    self.assertEqual((self.text(), self.keymap.stat().st_ino), (text, inode))
+                    if missing != "leases from the exchange on":
+                        self.assertIn("a save during the edit could get lost here", str(raised.exception))
+                        self.assertFalse(self.backup.exists())
+                        self.assertEqual(self.extras(), [])
+
+    def test_a_new_keymap_needs_none_of_that(self):
+        for missing in ("renames", "leases"):
+            for saved in (False, True):
+                with self.subTest(missing, saved=saved):
+                    helper, real = self.helper(), os.fsync
+                    self.deployment()
+                    self.keymap.parent.mkdir()
+
+                    def save(descriptor):
+                        real(descriptor)
+                        if saved:
+                            self.write(USER)
+
+                    shipped = helper.read_shipped(self.source / SHIPPED)
+                    with self.limited(helper, missing), patch.object(helper.os, "fsync", save):
+                        if saved:
+                            self.assertRaises(ValueError, helper.update, "apply", self.keymap, shipped)
+                            self.assertEqual(self.text(), USER)
+                        else:
+                            helper.update("apply", self.keymap, shipped)
+                            self.assertApplied([])
+                    self.assertEqual(self.extras(), [])
+
+    def test_a_kept_save_is_named_when_a_later_try_fails(self):
+        with self.assertRaises(ValueError) as raised:
+            self.edit("apply", USER, (self.saved(self.own("f8")), self.saved("[ broken")))
+        self.assertEqual(self.text(), "[ broken")
+        self.assertEqual([file.read_text() for file in self.extras()], [self.own("f8")])
+        self.assertIn("not valid JSON", str(raised.exception))
+        self.assertIn(str(self.extras()[0]), str(raised.exception))
+
+    def test_a_program_that_opens_the_keymap_while_it_is_checked(self):
+        """The kernel lets it wait for our lease and signals us; that must not end the run."""
+        self.deployment(USER)
+        script = """
+import fcntl, runpy, sys, threading
+real, opener = fcntl.fcntl, []
+def leased(file, command, *args):
+    result = real(file, command, *args)
+    if args == (fcntl.F_RDLCK,) and not opener:
+        opener.append(threading.Thread(target=lambda: open(sys.argv[2], "r+b").close()))
+        opener[0].start()
+        while opener[0].is_alive() and real(file, fcntl.F_GETLEASE) != fcntl.F_UNLCK:
+            pass
+    return result
+fcntl.fcntl = leased
+del sys.argv[0]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+        command = [sys.executable, "-B", "-c", script, self.source / HELPER, "apply", self.keymap, self.source / SHIPPED]
+        result = subprocess.run(command, capture_output=True, text=True, timeout=60)
+        self.assertEqual((result.returncode, result.stdout), (0, "shipped shortcuts added\n"), result.stderr)
+        self.assertEdited("apply", "f2")
+        self.assertEqual(self.extras(), [])
 
     def test_edits(self):
         helper = self.helper()
