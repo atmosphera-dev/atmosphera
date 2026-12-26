@@ -14,7 +14,7 @@ ColumnLayout {
   Layout.fillWidth: true
 
   property var entriesModel: []
-  property var updateEntry
+  property var toggleEntry
   property var reorderEntries
   property var openEntrySettingsDialog
 
@@ -171,9 +171,7 @@ ColumnLayout {
               anchors.fill: parent
               cursorShape: Qt.PointingHandCursor
               onClicked: {
-                root.updateEntry(index, {
-                                   "enabled": !modelData.enabled
-                                 });
+                root.toggleEntry(index, "enabled");
               }
             }
           }
@@ -196,9 +194,7 @@ ColumnLayout {
             baseSize: Style.baseWidgetSize * 0.8
             Layout.alignment: Qt.AlignVCenter
             tooltipText: I18n.tr("common.countdown")
-            onClicked: root.updateEntry(delegateItem.index, {
-                                          "countdownEnabled": !(modelData.countdownEnabled !== undefined ? modelData.countdownEnabled : true)
-                                        })
+            onClicked: root.toggleEntry(delegateItem.index, "countdownEnabled")
           }
 
           // Settings button (cogwheel)

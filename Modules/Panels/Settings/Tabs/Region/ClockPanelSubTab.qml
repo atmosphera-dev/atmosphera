@@ -83,9 +83,7 @@ ColumnLayout {
       Layout.fillWidth: true
       model: root.cardsModel
       disabledIds: root.disabledIds
-      onItemToggled: (index, enabled) => OfferedRows.change(root.cardsEditor(), root.cardsList, root.cardsModel[index], {
-                                                              "enabled": enabled
-                                                            }, root.cardRefused)
+      onItemToggled: index => OfferedRows.toggle(root.cardsEditor(), root.cardsList, root.cardsModel[index], "enabled", root.cardRefused)
       onItemsReordered: (fromIndex, toIndex) => OfferedRows.reorder(root.cardsEditor(), root.cardsList, root.cardsModel, fromIndex, toIndex, root.cardRefused)
     }
   }

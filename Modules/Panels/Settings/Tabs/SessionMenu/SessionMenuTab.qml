@@ -73,8 +73,8 @@ ColumnLayout {
     return OfferedRows.change(entriesEditor(), entriesList, entry, properties, entryRefused);
   }
 
-  function updateEntry(idx, properties) {
-    return changeEntry(entriesModel[idx], properties);
+  function toggleEntry(idx, field) {
+    return OfferedRows.toggle(entriesEditor(), entriesList, entriesModel[idx], field, entryRefused);
   }
 
   function reorderEntries(fromIndex, toIndex) {
@@ -184,7 +184,7 @@ ColumnLayout {
     ActionsSubTab {
       feedback: root.feedback
       entriesModel: root.entriesModel
-      updateEntry: root.updateEntry
+      toggleEntry: root.toggleEntry
       reorderEntries: root.reorderEntries
       openEntrySettingsDialog: root.openEntrySettingsDialog
     }

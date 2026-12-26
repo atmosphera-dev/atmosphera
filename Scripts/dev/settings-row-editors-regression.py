@@ -30,6 +30,13 @@ UNITS = '''
       same("a new row", Rows.fieldEdits(saved, list, rows[3], {enabled: true}), [{op: "insert", index: 4, value: {id: "c", enabled: true}}]);
       same("a new row that came meanwhile", Rows.fieldEdits([{id: "c", enabled: false}], list, rows[3], {enabled: true}), [{op: "set", index: 0, field: "enabled", value: true}]);
       same("a row that is gone", Rows.fieldEdits([], list, rows[1], {enabled: false}), null);
+      same("on to off", Rows.toggleEdits(saved, list, rows[0], "enabled"), [{op: "set", index: 0, field: "enabled", value: false}]);
+      same("changed since it was shown", Rows.toggleEdits([{id: "b", enabled: false}], list, rows[0], "enabled"), [{op: "set", index: 0, field: "enabled", value: true}]);
+      same("a new row on", Rows.toggleEdits(saved, list, rows[3], "enabled"), [{op: "insert", index: 4, value: {id: "c", enabled: true}}]);
+      same("a field that isn't saved", Rows.toggleEdits(saved, Object.assign({}, list, {blank: {loud: true}}), rows[0], "loud"), [{op: "set", index: 0, field: "loud", value: false}]);
+      same("a required row stays on", Rows.toggleEdits(saved, list, rows[1], "enabled"), []);
+      same("a required row comes back", Rows.toggleEdits([{id: "a", enabled: false}], list, rows[1], "enabled"), [{op: "set", index: 0, field: "enabled", value: true}]);
+      same("a toggled row that is gone", Rows.toggleEdits([], list, rows[1], "enabled"), null);
       same("down", Rows.orderEdits(saved, list, rows, 0, 2), [{op: "move", index: 0, to: 3}]);
       same("up", Rows.orderEdits(saved, list, rows, 1, 0), [{op: "move", index: 2, to: 0}]);
       same("nowhere", Rows.orderEdits(saved, list, rows, 1, 1), []);

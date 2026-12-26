@@ -55,7 +55,7 @@ function newRow(list, row, fields) {
     return Object.assign(value, list.blank, fields);
 }
 
-// Both return the edits for the rows as they are saved now, or null when the row is gone.
+// These return the edits for the rows as they are saved now, or null when the row is gone.
 function fieldEdits(saved, list, row, fields) {
     var at = position(saved, list, row);
     if (at === -1)
@@ -65,6 +65,19 @@ function fieldEdits(saved, list, row, fields) {
     }).map(function (field) {
         return {op: "set", index: at, field: field, value: fields[field]};
     });
+}
+
+// The other value of the one saved now, which an earlier click may have changed since
+// the page showed it. A required row that is on stays on.
+function toggleEdits(saved, list, row, field) {
+    var at = position(saved, list, row);
+    var value = (at === -1 ? undefined : saved[at][field]) ?? list.blank[field];
+    var required = list.options.some(function (option) { return option.id === row.id && option.required === true; });
+    if (field === "enabled" && value === true && required)
+        return [];
+    var fields = {};
+    fields[field] = value !== true;
+    return fieldEdits(saved, list, row, fields);
 }
 
 function orderEdits(saved, list, rows, from, to) {
@@ -105,6 +118,10 @@ function submit(editor, list, compose, refused) {
 
 function change(editor, list, row, fields, refused) {
     return submit(editor, list, function (saved) { return fieldEdits(saved, list, row, fields); }, refused);
+}
+
+function toggle(editor, list, row, field, refused) {
+    return submit(editor, list, function (saved) { return toggleEdits(saved, list, row, field); }, refused);
 }
 
 function reorder(editor, list, rows, from, to, refused) {

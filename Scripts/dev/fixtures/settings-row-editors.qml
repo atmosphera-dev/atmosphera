@@ -101,6 +101,36 @@ ShellRoot {
     return pages.item.session.entriesModel.findIndex(row => row.id === action);
   }
 
+  // The controls of a session action's row
+  function sessionRow(action: string): var {
+    return find(pages.item.session, item => item.dragTargetIndex !== undefined && item.modelData?.id === action);
+  }
+
+  function checkbox(action: string): var {
+    return find(sessionRow(action), item => item.cursorShape === Qt.PointingHandCursor && item.preventStealing !== undefined);
+  }
+
+  function countdown(action: string): var {
+    return find(sessionRow(action), item => item.hot !== undefined && item.icon === Icon.clock);
+  }
+
+  // Both clicks come before the page shows the result of the first
+  function twice(what: string, name: string, act: var): var {
+    let before = null;
+    let input = "";
+    return {
+      name: "two quick clicks on " + what + " end where they began",
+      act: () => {
+        before = saved(name);
+        input = Settings.store.info(paths[name]).latestInput;
+        act();
+      },
+      settle: 10,
+      until: () => Settings.store.info(paths[name]).latestInput !== input && same(saved(name), before),
+      detail: () => saved(name)
+    };
+  }
+
   function keys(): string {
     return saved("session").map(row => row.action + "=" + row.keybind).join(" ");
   }
@@ -180,21 +210,23 @@ ShellRoot {
 cards), step("two quick clicks both count", () => {
   reorder("cards").toggleItem(at("cards", "media-sysmon-card"));
   reorder("cards").toggleItem(at("cards", "audio-card"));
-}, () => cards().map(row => row.enabled).join() === "false,true,false,true", cards), step("a dragged card passes the row the page doesn't know", () => reorder("cards").moveItem(at("cards", "media-sysmon-card"), at("cards", "audio-card")), () => cards().map(row => row.id).join() === "plugin:other,audio-card,media-sysmon-card,weather-card", cards), step(
-                                                                                                                                                                                                                                                                                                                                                               "a card the list lacked is added alone",
-                                                                                                                                                                                                                                                                                                                                                               () => reorder(
-                                                                                                                                                                                                                                                                                                                                                                       "cards").toggleItem(
-                                                                                                                                                                                                                                                                                                                                                                       at("cards",
-                                                                                                                                                                                                                                                                                                                                                                          "brightness-card")),
-                                                                                                                                                                                                                                                                                                                                                               () => same(
-                                                                                                                                                                                                                                                                                                                                                                       cards().slice(
-                                                                                                                                                                                                                                                                                                                                                                         4), [
-                                                                                                                                                                                                                                                                                                                                                                         {
-                                                                                                                                                                                                                                                                                                                                                                           id: "brightness-card",
-                                                                                                                                                                                                                                                                                                                                                                           enabled: true
-                                                                                                                                                                                                                                                                                                                                                                         }
-                                                                                                                                                                                                                                                                                                                                                                       ]), cards),
-step("a required card that is off can be switched on", () => reorder("cards").toggleItem(at("cards", "profile-card")), () => cards().some(row => row.id === "profile-card" && row.enabled) && reorder("cards").model.find(row => row.id === "profile-card").required, cards),
+}, () => cards().map(row => row.enabled).join() === "false,true,false,true", cards), twice("a card", "cards", () => {
+  for (let click = 0; click < 2; ++click)
+    reorder("cards").toggleItem(at("cards", "audio-card"));
+}), twice("a calendar card", "calendar", () => {
+  for (let click = 0; click < 2; ++click)
+    reorder("calendar").toggleItem(at("calendar", "calendar-month-card"));
+}), twice("a session action", "session", () => {
+  const box = checkbox("reboot");
+  box.clicked(null);
+  box.clicked(null);
+}), step("a dragged card passes the row the page doesn't know", () => reorder("cards").moveItem(at("cards", "media-sysmon-card"), at("cards", "audio-card")), () => cards().map(row => row.id).join() === "plugin:other,audio-card,media-sysmon-card,weather-card", cards), step("a card the list lacked is added alone", () => reorder("cards").toggleItem(at("cards", "brightness-card")),
+() => same(cards().slice(4), [
+             {
+               id: "brightness-card",
+               enabled: true
+             }
+           ]), cards), step("a required card that is off can be switched on", () => reorder("cards").toggleItem(at("cards", "profile-card")), () => cards().some(row => row.id === "profile-card" && row.enabled) && reorder("cards").model.find(row => row.id === "profile-card").required, cards),
 {
   name: "turning weather off hides the card without changing the lists",
   act: () => {
@@ -227,8 +259,9 @@ step("a click meanwhile keeps the weather card", () => reorder("calendar").toggl
                                                                                                                                            }
                                                                                                                                          ]), calendar), step("weather on shows it again", () => Settings.data.location.weatherEnabled = true, () => rows("cards").includes("weather-card on") && rows("calendar").includes("weather-card on"), () => rows("calendar")), step(
                                                                                                                                                                                                                                                                                                                                                                           "a session command changes only its field",
-                                                                                                                                                                                                                                                                                                                                                                          () => pages.item.session.updateEntry(
-                                                                                                                                                                                                                                                                                                                                                                                  entry("suspend"),
+                                                                                                                                                                                                                                                                                                                                                                          () => pages.item.session.changeEntry(
+                                                                                                                                                                                                                                                                                                                                                                                  pages.item.session.entriesModel[entry(
+                                                                                                                                                                                                                                                                                                                                                                                                                    "suspend")],
                                                                                                                                                                                                                                                                                                                                                                                   {
                                                                                                                                                                                                                                                                                                                                                                                     command: "my-suspend"
                                                                                                                                                                                                                                                                                                                                                                                   }), () => same(
@@ -263,46 +296,39 @@ step("a click meanwhile keeps the weather card", () => reorder("calendar").toggl
                                                                                                                                                                                                                                                                                                                                                                                                   keybind: ""
                                                                                                                                                                                                                                                                                                                                                                                                 }
                                                                                                                                                                                                                                                                                                                                                                                               ]), session),
-step("switching an action off renumbers the ones after it", () => pages.item.session.updateEntry(entry("lock"), {
-                                                                                                   enabled: false
-                                                                                                 }), () => keys() === "lock= plugin:nap=9 suspend=Ctrl+S reboot=2 logout=", keys), step("moving one renumbers too", () => {
-                                                                                                   pages.item.session.updateEntry(entry("logout"), {
-                                                                                                                                    enabled: true
-                                                                                                                                  });
-                                                                                                   pages.item.session.reorderEntries(entry("logout"), entry("lock"));
-                                                                                                 }, () => keys() === "logout=1 lock= plugin:nap=9 suspend=Ctrl+S reboot=3", keys), step("an open entry follows its row", () => {
-                                                                                                   pages.item.session.openEntrySettingsDialog(entry("reboot"));
-                                                                                                   dialog = pages.item.session._activeDialog;
-                                                                                                   Settings.data.sessionMenu.powerOptions = session().slice(1);
-                                                                                                 }, () => dialog.entryIndex === 3, () => dialog.entryIndex), step("and edits that row", () => dialog.updateEntryProperties(dialog.entryIndex, {
-                                                                                                                                                                                                                             command: "my-reboot"
-                                                                                                                                                                                                                           }), () => session()[3].command === "my-reboot" && session()[3].note === "mine" && session().filter(row => row.command
-                                                                                                                                                                                                                                                                                                                                     === "my-reboot").length === 1,
-                                                                                                                                                                                                                           session), step("an entry the list lacks is saved once", () => {
-                                                                                                                                                                                                                             dialog.close();
-                                                                                                                                                                                                                             pages.item.session.openEntrySettingsDialog(entry("hibernate"));
-                                                                                                                                                                                                                             dialog = pages.item.session._activeDialog;
-                                                                                                                                                                                                                             for (const text of ["a", "ab", "abc"])
-                                                                                                                                                                                                                               dialog.updateEntryProperties(dialog.entryIndex, {
-                                                                                                                                                                                                                                                              command: text
-                                                                                                                                                                                                                                                            });
-                                                                                                                                                                                                                           }, () => same(session().slice(4), [
-                                                                                                                                                                                                                                           {
-                                                                                                                                                                                                                                             action: "hibernate",
-                                                                                                                                                                                                                                             enabled: false,
-                                                                                                                                                                                                                                             countdownEnabled: true,
-                                                                                                                                                                                                                                             command: "abc",
-                                                                                                                                                                                                                                             keybind: ""
-                                                                                                                                                                                                                                           }
-                                                                                                                                                                                                                                         ]), session), step("a click still counts when the page closes", () => {
-                                                                                                                                                                                                                                           pages.item.session.updateEntry(entry("suspend"), {
-                                                                                                                                                                                                                                                                            enabled: false
-                                                                                                                                                                                                                                                                          });
-                                                                                                                                                                                                                                           pages.item.session.updateEntry(entry("hibernate"), {
-                                                                                                                                                                                                                                                                            enabled: true
-                                                                                                                                                                                                                                                                          });
-                                                                                                                                                                                                                                           pages.active = false;
-                                                                                                                                                                                                                                         }, () => session().find(row => row.action === "hibernate").enabled && !session().find(row => row.action === "suspend").enabled,
-                                                                                                                                                                                                                                         session)];
+step("one click switches a countdown off", () => countdown("suspend").clicked(), () => session().find(row => row.action === "suspend").countdownEnabled === false, session), twice("a countdown", "session", () => {
+  const button = countdown("suspend");
+  button.clicked();
+  button.clicked();
+}), step("switching an action off renumbers the ones after it", () => checkbox("lock").clicked(null), () => keys() === "lock= plugin:nap=9 suspend=Ctrl+S reboot=2 logout=", keys), step("moving one renumbers too", () => {
+  checkbox("logout").clicked(null);
+  pages.item.session.reorderEntries(entry("logout"), entry("lock"));
+}, () => keys() === "logout=1 lock= plugin:nap=9 suspend=Ctrl+S reboot=3", keys), step("an open entry follows its row", () => {
+  pages.item.session.openEntrySettingsDialog(entry("reboot"));
+  dialog = pages.item.session._activeDialog;
+  Settings.data.sessionMenu.powerOptions = session().slice(1);
+}, () => dialog.entryIndex === 3, () => dialog.entryIndex), step("and edits that row", () => dialog.updateEntryProperties(dialog.entryIndex, {
+                                                                                                                            command: "my-reboot"
+                                                                                                                          }), () => session()[3].command === "my-reboot" && session()[3].note === "mine" && session().filter(row => row.command === "my-reboot").length === 1, session), step("an entry the list lacks is saved once", () => {
+                                                                                                                            dialog.close();
+                                                                                                                            pages.item.session.openEntrySettingsDialog(entry("hibernate"));
+                                                                                                                            dialog = pages.item.session._activeDialog;
+                                                                                                                            for (const text of ["a", "ab", "abc"])
+                                                                                                                              dialog.updateEntryProperties(dialog.entryIndex, {
+                                                                                                                                                             command: text
+                                                                                                                                                           });
+                                                                                                                          }, () => same(session().slice(4), [
+                                                                                                                                          {
+                                                                                                                                            action: "hibernate",
+                                                                                                                                            enabled: false,
+                                                                                                                                            countdownEnabled: true,
+                                                                                                                                            command: "abc",
+                                                                                                                                            keybind: ""
+                                                                                                                                          }
+                                                                                                                                        ]), session), step("a click still counts when the page closes", () => {
+                                                                                                                                          checkbox("suspend").clicked(null);
+                                                                                                                                          checkbox("hibernate").clicked(null);
+                                                                                                                                          pages.active = false;
+                                                                                                                                        }, () => session().find(row => row.action === "hibernate").enabled && !session().find(row => row.action === "suspend").enabled, session)];
 }
 }
