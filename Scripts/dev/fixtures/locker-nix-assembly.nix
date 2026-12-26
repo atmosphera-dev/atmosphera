@@ -32,7 +32,7 @@ let
     configqml = prefix; dbusqml = prefix; xdgiconqml = prefix; pipewirespectrum = prefix;
     niriqml = prefix; mangowcqml = prefix; mpvqml = prefix; imvqml = prefix;
     brightnessctl = prefix; cliphist = prefix; ddcutil = prefix; wlsunset = prefix;
-    wl-clipboard = prefix; wlr-randr = prefix; wget = prefix; coreutils = prefix;
+    wl-clipboard = prefix; wlr-randr = prefix; wget = prefix; coreutils = prefix; gnused = prefix;
     util-linux = prefix; shared-mime-info = prefix; wayland-scanner = prefix;
     # Roots of their own: the units and wrappers must name exactly these.
     systemd = dependency "systemd"; hyprland = dependency "hyprland"; niri = dependency "niri";

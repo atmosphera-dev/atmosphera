@@ -24,7 +24,12 @@ from fixtures.idle_package_observer import foreign_modules, without_python_overr
 from nix_assembly_support import run_install_phase  # noqa: E402
 
 OBSERVER = HERE / 'fixtures/idle_package_observer.py'
-FOREIGN = 'def globals_snapshot():\n    return {1: (b"ext_idle_notifier_v1", 2)}\n'
+# The shell's own module, but it always sees a compositor with this protocol.
+FOREIGN = (SOURCE / 'Scripts/python/wayland_registry.py').read_text() + '''
+
+def globals_snapshot():
+    return {1: (b"ext_idle_notifier_v1", 2)}
+'''
 
 
 class Work(unittest.TestCase):
