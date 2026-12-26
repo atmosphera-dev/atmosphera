@@ -2,11 +2,11 @@
 
 Every image that can come from outside the shell (user files, theme and
 tray icons, notification and media art, remote URLs, data URLs, plugin
-content) is decoded through one owner, `ImageCacheService`. Qt renders an
-image natively when it can; when it cannot (for example WebP without Qt's
-imageformats plugin), the owner's worker produces a validated PNG, or an
-animated GIF when motion is requested. A failure is shown and labelled,
-never replaced by an ordinary icon that looks like success.
+content) is drawn by `NImage`. ImvQml decodes it, so it doesn't matter which
+image plugins the shell's Qt has, and no command-line converter runs.
+`ImageCacheService` owns the files around that: the decoder's cache, originals
+kept for notifications, and exported video frames. A failure is shown and
+labelled, never replaced by an ordinary icon that looks like success.
 
 ## Components
 
@@ -19,47 +19,33 @@ never replaced by an ordinary icon that looks like success.
 | `AtmoIcon` | Icon-set glyphs; SVG/image entries render their mask through `NImage`. |
 | `NImageText` | Rich text (`format: "rich"`) or Markdown (`format: "markdown"`) that can contain images. |
 
-Rounded artwork samples the owner's texture on the hardware scene graph. On
-the software scene graph, which cannot run that shader, the owner supplies a
-fitted and rounded representation keyed by physical size, fill mode and corner
-radius. Qt provider images stay in process and use the owner's existing Canvas
-renderer. Neither path captures a live scene item or opens a second source.
+ImvQml also rounds and tints artwork.
 
-## Thumbnails held by plugins
+## Images held by plugins
 
-A plugin that needs a thumbnail file rather than a rendered item (a video
-wallpaper that hands its frame to color generation, a card sorted by color)
-asks the owner directly and holds the interest while it uses the file:
+To show a picture or a video's frame, give the path to `NImage`; no thumbnail
+file is needed. A plugin that needs a real file (a video wallpaper that hands
+its frame to color generation) asks for one:
 
 ```qml
-thumbnailToken = ImageCacheService.acquireSource({ source: path, width: 1024, height: 1024,
-  fit: "contain", animationIntent: "still", operation: "video-thumbnail" }, reply => {
-    if (reply.status === "hit" || reply.status === "generated")
-      startUsingThumbnail(reply.url)
-    else
-      finishThumbnailUse()
-  })
+frameRequest = ImageCacheService.exportVideoFrame(videoPath, (path, ready, detail) => {
+  frameRequest = null
+  if (ready)
+    useFrame(path)
+  else
+    showFailure(detail.code, detail.reason)
+})
 
-// Call after the last reader finishes, or on cancellation after stopping readers.
-function finishThumbnailUse() {
-  ImageCacheService.releaseSource(thumbnailToken)
-  thumbnailToken = null
-}
+// If the frame is no longer wanted before the reply:
+frameRequest?.cancel()
 ```
 
-The reply has `status` (`hit`, `generated` or `unavailable`), the validated
-PNG's `url`, and `code`/`reason` on failure. `retry: true` asks again even
-after a stored failure (for a Refresh button). Plugins do not run their own
+The video has to be a local file. The frame is a PNG of at most 1024x1024 in
+the shell's cache, from 10% into the video. Plugins do not run their own
 converters or keep their own thumbnail folders.
-On a video cache miss the image owner requests one bounded frame from
-`MpvQml.MpvFrameCapture` (10% of the known duration, otherwise the first
-frame). Install `qt6-mpvqml` 0.3.0 or newer; the type is loaded lazily.
-Without it the shell and existing cached thumbnails still load, but an
-uncached video reports a failed preview and is not written as a cached
-media failure. The owner still validates and publishes the staged PNG.
-`ImageCacheService.isGeneratedImage(path)` tells a thumbnail or
-representation apart from a user's own image, for example so that a
-thumbnail is never saved as the wallpaper to restore.
+`ImageCacheService.isGeneratedImage(path)` tells such a file, or one an older
+release made, apart from a user's own image, for example so that a frame is
+never saved as the wallpaper to restore.
 
 ## Text with images: NImageText, not NText
 
@@ -135,8 +121,8 @@ python3 -B Scripts/dev/image-decoding-boundary-check.py --source . \
 `NImageText` keeps Qt's own text, link and style handling. Each image
 (`<img>`, Markdown inline, reference and inline-HTML images; relative
 sources resolve against `baseUrl`) becomes a sized transparent slot in the
-text, and an `NImage` is laid over the slot, so fallback decoding and
-animation work. Images inside links still activate the link. An image that
+text, and an `NImage` is laid over the slot, so every format and animation
+works. Images inside links still activate the link. An image that
 cannot be displayed is a labelled placeholder. Code spans, code blocks,
 comments and escaped image syntax stay text. Text without images creates no
 image work.
@@ -179,16 +165,16 @@ failure retains the primary consumer error and reaps only the captured daemon
 group; activation-isolation and failure controls run in
 `Scripts/dev/image-decoding-bus-selftest.py` and the final `all` aggregate.
 
-Run source/setup cohorts before package installation: the wizard fixture needs
-no managed keyd layer or installed xremap unit. Packaging builds and installs
-the actual AUR candidate, builds the locked Nix candidate, invokes both installed
-shell and locker image graphs, and builds the tooling container. Nix-on-Arch
-image probes use software rendering on real Wayland, not incidental host GPU
-drivers, Qt imports or PATH entries.
+The wizard fixture needs a guest without a managed keyd layer or an installed
+xremap unit. The `packaging` cohort reads metadata only: the dependencies that
+`makepkg --printsrcinfo` reports for both AUR recipes, and the build inputs and
+wrapper paths of the Nix package as `nix eval` computes them from the lock file.
+It builds, installs and starts nothing, neither a package nor the tooling
+container, so a pass says nothing about an installed shell or lock screen.
 
 `review-results --results <saved-artifacts>` checks exact current input hashes,
 all IDs in `fixtures/image-decoding/required-cases.json`, raw Qt observations,
-saved PNGs, animation frame colors and actual package receipts. Historical trees
+saved PNGs, animation frame colors and the saved package metadata. Historical trees
 cannot satisfy a current cohort. Its rejection controls and real guest Linger
 lease checks are in `Scripts/dev/image-decoding-review-selftest.py`.
 
