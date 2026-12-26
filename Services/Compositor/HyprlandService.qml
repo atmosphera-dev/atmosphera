@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
+import "../../Helpers/ShellText.js" as ShellText
 import qs.Commons
 import qs.Services.Keyboard
 
@@ -702,7 +703,7 @@ Item {
 
   function spawn(command) {
     try {
-      const cmd = command instanceof Array ? command.join(" ") : String(command);
+      const cmd = ShellText.fromArgv(command);
 
       dispatchCommand("exec", cmd, `hl.dsp.exec_cmd("${luaQuote(cmd)}")`);
     } catch (e) {

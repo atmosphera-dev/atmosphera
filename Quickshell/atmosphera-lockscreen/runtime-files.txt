@@ -80,6 +80,7 @@ Helpers/sha256.js
 Helpers/PluginEntryPath.js
 Helpers/PluginInstallDirectory.js
 Helpers/PluginSourceIdentity.js
+Helpers/ShellText.js
 Helpers/SwayWorkspace.js
 Helpers/TranslationInterpolation.js
 Helpers/WallpaperFavorites.js
