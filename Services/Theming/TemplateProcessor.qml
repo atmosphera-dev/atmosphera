@@ -453,7 +453,7 @@ Singleton {
             lines.push(`\n[templates.${app.id}_${idx}]`);
             const inputFile = output.input || app.input;
             lines.push(`input_path = "${Quickshell.shellDir}/Assets/Templates/${inputFile}"`);
-            const outputPath = output.path.replace("~", homeDir);
+            const outputPath = expandHome(output.path, homeDir);
             lines.push(`output_path = "${outputPath}"`);
             if (app.postProcess && output.postProcess !== false) {
               const postHook = escapeTomlString(app.postProcess(mode));
@@ -463,6 +463,11 @@ Singleton {
         }
       }
     });
+  }
+
+  // A path that is already absolute may contain a "~" of its own.
+  function expandHome(path, homeDir) {
+    return path.startsWith("~/") ? homeDir + path.slice(1) : path;
   }
 
   function isDiscordClientEnabled(clientName) {

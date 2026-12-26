@@ -182,6 +182,8 @@ def create_shell(root):
                  'TemplateProcessor.qml', 'TemplateRegistry.qml'):
         (root / 'Services/Theming').mkdir(exist_ok=True)
         shutil.copy2(ROOT / 'Services/Theming' / name, root / 'Services/Theming')
+    shutil.copy2(ROOT / 'Commons/SettingsPaths.qml', root / 'Commons')
+    shutil.copytree(ROOT / 'Scripts/bash', root / 'Scripts/bash')
     (root / 'Services/Control').mkdir()
     for path in (ROOT / 'Services/Control').glob('Hook*.qml'):
         shutil.copy2(path, root / 'Services/Control')
@@ -190,6 +192,7 @@ def create_shell(root):
         shutil.copy2(path, root / 'Helpers')
     for name in ('Assets/Templates', 'Assets/ColorScheme/MacOS', 'Scripts/python/src/theming'):
         shutil.copytree(ROOT / name, root / name)
+    shutil.copy2(ROOT / 'Scripts/python/src/settings_profile.py', root / 'Scripts/python/src')
     for name, wrapper in (('template-processor.py', HELD_GENERATOR), ('vscode-helper.py', HELD_LOOK)):
         script = root / 'Scripts/python/src/theming' / name
         script.rename(script.with_name('production-' + name))
@@ -308,7 +311,8 @@ class EditorLookup(unittest.TestCase):
 
 
 class ThemeOwnership(unittest.TestCase):
-    def run_case(self, case, hold='', installed=False):
+    def run_case(self, case, hold='', installed=False, folders=None):
+        """Run one case. folders names variables and the folder or file, below the work folder, each points to."""
         require_disk_backed_paths(os.environ.get('TMPDIR', ''))
         with TemporaryDirectory(dir=os.environ['TMPDIR']) as temp:
             root = Path(temp).resolve()
@@ -317,9 +321,10 @@ class ThemeOwnership(unittest.TestCase):
                 (root / name).mkdir(mode=0o700)
             for name in ('held', 'release', 'done', 'hook', 'look'):
                 os.mkfifo(root / 'pipes' / name)
-            # The nano hook reads the shell's colors from the default place.
             (root / 'home/.config').mkdir()
-            (root / 'home/.config/atmosphera').symlink_to(root / 'shell/profile')
+            if folders and 'THEME_HYPR' in folders:
+                (root / folders['THEME_HYPR']).mkdir(parents=True)
+                (root / folders['THEME_HYPR'] / 'hyprland.conf').touch()
             if installed:
                 (root / 'home/.vscode/extensions/atmosphera.atmospheratheme-1.0.0').mkdir(parents=True)
             env = dict(os.environ, QT_QPA_PLATFORM='offscreen', HOME=str(root / 'home'),
@@ -327,7 +332,10 @@ class ThemeOwnership(unittest.TestCase):
                        XDG_CACHE_HOME=str(root / 'xdg-cache'), XDG_STATE_HOME=str(root / 'state'),
                        XDG_DATA_HOME=str(root / 'data'), QML_IMPORT_PATH=str(shell.parent / 'imports'),
                        PYTHONDONTWRITEBYTECODE='1', THEME_CASE=case,
-                       THEME_PIPES=str(root / 'pipes'), THEME_HOLD=hold)
+                       THEME_PIPES=str(root / 'pipes'), THEME_HOLD=hold,
+                       ATMOSPHERA_CONFIG_DIR=str(root / 'shell/profile'))
+            env.pop('HYPRLAND_CONFIG', None)
+            env.update((name, str(root / path)) for name, path in (folders or {}).items())
             process = subprocess.Popen(['qs', '-p', str(shell), '--no-color'], env=env, text=True,
                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                        start_new_session=True)
@@ -358,6 +366,15 @@ class ThemeOwnership(unittest.TestCase):
 
     def test_nano_gets_the_new_wallpaper_colors(self):
         self.run_case('nano', hold='generation')
+
+    def test_hyprland_gets_colors_where_its_config_includes_them(self):
+        self.run_case('hyprland', folders={'HYPRLAND_CONFIG': 'own/hypr/hyprland.conf', 'THEME_HYPR': 'own/hypr'})
+
+    def test_hyprland_colors_follow_the_config_home(self):
+        self.run_case('hyprland', folders={'XDG_CONFIG_HOME': 'xdg', 'THEME_HYPR': 'xdg/hypr'})
+
+    def test_hyprland_folder(self):
+        self.run_case('hyprland-folder')
 
     def test_unsaved_wallpaper_colors_are_reported(self):
         self.run_case('unsaved')

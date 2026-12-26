@@ -20,6 +20,8 @@ Singleton {
   readonly property string kdeApplyScript: Quickshell.shellDir + '/Scripts/python/src/theming/kde-apply-scheme.py'
   readonly property string vscodeHelperScript: Quickshell.shellDir + '/Scripts/python/src/theming/vscode-helper.py'
 
+  readonly property string hyprConfigDir: hyprConfigDirFor(Quickshell.env("HYPRLAND_CONFIG"), SettingsPaths.configHome, Quickshell.env("HOME"))
+
   // Dynamically resolved VSCode extension theme paths (all matching noctalia extensions)
   property var resolvedCodePaths: []
   property var resolvedCodiumPaths: []
@@ -390,11 +392,11 @@ Singleton {
       "input": "hyprland.conf",
       "outputs": [
         {
-          "path": "~/.config/hypr/noctalia/noctalia-colors.conf",
+          "path": `${hyprConfigDir}/noctalia/noctalia-colors.conf`,
           "postProcess": false
         },
         {
-          "path": "~/.config/hypr/noctalia/noctalia-colors.lua",
+          "path": `${hyprConfigDir}/noctalia/noctalia-colors.lua`,
           "input": "hyprland.lua"
         },
       ],
@@ -508,6 +510,12 @@ Singleton {
       });
     }
     return clients;
+  }
+
+  // The directory hypr-config-resolve.sh finds, where template-apply.sh includes the colors from.
+  function hyprConfigDirFor(configFile, configHome, homeDir) {
+    const directory = configFile ? SettingsPaths.absolute(configFile + "/..") : configHome + "/hypr";
+    return directory.startsWith(homeDir + "/") ? "~" + directory.slice(homeDir.length) : directory;
   }
 
   function nanoPostProcess(shellDir) {

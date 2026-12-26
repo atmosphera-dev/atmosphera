@@ -342,6 +342,21 @@ class NanoPreservation(unittest.TestCase):
             self.assertEqual(mapper.main([str(self.target), '--defaults', str(self.seed)]), 0)
         self.assertEqual(self.target.read_bytes(), self.block.encode() + self.user)
 
+    def test_palette_comes_from_the_config_folder_the_shell_uses(self):
+        home, xdg, own = (self.root / name for name in ('home', 'xdg', 'own profile'))
+        for folder, color in ((home / '.config/atmosphera', '#111111'), (xdg / 'atmosphera', '#222222'),
+                              (own, '#333333')):
+            folder.mkdir(parents=True)
+            (folder / 'colors.json').write_text(json.dumps({'mPrimary': color}))
+        for variables, color in (({}, '#111111'), ({'XDG_CONFIG_HOME': str(xdg)}, '#222222'),
+                                 ({'XDG_CONFIG_HOME': str(xdg), 'ATMOSPHERA_CONFIG_DIR': f'{own}/'}, '#333333')):
+            with self.subTest(variables=variables):
+                environment = {name: value for name, value in os.environ.items()
+                               if name not in ('XDG_CONFIG_HOME', 'ATMOSPHERA_CONFIG_DIR')}
+                environment.update(variables, HOME=str(home))
+                with mock.patch.dict(os.environ, environment, clear=True):
+                    self.assertEqual(mapper.load_atmosphera_palette(), {'primary': color})
+
     def test_registry_command_quotes_actual_function_with_spaces_and_apostrophes(self):
         registry = (ROOT / 'Services/Theming/TemplateRegistry.qml').read_text()
         function = re.search(r'  function nanoPostProcess\(shellDir\) \{.*?\n  \}',

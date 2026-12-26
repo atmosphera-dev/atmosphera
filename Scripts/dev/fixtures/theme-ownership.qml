@@ -136,6 +136,29 @@ ShellRoot {
     });
   }
 
+  // The file Hyprland's config includes must be the one that got the colors.
+  function checkHyprlandColors() {
+    enableTemplates(["hyprland"]);
+    whenGenerated = () => {
+      const included = 'file=$(sed -n "s/^source = //p" "$1/hyprland.conf") && grep -q "$2" "$file"';
+      Workers.run(root, ["sh", "-c", included, "sh", Quickshell.env("THEME_HYPR"), root.schemeColor.slice(1)], null, result => {
+        root.check(result.success, "Hyprland includes a file without the colors: " + result.stderr);
+        root.pass();
+      });
+    };
+    chooseScheme(() => {});
+  }
+
+  function checkHyprlandFolder() {
+    const folder = (file, config) => TemplateRegistry.hyprConfigDirFor(file, config, "/home/me");
+    check(folder("", "/home/me/.config") === "~/.config/hypr", "wrong default folder");
+    check(folder("", "/etc/me") === "/etc/me/hypr", "wrong folder for another config home");
+    check(folder("/srv/my~files/./hypr/main.lua", "/home/me/.config") === "/srv/my~files/hypr", "wrong folder for a config file");
+    check(TemplateProcessor.expandHome("~/.config/a", "/home/me") === "/home/me/.config/a", "home was not expanded");
+    check(TemplateProcessor.expandHome("/srv/my~files/a", "/home/me") === "/srv/my~files/a", "a folder name was expanded");
+    pass();
+  }
+
   // The app templates still run, and the user hears that the shell kept its colors.
   function checkUnsavedColors() {
     enableTemplates(["helix"]);
@@ -324,6 +347,8 @@ ShellRoot {
       "colors": () => checkWallpaperColors([]),
       "colors-templates": () => checkWallpaperColors(["helix"]),
       "nano": checkNanoColors,
+      "hyprland": checkHyprlandColors,
+      "hyprland-folder": checkHyprlandFolder,
       "unsaved": checkUnsavedColors,
       "pending": checkPendingRequest,
       "sample": checkLateSample,
