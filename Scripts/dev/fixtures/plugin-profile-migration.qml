@@ -542,10 +542,19 @@ Item {
       },
       "eeeeee:current": {
         sourceUrl: builtinUrl
+      },
+      "aaaaaa:found": {
+        enabled: false
+      },
+      "bbbbbb:found": {
+        sourceUrl: "file:///opt/other/builtin/plugins"
+      },
+      "aaaaaa:alone": {
+        enabled: false
       }
     };
     const pendingKeys = {};
-    for (const id of ["kept", "moved", "foreign", "uninstalled", "itself", "twice", "current", "gone"])
+    for (const id of ["kept", "moved", "foreign", "uninstalled", "itself", "twice", "current", "gone", "found", "alone"])
       pendingKeys["builtin:" + id] = "aaaaaa:" + id;
     emit("current-key-map", PluginProfileMigration.currentKeyMap(pendingKeys, laterStates, "eeeeee"));
     emit("references-key", {

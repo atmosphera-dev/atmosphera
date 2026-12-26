@@ -631,6 +631,14 @@ def run_unsaved_references(ctx, prof):
     return res
 
 
+def shell_elsewhere(ctx):
+    """The same shell installed at another path, and the source hash it gives its built-in plugins."""
+    elsewhere = ctx.runtime / 'elsewhere'
+    if not elsewhere.exists():
+        shutil.copytree(ctx.shell, elsewhere, symlinks=True)
+    return elsewhere, short_hash('file://%s/builtin/plugins' % elsewhere)
+
+
 def older_registry_start(ctx, prof, shell, res):
     """Start 2: the released registry opens the unfinished profile and saves it as finished."""
     target = shell / 'Services/Plugins/Registry.qml'
@@ -644,8 +652,6 @@ def older_registry_start(ctx, prof, shell, res):
     check(res, 'the older shell ran the full %d s (exit 124)' % START_SECONDS, start['rc'] == 124, 'exit %s' % start['rc'])
     saved = json.loads(snap['small']['plugins.json'])
     check(res, 'the older shell saved plugins.json as finished', saved.get('version') == 7, saved.get('version'))
-    check(res, 'the older shell leaves the old bar references',
-          b'plugin:builtin:atmosphera-icons' in snap['small']['settings/bar.json'], 'already rewritten')
     return saved
 
 
@@ -654,6 +660,8 @@ def run_downgrade(ctx, prof):
     res = []
     exp = start_without_bar_save(ctx, prof, res)
     older_registry_start(ctx, prof, ctx.shell, res)
+    check(res, 'the older shell leaves the old bar references',
+          b'plugin:builtin:atmosphera-icons' in (prof / 'config/settings/bar.json').read_bytes(), 'already rewritten')
     finish_start(ctx, prof, exp, res, 3)
     return res
 
@@ -662,9 +670,7 @@ def run_downgrade_elsewhere(ctx, prof):
     """Fixture 10: the older shell is installed somewhere else, so it moves the built-in keys once more."""
     res = []
     start_without_bar_save(ctx, prof, res)
-    elsewhere = ctx.runtime / 'elsewhere'
-    shutil.copytree(ctx.shell, elsewhere, symlinks=True)
-    moved = short_hash('file://%s/builtin/plugins' % elsewhere)
+    elsewhere, moved = shell_elsewhere(ctx)
     states = older_registry_start(ctx, prof, elsewhere, res)['states']
     check(res, 'the older shell moved the keys again',
           moved + ':atmosphera-icons' in states and ctx.H + ':atmosphera-icons' not in states, sorted(states))
@@ -714,16 +720,20 @@ def run_killed_after_keys(ctx, prof):
 
 
 def run_killed_before_removal(ctx, prof):
-    """Fixture 12: killed once the settings are saved, before the key map goes. Then the same with everything
-    else already finished."""
+    """Fixture 12: killed once the settings and plugins.json are saved, before the key map goes. Then the same
+    after a finished start."""
     res = []
     exp = build_settings_refs(ctx, prof)
     killed_start(ctx, prof, 'rm', '*' + KEYS_FILE, res)
     check(res, 'start 1 saved the references first',
           b'builtin:' not in (prof / 'config/settings/bar.json').read_bytes(), 'old keys in bar.json')
+    states = json.loads((prof / 'config/plugins.json').read_bytes())['states']
+    check(res, 'start 1 saved plugins.json first', set(moved_keys(ctx).values()) <= set(states)
+          and not set(moved_keys(ctx)) & set(states), sorted(states))
+    # Nothing is left to move, so there is no new backup either.
+    exp.update(log_has=common_log(ctx), backup=False)
     snap2 = finish_start(ctx, prof, exp, res, 2)
     write_json(prof / 'config' / KEYS_FILE, moved_keys(ctx))
-    exp['log_has'] = common_log(ctx)
     snap3 = finish_start(ctx, prof, exp, res, 3)
     changed = sorted(k for k in set(snap2['small']) | set(snap3['small'])
                      if snap2['small'].get(k) != snap3['small'].get(k))
@@ -997,6 +1007,64 @@ def run_uninstalled(ctx, prof):
     return res
 
 
+def run_killed_before_registry(ctx, prof):
+    """Fixture 19: killed after the settings are saved, before plugins.json is. An older shell at another path
+    then moves the old keys itself and finds this shell's new folders without knowing them."""
+    res = []
+    build_settings_refs(ctx, prof)
+    before = (prof / 'config/plugins.json').read_bytes()
+    # The wallpaper step is the first program after the references are saved.
+    killed_start(ctx, prof, 'python3', '*migrate-wallpapers*', res)
+    check(res, 'start 1 saved the references', b'builtin:' not in (prof / 'config/settings/bar.json').read_bytes(), 'old keys')
+    check(res, 'start 1 did not write plugins.json', (prof / 'config/plugins.json').read_bytes() == before, 'changed')
+    elsewhere, moved = shell_elsewhere(ctx)
+    states = older_registry_start(ctx, prof, elsewhere, res)['states']
+    check(res, 'the older shell moved the old keys', moved + ':atmosphera-icons' in states, sorted(states))
+    start3 = cold_start(ctx, prof, 'start3')
+    snap3 = snapshot(ctx, prof, 'start3')
+    check(res, 'start 3 ran the full %d s (exit 124)' % START_SECONDS, start3['rc'] == 124, 'exit %s' % start3['rc'])
+    small = {name: json.loads(snap3['small'][name]) for name in
+             ('plugins.json', 'settings/bar.json', 'settings/controlCenter.json', 'settings/desktopWidgets.json', 'settings/general.json')}
+    demo, icons = moved + ':demo-custom-lockscreen', moved + ':atmosphera-icons'
+    states = small['plugins.json']['states']
+    check(res, 'both plugins are enabled where they are', states[demo]['enabled'] and states[icons]['enabled'], states)
+    named = [small['settings/bar.json']['widgets']['left'][0]['id'],
+             small['settings/bar.json']['screenOverrides'][0]['widgets']['left'][0]['id'],
+             small['settings/controlCenter.json']['shortcuts']['left'][0]['id'],
+             small['settings/desktopWidgets.json']['monitorWidgets'][0]['widgets'][0]['id'],
+             'plugin:' + small['settings/general.json']['lockScreenPlugin']]
+    check(res, 'every placement leads there', named == ['plugin:' + key for key in (demo, icons, demo, demo, demo)], named)
+    check(res, 'start 3 owes no references', pending_keys(ctx, prof) is None, pending_keys(ctx, prof))
+    return res
+
+
+def run_unwritable_registry(ctx, prof):
+    """Fixture 20: plugins.json can't be written, so the key map has to outlive the start."""
+    res = []
+    exp = build_settings_refs(ctx, prof)
+    path = prof / 'config/plugins.json'
+    blocked = prof / 'blocked'
+    blocked.mkdir()
+    path.rename(blocked / 'plugins.json')
+    path.symlink_to(blocked / 'plugins.json')
+    blocked.chmod(0o555)
+    try:
+        start1 = cold_start(ctx, prof, 'start1')
+        snapshot(ctx, prof, 'start1')
+    finally:
+        blocked.chmod(0o755)
+    check(res, 'start 1 ran the full %d s (exit 124)' % START_SECONDS, start1['rc'] == 124, 'exit %s' % start1['rc'])
+    check(res, 'start 1 could not save plugins.json', path.read_bytes() == exp['input_plugins'], 'the fault did not hold')
+    check(res, 'start 1 saved the references', b'builtin:' not in (prof / 'config/settings/bar.json').read_bytes(), 'old keys')
+    check(res, 'start 1 reports it', 'saving plugins.json failed' in start1['log'], 'not logged')
+    check(res, 'start 1 keeps the old-to-new keys', pending_keys(ctx, prof) == moved_keys(ctx), pending_keys(ctx, prof))
+    path.unlink()
+    (blocked / 'plugins.json').rename(path)
+    shutil.rmtree(prof / 'config/backups')
+    finish_start(ctx, prof, exp, res, 2)
+    return res
+
+
 CUSTOM_RUNS = {
     '6-content-refresh': run_fresh_content_refresh,
     '7-unsaved-references': run_unsaved_references,
@@ -1011,6 +1079,8 @@ CUSTOM_RUNS = {
     '16-plugin-data': run_plugin_data,
     '17-failed-data-copy': run_failed_data_copy,
     '18-uninstalled': run_uninstalled,
+    '19-killed-before-registry': run_killed_before_registry,
+    '20-unwritable-registry': run_unwritable_registry,
 }
 
 

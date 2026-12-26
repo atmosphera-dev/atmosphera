@@ -210,6 +210,7 @@ function parseKeyMap(text) {
 
 // Where the old keys of a pending map lead in the states there are now. Another
 // shell can have moved a built-in again, or removed it: then its key is missing.
+// A folder it only found has a state without a source, and is the last choice.
 // An old key that is a plugin itself needs no change.
 function currentKeyMap(keyMap, states, currentHash) {
     const map = {};
@@ -220,7 +221,8 @@ function currentKeyMap(keyMap, states, currentHash) {
             continue;
         const id = bareId(keyMap[from]);
         const moved = Object.keys(states).filter(key => bareId(key) === id && isBuiltinSourced(key, states[key]) && installed(key));
-        const target = [keyMap[from], currentHash + ":" + id].find(installed) ?? (moved.length === 1 ? moved[0] : null);
+        const target = [keyMap[from], currentHash + ":" + id].find(key => moved.includes(key))
+                ?? (moved.length === 1 ? moved[0] : installed(keyMap[from]) ? keyMap[from] : null);
         if (target === null) {
             missing.push(from);
             continue;

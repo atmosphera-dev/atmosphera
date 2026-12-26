@@ -65,6 +65,8 @@ Singleton {
   property var _v5KeyMap: ({})
   // The file is there but holds no key map. It is kept; a new map moves it aside.
   property bool _v5KeysUnusable: false
+  // The references are saved; the file goes once plugins.json is too.
+  property bool _v5KeysSettled: false
   // Same for the v6 Hot Corners import (see migrateV6).
   property bool _v6Pending: false
   // v7 installs the new Built-in wallpaper source before rewriting the paths
@@ -203,6 +205,8 @@ Singleton {
                                })
   property bool _registryWriting: false
   property bool _registryWritePending: false
+  // The last write failed, so the file is not what the view may show.
+  property bool _registryUnsaved: false
   property int _scanGeneration: 0
 
   FileView {
@@ -249,11 +253,12 @@ Singleton {
       if (root._preservedWallpaperPacks.length)
         profile.preservedWallpaperPacks = root._preservedWallpaperPacks;
       const snapshot = JSON.stringify(profile, null, 2) + "\n";
-      if (snapshot !== pluginsFileView.text()) {
+      if (_registryUnsaved || snapshot !== pluginsFileView.text()) {
         _registryWriting = true;
         pluginsFileView.setText(snapshot);
         return;
       }
+      root._removeV5Keys();
     }
     if (_reloadCallback) {
       _registryRead = {
@@ -340,6 +345,7 @@ Singleton {
         return;
       }
       Logger.i("PluginRegistry", "Loaded plugin states from:", path);
+      root._registryUnsaved = false;
       const states = data.states || {};
       const originalSources = data.sources || [];
       const retained = PluginProfileMigration.retainedSources(originalSources);
@@ -404,10 +410,15 @@ Singleton {
     }
     onSaved: {
       root._registryWriting = false;
+      root._registryUnsaved = false;
+      root._removeV5Keys();
       Qt.callLater(root._pumpRegistry);
     }
     onSaveFailed: {
       root._registryWriting = false;
+      root._registryUnsaved = true;
+      if (root._v5KeysSettled)
+        Logger.e("PluginRegistry", "v5 migration: saving plugins.json failed; will retry next start");
       Qt.callLater(root._pumpRegistry);
     }
   }
@@ -606,8 +617,8 @@ Singleton {
   // Order: list inputs, plan, backup, key map file, folder and settings-file
   // moves, then settings references, then plugins.json. A failed step stops the
   // migration with _v5Pending still set, so the next start runs it again. The
-  // key map file goes once the references are saved. While it is there they are
-  // owed, whatever version another shell gave plugins.json meanwhile.
+  // key map file goes once both of the last two are saved. While it is there the
+  // references are owed, whatever version another shell gave plugins.json.
   function migrateV5(protectedKeys, done) {
     root._readV5Keys();
     if (root._loadedVersion >= 5) {
@@ -651,6 +662,7 @@ Singleton {
     const text = v5KeysFileView.text();
     const keyMap = PluginProfileMigration.parseKeyMap(text);
     root._v5KeyMap = keyMap ?? {};
+    root._v5KeysSettled = false;
     root._v5KeysUnusable = !keyMap && v5KeysFileView.failure !== FileViewError.FileNotFound;
     if (root._v5KeysUnusable)
       Logger.e("PluginRegistry", "v5 migration: ignoring an unreadable or invalid key map, file kept:", root._v5KeysFile);
@@ -688,16 +700,15 @@ Singleton {
     });
   }
 
-  function _removeV5Keys(done) {
-    if (Object.keys(root._v5KeyMap).length === 0) {
-      done();
+  // Called whenever plugins.json is known to hold the current states.
+  function _removeV5Keys() {
+    if (!root._v5KeysSettled)
       return;
-    }
+    root._v5KeysSettled = false;
     root._v5KeyMap = {};
     root.runProcess("RemoveV5Keys", ["rm", "-f", root._v5KeysFile], function (exitCode, out, err) {
       if (exitCode !== 0)
         Logger.w("PluginRegistry", "v5 key map not removed; the next start only repeats a finished rewrite:", err.trim());
-      done();
     });
   }
 
@@ -783,21 +794,19 @@ Singleton {
   }
 
   // The states use the current keys. The migration is over once the settings
-  // that name a moved key are saved too; until then the key map file stays.
+  // that name a moved key are saved too. The key map file stays until these
+  // states are on disk as well, and they can only be written after this load.
   function _finishV5(done) {
     const current = PluginProfileMigration.currentKeyMap(root._v5KeyMap, root.pluginStates, root.generateSourceHash(root.builtinSourceUrl));
     root._rewriteSettingsV5(current.map, current.missing, function (saved) {
-      if (!saved) {
-        Logger.e("PluginRegistry", "v5 migration: saving the placement references failed; will retry next start");
-        root.save();
-        done();
-        return;
-      }
-      root._removeV5Keys(function () {
+      if (saved) {
         root._v5Pending = false;
-        root.save();
-        done();
-      });
+        root._v5KeysSettled = Object.keys(root._v5KeyMap).length !== 0;
+      } else {
+        Logger.e("PluginRegistry", "v5 migration: saving the placement references failed; will retry next start");
+      }
+      root.save();
+      done();
     });
   }
 
