@@ -14,6 +14,22 @@ MEMBERS = r'''
   property var settings: null
   property var popup: null
   property var ends: []
+  property int asked: 0
+
+  // Stands for an editor of a desktop widget: its popup closes only when it agrees.
+  QtObject {
+    id: guarded
+    property bool visible: true
+    property bool agrees: false
+    function requestClose() {
+      shellRoot.asked++;
+      return agrees;
+    }
+  }
+
+  function popupOn(screen) {
+    return PanelService.getPluginPopupMenuWindow(screen);
+  }
 
   function find(item, test) {
     if (!item || test(item))
@@ -63,6 +79,19 @@ STEPS = r'''
       return true;
     },
     () => !bar(first) && !bar(second) && hosted(first) && hosted(second),
+    () => popupOn(first)?.showDialog(guarded),
+    () => {
+      const legacy = PanelService.getPopupMenuWindow(first);
+      const clock = PanelService.getPanel("clockPanel", first);
+      clock.open();
+      probeCheck("a-guarded-popup-is-asked", asked === 1 && !clock.isPanelOpen && PanelService.openedPanel === null && popupOn(first).popupContentItem === guarded, [asked, clock.isPanelOpen]);
+      guarded.agrees = true;
+      clock.open();
+      probeCheck("and-lets-the-panel-open", asked === 2 && clock.isPanelOpen && popupOn(first).popupContentItem === null, [asked, clock.isPanelOpen]);
+      probeCheck("bar-menus-stay-unavailable", legacy === null && PanelService.getPopupMenuWindow(first) === null);
+      clock.closeImmediately();
+      return true;
+    },
     () => {
       SettingsPanelService.openToTab(SettingsPanel.Tab.Hooks, 1, first);
       return true;
@@ -109,13 +138,41 @@ STEPS = r'''
     () => PanelService.openedPanel?.isPanelVisible === true,
     () => {
       probeCheck("settings-open-beside-the-bar", PanelService.openedPanel.screen === second, String(PanelService.openedPanel));
+      PanelService.openedPanel.closeImmediately();
+      Settings.data.bar.monitors = ["GONE-1"];
+      return true;
+    },
+    // Two more panels open while one still closes, so it loses its slot.
+    () => hosted(first) && !bar(second),
+    () => {
+      ends = [];
+      const center = PanelService.getPanel("controlCenterPanel", first);
+      center.closed.connect(() => ends.push("closed"));
+      center.Component.destruction.connect(() => ends.push("gone"));
+      center.open();
+      return true;
+    },
+    () => PanelService.openedPanel?.isPanelVisible === true,
+    () => {
+      Settings.data.bar.monitors = ["GONE-1", second.name];
+      const center = PanelService.openedPanel;
+      PanelService.getPanel("clockPanel", second).open();
+      PanelService.getPanel("settingsPanel", second).open();
+      probeCheck("a-closing-panel-loses-its-slot", center.isClosing && ![PanelService.openedPanel, PanelService.closingPanel].includes(center), String(PanelService.closingPanel));
+      return true;
+    },
+    () => !hosted(first),
+    () => {
+      probeCheck("and-still-closes-before-its-screen-goes", ends.join() === "closed,gone", ends);
       return true;
     }
 '''
 
-EXPECTED = ['unsaved-edit-stays', 'new-panels-open-beside-the-bar', 'the-open-panel-is-still-found',
+EXPECTED = ['a-guarded-popup-is-asked', 'and-lets-the-panel-open', 'bar-menus-stay-unavailable',
+            'unsaved-edit-stays', 'new-panels-open-beside-the-bar', 'the-open-panel-is-still-found',
             'another-panel-waits-for-the-edit', 'closing-waits-for-the-edit', 'the-screen-is-kept-while-closing',
-            'the-panel-closes-before-its-screen-goes', 'the-other-screen-stays', 'settings-open-beside-the-bar']
+            'the-panel-closes-before-its-screen-goes', 'the-other-screen-stays', 'settings-open-beside-the-bar',
+            'a-closing-panel-loses-its-slot', 'and-still-closes-before-its-screen-goes']
 
 
 def main():

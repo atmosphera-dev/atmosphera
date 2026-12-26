@@ -321,7 +321,7 @@ Item {
   }
 
   function openForShellRequest(buttonItem): bool {
-    if (!root.panelBehaviorReady || !PanelService.admitPanelOpen(root, true))
+    if (!root.panelBehaviorReady || !PanelService.admitPanelOpen(root))
       return false;
     root.prepareOpenAnchor(buttonItem, null);
     root.openPresentation(true);

@@ -262,26 +262,24 @@ Singleton {
     return BarMonitors.allowsPanels(Settings.data.bar.monitors, name, Quickshell.screens.map(s => s.name), Settings.data.general.allowPanelsOnScreenWithoutBar);
   }
 
-  // Screens with a panel open or closing. One leaves on a later turn: until then the
-  // panel is still telling others that it closed.
+  // Panels from their opening until they have finished closing, also when another one
+  // has taken their slot by then.
+  property var _unfinishedPanels: []
+  // The screens of these. One leaves on a later turn: until then the panel is still
+  // telling others that it closed.
   property var _panelScreens: []
-  onOpenedPanelChanged: _notePanelScreens()
-  onClosingPanelChanged: _notePanelScreens()
-  onCoexistingPanelChanged: _notePanelScreens()
 
-  function _presentedPanels(): var {
-    return [openedPanel, closingPanel, coexistingPanel].filter(panel => panel);
-  }
-
-  function _notePanelScreens() {
-    const added = _presentedPanels().map(panel => panel.screen).filter(screen => screen && !_panelScreens.includes(screen));
-    if (added.length > 0)
-      _panelScreens = _panelScreens.concat(added);
+  function _trackPanel(panel, unfinished) {
+    if (_unfinishedPanels.includes(panel) === unfinished)
+      return;
+    _unfinishedPanels = unfinished ? _unfinishedPanels.concat([panel]) : _unfinishedPanels.filter(other => other !== panel);
+    if (unfinished && !_panelScreens.includes(panel.screen))
+      _panelScreens = _panelScreens.concat([panel.screen]);
     Qt.callLater(root._settlePanelScreens);
   }
 
   function _settlePanelScreens() {
-    const current = _presentedPanels().map(panel => panel.screen);
+    const current = _unfinishedPanels.map(panel => panel.screen);
     if (_panelScreens.some(screen => !current.includes(screen)))
       _panelScreens = _panelScreens.filter(screen => current.includes(screen));
   }
@@ -295,7 +293,7 @@ Singleton {
   // A screen that only keeps its panels for the open one doesn't open another.
   function usablePanel(key): bool {
     const panel = registeredPanels[key];
-    return !!panel && (canShowPanelsOnScreen(panel.screen) || _presentedPanels().includes(panel));
+    return !!panel && (canShowPanelsOnScreen(panel.screen) || _unfinishedPanels.includes(panel));
   }
 
   // Find a screen that can show panels
@@ -318,20 +316,22 @@ Singleton {
     }
   }
 
-  function admitPanelOpen(panel, shellRequest = false): bool {
+  function admitPanelOpen(panel): bool {
     // Refusal must happen before context menus, focus or presentation slots
     // change. A replacement cannot cover a retained dirty Settings page.
     if (panel.exclusiveOpen !== false && openedPanel && openedPanel !== panel && openedPanel.canClose && !openedPanel.canClose())
       return false;
     // The per-screen boundary arbitrates pending popup leases as well as
     // already-visible menus. Later intentional panel-item menus remain valid.
-    return shellRequest ? closeShellRequestPopup(panel.screen) : closeContextMenu(panel.screen) !== false;
+    // A desktop widget's popup is asked too, where bar menus are not available.
+    return closeShellRequestPopup(panel.screen);
   }
 
   // Helper to keep only one panel open at any time
   function willOpenPanel(panel, alreadyAdmitted = false) {
     if (!alreadyAdmitted && !admitPanelOpen(panel))
       return false;
+    _trackPanel(panel, true);
     if (panel.exclusiveOpen === false) {
       coexistingPanel = panel;
       assignToSlot(2, panel);
@@ -779,6 +779,7 @@ Singleton {
   }
 
   function closedPanel(panel) {
+    _trackPanel(panel, false);
     // Content destruction can reset a plugin's behavior declarations before
     // close completes. Release by registered identity, never current flags.
     const wasExclusive = openedPanel === panel || closingPanel === panel;
