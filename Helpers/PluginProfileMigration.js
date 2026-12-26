@@ -221,10 +221,14 @@ function currentKeyMap(keyMap, states, currentHash) {
         const id = bareId(keyMap[from]);
         const moved = Object.keys(states).filter(key => bareId(key) === id && isBuiltinSourced(key, states[key]) && installed(key));
         const target = [keyMap[from], currentHash + ":" + id].find(installed) ?? (moved.length === 1 ? moved[0] : null);
-        if (target === null)
+        if (target === null) {
             missing.push(from);
-        else
-            map[from] = target;
+            continue;
+        }
+        map[from] = target;
+        // A placement saved before the plugin moved again names the key between.
+        if (target !== keyMap[from])
+            map[keyMap[from]] = target;
     }
     return { map: map, missing: missing };
 }

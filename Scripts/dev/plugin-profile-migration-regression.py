@@ -668,9 +668,15 @@ def run_downgrade_elsewhere(ctx, prof):
     states = older_registry_start(ctx, prof, elsewhere, res)['states']
     check(res, 'the older shell moved the keys again',
           moved + ':atmosphera-icons' in states and ctx.H + ':atmosphera-icons' not in states, sorted(states))
+    # One reference names the key in between: this shell saved it, the older one didn't.
+    write_section(prof / 'config', 'controlCenter', {'shortcuts': {
+        'left': [{'id': 'plugin:%s:demo-custom-lockscreen' % ctx.H}], 'right': []}})
     start3 = cold_start(ctx, prof, 'start3')
     snap3 = snapshot(ctx, prof, 'start3')
     check(res, 'start 3 ran the full %d s (exit 124)' % START_SECONDS, start3['rc'] == 124, 'exit %s' % start3['rc'])
+    shortcuts = json.loads(snap3['small']['settings/controlCenter.json'])['shortcuts']['left']
+    check(res, 'start 3 follows the key in between',
+          shortcuts == [{'id': 'plugin:%s:demo-custom-lockscreen' % moved}], shortcuts)
     bar = json.loads(snap3['small']['settings/bar.json'])
     check(res, 'start 3 bar placement leads to the plugin that is there', bar['widgets']['left'] == [
         {'id': 'plugin:%s:demo-custom-lockscreen' % moved, 'instanceSettings': {'tint': 'warm'}, 'customTag': 'keep-me'},
