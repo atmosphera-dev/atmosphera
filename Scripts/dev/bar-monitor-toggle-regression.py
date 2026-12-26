@@ -12,7 +12,22 @@ from full_shell_probe import probe_arguments, run_probe
 MEMBERS = r'''
   readonly property string one: Quickshell.screens[0].name
   readonly property string two: Quickshell.screens[1].name
-  property var savedBar: null
+
+  FileView {
+    id: barFile
+    path: Settings.configDir + "settings/bar.json"
+    blockLoading: true
+    printErrors: false
+  }
+
+  function savedMonitors() {
+    barFile.reload();
+    try {
+      return JSON.stringify(JSON.parse(barFile.text()).monitors);
+    } catch (error) {
+      return "";
+    }
+  }
 
   function find(item, test) {
     if (!item || test(item))
@@ -67,8 +82,11 @@ MEMBERS = r'''
     }
   }
 
-  // The outputs that may show panels, and those that have them.
+  // The outputs that may show panels, and those that have them. Removed panels are torn
+  // down with the change, but Qt frees them, and hosted() sees it, only on a later turn.
   function panels(name, expected) {
+    if (outputs(hosted).some(output => !expected.includes(output)))
+      return false;
     const actual = JSON.stringify([outputs(output => PanelService.canShowPanelsOnScreen({name: output})), outputs(hosted)]);
     probeCheck(name, actual === JSON.stringify([expected, expected]), actual);
     return true;
@@ -116,13 +134,14 @@ STEPS = r'''
     () => bars("one-of-all-off", [one], [one]),
     () => press(one),
     () => bars("last-one-off", ["<none>"], []),
+    // Autosave may be first, so the file tells, not the receipt.
     () => {
-      Settings.saveSelected([["bar"]], receipt => savedBar = receipt);
+      Settings.saveSelected([["bar"]], () => {});
       return true;
     },
-    () => savedBar !== null,
+    () => savedMonitors() === '["<none>"]',
     () => {
-      probeCheck("choice-is-saved", savedBar.status === "saved", savedBar.status);
+      probeCheck("choice-is-saved", true);
       return true;
     },
     () => press(two),
