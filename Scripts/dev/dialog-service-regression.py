@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import socket
 import subprocess
 import tempfile
 import time
@@ -346,7 +347,7 @@ ShellRoot {
 }
 '''
 
-# One dialog at a time, and what its callers get. A reply is a file here.
+# One dialog at a time, and what its callers get. A reply is a file here, but for the replaced one.
 REQUESTS = r'''
   function path(name) { return Quickshell.env("TREE") + "/" + name; }
   function open() { return dialog.visible ? dialog.dialogQuestion : ""; }
@@ -374,10 +375,10 @@ REQUESTS = r'''
   }
   Process {
     id: replies
-    command: ["sh", "-c", "cd \"$TREE\"; for name in first second malformed; do until [ -e $name ]; do sleep .05; done; wc -c < $name; done; ls same 2>/dev/null"]
+    command: ["sh", "-c", "cd \"$TREE\"; until [ -e first.read ]; do sleep .05; done; for name in second malformed; do until [ -e $name ]; do sleep .05; done; wc -c < $name; done; ls same 2>/dev/null"]
     stdout: StdioCollector { id: text }
     onExited: {
-      check("each closed request has an empty reply, the open one none", text.text.trim().split(/\s+/), ["0", "0", "0"]);
+      check("each closed request has an empty reply, the open one none", text.text.trim().split(/\s+/), ["0", "0"]);
       // Its reply must not arrive while the test cleans up.
       DialogService.cancel(path("same"));
       last.running = true;
@@ -445,7 +446,7 @@ GONE = r'''
     }
   }
   function gone() {
-    check("only the open request is answered then, as cancelled", Receipt.shown.slice(2), [[path("open"), ""]]);
+    check("only the open request is answered then, as cancelled", Receipt.shown.slice(2), [[path("open"), "", "unanswered"]]);
     waiting.running = true;
   }
   // Ends when all callers have read their reply.
@@ -453,6 +454,43 @@ GONE = r'''
     id: waiting
     command: ["sh", "-c", "cd \"$TREE\"; for name in open answered cancelled; do while [ ! -e $name.read ]; do sleep .05; done; done"]
     onExited: finish()
+  }
+'''
+
+# Dialogs that go without an answer, and two that are cancelled and answered.
+UNANSWERED = r'''
+  function path(name) { return Quickshell.env("TREE") + "/" + name; }
+  function press(item, text) {
+    if (item.text === text && item.clicked) {
+      item.clicked();
+      return true;
+    }
+    return Array.from(item.children || []).some(child => press(child, text));
+  }
+  Component { id: panel; DialogPanel {} }
+  DialogPanel { id: dialog }
+  property var other: null
+  Component.onCompleted: {
+    other = panel.createObject(root);
+    Qt.callLater(run);
+  }
+  function run() {
+    for (const name of ["replaced", "missing", "pipe", "closed"])
+      dialog.showFor(1, name, "", path(name));
+    // What the compositor does to a window when its monitor goes.
+    dialog.visible = false;
+    dialog.showFor(1, "cancelled", "", path("cancelled"));
+    DialogService.cancel(path("cancelled"));
+    dialog.showFor(1, "answered", "", path("answered"));
+    check("a button answers", press(dialog.contentItem, "OK"), true);
+    other.showFor(1, "destroyed", "", path("destroyed"));
+    other.Component.destruction.connect(() => Qt.callLater(gone));
+    other.destroy();
+  }
+  function gone() {
+    const names = ["replaced", "missing", "pipe", "closed", "destroyed"];
+    check("one line in the log for each dialog without an answer", Receipt.warnings.map(line => names.filter(name => line.endsWith(path(name)))), names.map(name => [name]));
+    finish();
   }
 '''
 
@@ -641,15 +679,36 @@ class DialogServiceTest(TreeTest):
     def test_a_request_is_answered_and_cancelled_by_name(self):
         tree = self.panel()
         tree.shell(IMPORTS + "\nimport qs.Modules.Dialog", REQUESTS)
-        self.assertShellPasses(tree)
+        with self.waiting_callers(tree, "first") as replies:
+            self.assertShellPasses(tree)
+        self.assertEqual(replies, dict(first=(b"", 0)))
+
+    def test_a_reply_nobody_gave_changes_no_file(self):
+        tree = self.panel()
+        files = ("replaced", "destroyed", "closed", "cancelled", "answered")
+        for name in files:
+            tree.write(name, "a file")
+        tree.shell(IMPORTS + "\nimport qs.Modules.Dialog", UNANSWERED)
+        self.addCleanup(self.stop_writers, tree)
+        with self.waiting_callers(tree, "pipe") as replies, self.subTest("the shell's own checks"):
+            self.assertShellPasses(tree)
+        self.assertEqual(replies, dict(pipe=(b"", 0)))
+        deadline = time.monotonic() + 30
+        while self.writers(tree) and time.monotonic() < deadline:
+            time.sleep(.1)
+        self.assertEqual(self.writers(tree), [], "a reply is still on its way")
+        self.assertEqual({name: (tree.root / name).read_text() for name in files},
+                         dict(replaced="a file", destroyed="a file", closed="a file", cancelled="", answered="true"))
+        self.assertFalse((tree.root / "missing").exists(), "a reply nobody gave created a file")
 
     def test_a_request_is_answered_when_its_panel_goes(self):
         tree = self.panel()
         # Note each reply as it is sent; the shipped program still sends it.
         service = tree.root / "Services/UI/DialogService.qml"
-        head = "function sendReply(replyPath: string, text: string) {"
-        self.assertEqual(service.read_text().count(head), 1)
-        service.write_text(service.read_text().replace(head, head + "\n    Receipt.shown.push([replyPath, text]);"))
+        for head, reply in (("function sendReply(replyPath: string, text: string) {", "[replyPath, text]"),
+                            ("function sendUnanswered(replyPath: string) {", '[replyPath, "", "unanswered"]')):
+            self.assertEqual(service.read_text().count(head), 1)
+            service.write_text(service.read_text().replace(head, f"{head}\n    Receipt.shown.push({reply});"))
         tree.shell(IMPORTS + "\nimport qs.Modules.Dialog", GONE)
         with self.waiting_callers(tree, "open", "answered", "cancelled") as replies:
             self.assertShellPasses(tree)
@@ -744,6 +803,22 @@ class DialogServiceTest(TreeTest):
             self.assertEqual(Path(plain).read_text(), "new")
             with self.assertRaises(OSError):
                 program.send_reply("text", os.path.join(directory, "missing", "pipe"), 0)
+
+            # A reply nobody gave, to anything a path can lead to.
+            link, missing, bound = (os.path.join(directory, name) for name in ("link", "missing", "socket"))
+            os.symlink(plain, link)
+            with socket.socket(socket.AF_UNIX) as server:
+                server.bind(bound)
+                for target in (plain, link, missing, os.path.join(missing, "pipe"), directory, os.devnull, bound):
+                    self.assertIsNone(program.open_pipe(target), target)
+                    self.assertFalse(program.send_reply("", target, 0, pipe_only=True), target)
+            self.assertEqual(Path(plain).read_text(), "new")
+            self.assertFalse(os.path.exists(missing))
+            self.assertFalse(program.send_reply("", pipe, 0, pipe_only=True), "nobody reads")
+            reader = os.open(pipe, os.O_RDONLY | os.O_NONBLOCK)
+            self.addCleanup(os.close, reader)
+            self.assertTrue(program.send_reply("whole", pipe, 0, pipe_only=True))
+            self.assertEqual(os.read(reader, 100), b"whole")
 
     def survey_payload(self, tree, *title):
         tree.product("Scripts/bash", "Scripts/python/src/dialog")

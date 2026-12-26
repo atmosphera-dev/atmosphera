@@ -65,6 +65,8 @@ Singleton {
   property var _v5KeyMap: ({})
   // The file is there but holds no key map. It is kept; a new map moves it aside.
   property bool _v5KeysUnusable: false
+  // The references are saved; the file goes once plugins.json is too.
+  property bool _v5KeysSettled: false
   // Same for the v6 Hot Corners import (see migrateV6).
   property bool _v6Pending: false
   // v7 installs the new Built-in wallpaper source before rewriting the paths
@@ -203,6 +205,8 @@ Singleton {
                                })
   property bool _registryWriting: false
   property bool _registryWritePending: false
+  // What plugins.json is known to hold; empty after a failed write.
+  property string _registryText: ""
   property int _scanGeneration: 0
 
   FileView {
@@ -240,7 +244,7 @@ Singleton {
     if (_registryWritePending) {
       _registryWritePending = false;
       // Capture the latest registry at dispatch, not while another read or
-      // write owns the FileView. Identical writes emit no completion signal.
+      // write is under way.
       const profile = {
         version: (root._v5Pending || root._v6Pending || root._v7Pending) ? root._loadedVersion : root.currentVersion,
         states: root.pluginStates,
@@ -249,11 +253,14 @@ Singleton {
       if (root._preservedWallpaperPacks.length)
         profile.preservedWallpaperPacks = root._preservedWallpaperPacks;
       const snapshot = JSON.stringify(profile, null, 2) + "\n";
-      if (snapshot !== pluginsFileView.text()) {
+      if (snapshot !== _registryText) {
         _registryWriting = true;
-        pluginsFileView.setText(snapshot);
+        registryWriteFactory.createObject(root, {
+                                            bytes: snapshot
+                                          });
         return;
       }
+      root._removeV5Keys();
     }
     if (_reloadCallback) {
       _registryRead = {
@@ -262,6 +269,30 @@ Singleton {
       pluginsFileView.reload();
     }
   }
+  function _registryWritten(bytes, error) {
+    root._registryWriting = false;
+    root._registryText = error ? "" : bytes;
+    if (error)
+      Logger.e("PluginRegistry", "saving plugins.json failed:", error);
+    else
+      root._removeV5Keys();
+    Qt.callLater(root._pumpRegistry);
+  }
+
+  // Not written through the view that reads it: after a failed write that one
+  // skips the same text without a signal, and it takes a failed rename for saved.
+  Component {
+    id: registryWriteFactory
+    ConfirmedWrite {
+      id: registryWrite
+      path: root.pluginsFile
+      onSettled: error => {
+        root._registryWritten(registryWrite.bytes, error);
+        registryWrite.destroy();
+      }
+    }
+  }
+
   function _completeReload(success, operation) {
     Qt.callLater(function () {
       if (root._registryRead !== operation)
@@ -329,6 +360,7 @@ Singleton {
 
     onLoaded: {
       const operation = root._registryRead;
+      root._registryText = text();
       var data;
       try {
         data = JSON.parse(text());
@@ -401,14 +433,6 @@ Singleton {
       root.scanPluginFolder(function (success) {
         root._completeReload(success, operation);
       });
-    }
-    onSaved: {
-      root._registryWriting = false;
-      Qt.callLater(root._pumpRegistry);
-    }
-    onSaveFailed: {
-      root._registryWriting = false;
-      Qt.callLater(root._pumpRegistry);
     }
   }
 
@@ -606,8 +630,8 @@ Singleton {
   // Order: list inputs, plan, backup, key map file, folder and settings-file
   // moves, then settings references, then plugins.json. A failed step stops the
   // migration with _v5Pending still set, so the next start runs it again. The
-  // key map file goes once the references are saved. While it is there they are
-  // owed, whatever version another shell gave plugins.json meanwhile.
+  // key map file goes once both of the last two are saved. While it is there the
+  // references are owed, whatever version another shell gave plugins.json.
   function migrateV5(protectedKeys, done) {
     root._readV5Keys();
     if (root._loadedVersion >= 5) {
@@ -651,6 +675,7 @@ Singleton {
     const text = v5KeysFileView.text();
     const keyMap = PluginProfileMigration.parseKeyMap(text);
     root._v5KeyMap = keyMap ?? {};
+    root._v5KeysSettled = false;
     root._v5KeysUnusable = !keyMap && v5KeysFileView.failure !== FileViewError.FileNotFound;
     if (root._v5KeysUnusable)
       Logger.e("PluginRegistry", "v5 migration: ignoring an unreadable or invalid key map, file kept:", root._v5KeysFile);
@@ -688,16 +713,15 @@ Singleton {
     });
   }
 
-  function _removeV5Keys(done) {
-    if (Object.keys(root._v5KeyMap).length === 0) {
-      done();
+  // Called whenever plugins.json is known to hold the current states.
+  function _removeV5Keys() {
+    if (!root._v5KeysSettled)
       return;
-    }
+    root._v5KeysSettled = false;
     root._v5KeyMap = {};
     root.runProcess("RemoveV5Keys", ["rm", "-f", root._v5KeysFile], function (exitCode, out, err) {
       if (exitCode !== 0)
         Logger.w("PluginRegistry", "v5 key map not removed; the next start only repeats a finished rewrite:", err.trim());
-      done();
     });
   }
 
@@ -783,21 +807,115 @@ Singleton {
   }
 
   // The states use the current keys. The migration is over once the settings
-  // that name a moved key are saved too; until then the key map file stays.
+  // that name a moved key are saved too. The key map file stays until these
+  // states are on disk as well, and they can only be written after this load.
+  // It also stays while plugin data still has to be copied.
   function _finishV5(done) {
     const current = PluginProfileMigration.currentKeyMap(root._v5KeyMap, root.pluginStates, root.generateSourceHash(root.builtinSourceUrl));
-    root._rewriteSettingsV5(current.map, current.missing, function (saved) {
-      if (!saved) {
-        Logger.e("PluginRegistry", "v5 migration: saving the placement references failed; will retry next start");
-        root.save();
-        done();
-        return;
-      }
-      root._removeV5Keys(function () {
-        root._v5Pending = false;
+    root._restoreV5Data(current.followed, function (restored) {
+      root._rewriteSettingsV5(current.map, current.missing, function (saved) {
+        if (saved) {
+          root._v5Pending = false;
+          root._v5KeysSettled = restored && Object.keys(root._v5KeyMap).length !== 0;
+        } else {
+          Logger.e("PluginRegistry", "v5 migration: saving the placement references failed; will retry next start");
+        }
         root.save();
         done();
       });
+    });
+  }
+
+  // An older shell that moves a key again leaves the plugin's data folder behind:
+  // in the folder of the key between, or only in the backup it made of that
+  // folder. That backup is newer than the key map file, has the key's name, and
+  // is the only newer one with data of this plugin. Anything else, or a folder
+  // that can't be read, is reported, not guessed. Data that is there stays, and
+  // so do all backups. done(false) when a copy failed, which is worth a retry.
+  function _restoreV5Data(followed, done) {
+    if (followed.length === 0) {
+      done(true);
+      return;
+    }
+    const script = `
+      # 0: has files, 1: has none, 2: can't tell
+      holds() {
+        [ -d "$1" ] && [ ! -L "$1" ] || return 1
+        readable "$1" || return 2
+        [ -n "$(ls -A "$1")" ]
+      }
+      readable() { [ -x "$1" ] && ls -A "$1" >/dev/null 2>&1; }
+      restore() {
+        rm -rf "$2/.restored" && cp -a "$1" "$2/.restored" || return 1
+        [ ! -e "$2/data" ] || rmdir "$2/data" || return 1
+        mv -T "$2/.restored" "$2/data"
+      }
+      # Counts the backups with data of plugin $1; sets source, count, unsure.
+      search() {
+        [ ! -e "$backups" ] || readable "$backups" || unsure=1
+        for backup in "$backups"/plugins-v5-*; do
+          [ -d "$backup" ] || continue
+          if ! readable "$backup" || { [ -d "$backup/plugins" ] && ! readable "$backup/plugins"; }; then unsure=1; continue; fi
+          for folder in "$backup"/plugins/*:"$1"; do
+            [ -d "$folder" ] || continue
+            readable "$folder" || { unsure=1; continue; }
+            found=0
+            holds "$folder/data" || found=$?
+            [ $found != 2 ] || unsure=1
+            [ $found = 0 ] || continue
+            if [ "$backup" -nt "$keys" ]; then
+              source=$folder count=$((count + 1))
+            elif [ "\${folder##*/}" = "$between" ]; then
+              unsure=1
+            fi
+          done
+        done
+      }
+      plugins=$1 backups=$2 keys=$3
+      shift 3
+      while [ $# -ge 2 ]; do
+        between=$1 target=$plugins/$2
+        shift 2
+        [ ! -L "$target/data" ] || continue
+        source= count=0 unsure= there=0 left=0
+        holds "$target/data" || there=$?
+        [ $there != 0 ] || continue
+        if [ -d "$plugins/$between" ] && ! readable "$plugins/$between"; then left=2; else holds "$plugins/$between/data" || left=$?; fi
+        case $left in
+          0) source=$plugins/$between count=1 ;;
+          1) search "\${between#*:}" ;;
+          2) unsure=1 ;;
+        esac
+        [ "$count$unsure" != 0 ] || continue
+        if [ "$there$count$unsure" != 11 ] || [ "\${source##*/}" != "$between" ] || [ ! -d "$target" ]; then
+          outcome=unclear source=$between
+        elif [ -f "$target/.versions.json" ] && restore "$source/data" "$target"; then
+          outcome=restored
+        else
+          outcome=failed
+          chmod -R u+rwX "$target/.restored" 2>/dev/null
+          rm -rf "$target/.restored"
+        fi
+        printf '%s\t%s\t%s\n' $outcome "\${target##*/}" "$source"
+      done`;
+
+    const args = [root.pluginsDir, Settings.configDir + "backups", root._v5KeysFile];
+    followed.forEach(entry => args.push(entry.between, entry.target));
+    root.runProcess("RestoreV5Data", ["sh", "-c", script, "sh"].concat(args), function (exitCode, out, err) {
+      if (exitCode !== 0 || err.trim())
+        Logger.e("PluginRegistry", "v5 migration: restoring plugin data:", err.trim());
+      let complete = exitCode === 0;
+      for (const line of out.split("\n").filter(line => line !== "")) {
+        const [outcome, target, detail] = line.split("\t");
+        if (outcome === "restored")
+          Logger.i("PluginRegistry", "v5 migration: restored the data of", target, "from", detail);
+        else if (outcome === "failed") {
+          complete = false;
+          Logger.e("PluginRegistry", "v5 migration: could not copy the data of", target, "from", detail + "; will retry next start");
+        } else
+          Logger.w("PluginRegistry", "v5 migration: the data of", target, "was not restored; look for", detail + "/data in", Settings.configDir + "backups/plugins-v5-*/plugins");
+      }
+      done(complete);
     });
   }
 

@@ -107,7 +107,7 @@ ShellRoot {
   FixtureSteps {
     id: steps
   }
-  HeldGuards {
+  HeldObjects {
     id: held
   }
   Component.onCompleted: steps.start(plan())

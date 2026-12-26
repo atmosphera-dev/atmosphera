@@ -28,9 +28,9 @@ ShellRoot {
   }
 
   Connections {
-    target: Registry.pluginsFileView
-    function onSaved() {
-      if (root.step !== "disable receipt")
+    target: Registry
+    function on_RegistryWritingChanged() {
+      if (Registry._registryWriting || root.step !== "disable receipt")
         return;
       root.step = "enable and reload after redundant save";
       console.log("REGISTRY_WRITER_STEP: disabled write acknowledged; queue redundant save");

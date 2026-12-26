@@ -1,4 +1,5 @@
 import QtQuick
+import "../../Helpers/ObjectsInUse.js" as ObjectsInUse
 import "PluginSurfaceInventory.js" as Inventory
 import qs.Services.Plugins as Plugins
 
@@ -32,11 +33,13 @@ QtObject {
 
   on_RecordChanged: publish()
   Component.onCompleted: {
+    ObjectsInUse.hold(root);
     _observationId = Plugins.PluginLoader.nextSurfaceId();
     _complete = true;
     publish();
   }
   Component.onDestruction: {
+    ObjectsInUse.release(root);
     _complete = false;
     registry?.observe(_observationId, "", null, null);
   }

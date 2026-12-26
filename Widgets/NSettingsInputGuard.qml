@@ -1,4 +1,5 @@
 import QtQuick
+import "../Helpers/ObjectsInUse.js" as ObjectsInUse
 
 // UI input ownership only. The editor supplies its boundary; native controls
 // own their buffers/validation. No page-state inspection or preference writes.
@@ -17,6 +18,9 @@ QtObject {
       item = item.parent;
     return item === target ? focused : null;
   }
+
+  Component.onCompleted: ObjectsInUse.hold(root)
+  Component.onDestruction: ObjectsInUse.release(root)
 
   function edited() {
     if (!active)
@@ -66,9 +70,17 @@ QtObject {
   property Connections _userInput: Connections {
     target: root.focusedInput
     ignoreUnknownSignals: true
-    function onTextEdited() { root.edited(); }
-    function onValueModified() { root.edited(); }
-    function onMoved() { root.edited(); }
-    function onActivated() { root.edited(); }
+    function onTextEdited() {
+      root.edited();
+    }
+    function onValueModified() {
+      root.edited();
+    }
+    function onMoved() {
+      root.edited();
+    }
+    function onActivated() {
+      root.edited();
+    }
   }
 }

@@ -1,10 +1,16 @@
 import QtQuick
+import "../Helpers/ObjectsInUse.js" as ObjectsInUse
 import qs.Services.UI
 
 // Shared controls use the consumer's capability. A refusal never falls back
 // into the native shell. The legacy route remains for unmigrated consumers.
 QtObject {
+  id: root
+
   property var api: null
+
+  Component.onCompleted: ObjectsInUse.hold(root)
+  Component.onDestruction: ObjectsInUse.release(root)
 
   function show(item: Item, content, side = undefined, delayMs = undefined, fontFamily = undefined): void {
     if (api)

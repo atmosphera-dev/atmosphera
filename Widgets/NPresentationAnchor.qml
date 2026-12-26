@@ -1,4 +1,5 @@
 import QtQuick
+import "../Helpers/ObjectsInUse.js" as ObjectsInUse
 import "../Helpers/PresentationIdentity.js" as PresentationIdentity
 import qs.Commons
 
@@ -35,6 +36,9 @@ QtObject {
       invalidated();
     }
   }
+
+  Component.onCompleted: ObjectsInUse.hold(root)
+  Component.onDestruction: ObjectsInUse.release(root)
 
   // Only delegates with an explicit identity expose this property, not Item.
   function _presentationIdentity(item: var): var {

@@ -1,4 +1,5 @@
 import QtQuick
+import "../Helpers/ObjectsInUse.js" as ObjectsInUse
 import "../Helpers/RecordListEditor.js" as RecordListEditor
 import "../Helpers/SettingsReceipts.js" as SettingsReceipts
 
@@ -20,6 +21,9 @@ QtObject {
     interval: 150
     onTriggered: root.flush()
   }
+
+  Component.onCompleted: ObjectsInUse.hold(root)
+  Component.onDestruction: ObjectsInUse.release(root)
 
   function queue(fields) {
     if (!fields || typeof fields !== "object" || Array.isArray(fields))

@@ -1,4 +1,5 @@
 import QtQuick
+import "../Helpers/ObjectsInUse.js" as ObjectsInUse
 import "../Helpers/SettingsReceipts.js" as SettingsReceipts
 import "../Helpers/SettingsValues.js" as SettingsValues
 
@@ -30,8 +31,10 @@ QtObject {
       release();
   }
 
+  Component.onCompleted: ObjectsInUse.hold(root)
   // The page went away with its popup. An Apply that was asked for still finishes.
   Component.onDestruction: {
+    ObjectsInUse.release(root);
     _endEditing();
     if (editor)
       editor.discard();

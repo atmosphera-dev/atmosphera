@@ -64,9 +64,20 @@ Singleton {
     sendReply(replyPath, "");
   }
 
+  function sendReply(replyPath: string, text: string) {
+    _deliver([text, replyPath]);
+  }
+
+  // Lets a waiting caller go on after its dialog went without an answer. Nobody
+  // asked for this reply, so it must not empty or create a file.
+  function sendUnanswered(replyPath: string) {
+    Logger.w("IPC", "Dialog closed without an answer, its empty reply goes only to a pipe:", replyPath);
+    _deliver(["", replyPath, "pipe-only"]);
+  }
+
   // Detached, because a caller can take its time to read. The program gives up
   // on a caller that never does.
-  function sendReply(replyPath: string, text: string) {
-    Quickshell.execDetached(["python3", "-B", Quickshell.shellDir + "/Scripts/python/src/dialog/dialog-reply.py", text, replyPath]);
+  function _deliver(reply: var) {
+    Quickshell.execDetached(["python3", "-B", Quickshell.shellDir + "/Scripts/python/src/dialog/dialog-reply.py", ...reply]);
   }
 }

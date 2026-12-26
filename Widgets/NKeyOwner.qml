@@ -1,4 +1,5 @@
 import QtQuick
+import "../Helpers/ObjectsInUse.js" as ObjectsInUse
 
 // One native editor and one key table per surface. Commands precede native
 // editing; controls and window/application Shortcuts cannot bypass the owner.
@@ -39,7 +40,11 @@ QtObject {
 
   onAvailableChanged: claimFocus()
   onOwnsKeysChanged: claimFocus()
-  Component.onCompleted: claimFocus()
+  Component.onCompleted: {
+    ObjectsInUse.hold(root);
+    claimFocus();
+  }
+  Component.onDestruction: ObjectsInUse.release(root)
 
   property Binding _priority: Binding {
     target: root.input.Keys

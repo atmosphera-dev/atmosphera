@@ -30,7 +30,7 @@ def make_clearable(guard):
 
 def main():
     args = parse_args(__doc__)
-    place_fixture(args.shell, 'HeldGuards.qml')
+    place_fixture(args.shell, 'HeldObjects.qml')
     passed = True
     for name, env in RUNS:
         receipt, _log = run_steps(args, name, 'input-guard-lifetime.qml', {}, env=env)

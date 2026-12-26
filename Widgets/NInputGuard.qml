@@ -1,5 +1,5 @@
 import QtQuick
-import "../Helpers/InputGuards.js" as InputGuards
+import "../Helpers/ObjectsInUse.js" as ObjectsInUse
 
 // One ownership predicate for focus-based Keys and window-scoped Shortcuts.
 // Logical hiding temporarily overrides enabled, restoring the caller's binding.
@@ -156,7 +156,7 @@ QtObject {
     }
   }
   Component.onCompleted: {
-    InputGuards.hold(root);
+    ObjectsInUse.hold(root);
     const lifetime = _lifetime;
     if (!lifetime)
       return;
@@ -168,7 +168,7 @@ QtObject {
     queueFocus();
   }
   Component.onDestruction: {
-    InputGuards.release(root);
+    ObjectsInUse.release(root);
     const lifetime = _lifetime;
     if (lifetime) {
       lifetime.alive = false;
