@@ -304,7 +304,7 @@ ShellRoot {
 
   // The hook copies the shell's colors: they must be those its own change made.
   function checkHookColors(changeWallpaper) {
-    listenWallpaper('cp profile/colors.json profile/seen; echo ran > "$THEME_PIPES/hook"'.replace(/profile\//g, Settings.configDir));
+    listenWallpaper('cp "profile/colors.json" "profile/seen"; echo ran > "$THEME_PIPES/hook"'.replace(/profile\//g, Settings.configDir));
     receive("hook", () => root.profileText("seen", seen => {
       root.check(JSON.parse(seen).mPrimary !== "#000000", "the hook ran before the new colors were saved");
       root.pass();
@@ -339,7 +339,7 @@ ShellRoot {
   }
 
   function checkReplacedHook() {
-    listenWallpaper('echo $1 >> profile/seen; [ $1 != /b.png ] || echo ran > "$THEME_PIPES/hook"'.replace("profile/", Settings.configDir));
+    listenWallpaper('echo $1 >> "profile/seen"; [ $1 != /b.png ] || echo ran > "$THEME_PIPES/hook"'.replace("profile/", Settings.configDir));
     receive("held", () => {
       root.receive("hook", () => root.profileText("seen", seen => {
         root.check(seen === "/a.png\n/b.png", "hooks ran for " + seen);

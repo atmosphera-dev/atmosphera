@@ -174,13 +174,12 @@ class Runner(Workspace):
         self.addCleanup(process.kill)
         return process
 
-    def someone_waits(self):
-        """Whether a process still reads the release pipe."""
+    def reach_reader(self):
+        """The release pipe opened for writing, None if nobody reads it. Its reader waits until it is closed."""
         try:
-            os.close(os.open(self.folder / 'release', os.O_WRONLY | os.O_NONBLOCK))
+            return os.open(self.folder / 'release', os.O_WRONLY | os.O_NONBLOCK)
         except OSError:
-            return False
-        return True
+            return None
 
     def test_result_is_the_commands(self):
         for script, code in (('exit 0', 0), ('exit 4', 4), ('kill -KILL $$', 137)):
@@ -192,8 +191,9 @@ class Runner(Workspace):
         for options, expected in ((('--relay-input',), '300000'), ((), '0')):
             with self.subTest(options=options):
                 process = self.start('head -c 300000 | wc -c', *options)
-                process.stdin.write(text)
-                process.stdin.flush()
+                if options:
+                    process.stdin.write(text)
+                    process.stdin.flush()
                 self.assertEqual(process.stdout.read().strip(), expected)
                 self.assertEqual(process.wait(timeout=30), 0)
 
@@ -205,14 +205,17 @@ class Runner(Workspace):
                 with self.subTest(hook=name, how=how):
                     process = self.start(f'(echo up > ready); {hook}')
                     (self.folder / 'ready').read_text()
-                    while not self.someone_waits():
+                    while (writer := self.reach_reader()) is None:
                         self.assertIsNone(process.poll())
-                    if how == 'stdin':
-                        process.stdin.close()
-                    else:
-                        process.send_signal(signal.SIGTERM)
-                    self.assertEqual(process.wait(timeout=30), 143)
-                    self.assertFalse(self.someone_waits())
+                    try:
+                        if how == 'stdin':
+                            process.stdin.close()
+                        else:
+                            process.send_signal(signal.SIGTERM)
+                        self.assertEqual(process.wait(timeout=30), 143)
+                    finally:
+                        os.close(writer)
+                    self.assertIsNone(self.reach_reader())
 
     def test_finished_generation_keeps_what_a_hook_started(self):
         process = self.start('cat release > /dev/null 2>&1 &')
