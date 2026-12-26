@@ -5,6 +5,7 @@ Runs the row helpers, then the real pages on saved lists with rows of others.
 Usage: python3 -B Scripts/dev/settings-row-editors-regression.py --workspace /guest/disk/fresh-run
 """
 import json
+import shutil
 
 from fixture_steps import check, parse_args, run_steps
 from service_fixture import probe, service_fixture
@@ -96,6 +97,9 @@ def units(source):
     if not (source / 'Helpers/OfferedRows.js').is_file():
         return check('row helpers', False, 'not in this source')
     with service_fixture('row-editors') as fixture:
+        # The fixture brings this runner's helpers; the tested ones replace them.
+        shutil.rmtree(fixture.shell / 'Helpers')
+        shutil.copytree(source / 'Helpers', fixture.shell / 'Helpers')
         fixture.start(probe(UNITS, 'import "Helpers/OfferedRows.js" as Rows\nimport "Helpers/SessionActionNumbers.js" as Numbers', ''))
         failures = json.loads(fixture.call('units'))
         return check('row helpers', failures == [], failures)
