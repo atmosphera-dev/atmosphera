@@ -765,12 +765,15 @@ Singleton {
           return;
         }
         root._v5KeyMap = keyMap;
-        root._moveV5Files(plan, function (ok2) {
+        root._moveV5Files(plan, function (ok2, present) {
           if (!ok2) {
             Logger.e("PluginRegistry", "v5 migration: file moves failed; plugins.json left at its loaded version");
             done();
             return;
           }
+          // The planner copies an earlier state; these folders hold a plugin now.
+          for (const key of present)
+            delete plan.states[key].uninstalled;
           root.pluginStates = plan.states;
           root.pluginSources = plan.sources;
           root._finishV5(done);
@@ -828,33 +831,43 @@ Singleton {
   }
 
   // Applies the plan's folder and settings-file moves. Rekeyed folders get a
-  // fresh shipped copy (built in a temp dir, then renamed into place) before the
-  // old folder is removed. The old folder leaves its place in one rename, so it
-  // is either complete or gone. Once it is gone the new folder may hold the only
-  // copy of the settings, and a repeat run leaves that folder alone.
+  // fresh shipped copy and what the plugin owns beside it: its data folder and
+  // legacy in-dir settings. Both are built in a temp dir and renamed into place
+  // as an unfinished move to version folders, which the scan completes; in a
+  // flat folder the data would become part of the payload. The old folder leaves
+  // its place last and in one rename, so it is either complete or gone. Once it
+  // is gone the new folder may hold the only copy of the plugin's own files, and
+  // a repeat run leaves that folder alone. A folder that only records an
+  // uninstall moves as it is. done(ok, keys of the rekeyed plugins that are there)
   function _moveV5Files(plan, done) {
     var pd = root.pluginsDir;
     var sd = Settings.configDir + "settings/plugins";
     var shipped = root._builtinPluginsDir;
     var s = "set -e\n";
+    s += "removed() { grep -q '\"active\": *null' \"$1/.versions.json\" 2>/dev/null; }\n";
     for (var r = 0; r < plan.rekeys.length; r++) {
       var rk = plan.rekeys[r];
       var tmp = root._shq(pd + "/.migrating-" + rk.to);
       var dest = root._shq(pd + "/" + rk.to);
       var old = root._shq(pd + "/" + rk.from);
       var aside = root._shq(pd + "/.migrated-" + rk.from);
+      var flat = root._shq(pd + "/.flat-" + rk.to);
       s += "rm -rf " + tmp + " " + aside + "\n";
       s += "if [ -e " + old + " ] || [ ! -e " + dest + " ]; then\n";
-      s += "mkdir " + tmp + "\n";
-      s += "cp -r " + root._shq(shipped + "/" + rk.id + "/.") + " " + tmp + "/\n";
+      s += "if removed " + old + "; then rm -rf " + dest + " " + flat + "; mv " + old + " " + dest + "; else\n";
+      s += "mkdir " + tmp + " " + tmp + "/payload " + tmp + "/own\n";
+      s += "cp -r " + root._shq(shipped + "/" + rk.id + "/.") + " " + tmp + "/payload/\n";
       // Legacy in-dir settings: still read when settings/plugins/<key>.json is
       // missing (Service.qml getLegacyPluginSettingsFile fallback), so carry it over.
-      s += "if [ -f " + root._shq(pd + "/" + rk.from + "/settings.json") + " ]; then cp -a " + root._shq(pd + "/" + rk.from + "/settings.json") + " " + tmp + "/settings.json; fi\n";
-      s += "rm -rf " + dest + "\n";
-      s += "mv " + tmp + " " + dest + "\n";
+      s += "if [ -f " + root._shq(pd + "/" + rk.from + "/settings.json") + " ]; then cp -a " + root._shq(pd + "/" + rk.from + "/settings.json") + " " + tmp + "/own/settings.json; fi\n";
+      s += "if [ -d " + old + "/data ] && [ ! -L " + old + "/data ]; then cp -a " + old + "/data " + tmp + "/own/; fi\n";
+      s += "rm -rf " + dest + " " + flat + "\n";
+      s += "mv " + tmp + "/payload " + flat + "\n";
+      s += "mv " + tmp + "/own " + dest + "\n";
       s += "if [ -e " + old + " ]; then mv " + old + " " + aside + "; fi\n";
-      s += "rm -rf " + aside + "\n";
-      s += "fi\n";
+      s += "rm -rf " + aside + " " + tmp + "\n";
+      s += "fi\nfi\n";
+      s += "removed " + dest + " || printf '%s\\n' " + root._shq(rk.to) + "\n";
     }
     var gone = plan.removals.concat(plan.dropped);
     for (var g = 0; g < gone.length; g++)
@@ -868,7 +881,7 @@ Singleton {
     root.runProcess("MigrateV5Files", ["sh", "-c", s], function (exitCode, out, err) {
       if (exitCode !== 0)
         Logger.e("PluginRegistry", "v5 file move script failed:", err.trim());
-      done(exitCode === 0);
+      done(exitCode === 0, out.split("\n").filter(key => key !== ""));
     });
   }
 

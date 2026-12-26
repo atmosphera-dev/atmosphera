@@ -865,6 +865,138 @@ def run_fresh_content_refresh(ctx, prof):
     return res
 
 
+def owned_files(root):
+    """rel path -> (mode, content or link target) of everything under root, root included."""
+    if not root.is_dir():
+        return None
+    return {p.relative_to(root).as_posix(): (oct(p.lstat().st_mode),
+            os.readlink(p) if p.is_symlink() else p.read_bytes() if p.is_file() else None)
+            for p in [root, *root.rglob('*')]}
+
+
+def put_data(folder):
+    data = folder / 'data'
+    (data / 'sub dir').mkdir(parents=True)
+    (data / 'sub dir' / "caf\u00e9 'one'.txt").write_text('kept\n')
+    (data / 'sub dir').chmod(0o750)
+    (data / 'secret').write_text('token\n')
+    (data / 'secret').chmod(0o600)
+    (data / 'latest').symlink_to('secret')
+    # A payload file of the same name is not this one.
+    (data / 'manifest.json').write_text('{"mine": true}\n')
+    data.chmod(0o700)
+    return owned_files(data)
+
+
+def put_version_store(folder, active=True):
+    """Give a flat plugin folder the layout of the install store."""
+    version = json.loads((folder / 'manifest.json').read_bytes())['version']
+    payload = folder.with_name('payload')
+    folder.rename(payload)
+    folder.mkdir()
+    if active:
+        (payload / 'Obsolete.qml').write_text('import QtQuick\nItem {}\n')
+        payload.rename(folder / version)
+    else:
+        shutil.rmtree(payload)
+    write_json(folder / '.versions.json', dict(active=version if active else None, previous=None, activationId=1))
+
+
+def build_owned_data(ctx, prof):
+    exp = build_settings_refs(ctx, prof)
+    old = prof / 'config/plugins' / DEMO_OLD
+    settings = (old / 'settings.json').read_bytes()
+    (old / 'settings.json').unlink()
+    put_version_store(old)
+    (old / 'settings.json').write_bytes(settings)
+    return exp, put_data(old), put_data(prof / 'config/plugins/builtin:atmosphera-icons')
+
+
+def check_owned_data(ctx, prof, demo, icons, res, tag):
+    plugins = prof / 'config/plugins'
+    for name, want, extra in (('demo-custom-lockscreen', demo, {'settings.json'}), ('atmosphera-icons', icons, set())):
+        folder = plugins / (ctx.H + ':' + name)
+        got = owned_files(folder / 'data')
+        check(res, '%s %s has its data, names and modes' % (tag, name), got == want, got)
+        names = {p.name for p in folder.iterdir()}
+        version = json.loads(ctx.shipped_manifest[name])['version']
+        check(res, '%s %s has nothing else' % (tag, name), names == {version, '.versions.json', 'data'} | extra, names)
+    left = sorted(p.name for p in plugins.iterdir() if p.name.startswith(('.flat-', '.migrat')))
+    check(res, tag + ' leaves no working folder', not left, left)
+
+
+def run_plugin_data(ctx, prof):
+    """Fixture 16: what a plugin stored itself moves with its key, also when the move is repeated."""
+    res = []
+    exp, demo, icons = build_owned_data(ctx, prof)
+    finish_start(ctx, prof, exp, res, 1)
+    check_owned_data(ctx, prof, demo, icons, res, 'start 1')
+    backup = next((prof / 'config/backups').glob('plugins-v5-*'))
+    check(res, 'the backup has the data too', owned_files(backup / 'plugins' / DEMO_OLD / 'data') == demo, 'differs')
+    (prof / 'config/plugins.json').write_bytes(exp['input_plugins'])
+    shutil.rmtree(prof / 'config/backups')
+    finish_start(ctx, prof, exp, res, 2)
+    check_owned_data(ctx, prof, demo, icons, res, 'start 2')
+    return res
+
+
+def run_failed_data_copy(ctx, prof):
+    """Fixture 17: the data can't be copied, so its folder stays where it is."""
+    res = []
+    exp, demo, icons = build_owned_data(ctx, prof)
+    stand_ins = prof / 'bin'
+    stand_ins.mkdir()
+    (stand_ins / 'cp').write_text('#!/bin/sh\ncase "$*" in *demo-custom-lockscreen/data*.migrating-*) exit 1 ;; esac\n'
+                                  'exec /usr/bin/cp "$@"\n')
+    (stand_ins / 'cp').chmod(0o755)
+    start1 = cold_start(ctx, prof, 'start1', programs=stand_ins)
+    snap1 = snapshot(ctx, prof, 'start1')
+    check(res, 'start 1 ran the full %d s (exit 124)' % START_SECONDS, start1['rc'] == 124, 'exit %s' % start1['rc'])
+    check(res, 'start 1 reports the failed move', 'file moves failed' in start1['log'], 'not logged')
+    check(res, 'start 1 leaves the migration pending', json.loads(snap1['small']['plugins.json'])['version'] == 4, 'finished')
+    old = prof / 'config/plugins' / DEMO_OLD
+    check(res, 'start 1 keeps the old folder and its data', owned_files(old / 'data') == demo, 'changed')
+    check(res, 'start 1 made no new folder', not (old.parent / (ctx.H + ':demo-custom-lockscreen')).exists(), 'there')
+    shutil.rmtree(prof / 'config/backups')
+    exp['input_plugins'] = (prof / 'config/plugins.json').read_bytes()
+    finish_start(ctx, prof, exp, res, 2)
+    check_owned_data(ctx, prof, demo, icons, res, 'start 2')
+    return res
+
+
+def run_uninstalled(ctx, prof):
+    """Fixture 18: both plugins are marked as uninstalled. One has no folder and gets a new one; the other
+    was really uninstalled and stays so."""
+    res = []
+    build_settings_refs(ctx, prof)
+    plugins = prof / 'config/plugins'
+    icons_old, icons_new = 'builtin:atmosphera-icons', ctx.H + ':atmosphera-icons'
+    shutil.rmtree(plugins / DEMO_OLD)
+    put_version_store(plugins / icons_old, active=False)
+    profile = json.loads((prof / 'config/plugins.json').read_bytes())
+    for key in (DEMO_OLD, icons_old):
+        profile['states'][key]['uninstalled'] = True
+    write_json(prof / 'config/plugins.json', profile)
+    start1 = cold_start(ctx, prof, 'start1')
+    snap1 = snapshot(ctx, prof, 'start1')
+    check(res, 'start 1 ran the full %d s (exit 124)' % START_SECONDS, start1['rc'] == 124, 'exit %s' % start1['rc'])
+    saved = json.loads(snap1['small']['plugins.json'])
+    demo_new = ctx.H + ':demo-custom-lockscreen'
+    check(res, 'start 1 finished the migration', saved['version'] == ctx.version and pending_keys(ctx, prof) is None, saved)
+    check(res, 'the recreated plugin is installed', saved['states'][demo_new] == {'enabled': True, 'sourceUrl': ctx.B}
+          and tree_of(installed_payload(plugins / demo_new)) == ctx.shipped_tree['demo-custom-lockscreen'], saved['states'])
+    check(res, 'the removed plugin stays removed', saved['states'][icons_new].get('uninstalled') is True
+          and [p.name for p in (plugins / icons_new).iterdir()] == ['.versions.json']
+          and not (plugins / icons_old).exists(), saved['states'])
+    bar = json.loads(snap1['small']['settings/bar.json'])
+    check(res, 'the recreated plugin keeps its placement', bar['widgets']['left'][0]['id'] == 'plugin:' + demo_new, bar['widgets'])
+    check(res, 'the lock screen follows it', json.loads(snap1['small']['settings/general.json'])['lockScreenPlugin'] == demo_new,
+          'old key')
+    check(res, 'the placement of the removed plugin is left alone',
+          bar['screenOverrides'][0]['widgets']['left'] == [{'id': 'plugin:' + icons_old}], bar['screenOverrides'])
+    return res
+
+
 CUSTOM_RUNS = {
     '6-content-refresh': run_fresh_content_refresh,
     '7-unsaved-references': run_unsaved_references,
@@ -876,6 +1008,9 @@ CUSTOM_RUNS = {
     '13-unwritable-keys': run_unwritable_keys,
     '14-unusable-keys': run_unusable_keys,
     '15-gone-plugin': run_gone_plugin,
+    '16-plugin-data': run_plugin_data,
+    '17-failed-data-copy': run_failed_data_copy,
+    '18-uninstalled': run_uninstalled,
 }
 
 
@@ -896,8 +1031,10 @@ def main():
     ap.add_argument('--release', type=Path, required=True)
     ap.add_argument('--older-registry', type=Path, required=True,
                     help='Services/Plugins/Registry.qml of e440de9a5, which knows no key map file')
+    ap.add_argument('--start-seconds', type=int, default=START_SECONDS, help='how long each start runs; more on a busy guest')
     profile_argument(ap)
     a = ap.parse_args()
+    globals()['START_SECONDS'] = a.start_seconds
     guest = activate_profile(a.guest_profile)
     guest.prepare_roots()
     source = a.source.resolve()
