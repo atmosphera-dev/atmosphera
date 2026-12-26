@@ -14,6 +14,7 @@ from urllib.parse import quote
 from filechooser_isolation import enter, profile_env
 from filechooser_profile import current_profile, exact_source, profile_argument
 from filechooser_leaks import build_probe, native_query
+from owned_process_consumers import CONTRACTS, problems_in
 
 
 def main():
@@ -27,13 +28,19 @@ def main():
     assert exact_source(source)
     runtime, output = current_profile().runtime / args.label, current_profile().evidence / args.label
     runtime.mkdir(); output.mkdir()
-    cases, samples = [], []
+    cases, samples, contracts = [], [], set()
     complete, failure = False, ''
 
     def check(name, condition, detail=None):
         cases.append({'case': name, 'pass': bool(condition), 'detail': detail})
         print(name, 'PASS' if condition else 'FAIL', flush=True)
         assert condition, name
+
+    def contract(name, condition, detail=None):
+        """A check that qualifies one of the contracts the catalog names."""
+        assert name in CONTRACTS, name
+        contracts.add(name)
+        check('contract-' + name, condition, detail)
 
     shell = runtime / 'shell'
     shutil.copytree(source, shell, symlinks=True)
@@ -99,33 +106,26 @@ def main():
             pid = state()['pid']
             check('native-observer-is-actual-subject', native_query(address)['pid'] == pid)
             check('subject-thp-off', 'THP_enabled:\t0' in Path(f'/proc/{pid}/status').read_text())
-            # Inventory is deliberately checked against production importers,
-            # not a hand-maintained claim that only the chooser uses the helper.
-            consumers = sorted(str(p.relative_to(source)) for p in source.rglob('*.qml')
-                               if 'OwnedProcess.js' in p.read_text() and not p.is_relative_to(source / 'Scripts'))
-            expected = sorted(['Commons/Settings.qml', 'Services/Keyboard/BindingsService.qml', 'Services/Keyboard/InputMethodBinds.qml',
-                               'Services/Keyboard/KeydService.qml', 'Services/Compositor/NiriSessionInit.qml',
-                               'Services/Files/FilePreview.qml', 'Services/Files/FileThumbnails.qml'])
-            check('all-production-consumers-covered', consumers == expected, consumers)
-            payload = json.dumps({'value': 'résumé 日本語 #?%', 'items': list(range(2000))}, ensure_ascii=False)
+            problems = problems_in(source)
+            check('all-production-consumers-covered', not problems, problems)
+            # Compact: qs 0.3.2 never answers an IPC call with an argument of some 20 KB, encoded.
+            payload = json.dumps({'value': 'résumé 日本語 #?%', 'items': list(range(2000))}, ensure_ascii=False, separators=(',', ':'))
             script = 'import json,sys; data=json.load(sys.stdin); print(json.dumps({"ok":True,"state":data},ensure_ascii=False)); print("diagnostic",file=sys.stderr)'
-            for name in ('Settings', 'NiriSessionInit'):
-                row = run(name, ['python3', '-c', script], payload)
-                check(name + '-json-stdin-eof-output', row['success'] and row['exitCode'] == row['exitStatus'] == 0
-                      and json.loads(row['stdout']) == {'ok': True, 'state': json.loads(payload)} and row['stderr'] == 'diagnostic\n')
-            for name in ('KeydService', 'InputMethodBinds', 'FilePreview'):
-                row = run(name, ['python3', '-c', 'import json,sys; print(json.dumps({"ok":True,"argument":sys.argv[1]},ensure_ascii=False))', 'spaces 日本語 #?%'])
-                check(name + '-argv-json-readback', row['success'] and json.loads(row['stdout']) == {'ok': True, 'argument': 'spaces 日本語 #?%'})
-            row = run('BindingsService', ['env', 'OWNED_OVERRIDE=override', 'python3', '-c',
-                                        'import json,os; print(json.dumps([os.environ["OWNED_TEST_INHERITED"],os.environ["OWNED_OVERRIDE"],os.getcwd()]))'])
-            check('BindingsService-env-and-working-directory', row['success'] and json.loads(row['stdout']) == ['inherited-value', 'override', str(shell)])
+            row = run('json-input', ['python3', '-c', script], payload)
+            contract('json-input', row['success'] and row['exitCode'] == row['exitStatus'] == 0
+                     and json.loads(row['stdout']) == {'ok': True, 'state': json.loads(payload)} and row['stderr'] == 'diagnostic\n')
+            row = run('arguments', ['python3', '-c', 'import json,sys; print(json.dumps({"ok":True,"argument":sys.argv[1]},ensure_ascii=False))', 'spaces 日本語 #?%'])
+            contract('arguments', row['success'] and json.loads(row['stdout']) == {'ok': True, 'argument': 'spaces 日本語 #?%'})
+            row = run('environment', ['env', 'OWNED_OVERRIDE=override', 'python3', '-c',
+                                      'import json,os; print(json.dumps([os.environ["OWNED_TEST_INHERITED"],os.environ["OWNED_OVERRIDE"],os.getcwd()]))'])
+            contract('environment', row['success'] and json.loads(row['stdout']) == ['inherited-value', 'override', str(shell)])
             folder = runtime / 'directory with spaces'; folder.mkdir()
             row = run('working-directory', ['sh', '-c', 'cd "$1" && pwd', 'sh', str(folder)])
             check('explicit-child-working-directory', row['success'] and row['stdout'].strip() == str(folder))
             ipc('chain', encoded(['sh', '-c', 'printf stage']))
-            check('sequential-reentrant-completion', result('chain-first')['calls'] == result('chain-second')['calls'] == 1)
+            contract('sequence', result('chain-first')['calls'] == result('chain-second')['calls'] == 1)
             row = run('nonzero', ['sh', '-c', 'printf output; printf error >&2; exit 7'])
-            check('stdout-stderr-exit-status', not row['success'] and row['stdout'] == 'output' and row['stderr'] == 'error'
+            contract('exit-status', not row['success'] and row['stdout'] == 'output' and row['stderr'] == 'error'
                   and row['exitCode'] == 7 and row['exitStatus'] == 0)
             row = run('empty-command', [])
             check('empty-command-failure', not row['success'] and row['exitCode'] is None and row['error'] == 'Empty child command')
@@ -133,24 +133,52 @@ def main():
             check('failed-start-settles', not row['success'] and row['error'])
             row = run('timeout', ['timeout', '.2', 'sleep', '10'])
             check('caller-timeout-exit-code', not row['success'] and row['exitCode'] == 124 and row['exitStatus'] == 0)
-            stream = 'import sys\nfor line in sys.stdin:\n print("reply:"+line.strip(),flush=True)\nprint("EOF",file=sys.stderr)'
-            ipc('streaming', encoded(['python3', '-u', '-c', stream]))
-            wait(lambda: state()['childPid'])
-            ipc('write', encoded('first\n'))
-            wait(lambda: 'reply:first' in state()['streamText'])
-            ipc('write', encoded('second\n'))
-            wait(lambda: 'reply:second' in state()['streamText'])
-            check('FileThumbnails-stream-visible-before-exit', state()['streamed'] >= 2 and 'stream' not in state()['results'])
-            ipc('closeInput')
-            row = result('stream')
-            check('FileThumbnails-EOF-and-final-collectors', row['calls'] == 1 and row['result']['success']
-                  and row['result']['stdout'] == 'reply:first\nreply:second\n' and row['result']['stderr'] == 'EOF\n')
+            ipc('status', encoded(['sh', '-c', 'printf output; printf error >&2; exit 3']))
+            row = result('status')
+            contract('status-only', row['calls'] == 1 and not row['result']['success'] and row['result']['exitCode'] == 3
+                     and row['result']['stdout'] == row['result']['stderr'] == '')
+            ipc('built', 'built', encoded(['sh', '-c', 'printf built']))
+            row = result('built')
+            contract('built', row['calls'] == 1 and row['result']['success'] and row['result']['stdout'] == 'built')
+            ipc('built', 'built-nothing', encoded(None))
+            check('nothing-built-settles', result('built-nothing')['calls'] == 1 and not result('built-nothing')['result']['success'])
+            worker = 'import sys\nfor line in sys.stdin:\n print("reply:"+line.strip(),flush=True)\nprint("EOF",flush=True)\nsys.exit(int(sys.argv[1]))'
+            for name, code, error in (('stream', '0', ''), ('stream-failed', '4', 'Worker failed (exit 4, status 0)')):
+                ipc('stream', name, encoded(['python3', '-u', '-c', worker, code]))
+                wait(lambda: state()['childPid'])
+                ipc('write', encoded('first\n'))
+                wait(lambda: state()['streamed'] == ['reply:first'])
+                ipc('write', encoded('second\n'))
+                wait(lambda: state()['streamed'] == ['reply:first', 'reply:second'])
+                check(name + '-lines-arrive-before-its-end', name not in state()['results'])
+                ipc('closeInput')
+                row = result(name)
+                settled = row == {'calls': 1, 'result': {'error': error, 'lines': ['reply:first', 'reply:second', 'EOF']}}
+                if name == 'stream':
+                    contract('stream', settled, row)
+                else:
+                    check(name + '-end', settled, row)
+            ipc('stream', 'stream-missing', encoded(['/nonexistent/owned-process-regression']))
+            row = result('stream-missing')
+            check('stream-failed-start-settles', row == {'calls': 1, 'result': {'error': 'Worker failed to start', 'lines': []}}, row)
+            ipc('streamChain', encoded(['sh', '-c', 'echo stage']))
+            check('stream-reentrant-completion', result('stream-first') == result('stream-second')
+                  == {'calls': 1, 'result': {'error': '', 'lines': ['stage']}})
+            ipc('ownedStream', encoded(['sh', '-c', 'echo up; exec sleep 30']))
+            child = wait(lambda: state()['streamed'] == ['up'] and state()['childPid'])
+            ipc('destroyOwner')
+            wait(lambda: not Path(f'/proc/{child}').exists())
+            check('stream-owner-teardown-reaps-child-without-completion', 'stream-owner' not in state()['results'])
             for name, action in (('cancel', 'stop'), ('kill', 'kill')):
                 ipc('start', encoded({'name': name, 'argv': ['sleep', '30'], 'input': None}))
                 child = wait(lambda: state()['childPid'])
                 ipc(action)
                 row = result(name)
-                check(name + '-native-process-control', row['calls'] == 1 and not row['result']['success'])
+                stopped = row['calls'] == 1 and not row['result']['success']
+                if name == 'cancel':
+                    contract('cancel', stopped, row)
+                else:
+                    check(name + '-native-process-control', stopped, row)
                 wait(lambda: not Path(f'/proc/{child}').exists())
             ipc('owned', encoded(['sleep', '30']))
             child = wait(lambda: state()['childPid'])
@@ -177,6 +205,8 @@ def main():
             growth = samples[-1]['native']['allocated_bytes'] - samples[0]['native']['allocated_bytes']
             check('1000-children-native-retention-bounded', growth < 1024 * 1024,
                   {'measured_children': 1000, 'warmup_children': 200, 'growth_bytes': growth, 'limit_bytes': 1024 * 1024})
+            # The private-bus one needs a counterpart: owned-process-contract-regression.py.
+            check('every-contract-ran', contracts == set(CONTRACTS) - {'bus-lease'}, sorted(contracts))
             ipc('quit'); app.wait(timeout=15)
             check('cold-subject-exit', app.returncode == 0)
             complete = True
