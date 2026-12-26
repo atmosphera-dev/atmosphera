@@ -661,6 +661,7 @@ def start_secure_fixture(ctx, rec, tag):
     ctx.fixture_unit = f'imreg-{ctx.name}-fixture-{tag}'  # rows are read from the unit's journal
     systemd_run(ctx, ctx.fixture_unit, ['/usr/bin/qs', '-p', str(ctx.work / 'shell' / FIXTURE_NAME)], qs_env(ctx))
     rec['checks']['fixture_ready'] = wait_for(lambda: has_fixture_row(ctx, 'ready'), 45, 0.5)[0]
+    rec['checks']['fixture_is_the_only_shell'] = len(sh(['pgrep', '-x', 'qs']).stdout.split()) == 1
 
 
 def secure_ipc(ctx, fn):
@@ -738,6 +739,7 @@ def case9(ctx):
 
 def case9b(ctx):
     rec = new_record('9b', 'enterSecureMode before fcitx5 runs: the lock is applied when it appears', 'B')
+    stop_shell(ctx)  # selected alone, this case starts beside the shell
     for unit in (ctx.focus_unit, ctx.fcitx_unit):
         sh(['systemctl', '--user', 'stop', unit], timeout=60)
     rec['checks']['fcitx5_absent'] = wait_for(fcitx5_unowned, 20)[0]
