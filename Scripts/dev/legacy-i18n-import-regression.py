@@ -33,10 +33,15 @@ Item {
 }
 '''
 
-# $PPID is the import's own `sh`, and its parent is the shell.
+# $PPID is the import's own `sh`, or the shell itself when that `sh` execs its last
+# command. Only a process that really is Quickshell may be ended.
 RM = '''case "$*" in
   *atmosphera-i18n.kdl)
-    shell=$(ps -o ppid= -p "$PPID" | tr -d ' ')
+    shell=$PPID
+    until case "$(readlink "/proc/$shell/exe")" in */qs|*/quickshell|*/.quickshell-wrapped) ;; *) false ;; esac; do
+      shell=$(ps -o ppid= -p "$shell" | tr -d ' ')
+      [ "${shell:-1}" -gt 1 ] || { echo "no Quickshell above rm" >&2; exit 99; }
+    done
     cp "$TREE/config/atmosphera/settings/inputMethod.json" "$TREE/at-removal"
     case "$CRASH" in
       before) kill -KILL "$shell"; exit 1 ;;
