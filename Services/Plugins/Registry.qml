@@ -59,8 +59,12 @@ Singleton {
   // not stamped as done and runs again on the next start.
   property bool _v5Pending: false
   // Old key -> current key of a v5 migration whose references are not yet saved.
-  // plugins.json keeps it, because the states there already use the new keys.
+  // It has a file of its own, which a shell that doesn't know it leaves alone:
+  // plugins.json already uses the new keys and can't tell the old ones.
+  readonly property string _v5KeysFile: Settings.configDir + "plugins-v5-keys.json"
   property var _v5KeyMap: ({})
+  // The file is there but holds no key map. It is kept; a new map moves it aside.
+  property bool _v5KeysUnusable: false
   // Same for the v6 Hot Corners import (see migrateV6).
   property bool _v6Pending: false
   // v7 installs the new Built-in wallpaper source before rewriting the paths
@@ -207,6 +211,14 @@ Singleton {
     printErrors: false
   }
 
+  FileView {
+    id: v5KeysFileView
+    property int failure: 0
+    blockLoading: true
+    printErrors: false
+    onLoadFailed: error => failure = error
+  }
+
   function reloadFromDisk(callback) {
     if (_reloadCallback || !pluginsFileView.path) {
       Qt.callLater(function () {
@@ -236,8 +248,6 @@ Singleton {
       };
       if (root._preservedWallpaperPacks.length)
         profile.preservedWallpaperPacks = root._preservedWallpaperPacks;
-      if (root._v5Pending && Object.keys(root._v5KeyMap).length)
-        profile.pendingKeyMap = root._v5KeyMap;
       const snapshot = JSON.stringify(profile, null, 2) + "\n";
       if (snapshot !== pluginsFileView.text()) {
         _registryWriting = true;
@@ -279,8 +289,6 @@ Singleton {
     if (!object(data) || (data.version !== undefined && (!Number.isInteger(data.version) || data.version < 0)))
       return false;
     if (data.preservedWallpaperPacks !== undefined && (!Array.isArray(data.preservedWallpaperPacks) || !data.preservedWallpaperPacks.every(key => typeof key === "string")))
-      return false;
-    if (data.pendingKeyMap !== undefined && !PluginProfileMigration.isKeyMap(data.pendingKeyMap))
       return false;
     if (data.states !== undefined) {
       if (!object(data.states))
@@ -340,7 +348,6 @@ Singleton {
       root.pluginSources = migration.sources;
       root._loadedVersion = data.version === undefined ? root.currentVersion : data.version;
       root._v5Pending = root._loadedVersion < 5;
-      root._v5KeyMap = root._v5Pending ? data.pendingKeyMap ?? {} : {};
       root._v6Pending = root._loadedVersion < 6;
       root._v7Pending = root._loadedVersion < 7;
       root._preservedWallpaperPacks = data.preservedWallpaperPacks ?? [];
@@ -596,13 +603,15 @@ Singleton {
   // v5 (planned by Helpers/PluginProfileMigration.js, planV5): built-in plugin
   // keys move to the current source hash, retired built-ins are removed, and
   // the placements and lock-screen reference that use them are rewritten.
-  // Order: list inputs, plan, backup, folder and settings-file moves, then
-  // settings references, then plugins.json. A failed step stops the migration
-  // with _v5Pending still set, so the next start runs it again. When only the
-  // references failed, plugins.json also keeps their key map for that run.
+  // Order: list inputs, plan, backup, key map file, folder and settings-file
+  // moves, then settings references, then plugins.json. A failed step stops the
+  // migration with _v5Pending still set, so the next start runs it again. The
+  // key map file goes once the references are saved. While it is there they are
+  // owed, whatever version another shell gave plugins.json meanwhile.
   function migrateV5(protectedKeys, done) {
+    root._readV5Keys();
     if (root._loadedVersion >= 5) {
-      done();
+      root._resumeV5References(done);
       return;
     }
     var shellPlugins = root._builtinPluginsDir;
@@ -631,6 +640,64 @@ Singleton {
         }
         root._planV5Migration(shippedIds, files, protectedKeys, done);
       });
+    });
+  }
+
+  function _readV5Keys() {
+    // Discard the previous read, so a missing file cannot reuse its contents.
+    v5KeysFileView.path = "";
+    v5KeysFileView.failure = 0;
+    v5KeysFileView.path = root._v5KeysFile;
+    const text = v5KeysFileView.text();
+    const keyMap = PluginProfileMigration.parseKeyMap(text);
+    root._v5KeyMap = keyMap ?? {};
+    root._v5KeysUnusable = !keyMap && v5KeysFileView.failure !== FileViewError.FileNotFound;
+    if (root._v5KeysUnusable)
+      Logger.e("PluginRegistry", "v5 migration: ignoring an unreadable or invalid key map, file kept:", root._v5KeysFile);
+  }
+
+  function _resumeV5References(done) {
+    if (Object.keys(root._v5KeyMap).length === 0) {
+      done();
+      return;
+    }
+    root._whenSettingsLoaded(function (ready) {
+      if (ready) {
+        root._finishV5(done);
+        return;
+      }
+      Logger.e("PluginRegistry", "v5 migration: settings unavailable; will retry next start");
+      done();
+    });
+  }
+
+  // Durable once done(true): the content and its name are both on disk.
+  function _storeV5Keys(keyMap, done) {
+    if (Object.keys(keyMap).length === 0) {
+      done(true);
+      return;
+    }
+    var s = "set -e\n";
+    if (root._v5KeysUnusable)
+      s += 'mv -T "$1" "$1.invalid-$(date +%Y%m%d-%H%M%S)"\n';
+    s += 'printf "%s\\n" "$2" > "$1.new"\nsync "$1.new"\nmv -fT "$1.new" "$1"\nsync "$(dirname "$1")"\n';
+    root.runProcess("StoreV5Keys", ["sh", "-c", s, "sh", root._v5KeysFile, JSON.stringify(keyMap)], function (exitCode, out, err) {
+      if (exitCode !== 0)
+        Logger.e("PluginRegistry", "v5 key map not written:", err.trim());
+      done(exitCode === 0);
+    });
+  }
+
+  function _removeV5Keys(done) {
+    if (Object.keys(root._v5KeyMap).length === 0) {
+      done();
+      return;
+    }
+    root._v5KeyMap = {};
+    root.runProcess("RemoveV5Keys", ["rm", "-f", root._v5KeysFile], function (exitCode, out, err) {
+      if (exitCode !== 0)
+        Logger.w("PluginRegistry", "v5 key map not removed; the next start only repeats a finished rewrite:", err.trim());
+      done();
     });
   }
 
@@ -690,32 +757,44 @@ Singleton {
         done();
         return;
       }
-      root._moveV5Files(plan, function (ok2) {
-        if (!ok2) {
-          Logger.e("PluginRegistry", "v5 migration: file moves failed; plugins.json left at its loaded version");
+      const keyMap = PluginProfileMigration.mergeKeyMaps(root._v5KeyMap, PluginProfileMigration.keyMapFor(plan, currentHash));
+      root._storeV5Keys(keyMap, function (stored) {
+        if (!stored) {
+          Logger.e("PluginRegistry", "v5 migration: could not keep the old keys, profile left unchanged");
           done();
           return;
         }
-        root.pluginStates = plan.states;
-        root.pluginSources = plan.sources;
-        root._v5KeyMap = PluginProfileMigration.mergeKeyMaps(root._v5KeyMap, PluginProfileMigration.keyMapFor(plan, currentHash));
-        root._finishV5(done);
+        root._v5KeyMap = keyMap;
+        root._moveV5Files(plan, function (ok2) {
+          if (!ok2) {
+            Logger.e("PluginRegistry", "v5 migration: file moves failed; plugins.json left at its loaded version");
+            done();
+            return;
+          }
+          root.pluginStates = plan.states;
+          root.pluginSources = plan.sources;
+          root._finishV5(done);
+        });
       });
     });
   }
 
   // The states use the current keys. The migration is over once the settings
-  // that name a moved key are saved too; until then the key map stays.
+  // that name a moved key are saved too; until then the key map file stays.
   function _finishV5(done) {
-    root._rewriteSettingsV5(root._v5KeyMap, function (saved) {
-      if (saved) {
-        root._v5Pending = false;
-        root._v5KeyMap = {};
-      } else {
+    const current = PluginProfileMigration.currentKeyMap(root._v5KeyMap, root.pluginStates, root.generateSourceHash(root.builtinSourceUrl));
+    root._rewriteSettingsV5(current.map, current.missing, function (saved) {
+      if (!saved) {
         Logger.e("PluginRegistry", "v5 migration: saving the placement references failed; will retry next start");
+        root.save();
+        done();
+        return;
       }
-      root.save();
-      done();
+      root._removeV5Keys(function () {
+        root._v5Pending = false;
+        root.save();
+        done();
+      });
     });
   }
 
@@ -796,9 +875,10 @@ Singleton {
   // Rewrites the placements and the lock-screen reference that name a rekeyed
   // or dropped key. Only the id changes; instance settings are kept. Settings
   // are written through Settings.data, and only groups that changed are assigned.
+  // A missing key has no plugin to lead to; what names it stays as it is.
   // done(true) once none of the references waits to be saved.
-  function _rewriteSettingsV5(keyMap, done) {
-    if (Object.keys(keyMap).length === 0) {
+  function _rewriteSettingsV5(keyMap, missing, done) {
+    if (Object.keys(keyMap).length === 0 && missing.length === 0) {
       done(true);
       return;
     }
@@ -806,20 +886,23 @@ Singleton {
     var sections = ["left", "center", "right"];
     var bar = Settings.data.bar.widgets;
     var shortcuts = Settings.data.controlCenter.shortcuts;
-    var rw = PluginProfileMigration.rewriteSettingsReferences({
-                                                                barWidgets: {
-                                                                  left: bar.left,
-                                                                  center: bar.center,
-                                                                  right: bar.right
-                                                                },
-                                                                screenOverrides: Settings.data.bar.screenOverrides,
-                                                                controlCenterShortcuts: {
-                                                                  left: shortcuts.left,
-                                                                  right: shortcuts.right
-                                                                },
-                                                                monitorWidgets: Settings.data.desktopWidgets.monitorWidgets,
-                                                                lockScreenPlugin: Settings.data.general.lockScreenPlugin
-                                                              }, keyMap);
+    var refs = {
+      barWidgets: {
+        left: bar.left,
+        center: bar.center,
+        right: bar.right
+      },
+      screenOverrides: Settings.data.bar.screenOverrides,
+      controlCenterShortcuts: {
+        left: shortcuts.left,
+        right: shortcuts.right
+      },
+      monitorWidgets: Settings.data.desktopWidgets.monitorWidgets,
+      lockScreenPlugin: Settings.data.general.lockScreenPlugin
+    };
+    for (const key of missing.filter(key => PluginProfileMigration.referencesKey(refs, key)))
+      Logger.w("PluginRegistry", "v5 migration: a placement still names", key + ", whose plugin is gone; left unchanged");
+    var rw = PluginProfileMigration.rewriteSettingsReferences(refs, keyMap);
 
     if (rw.touched.barWidgets) {
       for (var i = 0; i < sections.length; i++)

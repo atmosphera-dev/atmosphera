@@ -511,13 +511,46 @@ Item {
                                                            })
          });
     emit("stored-key-map", {
-           answers: [
-             {},
-             refKeyMap, null, [], "builtin:clock",
-             {
-               "builtin:clock": 1
-             }
-           ].map(value => PluginProfileMigration.isKeyMap(value))
+           maps: ["{}", JSON.stringify(refKeyMap), "", "null", "[]", '"builtin:clock"', '{"builtin:clock": 1}', '{"builtin:clock": "aaa'].map(text => PluginProfileMigration.parseKeyMap(text))
+         });
+    // Another shell used the profile while the references were still owed.
+    const laterStates = {
+      "aaaaaa:kept": {
+        sourceUrl: builtinUrl
+      },
+      "bbbbbb:moved": {
+        sourceUrl: "file:///opt/other/builtin/plugins"
+      },
+      "cccccc:foreign": {
+        sourceUrl: registryUrl
+      },
+      "aaaaaa:uninstalled": {
+        sourceUrl: builtinUrl,
+        uninstalled: true
+      },
+      "builtin:itself": {
+        sourceUrl: oldBuiltinUrl
+      },
+      "bbbbbb:twice": {
+        sourceUrl: "file:///opt/other/builtin/plugins"
+      },
+      "dddddd:twice": {
+        sourceUrl: "file:///opt/third/builtin/plugins"
+      },
+      "bbbbbb:current": {
+        sourceUrl: "file:///opt/other/builtin/plugins"
+      },
+      "eeeeee:current": {
+        sourceUrl: builtinUrl
+      }
+    };
+    const pendingKeys = {};
+    for (const id of ["kept", "moved", "foreign", "uninstalled", "itself", "twice", "current", "gone"])
+      pendingKeys["builtin:" + id] = "aaaaaa:" + id;
+    emit("current-key-map", PluginProfileMigration.currentKeyMap(pendingKeys, laterStates, "eeeeee"));
+    emit("references-key", {
+           named: PluginProfileMigration.referencesKey(refInput, "builtin:clock"),
+           unnamed: PluginProfileMigration.referencesKey(refInput, "builtin:gone")
          });
 
     console.log("PLUGIN_PROFILE_MIGRATION_DONE");

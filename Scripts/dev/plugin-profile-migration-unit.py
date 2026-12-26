@@ -215,7 +215,13 @@ def expected_cases(hashes):
         "movedAgain": {"builtin:clock": "bbbbbb:clock", "builtin:launcher": "aaaaaa:launcher",
                        "aaaaaa:clock": "bbbbbb:clock"},
     }
-    cases["stored-key-map"] = {"answers": [True, True, False, False, False, False]}
+    cases["stored-key-map"] = {"maps": [{}, key_map] + [None] * 6}
+    # A key moves on only to a plugin that is there and can be told apart.
+    cases["current-key-map"] = {
+        "map": {"builtin:kept": "aaaaaa:kept", "builtin:moved": "bbbbbb:moved", "builtin:current": "eeeeee:current"},
+        "missing": ["builtin:foreign", "builtin:uninstalled", "builtin:twice", "builtin:gone"],
+    }
+    cases["references-key"] = {"named": True, "unnamed": False}
     return cases
 
 
