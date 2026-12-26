@@ -31,6 +31,19 @@ don't wait or retry themselves:
 
 Plain values need none of this: the store orders them and reads them back at once.
 
+## Cards and session actions
+
+The pages for `controlCenter.cards`, `calendar.cards` and `sessionMenu.powerOptions`
+offer a fixed set of rows over a saved list. `Helpers/OfferedRows.js` owns both
+directions, so the pages hold no copy of the list:
+
+- `shown` makes the rows from the live setting. A row the list doesn't have is shown
+  as off, because nothing that reads the list shows it. Saved rows the page doesn't
+  offer (plugins, newer versions) are not shown and keep their place and fields.
+- `change` and `reorder` submit edits for the one row the user changed, found by its
+  id at the edit's turn. Opening a page writes nothing.
+- `Helpers/SessionActionNumbers.js` adds the number shortcuts that such an edit moves.
+
 ## Approved C2 container commands (old-owner preparation)
 
 The additional `Match` / `ensure` / `copy` / `at` shapes follow integration answer9

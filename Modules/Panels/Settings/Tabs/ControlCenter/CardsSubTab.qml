@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
+import "../../../../../Helpers/OfferedRows.js" as OfferedRows
 import qs.Commons
 import qs.Services.System
 import qs.Services.UI
@@ -13,67 +14,69 @@ ColumnLayout {
   Layout.fillWidth: true
   Layout.fillHeight: true
 
-  required property var cardsModel
-  required property list<var> cardsDefault
+  readonly property var cardsList: ({
+                                      "key": "id",
+                                      "blank": {
+                                        "enabled": false
+                                      },
+                                      "options": [
+                                        {
+                                          "id": "profile-card",
+                                          "text": "Profile",
+                                          "required": true
+                                        },
+                                        {
+                                          "id": "shortcuts-card",
+                                          "text": "Shortcuts"
+                                        },
+                                        {
+                                          "id": "audio-card",
+                                          "text": "Audio Sliders"
+                                        },
+                                        {
+                                          "id": "brightness-card",
+                                          "text": "Brightness"
+                                        },
+                                        {
+                                          "id": "weather-card",
+                                          "text": "Weather"
+                                        },
+                                        {
+                                          "id": "media-sysmon-card",
+                                          "text": "Media and System Monitor"
+                                        }
+                                      ]
+                                    })
+  // The weather card keeps its saved state while weather is off
+  readonly property var disabledIds: Settings.data.location.weatherEnabled ? [] : ["weather-card"]
+  readonly property var cardsModel: OfferedRows.withheld(OfferedRows.shown(Settings.data.controlCenter.cards, cardsList), disabledIds)
 
-  function saveCards() {
-    var toSave = [];
-    for (var i = 0; i < cardsModel.length; i++) {
-      toSave.push({
-        "id": cardsModel[i].id,
-        "enabled": cardsModel[i].enabled
-      });
-    }
-    Settings.data.controlCenter.cards = toSave;
+  function cardsEditor() {
+    return Settings.createRecordListEditor(["controlCenter", "cards"], []);
   }
 
-    NText {
-      text: I18n.tr("panels.control-center.cards-desc")
-      wrapMode: Text.WordWrap
+  function cardRefused(code) {
+    Logger.w("CardsSubTab", "Card change refused", code);
+  }
+
+  NText {
+    text: I18n.tr("panels.control-center.cards-desc")
+    wrapMode: Text.WordWrap
+    Layout.fillWidth: true
+  }
+
+  ColumnLayout {
+    spacing: Style.marginXXS
+    Layout.fillWidth: true
+
+    NReorderCheckboxes {
       Layout.fillWidth: true
-    }
-
-    ColumnLayout {
-      spacing: Style.marginXXS
-      Layout.fillWidth: true
-
-      Connections {
-        target: Settings.data.location
-        function onWeatherEnabledChanged() {
-          // Auto-disable weather card when weather is disabled
-          var newModel = root.cardsModel.slice();
-          for (var i = 0; i < newModel.length; i++) {
-            if (newModel[i].id === "weather-card") {
-              newModel[i] = Object.assign({}, newModel[i], {
-                                            "enabled": Settings.data.location.weatherEnabled
-                                          });
-              root.cardsModel = newModel;
-              saveCards();
-              break;
-            }
-          }
-        }
-      }
-
-      NReorderCheckboxes {
-        Layout.fillWidth: true
-        model: root.cardsModel
-        disabledIds: Settings.data.location.weatherEnabled ? [] : ["weather-card"]
-        onItemToggled: function (index, enabled) {
-          var newModel = root.cardsModel.slice();
-          newModel[index] = Object.assign({}, newModel[index], {
-                                            "enabled": enabled
-                                          });
-          root.cardsModel = newModel;
-          saveCards();
-        }
-        onItemsReordered: function (fromIndex, toIndex) {
-          var newModel = root.cardsModel.slice();
-          var item = newModel.splice(fromIndex, 1)[0];
-          newModel.splice(toIndex, 0, item);
-          root.cardsModel = newModel;
-          saveCards();
-        }
-      }
+      model: root.cardsModel
+      disabledIds: root.disabledIds
+      onItemToggled: (index, enabled) => OfferedRows.change(root.cardsEditor(), root.cardsList, root.cardsModel[index], {
+                                                              "enabled": enabled
+                                                            }, root.cardRefused)
+      onItemsReordered: (fromIndex, toIndex) => OfferedRows.reorder(root.cardsEditor(), root.cardsList, root.cardsModel, fromIndex, toIndex, root.cardRefused)
     }
   }
+}
