@@ -190,6 +190,16 @@ class Transitions(unittest.TestCase):
         self.run_delayed()
         self.assertEqual(self.signals, [('Secured', 'one'), ('Secured', 'three')])
 
+    def test_a_request_that_just_joined_hears_secured_before_unlocked(self):
+        self.contract.join('one')
+        self.contract.observe(self.started[0], 'locked')
+        self.contract.join('two')
+        self.contract.join('two')
+        self.contract.observe(self.started[0], 'authenticated-unlock')
+        self.contract.exited(self.started[0], 0)
+        self.run_delayed()
+        self.assertEqual(self.signals, [('Secured', 'one'), ('Unlocked', 'one'), ('Secured', 'two'), ('Unlocked', 'two')])
+
     def test_a_cut_line_ends_with_its_child(self):
         self.contract.join('one')
         self.assertEqual(self.started[0].events(b'{"event": "ready"}\n{"eve'), ['ready'])

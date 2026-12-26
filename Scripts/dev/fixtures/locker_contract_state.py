@@ -26,6 +26,7 @@ class Occurrence:
         self.secure = False
         self.authenticated = False
         self.partial = b''
+        self.owed = []  # requests that joined a secure lock and wait for their Secured
 
     def events(self, chunk):
         """The complete events up to this chunk; a cut line waits for the next one."""
@@ -89,11 +90,16 @@ class LockContract:
         return request.state == 'secure' and request.occurrence is self.current
 
     def repeat_secured(self, request_id):
-        """Secured for a lock that is secure already, if it still is after the reply."""
+        """Secured for a lock that is secure already, after the reply. If the lock ends
+        before that, exited() decides whether it is still sent."""
+        occurrence = self.current
+
         def emit():
-            if self.is_secure(request_id):
+            if request_id in occurrence.owed:
+                occurrence.owed.remove(request_id)
                 self.secured(request_id)
-        if self.is_secure(request_id):
+        if self.is_secure(request_id) and request_id not in occurrence.owed:
+            occurrence.owed.append(request_id)
             self.later(emit)
 
     def observe(self, occurrence, event):
@@ -115,7 +121,11 @@ class LockContract:
         # Exit 0 follows unlock_and_destroy plus a display round trip.
         unlocked = self.settle(occurrence, ('secure',), 'unlocked') if occurrence.authenticated and status == 0 else []
         self.settle(occurrence, ('pending', 'secure'), 'failed')
+        owed, occurrence.owed = occurrence.owed, []
         for request_id in unlocked:
+            # Unlocked always follows Secured, also for a request that just joined.
+            if request_id in owed:
+                self.secured(request_id)
             self.unlocked(request_id)
 
     def settle(self, occurrence, states, state):
