@@ -79,14 +79,14 @@ Item {
       _state = "unavailable";
     }
   }
-  NImage {
+  AtmoImage {
     id: first
     anchors.fill: parent
     active: false
     opacity: root._front === 0 ? 1 : 0
     onStatusChanged: Qt.callLater(root._settle, 0)
   }
-  NImage {
+  AtmoImage {
     id: second
     anchors.fill: parent
     active: false

@@ -39,10 +39,10 @@ DISPOSITIONS = {
     'imv-boundary': {'imv-entrypoint'},
 }
 SHELL_ONLY = {'owner-renderer', 'wrapper-definition', 'shell-authored-markup', 'owner-event-name'}
-OWNER_FILES = {'owner-renderer': {'Widgets/NImage.qml', 'Widgets/NImageText.qml'},
+OWNER_FILES = {'owner-renderer': {'Widgets/AtmoImage.qml', 'Widgets/NImageText.qml'},
                'wrapper-definition': {'Widgets/NText.qml'}}
 IMV_ENTRYPOINTS = {
-    ('shell', 'Widgets/NImage.qml', 'ImvImage'),
+    ('shell', 'Widgets/AtmoImage.qml', 'ImvImage'),
     ('shell', 'Services/UI/ImageCacheService.qml', 'ImvImageJob'),
     ('shell', 'Services/UI/ImageRetention.qml', 'ImvImageJob'),
     ('shell', 'Services/Theming/TemplateProcessor.qml', 'ImvImageJob'),

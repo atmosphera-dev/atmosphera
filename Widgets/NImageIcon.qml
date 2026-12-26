@@ -35,7 +35,7 @@ Item {
   Accessible.role: Accessible.Graphic
   Accessible.description: failed ? errorReason : ""
 
-  NImage {
+  AtmoImage {
     id: image
     anchors.fill: parent
     active: root.active && !!root.source

@@ -175,14 +175,14 @@ ShellRoot {
     }
     implicitWidth: 720
     implicitHeight: 720
-    NImage {
+    AtmoImage {
       id: held
       width: 96
       height: 96
       source: root.inputs + "/Still.webp"
       active: root.phase < 4
     }
-    NImage {
+    AtmoImage {
       id: released
       width: 96
       height: 96

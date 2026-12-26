@@ -15,7 +15,7 @@ ShellRoot {
       Repeater {
         id: previews
         model: 2
-        NImage {
+        AtmoImage {
           required property int index
           width: 90
           height: 160

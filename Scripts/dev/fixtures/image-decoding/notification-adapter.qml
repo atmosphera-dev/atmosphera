@@ -35,7 +35,7 @@ ShellRoot {
 
   Component {
     id: resultFactory
-    NImage {
+    AtmoImage {
       width: 64
       height: 64
       animationIntent: "still"

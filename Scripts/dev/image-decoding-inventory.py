@@ -122,7 +122,7 @@ def classify(row):
         disposition = 'inherited-owner-pending'
         source_class = 'arbitrary'
     else:
-        adapter = 'NImage'
+        adapter = 'AtmoImage'
         disposition = 'pending-adoption'
         source_class = 'arbitrary'
     return dict(sourceOrigin=origin, sourceClass=source_class, adapter=adapter, animationIntent=animation,

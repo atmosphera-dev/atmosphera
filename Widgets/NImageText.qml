@@ -8,7 +8,7 @@ import qs.Services.UI
 
 // Rich text or Markdown that can carry images (notifications, changelog,
 // plugin README/chat). Qt's text layout never loads the images: each one is
-// a sized transparent slot in the text, and an NImage from the shared image
+// a sized transparent slot in the text, and an AtmoImage from the shared image
 // owner is laid over the slot, so decoding and animation stay in imvqml and a
 // failure is a labelled placeholder. Links, styles and text flow stay Qt's.
 // NText never decodes images; it is for shell-authored strings only.
@@ -247,7 +247,7 @@ Item {
   }
 
   onParsedContentChanged: {
-    // The Repeater retains its NImage at this index across text-only edits.
+    // The Repeater retains its AtmoImage at this index across text-only edits.
     // Its ready state will not fire again. Preserve its size only for the
     // same source; a replacement must start without the old dimensions.
     _states = parsedContent.images.map((image, index) => _stateSources[index] === image.source ? _states[index] || {} : {});
@@ -338,7 +338,7 @@ Item {
       height: place.height || 0
       visible: !!place.placed
 
-      NImage {
+      AtmoImage {
         id: picture
         anchors.fill: parent
         source: slot.image.source || ""

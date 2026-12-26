@@ -13,7 +13,7 @@ ShellRoot {
     visible: true
     implicitWidth: 96
     implicitHeight: 96
-    NImage {
+    AtmoImage {
       id: seed
       width: 96
       height: 96

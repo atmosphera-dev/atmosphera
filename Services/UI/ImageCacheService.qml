@@ -141,7 +141,7 @@ Singleton {
   }
 
   // Video wallpaper integrations need a real path to assign to WallpaperService.
-  // Display-only delegates should open the video itself through NImage.
+  // Display-only delegates should open the video itself through AtmoImage.
   function exportVideoFrame(source, callback) {
     const request = retention.createObject(root, {
                                              source: String(source),

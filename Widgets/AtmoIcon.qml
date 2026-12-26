@@ -62,7 +62,7 @@ Item {
 
   // Icon-set files (including user icon sets) are decoded by the shared image
   // owner. A set file that cannot be displayed is a labelled failure.
-  readonly property NImage maskImage: mask.item as NImage
+  readonly property AtmoImage maskImage: mask.item as AtmoImage
   readonly property bool failed: maskImage?.imageState === "unavailable"
   readonly property string errorReason: failed ? maskImage.errorReason : ""
   Accessible.description: errorReason
@@ -73,7 +73,7 @@ Item {
     width: root.implicitHeight
     height: root.implicitHeight
     active: root.visible && root._resolved?.type === "svg"
-    sourceComponent: NImage {
+    sourceComponent: AtmoImage {
       source: root._resolved?.source ?? ""
       alphaMaskTint: root.color
       onImageStateChanged: {

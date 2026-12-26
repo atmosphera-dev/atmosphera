@@ -3,7 +3,7 @@
 Every image that can come from outside the shell (user files, theme and
 tray icons, notification and media art, remote URLs, data URLs, plugin
 content) is decoded by ImvQml (`qt6-imvqml`) in its own helper process.
-`NImage` presents the result; `ImageInput` admits local, provider and data
+`AtmoImage` presents the result; `ImageInput` admits local, provider and data
 sources and owns remote downloads. `ImageCacheService` configures ImvQml's
 cache and supplies retained originals and exported video frames. There is
 no ImageMagick or FFmpeg fallback. A failure is shown with its reason,
@@ -14,20 +14,20 @@ preserves animated images; video playback uses Qt Multimedia instead.
 
 | Component | Use |
 | --- | --- |
-| `NImage` | The renderer. Takes `source`, `sourceSize`, `fillMode`, `animationIntent` (`still` or `preserve`) and reports `status`, `imageState`, `errorCode`, `errorReason`, `imageResult`. |
+| `AtmoImage` | The renderer. Takes `source`, `sourceSize`, `fillMode`, `animationIntent` (`still` or `preserve`) and reports `status`, `imageState`, `errorCode`, `errorReason`, `imageResult`. |
 | `NImageRounded` | Avatars, media and other rounded artwork, with an optional fallback icon and the warning badge on failure. |
 | `NImageIcon` | Small resolved icons, logos and provider textures (tray, menus), with the warning badge on failure. |
 | `AtmoAppIcon` | App icons by name: XdgIcon theme lookup, then `NImageIcon`. A theme file that cannot be decoded falls back to `fallbackName` and stays marked as failed. |
-| `AtmoIcon` | Icon-set glyphs; SVG/image entries render their mask through `NImage`. |
+| `AtmoIcon` | Icon-set glyphs; SVG/image entries render their mask through `AtmoImage`. |
 | `NImageText` | Rich text (`format: "rich"`) or Markdown (`format: "markdown"`) that can contain images. |
 
-Rounded artwork uses ImvQml's rounded mask through `NImage.roundedRadius`.
+Rounded artwork uses ImvQml's rounded mask through `AtmoImage.roundedRadius`.
 ImvQml owns decoding, texture upload, animation and masks; the shell supplies
 presentation and input policy.
 
 ## Thumbnails held by plugins
 
-A display-only delegate opens its source through `NImage`, including a video
+A display-only delegate opens its source through `AtmoImage`, including a video
 when it needs a still frame. A plugin that needs a real video thumbnail file
 (for example, a video wallpaper used for color generation) calls
 `ImageCacheService.exportVideoFrame` with a local video path or file URL:
@@ -140,7 +140,7 @@ python3 -B Scripts/dev/image-decoding-boundary-check.py --source . \
 `NImageText` keeps Qt's own text, link and style handling. Each image
 (`<img>`, Markdown inline, reference and inline-HTML images; relative
 sources resolve against `baseUrl`) becomes a sized transparent slot in the
-text, and an `NImage` is laid over the slot, so ImvQml decoding and
+text, and an `AtmoImage` is laid over the slot, so ImvQml decoding and
 animation work. Images inside links still activate the link. An image that
 cannot be displayed is a labelled placeholder. Code spans, code blocks,
 comments and escaped image syntax stay text. Text without images creates no

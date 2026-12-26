@@ -18,7 +18,7 @@ ShellRoot {
     visible: true
     implicitWidth: 192
     implicitHeight: 128
-    NImage {
+    AtmoImage {
       id: retryImage
       anchors.fill: parent
       source: root.inputs + "/Retry.webp"
