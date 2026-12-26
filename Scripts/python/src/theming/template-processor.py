@@ -374,13 +374,16 @@ def main() -> int:
         if args.shell_colors:
             try:
                 line = shell_colors_line(renderer, args.shell_colors)
-                if line:
-                    print(line, flush=True)
-                    # App hooks may read the shell's colors, so those are saved first.
-                    if args.shell_answer_fd is not None and not shell_colors_saved(args.shell_answer_fd):
-                        return ABANDONED
             except (OSError, ValueError) as e:
                 renderer._log_error(f"[{args.shell_colors}] {e}")
+                line = None
+            # Without colors for the shell there are none for the apps either.
+            if line is None:
+                return 1
+            print(line, flush=True)
+            # App hooks may read the shell's colors, so those are saved first.
+            if args.shell_answer_fd is not None and not shell_colors_saved(args.shell_answer_fd):
+                return ABANDONED
 
         if args.render:
             for render_spec in args.render:

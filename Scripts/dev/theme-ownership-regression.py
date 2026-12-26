@@ -232,20 +232,27 @@ def create_shell(root):
 
 class ShellColors(unittest.TestCase):
     def generate(self, template):
-        """Run the production generator on a solid sample with this palette template."""
+        """Run the production generator on a solid sample with this palette template and one app template."""
         require_disk_backed_paths(os.environ.get('TMPDIR', ''))
         with TemporaryDirectory(dir=os.environ['TMPDIR']) as temp:
             path = Path(temp) / 'palette.json'
-            path.write_text(template)
+            if template is not None:
+                path.write_text(template)
+            app = Path(temp) / 'app'
+            (Path(temp) / 'app.toml').write_text(f'[templates.app]\ninput_path = "{ROOT}/Assets/Templates/helix.toml"\n'
+                                                 f'output_path = "{app}"\n')
             sample = {'width': 4, 'height': 4, 'rgba': base64.b64encode(bytes((32, 160, 64, 255)) * 16).decode()}
-            return subprocess.run([sys.executable, '-B', str(ROOT / 'Scripts/python/src/theming/template-processor.py'),
-                                   '--sample-stdin', '--shell-colors', str(path)],
-                                  input=json.dumps(sample) + '\n', capture_output=True, text=True, timeout=60)
+            run = subprocess.run([sys.executable, '-B', str(ROOT / 'Scripts/python/src/theming/template-processor.py'),
+                                  '--sample-stdin', '--shell-colors', str(path), '--config', str(Path(temp) / 'app.toml')],
+                                 input=json.dumps(sample) + '\n', capture_output=True, text=True, timeout=60)
+            self.app_themed = app.exists()
+            return run
 
     def test_palette_is_one_line_with_every_role(self):
         template = (ROOT / 'Assets/Templates/noctalia.json').read_text()
         run = self.generate(template)
         self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertTrue(self.app_themed)
         lines = run.stdout.splitlines()
         self.assertEqual(len(lines), 1, run.stdout)
         self.assertTrue(lines[0].startswith('{"shellColors":'), lines[0])
@@ -254,11 +261,11 @@ class ShellColors(unittest.TestCase):
         for role, color in colors.items():
             self.assertRegex(color, r'^#[0-9a-fA-F]{6}$', role)
 
-    def test_broken_palette_is_reported_and_not_sent(self):
-        for template in ('{"mPrimary": "{{colors.no_such_color.default.hex}}"}', '{"mPrimary": '):
+    def test_broken_palette_is_no_colors_and_themes_no_app(self):
+        for template in ('{"mPrimary": "{{colors.no_such_color.default.hex}}"}', '{"mPrimary": ', None):
             with self.subTest(template=template):
                 run = self.generate(template)
-                self.assertEqual(run.stdout, '')
+                self.assertEqual((run.returncode, run.stdout, self.app_themed), (1, '', False))
                 self.assertIn('Template error:', run.stderr)
 
 
