@@ -24,9 +24,11 @@ ColumnLayout {
   NColorChoice {
     label: I18n.tr("common.select-icon-color")
     currentKey: valueIconColor
-    onSelected: key => {
+    requestKey: key => {
       valueIconColor = key;
-      saveSettings({iconColor: valueIconColor});
+      saveSettings({
+                     iconColor: valueIconColor
+                   });
     }
   }
 }

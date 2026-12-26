@@ -28,9 +28,11 @@ ColumnLayout {
   NColorChoice {
     label: I18n.tr("common.select-icon-color")
     currentKey: root.valueIconColor
-    onSelected: key => {
+    requestKey: key => {
       root.valueIconColor = key;
-      saveSettings({iconColor: root.valueIconColor});
+      saveSettings({
+                     iconColor: root.valueIconColor
+                   });
     }
     defaultValue: widgetMetadata.iconColor
   }

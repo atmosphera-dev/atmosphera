@@ -425,7 +425,7 @@ ColumnLayout {
         label: I18n.tr("common.select-icon-color")
         description: I18n.tr("bar.custom-button.icon-color-selection-description")
         currentKey: valueColorizeSystemIcon
-        onSelected: key => {
+        requestKey: key => {
           valueColorizeSystemIcon = key;
           saveSettings({
                          colorizeSystemIcon: valueColorizeSystemIcon
@@ -504,7 +504,7 @@ ColumnLayout {
         label: I18n.tr("common.select-text-color")
         description: I18n.tr("bar.custom-button.text-color-selection-description")
         currentKey: valueColorizeSystemText
-        onSelected: key => {
+        requestKey: key => {
           valueColorizeSystemText = key;
           saveSettings({
                          colorizeSystemText: valueColorizeSystemText

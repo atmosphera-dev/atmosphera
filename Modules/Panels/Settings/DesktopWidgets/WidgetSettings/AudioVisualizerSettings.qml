@@ -42,7 +42,9 @@ ColumnLayout {
       const parsed = parseInt(text);
       if (!isNaN(parsed) && parsed > 0) {
         valueWidth = parsed;
-        saveSettings({width: valueWidth});
+        saveSettings({
+                       width: valueWidth
+                     });
       } else {
         text = String(valueWidth);
       }
@@ -62,7 +64,9 @@ ColumnLayout {
       const parsed = parseInt(text);
       if (!isNaN(parsed) && parsed > 0) {
         valueHeight = parsed;
-        saveSettings({height: valueHeight});
+        saveSettings({
+                       height: valueHeight
+                     });
       } else {
         text = String(valueHeight);
       }
@@ -91,7 +95,9 @@ ColumnLayout {
     currentKey: valueVisualizerType
     onSelected: key => {
       valueVisualizerType = key;
-      saveSettings({visualizerType: valueVisualizerType});
+      saveSettings({
+                     visualizerType: valueVisualizerType
+                   });
     }
     defaultValue: widgetMetadata.visualizerType
   }
@@ -101,9 +107,11 @@ ColumnLayout {
     label: I18n.tr("bar.audio-visualizer.color-name-label")
     description: I18n.tr("bar.audio-visualizer.color-name-description")
     currentKey: valueColorName
-    onSelected: key => {
+    requestKey: key => {
       valueColorName = key;
-      saveSettings({colorName: valueColorName});
+      saveSettings({
+                     colorName: valueColorName
+                   });
     }
     defaultValue: widgetMetadata.colorName
   }
@@ -115,7 +123,9 @@ ColumnLayout {
     checked: valueHideWhenIdle
     onToggled: checked => {
       valueHideWhenIdle = checked;
-      saveSettings({hideWhenIdle: valueHideWhenIdle});
+      saveSettings({
+                     hideWhenIdle: valueHideWhenIdle
+                   });
     }
     defaultValue: widgetMetadata.hideWhenIdle
   }
@@ -131,7 +141,9 @@ ColumnLayout {
     checked: valueShowBackground
     onToggled: checked => {
       valueShowBackground = checked;
-      saveSettings({showBackground: valueShowBackground});
+      saveSettings({
+                     showBackground: valueShowBackground
+                   });
     }
     defaultValue: widgetMetadata.showBackground
   }
@@ -144,7 +156,9 @@ ColumnLayout {
     checked: valueRoundedCorners
     onToggled: checked => {
       valueRoundedCorners = checked;
-      saveSettings({roundedCorners: valueRoundedCorners});
+      saveSettings({
+                     roundedCorners: valueRoundedCorners
+                   });
     }
     defaultValue: widgetMetadata.roundedCorners
   }

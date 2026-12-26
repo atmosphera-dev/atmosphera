@@ -214,7 +214,7 @@ ColumnLayout {
     noneColor: AtmoColor.mSurfaceVariant
     noneOnColor: AtmoColor.mOnSurfaceVariant
     currentKey: Settings.data.bar.capsuleColorKey
-    onSelected: key => Settings.data.bar.capsuleColorKey = key
+    requestKey: key => Settings.data.bar.capsuleColorKey = key
   }
 
   NValueSlider {

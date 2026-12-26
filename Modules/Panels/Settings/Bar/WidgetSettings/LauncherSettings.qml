@@ -36,7 +36,9 @@ ColumnLayout {
     checked: valueUseDistroLogo
     onToggled: checked => {
       valueUseDistroLogo = checked;
-      saveSettings({useDistroLogo: valueUseDistroLogo});
+      saveSettings({
+                     useDistroLogo: valueUseDistroLogo
+                   });
     }
     defaultValue: widgetMetadata.useDistroLogo
   }
@@ -47,7 +49,9 @@ ColumnLayout {
     checked: valueEnableColorization
     onToggled: checked => {
       valueEnableColorization = checked;
-      saveSettings({enableColorization: valueEnableColorization});
+      saveSettings({
+                     enableColorization: valueEnableColorization
+                   });
     }
     defaultValue: widgetMetadata.enableColorization
   }
@@ -57,9 +61,11 @@ ColumnLayout {
     label: I18n.tr("common.select-icon-color")
     description: I18n.tr("bar.control-center.color-selection-description")
     currentKey: valueColorizeSystemIcon
-    onSelected: function (key) {
+    requestKey: function (key) {
       valueColorizeSystemIcon = key;
-      saveSettings({colorizeSystemIcon: valueColorizeSystemIcon});
+      saveSettings({
+                     colorizeSystemIcon: valueColorizeSystemIcon
+                   });
     }
     defaultValue: widgetMetadata.colorizeSystemIcon
   }
@@ -110,7 +116,10 @@ ColumnLayout {
     onIconSelected: iconName => {
       valueIcon = iconName;
       valueCustomIconPath = "";
-      saveSettings({icon: valueIcon, customIconPath: valueCustomIconPath});
+      saveSettings({
+                     icon: valueIcon,
+                     customIconPath: valueCustomIconPath
+                   });
     }
   }
 
@@ -123,7 +132,9 @@ ColumnLayout {
     onAccepted: paths => {
       if (paths.length > 0) {
         valueCustomIconPath = paths[0];
-        saveSettings({customIconPath: valueCustomIconPath});
+        saveSettings({
+                       customIconPath: valueCustomIconPath
+                     });
       }
     }
   }

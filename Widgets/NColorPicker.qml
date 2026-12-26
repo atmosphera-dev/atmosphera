@@ -9,8 +9,20 @@ Rectangle {
 
   property var screen
   property color selectedColor: "black"
+  // A host that passes requestColor owns selectedColor: the control only asks for a color
+  // and the host may refuse. Without it the control keeps the chosen color itself.
+  property var requestColor: null
 
   signal colorSelected(color color)
+
+  function submitColor(color: color): void {
+    if (root.requestColor !== null) {
+      root.requestColor(color);
+    } else {
+      root.selectedColor = color;
+      root.colorSelected(color);
+    }
+  }
 
   Layout.margins: Style.borderS
   implicitWidth: 150
@@ -31,11 +43,7 @@ Rectangle {
                                                                                "parent": Overlay.overlay,
                                                                                "screen": root.screen
                                                                              });
-      // Connect the dialog's signal to the picker's signal
-      dialog.colorSelected.connect(function (color) {
-        root.selectedColor = color;
-        root.colorSelected(color);
-      });
+      dialog.colorSelected.connect(root.submitColor);
 
       dialog.open();
     }
