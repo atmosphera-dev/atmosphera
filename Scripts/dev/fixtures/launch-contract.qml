@@ -16,6 +16,15 @@ ShellRoot {
   readonly property string route: Quickshell.env("LAUNCH_ROUTE")
   property int next: 0
 
+  function wantedCompositor() {
+    const chosen = {
+      sway: CompositorService.isSway,
+      hyprland: CompositorService.isHyprland,
+      mango: CompositorService.isMango
+    };
+    const wanted = route.replace("-lua", "");
+    return Object.keys(chosen).every(name => chosen[name] === (name === wanted));
+  }
   function backendReady() {
     const backend = CompositorService.backend;
     return !!backend && (!route.startsWith("hyprland") || (backend.dispatchModeChecked && backend.useLuaDispatch === (route === "hyprland-lua")));
@@ -136,6 +145,11 @@ ShellRoot {
     running: true
     repeat: true
     onTriggered: {
+      if (!root.wantedCompositor()) {
+        console.error("LAUNCH_CONTRACT_ERROR|" + root.route + "|the shell chose another compositor");
+        Qt.quit();
+        return;
+      }
       if (root.next === 0 && (!Settings.isLoaded || !root.backendReady() || !root.jobs.every(job => !job.app || DesktopEntries.byId(job.app))))
         return;
       if (root.next === root.jobs.length) {

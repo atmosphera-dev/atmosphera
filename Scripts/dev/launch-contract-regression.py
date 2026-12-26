@@ -18,10 +18,12 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -43,6 +45,8 @@ if Path(sys.argv[0]).name in ('prefix', 'terminal'):
 '''
 AWKWARD = ['', ' two  words ', 'it\'s "quoted"', '$HOME `id` $(id) ${x} $$', 'a,b,,c;client,12,0', 'client,12', 'line\nend\n',
            'tab\there', 'back\\slash\\', '[float] #;&|<>*?~!', '--batch', '/hyprpaper /instances', '%s %%b \\0101', '\u00fcn\u00ef \u2192 \U0001f600', '0']
+# What CompositorService and its backends tell compositors apart by.
+SELECTORS = ('NIRI_SOCKET', 'HYPRLAND_INSTANCE_SIGNATURE', 'SWAYSOCK', 'LABWC_PID', 'MANGO_INSTANCE_SIGNATURE', 'XDG_CURRENT_DESKTOP')
 PLAIN = ['two words', 'say hi', 'a;b,c', '--last']
 
 
@@ -177,6 +181,11 @@ def script(path, text):
     return str(path)
 
 
+def route_environment(env, route):
+    """env without any other compositor's variables; each route then adds its own."""
+    return {key: value for key, value in env.items() if key not in SELECTORS or (route == 'sway' and key == 'SWAYSOCK')}
+
+
 def run_route(route, source, output, plan, real_mango=False):
     """Run plan's jobs in one shell; returns the recorded starts of each job, in order."""
     base = output / route
@@ -186,8 +195,15 @@ def run_route(route, source, output, plan, real_mango=False):
     records.mkdir()
     (tree / 'shell.qml').write_text((Path(__file__).parent / 'fixtures/launch-contract.qml').read_text())
     recorder = RECORDER.format(out=str(records))
-    tools = {name: script(base / 'tools' / name, recorder) for name in ('app', 'odd, na\'me $x', 'prefix', 'terminal')}
-    env = isolated_profile(base / 'profile', home=True)
+    env = route_environment(isolated_profile(base / 'profile', home=True), route)
+    runtime = Path(env['XDG_RUNTIME_DIR'])
+    cleanup = Path(tempfile.mkdtemp(prefix='launch-contract-', dir=runtime))
+    # Prefix and terminal settings are split at spaces, so programs are named by a link without any.
+    (cleanup / 'tools').symlink_to(base / 'tools')
+    tools = {}
+    for name in ('app', 'odd, na\'me $x', 'prefix', 'terminal'):
+        script(base / 'tools' / name, recorder)
+        tools[name] = str(cleanup / 'tools' / name)
     folder = base / 'work folder'
     folder.mkdir()
     applications = Path(env['XDG_DATA_HOME'], 'applications')
@@ -201,21 +217,15 @@ def run_route(route, source, output, plan, real_mango=False):
     Path(env['XDG_CONFIG_HOME'], 'atmosphera/settings.json').write_text(json.dumps(settings))
     env.update(LAUNCH_ROUTE=route, LAUNCH_JOBS=json.dumps([job['request'] for job in jobs]))
     requests = []
-    runtime = Path(env['XDG_RUNTIME_DIR'])
-    cleanup = None
-    if route != 'sway':
-        env.pop('SWAYSOCK', None)
+    peer = None
     if route.startswith('hyprland'):
-        signature = f'launch-contract-{os.getpid()}'
-        cleanup = runtime / 'hypr' / signature
-        cleanup.mkdir(parents=True)
-        serve(cleanup / '.socket.sock', hyprland_request, requests, lines=False)
-        serve(cleanup / '.socket2.sock', lambda _: '', [], lines=False)
-        script(base / 'bin/hyprctl', f'#!/bin/sh\nexec {sys.executable} -B {Path(__file__).resolve()} --hyprctl {route} "$@"\n')
-        env.update(HYPRLAND_INSTANCE_SIGNATURE=signature, XDG_CURRENT_DESKTOP='Hyprland', PATH=f"{base / 'bin'}:{env['PATH']}")
+        peer = runtime / 'hypr' / cleanup.name
+        peer.mkdir(parents=True)
+        serve(peer / '.socket.sock', hyprland_request, requests, lines=False)
+        serve(peer / '.socket2.sock', lambda _: '', [], lines=False)
+        script(base / 'bin/hyprctl', f'#!/bin/sh\nexec {shlex.join([sys.executable, "-B", str(Path(__file__).resolve()), "--hyprctl", route])} "$@"\n')
+        env.update(HYPRLAND_INSTANCE_SIGNATURE=cleanup.name, XDG_CURRENT_DESKTOP='Hyprland', PATH=f"{base / 'bin'}:{env['PATH']}")
     elif route == 'mango':
-        cleanup = runtime / f'launch-contract-{os.getpid()}'
-        cleanup.mkdir()
         serve(cleanup / 'mango.sock', mango_request, requests, lines=True)
         if not real_mango:
             mango_module(tree, script(base / 'tools/send', f'''#!/usr/bin/env python3
@@ -237,8 +247,9 @@ peer.recv(4096)
             process.wait(timeout=100)
         time.sleep(1.5)
     finally:
-        if cleanup:
-            shutil.rmtree(cleanup)
+        shutil.rmtree(cleanup)
+        if peer:
+            shutil.rmtree(peer)
     (base / 'requests.json').write_text(json.dumps(requests, indent=1))
     log = log_path.read_text()
     rows = [json.loads(path.read_text()) for path in sorted(records.glob('*.json'), key=lambda p: p.stat().st_mtime_ns)]
