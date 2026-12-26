@@ -37,12 +37,18 @@ ColumnLayout {
     criticalSoundFilePicker.open();
   }
 
+  property int activeIndex: 0
+
   NTabBar {
     id: subTabBar
     Layout.fillWidth: true
     Layout.bottomMargin: Style.marginM
     distributeEvenly: false // this is too cramped on this tab to split evenly
-    currentIndex: tabView.currentIndex
+    currentIndex: root.activeIndex
+    requestIndexChange: (index, options) => {
+      tabView.prepareIndex(index, options);
+      root.activeIndex = index;
+    }
 
     NTabButton {
       text: I18n.tr("common.appearance")
@@ -83,7 +89,7 @@ ColumnLayout {
 
   NTabView {
     id: tabView
-    currentIndex: subTabBar.currentIndex
+    currentIndex: root.activeIndex
 
     GeneralSubTab {
       addMonitor: root.addMonitor

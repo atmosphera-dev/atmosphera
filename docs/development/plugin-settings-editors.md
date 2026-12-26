@@ -33,13 +33,16 @@ its setter as `requestValue: proposed => field.set(proposed)`. Typed and
 stepped edits then propose a value without replacing the binding. `valueModified`
 is the legacy notification for a spin box that owns its own edits.
 
-The color controls take the same kind of callback: `requestKey: key => ...` on
-`NColorChoice` and `requestColor: color => ...` on `NColorPicker`. Prefer it. The host
-then owns the value: the control only asks, shows what the host stores, and keeps
-following later changes. A host may refuse by storing nothing. Without the callback
-a control keeps working as it always did: it assigns its own value, then emits its
-signal (`selected`, `colorSelected`, `valueModified`). A binding on that value ends
-with the first edit, so later changes of the stored value no longer show.
+The color controls and the tab bar take the same kind of callback: `requestKey: key
+=> ...` on `NColorChoice`, `requestColor: color => ...` on `NColorPicker` and
+`requestIndexChange: index => root.activeIndex = index` on `NTabBar`. Prefer it. The
+host then owns the value: the control only asks, shows what the host stores, and
+keeps following later changes. A host may refuse by storing nothing; `NTabBar` also
+wants `false` returned then. Without the callback a control keeps working as it
+always did: it assigns its own value, then emits its signal (`selected`,
+`colorSelected`, `valueModified`; a tab's `clicked` comes before the new index). A
+binding on that value ends with the first edit, so later changes of the stored value
+no longer show.
 
 `NPluginSettingsField` takes the injected handle and presents inherited/stored
 override state, pending intent and Reset. Undisplayed configuration overrides

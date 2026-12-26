@@ -410,6 +410,7 @@ SmartPanel {
             Layout.fillWidth: true
             visible: NotificationService.historyModel.count > 0 && panelContent.groupByDate
             currentIndex: panelContent.currentRange
+            requestIndexChange: index => panelContent.currentRange = index
             tabHeight: Style.toOdd(Style.baseWidgetSize * 0.8)
             spacing: Style.marginXS
             distributeEvenly: true
@@ -418,7 +419,6 @@ SmartPanel {
               tabIndex: 0
               text: I18n.tr("launcher.categories.all") + " (" + panelContent.countForRange(0) + ")"
               checked: tabsBox.currentIndex === 0
-              onClicked: panelContent.currentRange = 0
               pointSize: Style.fontSizeXS
             }
 
@@ -426,7 +426,6 @@ SmartPanel {
               tabIndex: 1
               text: I18n.tr("notifications.range.today") + " (" + panelContent.countForRange(1) + ")"
               checked: tabsBox.currentIndex === 1
-              onClicked: panelContent.currentRange = 1
               pointSize: Style.fontSizeXS
             }
 
@@ -434,7 +433,6 @@ SmartPanel {
               tabIndex: 2
               text: I18n.tr("notifications.range.yesterday") + " (" + panelContent.countForRange(2) + ")"
               checked: tabsBox.currentIndex === 2
-              onClicked: panelContent.currentRange = 2
               pointSize: Style.fontSizeXS
             }
 
@@ -442,7 +440,6 @@ SmartPanel {
               tabIndex: 3
               text: I18n.tr("notifications.range.earlier") + " (" + panelContent.countForRange(3) + ")"
               checked: tabsBox.currentIndex === 3
-              onClicked: panelContent.currentRange = 3
               pointSize: Style.fontSizeXS
             }
           }

@@ -55,13 +55,19 @@ ColumnLayout {
     updateAvailableWidgetsModel();
   }
 
+  property int activeIndex: 0
+
   NTabBar {
     id: subTabBar
     changeAdmission: SettingsPanelService.admitPresentationChange
     Layout.fillWidth: true
     Layout.bottomMargin: Style.marginM
     distributeEvenly: true
-    currentIndex: tabView.currentIndex
+    currentIndex: root.activeIndex
+    requestIndexChange: (index, options) => {
+      tabView.prepareIndex(index, options);
+      root.activeIndex = index;
+    }
 
     NTabButton {
       text: I18n.tr("common.appearance")
@@ -87,7 +93,7 @@ ColumnLayout {
 
   NTabView {
     id: tabView
-    currentIndex: subTabBar.currentIndex
+    currentIndex: root.activeIndex
     Layout.fillWidth: true
     Layout.fillHeight: true
 
