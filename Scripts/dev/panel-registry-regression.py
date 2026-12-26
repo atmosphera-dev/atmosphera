@@ -14,6 +14,21 @@ MEMBERS = r'''
   property bool ipcDone: true
   property int closes: 0
   property var twins: []
+  property var loaded: []
+  property int others: 0
+
+  Component {
+    id: loadedPanel
+    Loader {
+      id: loader
+      required property string name
+      anchors.fill: parent
+      sourceComponent: ClockPanel {
+        objectName: "loaded-" + loader.name
+        screen: shellRoot.first
+      }
+    }
+  }
 
   Process {
     id: ipcCall
@@ -65,20 +80,29 @@ STEPS = r'''
       return PanelService.openedPanel === null && panel("settingsPanel", first) !== null && panel("settingsPanel", second) !== null;
     },
     () => {
-      panel("settingsPanel", first).open();
+      loaded = ["one", "two"].map(name => loadedPanel.createObject(panel("clockPanel", first).parent, {name}));
+      loaded[0].item.open();
       return true;
     },
     () => PanelService.openedPanel?.isPanelVisible === true,
     () => {
       // One panel closes while the other opens, so both slots are taken.
-      panel("controlCenterPanel", first).open();
-      const taken = PanelService.openedPanel === panel("controlCenterPanel", first) && PanelService.closingPanel === panel("settingsPanel", first);
-      const others = namesOn(second).length;
+      loaded[1].item.open();
+      const taken = PanelService.openedPanel === loaded[1].item && PanelService.closingPanel === loaded[0].item;
       closes = 0;
-      Settings.data.bar.monitors = [second.name];
+      loaded.forEach(loader => loader.active = false);
       const slots = [PanelService.openedPanel, PanelService.closingPanel, ...PanelService.backgroundSlotAssignments];
       probeCheck("removed-panels-leave-their-slots", taken && slots.every(slot => slot === null) && closes > 0, [taken, slots.map(String), closes]);
-      probeCheck("removed-panels-are-forgotten", namesOn(first).length === 0 && others > 0 && namesOn(second).length === others, [namesOn(first).length, others, namesOn(second).length]);
+      loaded.forEach(loader => loader.destroy());
+      others = namesOn(second).length;
+      Settings.data.bar.monitors = [second.name];
+      return true;
+    },
+    // Its screen was kept for the panels that were open until now.
+    () => namesOn(first).length === 0,
+    () => {
+      const names = Object.keys(PanelService.registeredPanels).filter(name => name.startsWith("loaded"));
+      probeCheck("removed-panels-are-forgotten", names.length === 0 && others > 0 && namesOn(second).length === others, [names, others, namesOn(second).length]);
       return true;
     },
     () => BarService.barTokenForScreen(first.name) === 0,
@@ -128,4 +152,4 @@ EXPECTED = ['removed-panels-leave-their-slots', 'removed-panels-are-forgotten', 
 
 if __name__ == '__main__':
     raise SystemExit(run_probe(probe_arguments(__doc__), STEPS, EXPECTED, members=MEMBERS,
-                               imports='import Quickshell.Io\nimport qs.Services.UI\n'))
+                               imports='import Quickshell.Io\nimport qs.Modules.Panels.Clock\nimport qs.Services.UI\n'))

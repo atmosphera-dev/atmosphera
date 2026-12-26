@@ -212,7 +212,7 @@ Singleton {
       Logger.d("PanelService", "missing screen for getPanel:", name);
       // If no screen specified, return the first matching panel
       for (var key in registeredPanels) {
-        if (key.startsWith(name + "-")) {
+        if (key.startsWith(name + "-") && usablePanel(key)) {
           return registeredPanels[key];
         }
       }
@@ -222,7 +222,7 @@ Singleton {
     var panelKey = `${name}-${screen.name}`;
 
     // Check if panel is already loaded
-    if (registeredPanels[panelKey]) {
+    if (usablePanel(panelKey)) {
       return registeredPanels[panelKey];
     }
 
@@ -232,7 +232,7 @@ Singleton {
       var fallbackScreen = findFallbackScreen();
       if (fallbackScreen && fallbackScreen.name !== screen.name) {
         var fallbackKey = `${name}-${fallbackScreen.name}`;
-        if (registeredPanels[fallbackKey]) {
+        if (usablePanel(fallbackKey)) {
           Logger.d("PanelService", "Panel fallback from", screen.name, "to", fallbackScreen.name);
           return registeredPanels[fallbackKey];
         }
@@ -240,7 +240,7 @@ Singleton {
 
       // Try any other screen
       for (var key in registeredPanels) {
-        if (key.startsWith(name + "-")) {
+        if (key.startsWith(name + "-") && usablePanel(key)) {
           Logger.d("PanelService", "Panel fallback to first available:", key);
           return registeredPanels[key];
         }
@@ -260,6 +260,42 @@ Singleton {
   function canShowPanelsOnScreen(screen) {
     const name = screen?.name || "";
     return BarMonitors.allowsPanels(Settings.data.bar.monitors, name, Quickshell.screens.map(s => s.name), Settings.data.general.allowPanelsOnScreenWithoutBar);
+  }
+
+  // Screens with a panel open or closing. One leaves on a later turn: until then the
+  // panel is still telling others that it closed.
+  property var _panelScreens: []
+  onOpenedPanelChanged: _notePanelScreens()
+  onClosingPanelChanged: _notePanelScreens()
+  onCoexistingPanelChanged: _notePanelScreens()
+
+  function _presentedPanels(): var {
+    return [openedPanel, closingPanel, coexistingPanel].filter(panel => panel);
+  }
+
+  function _notePanelScreens() {
+    const added = _presentedPanels().map(panel => panel.screen).filter(screen => screen && !_panelScreens.includes(screen));
+    if (added.length > 0)
+      _panelScreens = _panelScreens.concat(added);
+    Qt.callLater(root._settlePanelScreens);
+  }
+
+  function _settlePanelScreens() {
+    const current = _presentedPanels().map(panel => panel.screen);
+    if (_panelScreens.some(screen => !current.includes(screen)))
+      _panelScreens = _panelScreens.filter(screen => current.includes(screen));
+  }
+
+  // Whether a screen has its panels: where they can be shown, and where one is still
+  // open, as it can hold unsaved edits.
+  function keepsPanels(screen): bool {
+    return canShowPanelsOnScreen(screen) || _panelScreens.includes(screen);
+  }
+
+  // A screen that only keeps its panels for the open one doesn't open another.
+  function usablePanel(key): bool {
+    const panel = registeredPanels[key];
+    return !!panel && (canShowPanelsOnScreen(panel.screen) || _presentedPanels().includes(panel));
   }
 
   // Find a screen that can show panels

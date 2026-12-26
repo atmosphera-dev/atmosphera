@@ -22,7 +22,7 @@ Variants {
         return false;
       }
 
-      const shouldLoad = PanelService.canShowPanelsOnScreen(modelData);
+      const shouldLoad = PanelService.keepsPanels(modelData);
       if (shouldLoad) {
         Logger.d("AllScreens", "Screen activated: ", modelData?.name);
       }

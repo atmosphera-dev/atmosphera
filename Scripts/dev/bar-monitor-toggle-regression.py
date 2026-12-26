@@ -104,7 +104,7 @@ MEMBERS = r'''
   }
 
   function settingsOn() {
-    return outputs(name => hosted(name) && PanelService.getPanel("settingsPanel", {name}, false).isPanelOpen).join();
+    return outputs(name => PanelService.getPanel("settingsPanel", {name}, false)?.isPanelOpen).join();
   }
 
   // The call ended, and Settings are open unless no output has panels at all.
@@ -213,11 +213,16 @@ LAST_BAR = r'''
 LAST_BARS = {'all off': 'press(there)', 'only a disconnected one on': 'Settings.data.bar.monitors = ["GONE-1", here]'}
 STEPS += ','.join(LAST_BAR.replace('LABEL', label).replace('START', start) for label, start in LAST_BARS.items())
 STEPS += r''',
-    // A bar on the other output takes the panels with it.
+    // A bar on the other output takes the panels with it, once Settings are closed here.
     () => card(there) !== null && press(there),
-    () => barsAre([there]) && panels("panels follow the first bar", [there]),
-    () => ipcSettings("open"),
-    () => ipcOpened(),
+    () => barsAre([there]),
+    () => {
+      const allowed = outputs(output => PanelService.canShowPanelsOnScreen({name: output}));
+      probeCheck("Settings stay open when another bar comes", settingsOn() === here && allowed.join() === there, [settingsOn(), allowed]);
+      return ipcSettings("open");
+    },
+    () => ipcDone && settingsOn() === there && !hosted(here),
+    () => panels("panels follow the first bar", [there]),
     () => {
       probeCheck("Settings open beside the first bar", settingsOn() === there, settingsOn());
       return true;
@@ -230,7 +235,7 @@ EXPECTED = ['all-by-default', 'one-of-all-off', 'last-one-off', 'choice-is-saved
             *(f'{label}: {case}' for label in LAST_BARS for case in (
                 'panels only beside the last bar', 'panels on every output', 'Settings stay open',
                 'Settings open again', 'the option is not changed')),
-            'panels follow the first bar', 'Settings open beside the first bar']
+            'Settings stay open when another bar comes', 'panels follow the first bar', 'Settings open beside the first bar']
 
 if __name__ == '__main__':
     raise SystemExit(run_probe(probe_arguments(__doc__), STEPS, EXPECTED, members=MEMBERS,
