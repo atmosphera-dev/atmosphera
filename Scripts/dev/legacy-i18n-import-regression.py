@@ -42,6 +42,7 @@ RM = '''case "$*" in
       before) kill -KILL "$shell"; exit 1 ;;
       after) /usr/bin/rm "$@"; kill -KILL "$shell"; exit 0 ;;
       refuse) exit 42 ;;
+      relabel) touch "$TREE/removing"; until [ -e "$TREE/relabelled" ]; do sleep .05; done; exit 42 ;;
       report) /usr/bin/rm "$@"; exit 42 ;;
     esac ;;
 esac
@@ -58,6 +59,15 @@ SHELL = r'''
     });
   }
   SettingsBootstrap { id: bootstrap }
+  // The user names a switch while the file is being removed.
+  Process {
+    running: Quickshell.env("CRASH") === "relabel"
+    command: ["sh", "-c", "until [ -e \"$TREE/removing\" ]; do sleep .05; done"]
+    onExited: {
+      im.switches = Array.from(im.switches, (sw, i) => ({keys: Array.from(sw.keys), target: sw.target, mode: sw.mode, label: i ? sw.label : "Mine"}));
+      Settings.saveImmediate(() => Quickshell.execDetached(["touch", Quickshell.env("TREE") + "/relabelled"]));
+    }
+  }
   Timer {
     interval: 20
     repeat: true
@@ -163,13 +173,30 @@ class LegacyImportTest(TreeTest):
                 self.assertEqual((result["error"], result["keys"]), ("", keys))
                 self.assertImported(tree, keys)
 
+    def rows(self):
+        """The user's own switches before an import: none, or one."""
+        return [], [dict(keys=["Super+M"], target="mozc", mode="toggle", label="Own")]
+
     def test_a_refused_removal_takes_the_switches_back(self):
-        tree = self.profile(EDITED, legacyI18nChecked=True)
-        result = self.start(tree, "import", CRASH="refuse")
-        self.assertIn("not removed", result["error"])
-        self.assertEqual((result["count"], result["keys"], self.saved(tree)), (0, [], []))
-        self.assertEqual((tree.root / FILE).read_text(), EDITED)
-        self.assertIn("atmosphera-i18n.kdl", (tree.root / "config/niri/atmosphera-session.kdl").read_text())
+        for own in self.rows():
+            with self.subTest(own=len(own)):
+                tree = self.profile(EDITED, legacyI18nChecked=True, switches=own)
+                result = self.start(tree, "import", CRASH="refuse")
+                self.assertIn("not removed", result["error"])
+                keys = [switch["keys"] for switch in own]
+                self.assertEqual((result["count"], result["keys"], self.saved(tree)), (0, keys, keys))
+                self.assertEqual((tree.root / FILE).read_text(), EDITED)
+                self.assertIn("atmosphera-i18n.kdl", (tree.root / "config/niri/atmosphera-session.kdl").read_text())
+
+    def test_a_refused_removal_keeps_a_switch_named_meanwhile(self):
+        for own in self.rows():
+            with self.subTest(own=len(own)):
+                tree = self.profile(EDITED, legacyI18nChecked=True, switches=own)
+                result = self.start(tree, "import", CRASH="relabel")
+                self.assertIn("not removed", result["error"])
+                labels = [switch["label"] for switch in json.loads((tree.root / SECTION).read_text()).get("switches", [])]
+                self.assertEqual(labels, ["Mine"] + ["Russian", "Japanese"][1 - len(own):])
+                self.assertEqual((tree.root / FILE).read_text(), EDITED)
 
     def test_a_removal_that_only_reports_failure_counts(self):
         tree = self.profile(EDITED, legacyI18nChecked=True)

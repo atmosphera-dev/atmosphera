@@ -804,22 +804,29 @@ Singleton {
     // Also when all of them are there already: they may not be on disk yet.
     var merge = root._mergeImported(current, added);
     var before = merge.switches.slice(0, current.length);
+    // As text: the records themselves follow later changes.
+    var saved = merge.switches.map(root._recordText);
     root._saveSwitches(merge.switches, function (error) {
       done(error, error ? 0 : merge.count, function (then) {
         root._saveSwitches(before, function (undone) {
           if (undone)
             Logger.w("InputMethodBinds", "imported switches kept:", undone);
           then();
-        }, merge.switches);
+        }, saved);
       });
     });
   }
 
+  // Every field of a switch as text, whatever their order.
+  function _recordText(sw) {
+    return JSON.stringify(Object.keys(sw || {}).sort().map(name => [name, sw[name]]));
+  }
+
   // Writes the switches; done("") runs once they are on disk, done(error) if they aren't.
-  // expected: the switches this replaces, when it must not replace others.
+  // expected: the text of each switch this replaces, when it must not replace others.
   function _saveSwitches(switches, done, expected) {
     var current = Settings.data.inputMethod.switches;
-    if (expected && (expected.length !== current.length || !expected.every((sw, i) => root._holdsSwitch([current[i]], sw)))) {
+    if (expected && (expected.length !== current.length || !expected.every((text, i) => root._recordText(current[i]) === text))) {
       done("the switches were changed");
       return;
     }
