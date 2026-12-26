@@ -612,14 +612,8 @@ PanelWindow {
     // Native idle inhibitor — one per active MainScreen window.
     // Multiple inhibitors bound to the same enabled state are harmless;
     // having one per screen is more robust than picking a "primary" screen.
-    IdleInhibitor {
+    SurfaceIdleInhibitor {
       window: root
-      enabled: IdleInhibitorService.isInhibited
-
-      Component.onCompleted: {
-        IdleInhibitorService.nativeInhibitorAvailable = true;
-        Logger.d("IdleInhibitor", "Native IdleInhibitor active on screen:", root.screen?.name);
-      }
     }
   }
 
