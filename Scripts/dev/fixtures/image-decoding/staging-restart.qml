@@ -29,7 +29,7 @@ ShellRoot {
     visible: true
     implicitWidth: 120
     implicitHeight: 90
-    NImage {
+    AtmoImage {
       id: image
       anchors.fill: parent
       source: Quickshell.env("IMAGE_FIXTURES") + "/Still.webp"

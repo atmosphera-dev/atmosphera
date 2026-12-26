@@ -7,8 +7,11 @@
 ### Arch Linux
 
 ```sh
-sudo pacman -S quickshell qt6-multimedia qt6-imageformats imagemagick libwebp libheif brightnessctl ffmpeg python wlr-randr
+sudo pacman -S quickshell qt6-multimedia brightnessctl python wlr-randr
 ```
+
+Install the AUR libraries listed in the root README's
+[manual install section](../../README.md#manual-install-from-source).
 
 Optional runtime:
 
@@ -16,13 +19,15 @@ Optional runtime:
 sudo pacman -S cliphist wlsunset power-profiles-daemon ddcutil wtype
 ```
 
-`qt6-imageformats` decodes WebP natively; ImageMagick (with `libwebp` and
-`libheif`) and FFmpeg handle still and animated image fallbacks. Newly
-generated video thumbnails require `qt6-mpvqml` 0.3.0 or newer, which exports
-`MpvFrameCapture` (see [image-sources.md](image-sources.md)). Optional `qt6-webengine`
-provides PDF preview in the file chooser; without QtPdf, PDFs show file
-information. The Nix package includes `qt6.qtimageformats`; its
-`pdfPreviewSupport` option adds `qt6.qtwebengine` for PDF previews.
+ImvQml (`qt6-imvqml`) decodes images in its own helper process, with no
+ImageMagick or FFmpeg fallback; failures show their reason. Animated images
+keep playing in quick look, and video playback uses Qt Multimedia. Video
+thumbnails also come from ImvQml, whose video frames use libmpv (see
+[image sources](image-sources.md)). ImageMagick and FFmpeg are only needed
+by the regression scripts in `Scripts/dev`, not for shell image decoding.
+Optional `qt6-webengine` provides PDF preview in the file chooser; without
+QtPdf, PDFs show file information. The Nix package's `pdfPreviewSupport`
+option adds `qt6.qtwebengine` for PDF previews.
 
 ### Nix
 

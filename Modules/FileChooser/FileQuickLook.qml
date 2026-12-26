@@ -266,7 +266,7 @@ ChooserFocusScope {
       readonly property bool playing: image.playing
       readonly property int frames: image.frameCount
       readonly property string errorReason: image.errorReason
-      NImage {
+      AtmoImage {
         id: image
         anchors.fill: parent
         source: root.sourceUrl

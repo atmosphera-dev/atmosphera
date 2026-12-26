@@ -15,13 +15,14 @@ ShellRoot {
     visible: true
     implicitWidth: 120
     implicitHeight: 80
+    // NImage covers the plugin compatibility alias without adding another image.
     NImage {
       id: kept
       width: 96
       height: 64
       source: root.base + "/ready"
     }
-    NImage {
+    AtmoImage {
       id: failed
       width: 1
       height: 1
@@ -31,7 +32,7 @@ ShellRoot {
     Repeater {
       id: burst
       model: root.started ? Number(Quickshell.env("IMAGE_BURST_SIZE")) : 0
-      NImage {
+      AtmoImage {
         required property int index
         width: 1
         height: 1

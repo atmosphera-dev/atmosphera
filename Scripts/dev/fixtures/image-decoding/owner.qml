@@ -57,7 +57,7 @@ ShellRoot {
       Repeater {
         id: tiles
         model: root.formats
-        NImage {
+        AtmoImage {
           required property string modelData
           width: 120
           height: 96
@@ -73,7 +73,7 @@ ShellRoot {
       height: 64
       source: "file://" + root.inputs + "/Still.webp"
     }
-    NImage {
+    AtmoImage {
       id: motion
       x: 110
       y: 110
@@ -83,7 +83,7 @@ ShellRoot {
       sourceSize: Qt.size(192, 128)
       animationIntent: "preserve"
     }
-    NImage {
+    AtmoImage {
       id: firstFrame
       x: 320
       y: 110
@@ -94,7 +94,7 @@ ShellRoot {
       animationIntent: "still"
       normalize: true
     }
-    NImage {
+    AtmoImage {
       id: sharedA
       x: 530
       y: 110
@@ -104,7 +104,7 @@ ShellRoot {
       sourceSize: Qt.size(128, 128)
       normalize: true
     }
-    NImage {
+    AtmoImage {
       id: sharedB
       x: 670
       y: 110
@@ -114,7 +114,7 @@ ShellRoot {
       sourceSize: Qt.size(128, 128)
       normalize: true
     }
-    NImage {
+    AtmoImage {
       id: replacing
       x: 810
       y: 110
@@ -123,14 +123,14 @@ ShellRoot {
       source: root.inputs + "/Still.webp"
       sourceSize: Qt.size(128, 128)
     }
-    NImage {
+    AtmoImage {
       id: corrupt
       y: 260
       width: 128
       height: 128
       source: root.inputs + "/Corrupt.webp"
     }
-    NImage {
+    AtmoImage {
       id: missing
       x: 140
       y: 260
@@ -138,7 +138,7 @@ ShellRoot {
       height: 128
       source: root.inputs + "/Missing.webp"
     }
-    NImage {
+    AtmoImage {
       id: provider
       x: 280
       y: 260
@@ -147,7 +147,7 @@ ShellRoot {
       source: "image://missing-image-test/texture"
       sourceRevision: "1"
     }
-    NImage {
+    AtmoImage {
       id: disabled
       x: 420
       y: 260
@@ -156,7 +156,7 @@ ShellRoot {
       source: root.inputs + "/Still.webp"
       active: false
     }
-    NImage {
+    AtmoImage {
       id: data
       x: 560
       y: 260
@@ -182,7 +182,7 @@ ShellRoot {
       if (!root.admitted) {
         var ready = [motion, firstFrame, sharedA, sharedB, replacing, data].every(item => item.status === Image.Ready);
         for (var index = 0; index < tiles.count; ++index) {
-          const tile = tiles.itemAt(index) as NImage;
+          const tile = tiles.itemAt(index) as AtmoImage;
           ready = ready && tile.status === Image.Ready;
         }
         if (!ready)
@@ -237,7 +237,7 @@ ShellRoot {
         obsoleteGeneration: root.obsoleteGeneration
       };
       for (var j = 0; j < tiles.count; ++j) {
-        const tile = tiles.itemAt(j) as NImage;
+        const tile = tiles.itemAt(j) as AtmoImage;
         tile.active = false;
       }
       for (var item of [motion, firstFrame, sharedB, replacing, corrupt, missing, provider, data])

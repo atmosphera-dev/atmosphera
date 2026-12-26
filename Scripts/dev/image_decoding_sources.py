@@ -18,7 +18,7 @@ if version('tree-sitter') != '0.25.2' or version('tree-sitter-qmljs') != '0.3.1'
     raise RuntimeError('Image checks require the reviewed settings-check-requirements parser versions')
 
 SHELL_ROOTS = ('Commons', 'Helpers', 'Modules', 'Services', 'Widgets', 'builtin')
-RENDERERS = {'Image', 'AnimatedImage', 'IconImage', 'NImageRounded', 'NImage', 'NImageIcon', 'AtmoAppIcon', 'AtmoIcon', 'NImageText'}
+RENDERERS = {'Image', 'AnimatedImage', 'IconImage', 'NImageRounded', 'AtmoImage', 'NImage', 'NImageIcon', 'AtmoAppIcon', 'AtmoIcon', 'NImageText'}
 TEXT_TYPES = {'Text', 'TextEdit', 'TextArea', 'NText', 'NHeader'}
 TEXT_PROPERTIES = {'textFormat', 'richTextEnabled', 'markdownTextEnabled', 'enableDescriptionRichText'}
 
@@ -87,7 +87,7 @@ def discover(root, repository, shell_types=None):
 # bytes outside the shared owner: native image nodes (direct or through a
 # local wrapper), text that Qt lays out as markup (it loads <img> and
 # backgrounds itself), ColorQuantizer, dynamic QML and converter commands.
-# Owner renderers (NImage, NImageRounded, NImageIcon, NImageText, AtmoAppIcon,
+# Owner renderers (AtmoImage, NImage, NImageRounded, NImageIcon, NImageText, AtmoAppIcon,
 # AtmoIcon) are not sites: they are the boundary.
 
 PRODUCTION_SHELL = SHELL_ROOTS + ('Quickshell', 'Portals', 'shell.qml', 'ShellSession.qml')

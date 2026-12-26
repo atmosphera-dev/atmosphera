@@ -102,10 +102,12 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(len(self.usages(rows, 'example/Main.qml')), 2, rows)
 
     def test_renderer_named_lookalike_cannot_hide_a_native_wrapper(self):
-        self.write('example/NImage.qml', 'import QtQuick\nImage {}')
-        self.write('example/Main.qml', 'import QtQuick\nNImage { source: path }')
-        rows, _ = scan(self.root, 'plugins')
-        self.assertEqual(len(self.usages(rows, 'example/Main.qml')), 1, rows)
+        for renderer in ('AtmoImage', 'NImage'):
+            with self.subTest(renderer=renderer):
+                self.write('example/' + renderer + '.qml', 'import QtQuick\nImage {}')
+                self.write('example/Main.qml', 'import QtQuick\n' + renderer + ' { source: path }')
+                rows, _ = scan(self.root, 'plugins')
+                self.assertEqual(len(self.usages(rows, 'example/Main.qml')), 1, rows)
 
     def test_plain_text_wrapper_does_not_expand_the_image_inventory(self):
         self.write('Widgets/NText.qml', 'import QtQuick\nText { property bool richTextEnabled: false; textFormat: Text.PlainText }')

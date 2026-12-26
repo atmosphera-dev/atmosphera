@@ -176,6 +176,7 @@ Widgets/HostTooltip.qml
 Widgets/NButton.qml
 Widgets/NKeyOwner.qml
 Widgets/NClock.qml
+Widgets/AtmoImage.qml
 Widgets/NImage.qml
 Widgets/NImageBackdrop.qml
 Widgets/NImageRounded.qml
