@@ -73,20 +73,13 @@ MEMBERS = r'''
     return JSON.stringify(outputs(name => BarService.barTokenForScreen(name) !== 0)) === JSON.stringify(expected);
   }
 
-  // Whether an output's panels exist. A removed one stays registered but can't be read.
+  // Whether an output's panels exist
   function hosted(name) {
-    try {
-      return PanelService.getPanel("settingsPanel", {name}, false)?.isPanelOpen !== undefined;
-    } catch (error) {
-      return false;
-    }
+    return PanelService.hasPanel("settingsPanel-" + name);
   }
 
-  // The outputs that may show panels, and those that have them. Removed panels are torn
-  // down with the change, but Qt frees them, and hosted() sees it, only on a later turn.
+  // The outputs that may show panels, and those that have them.
   function panels(name, expected) {
-    if (outputs(hosted).some(output => !expected.includes(output)))
-      return false;
     const actual = JSON.stringify([outputs(output => PanelService.canShowPanelsOnScreen({name: output})), outputs(hosted)]);
     probeCheck(name, actual === JSON.stringify([expected, expected]), actual);
     return true;

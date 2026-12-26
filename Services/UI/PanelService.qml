@@ -83,10 +83,21 @@ Singleton {
   property var popupMenuWindows: Object.create(null)
   signal popupMenuWindowRegistered(var screen)
 
-  // Register this panel (called after panel is loaded)
+  // Register this panel (called after panel is loaded) until it is torn down
   function registerPanel(panel) {
-    registeredPanels[panel.objectName] = panel;
-    Logger.d("PanelService", "Registered panel:", panel.objectName);
+    const name = panel.objectName;
+    registeredPanels[name] = panel;
+    panel.Component.destruction.connect(() => root.unregisterPanel(name, panel));
+    Logger.d("PanelService", "Registered panel:", name);
+  }
+
+  // A panel that has already been replaced leaves its replacement registered.
+  function unregisterPanel(name, panel) {
+    if (registeredPanels[name] === panel)
+      delete registeredPanels[name];
+    if (_launcherLease?.panel === panel)
+      _launcherLease = null;
+    closedPanel(panel);
   }
 
   // Register popup menu window for a screen
