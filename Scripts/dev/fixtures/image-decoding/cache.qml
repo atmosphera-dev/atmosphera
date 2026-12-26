@@ -60,7 +60,7 @@ ShellRoot {
         thumbnailActive: root.admitted
       }
     }
-    NImage {
+    AtmoImage {
       id: ordinary
       x: 350
       width: 64

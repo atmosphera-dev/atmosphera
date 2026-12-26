@@ -46,7 +46,7 @@ ShellRoot {
     color: "#202020"
     visible: true
     Row {
-      NImage {
+      AtmoImage {
         id: normalized
         width: 96
         height: 96
@@ -54,7 +54,7 @@ ShellRoot {
         normalize: true
         active: !root.retiring
       }
-      NImage {
+      AtmoImage {
         id: thumbnail
         width: 96
         height: 96
@@ -62,7 +62,7 @@ ShellRoot {
         thumbnail: true
         active: !root.retiring
       }
-      NImage {
+      AtmoImage {
         id: synchronous
         width: 96
         height: 96
@@ -100,7 +100,7 @@ ShellRoot {
                                       });
         }
       }
-      NImage {
+      AtmoImage {
         id: valid
         width: 96
         height: 96

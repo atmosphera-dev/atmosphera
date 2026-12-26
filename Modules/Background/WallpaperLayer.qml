@@ -60,7 +60,7 @@ Item {
     color: root.bandColor
   }
 
-  NImage {
+  AtmoImage {
     id: picture
     anchors.fill: parent
     active: false

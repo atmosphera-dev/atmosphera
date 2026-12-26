@@ -16,14 +16,14 @@ ShellRoot {
       height: 80
       color: "black"
       readonly property string svg: "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="40" height="80" fill="red" fill-opacity="0.5"/><rect x="40" width="40" height="80" fill="red"/></svg>')
-      NImage {
+      AtmoImage {
         id: rounded
         width: 80
         height: 80
         source: card.svg
         roundedRadius: 30
       }
-      NImage {
+      AtmoImage {
         id: tinted
         anchors.left: rounded.right
         width: 80

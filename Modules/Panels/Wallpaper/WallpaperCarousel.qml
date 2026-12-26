@@ -405,7 +405,7 @@ Item {
                 maskThresholdMin: 0.5
               }
 
-              NImage {
+              AtmoImage {
                 anchors.fill: parent
                 source: delegateRoot.fileUrl
                 sourceSize: (carousel.heldIndex === delegateRoot.index) ? Qt.size(width, height) : Qt.size(carousel.itemWidth, carousel.itemHeight)
@@ -424,7 +424,7 @@ Item {
                 }
                 clip: true
 
-                NImage {
+                AtmoImage {
                   id: innerImage
                   anchors.centerIn: parent
                   anchors.horizontalCenterOffset: -50

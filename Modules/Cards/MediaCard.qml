@@ -63,7 +63,7 @@ NBox {
     }
 
     // Background image that covers everything
-    NImage {
+    AtmoImage {
       id: bgImage
       readonly property int dim: Math.round(256 * Style.uiScaleRatio)
       anchors.fill: parent

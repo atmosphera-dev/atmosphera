@@ -34,7 +34,7 @@ ShellRoot {
 
   Component {
     id: probeFactory
-    NImage {
+    AtmoImage {
       width: 1
       height: 1
       required property int rowIndex
@@ -52,7 +52,7 @@ ShellRoot {
   }
   Component {
     id: resultFactory
-    NImage {
+    AtmoImage {
       width: 64
       height: 64
       animationIntent: "still"

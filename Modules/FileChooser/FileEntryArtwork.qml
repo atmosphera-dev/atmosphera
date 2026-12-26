@@ -69,7 +69,7 @@ Item {
         duration: Style.animationFast
       }
     }
-    NImage {
+    AtmoImage {
       id: thumbnail
       anchors.fill: parent
       source: root.thumbnailActive && ["image", "animatedImage", "video"].includes(root.previewKind) ? root.path : ""

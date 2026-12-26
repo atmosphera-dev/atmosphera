@@ -17,7 +17,7 @@ ShellRoot {
     implicitWidth: 192
     implicitHeight: 128
     visible: true
-    NImage {
+    AtmoImage {
       id: image
       anchors.fill: parent
       source: root.inputs + "/" + root.names[root.index]

@@ -929,15 +929,17 @@ or provide a fallback in a preview island.
 
 Show images that can come from outside your plugin (user files, downloads,
 covers, avatars, thumbnails) with the shell's image widgets instead of
-`Image`/`AnimatedImage`/`IconImage`: `NImage`, `NImageRounded`, `NImageIcon`,
-and `NImageText` for rich text or Markdown that may contain images. They
-decode with ImvQml, whatever image plugins Qt has, and also show a frame of a
-video; a failure is labelled, not silent. Do not run your own `magick`/`ffmpeg`
-conversions: if you need a video frame as a file, ask
-`ImageCacheService.exportVideoFrame`. `Text` that shows data sets
+`Image`/`AnimatedImage`/`IconImage`: `AtmoImage`, `NImageRounded`, `NImageIcon`,
+and `NImageText` for rich text or Markdown that may contain images. ImvQml
+(`qt6-imvqml`) decodes their images in its own helper process, with no
+ImageMagick or FFmpeg fallback; a failure is labelled with its reason.
+Do not run your own `magick`/`ffmpeg` conversions: ask `ImageCacheService`
+for video thumbnail files. `Text` that shows data sets
 `textFormat: Text.PlainText`. Fixed images shipped with the plugin may use
 `Image` directly. The shell's image boundary check lists every other use.
 Details: [image sources](../development/image-sources.md).
+
+`NImage` remains an alias for plugins that still support shells without `AtmoImage`.
 
 ### Declaring actions
 

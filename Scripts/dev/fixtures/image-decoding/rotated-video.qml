@@ -20,14 +20,14 @@ ShellRoot {
       id: preview
       readonly property string renderer: GraphicsInfo.api === GraphicsInfo.OpenGL ? "opengl" : GraphicsInfo.api === GraphicsInfo.Software ? "software" : "unsupported"
       anchors.centerIn: parent
-      NImage {
+      AtmoImage {
         id: live
         width: 90
         height: 160
         source: root.media
         sourceSize: Qt.size(90, 160)
       }
-      NImage {
+      AtmoImage {
         id: exported
         width: 90
         height: 160

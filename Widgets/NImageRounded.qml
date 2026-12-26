@@ -47,7 +47,7 @@ Item {
     border.width: root.borderWidth
     border.color: root.borderColor
 
-    NImage {
+    AtmoImage {
       id: image
       anchors.fill: parent
       anchors.margins: root.borderWidth

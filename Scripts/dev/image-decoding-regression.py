@@ -372,15 +372,18 @@ class Run:
             raise AssertionError('Consumer did not generate authoritative QML tooling')
         lint_paths = [str(entry)]
         historical = source == self.args.baseline_source
+        image_path = 'Widgets/NImage.qml' if historical else 'Widgets/AtmoImage.qml'
         owner_paths = ('Services/UI/ImageWorker.qml', 'Services/UI/ImageSource.qml') if historical else (
             'Services/UI/ImageInput.qml', 'Services/UI/ImageRetention.qml')
         if self.args.case in ('owner', 'source-admission', 'legacy'):
             lint_paths += [str(shell / p) for p in (*owner_paths,
-                                                    'Services/UI/ImageCacheService.qml', 'Widgets/NImage.qml', 'Widgets/AtmoIcon.qml')]
+                                                    'Services/UI/ImageCacheService.qml', image_path, 'Widgets/AtmoIcon.qml')]
+            if self.args.case == 'legacy':
+                lint_paths.append(str(shell / 'Widgets/NImage.qml'))
             if not assembled:
                 lint_paths.append(str(shell / 'Widgets/NImageIcon.qml'))
         if self.args.case in ('cache', 'cache-read'):
-            lint_paths += [str(shell / p) for p in (*owner_paths, 'Widgets/NImage.qml',
+            lint_paths += [str(shell / p) for p in (*owner_paths, image_path,
                 'Services/UI/ImageCacheService.qml', 'Modules/FileChooser/FileEntryArtwork.qml')]
         if self.args.case in ('cache-clear-red', 'cache-clear'):
             owner = 'Services/UI/ImageWorker.qml' if self.args.case.endswith('-red') else 'Services/UI/ImageRetention.qml'
@@ -408,7 +411,7 @@ class Run:
                 'Modules/Panels/Settings/Tabs/Idle/BehaviorSubTab.qml', 'Modules/Panels/Settings/Tabs/LockScreen/AppearanceSubTab.qml',
                 'Widgets/AtmoIcon.qml', 'builtin/plugins/demo-custom-lockscreen/LockScreenView.qml', 'Services/Version.qml')]
         if self.args.case == 'plugins':
-            lint_paths += [str(shell / p) for p in ('Widgets/NImage.qml', 'Widgets/NImageIcon.qml', 'Widgets/NImageText.qml')]
+            lint_paths += [str(shell / p) for p in (image_path, 'Widgets/NImageIcon.qml', 'Widgets/NImageText.qml')]
             lint_paths += [str(p) for p in getattr(self, 'plugin_lint', [])]
         if self.args.case == 'chooser':
             lint_paths += [str(shell / p) for p in ('Services/Files/FileTypes.qml', 'Modules/FileChooser/FileEntryArtwork.qml',
@@ -417,7 +420,7 @@ class Run:
             lint_paths += [str(shell / p) for p in ('Widgets/NImageBackdrop.qml', 'Widgets/AtmoWallpaperBackground.qml',
                 'Modules/LockScreen/LockScreenBackground.qml') if (shell / p).is_file()]
         if self.args.case == 'rounded':
-            lint_paths += [str(shell / p) for p in ('Widgets/NImageRounded.qml', 'Widgets/NImage.qml')]
+            lint_paths += [str(shell / p) for p in ('Widgets/NImageRounded.qml', image_path)]
         if self.args.case == 'wallpaper-admission':
             lint_paths += [str(shell / p) for p in ('Services/UI/WallpaperService.qml',
                 'Modules/Panels/Wallpaper/WallpaperPanel.qml')]

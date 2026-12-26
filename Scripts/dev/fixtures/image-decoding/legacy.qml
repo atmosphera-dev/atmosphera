@@ -5,6 +5,7 @@ import Quickshell
 import qs.Services.UI
 import qs.Widgets
 
+// Exercise the NImage compatibility alias, including its inherited API and casts.
 ShellRoot {
   id: root
   readonly property string inputs: Quickshell.env("IMAGE_FIXTURES")

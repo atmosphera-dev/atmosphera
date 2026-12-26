@@ -1495,7 +1495,7 @@
         {
           "path": "Services/UI/ImageCacheService.qml",
           "name": "*",
-          "sha256": "bdf180100592bb159597bb169fee5c7d55f98b4abc162a51349185b371381a79"
+          "sha256": "37dfcd9d92f0c8c7001d1db1081b48cd009ded9077277ace1497ed5157fbb81c"
         }
       ]
     },
@@ -1518,10 +1518,10 @@
       ]
     },
     {
-      "key": "shell:Widgets/NImage.qml:imv-boundary:ImvImage:1",
+      "key": "shell:Widgets/AtmoImage.qml:imv-boundary:ImvImage:1",
       "line": 74,
       "repository": "shell",
-      "path": "Widgets/NImage.qml",
+      "path": "Widgets/AtmoImage.qml",
       "rule": "imv-boundary",
       "node": "ImvImage",
       "nodeSha256": "868ec30b842afdd2295a3f97e931c7cc6ceba05d90d15bd8668e3de9af2cdc7c",
@@ -1529,7 +1529,7 @@
       "reason": "The shared renderer passes only admitted local, provider or inline URLs to ImvQml.",
       "definitions": [
         {
-          "path": "Widgets/NImage.qml",
+          "path": "Widgets/AtmoImage.qml",
           "name": "*",
           "sha256": "8df5d05a7c752563a97fa710e0edacc0522f4dba1749f6b31f3df10accb6b310"
         }
