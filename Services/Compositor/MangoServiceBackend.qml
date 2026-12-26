@@ -1,6 +1,7 @@
 import Mango
 import QtQuick
 import "../../Helpers/MangoWindow.js" as MangoWindow
+import "../../Helpers/ShellText.js" as ShellText
 import qs.Commons
 
 // mangoqml-backed IPC backend for MangoService.
@@ -291,7 +292,7 @@ Item {
   }
 
   function spawn(command) {
-    MangoActions.spawn(command);
+    MangoActions.dispatch("spawn_shell", [ShellText.fromArgv(command)]);
   }
 
   function cycleKeyboardLayout() {

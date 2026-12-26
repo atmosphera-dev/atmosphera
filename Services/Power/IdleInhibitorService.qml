@@ -3,6 +3,8 @@ import DBus 1.0
 
 import QtQuick
 import Quickshell
+import "../../Helpers/OwnedProcess.js" as OwnedProcess
+import "../../Helpers/PluginSourceIdentity.js" as SourceIdentity
 import "../../Helpers" as Helpers
 import qs.Commons
 import qs.Services.UI
@@ -15,9 +17,13 @@ Singleton {
   property var activeInhibitors: []
   property var timeout: null // in seconds
 
-  // True when the native Wayland IdleInhibitor is handling inhibition
-  // (set by the IdleInhibitor element in MainScreen via the nativeInhibitor property)
-  property bool nativeInhibitorAvailable: false
+  // Whether a native Wayland inhibitor can work: the compositor offers the
+  // protocol and at least one window that carries an inhibitor is on screen.
+  // Until both are known, systemd-inhibit does the work.
+  readonly property bool nativeInhibitorAvailable: inhibitProtocolOffered && _inhibitorSurfaces.length > 0
+  property bool inhibitProtocolOffered: false
+  property var _inhibitorSurfaces: []
+  property bool _protocolChecked: false
 
   // fdo ScreenSaver channel (capability-detected; niri serves the
   // interface in-process and gates its idle notifier on it). Should the
@@ -33,6 +39,26 @@ Singleton {
 
   function init() {
     Logger.i("IdleInhibitor", "Service started");
+    checkInhibitProtocol();
+  }
+
+  function checkInhibitProtocol() {
+    if (_protocolChecked)
+      return;
+    _protocolChecked = true;
+    const systemDir = SourceIdentity.systemShellDir(Quickshell.shellDir, Quickshell.env("ATMOSPHERA_SYSTEM_SHELL_DIR"));
+    OwnedProcess.run(root, ["timeout", "5", "python3", "-B", systemDir + "/Scripts/python/idle-inhibit-protocol.py"], null, function (result) {
+      root.inhibitProtocolOffered = result.success;
+      if (!result.success)
+        Logger.w("IdleInhibitor", "Keep Awake uses systemd-inhibit only:", result.stderr || result.error);
+    });
+  }
+
+  // Called for every window that carries an inhibitor, when it is shown,
+  // hidden or destroyed.
+  function setInhibitorSurface(surface, live) {
+    const others = _inhibitorSurfaces.filter(known => known !== surface);
+    _inhibitorSurfaces = live ? others.concat([surface]) : others;
   }
 
   // Add an inhibitor
@@ -106,7 +132,10 @@ Singleton {
     inhibitorProcess.setCommand(command);
   }
 
-  onNativeInhibitorAvailableChanged: reconcileFallback()
+  onNativeInhibitorAvailableChanged: {
+    Logger.d("IdleInhibitor", "Native inhibitor available:", nativeInhibitorAvailable);
+    reconcileFallback();
+  }
 
   Helpers.ProcessLease {
     id: inhibitorProcess

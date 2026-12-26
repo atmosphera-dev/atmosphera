@@ -103,8 +103,19 @@ ShellRoot {
   }
 
   function releaseGeneration(next) {
-    receive("done", next);
-    send("release", () => {});
+    send("release", next);
+  }
+
+  // Continue once the held generation's process is gone.
+  function awaitFirstGone(next) {
+    Workers.run(root, ["sh", "-c", 'pid=$(cat "$1"); while [ -e "/proc/$pid" ]; do sleep 0.05; done', "sh", pipes + "/first"], null, result => {
+      root.check(result.success, "could not watch the held generation");
+      next();
+    });
+  }
+
+  function profileText(name, next) {
+    Workers.run(root, ["cat", Settings.configDir + name], null, result => next(result.stdout.trim()));
   }
 
   function checkWallpaperColors(templates) {
@@ -134,6 +145,29 @@ ShellRoot {
       const end = Date.now() + 3000;
       while (Date.now() < end) {}
     });
+  }
+
+  // The file Hyprland's config includes must be the one that got the colors.
+  function checkHyprlandColors() {
+    enableTemplates(["hyprland"]);
+    whenGenerated = () => {
+      const included = 'file=$(sed -n "s/^source = //p" "$1/hyprland.conf") && grep -q "$2" "$file"';
+      Workers.run(root, ["sh", "-c", included, "sh", Quickshell.env("THEME_HYPR"), root.schemeColor.slice(1)], null, result => {
+        root.check(result.success, "Hyprland includes a file without the colors: " + result.stderr);
+        root.pass();
+      });
+    };
+    chooseScheme(() => {});
+  }
+
+  function checkHyprlandFolder() {
+    const folder = (file, config) => TemplateRegistry.hyprConfigDirFor(file, config, "/home/me");
+    check(folder("", "/home/me/.config") === "~/.config/hypr", "wrong default folder");
+    check(folder("", "/etc/me") === "/etc/me/hypr", "wrong folder for another config home");
+    check(folder("/srv/my~files/./hypr/main.lua", "/home/me/.config") === "/srv/my~files/hypr", "wrong folder for a config file");
+    check(TemplateProcessor.expandHome("~/.config/a", "/home/me") === "/home/me/.config/a", "home was not expanded");
+    check(TemplateProcessor.expandHome("/srv/my~files/a", "/home/me") === "/srv/my~files/a", "a folder name was expanded");
+    pass();
   }
 
   // The app templates still run, and the user hears that the shell kept its colors.
@@ -169,14 +203,14 @@ ShellRoot {
   }
 
   function checkLateGeneration() {
-    startHeldGeneration(() => root.chooseScheme(() => root.releaseGeneration(() => {
+    startHeldGeneration(() => root.chooseScheme(() => root.awaitFirstGone(() => {
       const primary = root.savedPrimary();
       root.check(primary === root.schemeColor, "a generation for the old mode replaced the scheme with " + primary);
       root.pass();
     })));
   }
 
-  // With app templates on, the scheme runs a generation of its own before the old one ends.
+  // With app templates on, the scheme runs a generation of its own.
   function checkLateGenerationWithTemplates() {
     enableTemplates(["helix"]);
     startHeldGeneration(() => {
@@ -184,7 +218,8 @@ ShellRoot {
       const settled = () => {
         if (++steps < 2)
           return;
-        root.releaseGeneration(() => {
+        Workers.run(root, ["test", "!", "-e", root.pipes + "/overlap"], null, result => {
+          root.check(result.success, "the next generation started while the old one was there");
           const primary = root.savedPrimary();
           root.check(primary === root.schemeColor, "a generation for the old mode replaced the scheme with " + primary);
           root.pass();
@@ -195,14 +230,135 @@ ShellRoot {
     });
   }
 
+  function requestScheme(primary) {
+    const palette = JSON.parse(JSON.stringify(ColorSchemeService.lastPredefinedSchemeData));
+    palette.dark.mPrimary = primary;
+    TemplateProcessor.processPredefinedScheme(palette, "dark", "");
+  }
+
+  // Two schemes, the second while the first one's hook still waits.
+  function checkInterruptedHook(first, second) {
+    chooseScheme(() => {
+      Settings.data.templates.enableUserTheming = true;
+      root.whenGenerated = () => {
+        // Opening the pipe fails when nobody reads it any more.
+        const probe = "import os, sys; os.open(sys.argv[1], os.O_WRONLY | os.O_NONBLOCK)";
+        Workers.run(root, ["python3", "-c", probe, root.pipes + "/release"], null, result => {
+          root.check(result.stderr.includes("No such device"), "the old hook still waits to apply its colors");
+          root.profileText("applied", applied => {
+            root.check(applied === second, "the app has " + applied + ", not " + second);
+            root.pass();
+          });
+        });
+      };
+      root.receive("held", () => root.requestScheme(second));
+      root.requestScheme(first);
+    });
+  }
+
+  function checkFailedHook() {
+    Settings.data.templates.enableUserTheming = true;
+    whenGenerated = () => {
+      const primary = root.savedPrimary();
+      root.check(primary !== "#000000", "the colors were not published");
+      root.check(ToastService.warnings.length === 1, "expected one warning, saw " + JSON.stringify(ToastService.warnings));
+      root.check(ToastService.warnings[0].description.includes("[first] post_hook ended with exit code 7"), "wrong warning " + ToastService.warnings[0].description);
+      root.profileText("second", second => {
+        root.check(second === primary, "the other template got " + second);
+        root.pass();
+      });
+    };
+    sampleWallpaper(ticket => ImvSamples.deliver(ticket, root.solidSample()));
+  }
+
+  function checkFailureTexts() {
+    const text = TemplateProcessor.failureText;
+    check(text(0, "Applying theme\n") === "", "success was reported");
+    check(text(4, "noise\nTemplate error: a\nmore") === "Template error: a", "wrong error line");
+    check(text(4, "Template error: 1\nTemplate error: 2\nTemplate error: 3\nTemplate error: 4") === "Template error: 1\nTemplate error: 2\nTemplate error: 3\n... (+1 more)", "wrong summary");
+    check(text(1, "Error: Scheme file not found\n\n") === "Error: Scheme file not found", "lost the reason");
+    check(text(9, "") === "Theme generator ended with exit code 9", "a silent failure was lost");
+    check(TemplateProcessor.madeColors(0) && TemplateProcessor.madeColors(4) && !TemplateProcessor.madeColors(1), "wrong outcome");
+    pass();
+  }
+
+  function checkRequests() {
+    const ended = [];
+    TemplateProcessor.generationEnded.connect(generation => ended.push(generation));
+    const first = TemplateProcessor.processWallpaperColors("/a.png", "dark");
+    check(TemplateProcessor.processWallpaperColors("/a.png", "dark") === first, "the same request became another generation");
+    const second = TemplateProcessor.processWallpaperColors("/b.png", "dark");
+    check(second !== first && !TemplateProcessor.isUnderway(first) && TemplateProcessor.isUnderway(second), "a new request did not replace the old one");
+    check(!TemplateProcessor.isUnderway(0), "no generation is underway");
+    Qt.callLater(() => {
+      root.check(ended.join() === String(first), "ended: " + ended.join());
+      root.pass();
+    });
+  }
+
+  function listenWallpaper(command) {
+    Settings.data.hooks.listeners = {
+      wallpaperChange: command
+    };
+  }
+
+  // The hook copies the shell's colors: they must be those its own change made.
+  function checkHookColors(changeWallpaper) {
+    listenWallpaper('cp "profile/colors.json" "profile/seen"; echo ran > "$THEME_PIPES/hook"'.replace(/profile\//g, Settings.configDir));
+    receive("hook", () => root.profileText("seen", seen => {
+      root.check(JSON.parse(seen).mPrimary !== "#000000", "the hook ran before the new colors were saved");
+      root.pass();
+    }));
+    whenSampled = ticket => ImvSamples.deliver(ticket, root.solidSample());
+    changeWallpaper();
+  }
+
+  function changeWorkspaceWallpaper() {
+    WallpaperService.perWorkspace = true;
+    WallpaperService.wallpaperChanged("TEST", "/fixture.png");
+    WallpaperService.colorWallpaperChanged("TEST");
+  }
+
+  // Another workspace has another wallpaper, but the colors stay those of the first one.
+  function checkHookWithoutColors() {
+    WallpaperService.perWorkspace = true;
+    receive("hook", () => {
+      root.check(root.generations === 0, "fixture made colors");
+      root.pass();
+    });
+    WallpaperService.wallpaperChanged("TEST", "/fixture.png");
+  }
+
+  function checkHookAfterFailedColors() {
+    receive("hook", pass);
+    whenSampled = ticket => ImvSamples.deliver(ticket, {
+                                                 code: "unreadable",
+                                                 stage: "decode"
+                                               });
+    WallpaperService.wallpaperChanged("TEST", "/fixture.png");
+  }
+
+  function checkReplacedHook() {
+    listenWallpaper('echo $1 >> "profile/seen"; [ $1 != /b.png ] || echo ran > "$THEME_PIPES/hook"'.replace("profile/", Settings.configDir));
+    receive("held", () => {
+      root.receive("hook", () => root.profileText("seen", seen => {
+        root.check(seen === "/a.png\n/b.png", "hooks ran for " + seen);
+        root.pass();
+      }));
+      WallpaperService.wallpaperChanged("TEST", "/b.png");
+    });
+    whenSampled = ticket => ImvSamples.deliver(ticket, root.solidSample());
+    WallpaperService.wallpaperChanged("TEST", "/a.png");
+  }
+
   // The hook waits for colors. Leaving wallpaper colors must release it, not lose it.
   function checkHeldHook() {
-    check(HooksService.pendingWallpaperHook === null, "fixture started with a held hook");
     receive("hook", pass);
-    whenSampled = ticket => ImvSamples.deliver(ticket, root.solidSample());
+    // The colors never come: the sample is not delivered.
+    whenSampled = () => {
+      Settings.data.colorSchemes.useWallpaperColors = false;
+    };
     WallpaperService.wallpaperChanged("TEST", "/fixture.png");
-    check(HooksService.pendingWallpaperHook !== null, "fixture did not hold the wallpaper hook");
-    Settings.data.colorSchemes.useWallpaperColors = false;
   }
 
   // Call next once a generation has written the editor's theme, missing after each that has not.
@@ -319,16 +475,29 @@ ShellRoot {
 
   function start() {
     AppThemeService.init();
+    HooksService.init();
     Settings.data.colorSchemes.predefinedScheme = Quickshell.shellDir + "/Assets/ColorScheme/MacOS/MacOS.json";
     const cases = {
       "colors": () => checkWallpaperColors([]),
       "colors-templates": () => checkWallpaperColors(["helix"]),
       "nano": checkNanoColors,
+      "hyprland": checkHyprlandColors,
+      "hyprland-folder": checkHyprlandFolder,
       "unsaved": checkUnsavedColors,
       "pending": checkPendingRequest,
       "sample": checkLateSample,
       "generation": checkLateGeneration,
       "generation-templates": checkLateGenerationWithTemplates,
+      "late-hook": () => checkInterruptedHook("#112233", "#445566"),
+      "owed-hook": () => checkInterruptedHook("#112233", "#112233"),
+      "failed-hook": checkFailedHook,
+      "failure-texts": checkFailureTexts,
+      "requests": checkRequests,
+      "hook-colors": () => checkHookColors(() => WallpaperService.wallpaperChanged("TEST", "/fixture.png")),
+      "hook-workspace-colors": () => checkHookColors(changeWorkspaceWallpaper),
+      "hook-no-colors": checkHookWithoutColors,
+      "hook-failed-colors": checkHookAfterFailedColors,
+      "hook-replaced": checkReplacedHook,
       "hook": checkHeldHook,
       "lines": checkOutputLines,
       "editor-installed": () => checkInstalledEditor(() => chooseScheme(() => {})),

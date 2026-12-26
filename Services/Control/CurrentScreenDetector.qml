@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Wayland
+import "../../Helpers/BarMonitors.js" as BarMonitors
 import qs.Commons
 import qs.Services.Compositor
 
@@ -47,13 +48,12 @@ Item {
   * Prioritizes the screen at position 0x0 (likely the primary screen).
   */
   function findScreenWithBar(): var {
-    const monitors = Settings.data.bar.monitors || [];
     let primaryCandidate = null;
     let firstWithBar = null;
 
     for (let i = 0; i < Quickshell.screens.length; i++) {
       const s = Quickshell.screens[i];
-      const hasBar = monitors.length === 0 || monitors.includes(s.name);
+      const hasBar = BarMonitors.includes(Settings.data.bar.monitors, s.name);
 
       if (hasBar) {
         // Check if this is at 0x0 (primary position)
@@ -79,10 +79,10 @@ Item {
     const connected = Quickshell.screens.find(s => s.name === screen?.name);
     if (!connected)
       return findScreenWithBar();
-    if (skipBarCheck || Settings.data.general.allowPanelsOnScreenWithoutBar)
+    if (skipBarCheck)
       return connected;
-    const monitors = Settings.data.bar.monitors || [];
-    return monitors.length === 0 || monitors.includes(connected.name) ? connected : findScreenWithBar();
+    const names = Quickshell.screens.map(s => s.name);
+    return BarMonitors.allowsPanels(Settings.data.bar.monitors, connected.name, names, Settings.data.general.allowPanelsOnScreenWithoutBar) ? connected : findScreenWithBar();
   }
 
   /**

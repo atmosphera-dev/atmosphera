@@ -17,6 +17,9 @@ RowLayout {
   property string description: I18n.tr("common.select-color-description")
   property string tooltip: ""
   property string currentKey: ""
+  // A host that passes requestKey owns currentKey: the control only asks for a key and
+  // the host may refuse. Without it the control keeps the chosen key itself.
+  property var requestKey: null
   property var defaultValue: undefined
   property var noneColor: undefined      // color declared as var so we can nullify
   property var noneOnColor: undefined    // color declared as var so we can nullify
@@ -31,6 +34,15 @@ RowLayout {
   readonly property int diameter: Style.baseWidgetSize * 0.9 * Style.uiScaleRatio
 
   signal selected(string key)
+
+  function submitKey(key: string): void {
+    if (root.requestKey !== null) {
+      root.requestKey(key);
+    } else {
+      root.currentKey = key;
+      root.selected(key);
+    }
+  }
 
   NLabel {
     label: root.label
@@ -71,10 +83,7 @@ RowLayout {
           cursorShape: Qt.PointingHandCursor
           onEntered: tooltipRoute.show(colorCircle, modelData.name)
           onExited: tooltipRoute.hide(colorCircle)
-          onClicked: {
-            root.currentKey = modelData.key;
-            root.selected(modelData.key);
-          }
+          onClicked: root.submitKey(modelData.key)
         }
 
         AtmoIcon {

@@ -51,6 +51,17 @@ ShellRoot {
         surface.secure = false;
         surface.secureStateChanged();
       },
+      // A request that arrives just before the lock ends, in one turn.
+      joinThenEnd: job => {
+        client.contractRequest(job.id);
+        if (job.unlock)
+          pam.unlocked();
+        else
+          surface.locked = false;
+        surface.secure = false;
+        surface.secureStateChanged();
+        return client.contractState(job.id);
+      },
       observe: ids => {
         const owner = LockerService.contractOwner, revision = LockerService._contractRevision;
         const before = ids.map(id => root.observed(id, owner));
@@ -139,8 +150,35 @@ def drive(work):
         bus.equal('each is told once that the user unlocked', sorted(signals), sorted(('Unlocked', name) for name in EARLY + LATE))
 
 
+def ending(unlock, state, expected):
+    """What a caller hears when its request joins a lock that ends at once."""
+    def drive_ending(work):
+        with bus.Shell(work) as shell:
+            signals = []
+            shell.control.signal_subscribe(None, IFACE, None, PATH, None, Gio.DBusSignalFlags.NONE,
+                                           lambda *args: signals.append((args[4], *args[5].unpack())))
+            bus.check('the locker is acquiring', bus.wait(lambda: shell.fixture('requested') is True))
+            bus.wait(lambda: bus.call(shell.control, bus.DBUS, '/org/freedesktop/DBus', bus.DBUS, 'NameHasOwner',
+                                      GLib.Variant('(s)', (NAME,))) == (True,))
+            shell.fixture('secure')
+            bus.equal('the request ends with the lock', shell.fixture('joinThenEnd', {'id': 'late', 'unlock': unlock}), state)
+            # Its last signal is out before the locker quits, and this bus keeps the order.
+            bus.check('the locker quits', bus.wait(lambda: shell.child.poll() is not None))
+            bus.call(shell.control, bus.DBUS, '/org/freedesktop/DBus', bus.DBUS, 'GetId')
+            while GLib.MainContext.default().iteration(False):
+                pass
+            bus.equal('and the caller hears', signals, expected)
+    return drive_ending
+
+
+ENDINGS = {
+    'locker-request-late-unlock': ending(True, 'unlocked', [('Secured', 'late'), ('Unlocked', 'late')]),
+    'locker-request-late-finish': ending(False, 'failed', []),
+}
+
+
 if __name__ == '__main__':
-    if not bus.main({'locker-request-keys': drive}):
+    if not bus.main({'locker-request-keys': drive, **ENDINGS}):
         source = arguments(__doc__)
         finish([run_case('locker-request-keys-units', source, FILES, STUBS, UNITS),
-                bus.run_driver('locker-request-keys', source, FILES, STUBS, ENTRY, __file__)])
+                *(bus.run_driver(case, source, FILES, STUBS, ENTRY, __file__) for case in ('locker-request-keys', *ENDINGS))])

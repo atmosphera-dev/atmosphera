@@ -96,11 +96,10 @@ QtObject {
     var keys = Object.keys(edits);
     if (!keys.every(key => _canEdit(key, false)))
       return false;
-    for (var key of keys) {
-      if (!publish(key))
-        return _recordError(key, "settings-field-value");
+    if (!publish())
+      return _recordError(keys[0], "settings-field-value");
+    for (var key of keys)
       _markPending(key, "set");
-    }
     return true;
   }
   function _reset(key, content) {

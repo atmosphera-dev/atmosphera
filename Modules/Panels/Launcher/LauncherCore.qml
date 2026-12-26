@@ -389,7 +389,6 @@ Rectangle {
       return false;
 
     currentProvider.selectCategory(categoryList[tabIndex]);
-    categoryTabs.currentIndex = tabIndex;
     return true;
   }
 
@@ -982,6 +981,7 @@ Rectangle {
 
       property int computedCurrentIndex: visible && root.providerCategories.length > 0 ? root.providerCategories.indexOf(root.currentProvider.selectedCategory) : 0
       currentIndex: computedCurrentIndex
+      requestIndexChange: index => root.selectCategoryWithSlide(index)
 
       Repeater {
         model: root.providerCategories
@@ -993,7 +993,6 @@ Rectangle {
           tooltipText: root.currentProvider.getCategoryName ? root.currentProvider.getCategoryName(modelData) : modelData
           tabIndex: index
           checked: categoryTabs.currentIndex === index
-          onClicked: root.selectCategoryWithSlide(index)
         }
       }
     }

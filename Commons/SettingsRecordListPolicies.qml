@@ -29,6 +29,21 @@ QtObject {
       pruneUnknown: true
     },
     ConfigRecordListPolicy {
+      policyId: "control-center-cards"
+      path: ["controlCenter", "cards"]
+      keyField: "id"
+    },
+    ConfigRecordListPolicy {
+      policyId: "calendar-cards"
+      path: ["calendar", "cards"]
+      keyField: "id"
+    },
+    ConfigRecordListPolicy {
+      policyId: "session-actions"
+      path: ["sessionMenu", "powerOptions"]
+      keyField: "action"
+    },
+    ConfigRecordListPolicy {
       policyId: "bar-screens"
       path: ["bar", "screenOverrides"]
       keyField: "name"

@@ -61,14 +61,19 @@ MENU_PROBE = r'''
       for (var child of item.children || []) result = result.concat(texts(child));
       return result;
     }
+    function hovered(item) {
+      return item.containsMouse === true || Array.from(item.children || []).some(hovered);
+    }
+    // A popup only knows positions inside itself; its window is where it is anchored.
+    var origin = root.anchorItem ? root.anchorItem.mapToGlobal(root.anchor.rect.x, root.anchor.rect.y) : Qt.point(0, 0);
     var rows = [];
     for (var i = 0; i < repeater.count; i++) {
       var item = repeater.itemAt(i);
       if (!item) continue;
-      var point = item.mapToGlobal(item.width / 2, item.height / 2);
-      rows.push({action: item.modelData.action, texts: texts(item),
-        visible: root.visible && item.visible, width: item.width, height: item.height,
-        x: point.x, y: point.y});
+      var point = item.mapToItem(null, item.width / 2, item.height / 2);
+      rows.push({id: String(item.modelData.pluginId ?? ""), texts: texts(item),
+        visible: root.visible && item.visible, hovered: hovered(item), width: item.width, height: item.height,
+        x: origin.x + point.x, y: origin.y + point.y});
     }
     return {visible: root.visible, rows: rows};
   }
@@ -396,10 +401,13 @@ class LiveShell:
         assert select.select([self.pointer.stdout], [], [], 10)[0]
         assert self.pointer.stdout.readline().strip() == "OK"
 
-    def click(self, point, button=272):
+    def point_at(self, point):
         if not self.pointer:
             self.start_pointer()
         self.pointer_command(f"move {round(point['x'])} {round(point['y'])} {self.extent[0]} {self.extent[1]}")
+
+    def click(self, point, button=272):
+        self.point_at(point)
         time.sleep(.05)
         self.pointer_command(f"button {button} 1")
         self.pointer_command(f"button {button} 0")
@@ -409,10 +417,16 @@ class LiveShell:
             self.click(self.frame(), 273)
         return wait_for(lambda: (f if (f := self.frame())["menu"]["visible"] else None), "right-click VPN menu")
 
-    def action(self, action):
-        frame = self.menu()
-        row = next(r for r in frame["menu"]["rows"] if r["action"] == action)
+    def action(self, row_id):
+        def menu_row():
+            return next(r for r in self.menu()["menu"]["rows"] if r["id"] == row_id)
+        row = menu_row()
         assert row["visible"] and row["texts"] and row["width"] > 0 and row["height"] > 0, row
+        def under_pointer():
+            self.point_at(row)
+            return menu_row()["hovered"]
+        # The shell shows the menu before the compositor does; a press before that closes it.
+        wait_for(under_pointer, "menu row under the pointer")
         self.click(row)
 
     def panel(self, mode="ethernet", ifname=""):

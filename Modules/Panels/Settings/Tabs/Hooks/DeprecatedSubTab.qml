@@ -16,6 +16,7 @@ ColumnLayout {
   HookEditPopup {
     id: editPopup
     parent: Overlay.overlay
+    registerPresentation: SettingsPanelService.registerEditorPresentation
   }
 
   function openEdit(label, description, placeholder, path, onTest) {

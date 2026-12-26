@@ -53,6 +53,12 @@ Item {
     }
   }
 
+  // For a host about to take the index an NTabBar asked for.
+  function prepareIndex(index, options) {
+    if (options.animate === false)
+      setIndexWithoutAnimation(index);
+  }
+
   Component.onCompleted: {
     _initializeItems();
   }

@@ -10,6 +10,10 @@ Rectangle {
 
   // Public properties
   property int currentIndex: 0
+  // A host that passes requestIndexChange(index, options) owns currentIndex: the bar only
+  // asks for an index and the host may refuse by returning false. Without it the bar
+  // keeps the index itself.
+  property var requestIndexChange: null
   property real spacing: Style.marginXS
   property real margins: 0
   property real tabHeight: Style.baseWidgetSize
@@ -32,7 +36,9 @@ Rectangle {
     for (var i = 0; i < len; i++) {
       var child = kids[i];
       if ("selectTab" in child)
-        child.selectTab = function (index, activated) { return root.requestIndex(index, activated); };
+        child.selectTab = function (index, activated) {
+          return root.requestIndex(index, activated);
+        };
       // Only consider items that have isFirst/isLast (actual tab buttons, not Repeaters)
       if (child.visible && "isFirst" in child) {
         if (firstVisible === -1)
@@ -68,12 +74,16 @@ Rectangle {
     }
   }
 
-  function requestIndex(index, activated) {
+  // One way in for pointer and programmatic navigation. Returns whether the index was
+  // taken. options.animate is false when the host's page must not slide in.
+  function requestIndex(index, activated, options) {
     if (index !== currentIndex && changeAdmission && !changeAdmission())
       return false;
     // Keep the existing clicked-before-index-change signal ordering.
     if (typeof activated === "function")
       activated();
+    if (requestIndexChange !== null)
+      return requestIndexChange(index, options ?? {}) !== false;
     currentIndex = index;
     return true;
   }

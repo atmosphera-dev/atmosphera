@@ -39,7 +39,7 @@ class Locker(HARNESS.Locker):
         return json.loads(lines[-1]) if lines else {}
 
     def shows(self, buttons, media=True, session=True):
-        expected = {'builtin': False, 'media': media, 'session': session, 'buttons': buttons}
+        expected = {'builtin': False, 'media': media, 'session': session, 'mask': '\u25cf\u25cf', 'buttons': buttons}
         self.wait(lambda: self.state() == expected, expected)
 
 
@@ -96,6 +96,14 @@ class DemoSettings(unittest.TestCase):
     def test_defaults(self):
         locker = self.locker('demo-custom-lockscreen')
         self.shows(locker, ALL)
+
+    def test_password_character(self):
+        for chosen in (False, True):
+            with self.subTest(passwordChars=chosen):
+                self.general(passwordChars=chosen)
+                locker = self.locker('demo-custom-lockscreen', str(chosen))
+                self.shows(locker, ALL)
+                self.assertNotRegex(locker.text(), r'LockScreenView\.qml\[[0-9:]+\]: Unable to assign')
 
     def test_own_settings_live_and_unchanged(self):
         self.save('settings/plugins/demo-custom-lockscreen.json', {'showSessionButtons': False, 'showMediaControls': False, 'other': 1})

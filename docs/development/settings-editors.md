@@ -25,6 +25,20 @@ preservation, `saveSelected` and retained QML notification when a previously
 present optional leaf becomes absent.
 Atmosphera 0.10.0 originally required 0.5.1 for `saveSelected` alone.
 
+## Leaving a page with an open editor
+
+Settings pages pass `SettingsPanelService.registerEditorPresentation` as
+`registerPresentation` to `NSectionEditor`, `HookEditPopup` and `IdleCommandEditPopup`,
+as they do for `NPluginSettingsPopup`. While an editor is open, another page, search
+result, subtab or Close first asks its `requestClose()`:
+
+- A command editor without changes closes. With changes it asks to discard them and the
+  request is refused. During a save it is refused.
+- A widget dialog saves what is pending. The request is refused until that is saved, and
+  the dialog stays open if it can't be saved.
+- An editor whose page is destroyed anyway (its output is gone) releases its draft
+  without saving it. Only an Apply that was already asked for still finishes.
+
 ## Earlier preparation contract
 
 Completion callbacks are optional: a missing/non-function observer is not

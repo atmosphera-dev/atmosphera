@@ -66,7 +66,7 @@ ColumnLayout {
         Layout.preferredHeight: Style.baseWidgetSize
         enabled: Settings.data.systemMonitor.useCustomColors
         selectedColor: Settings.data.systemMonitor.warningColor || AtmoColor.mTertiary
-        onColorSelected: color => Settings.data.systemMonitor.warningColor = color
+        requestColor: color => Settings.data.systemMonitor.warningColor = color
       }
     }
 
@@ -85,7 +85,7 @@ ColumnLayout {
         Layout.preferredHeight: Style.baseWidgetSize
         enabled: Settings.data.systemMonitor.useCustomColors
         selectedColor: Settings.data.systemMonitor.criticalColor || AtmoColor.mError
-        onColorSelected: color => Settings.data.systemMonitor.criticalColor = color
+        requestColor: color => Settings.data.systemMonitor.criticalColor = color
       }
     }
   }

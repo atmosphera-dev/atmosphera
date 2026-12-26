@@ -18,6 +18,11 @@ Item {
     id: toplevelIds
   }
 
+  OutputPower {
+    id: outputPower
+    owner: "LabwcService"
+  }
+
   // LabWC typically has global workspaces (shared across all outputs)
   property bool globalWorkspaces: true
 
@@ -264,19 +269,11 @@ Item {
   }
 
   function turnOffMonitors() {
-    try {
-      Quickshell.execDetached(["wlr-randr", "--off"]);
-    } catch (e) {
-      Logger.e("LabwcService", "Failed to turn off monitors:", e);
-    }
+    outputPower.setPower(false);
   }
 
   function turnOnMonitors() {
-    try {
-      Quickshell.execDetached(["wlr-randr", "--on"]);
-    } catch (e) {
-      Logger.e("LabwcService", "Failed to turn on monitors:", e);
-    }
+    outputPower.setPower(true);
   }
 
   function logout() {

@@ -8,6 +8,11 @@ Item {
 
   // Public API
   property var model: []
+  // A host that passes requestToggle(index, enabled) and requestReorder(fromIndex, toIndex)
+  // owns model: the control only asks and the host may refuse. Without them the control
+  // keeps the changed list itself.
+  property var requestToggle: null
+  property var requestReorder: null
   property var disabledIds: []
   property color activeColor: AtmoColor.mPrimary
   property color activeOnColor: AtmoColor.mOnPrimary
@@ -31,6 +36,11 @@ Item {
     if (item.required)
       return;
 
+    if (root.requestToggle !== null) {
+      root.requestToggle(index, !item.enabled);
+      return;
+    }
+
     // Create a new array to trigger binding update
     var newModel = root.model.slice();
     newModel[index] = Object.assign({}, item, {
@@ -48,6 +58,11 @@ Item {
       return;
     if (toIndex < 0 || toIndex >= root.model.length)
       return;
+
+    if (root.requestReorder !== null) {
+      root.requestReorder(fromIndex, toIndex);
+      return;
+    }
 
     // Create a new array with item moved
     var newModel = root.model.slice();
@@ -82,7 +97,8 @@ Item {
         readonly property bool isDisabled: (root.disabledIds || []).indexOf(modelData.id) !== -1
         readonly property bool canDrag: !delegateItem.isDisabled
         property bool dragging: false
-        property int dragStartY: 0
+        // Where the pointer holds the row. y only reads it, so a drop never has to repair y.
+        property real dragY: 0
         property int dragStartIndex: -1
         property int dragTargetIndex: -1
         property int itemSpacing: root.spacing
@@ -140,7 +156,7 @@ Item {
                 }
                 delegateItem.dragStartIndex = delegateItem.index;
                 delegateItem.dragTargetIndex = delegateItem.index;
-                delegateItem.dragStartY = delegateItem.y;
+                delegateItem.dragY = delegateItem.y;
                 delegateItem.dragging = true;
                 delegateItem.z = 999;
 
@@ -156,7 +172,7 @@ Item {
 
                   // Constrain within bounds
                   newY = Math.max(0, Math.min(newY, root.contentHeight - delegateItem.height));
-                  delegateItem.y = newY;
+                  delegateItem.dragY = newY;
 
                   // Calculate target index (but don't apply yet)
                   var targetIndex = Math.floor((newY + delegateItem.height / 2) / (delegateItem.height + delegateItem.itemSpacing));
@@ -262,7 +278,7 @@ Item {
         // Position binding for non-dragging state
         y: {
           if (delegateItem.dragging) {
-            return delegateItem.y;
+            return delegateItem.dragY;
           }
 
           // Check if any item is being dragged

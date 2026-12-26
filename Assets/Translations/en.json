@@ -2295,6 +2295,9 @@
       "low": "Low battery",
       "low-desc": "Battery is at {percent}% — please connect the charger"
     },
+    "bindings": {
+      "zed-unchanged": "Zed shortcuts were not changed"
+    },
     "hardware": {
       "thermal-title": "High temperature",
       "thermal-warning": "{sensor} at {temp} °C (critical {crit} °C) — sustained load can power the machine off instantly. Reduce load or check cooling.",

@@ -15,6 +15,9 @@ still exist. Fixed assets and the declarations that choose them are
 re-hashed, so changing an exempt source invalidates the exemption.
 --selftest adds red controls (a new plugin with each kind of bypass) that
 must be rejected for their own rule, and provenance controls.
+
+The manifest's history (image_decoding_history.py) is checked first and has to
+be the reviewed original.
 """
 import argparse
 import collections
@@ -27,6 +30,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from image_decoding_history import history_problems, research_outcomes  # noqa: E402
 from image_decoding_sources import Language, Parser, discover, scan, tree_sitter_qmljs, walk, RENDERERS, NATIVE_IMAGES  # noqa: E402
 
 DISPOSITIONS = {
@@ -178,7 +182,7 @@ def check(sites, manifest, roots):
 
 
 def reconcile(sites, manifest, inventory=()):
-    """Final state of the baseline inventory and the 171 research rows."""
+    """Final state of the baseline inventory and the 171 research rows, whose history was checked before."""
     current = {(s['repository'], s['path'], s['nodeSha256']) for s in sites}
     by_identity = {(e['repository'], e['path'], e['nodeSha256']): e['disposition'] for e in manifest['sites']}
     owner_types = RENDERERS - NATIVE_IMAGES
@@ -202,10 +206,11 @@ def reconcile(sites, manifest, inventory=()):
     research = collections.Counter()
     for row in manifest['researchRows']:
         if row.get('site'):
-            research[by_key.get(row['site'], 'missing-baseline-site')] += 1
+            research[by_key[row['site']]] += 1
         else:
             research[row['reconciliation']] += 1
     return dict(baseline=dict(sorted(finals.items())), research=dict(sorted(research.items())),
+                researchRows=research_outcomes(manifest['researchRows'], by_key),
                 baselineCount=len(manifest['baseline']['sites']), researchCount=len(manifest['researchRows']))
 
 
@@ -363,6 +368,19 @@ Item {
     return results
 
 
+def finish(path, report):
+    """Write and print the report; the exit status."""
+    passed = not report['failures'] and all(c['passed'] for c in report.get('controls', []))
+    report['status'] = 'PASS' if passed else 'FAIL'
+    path.write_text(json.dumps(report, indent=2) + '\n')
+    for failure in report['failures']:
+        print('BOUNDARY_FAIL ' + json.dumps(failure), flush=True)
+    for control in report.get('controls', []):
+        print(('CONTROL ' if control['passed'] else 'CONTROL_FAIL ') + json.dumps(control), flush=True)
+    print('IMAGE_DECODING_BOUNDARY: ' + report['status'], flush=True)
+    return 0 if passed else 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('source', 'plugins', 'manifest', 'report'):
@@ -373,6 +391,9 @@ def main():
     manifest = json.loads(args.manifest.read_text())
     if manifest.get('schema') != 2:
         raise SystemExit('Unsupported image boundary manifest')
+    history = history_problems(manifest)
+    if history:
+        return finish(args.report, dict(failures=history))
     shell_sites, shell_types = scan(roots['shell'], 'shell')
     plugin_sites, _ = scan(roots['plugins'], 'plugins', shell_types)
     sites = shell_sites + plugin_sites
@@ -383,15 +404,7 @@ def main():
                       discover(roots['shell'], 'shell') + discover(roots['plugins'], 'plugins', shell_types)))
     if args.selftest:
         report['controls'] = selftest(sites, manifest, roots, shell_types)
-    passed = not failures and all(c['passed'] for c in report.get('controls', []))
-    report['status'] = 'PASS' if passed else 'FAIL'
-    args.report.write_text(json.dumps(report, indent=2) + '\n')
-    for failure in failures:
-        print('BOUNDARY_FAIL ' + json.dumps(failure), flush=True)
-    for control in report.get('controls', []):
-        print(('CONTROL ' if control['passed'] else 'CONTROL_FAIL ') + json.dumps(control), flush=True)
-    print('IMAGE_DECODING_BOUNDARY: ' + report['status'], flush=True)
-    return 0 if passed else 1
+    return finish(args.report, report)
 
 
 if __name__ == '__main__':

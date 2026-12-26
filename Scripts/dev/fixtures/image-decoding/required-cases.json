@@ -29,6 +29,16 @@
     "owner-locker-package-assembly",
     "owner-locker-minimal-graph",
     "owner-locker-standalone-consumer",
+    "owner-normalized-and-thumbnail-use-imvqml",
+    "owner-synchronous-error-keeps-render-interest",
+    "owner-remote-one-bounded-owner-request",
+    "owner-source-too-large-declared",
+    "owner-source-too-large-streamed",
+    "owner-source-too-large-visible-badge-declared",
+    "owner-source-too-large-visible-badge-streamed",
+    "owner-terminal-error-publishes-details-first",
+    "owner-admitted-remote-presents-pixels",
+    "owner-admission-retires-all-interests",
     "qualified-inputs-unchanged"
   ],
   "chooser": [
@@ -117,6 +127,8 @@
     "backdrops-installed-held-request-admitted-and-retired",
     "backdrops-installed-backdrop-retired-request-cannot-replace-new-pixels",
     "backdrops-installed-lock-retired-request-cannot-replace-new-pixels",
+    "backdrops-shared-download-worker-retires-at-exit",
+    "backdrops-installed-shared-download-worker-retires-at-exit",
     "qualified-inputs-unchanged"
   ],
   "wallpaper-admission": [
@@ -149,6 +161,7 @@
     "setup-emits-only-validated-user-selection",
     "setup-gallery-is-static-frame-zero",
     "setup-destruction-retires-all-interests",
+    "setup-return-to-displayed-cancels-validation",
     "qualified-inputs-unchanged"
   ],
   "wallpaper-wizard": [
@@ -213,11 +226,6 @@
     "desktop-wallpaper-desktop-transparent-edge",
     "desktop-wallpaper-desktop-none",
     "desktop-wallpaper-desktop-fade",
-    "desktop-wallpaper-desktop-wipe",
-    "desktop-wallpaper-desktop-disc",
-    "desktop-wallpaper-desktop-stripes",
-    "desktop-wallpaper-desktop-pixelate",
-    "desktop-wallpaper-desktop-honeycomb",
     "desktop-wallpaper-desktop-solid",
     "desktop-wallpaper-desktop-solid-invalid",
     "desktop-wallpaper-desktop-retained-complete-texture",
@@ -227,11 +235,6 @@
     "desktop-wallpaper-overview-transparent-edge",
     "desktop-wallpaper-overview-none",
     "desktop-wallpaper-overview-fade",
-    "desktop-wallpaper-overview-wipe",
-    "desktop-wallpaper-overview-disc",
-    "desktop-wallpaper-overview-stripes",
-    "desktop-wallpaper-overview-pixelate",
-    "desktop-wallpaper-overview-honeycomb",
     "desktop-wallpaper-overview-solid",
     "desktop-wallpaper-overview-solid-invalid",
     "desktop-wallpaper-overview-retained-complete-texture",
@@ -239,6 +242,13 @@
     "desktop-wallpaper-acknowledgment-after-presented-ready",
     "desktop-wallpaper-failure-reason",
     "desktop-wallpaper-destruction-retires-all-interests",
+    "desktop-wallpaper-none-does-not-animate",
+    "desktop-wallpaper-startup-fades-from-transparent",
+    "desktop-wallpaper-fade-starts-at-old-image-and-blends",
+    "desktop-wallpaper-overview-retains-old-image-during-fade",
+    "desktop-wallpaper-startup-skip-presents-without-animation",
+    "desktop-wallpaper-only-requested-pictures-acknowledged-in-order",
+    "desktop-wallpaper-new-overview-shows-the-current-wallpaper",
     "qualified-inputs-unchanged"
   ],
   "parallax-wallpaper": [
@@ -272,6 +282,8 @@
     "parallax-wallpaper-acknowledgment-after-presented-ready",
     "parallax-wallpaper-failure-reason",
     "parallax-wallpaper-destruction-retires-all-interests",
+    "parallax-wallpaper-only-requested-pictures-acknowledged-in-order",
+    "parallax-wallpaper-new-overview-shows-the-current-wallpaper",
     "qualified-inputs-unchanged"
   ],
   "rounded": [
@@ -327,6 +339,7 @@
     "grid-art-presented",
     "grid-failed-art-distinct-labelled",
     "grid-no-art-ordinary-icon",
+    "launcher-captures-complete",
     "qualified-inputs-unchanged"
   ],
   "text": [
@@ -351,6 +364,9 @@
     "link-color-rich-and-markdown",
     "plain-format-shows-markup-as-text",
     "changelog-notes-images-presented",
+    "text-parser-resource-and-syntax-boundaries",
+    "text-only-update-retains-ready-image-sizes",
+    "markdown-backgrounds-blocked-before-conversion",
     "qualified-inputs-unchanged"
   ],
   "producer-capture": [
@@ -424,6 +440,8 @@
     "notification-service-cold-records",
     "notification-service-cold-actual-pixels",
     "notification-service-quiescence",
+    "notification-service-same-provider-actual-pixels",
+    "notification-service-last-reference-retires-original",
     "qualified-inputs-unchanged"
   ],
   "notification-body": [
@@ -479,10 +497,16 @@
     "plugin-workshop-motion-preview-animates",
     "plugin-chat-markdown-image",
     "plugin-hermes-terminal-escapes-external-data",
-    "plugin-mpv-tiles-video-thumbnails",
+    "plugin-mpv-panel-video-thumbnails",
     "plugin-vw-panel-video-thumbnails",
     "plugin-video-producers-settle-honestly",
     "plugin-wallcards-owner-thumbnails-and-colors",
+    "plugin-mpv-browse-during-export",
+    "plugin-vw-browse-during-export",
+    "plugin-vw-export-does-not-reload-folder",
+    "plugin-export-mpvPath",
+    "plugin-export-vwPath",
+    "plugin-wallcards-samples-literal-name",
     "qualified-inputs-unchanged"
   ],
   "packaging": [

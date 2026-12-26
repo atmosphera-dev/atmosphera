@@ -11,6 +11,7 @@ import QtQuick
 QtObject {
   property QtObject data: QtObject {
     property var hooks: ({})
+    property var idle: ({})
     property QtObject colorSchemes: QtObject {
       property bool darkMode: false
       property bool useWallpaperColors: false
@@ -24,9 +25,12 @@ QtObject {
     'Services/Locker/LockOwnerService.qml': 'pragma Singleton\nimport QtQuick\nQtObject {\n'
         '  property var requests: []\n'
         '  function requestLock(reason, suspend) { requests = requests.concat([[reason, suspend]]); }\n}\n',
-    'Services/Theming/TemplateProcessor.qml': 'pragma Singleton\nimport QtQuick\nQtObject { signal colorsGenerated }\n',
-    'Services/UI/WallpaperService.qml': 'pragma Singleton\nimport QtQuick\n'
-        'QtObject { signal wallpaperChanged(string screenName, string path) }\n',
+    'Services/Theming/TemplateProcessor.qml': 'pragma Singleton\nimport QtQuick\nQtObject {\n'
+        '  signal colorsGenerated\n  signal generationEnded(int generation)\n'
+        '  function isUnderway(generation) { return generation > 0; }\n}\n',
+    'Services/Theming/AppThemeService.qml': 'pragma Singleton\nimport QtQuick\n'
+        'QtObject { signal wallpaperThemed(string screenName, string path, int generation) }\n',
+    'Services/UI/WallpaperService.qml': 'pragma Singleton\nimport QtQuick\nQtObject {}\n',
 }
 
 HARNESS = r'''
@@ -55,6 +59,12 @@ ShellRoot {
   function readLog(done) {
     read = false;
     sequence.shell(`cat "$CASE_WORK/log" 2>/dev/null`, text => { log = text; read = true; if (done) done(); });
+  }
+  function logged(text) { return `echo ${text} >> "$CASE_WORK/idle"`; }
+  // What logged commands wrote since the last time.
+  function readIdle() {
+    read = false;
+    sequence.shell(`cat "$CASE_WORK/idle" 2>/dev/null; rm -f "$CASE_WORK/idle"`, text => { log = text; read = true; });
   }
   // One barrier per held child, and a session hook that waits at the one named by its action.
   function prepare() {
@@ -419,6 +429,54 @@ SERVICE = HARNESS + r'''
         }
       },
       {
+        name: "saved idle commands",
+        run: () => {
+          root.events = [];
+          root.read = false;
+          root.configure({});
+          Settings.data.idle = {screenOffCommand: root.logged("old screenOff"), lockCommand: root.logged("old lock"), suspendCommand: root.logged("old suspend")};
+          HooksService.runHandler("screenOffAction", () => {
+            root.note("screenOff");
+            HooksService.runHandler("suspendAction", () => { root.note("suspend"); root.readIdle(); });
+          });
+        },
+        until: () => root.read,
+        then: () => {
+          sequence.equal("a saved idle command runs once, before its action", [root.log, root.events], ["old screenOff\nold suspend\n", ["screenOff", "suspend"]]);
+          sequence.equal("the lock owner gets the saved lock command", HooksService.handlerFor("lockAction"), {command: root.logged("old lock"), exclusive: false});
+          sequence.equal("no other action has one", [HooksService.handlerFor("rebootAction"), HooksService.legacyIdleCommand("rebootAction")], [null, ""]);
+        }
+      },
+      {
+        name: "saved idle command and a handler",
+        run: () => {
+          root.events = [];
+          root.read = false;
+          root.configure({suspendAction: {command: root.logged("new suspend")}, screenOffAction: {command: "", exclusive: true}});
+          HooksService.runHandler("suspendAction", () => {
+            root.note("suspend");
+            HooksService.runHandler("screenOffAction", () => { root.note("screenOff"); root.readIdle(); });
+          });
+        },
+        until: () => root.read,
+        then: () => sequence.equal("the handler's command replaces the saved one, which never replaces the action", [root.log, root.events],
+                                   ["new suspend\nold screenOff\n", ["suspend", "screenOff"]])
+      },
+      {
+        name: "saved idle command without hooks",
+        run: () => {
+          root.events = [];
+          root.read = false;
+          Settings.data.hooks = {enabled: false};
+          HooksService.runHandler("suspendAction", () => { root.note("suspend"); root.readIdle(); });
+        },
+        until: () => root.read,
+        then: () => {
+          sequence.equal("with hooks off only the action runs", [root.log, root.events], ["", ["suspend"]]);
+          Settings.data.idle = {};
+        }
+      },
+      {
         name: "no handler",
         run: () => {
           root.events = [];
@@ -453,17 +511,17 @@ WALLPAPER = HARNESS + r'''
         until: () => root.read
       },
       {
-        name: "wallpaper colors turned off during two session hooks",
+        name: "replaced wallpaper colors during two session hooks",
         run: () => {
           root.configure({}, root.session, {wallpaperChange: `echo $1 $2 >> "$CASE_WORK/wallpaper"`,
                                                             colorGeneration: `echo colors >> "$CASE_WORK/wallpaper"`});
-          Settings.data.colorSchemes.monitorForColors = "TEST";
-          Settings.data.colorSchemes.useWallpaperColors = true;
           root.power("shutdown");
           root.power("reboot");
-          WallpaperService.wallpaperChanged("TEST", "/fixture.png");
-          sequence.check("the wallpaper hook waits for its colors", HooksService.pendingWallpaperHook !== null);
-          Settings.data.colorSchemes.useWallpaperColors = false;
+          AppThemeService.wallpaperThemed("TEST", "/fixture.png", 2);
+          AppThemeService.wallpaperThemed("TEST", "/fixture.png", 2);
+          TemplateProcessor.generationEnded(1);
+          sequence.equal("the wallpaper hook waits for its own colors, once", HooksService._heldWallpaperHooks.length, 1);
+          TemplateProcessor.generationEnded(2);
           root.readHookOutput("/fixture.png TEST");
         },
         until: () => root.read,

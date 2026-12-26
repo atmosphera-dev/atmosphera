@@ -319,6 +319,9 @@ Item {
   }
 
   function refreshWorkspaces() {
+    // Still queued when the widget is torn down, it runs before the object is freed.
+    if (root.isDestroying)
+      return;
     var targetList = [];
     var focusedOutput = null;
     if (followFocusedScreen) {

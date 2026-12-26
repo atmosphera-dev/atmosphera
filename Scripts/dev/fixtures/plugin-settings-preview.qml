@@ -133,8 +133,8 @@ ShellRoot {
             function stageFieldResets(keys, callback) {
               return editor.stageFieldResets(keys, callback);
             }
-            function publishPreview(key, value, revision) {
-              return editor.publishPreview(key, value, revision);
+            function publishPreview(edits, revisions) {
+              return editor.publishPreview(edits, revisions);
             }
             function discard() {
               if (!editor.discard())
@@ -271,6 +271,36 @@ ShellRoot {
             }
           });
         }
+        // One refused value refuses its whole patch, whichever field comes first:
+        // the bound preview, the draft and the revisions stay as they were.
+        readonly property var refusedPatches: [
+          {
+            label: "refused-prefix",
+            other: ["not text"]
+          },
+          {
+            other: ["not text"],
+            label: "refused-suffix"
+          }
+        ]
+        function checkRefusedPatches() {
+          var before = JSON.stringify(preview.values());
+          var revisions = JSON.stringify(preview.capture().revisions);
+          for (var patch of refusedPatches) {
+            check(preview.update(patch) === false, "patch with a refused value is refused");
+            check(JSON.stringify(preview.values()) === before, "refused patch stages none of its fields");
+            check(JSON.stringify(preview.capture().revisions) === revisions, "refused patch records no revision");
+          }
+        }
+        // The same for a settings page, where a staged field also becomes an intent.
+        function checkRefusedPagePatches(pageApi) {
+          for (var patch of refusedPatches) {
+            var field = pageApi.field("label");
+            check(pageApi.previewSettings(patch) === false, "page patch with a refused value is refused");
+            check(field.value === "foreign" && field.pendingIntent === "", "refused page patch stages none of its fields");
+            check(!pageApi.previewDirty && !popup.dirty, "refused page patch leaves nothing to apply");
+          }
+        }
         // Native placement editors open asynchronously. This availability barrier is
         // before the original patch/foreign-edit/reorder schedule, not a new policy.
         function instancePreview(instance, callback) {
@@ -371,6 +401,7 @@ ShellRoot {
               return;
             check(shared.text === "shared-preview" && inheritedText.text === "shared-preview" && firstText.text === "one" && secondText.text === "two", "bound runtime views and stored override precedence");
             check(api.pluginSettings.label === "base", "preview never edits preferences");
+            checkRefusedPatches();
             api.pluginSettings.label = "foreign";
             api.pluginSettings.other = "foreign-other";
             phase = "foreign";
@@ -407,6 +438,7 @@ ShellRoot {
             });
           } else if (phase === "instance") {
             check(shared.text === "foreign" && firstText.text === "instance-preview" && secondText.text === "two", "selected placement isolation");
+            checkRefusedPatches();
             var rows = Settings.data.bar.widgets.left.slice();
             rows[0] = Object.assign({}, rows[0], {
                                       instanceSettings: {
@@ -529,6 +561,7 @@ ShellRoot {
             familyIndex++;
             nextFamily();
           } else if (phase === "popup" && popup.opened && popup.settingsPage) {
+            checkRefusedPagePatches(popup.settingsPage.pluginApi);
             popup.settingsPage.change("submitted");
             check(api.pluginSettings.label === "foreign" && popup.dirty, "popup previews without publishing");
             popup.applySettings();

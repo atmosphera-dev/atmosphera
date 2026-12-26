@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
+import "../../../../../Helpers/BarMonitors.js" as BarMonitors
 import "../../Bar" as BarSettings
 import qs.Commons
 import qs.Services.Compositor
@@ -17,8 +18,10 @@ ColumnLayout {
   spacing: Style.marginL
   Layout.fillWidth: true
 
-  property var addMonitor
-  property var removeMonitor
+  function setBarEnabled(screenName, enabled) {
+    const monitors = Settings.data.bar.monitors;
+    Settings.data.bar.monitors = enabled ? BarMonitors.turnOn(monitors, screenName) : BarMonitors.turnOff(monitors, screenName, Quickshell.screens.map(screen => screen.name));
+  }
 
   NText {
     text: I18n.tr("panels.bar.monitors-desc-new")
@@ -41,10 +44,7 @@ ColumnLayout {
         const info = CompositorService.displayScales[screenName];
         return (info && info.scale) ? info.scale : 1.0;
       }
-      readonly property bool barEnabled: {
-        var monitors = Settings.data.bar.monitors || [];
-        return monitors.length === 0 || monitors.indexOf(screenName) !== -1;
-      }
+      readonly property bool barEnabled: BarService.isBarMonitor(screenName)
       readonly property bool hasOverride: Settings.hasScreenOverride(screenName)
 
       // Track if override is enabled (controls both visibility AND whether overrides are applied)
@@ -94,19 +94,13 @@ ColumnLayout {
           NToggle {
             Layout.fillWidth: true
             checked: monitorCard.barEnabled
-            onToggled: checked => {
-              if (checked) {
-                Settings.data.bar.monitors = root.addMonitor(Settings.data.bar.monitors, monitorCard.screenName);
-              } else {
-                Settings.data.bar.monitors = root.removeMonitor(Settings.data.bar.monitors, monitorCard.screenName);
-              }
-            }
+            onToggled: checked => root.setBarEnabled(monitorCard.screenName, checked)
           }
         }
 
         NDivider {
           Layout.fillWidth: true
-          visible: Settings.data.bar.monitors.includes(monitorCard.screenName)
+          visible: monitorCard.barEnabled
         }
 
         // Override section (only visible when bar is enabled)

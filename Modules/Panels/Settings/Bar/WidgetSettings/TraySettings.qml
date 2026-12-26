@@ -46,7 +46,9 @@ ColumnLayout {
     checked: root.valueDrawerEnabled
     onToggled: checked => {
       root.valueDrawerEnabled = checked;
-      saveSettings({drawerEnabled: root.valueDrawerEnabled});
+      saveSettings({
+                     drawerEnabled: root.valueDrawerEnabled
+                   });
     }
     defaultValue: widgetMetadata.drawerEnabled
   }
@@ -55,9 +57,11 @@ ColumnLayout {
     label: I18n.tr("bar.tray.chevron-color-label")
     description: I18n.tr("bar.tray.chevron-color-description")
     currentKey: root.valueChevronColor
-    onSelected: key => {
+    requestKey: key => {
       root.valueChevronColor = key;
-      saveSettings({chevronColor: root.valueChevronColor});
+      saveSettings({
+                     chevronColor: root.valueChevronColor
+                   });
     }
     visible: root.valueDrawerEnabled
     defaultValue: widgetMetadata.chevronColor
@@ -70,7 +74,9 @@ ColumnLayout {
     checked: root.valueColorizeIcons
     onToggled: checked => {
       root.valueColorizeIcons = checked;
-      saveSettings({colorizeIcons: root.valueColorizeIcons});
+      saveSettings({
+                     colorizeIcons: root.valueColorizeIcons
+                   });
     }
     defaultValue: widgetMetadata.colorizeIcons
   }
@@ -82,7 +88,9 @@ ColumnLayout {
     checked: root.valueHidePassive
     onToggled: checked => {
       root.valueHidePassive = checked;
-      saveSettings({hidePassive: root.valueHidePassive});
+      saveSettings({
+                     hidePassive: root.valueHidePassive
+                   });
     }
     defaultValue: widgetMetadata.hidePassive
   }
@@ -191,6 +199,8 @@ ColumnLayout {
       newBlacklist.push(blacklistModel.get(i).rule);
     }
 
-    saveSettings({blacklist: newBlacklist});
+    saveSettings({
+                   blacklist: newBlacklist
+                 });
   }
 }

@@ -21,6 +21,10 @@ RULES = r'''
     for (const [entry, path, suffix] of Examples.EXAMPLES)
       check("entry " + JSON.stringify(entry), EntryPath.parse(entry), path === undefined ? null : {path: path, suffix: suffix});
     check("a missing entry", EntryPath.parse(undefined), null);
+    for (const name of ["a.svg", "svg/a..b.svg", "mark #1? 100%25.svg", "mdi:home.svg", "/a.svg", "%2e%2e/a.svg"])
+      check("a literal name inside " + JSON.stringify(name), EntryPath.staysInside(name), true);
+    for (const name of ["", " ", "..", "../a.svg", "svg/../../a.svg", "svg/..", ".\n./a.svg", "a.svg\n", "a\u0000.svg", undefined, null, 7, ["a.svg"]])
+      check("not a literal name inside " + JSON.stringify(name), EntryPath.staysInside(name), false);
 
     check("a plain path stays as it is", EntryPath.fileUrl("/a/abc123:pack/1.0.0/Main.qml"), "file:///a/abc123:pack/1.0.0/Main.qml");
     check("URL characters in a name", EntryPath.fileUrl("/a%20/b?c#d.qml"), "file:///a%2520/b%3Fc%23d.qml");

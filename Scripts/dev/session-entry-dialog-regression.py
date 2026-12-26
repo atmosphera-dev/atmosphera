@@ -111,18 +111,36 @@ STEPS = r'''
       entryCheck("assigned-text-is-not-an-edit", "", "my-locker --now", "Ctrl+Alt+L");
       input.text = "typed";
       input.inputItem.textEdited();
+      return true;
+    },
+    () => entrySaved("command") === "typed",
+    () => {
+      const input = entryCommandInput();
       entryCheck("typing-saves-only-the-command", '{"command":"typed"}', "typed", "Ctrl+Alt+L");
       input.inputItem.textEdited();
       entryCheck("same-text-is-not-an-edit", "", "typed", "Ctrl+Alt+L");
       entryButton(input).clicked();
+      return true;
+    },
+    () => entrySaved("command") === "",
+    () => {
+      const input = entryCommandInput();
       entryCheck("clearing-saves-only-the-command", '{"command":""}', "", "Ctrl+Alt+L");
       input.text = "typed again";
       input.inputItem.textEdited();
       entryEdits = [];
       entryRecorder().keybindsChanged(["Ctrl+K"]);
+      return true;
+    },
+    () => entrySaved("keybind") === "Ctrl+K",
+    () => {
       entryCheck("recording-saves-only-the-shortcut", '{"keybind":"Ctrl+K"}', "typed again", "Ctrl+K");
       // The tab gives an enabled entry without a shortcut its number.
       entryRecorder().keybindsChanged([]);
+      return true;
+    },
+    () => entrySaved("keybind") === "1",
+    () => {
       entryCheck("clearing-the-shortcut-keeps-the-command", '{"keybind":""}', "typed again", "1");
       entryTab.active = false;
       return true;

@@ -11,6 +11,7 @@ This package provides:
 
 from .color import Color, rgb_to_hsl, hsl_to_rgb, adjust_surface
 from .hct import Hct, Cam16, TonalPalette, TemperatureCache, fix_if_disliked
+from .hook_receipts import HookReceipts
 from .material import MaterialScheme, SchemeContent, harmonize_color
 from .contrast import ensure_contrast, contrast_ratio, is_dark
 from .palette import extract_palette
@@ -48,6 +49,7 @@ __all__ = [
     # Theme
     "generate_theme",
     # Renderer
+    "HookReceipts",
     "TemplateRenderer",
     # Scheme
     "expand_predefined_scheme",

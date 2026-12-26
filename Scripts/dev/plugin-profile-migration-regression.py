@@ -30,6 +30,21 @@ REGISTRY_URL = 'https://github.com/atmosphera-dev/atmosphera-plugins'
 REGISTRY_HASH = '57e8d5'
 START_SECONDS = 15
 MARKER = 'OLD-COPY'
+KEYS_FILE = 'plugins-v5-keys.json'
+# Ends the shell when the migration runs this program on the matching path. Nothing but Quickshell is ended.
+KILL_AT = '''#!/bin/sh
+case "$*" in
+  %s)
+    shell=$PPID
+    until case "$(readlink "/proc/$shell/exe")" in */qs|*/quickshell|*/.quickshell-wrapped) ;; *) false ;; esac; do
+      shell=$(ps -o ppid= -p "$shell" | tr -d ' ')
+      [ "${shell:-1}" -gt 1 ] || exit 99
+    done
+    kill -KILL "$shell"
+    exit 1 ;;
+esac
+exec /usr/bin/%s "$@"
+'''
 SHIPPED_IDS = ['atmosphera-icons', 'builtin-wallpapers', 'demo-custom-lockscreen', 'local-disk']
 LEGACY_WALLPAPER = 'atmosphera-wallpapers'
 ERRORS = re.compile(r'ReferenceError|TypeError|Cannot assign to non-existent property|Component is not ready|'
@@ -151,12 +166,13 @@ def diff_dicts(got, want):
 
 
 class Ctx:
-    def __init__(self, shell, runtime, out, guest, release):
+    def __init__(self, shell, runtime, out, guest, release, older_registry):
         self.shell = shell
         self.runtime = runtime
         self.out = out
         self.guest = guest
         self.release = release
+        self.older_registry = older_registry
         self.shell_dir = str(shell)
         self.B = 'file://' + self.shell_dir + '/builtin/plugins'
         self.O = 'file://' + self.shell_dir + '/Plugins'
@@ -176,14 +192,19 @@ class Ctx:
         self.version = int(m.group(1))
 
 
-def cold_start(ctx, profile, name):
+def cold_start(ctx, profile, name, shell=None, programs=None):
+    """shell: another shell tree. programs: a directory of stand-ins, first on PATH."""
+    shell = shell or ctx.shell
     before = qs_pids()
     if before:
         raise SetupError('quickshell already running before %s: %s' % (name, before))
     cmd = ['timeout', '--kill-after=5s', str(START_SECONDS), 'dbus-run-session', '--',
-           'qs', '-p', str(ctx.shell / 'shell.qml')]
+           'qs', '-p', str(shell / 'shell.qml')]
     with TemporaryDirectory(prefix='p5-', dir=ctx.guest.runtime_base) as runtime:
-        r = subprocess.run(cmd, cwd=str(ctx.shell), env=shell_env(profile, ctx.guest, runtime), capture_output=True,
+        env = shell_env(profile, ctx.guest, runtime)
+        if programs:
+            env['PATH'] = '%s:%s' % (programs, env['PATH'])
+        r = subprocess.run(cmd, cwd=str(shell), env=env, capture_output=True,
                            timeout=START_SECONDS + 60)
     text = (r.stdout + r.stderr).decode('utf-8', 'replace')
     (ctx.out_dir / (name + '.log')).write_text(text)
@@ -556,6 +577,251 @@ def build_settings_refs(ctx, prof):
                   input_plugins=raw, extra=settings_extra)
 
 
+def pending_keys(ctx, prof):
+    path = prof / 'config' / KEYS_FILE
+    return json.loads(path.read_bytes()) if path.is_file() else None
+
+
+def moved_keys(ctx):
+    return {'builtin:' + i: ctx.H + ':' + i for i in ('atmosphera-icons', 'demo-custom-lockscreen')}
+
+
+def start_without_bar_save(ctx, prof, res):
+    """Start 1 of the settings fixture while bar.json can't be written: the keys move, one reference file doesn't."""
+    exp = build_settings_refs(ctx, prof)
+    bar = prof / 'config/settings/bar.json'
+    before = bar.read_bytes()
+    blocked = prof / 'blocked'
+    blocked.mkdir()
+    bar.rename(blocked / 'bar.json')
+    bar.symlink_to(blocked / 'bar.json')
+    blocked.chmod(0o555)
+    try:
+        start1 = cold_start(ctx, prof, 'start1')
+        snap1 = snapshot(ctx, prof, 'start1')
+    finally:
+        blocked.chmod(0o755)
+    check(res, 'start 1 ran the full %d s (exit 124)' % START_SECONDS, start1['rc'] == 124, 'exit %s' % start1['rc'])
+    check(res, 'start 1 could not save the bar', bar.read_bytes() == before, 'the fault did not hold')
+    kept = json.loads(snap1['small']['plugins.json'])
+    check(res, 'start 1 leaves the migration pending', kept.get('version') == 4, kept.get('version'))
+    check(res, 'start 1 moved the plugin keys', set(moved_keys(ctx).values()) <= set(kept['states']), sorted(kept['states']))
+    check(res, 'start 1 keeps the old-to-new keys', pending_keys(ctx, prof) == moved_keys(ctx), pending_keys(ctx, prof))
+    # That start already did and logged the file moves.
+    exp['log_has'] = common_log(ctx)
+    return exp
+
+
+def finish_start(ctx, prof, exp, res, number):
+    """A start that has to end with the whole migration done and nothing owed."""
+    name = 'start%d' % number
+    start = cold_start(ctx, prof, name)
+    snap = snapshot(ctx, prof, name)
+    check_first_start(ctx, exp, start, snap, res, 'start %d' % number)
+    check(res, 'start %d owes no references' % number, not (prof / 'config' / KEYS_FILE).exists(), 'key map still there')
+    return snap
+
+
+def run_unsaved_references(ctx, prof):
+    """Fixture 7: one settings file can't be written during the migration. The old-to-new keys must outlive
+    that start, and the next one must finish the rewrite."""
+    res = []
+    exp = start_without_bar_save(ctx, prof, res)
+    finish_start(ctx, prof, exp, res, 2)
+    return res
+
+
+def older_registry_start(ctx, prof, shell, res):
+    """Start 2: the released registry opens the unfinished profile and saves it as finished."""
+    target = shell / 'Services/Plugins/Registry.qml'
+    current = target.read_bytes()
+    target.write_bytes(ctx.older_registry)
+    try:
+        start = cold_start(ctx, prof, 'start2', shell=shell)
+        snap = snapshot(ctx, prof, 'start2')
+    finally:
+        target.write_bytes(current)
+    check(res, 'the older shell ran the full %d s (exit 124)' % START_SECONDS, start['rc'] == 124, 'exit %s' % start['rc'])
+    saved = json.loads(snap['small']['plugins.json'])
+    check(res, 'the older shell saved plugins.json as finished', saved.get('version') == 7, saved.get('version'))
+    check(res, 'the older shell leaves the old bar references',
+          b'plugin:builtin:atmosphera-icons' in snap['small']['settings/bar.json'], 'already rewritten')
+    return saved
+
+
+def run_downgrade(ctx, prof):
+    """Fixture 9: an older shell uses the unfinished profile before this one comes back."""
+    res = []
+    exp = start_without_bar_save(ctx, prof, res)
+    older_registry_start(ctx, prof, ctx.shell, res)
+    finish_start(ctx, prof, exp, res, 3)
+    return res
+
+
+def run_downgrade_elsewhere(ctx, prof):
+    """Fixture 10: the older shell is installed somewhere else, so it moves the built-in keys once more."""
+    res = []
+    start_without_bar_save(ctx, prof, res)
+    elsewhere = ctx.runtime / 'elsewhere'
+    shutil.copytree(ctx.shell, elsewhere, symlinks=True)
+    moved = short_hash('file://%s/builtin/plugins' % elsewhere)
+    states = older_registry_start(ctx, prof, elsewhere, res)['states']
+    check(res, 'the older shell moved the keys again',
+          moved + ':atmosphera-icons' in states and ctx.H + ':atmosphera-icons' not in states, sorted(states))
+    # One reference names the key in between: this shell saved it, the older one didn't.
+    write_section(prof / 'config', 'controlCenter', {'shortcuts': {
+        'left': [{'id': 'plugin:%s:demo-custom-lockscreen' % ctx.H}], 'right': []}})
+    start3 = cold_start(ctx, prof, 'start3')
+    snap3 = snapshot(ctx, prof, 'start3')
+    check(res, 'start 3 ran the full %d s (exit 124)' % START_SECONDS, start3['rc'] == 124, 'exit %s' % start3['rc'])
+    shortcuts = json.loads(snap3['small']['settings/controlCenter.json'])['shortcuts']['left']
+    check(res, 'start 3 follows the key in between',
+          shortcuts == [{'id': 'plugin:%s:demo-custom-lockscreen' % moved}], shortcuts)
+    bar = json.loads(snap3['small']['settings/bar.json'])
+    check(res, 'start 3 bar placement leads to the plugin that is there', bar['widgets']['left'] == [
+        {'id': 'plugin:%s:demo-custom-lockscreen' % moved, 'instanceSettings': {'tint': 'warm'}, 'customTag': 'keep-me'},
+        {'id': 'Clock'}], bar['widgets']['left'])
+    check(res, 'start 3 screen override leads to the plugin that is there',
+          bar['screenOverrides'][0]['widgets']['left'] == [{'id': 'plugin:%s:atmosphera-icons' % moved}], bar['screenOverrides'])
+    check(res, 'start 3 owes no references', pending_keys(ctx, prof) is None, pending_keys(ctx, prof))
+    return res
+
+
+def killed_start(ctx, prof, program, pattern, res):
+    """Start 1 ends without warning when the migration reaches this program call."""
+    stand_ins = prof / 'bin'
+    stand_ins.mkdir()
+    (stand_ins / program).write_text(KILL_AT % (pattern, program))
+    (stand_ins / program).chmod(0o755)
+    start = cold_start(ctx, prof, 'start1', programs=stand_ins)
+    snapshot(ctx, prof, 'start1')
+    check(res, 'start 1 was killed on the way', start['rc'] != 124, 'exit %s' % start['rc'])
+    check(res, 'start 1 left the key map', pending_keys(ctx, prof) == moved_keys(ctx), pending_keys(ctx, prof))
+    shutil.rmtree(prof / 'config/backups', ignore_errors=True)
+
+
+def run_killed_after_keys(ctx, prof):
+    """Fixture 11: killed once the key map is on disk, before any key moved."""
+    res = []
+    exp = build_settings_refs(ctx, prof)
+    # The directory is synced last, after the file has its name.
+    killed_start(ctx, prof, 'sync', '*/config', res)
+    check(res, 'start 1 did not touch plugins.json',
+          (prof / 'config/plugins.json').read_bytes() == exp['input_plugins'], 'changed')
+    check(res, 'start 1 moved no folder', (prof / 'config/plugins' / DEMO_OLD).is_dir(), 'old folder gone')
+    finish_start(ctx, prof, exp, res, 2)
+    return res
+
+
+def run_killed_before_removal(ctx, prof):
+    """Fixture 12: killed once the settings are saved, before the key map goes. Then the same with everything
+    else already finished."""
+    res = []
+    exp = build_settings_refs(ctx, prof)
+    killed_start(ctx, prof, 'rm', '*' + KEYS_FILE, res)
+    check(res, 'start 1 saved the references first',
+          b'builtin:' not in (prof / 'config/settings/bar.json').read_bytes(), 'old keys in bar.json')
+    snap2 = finish_start(ctx, prof, exp, res, 2)
+    write_json(prof / 'config' / KEYS_FILE, moved_keys(ctx))
+    exp['log_has'] = common_log(ctx)
+    snap3 = finish_start(ctx, prof, exp, res, 3)
+    changed = sorted(k for k in set(snap2['small']) | set(snap3['small'])
+                     if snap2['small'].get(k) != snap3['small'].get(k))
+    check(res, 'repeating a finished rewrite changes no file', not changed, changed)
+    return res
+
+
+def run_unwritable_keys(ctx, prof):
+    """Fixture 13: the key map can't be written, so no key may move."""
+    res = []
+    exp = build_settings_refs(ctx, prof)
+    settings = {p: p.read_bytes() for p in (prof / 'config/settings').glob('*.json')}
+    obstacle = prof / 'config' / (KEYS_FILE + '.new')
+    obstacle.mkdir()
+    start1 = cold_start(ctx, prof, 'start1')
+    snap1 = snapshot(ctx, prof, 'start1')
+    check(res, 'start 1 ran the full %d s (exit 124)' % START_SECONDS, start1['rc'] == 124, 'exit %s' % start1['rc'])
+    check(res, 'start 1 reports it', 'could not keep the old keys' in start1['log'], 'not logged')
+    kept = json.loads(snap1['small']['plugins.json'])
+    check(res, 'start 1 leaves the plugin keys and the version',
+          kept['version'] == 4 and set(moved_keys(ctx)) <= set(kept['states'])
+          and not set(moved_keys(ctx).values()) & set(kept['states']), kept)
+    check(res, 'start 1 leaves the old folder', (prof / 'config/plugins' / DEMO_OLD).is_dir(), 'gone')
+    changed = [p.name for p, data in settings.items() if b'builtin:' in data and b'builtin:' not in p.read_bytes()]
+    check(res, 'start 1 leaves the references', not changed, changed)
+    obstacle.rmdir()
+    shutil.rmtree(prof / 'config/backups')
+    # The registry was saved in between, so the new backup is of that file.
+    exp['input_plugins'] = (prof / 'config/plugins.json').read_bytes()
+    finish_start(ctx, prof, exp, res, 2)
+    return res
+
+
+def run_unusable_keys(ctx, prof):
+    """Fixture 14: a key map file that holds no map, or can't be read, is reported and kept."""
+    res = []
+    report = 'ignoring an unreadable or invalid key map'
+    exp = build_settings_refs(ctx, prof)
+    broken = b'{"builtin:demo-custom-lockscreen": "aa'
+    path = prof / 'config' / KEYS_FILE
+    path.write_bytes(broken)
+    exp['log_has'] = exp['log_has'] + [report]
+    snap1 = finish_start(ctx, prof, exp, res, 1)
+    kept = [p.read_bytes() for p in path.parent.glob(KEYS_FILE + '.invalid-*')]
+    check(res, 'start 1 kept the broken file beside its own', kept == [broken], kept)
+    valid = json.dumps(moved_keys(ctx)).encode()
+    for number, data, mode in ((2, broken, 0o644), (3, valid, 0o000)):
+        path.write_bytes(data)
+        path.chmod(mode)
+        start = cold_start(ctx, prof, 'start%d' % number)
+        path.chmod(0o644)
+        snap = snapshot(ctx, prof, 'start%d' % number)
+        check(res, 'start %d ran the full %d s (exit 124)' % (number, START_SECONDS), start['rc'] == 124, 'exit %s' % start['rc'])
+        check(res, 'start %d reports it' % number, report in start['log'], 'not logged')
+        check(res, 'start %d keeps the file' % number, path.read_bytes() == data, 'changed')
+        check(res, 'start %d loads the plugins' % number, common_log(ctx)[0] in start['log'], 'not loaded')
+        check(res, 'start %d changes nothing else' % number, snap['small'] == snap1['small'], 'files changed')
+    return res
+
+
+def run_gone_plugin(ctx, prof):
+    """Fixture 15: a pending old key whose plugin is gone. Its placement stays; the others are rewritten."""
+    res = []
+    exp = build_settings_refs(ctx, prof)
+    finish_start(ctx, prof, exp, res, 1)
+    write_json(prof / 'config' / KEYS_FILE, {**moved_keys(ctx), 'builtin:gone': ctx.H + ':gone'})
+    left = [{'id': 'plugin:builtin:gone'}, {'id': 'plugin:builtin:atmosphera-icons'}]
+    write_section(prof / 'config', 'bar', {'widgets': {'left': left, 'center': [], 'right': []}})
+    start2 = cold_start(ctx, prof, 'start2')
+    snap2 = snapshot(ctx, prof, 'start2')
+    check(res, 'start 2 ran the full %d s (exit 124)' % START_SECONDS, start2['rc'] == 124, 'exit %s' % start2['rc'])
+    got = json.loads(snap2['small']['settings/bar.json'])['widgets']['left']
+    check(res, 'start 2 rewrites only what leads somewhere',
+          got == [left[0], {'id': 'plugin:%s:atmosphera-icons' % ctx.H}], got)
+    check(res, 'start 2 names the key it left', 'a placement still names builtin:gone' in start2['log'], 'not logged')
+    check(res, 'start 2 owes no references', pending_keys(ctx, prof) is None, pending_keys(ctx, prof))
+    return res
+
+
+def run_unsaved_registry(ctx, prof):
+    """Fixture 8: everything was migrated, but the last write of plugins.json never landed. Repeating the
+    migration must change nothing else."""
+    res = []
+    exp = build_settings_refs(ctx, prof)
+    start1 = cold_start(ctx, prof, 'start1')
+    snap1 = snapshot(ctx, prof, 'start1')
+    check_first_start(ctx, exp, start1, snap1, res, 'start 1')
+    (prof / 'config/plugins.json').write_bytes(exp['input_plugins'])
+    shutil.rmtree(prof / 'config/backups')
+    start2 = cold_start(ctx, prof, 'start2')
+    snap2 = snapshot(ctx, prof, 'start2')
+    check_first_start(ctx, exp, start2, snap2, res, 'start 2')
+    changed = sorted(k for k in set(snap1['small']) | set(snap2['small'])
+                     if snap1['small'].get(k) != snap2['small'].get(k))
+    check(res, 'the repeated migration ends with the same files', not changed, changed)
+    return res
+
+
 def build_fresh(ctx, prof):
     """Fixtures 5 and 6: no profile; seed all four shipped built-ins at the current version."""
     ctx.reg_trees = {}
@@ -599,6 +865,155 @@ def run_fresh_content_refresh(ctx, prof):
     return res
 
 
+def owned_files(root):
+    """rel path -> (mode, content or link target) of everything under root, root included."""
+    if not root.is_dir():
+        return None
+    return {p.relative_to(root).as_posix(): (oct(p.lstat().st_mode),
+            os.readlink(p) if p.is_symlink() else p.read_bytes() if p.is_file() else None)
+            for p in [root, *root.rglob('*')]}
+
+
+def put_data(folder):
+    data = folder / 'data'
+    (data / 'sub dir').mkdir(parents=True)
+    (data / 'sub dir' / "caf\u00e9 'one'.txt").write_text('kept\n')
+    (data / 'sub dir').chmod(0o750)
+    (data / 'secret').write_text('token\n')
+    (data / 'secret').chmod(0o600)
+    (data / 'latest').symlink_to('secret')
+    # A payload file of the same name is not this one.
+    (data / 'manifest.json').write_text('{"mine": true}\n')
+    data.chmod(0o700)
+    return owned_files(data)
+
+
+def put_version_store(folder, active=True):
+    """Give a flat plugin folder the layout of the install store."""
+    version = json.loads((folder / 'manifest.json').read_bytes())['version']
+    payload = folder.with_name('payload')
+    folder.rename(payload)
+    folder.mkdir()
+    if active:
+        (payload / 'Obsolete.qml').write_text('import QtQuick\nItem {}\n')
+        payload.rename(folder / version)
+    else:
+        shutil.rmtree(payload)
+    write_json(folder / '.versions.json', dict(active=version if active else None, previous=None, activationId=1))
+
+
+def build_owned_data(ctx, prof):
+    exp = build_settings_refs(ctx, prof)
+    old = prof / 'config/plugins' / DEMO_OLD
+    settings = (old / 'settings.json').read_bytes()
+    (old / 'settings.json').unlink()
+    put_version_store(old)
+    (old / 'settings.json').write_bytes(settings)
+    return exp, put_data(old), put_data(prof / 'config/plugins/builtin:atmosphera-icons')
+
+
+def check_owned_data(ctx, prof, demo, icons, res, tag):
+    plugins = prof / 'config/plugins'
+    for name, want, extra in (('demo-custom-lockscreen', demo, {'settings.json'}), ('atmosphera-icons', icons, set())):
+        folder = plugins / (ctx.H + ':' + name)
+        got = owned_files(folder / 'data')
+        check(res, '%s %s has its data, names and modes' % (tag, name), got == want, got)
+        names = {p.name for p in folder.iterdir()}
+        version = json.loads(ctx.shipped_manifest[name])['version']
+        check(res, '%s %s has nothing else' % (tag, name), names == {version, '.versions.json', 'data'} | extra, names)
+    left = sorted(p.name for p in plugins.iterdir() if p.name.startswith(('.flat-', '.migrat')))
+    check(res, tag + ' leaves no working folder', not left, left)
+
+
+def run_plugin_data(ctx, prof):
+    """Fixture 16: what a plugin stored itself moves with its key, also when the move is repeated."""
+    res = []
+    exp, demo, icons = build_owned_data(ctx, prof)
+    finish_start(ctx, prof, exp, res, 1)
+    check_owned_data(ctx, prof, demo, icons, res, 'start 1')
+    backup = next((prof / 'config/backups').glob('plugins-v5-*'))
+    check(res, 'the backup has the data too', owned_files(backup / 'plugins' / DEMO_OLD / 'data') == demo, 'differs')
+    (prof / 'config/plugins.json').write_bytes(exp['input_plugins'])
+    shutil.rmtree(prof / 'config/backups')
+    finish_start(ctx, prof, exp, res, 2)
+    check_owned_data(ctx, prof, demo, icons, res, 'start 2')
+    return res
+
+
+def run_failed_data_copy(ctx, prof):
+    """Fixture 17: the data can't be copied, so its folder stays where it is."""
+    res = []
+    exp, demo, icons = build_owned_data(ctx, prof)
+    stand_ins = prof / 'bin'
+    stand_ins.mkdir()
+    (stand_ins / 'cp').write_text('#!/bin/sh\ncase "$*" in *demo-custom-lockscreen/data*.migrating-*) exit 1 ;; esac\n'
+                                  'exec /usr/bin/cp "$@"\n')
+    (stand_ins / 'cp').chmod(0o755)
+    start1 = cold_start(ctx, prof, 'start1', programs=stand_ins)
+    snap1 = snapshot(ctx, prof, 'start1')
+    check(res, 'start 1 ran the full %d s (exit 124)' % START_SECONDS, start1['rc'] == 124, 'exit %s' % start1['rc'])
+    check(res, 'start 1 reports the failed move', 'file moves failed' in start1['log'], 'not logged')
+    check(res, 'start 1 leaves the migration pending', json.loads(snap1['small']['plugins.json'])['version'] == 4, 'finished')
+    old = prof / 'config/plugins' / DEMO_OLD
+    check(res, 'start 1 keeps the old folder and its data', owned_files(old / 'data') == demo, 'changed')
+    check(res, 'start 1 made no new folder', not (old.parent / (ctx.H + ':demo-custom-lockscreen')).exists(), 'there')
+    shutil.rmtree(prof / 'config/backups')
+    exp['input_plugins'] = (prof / 'config/plugins.json').read_bytes()
+    finish_start(ctx, prof, exp, res, 2)
+    check_owned_data(ctx, prof, demo, icons, res, 'start 2')
+    return res
+
+
+def run_uninstalled(ctx, prof):
+    """Fixture 18: both plugins are marked as uninstalled. One has no folder and gets a new one; the other
+    was really uninstalled and stays so."""
+    res = []
+    build_settings_refs(ctx, prof)
+    plugins = prof / 'config/plugins'
+    icons_old, icons_new = 'builtin:atmosphera-icons', ctx.H + ':atmosphera-icons'
+    shutil.rmtree(plugins / DEMO_OLD)
+    put_version_store(plugins / icons_old, active=False)
+    profile = json.loads((prof / 'config/plugins.json').read_bytes())
+    for key in (DEMO_OLD, icons_old):
+        profile['states'][key]['uninstalled'] = True
+    write_json(prof / 'config/plugins.json', profile)
+    start1 = cold_start(ctx, prof, 'start1')
+    snap1 = snapshot(ctx, prof, 'start1')
+    check(res, 'start 1 ran the full %d s (exit 124)' % START_SECONDS, start1['rc'] == 124, 'exit %s' % start1['rc'])
+    saved = json.loads(snap1['small']['plugins.json'])
+    demo_new = ctx.H + ':demo-custom-lockscreen'
+    check(res, 'start 1 finished the migration', saved['version'] == ctx.version and pending_keys(ctx, prof) is None, saved)
+    check(res, 'the recreated plugin is installed', saved['states'][demo_new] == {'enabled': True, 'sourceUrl': ctx.B}
+          and tree_of(installed_payload(plugins / demo_new)) == ctx.shipped_tree['demo-custom-lockscreen'], saved['states'])
+    check(res, 'the removed plugin stays removed', saved['states'][icons_new].get('uninstalled') is True
+          and [p.name for p in (plugins / icons_new).iterdir()] == ['.versions.json']
+          and not (plugins / icons_old).exists(), saved['states'])
+    bar = json.loads(snap1['small']['settings/bar.json'])
+    check(res, 'the recreated plugin keeps its placement', bar['widgets']['left'][0]['id'] == 'plugin:' + demo_new, bar['widgets'])
+    check(res, 'the lock screen follows it', json.loads(snap1['small']['settings/general.json'])['lockScreenPlugin'] == demo_new,
+          'old key')
+    check(res, 'the placement of the removed plugin is left alone',
+          bar['screenOverrides'][0]['widgets']['left'] == [{'id': 'plugin:' + icons_old}], bar['screenOverrides'])
+    return res
+
+
+CUSTOM_RUNS = {
+    '6-content-refresh': run_fresh_content_refresh,
+    '7-unsaved-references': run_unsaved_references,
+    '8-unsaved-registry': run_unsaved_registry,
+    '9-downgrade': run_downgrade,
+    '10-downgrade-elsewhere': run_downgrade_elsewhere,
+    '11-killed-after-keys': run_killed_after_keys,
+    '12-killed-before-removal': run_killed_before_removal,
+    '13-unwritable-keys': run_unwritable_keys,
+    '14-unusable-keys': run_unusable_keys,
+    '15-gone-plugin': run_gone_plugin,
+    '16-plugin-data': run_plugin_data,
+    '17-failed-data-copy': run_failed_data_copy,
+    '18-uninstalled': run_uninstalled,
+}
+
+
 def build_fixtures():
     return [
         ('1-user-shaped-v4', build_user_shaped),
@@ -606,8 +1021,7 @@ def build_fixtures():
         ('3-duplicate', build_duplicate),
         ('4-settings-references', build_settings_refs),
         ('5-fresh', build_fresh),
-        ('6-content-refresh', None),
-    ]
+    ] + [(name, None) for name in CUSTOM_RUNS]
 
 
 def main():
@@ -615,8 +1029,12 @@ def main():
     ap.add_argument('--source', type=Path, required=True)
     ap.add_argument('--output', type=Path, required=True)
     ap.add_argument('--release', type=Path, required=True)
+    ap.add_argument('--older-registry', type=Path, required=True,
+                    help='Services/Plugins/Registry.qml of e440de9a5, which knows no key map file')
+    ap.add_argument('--start-seconds', type=int, default=START_SECONDS, help='how long each start runs; more on a busy guest')
     profile_argument(ap)
     a = ap.parse_args()
+    globals()['START_SECONDS'] = a.start_seconds
     guest = activate_profile(a.guest_profile)
     guest.prepare_roots()
     source = a.source.resolve()
@@ -628,6 +1046,9 @@ def main():
         raise SetupError('source must be a shell tree and output must be separate')
     if (release / 'VERSION').read_text().strip() != '0.14.0':
         raise SetupError('expected the v0.14.0 release fixture')
+    older_registry = a.older_registry.read_bytes()
+    if KEYS_FILE.encode() in older_registry or b'readonly property int currentVersion: 7' not in older_registry:
+        raise SetupError('expected a version 7 registry from before the key map file')
     runtime = guest.work_base / ('plugin-profile-' + output.name)
     if output.exists() or runtime.exists():
         raise SetupError('output or runtime for %s already exists' % output.name)
@@ -640,14 +1061,14 @@ def main():
     shutil.copytree(source, shell, symlinks=True, ignore=shutil.ignore_patterns('.git', '.a-tmp', '.envrc'))
     owner = probe_owner_path(shell)
     owner.write_text(inject_probe(owner.read_text(), CATALOG_PROBE))
-    ctx = Ctx(shell.resolve(), runtime, output, guest, release)
+    ctx = Ctx(shell.resolve(), runtime, output, guest, release, older_registry)
     results = {}
     for name, build in build_fixtures():
         res = []
         try:
-            if name.startswith('6-'):
+            if name in CUSTOM_RUNS:
                 setup_profile(ctx, name)
-                res = run_fresh_content_refresh(ctx, ctx.runtime_profile)
+                res = CUSTOM_RUNS[name](ctx, ctx.runtime_profile)
             else:
                 setup_profile(ctx, name)
                 res = run_layout_fixture(ctx, name, build)

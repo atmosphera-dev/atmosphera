@@ -137,7 +137,7 @@ ColumnLayout {
       description: I18n.tr("panels.dock.appearance-indicator-color-description")
       currentKey: Settings.data.dock.indicatorColor || "primary"
       defaultValue: Settings.getDefaultValue("dock.indicatorColor")
-      onSelected: key => Settings.data.dock.indicatorColor = key
+      requestKey: key => Settings.data.dock.indicatorColor = key
     }
 
     NValueSlider {
@@ -430,7 +430,7 @@ ColumnLayout {
       label: I18n.tr("common.select-icon-color")
       currentKey: Settings.data.dock.launcherIconColor
       defaultValue: Settings.getDefaultValue("dock.launcherIconColor")
-      onSelected: key => Settings.data.dock.launcherIconColor = key
+      requestKey: key => Settings.data.dock.launcherIconColor = key
     }
   }
 }

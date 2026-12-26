@@ -79,7 +79,7 @@ ColumnLayout {
 
   NColorChoice {
     currentKey: valueClockColor
-    onSelected: key => {
+    requestKey: key => {
       valueClockColor = key;
       saveSettings({
                      clockColor: valueClockColor

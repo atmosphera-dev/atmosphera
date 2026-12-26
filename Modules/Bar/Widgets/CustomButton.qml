@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
+import "../../../Helpers" as Helpers
 import qs.Commons
 import qs.Modules.Bar.Extras
 import qs.Modules.Panels.Settings
@@ -335,12 +336,15 @@ Item {
     onTriggered: root.runTextCommand()
   }
 
-  // Restart exited text stream commands after a delay
+  // A changed command replaces the run that the change interrupted. The wait lets
+  // the user finish typing it.
   Timer {
-    id: restartTimer
+    id: rerunTimer
     interval: 1000
-    running: (!isVerticalBar || currentMaxTextLength > 0) && textStream && !textProc.running
-    onTriggered: root.runTextCommand()
+    onTriggered: {
+      if (refreshTimer.running)
+        root.runTextCommand();
+    }
   }
 
   // Timer for scrolling text display
@@ -394,27 +398,62 @@ Item {
     }
   }
 
-  SplitParser {
-    id: textStdoutSplit
-    onRead: line => root.parseDynamicContent(line)
-  }
-
-  StdioCollector {
-    id: textStdoutCollect
-    onStreamFinished: () => root.parseDynamicContent(this.text)
-  }
-
-  Process {
+  Helpers.CommandProcess {
     id: textProc
-    stdout: textStream ? textStdoutSplit : textStdoutCollect
-    stderr: StdioCollector {}
-    onExited: exitCode => {
-      if (textStream) {
-        Logger.w("CustomButton", `Streaming text command exited (code: ${exitCode}), restarting...`);
-        return;
+    leavesJobs: true
+    stdout: StdioCollector {
+      onStreamFinished: {
+        if (!textProc.retired)
+          root.parseDynamicContent(text);
       }
     }
+    stderr: StdioCollector {}
   }
+
+  Helpers.KeptCommand {
+    id: streamProc
+    wanted: (!root.isVerticalBar || root.currentMaxTextLength > 0) && root.textStream
+    script: root.textCommand
+    shellOption: "-lc"
+    stdout: SplitParser {
+      onRead: line => {
+        if (!streamProc.retired)
+          root.parseDynamicContent(line);
+      }
+    }
+    stderr: SplitParser {
+      splitMarker: ""
+    }
+    onExited: exitCode => {
+      if (!retired)
+        Logger.w("CustomButton", `Streaming text command exited (code: ${exitCode}), restarting...`);
+    }
+  }
+
+  function clearDynamicContent() {
+    _scrollState.originalText = "";
+    _dynamicText = "";
+    _dynamicIcon = "";
+    _dynamicTooltip = "";
+    _dynamicColor = "";
+    _dynamicIconColor = "";
+    _dynamicTextColor = "";
+    _scrollState.needsScrolling = false;
+    _scrollState.phase = 0;
+    _scrollState.phaseCounter = 0;
+  }
+
+  // What is shown belongs to the command that printed it.
+  function replaceTextCommand() {
+    const interrupted = textProc.running && !textProc.retired;
+    textProc.retire();
+    if (textStream || textCommand.trim() === "")
+      clearDynamicContent();
+    if (interrupted || rerunTimer.running)
+      rerunTimer.restart();
+  }
+  onTextCommandChanged: replaceTextCommand()
+  onTextStreamChanged: replaceTextCommand()
 
   function parseDynamicContent(content) {
     var contentStr = String(content || "").trim();
@@ -453,16 +492,7 @@ Item {
         const resolvedTextColor = resolveColor(legacyColor, textColorKey);
 
         if (checkCollapse(text)) {
-          _scrollState.originalText = "";
-          _dynamicText = "";
-          _dynamicIcon = "";
-          _dynamicTooltip = "";
-          _dynamicColor = "";
-          _dynamicIconColor = "";
-          _dynamicTextColor = "";
-          _scrollState.needsScrolling = false;
-          _scrollState.phase = 0;
-          _scrollState.phaseCounter = 0;
+          clearDynamicContent();
           return;
         }
 
@@ -492,16 +522,7 @@ Item {
     }
 
     if (checkCollapse(contentStr)) {
-      _scrollState.originalText = "";
-      _dynamicText = "";
-      _dynamicIcon = "";
-      _dynamicTooltip = "";
-      _dynamicColor = "";
-      _dynamicIconColor = "";
-      _dynamicTextColor = "";
-      _scrollState.needsScrolling = false;
-      _scrollState.phase = 0;
-      _scrollState.phaseCounter = 0;
+      clearDynamicContent();
       return;
     }
 
@@ -601,10 +622,7 @@ Item {
   function runTextCommand() {
     if (!textCommand || textCommand.length === 0)
       return;
-    if (textProc.running)
-      return;
-    textProc.command = ["sh", "-lc", textCommand];
-    textProc.running = true;
+    textProc.launch(["sh", "-lc", textCommand]);
   }
 
   function wheeled(delta) {

@@ -294,67 +294,29 @@ Singleton {
     Qt.callLater(root._startNextB64);
   }
 
-  // Text watcher - stores to cliphist and triggers content capture
-  Process {
-    id: watchText
-    stdout: StdioCollector {}
-    onExited: exitCode => {
-      if (root.autoWatch && root.watchersStarted && Settings.data.appLauncher.clipboardWatchTextCommand.trim() !== "") {
-        watchTextRestartTimer.restart();
-      }
+  // Both watchers store what is copied in cliphist. Nothing reads what they print.
+  component ClipboardWatcher: Helpers.KeptCommand {
+    startsAtOnce: true
+    stdout: SplitParser {
+      splitMarker: ""
     }
   }
-
-  Timer {
-    id: watchTextRestartTimer
-    interval: 1000
-    repeat: false
-    onTriggered: {
-      if (root.autoWatch && root.watchersStarted)
-        watchText.running = true;
-    }
+  ClipboardWatcher {
+    wanted: root.autoWatch && root.watchersStarted
+    script: Settings.data.appLauncher.clipboardWatchTextCommand
   }
-
-  // Image watcher
-  Process {
-    id: watchImage
-    stdout: StdioCollector {}
-    onExited: exitCode => {
-      if (root.autoWatch && root.watchersStarted && Settings.data.appLauncher.clipboardWatchImageCommand.trim() !== "") {
-        watchImageRestartTimer.restart();
-      }
-    }
-  }
-
-  Timer {
-    id: watchImageRestartTimer
-    interval: 1000
-    repeat: false
-    onTriggered: {
-      if (root.autoWatch && root.watchersStarted)
-        watchImage.running = true;
-    }
+  ClipboardWatcher {
+    wanted: root.autoWatch && root.watchersStarted
+    script: Settings.data.appLauncher.clipboardWatchImageCommand
   }
 
   function startWatchers() {
     if (!root.active || !autoWatch || watchersStarted || !root.cliphistAvailable)
       return;
     watchersStarted = true;
-
-    // Text watcher
-    watchText.command = ["sh", "-c", Settings.data.appLauncher.clipboardWatchTextCommand];
-    watchText.running = true;
-
-    // Image watcher
-    watchImage.command = ["sh", "-c", Settings.data.appLauncher.clipboardWatchImageCommand];
-    watchImage.running = true;
   }
 
   function stopWatchers() {
-    if (!watchersStarted)
-      return;
-    watchText.running = false;
-    watchImage.running = false;
     watchersStarted = false;
   }
 

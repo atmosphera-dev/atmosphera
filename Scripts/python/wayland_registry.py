@@ -1,5 +1,6 @@
 """Read the current libwayland-client registry without binding any globals."""
 import ctypes as C
+import sys
 
 
 def globals_snapshot():
@@ -50,3 +51,22 @@ def globals_snapshot():
         if registry:
             lib.wl_proxy_destroy(registry)
         lib.wl_display_disconnect(display)
+
+
+def advertises(interface, version=1):
+    """Whether the compositor offers this interface, at this version or newer."""
+    globals_ = globals_snapshot()
+    return globals_ is not None and any(
+        name == interface and offered >= version for name, offered in globals_.values())
+
+
+def exit_status(supported, missing):
+    """Run one check for a caller that only reads the exit status, and say why it failed."""
+    try:
+        ok = supported()
+    except (OSError, AttributeError) as error:
+        print(str(error), file=sys.stderr)
+        ok = False
+    if not ok:
+        print(missing, file=sys.stderr)
+    return 0 if ok else 1

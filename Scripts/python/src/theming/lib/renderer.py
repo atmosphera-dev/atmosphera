@@ -21,6 +21,7 @@ Supports:
 
 import json
 import re
+import subprocess
 import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -33,6 +34,7 @@ except ImportError:
 
 from .color import Color, find_closest_color
 from .hct import Hct
+from .hook_receipts import HookReceipts, ReceiptsError
 
 
 # --- Node Types for the template AST ---
@@ -174,7 +176,7 @@ class TemplateRenderer:
     # Regex for expression tags: {{ ... }}
     _EXPR_RE = re.compile(r"\{\{([^}\n]+?)\}\}")
 
-    def __init__(self, theme_data: dict[str, dict[str, str]], verbose: bool = True, default_mode: str = "dark", image_path: Optional[str] = None, scheme_type: str = "content"):
+    def __init__(self, theme_data: dict[str, dict[str, str]], verbose: bool = True, default_mode: str = "dark", image_path: Optional[str] = None, scheme_type: str = "content", hook_receipts: Optional[HookReceipts] = None):
         self.theme_data = theme_data
         self.closest_color = ""
         self.verbose = verbose
@@ -183,11 +185,15 @@ class TemplateRenderer:
         self.scheme_type = scheme_type
         self._current_file: Optional[str] = None
         self._error_count = 0
+        # Everything that went wrong so far; _error_count starts again with each template.
+        self.failures = 0
+        self.hook_receipts = hook_receipts or HookReceipts()
         self._colors_map: Optional[dict[str, dict[str, str]]] = None
 
     def _log_error(self, message: str, line_hint: str = ""):
         """Log an error to stderr."""
         self._error_count += 1
+        self.failures += 1
         prefix = f"[{self._current_file}] " if self._current_file else ""
         hint = f" near '{line_hint}'" if line_hint else ""
         print(f"Template error: {prefix}{message}{hint}", file=sys.stderr)
@@ -1011,6 +1017,9 @@ class TemplateRenderer:
     def render_file(self, input_path: Path, output_path: Path) -> Tuple[bool, bool]:
         """Render a template file to an output path.
 
+        An output that changes loses its hook receipts first. If that can't be saved
+        it stays as it is, so that the next run starts over.
+
         Returns (success, wrote) where wrote is False if the file was skipped because
         content was already identical (avoids mtime bumps and app reloads).
         """
@@ -1034,6 +1043,7 @@ class TemplateRenderer:
                     except OSError:
                         pass
                 if not skip_write:
+                    self.hook_receipts.revoke(out)
                     out.write_text(rendered_text)
                     wrote = True
                 success = True
@@ -1041,6 +1051,8 @@ class TemplateRenderer:
             self._log_error(f"Template file not found: {input_path}")
         except PermissionError:
             self._log_error(f"Permission denied: {output_path}")
+        except ReceiptsError as e:
+            self._log_error(str(e))
         except Exception as e:
             self._log_error(f"Unexpected error: {e}")
         finally:
@@ -1172,10 +1184,80 @@ class TemplateRenderer:
         current = Path.home() / ".config" / "kitty" / "current-theme.conf"
         return not current.is_file()
 
+    def run_hook(self, name: str, kind: str, command: str) -> bool:
+        """Run a template's hook. A hook that fails is reported like a template that fails."""
+        self._current_file = name
+        try:
+            command = self.render(command)
+            rendered = not self._error_count
+            code = subprocess.run(command, shell=True, check=False).returncode
+            if code:
+                self._log_error(f"{kind} ended with exit code {code}")
+            return rendered and not code
+        except Exception as e:
+            self._log_error(f"{kind} could not run: {e}")
+            return False
+        finally:
+            self._current_file = None
+
+    def process_template(self, name: str, template: dict[str, Any]):
+        """Render one configured template and run the hooks it needs."""
+        input_path = template.get("input_path")
+        output_path = template.get("output_path")
+
+        if not input_path or not output_path:
+            print(f"Warning: Template '{name}' missing input_path or output_path", file=sys.stderr)
+            return
+
+        # Handle closest_color if configured (matugen-compatible)
+        # Reset for each template to avoid state pollution between templates
+        self.closest_color = ""
+        colors_to_compare = template.get("colors_to_compare")
+        compare_to = template.get("compare_to")
+
+        if colors_to_compare and compare_to:
+            rendered_compare_to = self.render(compare_to)
+            self.closest_color = find_closest_color(rendered_compare_to, colors_to_compare)
+
+        pre_hook = template.get("pre_hook")
+        post_hook = template.get("post_hook")
+        out_path = Path(output_path).expanduser()
+        ok, wrote = self.render_file(Path(input_path).expanduser(), out_path)
+        hooks = [pre_hook, post_hook]
+        if not ok or not any(hooks):
+            return
+
+        # Hooks are skipped when the rendered file is unchanged (avoids mtime noise),
+        # unless they have not succeeded for it yet.
+        # Kitty setups often use `include ./current-theme.conf` pointing at the live
+        # theme; that file is created in the post_hook. If atmosphera.conf is unchanged
+        # (e.g. wallpaper palette tweak that doesn't affect terminal colors), the hook
+        # never ran and current-theme.conf never appears — while predefined schemes
+        # usually change bytes so hooks always run. Force hooks when that include is missing.
+        # Nano renders a seed. Its separate, idempotent hook repairs the
+        # live nanorc even when that seed did not need to be rewritten.
+        owed = wrote or self.hook_receipts.owes(out_path, name, hooks)
+        force_hooks = name.startswith("nano_") or (
+            name == "kitty" and self._kitty_needs_current_theme_link(out_path)
+        )
+        if not owed and not force_hooks:
+            return
+
+        # Until all of them have succeeded, no earlier success may let them be skipped.
+        self.hook_receipts.drop(out_path, name)
+        succeeded = True
+        # Execute pre_hook only when the template output was regenerated
+        if owed and pre_hook:
+            succeeded = self.run_hook(name, "pre_hook", pre_hook)
+        if post_hook:
+            succeeded = self.run_hook(name, "post_hook", post_hook) and succeeded
+        if succeeded:
+            self.hook_receipts.add(out_path, name, hooks)
+
     def process_config_file(self, config_path: Path):
-        """Process Matugen TOML configuration file."""
+        """Process Matugen TOML configuration file. Problems are counted in self.failures."""
         if not tomllib:
-            print("Error: tomllib module not available (requires Python 3.11+)", file=sys.stderr)
+            self._log_error("tomllib module not available (requires Python 3.11+)")
             return
 
         try:
@@ -1188,66 +1270,16 @@ class TemplateRenderer:
             if custom_colors:
                 self._apply_custom_colors(custom_colors)
 
-            templates = data.get("templates", {})
-            for name, template in templates.items():
-                input_path = template.get("input_path")
-                output_path = template.get("output_path")
-
-                if not input_path or not output_path:
-                    print(f"Warning: Template '{name}' missing input_path or output_path", file=sys.stderr)
-                    continue
-
-                # Handle closest_color if configured (matugen-compatible)
-                # Reset for each template to avoid state pollution between templates
-                self.closest_color = ""
-                colors_to_compare = template.get("colors_to_compare")
-                compare_to = template.get("compare_to")
-
-                if colors_to_compare and compare_to:
-                    rendered_compare_to = self.render(compare_to)
-                    self.closest_color = find_closest_color(rendered_compare_to, colors_to_compare)
-
-                ok, wrote = self.render_file(Path(input_path).expanduser(), Path(output_path).expanduser())
-                if not ok:
-                    continue
-
-                out_path = Path(output_path).expanduser()
-                # Hooks are skipped when the rendered file is unchanged (avoids mtime noise).
-                # Kitty setups often use `include ./current-theme.conf` pointing at the live
-                # theme; that file is created in the post_hook. If atmosphera.conf is unchanged
-                # (e.g. wallpaper palette tweak that doesn't affect terminal colors), the hook
-                # never ran and current-theme.conf never appears — while predefined schemes
-                # usually change bytes so hooks always run. Force hooks when that include is missing.
-                # Nano renders a seed. Its separate, idempotent hook repairs the
-                # live nanorc even when that seed did not need to be rewritten.
-                force_hooks = name.startswith("nano_") or (
-                    name == "kitty" and self._kitty_needs_current_theme_link(out_path)
-                )
-                if not wrote and not force_hooks:
-                    continue
-
-                # Execute pre_hook only when the template output was regenerated
-                if wrote:
-                    pre_hook = template.get("pre_hook")
-                    if pre_hook:
-                        import subprocess
-                        pre_hook = self.render(pre_hook)
-                        try:
-                            subprocess.run(pre_hook, shell=True, check=False)
-                        except Exception as e:
-                            print(f"Error running pre_hook for {name}: {e}", file=sys.stderr)
-
-                # Execute post_hook if specified
-                post_hook = template.get("post_hook")
-                if post_hook:
-                    import subprocess
-                    post_hook = self.render(post_hook)
-                    try:
-                        subprocess.run(post_hook, shell=True, check=False)
-                    except Exception as e:
-                        print(f"Error running post_hook for {name}: {e}", file=sys.stderr)
-
+            templates = data.get("templates", {}).items()
         except FileNotFoundError:
-            print(f"Error: Config file not found: {config_path}", file=sys.stderr)
+            self._log_error(f"Config file not found: {config_path}")
+            return
         except Exception as e:
-            print(f"Error processing config file {config_path}: {e}", file=sys.stderr)
+            self._log_error(f"Could not process config file {config_path}: {e}")
+            return
+
+        for name, template in templates:
+            try:
+                self.process_template(name, template)
+            except Exception as e:
+                self._log_error(f"Could not process template '{name}': {e}")

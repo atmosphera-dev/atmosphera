@@ -29,6 +29,8 @@ ShellRoot {
   property var soap: null
   property var debug: null
   property var decayTimer: null
+  property int decayFirings: 0
+  property int firingsBefore: 0
   property var retirementTimer: null
   property var retiredContext: null
   property var retiredGame: null
@@ -40,12 +42,12 @@ ShellRoot {
   property var expected: ({})
   FileView {
     id: manifest
-    path: Settings.configDir + "plugins/tamagotchi/manifest.json"
+    path: Quickshell.env("PHA_PLUGIN_DIRECTORY") + "/manifest.json"
     blockLoading: true
   }
   FileView {
     id: dictionary
-    path: Settings.configDir + "plugins/tamagotchi/i18n/en.json"
+    path: Quickshell.env("PHA_PLUGIN_DIRECTORY") + "/i18n/en.json"
     blockLoading: true
   }
   Process {
@@ -389,6 +391,7 @@ ShellRoot {
       game.cleanliness = 36;
       game.save();
       game.sleep();
+      firingsBefore = decayFirings;
       decayTimer.restart();
       phase = "timer-wait";
     } else if (phase === "timer-wait" && game.energy !== 47) {
@@ -400,7 +403,11 @@ ShellRoot {
               cleanliness: 35,
               energy: game.energy
             }, "actual thirty-second timer");
-      console.log("GAME_TIMER_ELAPSED " + (Date.now() - since));
+      console.log("GAME_TIMER " + JSON.stringify({
+                                                   firedBefore: firingsBefore,
+                                                   fired: decayFirings,
+                                                   elapsedMs: Date.now() - since
+                                                 }));
       save("timer-probe");
     } else if (phase === "timer-probe") {
       probe("timer", "retire-start");
@@ -438,6 +445,13 @@ ShellRoot {
       phase = "done";
       console.log("GAME_LIFETIME: PASS");
       Qt.exit(0);
+    }
+  }
+  // Only listens: the game's own timer decides when it decays.
+  Connections {
+    target: root.decayTimer
+    function onTriggered() {
+      root.decayFirings++;
     }
   }
   Connections {

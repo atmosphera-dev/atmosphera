@@ -14,19 +14,6 @@ ColumnLayout {
   property var feedback: null
   spacing: 0
 
-  // Helper functions to update arrays immutably
-  function addMonitor(list, name) {
-    const arr = (list || []).slice();
-    if (!arr.includes(name))
-      arr.push(name);
-    return arr;
-  }
-  function removeMonitor(list, name) {
-    return (list || []).filter(function (n) {
-      return n !== name;
-    });
-  }
-
   // Signal functions for widgets sub-tab (global widgets only).
   // These intentionally edit Settings.data.bar.widgets (global defaults),
   // not per-screen overrides. Per-screen editing is handled by MonitorWidgetsConfig.qml.
@@ -217,9 +204,15 @@ ColumnLayout {
   Connections {
     target: Settings.data.bar
     function onPositionChanged() {
-      if (Settings.data.bar.position === "none" && (tabView.currentIndex === 1 || tabView.currentIndex === 2))
-        tabView.currentIndex = 0;
+      root.activeIndex = root.availableIndex(root.activeIndex);
     }
+  }
+
+  property int activeIndex: 0
+
+  // Widgets and behavior can't be opened while the bar is off.
+  function availableIndex(index) {
+    return Settings.data.bar.position === "none" && (index === 1 || index === 2) ? 0 : index;
   }
 
   NTabBar {
@@ -228,7 +221,12 @@ ColumnLayout {
     Layout.fillWidth: true
     Layout.bottomMargin: Style.marginM
     distributeEvenly: true
-    currentIndex: tabView.currentIndex
+    currentIndex: root.activeIndex
+    requestIndexChange: (index, options) => {
+      const available = root.availableIndex(index);
+      tabView.prepareIndex(available, options);
+      root.activeIndex = available;
+    }
 
     NTabButton {
       text: I18n.tr("common.appearance")
@@ -261,11 +259,7 @@ ColumnLayout {
 
   NTabView {
     id: tabView
-    currentIndex: {
-      if (Settings.data.bar.position === "none" && (subTabBar.currentIndex === 1 || subTabBar.currentIndex === 2))
-        return 0;
-      return subTabBar.currentIndex;
-    }
+    currentIndex: root.activeIndex
 
     AppearanceSubTab {
       feedback: root.feedback
@@ -287,8 +281,6 @@ ColumnLayout {
     BehaviorSubTab {}
     MonitorsSubTab {
       feedback: root.feedback
-      addMonitor: root.addMonitor
-      removeMonitor: root.removeMonitor
     }
   }
 

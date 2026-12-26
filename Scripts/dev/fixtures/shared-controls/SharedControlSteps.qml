@@ -37,6 +37,25 @@ Item {
     input.mouseClick(item, x ?? item.width / 2, y ?? item.height / 2, Qt.LeftButton, Qt.NoModifier, 0);
   }
 
+  function press(item, x, y) {
+    input.mousePress(item, x ?? item.width / 2, y ?? item.height / 2, Qt.LeftButton, Qt.NoModifier, 0);
+  }
+
+  function release(item, x, y) {
+    input.mouseRelease(item, x ?? item.width / 2, y ?? item.height / 2, Qt.LeftButton, Qt.NoModifier, 0);
+  }
+
+  // Picks the item up at x, y and drops it further down, or up when the way is negative.
+  function drag(item, x, y, way) {
+    // Fixed coordinates: the item moves along with the pointer
+    const window = item.Window.contentItem;
+    const start = item.mapToItem(window, x, y);
+    press(window, start.x, start.y);
+    for (const part of [0.5, 1])
+      input.mouseMove(window, start.x, start.y + way * part, 0, Qt.LeftButton, Qt.NoModifier);
+    release(window, start.x, start.y + way);
+  }
+
   // Every descendant that matches, depth first.
   function all(item, matches) {
     let found = [];

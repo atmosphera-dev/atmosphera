@@ -38,8 +38,11 @@ QtObject {
     if (result && result.refreshState === "stale") {
       var revisions = Object.create(null);
       var inputs = Object.create(null);
+      // Newer field input can supersede one replayed field, not its siblings.
       for (var key of Object.keys(_revisions))
-        if (editor.publishPreview(key, _inputs[key], _revisions[key])) {
+        if (editor.publishPreview({
+                                    [key]: _inputs[key]
+                                  }, _revisions)) {
           revisions[key] = _revisions[key];
           inputs[key] = _inputs[key];
         }
@@ -90,28 +93,20 @@ QtObject {
           for (var key of Object.keys(edits))
             if (editor.fields.indexOf(key) === -1)
               return false;
-          var revisions = Object.assign(Object.create(null), root._revisions);
-          var inputs = Object.assign(Object.create(null), root._inputs);
-          function publish(key) {
-            var revision = editor.publishPreview(key, edits[key]);
-            if (!revision)
-              return false;
-            revisions[key] = revision;
-            inputs[key] = edits[key];
-            return true;
+          var published = null;
+          function publish() {
+            published = editor.publishPreview(edits);
+            return published !== null;
           }
           // The selected capability still owns field validation and dirty state,
           // but it uses the same publisher as the standalone preview and replay.
           if (typeof writeFields === "function") {
             if (writeFields(edits, publish) !== true)
               return false;
-          } else {
-            for (var key of Object.keys(edits))
-              if (!publish(key))
-                return false;
-          }
-          root._inputs = inputs;
-          root._revisions = revisions;
+          } else if (!publish())
+            return false;
+          root._inputs = Object.assign(Object.create(null), root._inputs, edits);
+          root._revisions = Object.assign(Object.create(null), root._revisions, published);
           return true;
         } catch (error) {
           return false;

@@ -10,6 +10,7 @@ from service_fixture import probe, service_fixture, singleton
 
 WIDGET = 'Modules/Bar/Widgets/CustomButton.qml'
 SERVICE = 'Services/Control/CustomButtonIPCService.qml'
+COMMAND_GROUP = 'Scripts/python/command-group.py'
 SETTINGS = '''property QtObject data: QtObject {
   property QtObject bar: QtObject { property var widgets: (%s) }
 }
@@ -146,7 +147,7 @@ class CustomButtonIpc(unittest.TestCase):
         layout = json.loads(fixture.screens.read_text())
         layout['screens'].append(dict(layout['screens'][0], name='TEST-2', x=800))
         fixture.screens.write_text(json.dumps(layout))
-        fixture.copy(WIDGET, SERVICE)
+        fixture.copy(WIDGET, SERVICE, COMMAND_GROUP)
         fixture.write('Commons/Settings.qml', singleton(SETTINGS % json.dumps(dict(left=rows, center=[], right=[]))))
         fixture.write('Services/UI/BarWidgetRegistry.qml', singleton(REGISTRY))
         fixture.write('Modules/Bar/Extras/BarPill.qml', PILL)

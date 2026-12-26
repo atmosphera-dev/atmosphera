@@ -77,7 +77,10 @@ function policy(path, address) {
             '["controlCenter","shortcuts","left"]': "shortcuts-left",
             '["controlCenter","shortcuts","right"]': "shortcuts-right",
             '["bar","screenOverrides"]': "bar-screens",
-            '["desktopWidgets","monitorWidgets"]': "desktop-monitors"
+            '["desktopWidgets","monitorWidgets"]': "desktop-monitors",
+            '["controlCenter","cards"]': "control-center-cards",
+            '["calendar","cards"]': "calendar-cards",
+            '["sessionMenu","powerOptions"]': "session-actions"
         };
         return own(fixed, key) || "";
     }

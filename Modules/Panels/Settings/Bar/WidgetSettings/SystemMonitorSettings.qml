@@ -52,7 +52,9 @@ ColumnLayout {
     checked: valueCompactMode
     onToggled: checked => {
       valueCompactMode = checked;
-      saveSettings({compactMode: valueCompactMode});
+      saveSettings({
+                     compactMode: valueCompactMode
+                   });
     }
     defaultValue: widgetMetadata.compactMode
   }
@@ -60,18 +62,22 @@ ColumnLayout {
   NColorChoice {
     label: I18n.tr("common.select-icon-color")
     currentKey: valueIconColor
-    onSelected: key => {
+    requestKey: key => {
       valueIconColor = key;
-      saveSettings({iconColor: valueIconColor});
+      saveSettings({
+                     iconColor: valueIconColor
+                   });
     }
     defaultValue: widgetMetadata.iconColor
   }
 
   NColorChoice {
     currentKey: valueTextColor
-    onSelected: key => {
+    requestKey: key => {
       valueTextColor = key;
-      saveSettings({textColor: valueTextColor});
+      saveSettings({
+                     textColor: valueTextColor
+                   });
     }
     visible: !valueCompactMode
     defaultValue: widgetMetadata.textColor
@@ -84,7 +90,9 @@ ColumnLayout {
     checked: valueUseMonospaceFont
     onToggled: checked => {
       valueUseMonospaceFont = checked;
-      saveSettings({useMonospaceFont: valueUseMonospaceFont});
+      saveSettings({
+                     useMonospaceFont: valueUseMonospaceFont
+                   });
     }
     visible: !valueCompactMode
     defaultValue: widgetMetadata.useMonospaceFont
@@ -97,7 +105,9 @@ ColumnLayout {
     checked: valueUsePadding && !isVerticalBar && valueUseMonospaceFont
     onToggled: checked => {
       valueUsePadding = checked;
-      saveSettings({usePadding: valueUsePadding});
+      saveSettings({
+                     usePadding: valueUsePadding
+                   });
     }
     visible: !valueCompactMode
     enabled: !isVerticalBar && valueUseMonospaceFont
@@ -116,7 +126,9 @@ ColumnLayout {
     checked: valueShowCpuUsage
     onToggled: checked => {
       valueShowCpuUsage = checked;
-      saveSettings({showCpuUsage: valueShowCpuUsage});
+      saveSettings({
+                     showCpuUsage: valueShowCpuUsage
+                   });
     }
     defaultValue: widgetMetadata.showCpuUsage
   }
@@ -129,7 +141,9 @@ ColumnLayout {
     checked: valueShowCpuCores
     onToggled: checked => {
       valueShowCpuCores = checked;
-      saveSettings({showCpuCores: valueShowCpuCores});
+      saveSettings({
+                     showCpuCores: valueShowCpuCores
+                   });
     }
     visible: valueCompactMode
   }
@@ -142,7 +156,9 @@ ColumnLayout {
     checked: valueShowCpuFreq
     onToggled: checked => {
       valueShowCpuFreq = checked;
-      saveSettings({showCpuFreq: valueShowCpuFreq});
+      saveSettings({
+                     showCpuFreq: valueShowCpuFreq
+                   });
     }
     defaultValue: widgetMetadata.showCpuFreq
   }
@@ -155,7 +171,9 @@ ColumnLayout {
     checked: valueShowCpuTemp
     onToggled: checked => {
       valueShowCpuTemp = checked;
-      saveSettings({showCpuTemp: valueShowCpuTemp});
+      saveSettings({
+                     showCpuTemp: valueShowCpuTemp
+                   });
     }
     defaultValue: widgetMetadata.showCpuTemp
   }
@@ -168,7 +186,9 @@ ColumnLayout {
     checked: valueShowLoadAverage
     onToggled: checked => {
       valueShowLoadAverage = checked;
-      saveSettings({showLoadAverage: valueShowLoadAverage});
+      saveSettings({
+                     showLoadAverage: valueShowLoadAverage
+                   });
     }
     defaultValue: widgetMetadata.showLoadAverage
   }
@@ -181,7 +201,9 @@ ColumnLayout {
     checked: valueShowGpuTemp
     onToggled: checked => {
       valueShowGpuTemp = checked;
-      saveSettings({showGpuTemp: valueShowGpuTemp});
+      saveSettings({
+                     showGpuTemp: valueShowGpuTemp
+                   });
     }
     visible: SystemStatService.gpuAvailable
     defaultValue: widgetMetadata.showGpuTemp
@@ -195,7 +217,9 @@ ColumnLayout {
     checked: valueShowMemoryUsage
     onToggled: checked => {
       valueShowMemoryUsage = checked;
-      saveSettings({showMemoryUsage: valueShowMemoryUsage});
+      saveSettings({
+                     showMemoryUsage: valueShowMemoryUsage
+                   });
     }
     defaultValue: widgetMetadata.showMemoryUsage
   }
@@ -208,7 +232,9 @@ ColumnLayout {
     checked: valueShowMemoryAsPercent
     onToggled: checked => {
       valueShowMemoryAsPercent = checked;
-      saveSettings({showMemoryAsPercent: valueShowMemoryAsPercent});
+      saveSettings({
+                     showMemoryAsPercent: valueShowMemoryAsPercent
+                   });
     }
     visible: valueShowMemoryUsage
     defaultValue: widgetMetadata.showMemoryAsPercent
@@ -222,7 +248,9 @@ ColumnLayout {
     checked: valueShowSwapUsage
     onToggled: checked => {
       valueShowSwapUsage = checked;
-      saveSettings({showSwapUsage: valueShowSwapUsage});
+      saveSettings({
+                     showSwapUsage: valueShowSwapUsage
+                   });
     }
     defaultValue: widgetMetadata.showSwapUsage
   }
@@ -235,7 +263,9 @@ ColumnLayout {
     checked: valueShowNetworkStats
     onToggled: checked => {
       valueShowNetworkStats = checked;
-      saveSettings({showNetworkStats: valueShowNetworkStats});
+      saveSettings({
+                     showNetworkStats: valueShowNetworkStats
+                   });
     }
     defaultValue: widgetMetadata.showNetworkStats
   }
@@ -252,7 +282,9 @@ ColumnLayout {
     checked: valueShowDiskUsage
     onToggled: checked => {
       valueShowDiskUsage = checked;
-      saveSettings({showDiskUsage: valueShowDiskUsage});
+      saveSettings({
+                     showDiskUsage: valueShowDiskUsage
+                   });
     }
     defaultValue: widgetMetadata.showDiskUsage
   }
@@ -265,7 +297,9 @@ ColumnLayout {
     checked: valueShowDiskUsageAsPercent
     onToggled: checked => {
       valueShowDiskUsageAsPercent = checked;
-      saveSettings({showDiskUsageAsPercent: valueShowDiskUsageAsPercent});
+      saveSettings({
+                     showDiskUsageAsPercent: valueShowDiskUsageAsPercent
+                   });
     }
     defaultValue: widgetMetadata.showDiskUsageAsPercent
   }
@@ -278,7 +312,9 @@ ColumnLayout {
     checked: valueShowDiskAvailable
     onToggled: checked => {
       valueShowDiskAvailable = checked;
-      saveSettings({showDiskAvailable: valueShowDiskAvailable});
+      saveSettings({
+                     showDiskAvailable: valueShowDiskAvailable
+                   });
     }
     defaultValue: widgetMetadata.showDiskAvailable
   }
@@ -298,7 +334,9 @@ ColumnLayout {
       currentKey: valueDiskPath
       onSelected: key => {
       valueDiskPath = key;
-      saveSettings({diskPath: valueDiskPath});
+      saveSettings({
+      diskPath: valueDiskPath
+    });
     }
       defaultValue: widgetMetadata.diskPath
     }

@@ -119,13 +119,28 @@ def packages(directory):
     return dict(aurDependencies=dependencies, nixDecoder=decoder[0])
 
 
+def vocabulary_problems(observed, declared):
+    """What keeps a cohort's case IDs from being exactly the reviewed ones, each once; empty if nothing does."""
+    problems = []
+    for name, ids in (('declared', declared), ('observed', observed)):
+        if not isinstance(ids, list) or not ids or not all(isinstance(case, str) and case for case in ids):
+            return [f'malformed {name} case IDs']
+        repeated = sorted({case for case in ids if ids.count(case) > 1})
+        if repeated:
+            problems.append(f'duplicate {name} case IDs {repeated}')
+    for name, ids in (('missing', set(declared) - set(observed)), ('unexpected', set(observed) - set(declared))):
+        if ids:
+            problems.append(f'{name} case IDs {sorted(ids)}')
+    return problems
+
+
 def inspect(directory, contract, expected, lane):
     report = load(directory / 'result.json')
     require(report['inputs'] == expected, 'Mixed/stale input trees: ' + str(directory))
     require(report['state'] == 'complete' and report['qtWebp'] == lane, 'Incomplete/wrong lane: ' + str(directory))
     rows = report['cases']
-    require(len(rows) == len({r['id'] for r in rows}) and {r['id'] for r in rows} == set(contract),
-            'Missing or unexpected case IDs: ' + str(directory))
+    problems = vocabulary_problems([row.get('id') for row in rows], contract)
+    require(not problems, '; '.join(problems) + ': ' + str(directory))
     require(all(row['result'] == 'PASS' for row in rows), 'Nonpassing required case: ' + str(directory))
     if report['case'] == 'packaging':
         return dict(path=str(directory), case=report['case'], qtWebp=lane, checks=len(rows),

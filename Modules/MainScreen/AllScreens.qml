@@ -22,13 +22,7 @@ Variants {
         return false;
       }
 
-      let shouldLoad = true;
-      if (!Settings.data.general.allowPanelsOnScreenWithoutBar) {
-        // Check if bar is configured for this screen
-        var monitors = Settings.data.bar.monitors || [];
-        shouldLoad = monitors.length === 0 || monitors.includes(modelData?.name);
-      }
-
+      const shouldLoad = PanelService.keepsPanels(modelData);
       if (shouldLoad) {
         Logger.d("AllScreens", "Screen activated: ", modelData?.name);
       }
@@ -150,8 +144,7 @@ Variants {
           return false;
 
         // Check if bar is configured for this screen
-        var monitors = Settings.data.bar.monitors || [];
-        return monitors.length === 0 || monitors.includes(modelData?.name);
+        return BarService.isBarMonitor(modelData?.name ?? "");
       }
       asynchronous: false
 

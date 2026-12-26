@@ -22,6 +22,19 @@ native=importlib.util.module_from_spec(spec);spec.loader.exec_module(native);run
 SCENARIOS=('auto-typed','auto-hot','auto-restart','auto-retire','screensaver-policy','screensaver-probe','screensaver-retire','screensaver-config','python-children')
 
 
+def run_environment(values,case,run):
+    """The environment of one endpoint run: values, and whose requests they are, whatever the caller's environment says."""
+    return dict(values,PHA_NIRI_CASE=str(case),PHA_NIRI_RUN=run)
+
+
+def run_requests(case,run):
+    """The endpoint requests since requests.jsonl was last emptied. All of them must belong to run."""
+    rows=[json.loads(line) for line in (case/'requests.jsonl').read_text().splitlines()]
+    foreign=[row for row in rows if row.get('run')!=run]
+    if foreign:raise RuntimeError(f'endpoint requests of another run than {run}: {foreign}')
+    return rows
+
+
 def absent(rows):
     for _ in range(150):
         live=[]
@@ -39,7 +52,8 @@ def python_children(args,case,out):
     endpoint=case/'bin/niri';endpoint.write_text(native.ENDPOINT.replace("if name=='niri':", "if name=='niri':\n (b/'child-started').touch()\n while not (b/'release-child').exists():time.sleep(.02)"));endpoint.chmod(0o755)
     for kind in ('query','action','stream'):
         (case/'requests.jsonl').write_text('');(case/'child-started').unlink(missing_ok=True)
-        env=dict(os.environ,PHA_NIRI_CASE=str(case),PATH=str(case/'bin')+':'+os.environ['PATH'])
+        identity='python-children-'+kind
+        env=run_environment(dict(os.environ,PATH=str(case/'bin')+':'+os.environ['PATH']),case,identity)
         with (out/(kind+'.log')).open('w') as log, FixtureResources() as resources:
             process=resources.spawn([sys.executable,'-B','-c',entry,str(script),kind],env=env,stdout=log,stderr=subprocess.STDOUT)
             deadline=time.monotonic()+8
@@ -47,14 +61,17 @@ def python_children(args,case,out):
                 assert process.poll() is None,'Python parent exited before held child'
                 time.sleep(.02)
             assert (case/'child-started').exists(),'held actual script child'
-            rows=[json.loads(line) for line in (case/'requests.jsonl').read_text().splitlines()]
+            rows=run_requests(case,identity)
             assert len(rows)==1 and rows[0]['endpoint']=='niri',rows
             # Model Process::~Process's direct SIGKILL, not group cleanup.
             process.kill();assert process.wait(timeout=5)==-signal.SIGKILL
-            absent(rows);outcomes.append(dict(kind=kind,children=rows,allIdentitiesAbsent=True))
+            absent(rows);outcomes.append(dict(kind=kind,run=identity,children=rows,allIdentitiesAbsent=True))
+    # This owner is gone before the endpoint could start, so the run must stay without requests.
+    (case/'requests.jsonl').write_text('');env=run_environment(env,case,'python-children-race')
     with (out/'race.log').open('w') as log:
         result=subprocess.run([sys.executable,'-B',str(script),'--owned-niri-child','1','-j','windows'],env=env,stdout=log,stderr=subprocess.STDOUT,timeout=5)
     assert result.returncode!=0 and 'owner already retired' in (out/'race.log').read_text()
+    assert not run_requests(case,'python-children-race'),'endpoint started for a retired owner'
     runner.write_json(out/'python-children.json',dict(status='PASS',cases=outcomes,raceRefusedBeforeExec=True))
     return [row for item in outcomes for row in item['children']]
 
@@ -84,11 +101,11 @@ def main():
             if args.scenario in ('screensaver-probe','screensaver-retire'):(case/'hold-probe').touch()
             if args.scenario=='screensaver-config':(case/'hold-config').touch()
             install=case/'install';shutil.copytree(args.source,install,copy_function=link_or_copy,ignore=shutil.ignore_patterns('.git','.envrc','__pycache__'))
-            text=runner.run_fixture(profile,install,case,out,args.source/'Scripts/dev/fixtures/plugin-settings-niri-lifetime.qml',extra_env=dict(PHA_NIRI_CASE=str(case),PHA_NIRI_SCENARIO=args.scenario,HOME=str(case/'home'),XDG_CONFIG_HOME=str(case/'external-config'),PATH=str(case/'bin')+':'+os.environ['PATH']),extra_lint=tuple(sorted((case/'config/plugins'/plugin).glob('*.qml'))),timeout=60)
+            text=runner.run_fixture(profile,install,case,out,args.source/'Scripts/dev/fixtures/plugin-settings-niri-lifetime.qml',extra_env=run_environment(dict(PHA_NIRI_SCENARIO=args.scenario,HOME=str(case/'home'),XDG_CONFIG_HOME=str(case/'external-config'),PATH=str(case/'bin')+':'+os.environ['PATH']),case,args.scenario),extra_lint=tuple(sorted((case/'config/plugins'/plugin).glob('*.qml'))),timeout=60)
             assert 'NIRI_LIFETIME: PASS '+args.scenario in text
             assert not any(word in text for word in ('TypeError:','ReferenceError:','SyntaxError:','Binding loop detected')),text
             observed=json.loads(text.split('NIRI_LIFETIME_RESULT ')[1].splitlines()[0]);runner.write_json(out/'observed.json',observed)
-            rows=[json.loads(line) for line in (case/'requests.jsonl').read_text().splitlines()]
+            rows=run_requests(case,args.scenario);assert rows,'no endpoint was asked'
             starts=[row['argv'] for row in rows if row['endpoint']=='python3' and row['argv'] and row['argv'][0].endswith('/auto-tile.py')]
             if args.scenario=='auto-typed':
                 argv=starts[-1];assert argv[argv.index('--max-visible')+1]==str(observed['expectedMax']) and argv[argv.index('--max-events')+1]==str(observed['expectedEvents']) and float(argv[argv.index('--debounce')+1])==observed['expectedDebounce']/1000 and '--no-only-at-max' in argv and '--workspace-config' in argv
@@ -106,7 +123,7 @@ def main():
                 if args.scenario=='screensaver-config':assert 'FRAME_RATE="48"' in content and observed['idle'][0]['timeout']==900,'latest serialized config wins'
             absent(rows)
             shutil.copy2(case/'requests.jsonl',out/'requests.jsonl');runner.remove_completed_installs(case,out)
-        stage_receipt(out/'result.json',dict(status='PASS',scenario=args.scenario,endpointRows=len(rows),allEndpointIdentitiesAbsent=True,physicalProof=False,completeGroupAcceptance=False))
+        stage_receipt(out/'result.json',dict(status='PASS',scenario=args.scenario,runs=sorted({row['run'] for row in rows}),endpointRows=len(rows),allEndpointIdentitiesAbsent=True,physicalProof=False,completeGroupAcceptance=False))
         print('NIRI_LIFETIME: PASS '+args.scenario)
 
 

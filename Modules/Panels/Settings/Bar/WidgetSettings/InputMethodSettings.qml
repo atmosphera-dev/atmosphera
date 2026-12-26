@@ -45,7 +45,9 @@ ColumnLayout {
     currentKey: valueDisplayMode
     onSelected: key => {
       valueDisplayMode = key;
-      saveSettings({displayMode: valueDisplayMode});
+      saveSettings({
+                     displayMode: valueDisplayMode
+                   });
     }
     defaultValue: widgetMetadata.displayMode
   }
@@ -56,7 +58,9 @@ ColumnLayout {
     checked: valueShowIcon
     onToggled: checked => {
       valueShowIcon = checked;
-      saveSettings({showIcon: valueShowIcon});
+      saveSettings({
+                     showIcon: valueShowIcon
+                   });
     }
     defaultValue: widgetMetadata.showIcon
   }
@@ -64,18 +68,22 @@ ColumnLayout {
   NColorChoice {
     label: I18n.tr("common.select-icon-color")
     currentKey: valueIconColor
-    onSelected: key => {
+    requestKey: key => {
       valueIconColor = key;
-      saveSettings({iconColor: valueIconColor});
+      saveSettings({
+                     iconColor: valueIconColor
+                   });
     }
     defaultValue: widgetMetadata.iconColor
   }
 
   NColorChoice {
     currentKey: valueTextColor
-    onSelected: key => {
+    requestKey: key => {
       valueTextColor = key;
-      saveSettings({textColor: valueTextColor});
+      saveSettings({
+                     textColor: valueTextColor
+                   });
     }
     defaultValue: widgetMetadata.textColor
   }

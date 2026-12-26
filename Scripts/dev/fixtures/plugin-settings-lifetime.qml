@@ -104,8 +104,8 @@ Component {
     function unsetField(key) {
       return editor.unsetField(key);
     }
-    function publishPreview(key, value, revision) {
-      return editor.publishPreview(key, value, revision);
+    function publishPreview(edits, revisions) {
+      return editor.publishPreview(edits, revisions);
     }
     function previewScope() {
       return editor.previewScope();

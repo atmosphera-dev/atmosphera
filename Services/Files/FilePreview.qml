@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import "../../Helpers/CommandGroup.js" as CommandGroup
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import "FileBrowserState.js" as State
 import "FilePdfProbe.js" as PdfProbe
@@ -25,9 +26,19 @@ Scope {
   property bool _pdfDetectionDone: false
   property int _generation: 0
   property var _loaded: null
+  property var _worker: null
+
+  // The reader of the previous file may be stuck on it.
+  function _endWorker() {
+    var worker = _worker;
+    _worker = null;
+    if (worker)
+      OwnedProcess.stop(worker);
+  }
 
   function _load() {
     var generation = ++_generation;
+    _endWorker();
     // Consume the input snapshot, not sibling derived bindings: QML does not
     // promise that path/kind bindings update before onItemChanged runs.
     var nextPath = item ? item.path : "";
@@ -43,9 +54,11 @@ Scope {
       return;
     }
     _status = "loading";
-    OwnedProcess.run(root, ["timeout", "5", "python3", "-B", Quickshell.shellDir + "/Scripts/python/src/filechooser/preview-text.py", nextPath], null, function (result) {
+    var reader = ["timeout", "5", "python3", "-B", Quickshell.shellDir + "/Scripts/python/src/filechooser/preview-text.py", nextPath];
+    _worker = OwnedProcess.runGroup(root, CommandGroup.command(Quickshell.shellDir, "end", reader), function (result) {
       if (generation !== root._generation)
         return;
+      root._worker = null;
       try {
         var content = JSON.parse(result.stdout);
         if (!result.success || !content.ok || typeof content.text !== "string")

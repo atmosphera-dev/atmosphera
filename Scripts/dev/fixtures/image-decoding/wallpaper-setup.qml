@@ -110,7 +110,9 @@ ShellRoot {
         return;
       var image = setup ? root.find(setup, item => "imagePath" in item && item.width > 300) : null;
       var presented = setup && setup.previewState === "ready" && setup.previewCachedPath !== "" && image && image.status === Image.Ready;
-      var failed = setup && setup.previewState === "unavailable" && image && image.status === Image.Ready;
+      // The warning's icon is an image of its own, presented after the failure.
+      var warning = setup ? root.find(setup, item => item.objectName === "wallpaperPreviewWarning") : null;
+      var failed = setup && setup.previewState === "unavailable" && image && image.status === Image.Ready && warning?.maskImage?.imageState === "ready";
       if (root.phase === 0 && presented) {
         root.phase = 1;
         root.snapshot("before", function () {

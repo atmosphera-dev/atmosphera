@@ -20,6 +20,47 @@ def module(name, path):
     return value
 
 
+# Reports the power of a battery; held-battery, and BAT0 on request, answer only when released.
+ENDPOINT = '''#!/usr/bin/python3
+import fcntl,json,os,sys,time
+from pathlib import Path
+case=Path(os.environ['PHA_BATTERY_CASE'])
+start=(Path('/proc')/str(os.getpid())/'stat').read_text().split(') ',1)[1].split()[19]
+with (case/'requests.jsonl').open('a') as stream:
+ fcntl.flock(stream,fcntl.LOCK_EX); stream.write(json.dumps(dict(argv=sys.argv[1:],pid=os.getpid(),start=start))+'\\n')
+path=sys.argv[1]
+def hold(held,release):
+ row=dict(pid=os.getpid(),start=start)
+ (case/held).write_text(json.dumps(row))
+ deadline=time.monotonic()+float(os.environ.get('PHA_BATTERY_HOLD_SECONDS','15'))
+ while not (case/release).exists() and time.monotonic()<deadline: time.sleep(.02)
+ # Written before it ends, so whoever sees it gone can tell why.
+ if not (case/release).exists(): (case/f"expired-{row['pid']}-{start}.json").write_text(json.dumps(row))
+if path=='held-battery':
+ hold('held','release')
+ print(json.dumps(dict(ok=True,powerWatts=99,source='obsolete')))
+elif path=='BAT0':
+ if (case/'hold-base').exists():
+  hold('base-held','base-release')
+ print(json.dumps(dict(ok=True,status='Discharging',powerWatts=11.1,source='BAT0')))
+else: print('malformed-controlled-sysfs')
+'''
+# Exit status 0: the held helper was ended. 1: it still runs. 2: it ended by itself.
+RETIREMENT_PROBE = '''import json,os,sys
+from pathlib import Path
+case=Path(os.environ['PHA_BATTERY_CASE'])
+base=len(sys.argv)>1 and sys.argv[1]=='base'
+row=json.loads((case/('base-held' if base else 'held')).read_text())
+stat=Path('/proc')/str(row['pid'])/'stat'
+if stat.exists() and stat.read_text().split(') ',1)[1].split()[19]==row['start']: raise SystemExit(1)
+# Gone. A held helper that ran out of time or was let go ended by itself; the
+# shell ended this one only if it did neither.
+if (case/f"expired-{row['pid']}-{row['start']}.json").exists(): print('held helper ran out of time'); raise SystemExit(2)
+if (case/('base-release' if base else 'release')).exists(): print('held helper was released'); raise SystemExit(2)
+(case/('last-retirement.json' if base else 'retirement.json')).write_text(json.dumps(dict(status='PASS',pid=row['pid'],start=row['start'],beforeRelease=True)))
+'''
+
+
 @receipt_run
 def main():
     parser = argparse.ArgumentParser(description=__doc__); profile_argument(parser)
@@ -45,37 +86,8 @@ def main():
         runner.write_json(out / 'source-inputs.json', {str(p.relative_to(args.plugins)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted((args.plugins / plugin).rglob('*')) if p.is_file()})
         runner.write_json(case / 'input.json', dict(directory=str(dest), manifest=json.loads((dest / 'manifest.json').read_text())))
         endpoint = case / 'bin/battery-endpoint'
-        endpoint.write_text('''#!/usr/bin/python3
-import fcntl,json,os,sys,time
-from pathlib import Path
-case=Path(os.environ['PHA_BATTERY_CASE'])
-start=(Path('/proc')/str(os.getpid())/'stat').read_text().split(') ',1)[1].split()[19]
-with (case/'requests.jsonl').open('a') as stream:
- fcntl.flock(stream,fcntl.LOCK_EX); stream.write(json.dumps(dict(argv=sys.argv[1:],pid=os.getpid(),start=start))+'\\n')
-path=sys.argv[1]
-if path=='held-battery':
- (case/'held').write_text(json.dumps(dict(pid=os.getpid(),start=start)))
- deadline=time.monotonic()+15
- while not (case/'release').exists() and time.monotonic()<deadline: time.sleep(.02)
- print(json.dumps(dict(ok=True,powerWatts=99,source='obsolete')))
-elif path=='BAT0':
- if (case/'hold-base').exists():
-  (case/'base-held').write_text(json.dumps(dict(pid=os.getpid(),start=start)))
-  deadline=time.monotonic()+15
-  while not (case/'base-release').exists() and time.monotonic()<deadline: time.sleep(.02)
- print(json.dumps(dict(ok=True,status='Discharging',powerWatts=11.1,source='BAT0')))
-else: print('malformed-controlled-sysfs')
-'''); endpoint.chmod(0o755)
-        (case / 'bin/retirement-probe').write_text('''import json,os,sys
-from pathlib import Path
-case=Path(os.environ['PHA_BATTERY_CASE'])
-base=len(sys.argv)>1 and sys.argv[1]=='base'
-row=json.loads((case/('base-held' if base else 'held')).read_text())
-stat=Path('/proc')/str(row['pid'])/'stat'
-if stat.exists() and stat.read_text().split(') ',1)[1].split()[19]==row['start']: raise SystemExit(1)
-assert not (case/('base-release' if base else 'release')).exists(), 'helper completed only after release'
-(case/('last-retirement.json' if base else 'retirement.json')).write_text(json.dumps(dict(status='PASS',pid=row['pid'],start=row['start'],beforeRelease=True)))
-''')
+        endpoint.write_text(ENDPOINT); endpoint.chmod(0o755)
+        (case / 'bin/retirement-probe').write_text(RETIREMENT_PROBE)
         (dest / 'scripts/read_battery_sysfs.sh').write_text('#!/bin/sh\nexec python3 "' + str(endpoint) + '" "$@"\n')
         (case / 'requests.jsonl').write_text(''); (case / 'upower.jsonl').write_text('')
         with FixtureResources() as resources:
@@ -100,6 +112,8 @@ assert not (case/('base-release' if base else 'release')).exists(), 'helper comp
         for row in map(json.loads, (case / 'requests.jsonl').read_text().splitlines()):
             stat = Path('/proc') / str(row['pid']) / 'stat'
             if stat.exists() and stat.read_text().split(') ', 1)[1].split()[19] == row['start']: raise RuntimeError('battery endpoint survived')
+        expired = sorted(path.name for path in case.glob('expired-*.json'))
+        if expired: raise RuntimeError('held battery helper ran out of time: ' + repr(expired))
         stage_receipt(out / 'result.json', result); runner.remove_completed_installs(case, out)
         print(json.dumps(result))
 

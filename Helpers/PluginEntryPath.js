@@ -9,13 +9,19 @@
 const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 const CONTROL = /[\x00-\x1f\x7f]/;
 
+// Whether a literal file name, such as one from an icon list, stays inside the
+// folder it is put behind. Every other character is part of the name.
+function staysInside(name) {
+    return typeof name === "string" && name.trim() !== "" && !CONTROL.test(name) && !name.split("/").includes("..");
+}
+
 // {path, suffix}, or null when the entry doesn't name a file inside the plugin.
 function parse(entry) {
     if (typeof entry !== "string" || CONTROL.test(entry))
         return null;
     const end = entry.search(/[?#]/);
     const path = end < 0 ? entry : entry.substring(0, end);
-    if (path.trim() === "" || path.startsWith("/") || SCHEME.test(path) || path.split("/").includes(".."))
+    if (!staysInside(path) || path.startsWith("/") || SCHEME.test(path))
         return null;
     return {path: path, suffix: entry.substring(path.length)};
 }

@@ -477,19 +477,18 @@ TestCase {
     compare(Selection.colorMonitor(undefined, []), "");
     const calls = [];
     const refresh = {
-      wallpaper: () => calls.push("wallpaper"),
-      templates: scheme => calls.push(scheme),
+      wallpaper: () => calls.push("wallpaper") + 10,
+      templates: scheme => calls.push(scheme) + 10,
       scheme: () => calls.push("load scheme")
     };
-    Selection.refreshWallpaperTheme("B", "A", true, null, refresh);
+    compare(Selection.refreshWallpaperTheme("B", "A", true, null, refresh), 0, "another monitor starts nothing");
     compare(calls, []);
-    Selection.refreshWallpaperTheme("A", "A", true, {
-                                      color: "red"
-                                    }, refresh);
-    Selection.refreshWallpaperTheme("A", "A", false, {
-                                      color: "red"
-                                    }, refresh);
-    Selection.refreshWallpaperTheme("A", "A", false, null, refresh);
+    const loaded = {
+      color: "red"
+    };
+    compare(Selection.refreshWallpaperTheme("A", "A", true, loaded, refresh), 11);
+    compare(Selection.refreshWallpaperTheme("A", "A", false, loaded, refresh), 12);
+    compare(Selection.refreshWallpaperTheme("A", "A", false, null, refresh), 0, "a scheme still has to load");
     compare(calls, ["wallpaper",
                     {
                       color: "red"

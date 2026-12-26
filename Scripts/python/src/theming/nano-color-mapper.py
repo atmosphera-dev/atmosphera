@@ -3,7 +3,7 @@
 nano-color-mapper — atmosphera post-hook that generates nano's UI color
 settings from the wallpaper-derived Material palette.
 
-Reads atmosphera's ~/.config/atmosphera/colors.json for the current
+Reads colors.json in atmosphera's config folder for the current
 palette, then prepends a marker-delimited `set *color` block to the
 passed nanorc. The rest of the file (editor defaults, syntax include)
 is preserved between runs via BEGIN/END sentinels.
@@ -57,6 +57,9 @@ import tempfile
 from pathlib import Path
 
 from lib.color import Color
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from settings_profile import settings_profile
 
 
 def _hex_rgb01(hex_str):
@@ -143,7 +146,7 @@ def light_enough_bg(hex_str):
 
 
 def load_atmosphera_palette():
-    p = Path.home() / '.config' / 'atmosphera' / 'colors.json'
+    p = settings_profile().overrides_dir.parent / 'colors.json'
     if not p.is_file():
         return {}
     try:

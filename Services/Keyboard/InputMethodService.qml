@@ -4,6 +4,7 @@ import DBus 1.0
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/InputBindGrammar.js" as BindGrammar
 import qs.Commons
 import qs.Services.Compositor
 import qs.Services.Locker
@@ -759,11 +760,14 @@ Singleton {
   }
 
   // ——— Switch settings validation ———
+  // The running compositor's bind syntax (InputBindGrammar), "" when it gets no binds.
+  readonly property string bindGrammar: CompositorService.isNiri ? "niri" : CompositorService.isHyprland ? "hyprland" : CompositorService.isMango ? "mango" : ""
+
   // Returns "" for a valid entry of Settings.data.inputMethod.switches, else a
   // short English reason. A key combo is "+"-joined parts: every part but the
   // last is one of Super, Ctrl, Alt, Shift (exact spelling, each at most once);
-  // the last part is a non-empty key name that is not a modifier. Zero
-  // modifiers is allowed ("Henkan").
+  // the last part is a key the running compositor can bind, and not a modifier.
+  // Zero modifiers is allowed ("Henkan").
   function validateSwitch(sw) {
     if (!sw || typeof sw !== "object" || Array.isArray(sw))
       return "switch is not an object";
@@ -830,6 +834,8 @@ Singleton {
       return "key combo " + combo + " has no key";
     if (modifiers.indexOf(key) >= 0)
       return "key combo " + combo + " ends in a modifier";
+    if (BindGrammar.spelledKey(key, root.bindGrammar) === "")
+      return "key combo " + combo + " has a key the compositor doesn't know: " + key;
     return "";
   }
 

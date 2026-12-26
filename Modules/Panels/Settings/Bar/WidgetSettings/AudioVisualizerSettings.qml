@@ -31,7 +31,9 @@ ColumnLayout {
     description: I18n.tr("bar.audio-visualizer.width-description")
     text: widgetData.width || widgetMetadata.width
     placeholderText: I18n.tr("placeholders.enter-width-pixels")
-    onTextEdited: saveSettings({width: parseInt(text) || widgetMetadata.width})
+    onTextEdited: saveSettings({
+                                 width: parseInt(text) || widgetMetadata.width
+                               })
     defaultValue: String(widgetMetadata.width)
   }
 
@@ -40,9 +42,11 @@ ColumnLayout {
     label: I18n.tr("bar.audio-visualizer.color-name-label")
     description: I18n.tr("bar.audio-visualizer.color-name-description")
     currentKey: root.valueColorName
-    onSelected: key => {
+    requestKey: key => {
       root.valueColorName = key;
-      saveSettings({colorName: root.valueColorName});
+      saveSettings({
+                     colorName: root.valueColorName
+                   });
     }
     defaultValue: widgetMetadata.colorName
   }
@@ -53,7 +57,9 @@ ColumnLayout {
     checked: valueHideWhenIdle
     onToggled: checked => {
       valueHideWhenIdle = checked;
-      saveSettings({hideWhenIdle: valueHideWhenIdle});
+      saveSettings({
+                     hideWhenIdle: valueHideWhenIdle
+                   });
     }
     defaultValue: widgetMetadata.hideWhenIdle
   }

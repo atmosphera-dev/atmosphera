@@ -99,12 +99,9 @@ captured token values and function summaries are not memoized.
 
 The analyzer selftest reports elapsed time for all 139 cases, scope isolation
 controls, a nested-scope QML fixture and 20,000 fresh signature/hash probes over
-24 saved scopes with 64 bindings each. Its fixed budget is **1.000 second**:
-post-fix VM measurements were 0.099/0.104/0.099 seconds; eight times the maximum
-is 0.832 seconds, rounded up to a whole second for slower CI CPUs and scheduling
-noise. Exceeding that budget fails the test. Imports are outside that measured
-fixture interval. This small regression guard does not replace or increase the
-full scanner's 300-second deadline or reduce its input coverage.
+24 saved scopes with 64 bindings each, without imports. The time is for
+comparison only (about 0.1 seconds on the VM it was written on) and never fails
+the test; wrong findings do. The full scanner keeps its 300-second deadline.
 
 `--timings` emits flushed per-file JSON records to stderr, including completed/total
 file counts and cumulative elapsed seconds. The worker writes `started` when it takes

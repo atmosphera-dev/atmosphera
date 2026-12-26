@@ -140,14 +140,16 @@ apply_keyd_layer() {
   systemctl start atmosphera-keyd-reload.service || return 1
 }
 
-backup_if_exists() {
-  local file="$1"
-  [ -e "$file" ] || return 0
-  [ -L "$file" ] && return 0            # symlink, no backup
-  local backup="${file}.pre-atmosphera"
-  [ -e "$backup" ] && return 0          # already backed up
-  cp -a "$file" "$backup"
-  log "backed up existing $file to $backup"
+# The keymap is the user's file; the helper only adds or removes our own blocks in it.
+# If it can't, that is reported (Helpers/BindingsDeployment.js reads the line), and the other layers go on.
+update_zed_keymap() {
+  local action="$1" result
+  if result="$(python3 -B "$SHELL_DIR/Scripts/python/src/keyboard/zed-keymap.py" "$action" \
+      "$ZED_DIR/keymap.json" "$BINDINGS_DIR/environments/macos/zed" 2>&1)"; then
+    log "zed keymap: $result"
+  else
+    log "zed keymap left unchanged: ${result##*$'\n'}"
+  fi
 }
 
 apply_macos() {
@@ -174,9 +176,7 @@ apply_macos() {
 
   # zed
   mkdir -p "$ZED_DIR"
-  backup_if_exists "$ZED_DIR/keymap.json"
-  install -m 0644 "$env_dir/zed/keymap.json" "$ZED_DIR/keymap.json"
-  log "deployed zed: keymap.json"
+  update_zed_keymap apply
 
   # keyd: write the user-owned managed layer. The running shell normally does
   # this in-process (KeydService writes + triggers reload via systemd D-Bus);
@@ -195,8 +195,10 @@ apply_none() {
   local stub="$BINDINGS_DIR/environments/macos/keyd/atmosphera.stub"
   apply_keyd_layer none "$stub"
 
-  # xremap: stop the user service (config left in place — inert without it);
-  # zed keymap left in place (inert without the editor loading it).
+  # zed: take our blocks out; the user's own stay
+  update_zed_keymap remove
+
+  # xremap: stop the user service (config left in place — inert without it)
   apply_xremap stop
 }
 

@@ -16,6 +16,7 @@ PanelWindow {
   property string dialogDefault: ""
   property bool responded: false
   property int presentationGeneration: 0
+  // Identifies the open request, and is where its caller waits for the reply.
   property string replyPath: ""
   property var _surveyFields: []
   // One input per field position, as labels may repeat. Every survey gets a new list.
@@ -43,6 +44,9 @@ PanelWindow {
       DialogService.replyEmpty(path, "Malformed survey fields");
       return;
     }
+    // The caller of the dialog this one replaces is still waiting.
+    if (path !== replyPath)
+      writeReply("");
     const defaultText = type === 3 ? "" : initial || "";
     presentationGeneration++;
     dialogType = type;
@@ -117,6 +121,23 @@ PanelWindow {
     DialogService.sendReply(replyPath, text);
     replyPath = "";
   }
+
+  // Only the request that is open here: a late cancel must not close the dialog
+  // that replaced it.
+  function cancelRequest(path) {
+    if (path && path === replyPath)
+      visible = false;
+  }
+
+  Connections {
+    target: DialogService
+    function onCancelRequested(replyPath) {
+      root.cancelRequest(replyPath);
+    }
+  }
+
+  // The caller of an open dialog is still waiting when the panel goes.
+  Component.onDestruction: writeReply("")
 
   onVisibleChanged: {
     presentationGeneration++;

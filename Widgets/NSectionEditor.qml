@@ -49,6 +49,10 @@ NBox {
   property var _activeDialog: null
   property var captureWidgetInteraction: null
   property var captureWidgetSettings: null
+  // Optional admission of the host, as in NPluginSettingsPopup. While a settings
+  // dialog is open the host asks it to close before it hides or replaces the page.
+  property var registerPresentation: null
+  property var _releasePresentation: null
   property var _menuInteraction: null
   property string _menuSection: ""
   property int _menuIndex: -1
@@ -65,6 +69,17 @@ NBox {
   signal widgetCommandCompleted(var result)
   signal widgetSettingsCompleted(var result)
   signal widgetSettingsClosed
+
+  function _registerDialog(dialog) {
+    if (root.registerPresentation && typeof dialog.requestClose === "function")
+      root._releasePresentation = root.registerPresentation(() => dialog.requestClose());
+  }
+  function _releaseDialog() {
+    var release = root._releasePresentation;
+    root._releasePresentation = null;
+    if (release)
+      release();
+  }
 
   function saveWidgetSettings() {
     if (root._activeDialog && typeof root._activeDialog.saveAndClose === "function")
@@ -142,6 +157,7 @@ NBox {
       _menuInteraction.detach();
     if (_openingEditor)
       _openingEditor.detach();
+    root._releaseDialog();
     if (_activeDialog && _activeDialog.close) {
       var dialog = _activeDialog;
       _activeDialog = null;
@@ -466,11 +482,13 @@ NBox {
             if (editor)
               editor.detach();
             if (root._activeDialog === dialog) {
+              root._releaseDialog();
               root._activeDialog = null;
               dialog.destroy();
               root.widgetSettingsClosed();
             }
           });
+          root._registerDialog(dialog);
           dialog.open();
         } else {
           if (editor)

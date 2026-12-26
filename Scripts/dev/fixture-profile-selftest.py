@@ -5,6 +5,7 @@ Usage: TMPDIR=/guest/disk python Scripts/dev/fixture-profile-selftest.py
 The runners' own code prepares each case. Nothing is launched.
 """
 import importlib.util
+import io
 import os
 from pathlib import Path
 import shutil
@@ -192,6 +193,26 @@ class GuestFileTests(ProfileTest):
         from guest_profile import ProfileBlocked
         with self.assertRaisesRegex(ProfileBlocked, 'post071-test-session.kdl'):
             self.launcher_leg({'post071-test-session.kdl': 'not from this run\n'})
+
+    def test_only_the_wanted_compositor_is_named(self):
+        from fixture_profile import without_compositors
+        inherited = dict(PATH='/bin', NIRI_SOCKET='n', HYPRLAND_INSTANCE_SIGNATURE='h', LABWC_PID='1', SWAYSOCK='s',
+                         MANGO_INSTANCE_SIGNATURE='m', XDG_CURRENT_DESKTOP='niri')
+        self.assertEqual(without_compositors(inherited), dict(PATH='/bin'))
+        self.assertEqual(without_compositors(inherited, 'SWAYSOCK'), dict(PATH='/bin', SWAYSOCK='s'))
+
+    def test_a_copy_of_the_source_is_not_made_inside_it(self):
+        module = load('launch-contract-regression')
+        source = self.root / 'source'
+        source.mkdir()
+        for output in (source, source / 'results', source / '../source/results'):
+            with self.subTest(output=output), patch.dict(os.environ, SWAYSOCK='s'), patch.object(sys, 'stderr', io.StringIO()) as said, \
+                    patch.object(module, 'run_route', side_effect=AssertionError('the run started')), \
+                    patch.object(sys, 'argv', ['launch', '--source', str(source), '--output', str(output)]):
+                with self.assertRaises(SystemExit):
+                    module.main()
+                self.assertIn('outside the source', said.getvalue())
+        self.assertEqual(list(source.iterdir()), [])
 
     def test_fcitx5_uses_the_runs_own_profile(self):
         module = load('inputmethod-regression')

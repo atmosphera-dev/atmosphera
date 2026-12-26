@@ -14,6 +14,7 @@ from pathlib import Path
 import shutil
 
 from guest_profile import activate_profile, profile_argument
+from plugin_control_scopes import control_outcome
 
 spec = importlib.util.spec_from_file_location('backend', Path(__file__).with_name('plugin-settings-backend-lifetime-regression.py'))
 backend = importlib.util.module_from_spec(spec); spec.loader.exec_module(backend)
@@ -27,7 +28,7 @@ def run(args, profile, scope):
     install = case/'install'
     shutil.copytree(args.source, install, copy_function=link_or_copy, ignore=shutil.ignore_patterns('.git', '.envrc', '__pycache__'))
     plugin = args.plugin
-    product = backend.seed(case, args.source, args.plugins, plugin)
+    product = runner.select_fixture_version(backend.seed(case, args.source, args.plugins, plugin))
     if args.shared_popup:
         path = product/('Panel.qml' if plugin == 'auto-cpufreq' else 'BatteryPopup.qml')
         text = path.read_text()
@@ -51,7 +52,7 @@ def run(args, profile, scope):
     runner.write_json(case/('config/settings/plugins/'+plugin+'.json'), shared)
     runner.write_json(case/'config/settings/bar.json', initial['bar'])
     runner.write_json(out/'sources.json', {str(p.relative_to(args.plugins/plugin)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted((args.plugins/plugin).rglob('*')) if p.is_file()})
-    env = dict(PHA_BACKEND_CASE=str(case), PHA_BACKEND_PLUGIN=plugin, PHA_BACKEND_SCOPE=scope, PHA_BACKEND_OUTPUT=str(out), PHA_BACKEND_DISK=str(args.source/'Scripts/dev/fixtures/plugin-settings-query-disk.py'), HOME=str(case/'home'), PATH=str(case/'bin')+':'+os.environ['PATH'])
+    env = dict(PHA_PLUGIN_DIRECTORY=str(product), PHA_BACKEND_CASE=str(case), PHA_BACKEND_PLUGIN=plugin, PHA_BACKEND_SCOPE=scope, PHA_BACKEND_OUTPUT=str(out), PHA_BACKEND_DISK=str(args.source/'Scripts/dev/fixtures/plugin-settings-query-disk.py'), HOME=str(case/'home'), PATH=str(case/'bin')+':'+os.environ['PATH'])
     modes = [('edit','')] if args.shared_popup else [('edit',''),('cold','edited'),('reset',''),('cold','reset'),('follow',''),('cold','following')]
     for mode, boundary in modes:
         part = out/(mode+('-'+boundary if boundary else '')); part.mkdir()
@@ -64,10 +65,11 @@ def run(args, profile, scope):
         if mode == 'cold': assert before == after, 'cold reader published'
         observed = json.loads(text.split('BACKEND_NATIVE_CONSUMER ')[1].splitlines()[0])
         assert observed['barSelected'] and observed['rendered'], observed
-        if args.shared_popup:
-            assert not observed['popupSelected'], 'shared popup control escaped'
-        else: assert observed['popupSelected'], observed
-        runner.write_json(part/'consumer.json', dict(status='REJECTED' if args.shared_popup else 'PASS', observed=observed))
+        if args.shared_popup: status = control_outcome(scope, not observed['popupSelected'])
+        else:
+            assert observed['popupSelected'], observed
+            status = 'PASS'
+        runner.write_json(part/'consumer.json', dict(status=status, observed=observed))
     boundaries = ['initial','discarded','edited'] if args.shared_popup else list(expected)
     for boundary in boundaries:
         require_json_match(json.loads((out/'persisted'/(boundary+'.json')).read_text()),
@@ -77,7 +79,7 @@ def run(args, profile, scope):
     for row in rows:
         stat = Path('/proc')/str(row['pid'])/'stat'
         assert not stat.exists() or stat.read_text().split(') ',1)[1].split()[19] != row['start'], row
-    stage_receipt(out/'result.json', dict(status='PASS', plugin=plugin, scope=scope, kind='shared-popup-control' if args.shared_popup else 'native', completeNativeBoundaries=boundaries, nonpublishingColdReaders=[] if args.shared_popup else ['edited','reset','following'], endpointRows=len(rows), allEndpointIdentitiesAbsent=True, physicalProof=False))
+    stage_receipt(out/'result.json', dict(status='PASS', plugin=plugin, scope=scope, kind='shared-popup-control' if args.shared_popup else 'native', outcome=status, completeNativeBoundaries=boundaries, nonpublishingColdReaders=[] if args.shared_popup else ['edited','reset','following'], endpointRows=len(rows), allEndpointIdentitiesAbsent=True, physicalProof=False))
     runner.remove_completed_installs(case, out)
 
 

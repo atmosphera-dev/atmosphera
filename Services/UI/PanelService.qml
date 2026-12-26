@@ -2,6 +2,7 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
+import "../../Helpers/BarMonitors.js" as BarMonitors
 import "../Plugins/PluginShellRequests.js" as Requests
 import qs.Commons
 import qs.Services.Compositor
@@ -82,10 +83,21 @@ Singleton {
   property var popupMenuWindows: Object.create(null)
   signal popupMenuWindowRegistered(var screen)
 
-  // Register this panel (called after panel is loaded)
+  // Register this panel (called after panel is loaded) until it is torn down
   function registerPanel(panel) {
-    registeredPanels[panel.objectName] = panel;
-    Logger.d("PanelService", "Registered panel:", panel.objectName);
+    const name = panel.objectName;
+    registeredPanels[name] = panel;
+    panel.Component.destruction.connect(() => root.unregisterPanel(name, panel));
+    Logger.d("PanelService", "Registered panel:", name);
+  }
+
+  // A panel that has already been replaced leaves its replacement registered.
+  function unregisterPanel(name, panel) {
+    if (registeredPanels[name] === panel)
+      delete registeredPanels[name];
+    if (_launcherLease?.panel === panel)
+      _launcherLease = null;
+    closedPanel(panel);
   }
 
   // Register popup menu window for a screen
@@ -200,7 +212,7 @@ Singleton {
       Logger.d("PanelService", "missing screen for getPanel:", name);
       // If no screen specified, return the first matching panel
       for (var key in registeredPanels) {
-        if (key.startsWith(name + "-")) {
+        if (key.startsWith(name + "-") && usablePanel(key)) {
           return registeredPanels[key];
         }
       }
@@ -210,7 +222,7 @@ Singleton {
     var panelKey = `${name}-${screen.name}`;
 
     // Check if panel is already loaded
-    if (registeredPanels[panelKey]) {
+    if (usablePanel(panelKey)) {
       return registeredPanels[panelKey];
     }
 
@@ -220,7 +232,7 @@ Singleton {
       var fallbackScreen = findFallbackScreen();
       if (fallbackScreen && fallbackScreen.name !== screen.name) {
         var fallbackKey = `${name}-${fallbackScreen.name}`;
-        if (registeredPanels[fallbackKey]) {
+        if (usablePanel(fallbackKey)) {
           Logger.d("PanelService", "Panel fallback from", screen.name, "to", fallbackScreen.name);
           return registeredPanels[fallbackKey];
         }
@@ -228,7 +240,7 @@ Singleton {
 
       // Try any other screen
       for (var key in registeredPanels) {
-        if (key.startsWith(name + "-")) {
+        if (key.startsWith(name + "-") && usablePanel(key)) {
           Logger.d("PanelService", "Panel fallback to first available:", key);
           return registeredPanels[key];
         }
@@ -244,12 +256,44 @@ Singleton {
     return name in registeredPanels;
   }
 
-  // Check if panels can be shown on a given screen (has bar enabled or allowPanelsOnScreenWithoutBar)
+  // Check if panels can be shown on a given screen (has a bar, allowPanelsOnScreenWithoutBar, or no screen has a bar)
   function canShowPanelsOnScreen(screen) {
     const name = screen?.name || "";
-    const monitors = Settings.data.bar.monitors || [];
-    const allowPanelsOnScreenWithoutBar = Settings.data.general.allowPanelsOnScreenWithoutBar;
-    return allowPanelsOnScreenWithoutBar || monitors.length === 0 || monitors.includes(name);
+    return BarMonitors.allowsPanels(Settings.data.bar.monitors, name, Quickshell.screens.map(s => s.name), Settings.data.general.allowPanelsOnScreenWithoutBar);
+  }
+
+  // Panels from their opening until they have finished closing, also when another one
+  // has taken their slot by then.
+  property var _unfinishedPanels: []
+  // The screens of these. One leaves on a later turn: until then the panel is still
+  // telling others that it closed.
+  property var _panelScreens: []
+
+  function _trackPanel(panel, unfinished) {
+    if (_unfinishedPanels.includes(panel) === unfinished)
+      return;
+    _unfinishedPanels = unfinished ? _unfinishedPanels.concat([panel]) : _unfinishedPanels.filter(other => other !== panel);
+    if (unfinished && !_panelScreens.includes(panel.screen))
+      _panelScreens = _panelScreens.concat([panel.screen]);
+    Qt.callLater(root._settlePanelScreens);
+  }
+
+  function _settlePanelScreens() {
+    const current = _unfinishedPanels.map(panel => panel.screen);
+    if (_panelScreens.some(screen => !current.includes(screen)))
+      _panelScreens = _panelScreens.filter(screen => current.includes(screen));
+  }
+
+  // Whether a screen has its panels: where they can be shown, and where one is still
+  // open, as it can hold unsaved edits.
+  function keepsPanels(screen): bool {
+    return canShowPanelsOnScreen(screen) || _panelScreens.includes(screen);
+  }
+
+  // A screen that only keeps its panels for the open one doesn't open another.
+  function usablePanel(key): bool {
+    const panel = registeredPanels[key];
+    return !!panel && (canShowPanelsOnScreen(panel.screen) || _unfinishedPanels.includes(panel));
   }
 
   // Find a screen that can show panels
@@ -272,20 +316,22 @@ Singleton {
     }
   }
 
-  function admitPanelOpen(panel, shellRequest = false): bool {
+  function admitPanelOpen(panel): bool {
     // Refusal must happen before context menus, focus or presentation slots
     // change. A replacement cannot cover a retained dirty Settings page.
     if (panel.exclusiveOpen !== false && openedPanel && openedPanel !== panel && openedPanel.canClose && !openedPanel.canClose())
       return false;
     // The per-screen boundary arbitrates pending popup leases as well as
     // already-visible menus. Later intentional panel-item menus remain valid.
-    return shellRequest ? closeShellRequestPopup(panel.screen) : closeContextMenu(panel.screen) !== false;
+    // A desktop widget's popup is asked too, where bar menus are not available.
+    return closeShellRequestPopup(panel.screen);
   }
 
   // Helper to keep only one panel open at any time
   function willOpenPanel(panel, alreadyAdmitted = false) {
     if (!alreadyAdmitted && !admitPanelOpen(panel))
       return false;
+    _trackPanel(panel, true);
     if (panel.exclusiveOpen === false) {
       coexistingPanel = panel;
       assignToSlot(2, panel);
@@ -733,6 +779,7 @@ Singleton {
   }
 
   function closedPanel(panel) {
+    _trackPanel(panel, false);
     // Content destruction can reset a plugin's behavior declarations before
     // close completes. Release by registered identity, never current flags.
     const wasExclusive = openedPanel === panel || closingPanel === panel;

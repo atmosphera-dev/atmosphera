@@ -85,7 +85,7 @@ class KeydLayerTest(TreeTest):
     def keyd_tree(self, layer):
         """layer: absent, writable or locked. An existing one holds OLD_LAYER."""
         tree = self.tree()
-        tree.product("Helpers", "Bindings/environments", SERVICE, APPLY)
+        tree.product("Helpers", "Bindings/environments", "Scripts/python/src/keyboard", SERVICE, APPLY)
         self.redirect(tree, SERVICE)
         self.redirect(tree, APPLY)
         tree.write("Helpers/SystemdJob.js", ".pragma library\nfunction run(owner, bus, method, unit, done) { done(true, ''); }\n")

@@ -48,7 +48,7 @@ let
   module = path: config: (import (/. + source + path) { inherit config lib; pkgs = { }; }).config.systemd.user.services.atmosphera;
 in
 {
-  inherit (derivation) installPhase postFixup;
+  inherit (derivation) installPhase preFixup postFixup;
   excluded = builtins.filter (path: !(derivation.src.filter "${source}/${path}" "regular")) (
     builtins.fromJSON (builtins.readFile (/. + entries))
   );

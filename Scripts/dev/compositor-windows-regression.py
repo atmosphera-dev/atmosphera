@@ -11,10 +11,12 @@ source tree, for running these cases against a parent commit, and
 COMPOSITOR_EVIDENCE an existing folder to keep each case's logs in. Every result
 is read back from sway, not from the shell that asked for it.
 """
+from contextlib import suppress
 import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 from tempfile import TemporaryDirectory
 import time
@@ -98,11 +100,12 @@ class SwaySession(unittest.TestCase):
         for process in reversed(self.processes):
             if process.poll() is None:
                 process.terminate()
-                try:
+                with suppress(subprocess.TimeoutExpired):
                     process.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    os.killpg(process.pid, 9)
-                    process.wait(timeout=10)
+            # dbus-run-session leaves sway behind when it is told to end.
+            with suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            process.wait(timeout=10)
 
     def launch(self, command, log, env=None):
         with (self.base / log).open('a') as output:

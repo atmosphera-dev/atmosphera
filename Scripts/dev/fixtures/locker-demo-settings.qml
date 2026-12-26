@@ -31,6 +31,16 @@ ShellRoot {
     return found;
   }
 
+  // What a typed password looks like.
+  function mask(item) {
+    if (item.passwordCharacter === undefined)
+      return Array.from(item.children).reduce((found, child) => found || mask(child), "");
+    item.text = "ab";
+    const shown = item.displayText;
+    item.text = "";
+    return shown;
+  }
+
   function look() {
     if (!session?.ready)
       return;
@@ -48,6 +58,7 @@ ShellRoot {
                                  builtin: session._defaultUi,
                                  media: settings?.showMediaControls ?? null,
                                  session: settings?.showSessionButtons ?? null,
+                                 mask: session._defaultUi ? "" : mask(view),
                                  buttons: session._defaultUi ? [] : buttons(view)
                                });
     if (now === printed)

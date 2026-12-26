@@ -1052,10 +1052,9 @@ Singleton {
       DialogService.survey(question, b64fields, replyPath);
     }
 
-    function cancel() {
-      var panel = PanelService.getPanel("dialogPanel", Quickshell.screens[0]);
-      if (panel)
-        panel.visible = false;
+    // Closes the dialog of this request, and no other one.
+    function cancel(replyPath: string) {
+      DialogService.cancel(replyPath);
     }
   }
 

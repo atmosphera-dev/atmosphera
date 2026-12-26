@@ -8,7 +8,8 @@ from session_ownership_support import arguments, finish
 
 FILES = ('Portals/InhibitPortal.qml', 'Portals/InhibitEntry.qml', 'Services/Power/IdleInhibitorService.qml',
          'Helpers/BusLease.qml', 'Helpers/ProcessLease.qml', 'Helpers/AsyncLease.js', 'Helpers/OwnedProcess.js',
-         'Helpers/OwnedProcessChild.qml', 'Helpers/OwnedProcessStream.qml')
+         'Helpers/OwnedProcessChild.qml', 'Helpers/OwnedProcessStream.qml', 'Helpers/PluginSourceIdentity.js',
+         'Helpers/sha256.js')
 STUBS = {
     'Commons/I18n.qml': 'pragma Singleton\nimport QtQuick\nQtObject { function tr(key, values) { return key; } }\n',
     'Services/Locker/LockerService.qml': 'pragma Singleton\nimport QtQuick\n'
@@ -27,6 +28,7 @@ import qs.Services.Power
 import qs.Services.UI
 
 ShellRoot {
+  id: root
   Control {
     _commands: ({
       state: () => ({inhibitors: IdleInhibitorService.activeInhibitors.length, inhibited: IdleInhibitorService.isInhibited, toasts: ToastService.notices}),
@@ -37,7 +39,8 @@ ShellRoot {
   }
   Component.onCompleted: {
     // The surface inhibitor stands in for the system-wide fallback process.
-    IdleInhibitorService.nativeInhibitorAvailable = true;
+    IdleInhibitorService.inhibitProtocolOffered = true;
+    IdleInhibitorService.setInhibitorSurface(root, true);
     InhibitPortal.init();
   }
 }

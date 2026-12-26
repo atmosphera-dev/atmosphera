@@ -224,7 +224,7 @@ ColumnLayout {
       suffix: "s"
       value: Settings.data.idle.fadeDuration
       defaultValue: Settings.getDefaultValue("idle.fadeDuration")
-      onValueChanged: Settings.data.idle.fadeDuration = value
+      requestValue: value => Settings.data.idle.fadeDuration = value
     }
   }
 

@@ -5,7 +5,7 @@ dialog_cleanup() {
     kill "$dialog_reader" 2>/dev/null || true
     wait "$dialog_reader" 2>/dev/null || true
   fi
-  timeout 5 "$QS" ipc --pid "$PID" call dialog cancel &>/dev/null || true
+  timeout 5 "$QS" ipc --pid "$PID" call dialog cancel "$dialog_dir/reply" &>/dev/null || true
   rm -rf "$dialog_dir"
 }
 

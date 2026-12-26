@@ -3,6 +3,7 @@
 
 A case is one fixtures/shared-controls/<case>.qml. Cases ending in -units check
 helper functions; the others drive real controls and can run on an older source.
+Every run also checks that the shell's own pages own what these controls show.
 """
 import argparse
 import json
@@ -13,6 +14,7 @@ import shutil
 
 from presentation_harness import DEFAULT_BUDGET, check_execution_paths, run_harness, write_receipt
 from qml_probe import bootstrap_fixture
+from shared_control_owners import unowned
 
 FIXTURES = Path(__file__).resolve().parent / 'fixtures/shared-controls'
 STEPS = 'SharedControlSteps.qml'
@@ -75,7 +77,9 @@ def main():
     workspace.mkdir(parents=True)
     shell = workspace / 'shell'
     shutil.copytree(source, shell, ignore=shutil.ignore_patterns('.git', '.envrc', '__pycache__'))
-    results = [run_case(case, shell, workspace / case, args.budget) for case in args.case or CASES]
+    kept = unowned(source)
+    print(*[f'FAIL owners: {use}' for use in kept] or ['PASS owners: every page owns its value'], sep='\n')
+    results = [not kept] + [run_case(case, shell, workspace / case, args.budget) for case in args.case or CASES]
     return 0 if all(results) else 1
 
 

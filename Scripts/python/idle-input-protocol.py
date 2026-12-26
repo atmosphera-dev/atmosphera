@@ -6,23 +6,12 @@ or wayland-info dependency. The caller supplies a finite process deadline.
 """
 import sys
 
-from wayland_registry import globals_snapshot
+from wayland_registry import advertises, exit_status
 
 
 def supported():
-    globals_ = globals_snapshot()
-    return globals_ is not None and any(
-        interface == b'ext_idle_notifier_v1' and version >= 2
-        for interface, version in globals_.values()
-    )
+    return advertises(b'ext_idle_notifier_v1', 2)
 
 
 if __name__ == '__main__':
-    try:
-        ok = supported()
-    except (OSError, AttributeError) as error:
-        print(str(error), file=sys.stderr)
-        ok = False
-    if not ok:
-        print('Compositor does not provide input-only idle notification (version 2).', file=sys.stderr)
-    sys.exit(0 if ok else 1)
+    sys.exit(exit_status(supported, 'Compositor does not provide input-only idle notification (version 2).'))

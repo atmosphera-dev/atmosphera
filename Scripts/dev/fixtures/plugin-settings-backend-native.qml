@@ -29,12 +29,12 @@ ShellRoot {
   property string effect: ""
   FileView {
     id: manifest
-    path: Settings.configDir + "plugins/" + root.plugin + "/manifest.json"
+    path: Quickshell.env("PHA_PLUGIN_DIRECTORY") + "/manifest.json"
     blockLoading: true
   }
   FileView {
     id: dictionary
-    path: Settings.configDir + "plugins/" + root.plugin + "/i18n/en.json"
+    path: Quickshell.env("PHA_PLUGIN_DIRECTORY") + "/i18n/en.json"
     blockLoading: true
   }
   FileView {

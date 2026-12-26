@@ -265,6 +265,22 @@ class IconPackTests(unittest.TestCase):
             locker.wait(lambda: f'Failed to load icon set for plugin: {name}' in locker.text(), f'a warning about {name}')
         locker.wait_dirs({'good': str(good)})
 
+    def test_file_names_stay_inside_the_pack(self):
+        outside = write_payload(self.profile.work / 'outside', 'outside', '1.0.0') / 'mark.svg'
+        folder = self.profile.install('pack', '1.0.0')
+        above = os.path.relpath(outside, folder)
+        names = {'inside': 'mark.svg', 'colon': 'mdi:home.svg', 'above': above, 'back': f'svg/../{above}',
+                 'broken': 'mark.svg\n', 'split': '.\n./mark.svg'}
+        (folder / 'icons.json').write_text(json.dumps({
+            'font': {'file': above}, 'icons': {name: {'filename': file} for name, file in names.items()}}))
+        locker = self.locker()
+        locker.wait_dirs({'pack': str(folder)})
+        self.assertEqual(locker.state()['icons'], {**dict.fromkeys(names, ''), 'inside': f'file://{folder}/mark.svg',
+                                                   'colon': f'file://{folder}/mdi:home.svg'})
+        self.assertEqual(locker.state()['fonts'], {'pack': ''})
+        self.assertIn('Refused a file name outside the icon set of pack', locker.text())
+        locker.wait_ready()
+
     def test_manifest_text_cannot_speak_for_another_pack(self):
         packs = {name: str(self.profile.install(name, '1.0.0')) for name in ('first', 'second')}
         for name in packs:

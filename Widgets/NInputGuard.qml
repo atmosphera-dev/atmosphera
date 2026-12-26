@@ -1,4 +1,5 @@
 import QtQuick
+import "../Helpers/InputGuards.js" as InputGuards
 
 // One ownership predicate for focus-based Keys and window-scoped Shortcuts.
 // Logical hiding temporarily overrides enabled, restoring the caller's binding.
@@ -12,12 +13,14 @@ QtObject {
   property Item focusTarget: target
   property bool focusOnActivation: false
   readonly property bool surfaceAvailable: active && !!target && target.visible && !!target.Window.window && target.Window.window.visible
-  readonly property bool ownsKeys: keyboardEligible()
+  readonly property bool ownsKeys: !!_lifetime && keyboardEligible()
   readonly property bool acceptsKeys: ownsKeys && target.enabled
   property Item _focusedItem: null
   property Item _resumeItem: null
   property bool _returnPending: false
   property bool _suppress: false
+  // Qt can clear a guard's values and functions before the guard itself goes, and
+  // its children still deliver. So whatever Qt calls looks here first.
   readonly property var _lifetime: ({
                                       alive: true,
                                       ready: false
@@ -29,7 +32,13 @@ QtObject {
   property Timer _focusTurn: Timer {
     id: focusTurn
     interval: 0
-    onTriggered: root.settleFocus()
+    onTriggered: {
+      const lifetime = root._lifetime;
+      if (!lifetime)
+        console.warn("NInputGuard: Qt cleared a guard that is in use, its item gets no keyboard focus or shortcuts");
+      else if (lifetime.alive)
+        root.settleFocus();
+    }
   }
 
   function queueFocus() {
@@ -105,14 +114,23 @@ QtObject {
     if (lifetime.alive)
       queueFocus();
   }
-  onOwnsKeysChanged: updateOwnership()
-  onSurfaceAvailableChanged: updateOwnership()
-  onManageEnabledChanged: updateSuppression()
+  onOwnsKeysChanged: {
+    if (_lifetime?.alive)
+      updateOwnership();
+  }
+  onSurfaceAvailableChanged: {
+    if (_lifetime?.alive)
+      updateOwnership();
+  }
+  onManageEnabledChanged: {
+    if (_lifetime?.alive)
+      updateSuppression();
+  }
   // The surface can activate before an owning Loader/ancestor enables its
   // content. Focus requests must settle at effective readiness, not just at
   // the earlier native activation edge.
   onAcceptsKeysChanged: {
-    if (acceptsKeys)
+    if (acceptsKeys && _lifetime?.alive)
       queueFocus();
   }
 
@@ -126,17 +144,22 @@ QtObject {
   property Connections _focusObserver: Connections {
     target: root.target ? root.target.Window.window : null
     function onActiveFocusItemChanged() {
-      root.rememberFocus();
+      if (root._lifetime?.alive)
+        root.rememberFocus();
     }
   }
   property Connections _enabledObserver: Connections {
     target: root.target
     function onEnabledChanged() {
-      root.updateSuppression();
+      if (root._lifetime?.alive)
+        root.updateSuppression();
     }
   }
   Component.onCompleted: {
+    InputGuards.hold(root);
     const lifetime = _lifetime;
+    if (!lifetime)
+      return;
     lifetime.ready = true;
     updateSuppression();
     if (!lifetime.alive)
@@ -145,8 +168,12 @@ QtObject {
     queueFocus();
   }
   Component.onDestruction: {
-    _lifetime.alive = false;
-    _lifetime.ready = false;
+    InputGuards.release(root);
+    const lifetime = _lifetime;
+    if (lifetime) {
+      lifetime.alive = false;
+      lifetime.ready = false;
+    }
     focusTurn.stop();
   }
 }

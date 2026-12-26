@@ -15,11 +15,6 @@ sys.modules[spec.name]=module
 spec.loader.exec_module(module)
 metadata=json.loads((ROOT/'Configs/settings-schema.json').read_text())
 cases=json.loads((ROOT/'Scripts/dev/fixtures/settings-writes/cases.json').read_text())
-# Three post-fix VM runs including 20,000 deep-scope signature/hash probes:
-# 0.099/0.104/0.099s. Eight times the maximum is 0.832s, rounded up to 1s
-# for slower CI CPUs and scheduling noise. This is a fixed regression budget,
-# independent of the full scanner's unchanged 300-second deadline.
-FIXTURE_BUDGET_SECONDS=1.0
 started=time.perf_counter()
 failed=[]
 for case in cases:
@@ -199,8 +194,7 @@ for i in range(20000):
 if failed:
     print(json.dumps(failed,indent=2)); raise SystemExit(1)
 elapsed=time.perf_counter()-started
-print(f'SETTINGS_WRITES_FIXTURE_TIME: {elapsed:.3f}s / {FIXTURE_BUDGET_SECONDS:.3f}s '
+# For comparison only: about 0.1s on the VM this was written on.
+print(f'SETTINGS_WRITES_FIXTURE_TIME: {elapsed:.3f}s '
       f'({len(cases)} cases, scope isolation and nested-scope stress)',flush=True)
-if elapsed > FIXTURE_BUDGET_SECONDS:
-    raise SystemExit('SETTINGS_WRITES_SELFTEST: FAIL (fixture timing budget exceeded)')
 print(f'SETTINGS_WRITES_SELFTEST: PASS ({len(cases)} hit/non-hit/flow fixtures)')

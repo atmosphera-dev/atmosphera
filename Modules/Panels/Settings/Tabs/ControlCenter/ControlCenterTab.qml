@@ -15,46 +15,6 @@ ColumnLayout {
   property var feedback: null
   spacing: 0
 
-  property list<var> cardsModel: []
-  property list<var> cardsDefault: [
-    {
-      "id": "profile-card",
-      "text": "Profile",
-      "enabled": true,
-      "required": true
-    },
-    {
-      "id": "shortcuts-card",
-      "text": "Shortcuts",
-      "enabled": true,
-      "required": false
-    },
-    {
-      "id": "audio-card",
-      "text": "Audio Sliders",
-      "enabled": true,
-      "required": false
-    },
-    {
-      "id": "brightness-card",
-      "text": "Brightness",
-      "enabled": false,
-      "required": false
-    },
-    {
-      "id": "weather-card",
-      "text": "Weather",
-      "enabled": true,
-      "required": false
-    },
-    {
-      "id": "media-sysmon-card",
-      "text": "Media and System Monitor",
-      "enabled": true,
-      "required": false
-    }
-  ]
-
   // Fill out availableWidgets ListModel from the registry
   function updateAvailableWidgetsModel() {
     availableWidgets.clear();
@@ -93,46 +53,9 @@ ColumnLayout {
 
   Component.onCompleted: {
     updateAvailableWidgetsModel();
-    // Starts empty
-    cardsModel = [];
-
-    // Add the cards available in settings
-    for (var i = 0; i < Settings.data.controlCenter.cards.length; i++) {
-      const settingCard = Settings.data.controlCenter.cards[i];
-
-      for (var j = 0; j < cardsDefault.length; j++) {
-        if (settingCard.id === cardsDefault[j].id) {
-          var card = cardsDefault[j];
-          card.enabled = settingCard.enabled;
-          // Auto-disable weather card if weather is disabled
-          if (card.id === "weather-card" && !Settings.data.location.weatherEnabled) {
-            card.enabled = false;
-          }
-          cardsModel.push(card);
-        }
-      }
-    }
-
-    // Add any missing cards from default
-    for (var i = 0; i < cardsDefault.length; i++) {
-      var found = false;
-      for (var j = 0; j < cardsModel.length; j++) {
-        if (cardsModel[j].id === cardsDefault[i].id) {
-          found = true;
-          break;
-        }
-      }
-
-      if (!found) {
-        var card = cardsDefault[i];
-        // Auto-disable weather card if weather is disabled
-        if (card.id === "weather-card" && !Settings.data.location.weatherEnabled) {
-          card.enabled = false;
-        }
-        cardsModel.push(card);
-      }
-    }
   }
+
+  property int activeIndex: 0
 
   NTabBar {
     id: subTabBar
@@ -140,7 +63,11 @@ ColumnLayout {
     Layout.fillWidth: true
     Layout.bottomMargin: Style.marginM
     distributeEvenly: true
-    currentIndex: tabView.currentIndex
+    currentIndex: root.activeIndex
+    requestIndexChange: (index, options) => {
+      tabView.prepareIndex(index, options);
+      root.activeIndex = index;
+    }
 
     NTabButton {
       text: I18n.tr("common.appearance")
@@ -166,16 +93,13 @@ ColumnLayout {
 
   NTabView {
     id: tabView
-    currentIndex: subTabBar.currentIndex
+    currentIndex: root.activeIndex
     Layout.fillWidth: true
     Layout.fillHeight: true
 
     AppearanceSubTab {}
 
-    CardsSubTab {
-      cardsModel: root.cardsModel
-      cardsDefault: root.cardsDefault
-    }
+    CardsSubTab {}
 
     ShortcutsSubTab {
       feedback: root.feedback

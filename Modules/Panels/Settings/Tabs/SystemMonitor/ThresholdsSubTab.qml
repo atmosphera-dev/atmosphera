@@ -57,7 +57,7 @@ ColumnLayout {
       value: Settings.data.systemMonitor.cpuWarningThreshold
       defaultValue: Settings.getDefaultValue("systemMonitor.cpuWarningThreshold")
       suffix: "%"
-      onValueChanged: {
+      requestValue: value => {
         Settings.data.systemMonitor.cpuWarningThreshold = value;
         if (Settings.data.systemMonitor.cpuCriticalThreshold < value) {
           Settings.data.systemMonitor.cpuCriticalThreshold = value;
@@ -73,7 +73,7 @@ ColumnLayout {
       value: Settings.data.systemMonitor.cpuCriticalThreshold
       defaultValue: Settings.getDefaultValue("systemMonitor.cpuCriticalThreshold")
       suffix: "%"
-      onValueChanged: Settings.data.systemMonitor.cpuCriticalThreshold = value
+      requestValue: value => Settings.data.systemMonitor.cpuCriticalThreshold = value
     }
 
     // CPU Temperature
@@ -90,7 +90,7 @@ ColumnLayout {
       value: Settings.data.systemMonitor.tempWarningThreshold
       defaultValue: Settings.getDefaultValue("systemMonitor.tempWarningThreshold")
       suffix: "°C"
-      onValueChanged: {
+      requestValue: value => {
         Settings.data.systemMonitor.tempWarningThreshold = value;
         if (Settings.data.systemMonitor.tempCriticalThreshold < value) {
           Settings.data.systemMonitor.tempCriticalThreshold = value;
@@ -106,7 +106,7 @@ ColumnLayout {
       value: Settings.data.systemMonitor.tempCriticalThreshold
       defaultValue: Settings.getDefaultValue("systemMonitor.tempCriticalThreshold")
       suffix: "°C"
-      onValueChanged: Settings.data.systemMonitor.tempCriticalThreshold = value
+      requestValue: value => Settings.data.systemMonitor.tempCriticalThreshold = value
     }
 
     // GPU Temperature
@@ -125,7 +125,7 @@ ColumnLayout {
       value: Settings.data.systemMonitor.gpuWarningThreshold
       defaultValue: Settings.getDefaultValue("systemMonitor.gpuWarningThreshold")
       suffix: "°C"
-      onValueChanged: {
+      requestValue: value => {
         Settings.data.systemMonitor.gpuWarningThreshold = value;
         if (Settings.data.systemMonitor.gpuCriticalThreshold < value) {
           Settings.data.systemMonitor.gpuCriticalThreshold = value;
@@ -142,7 +142,7 @@ ColumnLayout {
       value: Settings.data.systemMonitor.gpuCriticalThreshold
       defaultValue: Settings.getDefaultValue("systemMonitor.gpuCriticalThreshold")
       suffix: "°C"
-      onValueChanged: Settings.data.systemMonitor.gpuCriticalThreshold = value
+      requestValue: value => Settings.data.systemMonitor.gpuCriticalThreshold = value
     }
 
     // Memory Usage
@@ -159,7 +159,7 @@ ColumnLayout {
       value: Settings.data.systemMonitor.memWarningThreshold
       defaultValue: Settings.getDefaultValue("systemMonitor.memWarningThreshold")
       suffix: "%"
-      onValueChanged: {
+      requestValue: value => {
         Settings.data.systemMonitor.memWarningThreshold = value;
         if (Settings.data.systemMonitor.memCriticalThreshold < value) {
           Settings.data.systemMonitor.memCriticalThreshold = value;
@@ -175,7 +175,7 @@ ColumnLayout {
       value: Settings.data.systemMonitor.memCriticalThreshold
       defaultValue: Settings.getDefaultValue("systemMonitor.memCriticalThreshold")
       suffix: "%"
-      onValueChanged: Settings.data.systemMonitor.memCriticalThreshold = value
+      requestValue: value => Settings.data.systemMonitor.memCriticalThreshold = value
     }
 
     // Swap Usage
@@ -192,7 +192,7 @@ ColumnLayout {
       value: Settings.data.systemMonitor.swapWarningThreshold
       defaultValue: Settings.getDefaultValue("systemMonitor.swapWarningThreshold")
       suffix: "%"
-      onValueChanged: {
+      requestValue: value => {
         Settings.data.systemMonitor.swapWarningThreshold = value;
         if (Settings.data.systemMonitor.swapCriticalThreshold < value) {
           Settings.data.systemMonitor.swapCriticalThreshold = value;
@@ -208,7 +208,7 @@ ColumnLayout {
       value: Settings.data.systemMonitor.swapCriticalThreshold
       defaultValue: Settings.getDefaultValue("systemMonitor.swapCriticalThreshold")
       suffix: "%"
-      onValueChanged: Settings.data.systemMonitor.swapCriticalThreshold = value
+      requestValue: value => Settings.data.systemMonitor.swapCriticalThreshold = value
     }
 
     // Disk Usage
@@ -225,7 +225,7 @@ ColumnLayout {
       value: Settings.data.systemMonitor.diskWarningThreshold
       defaultValue: Settings.getDefaultValue("systemMonitor.diskWarningThreshold")
       suffix: "%"
-      onValueChanged: {
+      requestValue: value => {
         Settings.data.systemMonitor.diskWarningThreshold = value;
         if (Settings.data.systemMonitor.diskCriticalThreshold < value) {
           Settings.data.systemMonitor.diskCriticalThreshold = value;
@@ -241,7 +241,7 @@ ColumnLayout {
       value: Settings.data.systemMonitor.diskCriticalThreshold
       defaultValue: Settings.getDefaultValue("systemMonitor.diskCriticalThreshold")
       suffix: "%"
-      onValueChanged: Settings.data.systemMonitor.diskCriticalThreshold = value
+      requestValue: value => Settings.data.systemMonitor.diskCriticalThreshold = value
     }
 
     // Disk Available
@@ -258,7 +258,7 @@ ColumnLayout {
       value: Settings.data.systemMonitor.diskAvailWarningThreshold
       defaultValue: Settings.getDefaultValue("systemMonitor.diskAvailWarningThreshold")
       suffix: "%"
-      onValueChanged: {
+      requestValue: value => {
         Settings.data.systemMonitor.diskAvailWarningThreshold = value;
         if (Settings.data.systemMonitor.diskAvailCriticalThreshold > value) {
           Settings.data.systemMonitor.diskAvailCriticalThreshold = value;
@@ -274,7 +274,7 @@ ColumnLayout {
       value: Settings.data.systemMonitor.diskAvailCriticalThreshold
       defaultValue: Settings.getDefaultValue("systemMonitor.diskAvailCriticalThreshold")
       suffix: "%"
-      onValueChanged: Settings.data.systemMonitor.diskAvailCriticalThreshold = value
+      requestValue: value => Settings.data.systemMonitor.diskAvailCriticalThreshold = value
     }
 
     // Battery
@@ -291,7 +291,7 @@ ColumnLayout {
       value: Settings.data.systemMonitor.batteryWarningThreshold
       defaultValue: Settings.getDefaultValue("systemMonitor.batteryWarningThreshold")
       suffix: "%"
-      onValueChanged: {
+      requestValue: value => {
         Settings.data.systemMonitor.batteryWarningThreshold = value;
         if (Settings.data.systemMonitor.batteryCriticalThreshold > value) {
           Settings.data.systemMonitor.batteryCriticalThreshold = value;
@@ -307,7 +307,7 @@ ColumnLayout {
       value: Settings.data.systemMonitor.batteryCriticalThreshold
       defaultValue: Settings.getDefaultValue("systemMonitor.batteryCriticalThreshold")
       suffix: "%"
-      onValueChanged: Settings.data.systemMonitor.batteryCriticalThreshold = value
+      requestValue: value => Settings.data.systemMonitor.batteryCriticalThreshold = value
     }
   }
 }

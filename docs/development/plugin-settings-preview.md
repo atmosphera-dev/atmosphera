@@ -4,9 +4,11 @@ Runtime `pluginApi.settingsView` is the effective read view for preview-aware
 consumers; runtime `pluginSettings` remains their preference/write boundary.
 Generic pages instead receive isolated reads and explicit field capabilities.
 Their injected `previewSettings(patch)` first acquires the selected preview.
-Its admitted update writes declared configuration leaves once through the same
-field setters before recording preview revisions. A foreign preview refusal
-does not change the page's existing draft or field intent. The page
+Its admitted update writes all its declared configuration leaves as one native
+edit before recording preview revisions. A value the native schema refuses
+therefore refuses the whole patch: `previewSettings` returns false, and the
+draft, the field intent and the preview revisions stay as they were. A foreign
+preview refusal does not change the page's existing draft or field intent either. The page
 cannot use preview as a content writer or bypass native Apply. No disk
 publication occurs until Apply. Shared and placement APIs have independent sessions.
 An inherited placement reads the shared preview, then its stored overrides, then

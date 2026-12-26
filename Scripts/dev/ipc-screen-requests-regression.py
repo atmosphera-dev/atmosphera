@@ -189,6 +189,20 @@ STEPS = r'''
       probeDetector.probeFocused = null;
       return screenCheck("bar-check-is-kept", "bar:A,any:B");
     },
+    // Without a bar on any connected screen there is nothing to replace it with.
+    () => {
+      probeDetector.probeFocused = screenB;
+      Settings.data.bar.monitors = ["<none>"];
+      screenRequest("none", false);
+      Settings.data.bar.monitors = ["GONE"];
+      screenRequest("gone", false);
+      Settings.data.bar.monitors = ["A"];
+      screenRequest("back", false);
+      probeDetector.probeScreens = [screenB];
+      screenRequest("unplugged", false);
+      probeDetector.probeFocused = null;
+      return screenCheck("no-bar-anywhere-keeps-the-screen", "none:B,gone:B,back:A,unplugged:B");
+    },
     // A callback that throws does not block the next request.
     () => screensReset([screenA, screenB]),
     () => {
@@ -211,7 +225,8 @@ EXPECTED = ['unknown-tabs-are-general', 'known-tab-and-subtab', 'known-tab-opens
             'request-after-no-screen', 'plugin-request-without-a-screen-ends', 'losing-all-screens-fails-the-request',
             'request-after-losing-all-screens',
             'losing-one-screen-uses-another', 'detected-screen-is-the-connected-one', 'detection-finds-the-screen',
-            'lost-detection-uses-primary', 'bar-check-is-kept', 'request-after-a-failed-callback']
+            'lost-detection-uses-primary', 'bar-check-is-kept', 'no-bar-anywhere-keeps-the-screen',
+            'request-after-a-failed-callback']
 
 
 def controlled_detector(source):

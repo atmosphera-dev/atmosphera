@@ -32,6 +32,7 @@ ShellRoot {
           id: field
         }
         NInputGuard {
+          id: fieldGuard
           target: guarded
           focusTarget: field
           focusOwner: outside
@@ -77,6 +78,21 @@ ShellRoot {
     }
   }
   Component {
+    id: shortcutWindow
+    FloatingWindow {
+      id: shortcuts
+      visible: false
+      NScopedShortcut {
+        scope: shortcuts.contentItem
+        sequence: "F1"
+      }
+      NScopedShortcut {
+        scope: shortcuts.contentItem
+        sequence: "F2"
+      }
+    }
+  }
+  Component {
     id: replaced
     Item {
       id: replacedItem
@@ -90,6 +106,9 @@ ShellRoot {
 
   FixtureSteps {
     id: steps
+  }
+  HeldGuards {
+    id: held
   }
   Component.onCompleted: steps.start(plan())
 
@@ -127,7 +146,8 @@ ShellRoot {
       intact: kept.filter(item => intact(item.guard)).length,
       kept: kept.length,
       focus: [outside.activeFocus, field.activeFocus],
-      enabled: guarded.enabled
+      enabled: guarded.enabled,
+      held: held.count()
     };
   }
 
@@ -180,6 +200,18 @@ ShellRoot {
     return kept.length === 40 && kept.every(item => intact(item.guard));
   }
 
+  function openWindows(): void {
+    clearKept();
+    for (let i = 0; i < 30; i++)
+      kept.push(shortcutWindow.createObject(root));
+  }
+
+  function clearKept(): void {
+    for (const old of kept)
+      old.destroy();
+    kept = [];
+  }
+
   function plan(): var {
     add("the guarded field gets the focus with its window", null, () => holder.Window.active && field.activeFocus, 0);
     add("hiding it disables it and returns the focus", () => guarded.visible = false, () => !guarded.enabled && outside.activeFocus, 0);
@@ -191,11 +223,16 @@ ShellRoot {
     add("a page replaced while it loads", replaceWhileLoading, gone(1), 2);
     add("the page that replaced it has a working guard", null, () => intact(page.item?.guard), 0);
     add("and goes", () => page.active = false, gone(1), 2);
+    add("only the guard that is left is held", null, () => held.are([fieldGuard]), 0);
     add("a target destroyed before its guard", destroyTargetFirst, targetGone, 2);
     add("the guard without a target goes", () => orphan.active = false, gone(1), 2);
     for (let round = 1; round <= 8; round++)
       add("guards created during garbage collection work, round " + round, fill, allIntact, 6);
     add("and still do after a full collection", () => gc(), allIntact, 2);
+    add("every guard in use is held, and no other", null, () => held.are(kept.map(item => item.guard).concat([fieldGuard])), 0);
+    for (let round = 1; round <= 5; round++)
+      add("windows of guards are held, round " + round, openWindows, () => held.count() === 61, 0);
+    add("and let go when they are gone", clearKept, () => held.are([fieldGuard]), 0);
     return planned;
   }
 }

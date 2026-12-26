@@ -36,7 +36,7 @@ RowLayout {
       value: root.stageEnabled ? root.timeoutValue : root.rememberedValue
     }
     defaultValue: root.defaultValue
-    onValueModified: value => {
+    requestValue: value => {
       root.rememberedValue = value;
       if (root.stageEnabled)
         root.timeoutEdited(value);

@@ -80,6 +80,7 @@ class NixPackage(unittest.TestCase):
         if evaluated.returncode:
             raise AssertionError(evaluated.stderr)
         cls.recipe = json.loads(evaluated.stdout)
+        cls.dependencies = base / 'dependencies'
         excluded = {str(SOURCE / name) for name in cls.recipe['excluded']} | {str(SOURCE / '.git')}
         payload = base / 'source'
         shutil.copytree(SOURCE, payload, symlinks=True,
@@ -107,6 +108,22 @@ class NixPackage(unittest.TestCase):
                 self.assertEqual(unit['Type'], 'exec')
                 self.assertEqual(unit['ExecStart'], str(self.package / 'bin/atmosphera'))
                 self.assertEqual(unit['Restart'], 'on-failure')
+
+    def test_installed_plugins_are_listed_with_the_packaged_tools(self):
+        """The lock screen finds its icon packs with nothing but the wrapper's PATH."""
+        for package, tool in (('coreutils', 'cat'), ('coreutils', 'realpath'), ('gnused', 'sed')):
+            link = self.dependencies / package / 'bin' / tool
+            link.parent.mkdir(parents=True, exist_ok=True)
+            link.symlink_to(shutil.which(tool))
+        path = re.search(r'--prefix PATH : (\S+)', self.recipe['preFixup'])[1]
+        helper = (SOURCE / 'Helpers/PluginInstallDirectory.js').read_text()
+        script = re.search(r'const LIST_SCRIPT = `(.*?)`;', helper, re.S)[1].replace('\\${', '${').replace('\\\\', '\\')
+        with TemporaryDirectory(dir=os.environ['TMPDIR']) as plugins:
+            (Path(plugins) / 'pack').mkdir()
+            (Path(plugins) / 'pack/manifest.json').write_text('{"id": "pack"}\n')
+            listing = subprocess.run(['/bin/sh', '-c', script, 'sh', plugins, 'pack'], env={'PATH': path},
+                                     capture_output=True, text=True, timeout=10, check=False)
+        self.assertEqual((listing.stdout, listing.stderr), ('\n@0 flat\n {"id": "pack"}\n', ''))
 
     def test_license_credits_and_notices_are_installed(self):
         payload = self.package / 'share/atmosphera'

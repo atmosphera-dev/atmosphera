@@ -10,6 +10,8 @@ from pathlib import Path
 import shutil
 import subprocess
 
+from nix_assembly_support import run_install_phase
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -35,7 +37,7 @@ def main():
     (work / 'recipe.json').write_text(json.dumps(recipe, indent=2))
     assert '--prefix LD_LIBRARY_PATH : ' + str(library) in recipe['preFixup']
     stage = work / 'stage'
-    run(['bash', '-eu', '-c', recipe['installPhase']], cwd=recipe['src'], env=dict(os.environ, out=str(stage)))
+    run_install_phase(recipe['installPhase'], recipe['src'], work / 'unpacked', stage, os.environ)
     # Read the evaluated Qt wrapper arguments, not a separately maintained path.
     wrapped = run(['bash', '-eu', '-c', 'qtWrapperArgs=();\n' + recipe['preFixup'] + '\nprintf "%s\\0" "${qtWrapperArgs[@]}"'],
         env=dict(os.environ, out=str(stage))).stdout.split('\0')

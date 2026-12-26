@@ -2,8 +2,16 @@ import QtQuick
 import Quickshell
 import "Services/Power"
 import "Mocks"
+import "Helpers/OwnedProcess.js" as Probe
 
 Scope {
+  QtObject {
+    id: windowA
+  }
+  QtObject {
+    id: windowB
+  }
+
   function inhibitAndSwitchBackends() {
     const service = IdleInhibitorService;
     const command = ["systemd-inhibit", "--what=idle", "--why=audio A", "--mode=block", "sleep", "infinity"];
@@ -17,11 +25,29 @@ Scope {
     Trace.expect(Trace.processCalls, [[command, false]]);
     Trace.expect(Trace.busCalls, [hold]);
 
-    service.nativeInhibitorAvailable = true;
+    // A window alone is not enough, nor is a failed or unanswered probe.
+    service.setInhibitorSurface(windowA, true);
+    service.init();
+    service.init();
+    Trace.expect(Probe.pending.length, 1);
+    Trace.expect(Probe.pending[0].command.slice(0, 4), ["timeout", "5", "python3", "-B"]);
+    Trace.expect(Probe.pending[0].command[4].endsWith("/Scripts/python/idle-inhibit-protocol.py"), true);
+    Probe.pending[0].complete({ success: false, stderr: "none", error: "" });
+    Trace.expect(service.nativeInhibitorAvailable, false);
+    Trace.expect(Trace.processCalls, [[command, false]]);
+
+    Probe.pending[0].complete({ success: true, stderr: "", error: "" });
     Trace.expect(service.isInhibited, true);
     Trace.expect(Trace.processCalls, [[command, false], [null, false]]);
     Trace.expect(Trace.busCalls, [hold]);
-    service.nativeInhibitorAvailable = false;
+    // The last window counts, however often each one reports.
+    service.setInhibitorSurface(windowA, true);
+    service.setInhibitorSurface(windowB, true);
+    service.setInhibitorSurface(windowA, false);
+    Trace.expect(service.nativeInhibitorAvailable, true);
+    Trace.expect(Trace.processCalls, [[command, false], [null, false]]);
+    service.setInhibitorSurface(windowB, false);
+    Trace.expect(service.nativeInhibitorAvailable, false);
     Trace.expect(Trace.processCalls, [[command, false], [null, false], [command, false]]);
 
     Trace.expect(service.removeInhibitor("audio-b"), true);

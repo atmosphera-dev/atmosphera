@@ -47,6 +47,12 @@ class SessionQmlTests(unittest.TestCase):
         shutil.copyfile(ROOT / 'Scripts/dev/fixtures/session-helpers-qml.qml', self.sandbox / 'shell.qml')
         self.singleton('Commons/Settings.qml', '''readonly property string configDir: Quickshell.env("XDG_CONFIG_HOME") + "/"
 property var data: ({"inputMethod": im, "bindings": {"environment": "none"}})
+function createEditor(path) {
+  return {
+    apply: (value, done) => { im[path.split(".")[1]] = value; Qt.callLater(done, {status: "saved"}); },
+    discard: () => true
+  };
+}
 property var settings: QtObject {
   id: im
   property bool launchFcitx5: true

@@ -51,6 +51,7 @@ ColumnLayout {
         sectionId: "left"
         captureWidgetInteraction: root.captureWidgetInteraction
         captureWidgetSettings: root.captureWidgetSettings
+        registerPresentation: SettingsPanelService.registerEditorPresentation
         settingsDialogComponent: Qt.resolvedUrl(Quickshell.shellDir + "/Modules/Panels/Settings/ControlCenter/ControlCenterWidgetSettingsDialog.qml")
         maxWidgets: Settings.data.controlCenter.shortcuts["right"].length > 5 ? 0 : (Settings.data.controlCenter.shortcuts["right"].length > 0 ? 5 : 10)
         widgetRegistry: ControlCenterWidgetRegistry
@@ -73,6 +74,7 @@ ColumnLayout {
         sectionId: "right"
         captureWidgetInteraction: root.captureWidgetInteraction
         captureWidgetSettings: root.captureWidgetSettings
+        registerPresentation: SettingsPanelService.registerEditorPresentation
         settingsDialogComponent: Qt.resolvedUrl(Quickshell.shellDir + "/Modules/Panels/Settings/ControlCenter/ControlCenterWidgetSettingsDialog.qml")
         maxWidgets: Settings.data.controlCenter.shortcuts["left"].length > 5 ? 0 : (Settings.data.controlCenter.shortcuts["left"].length > 0 ? 5 : 10)
         widgetRegistry: ControlCenterWidgetRegistry

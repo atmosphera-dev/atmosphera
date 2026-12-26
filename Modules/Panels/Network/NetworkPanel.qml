@@ -186,9 +186,7 @@ SmartPanel {
             spacing: Style.marginM
             distributeEvenly: true
             currentIndex: root.panelViewMode === "wifi" ? 0 : 1
-            onCurrentIndexChanged: {
-              root.panelViewMode = (currentIndex === 0) ? "wifi" : "ethernet";
-            }
+            requestIndexChange: index => root.panelViewMode = index === 0 ? "wifi" : "ethernet"
 
             NTabButton {
               text: I18n.tr("common.wifi")

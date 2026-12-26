@@ -9,16 +9,44 @@ import qs.Services.UI
 Singleton {
   id: root
 
+  // A wallpaper changed, with the theme generation this change started, 0 if none.
+  signal wallpaperThemed(string screenName, string path, int generation)
+
+  // Changes of this turn that are not announced yet
+  property var _changes: []
+
   Connections {
     target: WallpaperService
 
     // When the wallpaper changes, regenerate theme if necessary
     function onWallpaperChanged(screenName, path) {
-      root.refreshDesktopWallpaperTheme(screenName);
+      root._changes = root._changes.concat([
+                                             {
+                                               screenName: screenName,
+                                               path: path,
+                                               generation: root.refreshDesktopWallpaperTheme(screenName)
+                                             }
+                                           ]);
+      // With a wallpaper per workspace, the change of colors follows in the same turn.
+      Qt.callLater(root.announceChanges);
     }
     function onColorWallpaperChanged(screenName) {
-      root.refreshWallpaperTheme(screenName);
+      const generation = root.refreshWallpaperTheme(screenName);
+      root._changes = root.withGeneration(root._changes, screenName, generation);
     }
+  }
+
+  function withGeneration(changes, screenName, generation) {
+    return changes.map(change => change.screenName === screenName ? Object.assign({}, change, {
+                                                                                    generation: generation
+                                                                                  }) : change);
+  }
+
+  function announceChanges() {
+    const changes = _changes;
+    _changes = [];
+    for (const change of changes)
+      wallpaperThemed(change.screenName, change.path, change.generation);
   }
 
   function colorMonitor() {
@@ -26,8 +54,7 @@ Singleton {
   }
 
   function refreshDesktopWallpaperTheme(screenName) {
-    if (!WallpaperService.perWorkspace)
-      refreshWallpaperTheme(screenName);
+    return WallpaperService.perWorkspace ? 0 : refreshWallpaperTheme(screenName);
   }
 
   function applySelectedScheme() {
@@ -36,11 +63,11 @@ Singleton {
 
   function refreshWallpaperTheme(screenName) {
     // Regenerate only templates when the predefined scheme is already loaded.
-    WallpaperSelection.refreshWallpaperTheme(screenName, colorMonitor(), Settings.data.colorSchemes.useWallpaperColors, ColorSchemeService.lastPredefinedSchemeData, {
-                                               wallpaper: root.generateFromWallpaper,
-                                               templates: root.generateFromPredefinedScheme,
-                                               scheme: root.applySelectedScheme
-                                             });
+    return WallpaperSelection.refreshWallpaperTheme(screenName, colorMonitor(), Settings.data.colorSchemes.useWallpaperColors, ColorSchemeService.lastPredefinedSchemeData, {
+                                                      wallpaper: root.generateFromWallpaper,
+                                                      templates: root.generateFromPredefinedScheme,
+                                                      scheme: root.applySelectedScheme
+                                                    });
   }
 
   Connections {
@@ -75,21 +102,22 @@ Singleton {
     }
   }
 
+  // Both return the number of the generation, 0 if there is none.
   function generateFromWallpaper() {
     const effectiveMonitor = colorMonitor();
     const wp = WallpaperService.getColorWallpaper(effectiveMonitor);
     if (!wp) {
       Logger.e("AppThemeService", "No wallpaper found for monitor:", effectiveMonitor);
-      return;
+      return 0;
     }
     const mode = Settings.data.colorSchemes.darkMode ? "dark" : "light";
-    TemplateProcessor.processWallpaperColors(wp, mode);
+    return TemplateProcessor.processWallpaperColors(wp, mode);
   }
 
   function generateFromPredefinedScheme(schemeData) {
     Logger.i("AppThemeService", "Generating templates from predefined color scheme");
     const mode = Settings.data.colorSchemes.darkMode ? "dark" : "light";
     const wallpaperPath = WallpaperService.getColorWallpaper(colorMonitor()) || "";
-    TemplateProcessor.processPredefinedScheme(schemeData, mode, wallpaperPath);
+    return TemplateProcessor.processPredefinedScheme(schemeData, mode, wallpaperPath);
   }
 }

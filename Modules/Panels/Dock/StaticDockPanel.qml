@@ -3,6 +3,7 @@ import Quickshell
 import qs.Commons
 import qs.Modules.Dock
 import qs.Modules.MainScreen
+import qs.Services.UI
 
 SmartPanel {
   id: root
@@ -10,7 +11,7 @@ SmartPanel {
 
   readonly property string dockPosition: Settings.data.dock.position
   readonly property bool isVertical: dockPosition === "left" || dockPosition === "right"
-  readonly property bool dockHasBar: modelData && modelData.name ? (Settings.data.bar.monitors.includes(modelData.name) || (Settings.data.bar.monitors.length === 0)) : false
+  readonly property bool dockHasBar: modelData && modelData.name ? BarService.isBarMonitor(modelData.name) : false
   readonly property bool barAtSameEdge: dockHasBar && Settings.getBarPositionForScreen(modelData?.name) === dockPosition
   readonly property bool dockIsFramed: Settings.data.bar.barType === "framed" && dockHasBar
   property bool isDockHovered: false

@@ -15,6 +15,7 @@ ColumnLayout {
   HookEditPopup {
     id: editPopup
     parent: Overlay.overlay
+    registerPresentation: SettingsPanelService.registerEditorPresentation
   }
 
   function openEdit(label, description, placeholder, name, onTest) {
@@ -36,7 +37,9 @@ ColumnLayout {
     var row = listenerRowComp.createObject(column, {
                                              label: label,
                                              description: description,
-                                             value: Qt.binding(function () { return Settings.data.hooks.listeners[name] !== undefined ? Settings.data.hooks.listeners[name] : defaultValue; })
+                                             value: Qt.binding(function () {
+                                               return Settings.data.hooks.listeners[name] !== undefined ? Settings.data.hooks.listeners[name] : defaultValue;
+                                             })
                                            }) as HookListenerRow;
     row.editClicked.connect(() => {
       openEdit(label, description, placeholder, name, onTest);
