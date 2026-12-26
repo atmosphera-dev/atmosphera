@@ -282,6 +282,17 @@ Singleton {
   // Nothing may act for a service that is gone. The children go with it.
   Component.onDestruction: root._runs = []
 
+  // The idle commands from before the handlers. A saved one stays in use, before
+  // the built-in action and never instead of it, until its handler has a command.
+  function legacyIdleCommand(name): string {
+    const key = {
+      screenOffAction: "screenOffCommand",
+      lockAction: "lockCommand",
+      suspendAction: "suspendCommand"
+    }[name];
+    return key ? Settings.data.idle?.[key] || "" : "";
+  }
+
   function handlerFor(name) {
     if (!Settings.data.hooks?.enabled) {
       return null;
@@ -292,6 +303,13 @@ Singleton {
         return {
           command: h.command,
           exclusive: h.exclusive === true
+        };
+      }
+      const legacy = legacyIdleCommand(name);
+      if (legacy) {
+        return {
+          command: legacy,
+          exclusive: false
         };
       }
     } catch (e) {

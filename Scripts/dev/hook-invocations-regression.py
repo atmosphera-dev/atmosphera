@@ -11,6 +11,7 @@ import QtQuick
 QtObject {
   property QtObject data: QtObject {
     property var hooks: ({})
+    property var idle: ({})
     property QtObject colorSchemes: QtObject {
       property bool darkMode: false
       property bool useWallpaperColors: false
@@ -55,6 +56,12 @@ ShellRoot {
   function readLog(done) {
     read = false;
     sequence.shell(`cat "$CASE_WORK/log" 2>/dev/null`, text => { log = text; read = true; if (done) done(); });
+  }
+  function logged(text) { return `echo ${text} >> "$CASE_WORK/idle"`; }
+  // What logged commands wrote since the last time.
+  function readIdle() {
+    read = false;
+    sequence.shell(`cat "$CASE_WORK/idle" 2>/dev/null; rm -f "$CASE_WORK/idle"`, text => { log = text; read = true; });
   }
   // One barrier per held child, and a session hook that waits at the one named by its action.
   function prepare() {
@@ -416,6 +423,54 @@ SERVICE = HARNESS + r'''
           sequence.equal("a stuck session hook has ended before the shutdown goes on", root.log, "stopped\ncontinued\n");
           sequence.equal("the shutdown goes on once", root.events, ["shutdown"]);
           sequence.check("a warning names the action and the limit", Logger.lines.some(line => line.startsWith("w ") && line.includes("session shutdown") && line.includes("2000 ms")));
+        }
+      },
+      {
+        name: "saved idle commands",
+        run: () => {
+          root.events = [];
+          root.read = false;
+          root.configure({});
+          Settings.data.idle = {screenOffCommand: root.logged("old screenOff"), lockCommand: root.logged("old lock"), suspendCommand: root.logged("old suspend")};
+          HooksService.runHandler("screenOffAction", () => {
+            root.note("screenOff");
+            HooksService.runHandler("suspendAction", () => { root.note("suspend"); root.readIdle(); });
+          });
+        },
+        until: () => root.read,
+        then: () => {
+          sequence.equal("a saved idle command runs once, before its action", [root.log, root.events], ["old screenOff\nold suspend\n", ["screenOff", "suspend"]]);
+          sequence.equal("the lock owner gets the saved lock command", HooksService.handlerFor("lockAction"), {command: root.logged("old lock"), exclusive: false});
+          sequence.equal("no other action has one", [HooksService.handlerFor("rebootAction"), HooksService.legacyIdleCommand("rebootAction")], [null, ""]);
+        }
+      },
+      {
+        name: "saved idle command and a handler",
+        run: () => {
+          root.events = [];
+          root.read = false;
+          root.configure({suspendAction: {command: root.logged("new suspend")}, screenOffAction: {command: "", exclusive: true}});
+          HooksService.runHandler("suspendAction", () => {
+            root.note("suspend");
+            HooksService.runHandler("screenOffAction", () => { root.note("screenOff"); root.readIdle(); });
+          });
+        },
+        until: () => root.read,
+        then: () => sequence.equal("the handler's command replaces the saved one, which never replaces the action", [root.log, root.events],
+                                   ["new suspend\nold screenOff\n", ["suspend", "screenOff"]])
+      },
+      {
+        name: "saved idle command without hooks",
+        run: () => {
+          root.events = [];
+          root.read = false;
+          Settings.data.hooks = {enabled: false};
+          HooksService.runHandler("suspendAction", () => { root.note("suspend"); root.readIdle(); });
+        },
+        until: () => root.read,
+        then: () => {
+          sequence.equal("with hooks off only the action runs", [root.log, root.events], ["", ["suspend"]]);
+          Settings.data.idle = {};
         }
       },
       {
