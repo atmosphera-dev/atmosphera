@@ -29,3 +29,11 @@ function turnOff(list, name, connected) {
     });
     return chosen.length > 0 ? chosen : [NONE];
 }
+
+// Whether an output may show panels. The setting that keeps them to outputs with a
+// bar counts only while a connected one has a bar, so Settings can always be opened.
+function allowsPanels(list, name, connected, withoutBar) {
+    return withoutBar || includes(list, name) || !connected.some(function (output) {
+        return includes(list, output);
+    });
+}

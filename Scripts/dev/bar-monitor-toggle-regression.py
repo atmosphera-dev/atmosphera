@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """The bar toggles in Settings turn the bar of one output on or off, also the last one.
+Settings stay reachable without any bar, also when panels need a bar on their output.
 
 Run only inside an assigned Wayland test VM with two outputs:
   python3 -B Scripts/dev/bar-monitor-toggle-regression.py --workspace NEW_DISK_BACKED_DIR
@@ -53,13 +54,51 @@ MEMBERS = r'''
     return true;
   }
 
-  // Which outputs may show panels, once the bar windows are the expected ones.
-  function panels(name, expected) {
-    if (JSON.stringify(outputs(output => BarService.barTokenForScreen(output) !== 0)) !== JSON.stringify(expected))
+  function barsAre(expected) {
+    return JSON.stringify(outputs(name => BarService.barTokenForScreen(name) !== 0)) === JSON.stringify(expected);
+  }
+
+  // Whether an output's panels exist. A removed one stays registered but can't be read.
+  function hosted(name) {
+    try {
+      return PanelService.getPanel("settingsPanel", {name}, false)?.isPanelOpen !== undefined;
+    } catch (error) {
       return false;
-    const actual = JSON.stringify(outputs(output => PanelService.canShowPanelsOnScreen({name: output})));
-    probeCheck(name, actual === JSON.stringify(expected), actual);
+    }
+  }
+
+  // The outputs that may show panels, and those that have them.
+  function panels(name, expected) {
+    const actual = JSON.stringify([outputs(output => PanelService.canShowPanelsOnScreen({name: output})), outputs(hosted)]);
+    probeCheck(name, actual === JSON.stringify([expected, expected]), actual);
     return true;
+  }
+
+  // The output the shell opened Settings on, and the other one
+  property string here: ""
+  readonly property string there: here === one ? two : one
+  property var hostPanel: null
+  property bool ipcDone: true
+
+  Process {
+    id: ipcCall
+    onExited: shellRoot.ipcDone = true
+  }
+
+  function ipcSettings(...values) {
+    ipcDone = false;
+    ipcCall.command = ["qs", "-p", Quickshell.shellDir, "ipc", "call", "settings", ...values];
+    ipcCall.running = true;
+    return true;
+  }
+
+  function settingsOn() {
+    return outputs(name => hosted(name) && PanelService.getPanel("settingsPanel", {name}, false).isPanelOpen).join();
+  }
+
+  // The call ended, and Settings are open unless no output has panels at all.
+  function ipcOpened() {
+    return ipcDone && !IPCService.screenDetector.pendingRequest && (settingsOn() !== "" || outputs(hosted).length === 0);
   }
 '''
 
@@ -108,23 +147,79 @@ STEPS = r'''
       Settings.data.general.allowPanelsOnScreenWithoutBar = false;
       return true;
     },
-    () => panels("panels-on-every-output", [one, two]),
+    () => barsAre([one, two]) && panels("panels-on-every-output", [one, two]),
     () => {
       Settings.data.bar.monitors = [two];
       return true;
     },
-    () => panels("panels-beside-the-bar", [two]),
+    () => barsAre([two]) && panels("panels-beside-the-bar", [two]),
     () => {
-      Settings.data.bar.monitors = ["<none>"];
+      Settings.data.general.allowPanelsOnScreenWithoutBar = true;
       return true;
     },
-    () => panels("no-panels-without-a-bar", [])
+    () => panels("panels-anywhere-when-allowed", [one, two]),
+    () => {
+      Settings.data.general.allowPanelsOnScreenWithoutBar = false;
+      return true;
+    },
+    () => panels("panels-beside-the-bar-again", [two]),
+'''
+
+# Settings lose their last bar while they are open. START leaves the only bar beside them.
+LAST_BAR = r'''
+    () => {
+      Settings.data.ui.settingsPanelMode = "attached";
+      Settings.data.bar.monitors = [];
+      return true;
+    },
+    () => barsAre([one, two]) && outputs(hosted).length === 2 && ipcSettings("openTab", "bar/3"),
+    () => ipcOpened() && card(one) !== null && card(two) !== null,
+    () => {
+      here = settingsOn();
+      START;
+      return true;
+    },
+    () => barsAre([here]) && panels("LABEL: panels only beside the last bar", [here]),
+    () => {
+      hostPanel = PanelService.openedPanel;
+      return press(here);
+    },
+    () => barsAre([]),
+    () => panels("LABEL: panels on every output", [one, two]),
+    () => {
+      probeCheck("LABEL: Settings stay open", settingsOn() === here && PanelService.openedPanel === hostPanel, settingsOn());
+      return ipcSettings("toggle");
+    },
+    () => ipcDone && !IPCService.screenDetector.pendingRequest && settingsOn() === "",
+    () => ipcSettings("openTab", "bar/3"),
+    () => ipcOpened(),
+    () => {
+      probeCheck("LABEL: Settings open again", settingsOn() === here, settingsOn());
+      probeCheck("LABEL: the option is not changed", Settings.data.general.allowPanelsOnScreenWithoutBar === false);
+      return true;
+    }'''
+LAST_BARS = {'all off': 'press(there)', 'only a disconnected one on': 'Settings.data.bar.monitors = ["GONE-1", here]'}
+STEPS += ','.join(LAST_BAR.replace('LABEL', label).replace('START', start) for label, start in LAST_BARS.items())
+STEPS += r''',
+    // A bar on the other output takes the panels with it.
+    () => card(there) !== null && press(there),
+    () => barsAre([there]) && panels("panels follow the first bar", [there]),
+    () => ipcSettings("open"),
+    () => ipcOpened(),
+    () => {
+      probeCheck("Settings open beside the first bar", settingsOn() === there, settingsOn());
+      return true;
+    }
 '''
 
 EXPECTED = ['all-by-default', 'one-of-all-off', 'last-one-off', 'choice-is-saved', 'on-after-none', 'both-on',
             'disconnected-output-stays', 'on-beside-a-disconnected-output', 'empty-is-all-again', 'panels-on-every-output',
-            'panels-beside-the-bar', 'no-panels-without-a-bar']
+            'panels-beside-the-bar', 'panels-anywhere-when-allowed', 'panels-beside-the-bar-again',
+            *(f'{label}: {case}' for label in LAST_BARS for case in (
+                'panels only beside the last bar', 'panels on every output', 'Settings stay open',
+                'Settings open again', 'the option is not changed')),
+            'panels follow the first bar', 'Settings open beside the first bar']
 
 if __name__ == '__main__':
     raise SystemExit(run_probe(probe_arguments(__doc__), STEPS, EXPECTED, members=MEMBERS,
-                               imports='import qs.Modules.Panels.Settings\nimport qs.Services.UI\n'))
+                               imports='import Quickshell.Io\nimport qs.Modules.Panels.Settings\nimport qs.Services.UI\n'))

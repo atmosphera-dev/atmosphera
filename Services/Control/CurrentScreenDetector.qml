@@ -79,9 +79,10 @@ Item {
     const connected = Quickshell.screens.find(s => s.name === screen?.name);
     if (!connected)
       return findScreenWithBar();
-    if (skipBarCheck || Settings.data.general.allowPanelsOnScreenWithoutBar)
+    if (skipBarCheck)
       return connected;
-    return BarMonitors.includes(Settings.data.bar.monitors, connected.name) ? connected : findScreenWithBar();
+    const names = Quickshell.screens.map(s => s.name);
+    return BarMonitors.allowsPanels(Settings.data.bar.monitors, connected.name, names, Settings.data.general.allowPanelsOnScreenWithoutBar) ? connected : findScreenWithBar();
   }
 
   /**

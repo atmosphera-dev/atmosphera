@@ -22,12 +22,7 @@ Variants {
         return false;
       }
 
-      let shouldLoad = true;
-      if (!Settings.data.general.allowPanelsOnScreenWithoutBar) {
-        // Check if bar is configured for this screen
-        shouldLoad = BarService.isBarMonitor(modelData.name);
-      }
-
+      const shouldLoad = PanelService.canShowPanelsOnScreen(modelData);
       if (shouldLoad) {
         Logger.d("AllScreens", "Screen activated: ", modelData?.name);
       }

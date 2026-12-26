@@ -245,11 +245,10 @@ Singleton {
     return name in registeredPanels;
   }
 
-  // Check if panels can be shown on a given screen (has bar enabled or allowPanelsOnScreenWithoutBar)
+  // Check if panels can be shown on a given screen (has a bar, allowPanelsOnScreenWithoutBar, or no screen has a bar)
   function canShowPanelsOnScreen(screen) {
     const name = screen?.name || "";
-    const allowPanelsOnScreenWithoutBar = Settings.data.general.allowPanelsOnScreenWithoutBar;
-    return allowPanelsOnScreenWithoutBar || BarMonitors.includes(Settings.data.bar.monitors, name);
+    return BarMonitors.allowsPanels(Settings.data.bar.monitors, name, Quickshell.screens.map(s => s.name), Settings.data.general.allowPanelsOnScreenWithoutBar);
   }
 
   // Find a screen that can show panels

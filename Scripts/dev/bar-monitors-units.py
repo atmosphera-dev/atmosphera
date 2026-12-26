@@ -31,6 +31,15 @@ UNITS = probe('''
       same("on twice", BarMonitors.turnOn(["A", "B"], "A"), ["A", "B"]);
       same("on while all are on", BarMonitors.turnOn([], "A"), []);
 
+      const panels = (list, withoutBar, connected) => ["A", "B"].filter(name => BarMonitors.allowsPanels(list, name, connected ?? ["A", "B"], withoutBar));
+      same("panels anywhere when allowed", panels(["A"], true), ["A", "B"]);
+      same("panels only beside the bar", panels(["A"], false), ["A"]);
+      same("panels on all while all have a bar", panels([], false), ["A", "B"]);
+      same("panels anywhere without any bar", panels(none, false), ["A", "B"]);
+      same("panels anywhere when only a disconnected output has a bar", panels(["X"], false), ["A", "B"]);
+      same("panels only beside the bar, one name disconnected", panels(["X", "A"], false), ["A"]);
+      same("panels anywhere once the output with the bar is gone", panels(["A"], false, ["B"]), ["A", "B"]);
+
       const list = ["A", "B"];
       BarMonitors.turnOff(list, "A", list);
       BarMonitors.turnOn(list, "C");
