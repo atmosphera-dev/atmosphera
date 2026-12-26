@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import shutil
 from guest_profile import activate_profile, profile_argument
+from plugin_control_scopes import control_outcome
 
 spec = importlib.util.spec_from_file_location('content_runner', Path(__file__).with_name('plugin-settings-host-assets-regression.py'))
 runner = importlib.util.module_from_spec(spec)
@@ -64,6 +65,7 @@ def run(args, profile, member, scope):
     music = member == 'music-search'
     if music:
         (dest/'musicctl.sh').write_text(HELPER)
+    dest = runner.select_fixture_version(dest)
     for name in ('config/settings/plugins', 'home', 'cache', 'state'):
         (case/name).mkdir(parents=True)
     field = 'autoSaveMp3AfterPlayback' if music else 'autoPasteDelay'
@@ -89,7 +91,7 @@ def run(args, profile, member, scope):
     runner.write_json(content/'notecards/retained.json',dict(id='retained',content='Protected note'))
     content_before = {str(p.relative_to(content)):hashlib.sha256(p.read_bytes()).hexdigest() for p in content.rglob('*.json')}
     runner.write_json(out/'sources.json', {str(p.relative_to(product)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(product.rglob('*')) if p.is_file()})
-    env = dict(PHA_CONTENT_OMIT_ORIGIN='1' if args.omit_origin else '', PHA_CONTENT_PLUGIN=member, PHA_CONTENT_SCOPE=scope, PHA_CONTENT_CASE=str(case), PHA_CONTENT_OUTPUT=str(out), PHA_CONTENT_DISK=str(args.source/'Scripts/dev/fixtures/plugin-settings-query-disk.py'), HOME=str(case/'home'), MUSIC_CACHE_DIR=str(case/'cache'), PATH=str(case/'bin')+':'+os.environ['PATH'])
+    env = dict(PHA_PLUGIN_DIRECTORY=str(dest), PHA_CONTENT_OMIT_ORIGIN='1' if args.omit_origin else '', PHA_CONTENT_PLUGIN=member, PHA_CONTENT_SCOPE=scope, PHA_CONTENT_CASE=str(case), PHA_CONTENT_OUTPUT=str(out), PHA_CONTENT_DISK=str(args.source/'Scripts/dev/fixtures/plugin-settings-query-disk.py'), HOME=str(case/'home'), MUSIC_CACHE_DIR=str(case/'cache'), PATH=str(case/'bin')+':'+os.environ['PATH'])
     controlled = args.original_plugins or args.omit_origin
     modes = [('edit', '')] if controlled else [('edit', ''), ('cold', 'edited'), ('reset', ''), ('cold', 'reset'), ('follow', ''), ('cold', 'following')]
     rejected = False
@@ -111,16 +113,17 @@ def run(args, profile, member, scope):
         runner.write_json(output/'configuration-hashes.json', dict(before=before, after=after, nonpublishing=before == after))
         if mode == 'cold' and after != before:
             raise RuntimeError('cold reader published')
-    if controlled and not rejected:
+    if args.original_plugins and not rejected:
         raise RuntimeError('original Main escaped')
-    wanted_boundaries = ['initial', 'discarded', 'edited'] if rejected else list(expected)
+    outcome = control_outcome(scope, rejected) if args.omit_origin else 'REJECTED' if rejected else 'PASS'
+    wanted_boundaries = ['initial', 'discarded', 'edited'] if controlled else list(expected)
     for name in wanted_boundaries:
         if json.loads((out/'persisted'/(name+'.json')).read_text()) != dict(status='PASS', values=expected[name]):
             raise RuntimeError('native complete documents differ: '+name)
     shutil.copy2(case/'requests.jsonl', out/'requests.jsonl')
     if {str(p.relative_to(content)):hashlib.sha256(p.read_bytes()).hexdigest() for p in content.rglob('*.json')} != content_before:
         raise RuntimeError('protected Clipper content changed')
-    stage_receipt(out/'result.json', dict(status='PASS', plugin=member, scope=scope, protectedContent=content_before, kind=('omitted-origin-native' if args.omit_origin else 'original-native-red') if rejected else 'native', completeNativeBoundaries=wanted_boundaries, nonpublishingColdReaders=[] if rejected else ['edited', 'reset', 'following'], physicalProof=False, completeGroupAcceptance=False))
+    stage_receipt(out/'result.json', dict(status='PASS', plugin=member, scope=scope, protectedContent=content_before, kind='omitted-origin-native' if args.omit_origin else 'original-native-red' if args.original_plugins else 'native', outcome=outcome, completeNativeBoundaries=wanted_boundaries, nonpublishingColdReaders=[] if controlled else ['edited', 'reset', 'following'], physicalProof=False, completeGroupAcceptance=False))
     runner.remove_completed_installs(case, out)
 
 
