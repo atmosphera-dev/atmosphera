@@ -34,7 +34,7 @@ except ImportError:
 
 from .color import Color, find_closest_color
 from .hct import Hct
-from .owed_hooks import OwedHooks
+from .hook_receipts import HookReceipts, ReceiptsError
 
 
 # --- Node Types for the template AST ---
@@ -176,7 +176,7 @@ class TemplateRenderer:
     # Regex for expression tags: {{ ... }}
     _EXPR_RE = re.compile(r"\{\{([^}\n]+?)\}\}")
 
-    def __init__(self, theme_data: dict[str, dict[str, str]], verbose: bool = True, default_mode: str = "dark", image_path: Optional[str] = None, scheme_type: str = "content", owed_hooks: Optional[OwedHooks] = None):
+    def __init__(self, theme_data: dict[str, dict[str, str]], verbose: bool = True, default_mode: str = "dark", image_path: Optional[str] = None, scheme_type: str = "content", hook_receipts: Optional[HookReceipts] = None):
         self.theme_data = theme_data
         self.closest_color = ""
         self.verbose = verbose
@@ -187,7 +187,7 @@ class TemplateRenderer:
         self._error_count = 0
         # Everything that went wrong so far; _error_count starts again with each template.
         self.failures = 0
-        self.owed_hooks = owed_hooks or OwedHooks()
+        self.hook_receipts = hook_receipts or HookReceipts()
         self._colors_map: Optional[dict[str, dict[str, str]]] = None
 
     def _log_error(self, message: str, line_hint: str = ""):
@@ -1014,10 +1014,11 @@ class TemplateRenderer:
 
         return result
 
-    def render_file(self, input_path: Path, output_path: Path, has_hooks: bool = False) -> Tuple[bool, bool]:
+    def render_file(self, input_path: Path, output_path: Path) -> Tuple[bool, bool]:
         """Render a template file to an output path.
 
-        With has_hooks the output owes its hooks from before it is written.
+        An output that changes loses its hook receipts first. If that can't be saved
+        it stays as it is, so that the next run starts over.
 
         Returns (success, wrote) where wrote is False if the file was skipped because
         content was already identical (avoids mtime bumps and app reloads).
@@ -1042,8 +1043,7 @@ class TemplateRenderer:
                     except OSError:
                         pass
                 if not skip_write:
-                    if has_hooks:
-                        self.owed_hooks.add(out)
+                    self.hook_receipts.revoke(out)
                     out.write_text(rendered_text)
                     wrote = True
                 success = True
@@ -1051,6 +1051,8 @@ class TemplateRenderer:
             self._log_error(f"Template file not found: {input_path}")
         except PermissionError:
             self._log_error(f"Permission denied: {output_path}")
+        except ReceiptsError as e:
+            self._log_error(str(e))
         except Exception as e:
             self._log_error(f"Unexpected error: {e}")
         finally:
@@ -1220,12 +1222,13 @@ class TemplateRenderer:
         pre_hook = template.get("pre_hook")
         post_hook = template.get("post_hook")
         out_path = Path(output_path).expanduser()
-        ok, wrote = self.render_file(Path(input_path).expanduser(), out_path, bool(pre_hook or post_hook))
-        if not ok:
+        ok, wrote = self.render_file(Path(input_path).expanduser(), out_path)
+        hooks = [pre_hook, post_hook]
+        if not ok or not any(hooks):
             return
 
         # Hooks are skipped when the rendered file is unchanged (avoids mtime noise),
-        # unless the last ones failed or were interrupted.
+        # unless they have not succeeded for it yet.
         # Kitty setups often use `include ./current-theme.conf` pointing at the live
         # theme; that file is created in the post_hook. If atmosphera.conf is unchanged
         # (e.g. wallpaper palette tweak that doesn't affect terminal colors), the hook
@@ -1233,7 +1236,7 @@ class TemplateRenderer:
         # usually change bytes so hooks always run. Force hooks when that include is missing.
         # Nano renders a seed. Its separate, idempotent hook repairs the
         # live nanorc even when that seed did not need to be rewritten.
-        owed = wrote or out_path in self.owed_hooks
+        owed = wrote or self.hook_receipts.owes(out_path, name, hooks)
         force_hooks = name.startswith("nano_") or (
             name == "kitty" and self._kitty_needs_current_theme_link(out_path)
         )
@@ -1247,7 +1250,7 @@ class TemplateRenderer:
         if post_hook:
             succeeded = self.run_hook(name, "post_hook", post_hook) and succeeded
         if succeeded:
-            self.owed_hooks.settle(out_path)
+            self.hook_receipts.add(out_path, name, hooks)
 
     def process_config_file(self, config_path: Path):
         """Process Matugen TOML configuration file. Problems are counted in self.failures."""

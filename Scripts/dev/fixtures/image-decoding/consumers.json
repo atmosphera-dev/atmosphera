@@ -1477,7 +1477,7 @@
         {
           "path": "Services/Theming/TemplateProcessor.qml",
           "name": "*",
-          "sha256": "84363757858a54f715161a1252ca28c4cf81f38c5e7fc1bb3f5d1813fdd1a057"
+          "sha256": "f4eb0e3071bec55d932ead47b3a5f9b0cbab0175c10a7b643079188bf7db7e36"
         }
       ]
     },

@@ -11,12 +11,12 @@ This package provides:
 
 from .color import Color, rgb_to_hsl, hsl_to_rgb, adjust_surface
 from .hct import Hct, Cam16, TonalPalette, TemperatureCache, fix_if_disliked
+from .hook_receipts import HookReceipts
 from .material import MaterialScheme, SchemeContent, harmonize_color
 from .contrast import ensure_contrast, contrast_ratio, is_dark
 from .palette import extract_palette
 from .quantizer import extract_source_color, source_color_to_rgb
 from .theme import generate_theme
-from .owed_hooks import OwedHooks
 from .renderer import TemplateRenderer
 from .scheme import expand_predefined_scheme, inject_terminal_colors
 
@@ -49,7 +49,7 @@ __all__ = [
     # Theme
     "generate_theme",
     # Renderer
-    "OwedHooks",
+    "HookReceipts",
     "TemplateRenderer",
     # Scheme
     "expand_predefined_scheme",

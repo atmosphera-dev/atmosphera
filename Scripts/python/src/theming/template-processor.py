@@ -54,7 +54,7 @@ from pathlib import Path
 # Import from lib package
 from lib import (
     extract_palette, generate_theme,
-    OwedHooks, TemplateRenderer, expand_predefined_scheme,
+    HookReceipts, TemplateRenderer, expand_predefined_scheme,
     extract_source_color, source_color_to_rgb, Color,
 )
 from lib.scheme import inject_terminal_colors
@@ -179,9 +179,9 @@ Examples (from the source checkout, with ImvQml and Quickshell installed):
         help='After --shell-colors, wait for a line on this descriptor before processing --config'
     )
     parser.add_argument(
-        '--owed-hooks',
+        '--hook-receipts',
         type=Path,
-        help='File that remembers which outputs still need their hooks, for the next run'
+        help='File that remembers which hooks succeeded, so that the others run again'
     )
     parser.add_argument(
         '--mode',
@@ -369,7 +369,7 @@ def main() -> int:
     if args.render or args.config or args.shell_colors:
         image_path = str(args.image) if args.image else None
         renderer = TemplateRenderer(result, default_mode=args.default_mode, image_path=image_path, scheme_type=args.scheme_type,
-                                    owed_hooks=OwedHooks(args.owed_hooks))
+                                    hook_receipts=HookReceipts(args.hook_receipts))
 
         if args.shell_colors:
             try:

@@ -26,7 +26,7 @@ Singleton {
 
   // Exit code of template-processor.py: the colors were made, but a template or hook failed
   readonly property int appsFailedCode: 4
-  readonly property string generatorCommand: `python3 "${templateProcessorScript}" --owed-hooks '${(Settings.cacheDir + "theming.owed-hooks.json").replace(/'/g, "'\\''")}'`
+  readonly property string generatorCommand: `python3 "${templateProcessorScript}" --hook-receipts '${(Settings.cacheDir + "theming.hook-receipts.json").replace(/'/g, "'\\''")}'`
   // A failed app theme must not keep the user's own templates from running, but the
   // script still ends with that failure. Without colors there is nothing to go on with.
   readonly property string keepFailureFunction: `status=0\nkeep_failure() { [ "$1" = ${appsFailedCode} ] || exit "$1"; status=$1; }\n`

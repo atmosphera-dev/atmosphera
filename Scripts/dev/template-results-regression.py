@@ -33,7 +33,7 @@ class Workspace(unittest.TestCase):
 class Results(Workspace):
     def generate(self, *arguments):
         return subprocess.run([sys.executable, '-B', str(THEMING / 'template-processor.py'), '--scheme', str(SCHEME),
-                               '--owed-hooks', str(self.folder / 'cache/owed.json'), *arguments],
+                               '--hook-receipts', str(self.folder / 'cache/receipts.json'), *arguments],
                               cwd=self.folder, capture_output=True, text=True, timeout=60)
 
     def configure(self, **hooks):
@@ -96,15 +96,67 @@ class Results(Workspace):
         self.assertEqual(self.generate(*arguments).returncode, 0)
         self.assertEqual((self.folder / 'runs').read_text().split(), ['first', 'second', 'first', 'first'])
 
-    def test_owed_hooks_survive_a_broken_or_unwritable_file(self):
-        arguments = self.configure(app='exit 1')
-        (self.folder / 'cache').mkdir()
-        for text in ('', '{"a": 1}', '[1, 2]'):
+    def test_without_readable_receipts_every_hook_runs_again(self):
+        arguments = self.configure(app='echo run >> runs')
+        receipts = self.folder / 'cache/receipts.json'
+        self.assertEqual(self.generate(*arguments).returncode, 0)
+        good = receipts.read_text()
+        for count, text in enumerate(('', '["app"]', '{"app": 1}', None), 2):
             with self.subTest(text=text):
-                (self.folder / 'app').unlink(missing_ok=True)
-                (self.folder / 'cache/owed.json').write_text(text)
-                self.assertEqual(self.generate(*arguments).returncode, 4)
-                self.assertEqual(json.loads((self.folder / 'cache/owed.json').read_text()), ['app'])
+                receipts.unlink()
+                if text is not None:
+                    receipts.write_text(text)
+                self.assertEqual(self.generate(*arguments).returncode, 0)
+                self.assertEqual((self.folder / 'runs').read_text().count('run'), count)
+                self.assertEqual(receipts.read_text(), good)
+
+    def test_an_output_stays_when_its_receipt_cannot_be_dropped(self):
+        arguments = self.configure(app='echo run >> runs')
+        self.assertEqual(self.generate(*arguments).returncode, 0)
+        cache = self.folder / 'cache'
+        for unreadable in (False, True):
+            with self.subTest(unreadable=unreadable):
+                (self.folder / 'app').write_text('old')
+                (cache / 'receipts.json').chmod(0 if unreadable else 0o600)
+                cache.chmod(0o500)
+                try:
+                    run = self.generate(*arguments)
+                finally:
+                    cache.chmod(0o700)
+                    (cache / 'receipts.json').chmod(0o600)
+                self.assertEqual(run.returncode, 4)
+                self.assertRegex(run.stderr, 'Template error: .*Could not save theme hooks')
+                self.assertEqual((self.folder / 'app').read_text(), 'old')
+        self.assertEqual(self.generate(*arguments).returncode, 0)
+        self.assertEqual((self.folder / 'runs').read_text().split(), ['run', 'run'])
+
+    def test_no_later_template_writes_past_an_unsaved_receipt(self):
+        arguments = self.configure(first='true', second='true')
+        config = self.folder / 'theme.toml'
+        config.write_text(config.read_text().replace('output_path = "second"', 'output_path = "first"'))
+        self.assertEqual(self.generate(*arguments).returncode, 0)
+        (self.folder / 'first').write_text('old')
+        (self.folder / 'cache').chmod(0o500)
+        try:
+            run = self.generate(*arguments)
+        finally:
+            (self.folder / 'cache').chmod(0o700)
+        self.assertEqual((run.returncode, run.stderr.count('Could not save')), (4, 2), run.stderr)
+        self.assertEqual((self.folder / 'first').read_text(), 'old')
+
+    def test_a_receipt_belongs_to_the_template_and_its_hook(self):
+        arguments = self.configure(first='echo first >> runs; [ -e allowed ]', second='echo second >> runs')
+        config = self.folder / 'theme.toml'
+        # Both templates write the same file; the one that succeeds must not settle the other.
+        config.write_text(config.read_text().replace('output_path = "second"', 'output_path = "first"'))
+        self.assertEqual(self.generate(*arguments).returncode, 4)
+        (self.folder / 'allowed').touch()
+        self.assertEqual(self.generate(*arguments).returncode, 0)
+        self.assertEqual((self.folder / 'runs').read_text().split(), ['first', 'second', 'first'])
+        config.write_text(config.read_text().replace('echo second', 'echo changed'))
+        self.assertEqual(self.generate(*arguments).returncode, 0)
+        self.assertEqual(self.generate(*arguments).returncode, 0)
+        self.assertEqual((self.folder / 'runs').read_text().split(), ['first', 'second', 'first', 'changed'])
 
 
 class Runner(Workspace):
