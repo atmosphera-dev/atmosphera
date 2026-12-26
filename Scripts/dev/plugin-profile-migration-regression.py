@@ -1128,6 +1128,64 @@ def run_unclear_data_backup(ctx, prof):
     return res
 
 
+def run_failed_restore(ctx, prof):
+    """Fixture 23: the copy from the backup fails half-way. The placements are right all the same, and the next
+    start only has the data left to do."""
+    res = []
+    demo, icons, demo_data, icons_data, _backup = older_shell_took_data(ctx, prof, res)
+    stand_ins = prof / 'bin'
+    stand_ins.mkdir()
+    (stand_ins / 'cp').write_text('#!/bin/sh\ncase "$*" in *.restored) ;; *) exec /usr/bin/cp "$@" ;; esac\n'
+                                  'for last; do :; done\nmkdir -p "$last/part"; echo half > "$last/part/secret"\n'
+                                  'chmod 500 "$last/part"; echo "cp: No space left on device" >&2; exit 1\n')
+    (stand_ins / 'cp').chmod(0o755)
+    start3 = cold_start(ctx, prof, 'start3', programs=stand_ins)
+    snap3 = snapshot(ctx, prof, 'start3')
+    check(res, 'start 3 ran the full %d s (exit 124)' % START_SECONDS, start3['rc'] == 124, 'exit %s' % start3['rc'])
+    left = json.loads(snap3['small']['settings/bar.json'])['widgets']['left'][0]['id']
+    check(res, 'start 3 rewrites the placements', left == 'plugin:' + demo.name, left)
+    check(res, 'start 3 finishes the profile', json.loads(snap3['small']['plugins.json'])['version'] == ctx.version, 'pending')
+    check(res, 'start 3 keeps the old-to-new keys', pending_keys(ctx, prof) == moved_keys(ctx), pending_keys(ctx, prof))
+    for folder in (demo, icons):
+        check(res, 'start 3 leaves no part of the copy in ' + folder.name, not (folder / '.restored').exists()
+              and set(owned_files(folder / 'data') or {}) <= {'.'}, sorted(p.name for p in folder.iterdir()))
+        check(res, 'start 3 reports ' + folder.name, 'could not copy the data of ' + folder.name in start3['log'], 'not logged')
+    start4 = cold_start(ctx, prof, 'start4')
+    snap4 = snapshot(ctx, prof, 'start4')
+    check(res, 'start 4 ran the full %d s (exit 124)' % START_SECONDS, start4['rc'] == 124, 'exit %s' % start4['rc'])
+    for folder, want in ((demo, demo_data), (icons, icons_data)):
+        got = owned_files(folder / 'data')
+        check(res, 'start 4 restores the data of ' + folder.name, got == want, got)
+    check(res, 'start 4 changes no other file', snap4['small'] == snap3['small'], 'changed')
+    check(res, 'start 4 rewrites no placement', 'rewrote placement references' not in start4['log'], 'rewritten')
+    check(res, 'start 4 owes nothing', pending_keys(ctx, prof) is None, pending_keys(ctx, prof))
+    return res
+
+
+def run_unreadable_backup(ctx, prof):
+    """Fixture 24: a second backup can't be looked into, on any level, so the readable one proves nothing."""
+    res = []
+    demo, _icons, _demo_data, _icons_data, backup = older_shell_took_data(ctx, prof, res)
+    inside = 'plugins/%s:demo-custom-lockscreen' % ctx.H
+    for number, level in enumerate(('.', 'plugins', inside, inside + '/data'), 3):
+        own = prof.with_name('%s-%d' % (prof.name, number))
+        shutil.copytree(prof, own, symlinks=True)
+        other = own / 'config/backups/plugins-v5-20990101-000000'
+        shutil.copytree(backup, other, symlinks=True)
+        closed = other / level
+        mode = closed.stat().st_mode
+        closed.chmod(0)
+        start = cold_start(ctx, own, 'start%d' % number)
+        closed.chmod(mode)
+        check(res, 'start %d ran the full %d s (exit 124)' % (number, START_SECONDS), start['rc'] == 124, 'exit %s' % start['rc'])
+        data = owned_files(own / 'config/plugins' / demo.name / 'data')
+        check(res, 'no data is guessed while %s is closed' % level, set(data or {}) <= {'.'}, 'restored')
+        check(res, 'the log says where to look while %s is closed' % level,
+              'the data of %s was not restored; look for %s:' % (demo.name, ctx.H) in start['log'], 'not logged')
+        check(res, 'nothing is owed while %s is closed' % level, pending_keys(ctx, own) is None, pending_keys(ctx, own))
+    return res
+
+
 CUSTOM_RUNS = {
     '6-content-refresh': run_fresh_content_refresh,
     '7-unsaved-references': run_unsaved_references,
@@ -1146,6 +1204,8 @@ CUSTOM_RUNS = {
     '20-unwritable-registry': run_unwritable_registry,
     '21-data-after-older-shell': run_data_after_older_shell,
     '22-unclear-data-backup': run_unclear_data_backup,
+    '23-failed-restore': run_failed_restore,
+    '24-unreadable-backup': run_unreadable_backup,
 }
 
 
