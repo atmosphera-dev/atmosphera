@@ -27,8 +27,8 @@ import tempfile
 import threading
 import time
 
-from fixture_profile import isolated_profile
-from workspace_guard import require_disk_backed_paths
+from fixture_profile import isolated_profile, without_compositors
+from workspace_guard import check_execution_paths
 
 RECORDER = '''#!/usr/bin/env python3
 import json, os, sys, tempfile
@@ -45,8 +45,6 @@ if Path(sys.argv[0]).name in ('prefix', 'terminal'):
 '''
 AWKWARD = ['', ' two  words ', 'it\'s "quoted"', '$HOME `id` $(id) ${x} $$', 'a,b,,c;client,12,0', 'client,12', 'line\nend\n',
            'tab\there', 'back\\slash\\', '[float] #;&|<>*?~!', '--batch', '/hyprpaper /instances', '%s %%b \\0101', '\u00fcn\u00ef \u2192 \U0001f600', '0']
-# What CompositorService and its backends tell compositors apart by.
-SELECTORS = ('NIRI_SOCKET', 'HYPRLAND_INSTANCE_SIGNATURE', 'SWAYSOCK', 'LABWC_PID', 'MANGO_INSTANCE_SIGNATURE', 'XDG_CURRENT_DESKTOP')
 PLAIN = ['two words', 'say hi', 'a;b,c', '--last']
 
 
@@ -181,11 +179,6 @@ def script(path, text):
     return str(path)
 
 
-def route_environment(env, route):
-    """env without any other compositor's variables; each route then adds its own."""
-    return {key: value for key, value in env.items() if key not in SELECTORS or (route == 'sway' and key == 'SWAYSOCK')}
-
-
 def run_route(route, source, output, plan, real_mango=False):
     """Run plan's jobs in one shell; returns the recorded starts of each job, in order."""
     base = output / route
@@ -195,7 +188,8 @@ def run_route(route, source, output, plan, real_mango=False):
     records.mkdir()
     (tree / 'shell.qml').write_text((Path(__file__).parent / 'fixtures/launch-contract.qml').read_text())
     recorder = RECORDER.format(out=str(records))
-    env = route_environment(isolated_profile(base / 'profile', home=True), route)
+    # Each route adds its own compositor's variables below.
+    env = without_compositors(isolated_profile(base / 'profile', home=True), *(['SWAYSOCK'] if route == 'sway' else []))
     runtime = Path(env['XDG_RUNTIME_DIR'])
     cleanup = Path(tempfile.mkdtemp(prefix='launch-contract-', dir=runtime))
     # Prefix and terminal settings are split at spaces, so programs are named by a link without any.
@@ -303,7 +297,8 @@ def main():
     parser.add_argument('--real-mango', action='store_true')
     args = parser.parse_args()
     source, output = args.source.resolve(), args.output.resolve()
-    require_disk_backed_paths(output.parent, os.environ.get('TMPDIR', ''))
+    # The source is copied into the output, which can't be part of it.
+    check_execution_paths(parser, output, source=source)
     if not os.environ.get('SWAYSOCK'):
         parser.error('run it inside a Sway session (SWAYSOCK)')
     output.mkdir()

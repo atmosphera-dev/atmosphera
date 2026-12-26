@@ -4,6 +4,7 @@
     TMPDIR=/guest/disk python3 -B Scripts/dev/plugin-settings-battery-retirement-selftest.py
 """
 import importlib.util
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -19,6 +20,14 @@ lifecycle = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(lifecycle)
 
 
+def is_held(marker):
+    """Whether the helper has written down completely who it is."""
+    try:
+        return json.loads(marker.read_text()).keys() == {'pid', 'start'}
+    except (FileNotFoundError, json.JSONDecodeError):
+        return False
+
+
 class Retirement(unittest.TestCase):
     def setUp(self):
         self.case = Path(self.enterContext(tempfile.TemporaryDirectory(dir=os.environ['TMPDIR'])))
@@ -32,7 +41,7 @@ class Retirement(unittest.TestCase):
         self.addCleanup(helper.communicate)
         self.addCleanup(helper.kill)
         deadline = time.monotonic() + 20
-        while not (self.case / held).exists():
+        while not is_held(self.case / held):
             self.assertLess(time.monotonic(), deadline, 'helper is not held')
             time.sleep(.01)
         return helper
@@ -40,6 +49,13 @@ class Retirement(unittest.TestCase):
     def probe(self, *arguments):
         return subprocess.run([sys.executable, '-B', str(self.case / 'probe'), *arguments], text=True, capture_output=True,
                               env=dict(os.environ, PHA_BATTERY_CASE=str(self.case)), timeout=20)
+
+    def test_a_marker_counts_once_it_is_complete(self):
+        marker = self.case / 'held'
+        self.assertFalse(is_held(marker))
+        for text, held in (('', False), ('{"pid": 7, "sta', False), ('{"pid": 7, "start": "9"}', True)):
+            marker.write_text(text)
+            self.assertEqual(is_held(marker), held, text)
 
     def test_each_held_helper(self):
         for battery, held, release, receipt, arguments in (('held-battery', 'held', 'release', 'retirement.json', ()),

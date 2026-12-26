@@ -72,26 +72,32 @@ class HidingDisplay:
 def forward(source, target, passes):
     """Copy messages that pass until either side is gone, then end both."""
     data, descriptors = b'', array.array('i')
-    with contextlib.suppress(OSError):
-        while True:
-            chunk, ancillary, _, _ = source.recvmsg(65536, socket.CMSG_SPACE(253 * descriptors.itemsize))
-            if not chunk:
-                break
-            for level, kind, payload in ancillary:
-                if level == socket.SOL_SOCKET and kind == socket.SCM_RIGHTS:
-                    descriptors.frombytes(payload[:len(payload) - len(payload) % descriptors.itemsize])
-            found, data = messages(data + chunk)
-            kept = b''.join([message for message in found if passes(message)])
-            if not kept:
-                continue
-            # Descriptors must arrive no later than the message that uses them.
-            rights = [(socket.SOL_SOCKET, socket.SCM_RIGHTS, descriptors)] if descriptors else []
-            sent = target.sendmsg([kept], rights)
-            for descriptor in descriptors:
-                socket.close(descriptor)
-            descriptors = array.array('i')
-            target.sendall(kept[sent:])
-    for end in (source, target):
+    try:
         with contextlib.suppress(OSError):
-            end.shutdown(socket.SHUT_RDWR)
-    source.close()  # The other direction closes the other one.
+            while True:
+                chunk, ancillary, _, _ = source.recvmsg(65536, socket.CMSG_SPACE(253 * descriptors.itemsize))
+                for level, kind, payload in ancillary:
+                    if level == socket.SOL_SOCKET and kind == socket.SCM_RIGHTS:
+                        descriptors.frombytes(payload[:len(payload) - len(payload) % descriptors.itemsize])
+                if not chunk:
+                    break
+                found, data = messages(data + chunk)
+                kept = b''.join([message for message in found if passes(message)])
+                if not kept:
+                    continue
+                # Descriptors must arrive no later than the message that uses them.
+                rights = [(socket.SOL_SOCKET, socket.SCM_RIGHTS, descriptors)] if descriptors else []
+                sent = target.sendmsg([kept], rights)
+                close_all(descriptors)
+                target.sendall(kept[sent:])
+    finally:
+        close_all(descriptors)  # received, but never passed on
+        for end in (source, target):
+            with contextlib.suppress(OSError):
+                end.shutdown(socket.SHUT_RDWR)
+        source.close()  # The other direction closes the other one.
+
+
+def close_all(descriptors):
+    while descriptors:
+        socket.close(descriptors.pop())

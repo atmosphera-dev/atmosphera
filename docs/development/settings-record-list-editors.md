@@ -39,7 +39,7 @@ directions, so the pages hold no copy of the list:
 
 - `shown` makes the rows from the live setting. A row the list doesn't have is shown
   as off, because nothing that reads the list shows it. Saved rows the page doesn't
-  offer (plugins, newer versions) are not shown and keep their place and fields.
+  offer (plugins, newer versions) are not shown and never changed, but a row can move past them.
 - `change`, `toggle` and `reorder` submit edits for the one row the user changed, found by its
   id at the edit's turn. `toggle` also decides the new value then, so two quick
   clicks end where they began. Opening a page writes nothing.

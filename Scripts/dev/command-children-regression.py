@@ -203,18 +203,17 @@ class HelperTest(Commands):
         self.assertEqual((missing.returncode, 'no-such-program-here' in missing.stderr), (127, True))
 
     def test_ended_orphans_are_reaped(self):
-        self.run_group('end', '(true &); (true &); worker a')
-        self.started('a')
-        parent = {}
-        for path in Path('/proc').glob('[0-9]*/stat'):
-            try:
-                state, above = path.read_text().rsplit(')', 1)[1].split()[:2]
-            except (FileNotFoundError, ProcessLookupError):
-                continue
-            parent[int(path.parent.name)] = (state, int(above))
-        leader = parent[self.workers('a')[0]][1]
-        owner = parent[leader][1]
-        self.fixture.wait(lambda: Path(f'/proc/{owner}/task/{owner}/children').read_text().split() == [str(leader)], 'no orphans are left')
+        # Some shells become their last command instead of starting it.
+        for last in ('worker a; :', 'exec worker a'):
+            with self.subTest(last=last):
+                self.end_workers()
+                (self.fixture.work / 'started').unlink(missing_ok=True)
+                self.run_group('end', '(true &); (true &); ' + last)
+                self.started('a')
+                leader = os.getsid(self.workers('a')[0])
+                owner = parent(leader)
+                self.fixture.wait(lambda: Path(f'/proc/{owner}/task/{owner}/children').read_text().split() == [str(leader)],
+                                  'no orphans are left')
 
     def test_finish_ignores_every_stop(self):
         for how in (subprocess.Popen.terminate, subprocess.Popen.kill):

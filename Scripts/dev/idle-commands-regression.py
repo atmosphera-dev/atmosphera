@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 import time
 
-from fixture_profile import isolated_profile
+from fixture_profile import isolated_profile, without_compositors
 from probe_files import ProbeFiles
 from workspace_guard import require_disk_backed_paths
 
@@ -58,7 +58,7 @@ def stop(leader):
 def run(case, handlers, expected, lock):
     with tempfile.TemporaryDirectory(prefix=f'idle-{case}-') as folder:
         work = Path(folder)
-        env = dict(isolated_profile(work / 'profile', home=True), CASE_WORK=str(work), QML_DISABLE_DISK_CACHE='1',
+        env = dict(without_compositors(isolated_profile(work / 'profile', home=True)), CASE_WORK=str(work), QML_DISABLE_DISK_CACHE='1',
                    PATH=f'{work}/bin:{os.environ["PATH"]}', XDG_CURRENT_DESKTOP='sway',
                    SWAYSOCK=os.environ.get('SWAYSOCK') or str(next(Path(os.environ['XDG_RUNTIME_DIR']).glob('sway-ipc.*.sock'))))
         for name in ('config', 'state', 'cache'):
