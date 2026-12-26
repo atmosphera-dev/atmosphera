@@ -22,6 +22,7 @@ ShellRoot {
   property bool oldProcessRetired: false
   property bool baseHoldReady: false
   property bool lastProcessRetired: false
+  property bool selfEnded: false
   property int phase: 0
   property double started: Date.now()
   FileView {
@@ -49,6 +50,8 @@ ShellRoot {
     onExited: function (code) {
       if (code === 0)
         root.oldProcessRetired = true;
+      else if (code !== 1)
+        root.selfEnded = true;
     }
   }
   Process {
@@ -65,6 +68,8 @@ ShellRoot {
     onExited: function (code) {
       if (code === 0)
         root.lastProcessRetired = true;
+      else if (code !== 1)
+        root.selfEnded = true;
     }
   }
   Component {
@@ -136,6 +141,7 @@ ShellRoot {
     onTriggered: {
       try {
         check(Date.now() - root.started < 18000, "finite lifecycle deadline");
+        check(!root.selfEnded, "a held helper ends with its battery's last user, not by itself");
         if (root.phase === 0 && Settings.isLoaded && BatteryService.laptopBatteries.length === 3) {
           input.waitForJob();
           root.data = JSON.parse(input.text());
