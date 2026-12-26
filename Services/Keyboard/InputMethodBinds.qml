@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/InputBindGrammar.js" as BindGrammar
 import "../../Helpers/InputBindReceipts.js" as BindReceipts
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import "../../Helpers" as Helpers
@@ -161,7 +162,7 @@ Singleton {
         root._owners = parsed.owners;
         root._coverage = parsed.unknown;
         dialect.dir = parsed.directory;
-        var plan = root._plan(parsed.fcitx5, dialect.plain);
+        var plan = root._plan(parsed.fcitx5, dialect.grammar);
         var outputs = dialect.outputs(plan, parsed.route).map(function (out) {
           return {
             "path": dialect.dir + "/" + out.name,
@@ -245,7 +246,7 @@ Singleton {
   //   dir      initial config directory; inventory resolves the effective root
   //   inventory read-only effective-config scanner dialect
   //   liveInventory the scanner compares the files with the binds of the running compositor
-  //   plain    the syntax cannot escape a comma or blank: such combos and targets are refused
+  //   grammar  which keys and targets the syntax can carry (InputBindGrammar): others are refused
   //   reload   argv run after a change, or null (niri watches its session include)
   //   outputs  (plan, routed) -> [{name, content}] for the files this compositor reads
   function _dialect() {
@@ -255,7 +256,7 @@ Singleton {
         "dir": root.niriDir,
         "inventory": "niri",
         "liveInventory": false,
-        "plain": false,
+        "grammar": "niri",
         "reload": null,
         "outputs": function (plan) {
           return [
@@ -273,7 +274,7 @@ Singleton {
         "dir": root.hyprDir,
         "inventory": "hypr",
         "liveInventory": true,
-        "plain": true,
+        "grammar": "hyprland",
         "reload": ["hyprctl", "reload"],
         "outputs": function (plan, routed) {
           var files = [
@@ -297,7 +298,7 @@ Singleton {
         "dir": root.mangoDir,
         "inventory": "mango",
         "liveInventory": false,
-        "plain": true,
+        "grammar": "mango",
         "reload": ["mmsg", "dispatch", "reload_config"],
         "outputs": function (plan) {
           return [
@@ -315,9 +316,9 @@ Singleton {
   // ——— Rendering ———
 
   // The binds the settings ask for: {binds: [{combo, title, args}]}.
-  // Nothing when fcitx5 is not installed (the header-only file). plain: a comma or
-  // blank in a combo or target is refused (logged), since the syntax cannot escape it.
-  function _plan(installed, plain) {
+  // Nothing when fcitx5 is not installed (the header-only file). A key or target that
+  // `grammar` cannot carry is refused (logged): its line would say something else.
+  function _plan(installed, grammar) {
     var plan = {
       "binds": []
     };
@@ -332,14 +333,14 @@ Singleton {
         Logger.w("InputMethodBinds", "skipped switch", i, refusal);
         continue;
       }
-      if (plain && /[\s,]/.test(String(sw.target))) {
-        Logger.w("InputMethodBinds", "skipped switch", i, "- target has a comma or blank");
+      if (!BindGrammar.carriesTarget(sw.target, grammar)) {
+        Logger.w("InputMethodBinds", "skipped switch", i, "- target has a character the compositor config cannot carry");
         continue;
       }
       var verb = sw.mode === "set" ? "setIM" : "toggleIM";
       var title = "Input method: " + root._labelFor(sw);
       var args = ["atmosphera", "ipc", "inputmethod", verb, String(sw.target)];
-      root._addBinds(plan.binds, claimed, sw.keys, title, args, "switch " + sw.target, plain);
+      root._addBinds(plan.binds, claimed, sw.keys, title, args, "switch " + sw.target, grammar);
     }
     for (var n = 0; n < im.nextKeys.length; n++) {
       var combo = im.nextKeys[n];
@@ -348,14 +349,14 @@ Singleton {
         Logger.w("InputMethodBinds", "skipped next key", n, comboRefusal);
         continue;
       }
-      root._addBinds(plan.binds, claimed, [combo], "Input method: next", ["atmosphera", "ipc", "inputmethod", "next"], "next key", plain);
+      root._addBinds(plan.binds, claimed, [combo], "Input method: next", ["atmosphera", "ipc", "inputmethod", "next"], "next key", grammar);
     }
     return plan;
   }
 
   // Adds one bind per combo of a switch, or none when any combo is refused:
   // the switch is skipped as a whole, each refused combo logged.
-  function _addBinds(binds, claimed, combos, title, args, what, plain) {
+  function _addBinds(binds, claimed, combos, title, args, what, grammar) {
     var found = [];
     var seen = {};
     for (var j = 0; j < combos.length; j++) {
@@ -370,13 +371,14 @@ Singleton {
         Logger.w("InputMethodBinds", "skipped", what, "- " + combo + " is already used by another switch");
         return;
       }
-      if (plain && /[\s,]/.test(combo)) {
-        Logger.w("InputMethodBinds", "skipped", what, "- " + combo + " has a comma or blank");
+      var spelled = BindGrammar.spelledCombo(combo, grammar);
+      if (!spelled) {
+        Logger.w("InputMethodBinds", "skipped", what, "- " + combo + " has a key the compositor doesn't know");
         return;
       }
       seen[canonical] = true;
       found.push({
-                   "combo": combo,
+                   "combo": spelled,
                    "title": title,
                    "args": args
                  });
@@ -394,7 +396,7 @@ Singleton {
       out.push("binds {");
       for (var b = 0; b < plan.binds.length; b++) {
         var bind = plan.binds[b];
-        out.push("    " + bind.combo + ' repeat=false allow-when-locked=true hotkey-overlay-title=' + root._kdl(bind.title) + ' { spawn ' + bind.args.map(root._kdl).join(" ") + "; }");
+        out.push("    " + BindGrammar.kdlNode(bind.combo) + ' repeat=false allow-when-locked=true hotkey-overlay-title=' + root._kdl(bind.title) + ' { spawn ' + bind.args.map(root._kdl).join(" ") + "; }");
       }
       out.push("}");
     }
@@ -406,7 +408,7 @@ Singleton {
     var out = ["# " + root.headerText];
     for (var b = 0; b < plan.binds.length; b++) {
       var bind = plan.binds[b];
-      out.push("bindld = " + root._modsOf(bind.combo, " ") + ", " + root._keyOf(bind.combo) + ", " + root._plain(bind.title) + ", exec, " + bind.args.join(" "));
+      out.push("bindld = " + root._modsOf(bind.combo, " ") + ", " + root._keyOf(bind.combo) + ", " + BindGrammar.hyprlangTitle(bind.title) + ", exec, " + bind.args.join(" "));
     }
     return out.join("\n") + "\n";
   }
@@ -465,11 +467,6 @@ Singleton {
     return '"' + String(text).replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/[\r\n]/g, " ") + '"';
   }
 
-  // Text for a comma-separated hyprlang field: commas and line breaks become blanks.
-  function _plain(text) {
-    return String(text).replace(/[,\r\n]/g, " ");
-  }
-
   function _labelFor(sw) {
     if (sw.label)
       return String(sw.label);
@@ -502,20 +499,15 @@ Singleton {
     };
     var keys = {
       "spacebar": "space",
-      "esc": "escape",
-      "enter": "return",
-      "pgup": "prior",
       "page_up": "prior",
       "pageup": "prior",
       "pgdown": "next",
-      "pgdn": "next",
       "page_down": "next",
       "pagedown": "next",
-      "backtab": "iso_left_tab",
-      "del": "delete"
+      "backtab": "iso_left_tab"
     };
     var parts = String(combo).split("+");
-    var key = parts.pop().trim().toLowerCase();
+    var key = BindGrammar.keyName(parts.pop().trim()).toLowerCase();
     var names = [];
     for (var i = 0; i < parts.length; i++) {
       var raw = parts[i].trim();
