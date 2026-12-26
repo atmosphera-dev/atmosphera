@@ -44,6 +44,8 @@ Scope {
   property string _nativeEvent: ""
 
   property var _contractRequests: RequestKeys.empty()
+  // Requests that joined an already secure lock and have not been told so yet.
+  property var _contractJoined: RequestKeys.empty()
   property bool _contractOwned: false
   property bool _contractNotified: false
 
@@ -74,10 +76,21 @@ Scope {
       return;
     var state = endpoint.secure ? "secure" : "pending";
     _contractRequests = RequestKeys.put(_contractRequests, requestId, state);
-    if (state === "secure")
-      Qt.callLater(function () {
-        root.emitContract("secured", requestId);
-      });
+    if (state === "secure") {
+      _contractJoined = RequestKeys.put(_contractJoined, requestId, true);
+      Qt.callLater(tellJoined);
+    }
+  }
+
+  // Runs after the reply to LockRequest. The lock can have ended since then;
+  // notifyContract settles the requests of a lock that is no longer held.
+  function tellJoined() {
+    if (!endpoint.secure || !endpoint.locked)
+      return;
+    var joined = Object.keys(_contractJoined);
+    _contractJoined = RequestKeys.empty();
+    for (var i = 0; i < joined.length; i++)
+      emitContract("secured", joined[i]);
   }
 
   function emitContract(kind, requestId) {
@@ -102,12 +115,17 @@ Scope {
         emitted.push(["secured", requestId]);
       } else if (event === "authenticated-unlock" && state === "secure") {
         changes[requestId] = "unlocked";
+        // Unlocked always follows Secured, also for a request that just joined.
+        if (RequestKeys.has(_contractJoined, requestId))
+          emitted.push(["secured", requestId]);
         emitted.push(["unlocked", requestId]);
       } else if (event === "finished" && (state === "pending" || state === "secure")) {
         changes[requestId] = "failed";
       }
     }
     _contractRequests = RequestKeys.putAll(_contractRequests, changes);
+    if (event !== "locked")
+      _contractJoined = RequestKeys.empty();
     for (var i = 0; i < emitted.length; i++)
       emitContract(emitted[i][0], emitted[i][1]);
   }
