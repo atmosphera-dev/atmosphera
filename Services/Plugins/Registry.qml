@@ -205,8 +205,8 @@ Singleton {
                                })
   property bool _registryWriting: false
   property bool _registryWritePending: false
-  // The last write failed, so the file is not what the view may show.
-  property bool _registryUnsaved: false
+  // What plugins.json is known to hold; empty after a failed write.
+  property string _registryText: ""
   property int _scanGeneration: 0
 
   FileView {
@@ -244,7 +244,7 @@ Singleton {
     if (_registryWritePending) {
       _registryWritePending = false;
       // Capture the latest registry at dispatch, not while another read or
-      // write owns the FileView. Identical writes emit no completion signal.
+      // write is under way.
       const profile = {
         version: (root._v5Pending || root._v6Pending || root._v7Pending) ? root._loadedVersion : root.currentVersion,
         states: root.pluginStates,
@@ -253,9 +253,11 @@ Singleton {
       if (root._preservedWallpaperPacks.length)
         profile.preservedWallpaperPacks = root._preservedWallpaperPacks;
       const snapshot = JSON.stringify(profile, null, 2) + "\n";
-      if (_registryUnsaved || snapshot !== pluginsFileView.text()) {
+      if (snapshot !== _registryText) {
         _registryWriting = true;
-        pluginsFileView.setText(snapshot);
+        registryWriteFactory.createObject(root, {
+                                            bytes: snapshot
+                                          });
         return;
       }
       root._removeV5Keys();
@@ -267,6 +269,30 @@ Singleton {
       pluginsFileView.reload();
     }
   }
+  function _registryWritten(bytes, error) {
+    root._registryWriting = false;
+    root._registryText = error ? "" : bytes;
+    if (error)
+      Logger.e("PluginRegistry", "saving plugins.json failed:", error);
+    else
+      root._removeV5Keys();
+    Qt.callLater(root._pumpRegistry);
+  }
+
+  // Not written through the view that reads it: after a failed write that one
+  // skips the same text without a signal, and it takes a failed rename for saved.
+  Component {
+    id: registryWriteFactory
+    ConfirmedWrite {
+      id: registryWrite
+      path: root.pluginsFile
+      onSettled: error => {
+        root._registryWritten(registryWrite.bytes, error);
+        registryWrite.destroy();
+      }
+    }
+  }
+
   function _completeReload(success, operation) {
     Qt.callLater(function () {
       if (root._registryRead !== operation)
@@ -334,6 +360,7 @@ Singleton {
 
     onLoaded: {
       const operation = root._registryRead;
+      root._registryText = text();
       var data;
       try {
         data = JSON.parse(text());
@@ -345,7 +372,6 @@ Singleton {
         return;
       }
       Logger.i("PluginRegistry", "Loaded plugin states from:", path);
-      root._registryUnsaved = false;
       const states = data.states || {};
       const originalSources = data.sources || [];
       const retained = PluginProfileMigration.retainedSources(originalSources);
@@ -407,19 +433,6 @@ Singleton {
       root.scanPluginFolder(function (success) {
         root._completeReload(success, operation);
       });
-    }
-    onSaved: {
-      root._registryWriting = false;
-      root._registryUnsaved = false;
-      root._removeV5Keys();
-      Qt.callLater(root._pumpRegistry);
-    }
-    onSaveFailed: {
-      root._registryWriting = false;
-      root._registryUnsaved = true;
-      if (root._v5KeysSettled)
-        Logger.e("PluginRegistry", "v5 migration: saving plugins.json failed; will retry next start");
-      Qt.callLater(root._pumpRegistry);
     }
   }
 
