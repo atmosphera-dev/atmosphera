@@ -1,0 +1,502 @@
+#!/usr/bin/env python3
+"""Guest-only: a command the shell stops takes everything it started with it.
+
+Covers custom buttons, clipboard watchers and file previews, and file operations,
+which must never be cut off. The programs they run are stand-ins; the product files
+and Scripts/python/command-group.py are real. Needs TMPDIR inside the assigned VM.
+"""
+import importlib
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import unittest
+
+from service_fixture import ROOT, probe, service_fixture, singleton
+
+buttons = importlib.import_module('custom-button-ipc-regression')
+
+# Says its name once and stays until it is stopped.
+WORKER = '#!/bin/sh\necho "$1" >> "$WORK/started"\necho "$1"\nwhile :; do sleep 0.05; done\n'
+HELPER = 'Scripts/python/command-group.py'
+# Runs the helper, but lets the command's leader end right after the given look at
+# the processes, counted from when it is stopped. The leader waits for `release`.
+INTERLEAVED = """
+import os, runpy, sys
+helper, turn = sys.argv[1], int(sys.argv[2])
+names = runpy.run_path(helper, run_name='helper')
+real, looks = names['retire'].__globals__, 0
+leaders = []
+def watched(look):
+    def wrapper(*words):
+        global looks
+        result = look(*words)
+        if leaders:
+            looks += 1
+            if looks == turn:
+                open(os.environ['WORK'] + '/release', 'w').close()
+                os.waitid(os.P_PID, leaders[0], os.WEXITED | os.WNOWAIT)
+        return result
+    return wrapper
+retire = real['retire']
+def retired(leader, wake):
+    leaders.append(leader)
+    retire(leader, wake)
+for name in ('ended', 'other_children', 'session'):
+    real[name] = watched(real[name])
+real['retire'] = retired
+os._exit(real['main'](sys.argv[3:]))
+"""
+# As `timeout`, but the limit never comes.
+UNLIMITED = '#!/bin/sh\nshift\n"$@"\n'
+PLAIN = 'import QtQuick\nItem {}\n'
+
+
+def processes():
+    """The command line of every process that has one: {pid: [argument...]}."""
+    found = {}
+    for path in Path('/proc').glob('[0-9]*/cmdline'):
+        try:
+            words = path.read_bytes().split(b'\0')[:-1]
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            continue
+        if words:
+            found[int(path.parent.name)] = [os.fsdecode(word) for word in words]
+    return found
+
+
+def parent(pid):
+    try:
+        return int(Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[1])
+    except (FileNotFoundError, ProcessLookupError):
+        return None
+
+
+class Commands(unittest.TestCase):
+    def setUp(self):
+        context = service_fixture('command-children')
+        self.fixture = context.__enter__()
+        self.addCleanup(context.__exit__, None, None, None)
+        self.addCleanup(self.end_workers)
+        self.addCleanup(lambda: self.assertNotRegex(self.fixture.output(), r'ReferenceError|TypeError|Cannot assign|Binding loop|is not a type'))
+        self.fixture.program('worker', WORKER)
+        if (ROOT / HELPER).exists():
+            self.fixture.copy(HELPER)
+
+    def workers(self, name=None):
+        """The running workers, or those with this name."""
+        program = str(self.fixture.bin / 'worker')
+        found = [pid for pid, words in processes().items() if words[1:2] == [program] and name in (None, words[2])]
+        # A worker that is just starting its `sleep` is there twice: the fork still has its command line.
+        return [pid for pid in found if parent(pid) not in (None, *found)]
+
+    def end_workers(self):
+        for pid in self.workers():
+            os.kill(pid, signal.SIGKILL)
+
+    def started(self, *names):
+        self.fixture.wait(lambda: set(names) <= set(self.fixture.lines('started')), f'{names} started')
+
+    def gone(self, *names):
+        self.fixture.wait(lambda: not any(map(self.workers, names)), f'{names} ended')
+
+
+class HelperTest(Commands):
+    """command-group.py by itself."""
+
+    def run_group(self, mode, script, helper=(str(ROOT / HELPER),)):
+        child = subprocess.Popen([sys.executable, '-ISB', *helper, mode, 'sh', '-c', script], text=True,
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=self.fixture.environment())
+        self.addCleanup(child.stdout.close)
+        self.addCleanup(child.stdin.close)
+        self.addCleanup(child.wait)
+        self.addCleanup(child.kill)
+        return child
+
+    def test_every_way_to_stop(self):
+        scripts = {'a pipeline': 'worker a | cat', 'a background job': 'worker a & wait',
+                   'a job with its own group': 'timeout 1000 worker a | cat',
+                   'one that ignores the request': "trap '' TERM; worker a | cat"}
+        stops = {'SIGTERM': subprocess.Popen.terminate, 'SIGKILL': subprocess.Popen.kill, 'closed stdin': lambda child: child.stdin.close()}
+        for what, script in scripts.items():
+            for how, stop in stops.items():
+                with self.subTest(script=what, stop=how):
+                    self.end_workers()
+                    (self.fixture.work / 'started').unlink(missing_ok=True)
+                    child = self.run_group('leave', script)
+                    self.started('a')
+                    stop(child)
+                    if how == 'SIGKILL':
+                        # As Quickshell does once its child is gone.
+                        child.wait(timeout=30)
+                        child.stdin.close()
+                        self.gone('a')
+                    else:
+                        # The stop is answered only when everything has ended.
+                        self.assertNotEqual(child.wait(timeout=30), 0)
+                        self.assertEqual(self.workers('a'), [])
+
+    def test_the_leader_can_end_at_any_moment(self):
+        # Its job has a group of its own, so it is only found once the leader has ended.
+        script = 'trap : TERM; timeout 1000 worker a & while [ ! -e "$WORK/release" ]; do sleep 0.02; done'
+        for turn in range(1, 9):
+            with self.subTest(turn=turn):
+                self.end_workers()
+                for name in ('started', 'release'):
+                    (self.fixture.work / name).unlink(missing_ok=True)
+                child = self.run_group('end', script, helper=('-c', INTERLEAVED, str(ROOT / HELPER), str(turn)))
+                self.started('a')
+                child.terminate()
+                child.wait(timeout=30)
+                self.assertTrue((self.fixture.work / 'release').exists(), 'the leader was not ended at that moment')
+                self.assertEqual(self.workers('a'), [])
+
+    def test_a_job_that_starts_another_while_it_is_ended(self):
+        for what, late in (('ends when asked', 'worker late'), ('has to be killed', "(trap '' TERM; worker late)")):
+            with self.subTest(late=what):
+                self.end_workers()
+                (self.fixture.work / 'started').unlink(missing_ok=True)
+                (self.fixture.work / 'job').write_text(
+                    f'late() {{ {late} & while ! grep -q late "$WORK/started"; do sleep 0.02; done; exit; }}\n'
+                    'trap late TERM\nworker a & wait\n')
+                child = self.run_group('end', 'timeout 1000 sh "$WORK/job" | cat')
+                self.started('a')
+                child.terminate()
+                child.wait(timeout=30)
+                self.assertIn('late', self.fixture.lines('started'))
+                self.assertEqual(self.workers(), [])
+
+    def test_a_stopped_command_can_clean_up(self):
+        child = self.run_group('end', 'trap \'echo cleaned >> "$WORK/cleaned"; exit 3\' TERM; worker a & wait')
+        self.started('a')
+        child.terminate()
+        self.assertEqual(child.wait(timeout=30), 3)
+        self.assertEqual(self.fixture.lines('cleaned'), ['cleaned'])
+
+    def test_jobs_of_a_command_that_ended_by_itself(self):
+        for mode, job, left in (('leave', 'worker a', 1), ('end', 'worker a', 0), ('end', 'timeout 1000 worker a', 0)):
+            with self.subTest(mode=mode, job=job):
+                self.end_workers()
+                (self.fixture.work / 'started').unlink(missing_ok=True)
+                child = self.run_group(mode, f'{job} > /dev/null & while [ ! -e "$WORK/started" ]; do sleep 0.02; done; exit 4')
+                self.assertEqual(child.wait(timeout=30), 4)
+                self.assertEqual(len(self.workers('a')), left)
+
+    def test_a_job_that_left_the_session_stays(self):
+        child = self.run_group('end', 'setsid worker away > /dev/null & worker a')
+        self.started('a', 'away')
+        child.terminate()
+        child.wait(timeout=30)
+        self.assertEqual([len(self.workers(name)) for name in ('a', 'away')], [0, 1])
+
+    def test_the_command_runs_as_usual(self):
+        for script, code, output in (('exit 7', 7, ''), ('kill -9 $$', 137, ''), ('cat; echo end', 0, 'end\n'),
+                                     # `yes` has to end by SIGPIPE, which Python ignores.
+                                     ('{ { yes; echo $? >&3; } | head -n 1; } 3>&1', 0, 'y\n141\n')):
+            with self.subTest(script=script):
+                child = self.run_group('end', script)
+                self.assertEqual((child.stdout.read(), child.wait(timeout=30)), (output, code))
+        missing = subprocess.run([sys.executable, '-ISB', str(ROOT / HELPER), 'end', 'no-such-program-here'],
+                                 stdin=subprocess.PIPE, capture_output=True, text=True, timeout=30)
+        self.assertEqual((missing.returncode, 'no-such-program-here' in missing.stderr), (127, True))
+
+    def test_ended_orphans_are_reaped(self):
+        self.run_group('end', '(true &); (true &); worker a')
+        self.started('a')
+        parent = {}
+        for path in Path('/proc').glob('[0-9]*/stat'):
+            try:
+                state, above = path.read_text().rsplit(')', 1)[1].split()[:2]
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            parent[int(path.parent.name)] = (state, int(above))
+        leader = parent[self.workers('a')[0]][1]
+        owner = parent[leader][1]
+        self.fixture.wait(lambda: Path(f'/proc/{owner}/task/{owner}/children').read_text().split() == [str(leader)], 'no orphans are left')
+
+    def test_finish_ignores_every_stop(self):
+        for how in (subprocess.Popen.terminate, subprocess.Popen.kill):
+            with self.subTest(how=how.__name__):
+                for name in ('started', 'release', 'finished'):
+                    (self.fixture.work / name).unlink(missing_ok=True)
+                child = self.run_group('finish', 'read word; echo "$word" >> "$WORK/started"\n'
+                                       'while [ ! -e "$WORK/release" ]; do sleep 0.02; done; echo "$word" >> "$WORK/finished"')
+                child.stdin.write('given\n')
+                child.stdin.close()
+                self.started('given')
+                how(child)
+                (self.fixture.work / 'release').touch()
+                self.fixture.wait(lambda: self.fixture.lines('finished') == ['given'], 'the command finishes')
+                if how is subprocess.Popen.terminate:
+                    self.assertEqual(child.wait(timeout=30), 0)
+
+
+class CustomButtonTest(Commands):
+    def show(self, **fields):
+        fixture = self.fixture
+        fixture.copy(buttons.WIDGET, buttons.SERVICE)
+        fixture.write('Commons/Settings.qml', singleton(buttons.SETTINGS % json.dumps(dict(left=[buttons.button(**fields)], center=[], right=[]))))
+        fixture.write('Services/UI/BarWidgetRegistry.qml', singleton(buttons.REGISTRY))
+        fixture.write('Modules/Bar/Extras/BarPill.qml', buttons.PILL)
+        for name in ('Modules/Panels/Settings/Unused.qml', 'Widgets/Unused.qml'):
+            fixture.write(name, PLAIN)
+        layout = json.loads(fixture.screens.read_text())
+        layout['screens'].append(dict(layout['screens'][0], name='TEST-2', x=800))
+        fixture.screens.write_text(json.dumps(layout))
+        fixture.start(buttons.PROBE)
+        fixture.call('load', 0, True)
+
+    def change(self, **fields):
+        self.fixture.call('configure', json.dumps([buttons.button(**fields)]))
+
+    def shows(self, text):
+        self.fixture.wait(lambda: self.fixture.state()['texts'][0] == text, f'the button shows {text!r}')
+
+    def test_a_changed_stream_replaces_the_old_one(self):
+        self.show(textStream=True, textCommand='worker old | cat')
+        self.shows('old')
+        self.change(textStream=True, textCommand='worker new | cat')
+        self.shows('new')
+        self.assertEqual(self.workers('old'), [])
+        self.assertEqual(len(self.workers('new')), 1)
+
+    def test_an_emptied_stream_ends_and_shows_nothing(self):
+        self.show(textStream=True, textCommand='worker old | cat')
+        self.shows('old')
+        self.change(textStream=True, textCommand='')
+        self.shows('')
+        self.gone('old')
+
+    def test_a_stream_ends_with_its_button(self):
+        self.show(textStream=True, textCommand='worker old > /dev/null & echo up; wait')
+        self.shows('up')
+        self.fixture.call('load', 0, False)
+        self.gone('old')
+
+    def test_a_stream_that_is_switched_off_gives_way_to_the_poll(self):
+        self.show(textStream=True, textCommand='worker old | cat')
+        self.shows('old')
+        self.change(textCommand='echo polled')
+        self.shows('polled')
+        self.gone('old')
+
+    def test_a_stream_that_ended_starts_again_without_its_old_jobs(self):
+        # Each run ends once its own job has started.
+        self.show(textStream=True, textCommand='touch "$WORK/started"; before=$(wc -l < "$WORK/started"); worker job > /dev/null &\n'
+                  'while [ "$(wc -l < "$WORK/started")" = "$before" ]; do sleep 0.02; done; echo up')
+        self.fixture.wait(lambda: len(self.fixture.lines('started')) >= 3, 'the third start')
+        self.assertLessEqual(len(self.workers('job')), 1)
+
+    def test_a_poll_that_hangs_gives_way_to_the_changed_command(self):
+        self.show(textCommand='worker old | cat')
+        self.started('old')
+        self.change(textCommand='echo new')
+        self.shows('new')
+        self.assertEqual(self.workers('old'), [])
+
+    def test_an_emptied_poll_shows_nothing(self):
+        self.show(textCommand='echo old')
+        self.shows('old')
+        self.change(textCommand='')
+        self.shows('')
+
+    def test_a_poll_may_start_a_job(self):
+        self.show(textCommand='worker job > /dev/null 2>&1 & echo up')
+        self.shows('up')
+        self.started('job')
+        self.assertEqual(len(self.workers('job')), 1)
+
+
+CLIPBOARD = probe('''
+    function set(name: string, value: string): void { Settings.data.appLauncher[name] = value; }
+    function enable(on: bool): void { Settings.data.appLauncher.enableClipboardHistory = on; }
+''', 'import qs.Commons\nimport qs.Services.Keyboard', '''
+  Component.onCompleted: ClipboardService.checkCliphistAvailability()
+''')
+
+
+class ClipboardTest(Commands):
+    def setUp(self):
+        super().setUp()
+        fixture = self.fixture
+        fixture.copy('Services/Keyboard/ClipboardService.qml')
+        fixture.write('Commons/Settings.qml', singleton('''property QtObject data: QtObject {
+  property QtObject appLauncher: QtObject {
+    property bool enableClipboardHistory: true
+    property string clipboardWatchTextCommand: "worker text-old | cat"
+    property string clipboardWatchImageCommand: "worker image-old | cat"
+  }
+}'''))
+        fixture.write('Commons/Time.qml', singleton('readonly property int timestamp: 1000'))
+        fixture.write('Services/UI/ToastService.qml', singleton('function showWarning() {}'))
+        fixture.write('Scripts/python/src/clipboard/watch-cliphist.py', 'import sys\nsys.stdin.read()\n')
+        fixture.program('cliphist', '#!/bin/sh\nexit 0\n')
+        fixture.start(CLIPBOARD)
+        self.started('text-old', 'image-old')
+
+    def test_a_changed_command_replaces_its_watcher(self):
+        for kind, other in (('Text', 'image-old'), ('Image', 'text-new')):
+            self.fixture.call('set', f'clipboardWatch{kind}Command', f'worker {kind.lower()}-new | cat')
+            self.started(f'{kind.lower()}-new')
+            self.assertEqual(self.workers(f'{kind.lower()}-old'), [])
+            self.assertEqual(len(self.workers(other)), 1)
+
+    def test_an_emptied_command_watches_nothing(self):
+        self.fixture.call('set', 'clipboardWatchTextCommand', '')
+        self.gone('text-old')
+        self.assertEqual(len(self.workers('image-old')), 1)
+
+    def test_switching_the_history_off_and_on(self):
+        self.fixture.call('enable', False)
+        self.gone('text-old', 'image-old')
+        self.fixture.call('set', 'clipboardWatchTextCommand', 'worker text-new | cat')
+        self.fixture.call('enable', True)
+        self.fixture.wait(lambda: self.workers('text-new') and self.workers('image-old'), 'both watch again')
+        self.assertEqual(self.fixture.lines('started').count('text-old'), 1)
+
+    def test_a_watcher_that_ended_starts_again_with_the_current_command(self):
+        self.fixture.call('set', 'clipboardWatchTextCommand', 'echo run >> "$WORK/started"')
+        self.fixture.wait(lambda: self.fixture.lines('started').count('run') >= 2, 'the second run')
+        self.fixture.call('set', 'clipboardWatchTextCommand', 'worker text-new | cat')
+        self.started('text-new')
+
+    def test_the_watchers_end_with_the_shell(self):
+        self.fixture.child.kill()
+        self.fixture.child.wait(timeout=10)
+        self.fixture.child = None
+        self.gone('text-old', 'image-old')
+
+
+FILES = probe('''
+    function preview(path: string): void { probe.file = {"path": path, "name": path, "kind": "text", "directory": false}; }
+    function load(shown: bool): void { loader.active = shown; }
+    function trash(): void { loader.item.operations.trash(); }
+    function requestDelete(): void { loader.item.operations.requestDelete(); }
+    function state(): string {
+      const item = loader.item;
+      return JSON.stringify(item ? {"status": item.preview.status, "text": item.preview.text, "busy": item.operations.busy,
+                                    "error": item.operations.errorText, "pending": item.operations.pendingDelete, "refreshed": probe.refreshed} : {});
+    }
+''', 'import qs.Commons\nimport qs.Services.Files', '''
+  property var file: null
+  property int refreshed: 0
+  readonly property string folder: Quickshell.env("WORK") + "/files"
+  Loader {
+    id: loader
+    sourceComponent: Item {
+      property alias preview: shown
+      property alias operations: changes
+      FilePreview { id: shown; item: probe.file }
+      FileOperations {
+        id: changes
+        selection: ({"cursor": 0, "selectedPaths": ["first", "second"].map(name => probe.folder + "/" + name)})
+        browser: QtObject {
+          id: browser
+          property string currentPath: probe.folder
+          property string status: "ready"
+          property string errorText: ""
+          property bool showHidden: false
+          signal listingChanged
+          function entry(index) { return {"path": probe.folder + "/first"}; }
+          function refresh() { probe.refreshed++; listingChanged(); }
+        }
+      }
+    }
+  }
+''')
+# Trashes one file at a time. The first waits until the test lets it go on.
+GIO = '''#!/bin/sh
+name=${3##*/}
+echo "$name" >> "$WORK/started"
+while [ ! -e "$WORK/release" ]; do sleep 0.02; done
+echo "$name" >> "$WORK/trashed"
+'''
+# As `timeout`, but the limit comes as soon as the first file is being trashed.
+CUTTING = '''#!/bin/sh
+shift
+"$@" <&0 &
+while [ ! -e "$WORK/started" ]; do sleep 0.02; done
+kill $!
+touch "$WORK/release"
+exit 124
+'''
+
+
+class FilesTest(Commands):
+    def setUp(self):
+        super().setUp()
+        fixture = self.fixture
+        fixture.copy('Services/Files/FilePreview.qml', 'Services/Files/FileOperations.qml', 'Services/Files/FileBrowserState.js',
+                     'Services/Files/FilePaths.js', 'Services/Files/FilePdfProbe.js',
+                     'Scripts/python/src/filechooser/preview-text.py', 'Scripts/python/file-operations.py')
+        fixture.write('Services/Files/FileTypes.qml', singleton('function previewKind() { return "text"; }'))
+        self.files = fixture.work / 'files'
+        self.files.mkdir()
+        for name in ('first', 'second'):
+            (self.files / name).write_text(f'{name} text')
+        # Nobody writes to it, so opening it waits.
+        self.stuck = self.files / 'stuck'
+        os.mkfifo(self.stuck)
+
+    def readers(self):
+        return [pid for pid, words in processes().items() if words[-1] == str(self.stuck) and 'python' in words[0] and '-ISB' not in words]
+
+    def preview_stuck(self):
+        self.addCleanup(lambda: [os.kill(pid, signal.SIGKILL) for pid in self.readers()])
+        self.fixture.program('timeout', UNLIMITED)
+        self.fixture.start(FILES)
+        self.fixture.call('preview', str(self.stuck))
+        self.fixture.wait(self.readers, 'the preview is being read')
+
+    def test_the_next_preview_ends_the_one_before(self):
+        self.preview_stuck()
+        self.fixture.call('preview', str(self.files / 'first'))
+        self.fixture.wait(lambda: self.fixture.state()['text'] == 'first text', 'the next preview')
+        self.fixture.wait(lambda: not self.readers(), 'the reader ended')
+        self.assertEqual(self.fixture.state()['status'], 'ready')
+
+    def test_a_preview_ends_with_its_window(self):
+        self.preview_stuck()
+        self.fixture.call('load', False)
+        self.fixture.wait(lambda: not self.readers(), 'the reader ended')
+
+    def test_a_change_finishes_when_its_window_goes_away(self):
+        self.fixture.program('gio', GIO)
+        self.fixture.start(FILES)
+        self.fixture.call('trash')
+        self.started('first')
+        self.fixture.call('load', False)
+        (self.fixture.work / 'release').touch()
+        self.fixture.wait(lambda: self.fixture.lines('trashed') == ['first', 'second'], 'both files are trashed')
+
+    def test_a_change_finishes_when_the_shell_is_killed(self):
+        self.fixture.program('gio', GIO)
+        self.fixture.start(FILES)
+        self.fixture.call('trash')
+        self.started('first')
+        self.fixture.child.kill()
+        self.fixture.child.wait(timeout=10)
+        self.fixture.child = None
+        (self.fixture.work / 'release').touch()
+        self.fixture.wait(lambda: self.fixture.lines('trashed') == ['first', 'second'], 'both files are trashed')
+
+    def test_a_change_has_no_time_limit(self):
+        self.fixture.program('gio', GIO)
+        self.fixture.program('timeout', CUTTING)
+        self.fixture.start(FILES)
+        self.fixture.call('trash')
+        self.started('first')
+        (self.fixture.work / 'release').touch()
+        self.fixture.wait(lambda: self.fixture.state()['refreshed'] and not self.fixture.state()['busy'], 'the change is settled')
+        self.assertEqual((self.fixture.lines('trashed'), self.fixture.state()['error']), (['first', 'second'], ''))
+
+    def test_looking_at_files_still_answers(self):
+        self.fixture.start(FILES)
+        self.fixture.call('requestDelete')
+        self.fixture.wait(lambda: self.fixture.state()['pending'] == [str(self.files / name) for name in ('first', 'second')], 'the question')
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)
