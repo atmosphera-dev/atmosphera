@@ -97,7 +97,8 @@ Item {
         readonly property bool isDisabled: (root.disabledIds || []).indexOf(modelData.id) !== -1
         readonly property bool canDrag: !delegateItem.isDisabled
         property bool dragging: false
-        property int dragStartY: 0
+        // Where the pointer holds the row. y only reads it, so a drop never has to repair y.
+        property real dragY: 0
         property int dragStartIndex: -1
         property int dragTargetIndex: -1
         property int itemSpacing: root.spacing
@@ -155,7 +156,7 @@ Item {
                 }
                 delegateItem.dragStartIndex = delegateItem.index;
                 delegateItem.dragTargetIndex = delegateItem.index;
-                delegateItem.dragStartY = delegateItem.y;
+                delegateItem.dragY = delegateItem.y;
                 delegateItem.dragging = true;
                 delegateItem.z = 999;
 
@@ -171,7 +172,7 @@ Item {
 
                   // Constrain within bounds
                   newY = Math.max(0, Math.min(newY, root.contentHeight - delegateItem.height));
-                  delegateItem.y = newY;
+                  delegateItem.dragY = newY;
 
                   // Calculate target index (but don't apply yet)
                   var targetIndex = Math.floor((newY + delegateItem.height / 2) / (delegateItem.height + delegateItem.itemSpacing));
@@ -277,7 +278,7 @@ Item {
         // Position binding for non-dragging state
         y: {
           if (delegateItem.dragging) {
-            return delegateItem.y;
+            return delegateItem.dragY;
           }
 
           // Check if any item is being dragged
