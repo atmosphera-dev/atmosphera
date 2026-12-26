@@ -19,6 +19,11 @@ Item {
     id: toplevelIds
   }
 
+  OutputPower {
+    id: outputPower
+    owner: "ExtWorkspaceService"
+  }
+
   property bool globalWorkspaces: false
 
   property var nativeWorkspaceMap: ({})
@@ -262,19 +267,11 @@ Item {
   }
 
   function turnOffMonitors() {
-    try {
-      Quickshell.execDetached(["wlr-randr", "--off"]);
-    } catch (e) {
-      Logger.e("ExtWorkspaceService", "Failed to turn off monitors:", e);
-    }
+    outputPower.setPower(false);
   }
 
   function turnOnMonitors() {
-    try {
-      Quickshell.execDetached(["wlr-randr", "--on"]);
-    } catch (e) {
-      Logger.e("ExtWorkspaceService", "Failed to turn on monitors:", e);
-    }
+    outputPower.setPower(true);
   }
 
   function logout() {

@@ -16,6 +16,9 @@ Optional runtime:
 sudo pacman -S cliphist wlsunset power-profiles-daemon ddcutil wtype
 ```
 
+`wlopm` is optional too. On Labwc and other compositors that are only supported
+through generic Wayland protocols, it turns the screens off and on.
+
 `qt6-imageformats` decodes WebP natively; ImageMagick (with `libwebp` and
 `libheif`) and FFmpeg handle still and animated image fallbacks. Newly
 generated video thumbnails require `qt6-mpvqml` 0.3.0 or newer, which exports
