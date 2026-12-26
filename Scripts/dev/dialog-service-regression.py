@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Guest-only: every dialog request is answered, and survey fields arrive intact."""
+"""Guest-only: every dialog request is answered on its own, and survey fields arrive intact."""
 import base64
 import importlib.util
 import json
@@ -345,6 +345,125 @@ ShellRoot {
 }
 '''
 
+# One dialog at a time, and what its callers get. A reply is a file here.
+REQUESTS = r'''
+  function path(name) { return Quickshell.env("TREE") + "/" + name; }
+  function open() { return dialog.visible ? dialog.dialogQuestion : ""; }
+  DialogPanel { id: dialog }
+  Component.onCompleted: Qt.callLater(run)
+  function run() {
+    dialog.showFor(1, "first", "", path("first"));
+    dialog.showFor(1, "second", "", path("second"));
+    DialogService.cancel(path("first"));
+    check("a cancel for a replaced request", open(), "second");
+    DialogService.cancel(path("second/"));
+    DialogService.cancel("");
+    check("a cancel for no known request", open(), "second");
+    dialog.showFor(3, "malformed", "broken", path("malformed"));
+    check("a refused request replaces nothing", open(), "second");
+    DialogService.cancel(path("second"));
+    check("a cancel for the open request", open(), "");
+    dialog.showFor(1, "nobody waits", "", "");
+    DialogService.cancel("");
+    check("a cancel without a name", open(), "nobody waits");
+    dialog.showFor(2, "same", "", path("same"));
+    dialog.showFor(2, "same again", "", path("same"));
+    check("a repeated request stays open", [open(), dialog.replyPath], ["same again", path("same")]);
+    replies.running = true;
+  }
+  Process {
+    id: replies
+    command: ["sh", "-c", "cd \"$TREE\"; for name in first second malformed; do until [ -e $name ]; do sleep .05; done; wc -c < $name; done; ls same 2>/dev/null"]
+    stdout: StdioCollector { id: text }
+    onExited: {
+      check("each closed request has an empty reply, the open one none", text.text.trim().split(/\s+/), ["0", "0", "0"]);
+      finish();
+    }
+  }
+'''
+
+# The real IPC service and dialog, and callers that use the shipped transport.
+CALLERS = r'''import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.Commons
+import qs.Modules.Dialog
+import qs.Services.Control
+
+ShellRoot {
+  id: root
+''' + REPORT + r'''
+  // Set to what happens once the dialog with that question is open.
+  property var awaited: null
+  function open() { return dialog.visible ? dialog.dialogQuestion : ""; }
+  function collect(item, test, found) {
+    if (test(item))
+      found.push(item);
+    for (const child of item.children || [])
+      collect(child, test, found);
+    return found;
+  }
+  function request(caller, next) {
+    awaited = {question: caller.question, next: next};
+    caller.running = true;
+  }
+  component Caller: Process {
+    property string question
+    property var ended
+    property alias answer: output.text
+    command: ["bash", "-c", 'set -euo pipefail; QS=qs; PID=$1; source "$TREE/Scripts/bash/dialog-reply.sh"; dialog_request confirm "$2"; if dialog_read; then echo "answered $result"; else echo "timed out"; fi',
+              "caller", String(Quickshell.processId), question]
+    stdout: StdioCollector { id: output }
+    onExited: code => ended(code)
+  }
+  DialogPanel { id: dialog; screen: Quickshell.screens[0] }
+  Component.onCompleted: Qt.callLater(() => {
+    IPCService.init(null);
+    request(first, () => request(second, () => {}));
+  })
+  Timer {
+    interval: 20
+    repeat: true
+    running: true
+    onTriggered: {
+      if (!root.awaited || root.open() !== root.awaited.question)
+        return;
+      const next = root.awaited.next;
+      root.awaited = null;
+      next();
+    }
+  }
+  // Its clean-up has run by the time a caller ends.
+  Caller {
+    id: first
+    question: "first"
+    ended: () => {
+      check("the replaced caller is answered, and its clean-up leaves the new dialog open", [answer.trim(), root.open()], ["answered", "second"]);
+      if (second.running)
+        second.signal(15);
+      else
+        finish();
+    }
+  }
+  Caller {
+    id: second
+    question: "second"
+    ended: code => {
+      check("a caller that is stopped closes its own dialog", [code, answer, root.open()], [143, "", ""]);
+      root.request(third, () => root.collect(dialog.contentItem, item => item.text === "OK", [])[0].clicked());
+    }
+  }
+  Caller {
+    id: third
+    question: "third"
+    ended: code => {
+      check("the next request is answered as usual", [code, answer.trim(), root.open()], [0, "answered true", ""]);
+      finish();
+    }
+  }
+}
+'''
+
 # Runs the shipped command against a stand-in shell that reports what it received.
 ARGUMENTS = ["plain", "value", "quote\"s 'n \\ $(id)", "tab\there", "lines\nand\r\n", "ends with newline\n", "empty", "-",
              "\u00e9\U0001f600", "- ", "plain", ""]
@@ -393,6 +512,12 @@ class DialogServiceTest(TreeTest):
         tree.write("shell.qml", bootstrap_fixture(DIRECT))
         self.assertShellPasses(tree, seconds=90, session=True)
 
+    def test_callers_keep_to_their_own_dialog(self):
+        tree = self.tree()
+        tree.product_shell()
+        tree.write("shell.qml", bootstrap_fixture(CALLERS))
+        self.assertShellPasses(tree, seconds=90, session=True, ATMOSPHERA_DIALOG_TIMEOUT="20")
+
     def plain_window(self, tree):
         """A layer surface gets no keyboard here, and none at all without a compositor."""
         panel = tree.root / "Modules/Dialog/DialogPanel.qml"
@@ -429,6 +554,11 @@ class DialogServiceTest(TreeTest):
     def test_fields_with_the_same_label_keep_their_own_values(self):
         tree = self.panel()
         tree.shell(IMPORTS + "\nimport qs.Modules.Dialog", PANEL)
+        self.assertShellPasses(tree)
+
+    def test_a_request_is_answered_and_cancelled_by_name(self):
+        tree = self.panel()
+        tree.shell(IMPORTS + "\nimport qs.Modules.Dialog", REQUESTS)
         self.assertShellPasses(tree)
 
     def writers(self, tree):
