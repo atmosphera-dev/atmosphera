@@ -39,18 +39,14 @@
     const host = surfaces.find(surface => surface.slideDistance !== undefined);
     if (!host)
       return true;
-    const icons = [];
-    const collect = item => {
-      if (item.objectName === "dockAppButton")
-        icons.push(item);
-      else
-        Array.from(item.children).forEach(collect);
+    const view = host.view, magnified = view.peak > 1 && view.hovered && !view.dragging && !view.still;
+    const inPlace = entry => {
+      const icon = view.itemFor(entry), cell = icon?.cell;
+      if (icon?.lifted)
+        return true;
+      return !!cell && icon.shownLength === icon.targetLength && icon.offset === view.settled(view.restStart + cell.start + (cell.length - icon.targetLength) / 2) && icon.x >= 0 && icon.x + icon.width <= view.width;
     };
-    collect(host.contentItem);
-    const places = icons.map(icon => icon.mapToItem(host.contentItem, 0, 0, icon.width, icon.height)).sort((a, b) => a.x - b.x);
-    const inARow = places.every((place, i) => place.width > 0 && place.x >= (i ? places[i - 1].right : 0) && place.right <= host.contentItem.width);
-    const shifted = icons.map(icon => _find(icon, item => item.shiftOffset !== undefined)).every(container => Array.from(container.transform).every(shift => shift.x === container.shiftOffset));
-    return host.slideOffset === (dock.hidden ? host.slideDistance : 0) && icons.length === dock.dockApps.length && inARow && shifted;
+    return host.slideOffset === (dock.hidden ? host.slideDistance : 0) && view.amount === (magnified ? 1 : 0) && view.entries.every(inPlace);
   }
 
   function _click(area, button) {

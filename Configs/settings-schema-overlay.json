@@ -197,6 +197,7 @@
     {"path": ["dock", "backgroundOpacity"], "type": "Real"},
     {"path": ["dock", "floatingRatio"], "type": "Real"},
     {"path": ["dock", "size"], "type": "Real"},
+    {"path": ["dock", "magnificationScale"], "type": "Real", "minimum": 1, "maximum": 2.5},
     {"path": ["dock", "deadOpacity"], "type": "Real"},
     {"path": ["dock", "animationSpeed"], "type": "Real"},
     {"path": ["dock", "indicatorOpacity"], "type": "Real"},

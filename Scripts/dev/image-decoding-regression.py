@@ -396,7 +396,7 @@ class Run:
         if self.args.case == 'artwork':
             lint_paths += [str(shell / p) for p in ('Widgets/NImageIcon.qml', 'Commons/AtmoAppIcon.qml',
                 'Modules/Bar/Extras/TrayMenu.qml', 'Modules/Bar/Widgets/ControlCenter.qml', 'Modules/Bar/Widgets/Launcher.qml',
-                'Modules/Bar/Widgets/Tray.qml', 'Modules/Panels/Tray/TrayDrawerPanel.qml', 'Modules/Dock/DockContent.qml',
+                'Modules/Bar/Widgets/Tray.qml', 'Modules/Panels/Tray/TrayDrawerPanel.qml', 'Modules/Dock/DockIcon.qml',
                 'Modules/FileChooser/FileAppOptions.qml', 'Modules/Cards/MediaCard.qml', 'Modules/Panels/Media/MediaPlayerPanel.qml',
                 'Modules/Panels/Settings/DesktopWidgets/WidgetSettings/AppShortcutSettings.qml',
                 'Modules/Panels/Settings/Tabs/Dock/AppearanceSubTab.qml', 'builtin/plugins/demo-custom-lockscreen/LockScreenView.qml')]

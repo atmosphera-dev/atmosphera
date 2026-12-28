@@ -36,7 +36,10 @@ Scope {
     const sorted = DockModel.sortRows(built, sessionOrder, grouped);
 
     const next = DockModel.orderSections(grouped ? DockModel.groupRows(sorted, recency) : sorted, pins, pinnedStatic);
-    next.forEach(row => row.id = DockModel.rowId(row, grouped, toplevel => numbers.byWindow.get(toplevel)));
+    next.forEach(row => {
+      row.id = DockModel.rowId(row, grouped, toplevel => numbers.byWindow.get(toplevel));
+      row.name = root.displayName(row.appId) || row.appId;
+    });
 
     windowNumbers = numbers;
     recentWindows = recency;

@@ -185,9 +185,140 @@ TestCase {
       compare(Dock.moveRow(rows, from, to), rows);
   }
 
-  function test_launcher_counts_as_an_item() {
-    compare(Dock.itemCount([], true), 1);
-    compare(Dock.itemCount([], false), 0);
-    compare(Dock.itemCount([1, 2], true), 3);
+  function entryIds(types, options) {
+    const rows = types.map((type, index) => ({
+      id: type + index,
+      type: type
+    }));
+    return Dock.entries(rows, options).map(entry => entry.id);
+  }
+
+  function test_entries() {
+    const mixed = ["pinned", "pinned-running", "running"];
+    compare(entryIds(mixed, {}), ["pinned0", "pinned-running1", "running2"]);
+    compare(entryIds(mixed, {
+                       pinnedStatic: true
+                     }), ["pinned0", "pinned-running1", "divider", "running2"]);
+    for (const oneGroup of [["pinned", "pinned-running"], ["running", "running"], []])
+      verify(!entryIds(oneGroup, {
+                         pinnedStatic: true
+                       }).includes("divider"));
+    compare(entryIds(["running"], {
+                       showLauncher: true,
+                       launcherPosition: "start"
+                     }), ["launcher", "running0"]);
+    compare(entryIds(["running"], {
+                       showLauncher: true,
+                       launcherPosition: "end"
+                     }), ["running0", "launcher"]);
+    compare(entryIds([], {
+                       showLauncher: true,
+                       pinnedStatic: true
+                     }), ["launcher"]);
+  }
+
+  function test_entries_carry_their_row() {
+    const row = {
+      id: "app:one",
+      type: "running"
+    };
+    const list = Dock.entries([row], {
+                                showLauncher: true
+                              });
+    compare(list.map(entry => entry.kind), ["app", "launcher"]);
+    verify(list[0].row === row);
+    compare(list[1].row, null);
+  }
+
+  function test_drag_range_is_the_own_group() {
+    const list = ["launcher", "app", "app", "divider", "app"].map(kind => ({
+      kind: kind
+    }));
+    for (const [index, first, last] of [[1, 1, 2], [2, 1, 2], [4, 4, 4]])
+      compare(Dock.dragRange(list, index), {
+                first: first,
+                last: last
+              });
+  }
+
+  function test_window_title() {
+    const first = windowOf("app", "First"), second = windowOf("app", "Second");
+    const row = {
+      appId: "app",
+      name: "App",
+      toplevels: [first, second]
+    };
+    compare(Dock.windowTitle(row, [second]), "Second");
+    for (const title of ["", "  ", "Loading..."]) {
+      second.title = title;
+      compare(Dock.windowTitle(row, [second]), "App");
+    }
+    compare(Dock.windowTitle({
+                               appId: "app",
+                               toplevels: []
+                             }, []), "app");
+  }
+
+  function test_indicator_style() {
+    for (const [windows, active, style, showInactive, expected] of [[0, false, "dots", true, ""], [1, false, "dots", false, ""], [1, false, "dots", true, "single"], [1, true, "number", false, "single"], [2, false, "dots", false, "dots"], [2, false, "number", false, "number"], [2, false, "single", false, ""], [2, false, "single", true, "single"], [2, true,
+                                                                                                                                                                                                                                                                                                                                                             "single", false,
+                                                                                                                                                                                                                                                                                                                                                             "single"]])
+      compare(Dock.indicatorStyle(windows, active, style, showInactive), expected, [windows, active, style, showInactive].join(" "));
+  }
+
+  function test_visible_dots() {
+    for (const [count, focused, first, shown, before, after] of [[3, 1, 0, 3, false, false], [8, 0, 0, 5, false, true], [8, 4, 2, 5, true, true], [8, 7, 3, 5, true, false], [8, -1, 0, 5, false, true]])
+      compare(Dock.visibleDots(count, focused, 5), {
+                first: first,
+                count: shown,
+                before: before,
+                after: after
+              });
+  }
+
+  function test_launcher_widget() {
+    const launcher = {
+      id: "Launcher",
+      icon: "rocket"
+    };
+    const found = Dock.launcherWidget({
+                                        left: [
+                                          {
+                                            id: "Clock"
+                                          }
+                                        ],
+                                        right: [
+                                          {
+                                            id: "Tray"
+                                          },
+                                          launcher]
+                                      });
+    compare([found.section, found.index, found.settings.icon], ["right", 1, "rocket"]);
+    for (const none of [null,
+                        {}
+         ])
+      compare(Dock.launcherWidget(none).index, -1);
+  }
+
+  function test_launcher_look() {
+    const bar = {
+      icon: "rocket",
+      iconColor: "secondary",
+      useDistroLogo: true
+    };
+    const look = (dock, widget, defaults) => {
+      const found = Dock.launcherLook(dock, widget, defaults);
+      return [found.icon, found.color, found.distroLogo];
+    };
+    compare(look({
+                   launcherIcon: "star",
+                   launcherIconColor: "none",
+                   launcherUseDistroLogo: false
+                 }, bar), ["star", "none", false]);
+    compare(look({
+                   launcherIcon: ""
+                 }, bar), ["rocket", "secondary", true]);
+    compare(look({}, {}, bar), ["rocket", "secondary", true]);
+    compare(look({}, {}), ["search", "none", false]);
   }
 }

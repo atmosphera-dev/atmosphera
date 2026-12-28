@@ -14,62 +14,33 @@ SmartPanel {
   readonly property bool dockHasBar: modelData && modelData.name ? BarService.isBarMonitor(modelData.name) : false
   readonly property bool barAtSameEdge: dockHasBar && Settings.getBarPositionForScreen(modelData?.name) === dockPosition
   readonly property bool dockIsFramed: Settings.data.bar.barType === "framed" && dockHasBar
-  property bool isDockHovered: false
-  property bool panelHovered: false
   readonly property int iconSize: Math.round(12 + 24 * (Settings.data.dock.size ?? 1))
   readonly property int maxWidth: screen ? screen.width * 0.8 : 1000
   readonly property int maxHeight: screen ? screen.height * 0.8 : 1000
-  readonly property bool autoHide: false
-  readonly property int hideDelay: 1000
-  readonly property int showDelay: 100
 
-  // Shared state with dock content
-  property bool dockHovered: false
-  property bool anyAppHovered: false
-  property bool menuHovered: false
-  property bool hidden: false
-  property bool peekHovered: false
+  // Everything that keeps the panel open. The strip that reveals it is a surface
+  // of its own, whose owner reports the pointer here.
+  property bool stripHovered: false
+  property bool panelHovered: false
+  property bool dragging: false
+  readonly property bool held: stripHovered || panelHovered || dragging || controller.menuOpen
+  // Leaving the dock itself closes it later than leaving only the strip.
+  property bool entered: false
 
-  // Track the currently open context menu
-  property var currentContextMenu: null
-
-  DockAppModel {
-    id: appModel
-    screen: root.screen
-  }
-  readonly property var dockApps: appModel.rows
-  readonly property var recentWindows: appModel.recentWindows
-
-  // Drag and Drop state for visual feedback
-  property int dragSourceIndex: -1
-  property int dragTargetIndex: -1
-
-  property alias hideTimer: hideTimer
-  property alias showTimer: showTimer
-
-  onMenuHoveredChanged: {
-    if (!menuHovered && !panelHovered) {
-      hoverCloseTimer.restart();
-    }
-  }
-
-  onAnyAppHoveredChanged: {
-    if (anyAppHovered) {
-      hoverCloseTimer.stop();
-    } else if (!panelHovered && !menuHovered && !dockHovered && !isDockHovered) {
-      hoverCloseTimer.restart();
-    }
+  onPanelHoveredChanged: entered = entered || panelHovered
+  onHeldChanged: {
+    if (held)
+      closeTimer.stop();
+    else if (isPanelOpen)
+      closeTimer.restart();
   }
 
   onClosed: {
-    hoverCloseTimer.stop();
-    isDockHovered = false;
-  }
-
-  onOpened: {
-    // Don't auto-start close timer here — the peek zone's onExited in Dock.qml
-    // starts hideTimer which checks panel.isDockHovered, giving the user time
-    // to move into the panel without it closing prematurely.
+    closeTimer.stop();
+    controller.closeMenu();
+    panelHovered = false;
+    dragging = false;
+    entered = false;
   }
 
   panelAnchorTop: dockPosition === "top"
@@ -82,57 +53,15 @@ SmartPanel {
   forceAttachToBar: dockHasBar
   exclusiveKeyboard: false
 
-  // when dragging ended but the cursor is outside the dock area, restart the timer
-  onDragSourceIndexChanged: {
-    if (dragSourceIndex === -1) {
-      if (autoHide && !dockHovered && !anyAppHovered && !peekHovered && !menuHovered) {
-        hideTimer.restart();
-      }
-    }
-  }
-
-  // Function to close any open context menu
-  function closeAllContextMenus() {
-    if (currentContextMenu && currentContextMenu.visible) {
-      currentContextMenu.hide();
-    }
-  }
-
-  function reorderApps(fromIndex, toIndex) {
-    appModel.reorder(fromIndex, toIndex);
-  }
-
-  function getAppNameFromDesktopEntry(appId) {
-    return appModel.displayName(appId);
-  }
-
-  function updateDockApps() {
-    appModel.update();
+  DockController {
+    id: controller
+    screen: root.screen
   }
 
   Timer {
-    id: hideTimer
-    interval: hideDelay
-    onTriggered: {}
-  }
-
-  Timer {
-    id: showTimer
-    interval: showDelay
-    onTriggered: {}
-  }
-
-  Timer {
-    id: hoverCloseTimer
-    interval: hideDelay
-    onTriggered: {
-      if (root.dockHovered || root.isDockHovered || root.anyAppHovered || root.menuHovered || (root.currentContextMenu && root.currentContextMenu.visible)) {
-        restart();
-        return;
-      }
-      root.isDockHovered = false;
-      root.close();
-    }
+    id: closeTimer
+    interval: root.entered ? 1000 : 500
+    onTriggered: root.close()
   }
 
   panelContent: Item {
@@ -140,54 +69,88 @@ SmartPanel {
 
     property bool allowAttach: true
     property real frameThickness: dockIsFramed && !barAtSameEdge && !Settings.data.dock.sitOnFrame ? Settings.data.bar.frameThickness : 0
-    property real contentPreferredWidth: Math.round(dockContainerWrapper.width) - (isVertical ? frameThickness : 0)
-    property real contentPreferredHeight: Math.round(dockContainerWrapper.height) - (!isVertical ? frameThickness : 0)
+    property real contentPreferredWidth: Math.round(dockView.width) - (isVertical ? frameThickness : 0)
+    property real contentPreferredHeight: Math.round(dockView.height) - (!isVertical ? frameThickness : 0)
+
+    readonly property bool hovered: dockView.hovered || surroundings.hovered
+    onHoveredChanged: root.panelHovered = hovered
 
     Item {
-      id: hoverArea
-      anchors.fill: dockContainerWrapper
+      anchors.fill: dockView
       anchors.margins: -frameThickness
 
       // Detect hover over dock area including frame thickness
       HoverHandler {
-        id: dockHoverArea
+        id: surroundings
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-        onHoveredChanged: {
-          root.panelHovered = hovered;
-          if (hovered) {
-            root.isDockHovered = true;
-            hoverCloseTimer.stop();
-          } else {
-            root.isDockHovered = false;
-            if (root.menuHovered || (root.currentContextMenu && root.currentContextMenu.visible)) {
-              hoverCloseTimer.stop();
-            } else {
-              hoverCloseTimer.restart();
-            }
-          }
-        }
       }
     }
 
-    Item {
-      id: dockContainerWrapper
-      readonly property real frameThickness: dockIsFramed ? Settings.data.bar.frameThickness : 0
-      width: dockContent.dockContainer.width
-      height: dockContent.dockContainer.height
+    DockView {
+      id: dockView
+      width: implicitWidth
+      height: implicitHeight
       anchors.top: root.dockPosition === "bottom" ? parent.top : undefined
       anchors.bottom: root.dockPosition === "top" ? parent.bottom : undefined
       anchors.left: root.dockPosition === "right" ? parent.left : undefined
       anchors.right: root.dockPosition === "left" ? parent.right : undefined
 
-      DockContent {
-        id: dockContent
-        anchors.fill: parent
-        dockRoot: root
-        tooltipApi: root.panelFeedback
-        extraTop: 0
-        extraBottom: 0
-        extraLeft: 0
-        extraRight: 0
+      entries: controller.entries
+      activeWindow: controller.activeWindow
+      recentWindows: controller.recentWindows
+      launcherLook: controller.launcherLook
+      position: root.dockPosition
+      wantedIconSize: root.iconSize
+      maximumLength: root.isVertical ? root.maxHeight : root.maxWidth
+      still: controller.menuOpen
+      backgroundOpacity: 0
+      onActivated: (entry, button, item) => controller.activate(entry, button, item)
+      onMenuRequested: (entry, item) => controller.openMenu(entry, item)
+      onBackgroundPressed: controller.closeMenu()
+      onMoveRequested: (entry, target) => controller.move(entry, target)
+      onDraggingChanged: root.dragging = dragging
+
+      // The panel's own tooltip names the hovered entry.
+      property DockItem namedItem: null
+      readonly property string hoveredText: tipText(hoveredItem)
+
+      function tipText(item: DockItem): string {
+        const text = item?.title ?? "";
+        return text.length > 40 ? text.substring(0, 37) + "..." : text;
+      }
+
+      function nameHovered(): void {
+        if (namedItem)
+          root.panelFeedback.hideTooltip(namedItem, namedItem, {
+                                           immediate: controller.menuOpen
+                                         });
+        // Not hoveredText, which may still be the previous entry's
+        const text = tipText(hoveredItem);
+        namedItem = text ? hoveredItem : null;
+        if (namedItem)
+          root.panelFeedback.showTooltip(namedItem, text, {
+                                           side: ({
+                                                    left: "right",
+                                                    right: "left",
+                                                    top: "bottom",
+                                                    bottom: "top"
+                                                  })[root.dockPosition]
+                                         });
+      }
+
+      onHoveredItemChanged: nameHovered()
+      onHoveredTextChanged: {
+        if (namedItem && namedItem === hoveredItem && hoveredText)
+          root.panelFeedback.updateTooltip(namedItem, hoveredText);
+      }
+
+      // Tooltips are refused until the panel has opened, and the pointer can be on
+      // an icon by then.
+      Connections {
+        target: root.panelFeedback
+        function onCurrentChanged() {
+          dockView.nameHovered();
+        }
       }
     }
   }

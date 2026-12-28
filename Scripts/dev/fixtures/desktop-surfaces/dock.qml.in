@@ -42,7 +42,7 @@
 
   // What each dock offers: the floating one, then the attached one.
   function dockRows() {
-    return [floatingDock(), attachedDock()].map(dock => Array.from(dock.dockApps).map(row => [row.type, row.appId, Array.from(row.toplevels).length]));
+    return [floatingDock(), attachedDock()].map(dock => Array.from(Array.from(dock.data).find(child => child?.launchApp).rows).map(row => [row.type, row.appId, Array.from(row.toplevels).length]));
   }
 
   function newWindow(appId, title) {
@@ -67,7 +67,7 @@
   function dockIcons() {
     const found = [];
     const collect = item => {
-      if (item.objectName === "dockAppButton")
+      if (item.objectName === "dockItem" && item.isApp)
         found.push(item);
       else
         Array.from(item.children).forEach(collect);
@@ -80,28 +80,33 @@
     return dockIcons().map(icon => icon.appId);
   }
 
-  function clickIcon(index) {
-    _click(_find(dockIcons()[index], item => item.objectName === "appMouseArea"), Qt.LeftButton);
+  function dockView() {
+    return floatingDock().dockView;
   }
 
-  // Dragging goes through the window: the icon moves along with the pointer.
-  function pointAt(icon, act) {
-    const window = icon.Window.contentItem;
-    const point = icon.mapToItem(window, icon.width / 2, icon.height / 2);
-    act(window, point.x, point.y);
+  // Everything goes through the window, as the pointer does: no icon has a
+  // pointer handler of its own. An icon is where it rests, whatever is magnified
+  // or still sliding; dock-pointer-regression.py compares that with the drawing.
+  function pointAt(index, act) {
+    const view = dockView(), cell = view.rest.cells[index];
+    const point = view.mapToItem(null, view.restStart + cell.start + cell.length / 2, view.restRect.y + view.thickness / 2);
+    act(view.Window.contentItem, point.x, point.y);
+  }
+
+  function clickIcon(index) {
+    pointAt(index, (window, x, y) => pointer.mouseClick(window, x, y, Qt.LeftButton, Qt.NoModifier, -1));
   }
 
   function dragIcon(from, to) {
-    const icons = dockIcons();
-    pointAt(icons[from], (window, x, y) => pointer.mousePress(window, x, y, Qt.LeftButton, Qt.NoModifier, -1));
+    pointAt(from, (window, x, y) => pointer.mousePress(window, x, y, Qt.LeftButton, Qt.NoModifier, -1));
     for (const index of [from, to]) {
       const reach = index === from ? Application.styleHints.startDragDistance + 1 : 0;
-      pointAt(icons[index], (window, x, y) => pointer.mouseMove(window, x + reach, y, -1, Qt.LeftButton, Qt.NoModifier));
+      pointAt(index, (window, x, y) => pointer.mouseMove(window, x + reach, y, -1, Qt.LeftButton, Qt.NoModifier));
     }
   }
 
   function dropIcon(index) {
-    pointAt(dockIcons()[index], (window, x, y) => pointer.mouseRelease(window, x, y, Qt.LeftButton, Qt.NoModifier, -1));
+    pointAt(index, (window, x, y) => pointer.mouseRelease(window, x, y, Qt.LeftButton, Qt.NoModifier, -1));
   }
 
   function activeTitle() {
@@ -224,7 +229,7 @@
           showWindows(surfaceWindows.concat([newWindow("app", "fourth")]));
         },
         settle: 3,
-        actual: () => [dockIcons()[0] === surfaceIcon, dockIcons()[0].groupedCount],
+        actual: () => [dockIcons()[0] === surfaceIcon, dockIcons()[0].toplevels.length],
         expected: [true, 3]
       },
       {
@@ -238,17 +243,16 @@
         name: "and through windows closing",
         act: () => showWindows(surfaceWindows.filter(window => ["third", "another"].includes(window.title))),
         settle: 3,
-        actual: () => [dockIcons()[0] === surfaceIcon, dockIcons()[0].groupedCount, dockIconApps()],
+        actual: () => [dockIcons()[0] === surfaceIcon, dockIcons()[0].toplevels.length, dockIconApps()],
         expected: [true, 1, ["app", "another"]]
       },
       {
         name: "and shows a new title without being rebuilt",
         act: () => {
           surfaceWindows[0].title = "renamed";
-          floatingDock().updateDockApps();
         },
         settle: 3,
-        actual: () => [dockIcons()[0] === surfaceIcon, dockIcons()[0].appTitle],
+        actual: () => [dockIcons()[0] === surfaceIcon, dockIcons()[0].title],
         expected: [true, "renamed"]
       },
       {
@@ -280,14 +284,14 @@
           surfaceIcon = dockIcons()[0];
           dragIcon(0, 2);
         },
-        actual: () => [floatingDock().dragSourceIndex, floatingDock().dragTargetIndex],
-        expected: [0, 2]
+        actual: () => [dockView().dragging, dockIconApps(), dockIcons()[2] === surfaceIcon, pins()],
+        expected: [true, ["two", "three", "one"], true, ["one", "two", "three"]]
       },
       {
         name: "dropping it there moves the same icon and stores the order",
         act: () => dropIcon(2),
-        actual: () => [dockIconApps(), pins(), dockIcons()[2] === surfaceIcon, floatingDock().dragSourceIndex],
-        expected: [["two", "three", "one"], ["two", "three", "one"], true, -1]
+        actual: () => [dockIconApps(), pins(), dockIcons()[2] === surfaceIcon, dockView().dragging],
+        expected: [["two", "three", "one"], ["two", "three", "one"], true, false]
       },
       {
         name: "an app pinned while it runs keeps its place when pins are not kept first",

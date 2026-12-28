@@ -1,17 +1,10 @@
 import QtQuick
-import QtQuick.Controls
-import QtQuick.Effects
-import QtQuick.Layouts
 import Quickshell
 import Quickshell.Wayland
-import Quickshell.Widgets
-import "../../Helpers/DockModel.js" as DockModel
+import "../../Helpers/DockLayout.js" as DockLayout
 import qs.Commons
 import qs.Services.Compositor
-import qs.Services.Plugins
-import qs.Services.System
 import qs.Services.UI
-import qs.Widgets
 
 Loader {
 
@@ -35,7 +28,7 @@ Loader {
       Connections {
         target: CompositorService
         function onWindowListChanged() {
-          root.updateDockApps();
+          controller.update();
         }
       }
 
@@ -54,6 +47,12 @@ Loader {
       readonly property real indicatorOpacity: Settings.data.dock.indicatorOpacity !== undefined ? Settings.data.dock.indicatorOpacity : 0.6
       readonly property int iconSize: Math.round(12 + 24 * (Settings.data.dock.size ?? 1))
       readonly property int floatingMargin: Settings.data.dock.floatingRatio * Style.marginL
+      // One pixel on each side of the background for rounding at fractional scales.
+      readonly property int roundingRoom: 1
+      readonly property int edgeGap: floatingMargin + roundingRoom
+      // What the dock takes from the edge, whatever its icons are doing.
+      readonly property int reservedDepth: edgeGap + DockLayout.thickness(iconSize) + roundingRoom
+      readonly property real peak: Settings.data.dock.magnification && !isAttachedMode ? Math.max(1, Math.min(2.5, Settings.data.dock.magnificationScale)) : 1
       readonly property int maxWidth: modelData ? modelData.width * 0.8 : 1000
       readonly property int maxHeight: modelData ? modelData.height * 0.8 : 1000
 
@@ -71,6 +70,8 @@ Loader {
       readonly property real barMarginH: barFloating ? Math.ceil(Settings.data.bar.marginHorizontal) : 0
       readonly property real barMarginV: barFloating ? Math.ceil(Settings.data.bar.marginVertical) : 0
       readonly property int barHeight: Style.getBarHeightForScreen(modelData?.name)
+      // How far a bar on the dock's own edge keeps it from the edge of the screen.
+      readonly property real barDepth: barAtSameEdge ? barHeight + (barFloating ? (isVertical ? Settings.data.bar.marginHorizontal : Settings.data.bar.marginVertical) : 0) : 0
       readonly property bool staticPanelOpen: {
         if (!isAttachedMode)
           return false;
@@ -123,139 +124,98 @@ Loader {
           return false;
         return !staticPanelOpen;
       }
-      readonly property int dockItemCount: DockModel.itemCount(dockApps, Settings.data.dock.showLauncherIcon)
+      readonly property int dockItemCount: controller.entries.length
       readonly property bool indicatorVisible: showDockIndicator && dockIndicatorLength > 0
       readonly property int dockIndicatorLength: {
         if (dockItemCount <= 0)
           return 0;
-        const spacing = Style.marginS;
-        const layoutLength = (iconSize * dockItemCount) + (spacing * Math.max(0, dockItemCount - 1));
-        const padded = layoutLength + Style.marginXL;
-        return Math.min(padded, isVertical ? maxHeight : maxWidth);
+        const kinds = controller.entries.map(entry => entry.kind), limit = isVertical ? maxHeight : maxWidth;
+        return Math.min(limit, DockLayout.dockLength(kinds, DockLayout.fitIconSize(iconSize, kinds, limit, peak, Style.marginS), Style.marginS));
       }
 
-      // Shared state between windows
-      property bool dockHovered: false
-      property bool anyAppHovered: false
-      property bool menuHovered: false
-      property bool hidden: autoHide
-      property bool peekHovered: false
-
-      // Separate property to control Loader - stays true during animations
-      property bool dockLoaded: !autoHide // Start loaded if autoHide is off
-
-      // Track the currently open context menu
-      property var currentContextMenu: null
-
-      DockAppModel {
-        id: appModel
+      DockController {
+        id: controller
         screen: root.modelData
       }
-      readonly property var dockApps: appModel.rows
-      readonly property var recentWindows: appModel.recentWindows
 
-      // Drag and Drop state for visual feedback
-      property int dragSourceIndex: -1
-      property int dragTargetIndex: -1
+      // Everything that keeps the dock open: the pointer on it or on the strip
+      // that reveals it, an open menu, an icon being dragged.
+      readonly property var dockView: dockWindowLoader.item?.view ?? null
+      readonly property bool stripHovered: stripLoader.item?.hovered ?? false
+      readonly property bool held: stripHovered || (dockView?.hovered ?? false) || (dockView?.dragging ?? false) || controller.menuOpen
+      property bool hidden: autoHide
+      // Controls the Loader: stays true while the dock slides away
+      property bool dockLoaded: !autoHide
 
-      // when dragging ended but the cursor is outside the dock area, restart the timer
-      onDragSourceIndexChanged: {
-        if (dragSourceIndex === -1) {
-          if (autoHide && !dockHovered && !anyAppHovered && !peekHovered && !menuHovered) {
+      onHeldChanged: {
+        if (!autoHide || isAttachedMode)
+          return;
+        if (held) {
+          hideTimer.stop();
+          if (hidden)
+            showTimer.restart();
+        } else {
+          showTimer.stop();
+          if (!hidden)
             hideTimer.restart();
-          }
         }
       }
 
-      // Function to close any open context menu
-      function closeAllContextMenus() {
-        if (currentContextMenu && currentContextMenu.visible) {
-          currentContextMenu.hide();
-        }
+      // The attached dock is a panel. It closes itself once nothing holds it.
+      onStripHoveredChanged: {
+        const panel = isAttachedMode ? getStaticDockPanel() : null;
+        if (!panel)
+          return;
+        panel.stripHovered = stripHovered;
+        if (stripHovered && dockItemCount > 0 && !panel.isPanelOpen)
+          panel.open();
       }
 
       function getStaticDockPanel() {
         return PanelService.getPanel("staticDockPanel", modelData, false);
       }
 
-      function reorderApps(fromIndex, toIndex) {
-        appModel.reorder(fromIndex, toIndex);
+      // The part of the screen edge that is the dock's: the strip while it is
+      // hidden, and what is shown of it. Edge scrolling keeps the rest.
+      readonly property var stripRect: stripLoader.item?.revealRect ?? null
+      readonly property var shownRect: !hidden ? dockWindowLoader.item?.screenRect ?? null : null
+      readonly property var ownedRect: DockLayout.unitedRect(stripRect, shownRect)
+      function publishOwnedRect() {
+        const name = modelData?.name ?? "";
+        if (ownedRect)
+          DockGeometryService.publishReveal(root, name, ownedRect);
+        else
+          DockGeometryService.removeReveal(root, name);
       }
+      onOwnedRectChanged: publishOwnedRect()
+      Component.onDestruction: DockGeometryService.removeReveal(root, modelData?.name ?? "")
 
-      function getAppNameFromDesktopEntry(appId) {
-        return appModel.displayName(appId);
-      }
-
-      function updateDockApps() {
-        appModel.update();
-      }
-
-      // Timer to unload dock after hide animation completes
+      // Unloads the dock once it has slid away
       Timer {
         id: unloadTimer
         interval: hideAnimationDuration + 50 // Add small buffer
         onTriggered: {
-          if (hidden && autoHide) {
+          if (hidden && autoHide)
             dockLoaded = false;
-          }
         }
       }
 
-      property alias hideTimer: hideTimer
-      property alias showTimer: showTimer
-      property alias unloadTimer: unloadTimer
-
-      // Timer for auto-hide delay
       Timer {
         id: hideTimer
         interval: hideDelay
         onTriggered: {
-          // do not hide if dragging
-          if (root.dragSourceIndex !== -1) {
-            return;
-          }
-
-          // Force menuHovered to false if no menu is current or visible
-          if (!root.currentContextMenu || !root.currentContextMenu.visible) {
-            menuHovered = false;
-          }
-          if (autoHide && !dockHovered && !anyAppHovered && !peekHovered && !menuHovered) {
-            if (isAttachedMode) {
-              const panel = getStaticDockPanel();
-              if (panel && (panel.menuHovered || (panel.currentContextMenu && panel.currentContextMenu.visible))) {
-                restart();
-                return;
-              }
-              if (panel && (panel.isDockHovered || panel.dockHovered || panel.anyAppHovered)) {
-                restart();
-                return;
-              }
-              if (panel)
-                panel.close();
-            } else {
-              closeAllContextMenus();
-            }
-            hidden = true;
-            unloadTimer.restart(); // Start unload timer when hiding
-          } else if (autoHide && !dockHovered && !peekHovered) {
-            // Restart timer if menu is closing (handles race condition)
-            restart();
-          }
+          hidden = true;
+          unloadTimer.restart();
         }
       }
 
-      // Timer for show delay
       Timer {
         id: showTimer
         interval: showDelay
         onTriggered: {
-          if (autoHide) {
-            if (!isAttachedMode) {
-              dockLoaded = true; // Load dock immediately
-            }
-            hidden = false; // Then trigger show animation
-            unloadTimer.stop(); // Cancel any pending unload
-          }
+          dockLoaded = true; // Load the dock first, then let it slide in
+          hidden = false;
+          unloadTimer.stop();
         }
       }
 
@@ -267,7 +227,7 @@ Loader {
           hideTimer.stop();
           showTimer.stop();
           unloadTimer.stop();
-        } else {
+        } else if (!held) {
           hidden = true;
           unloadTimer.restart(); // Schedule unload after animation
         }
@@ -275,6 +235,7 @@ Loader {
 
       // PEEK WINDOW — only needed when dock can auto-hide or is in attached mode
       Loader {
+        id: stripLoader
         active: (autoHide || isAttachedMode) && barSettled && modelData && (Settings.data.dock.monitors.length === 0 || Settings.data.dock.monitors.includes(modelData.name))
 
         sourceComponent: PanelWindow {
@@ -295,62 +256,39 @@ Loader {
           WlrLayershell.namespace: "atmosphera-dock-peek-" + (screen?.name || "unknown")
           WlrLayershell.layer: WlrLayer.Overlay
           WlrLayershell.exclusionMode: ExclusionMode.Ignore
-          // Larger peek area when bar is at same edge, normal 1px otherwise
-          implicitHeight: isVertical ? peekEdgeLength : peekThickness
-          implicitWidth: isVertical ? peekThickness : peekEdgeLength
+          // Reaches over the bottom and the right edge, like the dock's own surface
+          readonly property int overlap: dockPosition === "bottom" || dockPosition === "right" ? 1 : 0
+          margins.bottom: isVertical ? 0 : -overlap
+          margins.right: isVertical ? -overlap : 0
+          implicitHeight: isVertical ? peekEdgeLength : peekThickness + overlap
+          implicitWidth: isVertical ? peekThickness + overlap : peekEdgeLength
 
-          // Read-only publication of this surface's existing anchor recipe.
-          // The peek surface remains the sole owner of reveal geometry/input.
+          readonly property bool hovered: peekArea.containsMouse
           readonly property var revealRect: ({
-                                               x: dockPosition === "right" ? screen.width - width : margins.left,
-                                               y: dockPosition === "bottom" ? screen.height - height : margins.top,
-                                               width: width,
-                                               height: height
+                                               x: dockPosition === "right" ? screen.width - peekThickness : margins.left,
+                                               y: dockPosition === "bottom" ? screen.height - peekThickness : margins.top,
+                                               width: isVertical ? peekThickness : width,
+                                               height: isVertical ? height : peekThickness
                                              })
-          readonly property bool publishesReveal: autoHide && visible
-          function publishReveal() {
-            if (publishesReveal)
-              DockGeometryService.publishReveal(peekWindow, screen?.name || "", revealRect);
-            else
-              DockGeometryService.removeReveal(peekWindow, screen?.name || "");
+
+          // Where the dock is shown the pointer is the dock's, up to the edge.
+          // Beside a short dock the strip still holds it open.
+          mask: Region {
+            width: peekWindow.width
+            height: peekWindow.height
+            Region {
+              intersection: Intersection.Subtract
+              x: (root.shownRect?.x ?? 0) - peekWindow.revealRect.x
+              y: (root.shownRect?.y ?? 0) - peekWindow.revealRect.y
+              width: root.shownRect?.width ?? 0
+              height: root.shownRect?.height ?? 0
+            }
           }
-          onRevealRectChanged: publishReveal()
-          onPublishesRevealChanged: publishReveal()
-          Component.onCompleted: publishReveal()
-          Component.onDestruction: DockGeometryService.removeReveal(peekWindow, screen?.name || "")
 
           MouseArea {
             id: peekArea
             anchors.fill: parent
             hoverEnabled: true
-
-            onEntered: {
-              peekHovered = true;
-              if (isAttachedMode) {
-                if (dockItemCount <= 0)
-                  return;
-                const panel = getStaticDockPanel();
-                if (panel && !panel.isPanelOpen)
-                  panel.open();
-                return;
-              }
-              if (hidden) {
-                showTimer.start();
-              }
-            }
-
-            onExited: {
-              peekHovered = false;
-              showTimer.stop();
-              if (isAttachedMode) {
-                // Start hideTimer which checks panel.isDockHovered before closing
-                if (!dockHovered && !anyAppHovered && !menuHovered) {
-                  hideTimer.restart();
-                }
-              } else if (!hidden && !dockHovered && !anyAppHovered && !menuHovered) {
-                hideTimer.restart();
-              }
-            }
           }
         }
       }
@@ -402,32 +340,15 @@ Loader {
         }
       }
 
-      // Force dock reload when position changes to fix anchor/layout issues
-      // Force dock reload when position/mode changes to fix anchor/layout issues
-      property bool _reloading: false
-      function handleReload() {
-        if (!autoHide && dockLoaded && !_reloading) {
-          _reloading = true;
-          // Brief unload/reload cycle to reset layout
-          Qt.callLater(() => {
-            dockLoaded = false;
-            Qt.callLater(() => {
-              dockLoaded = true;
-              _reloading = false;
-            });
-          });
-        }
-      }
-
-      onDockPositionChanged: handleReload()
-      onExclusiveChanged: handleReload()
-
       Loader {
         id: dockWindowLoader
         active: Settings.data.dock.enabled && !isAttachedMode && barSettled && modelData && (Settings.data.dock.monitors.length === 0 || Settings.data.dock.monitors.includes(modelData.name)) && dockLoaded && dockItemCount > 0
 
+        // Spans the whole edge, so neither its icons nor the pointer resize it.
         sourceComponent: PanelWindow {
           id: dockWindow
+
+          readonly property alias view: dockView
 
           screen: modelData
 
@@ -435,11 +356,30 @@ Loader {
           color: "transparent"
 
           WlrLayershell.namespace: "atmosphera-dock-" + (screen?.name || "unknown")
-          WlrLayershell.exclusionMode: exclusive ? ExclusionMode.Auto : ExclusionMode.Ignore
+          // -1 ignores what other surfaces reserve. Don't bind exclusionMode as
+          // well: setting the zone also sets the mode.
+          exclusiveZone: exclusive ? reservedDepth + overlap : -1
+
+          // How far the surface reaches over the edge it is placed at, so that the
+          // screen's last pixels are the dock's. A framed bar keeps an exclusive dock
+          // off the edge by its frame, and at a fractional scale the screen is a part
+          // of a pixel longer than any surface.
+          readonly property int overlap: barAtSameEdge ? 0 : 1 + (exclusive && barIsFramed ? Settings.data.bar.frameThickness : 0)
+          readonly property int edgeMargin: (exclusive ? 0 : barDepth) - overlap
+
+          anchors.top: isVertical || dockPosition === "top"
+          anchors.bottom: isVertical || dockPosition === "bottom"
+          anchors.left: !isVertical || dockPosition === "left"
+          anchors.right: !isVertical || dockPosition === "right"
+          margins.top: dockPosition === "top" ? edgeMargin : 0
+          margins.bottom: dockPosition === "bottom" ? edgeMargin : 0
+          margins.left: dockPosition === "left" ? edgeMargin : 0
+          margins.right: dockPosition === "right" ? edgeMargin : 0
+          implicitWidth: isVertical ? DockLayout.surfaceDepth(dockView.depth, dockView.pixelRatio) : 0
+          implicitHeight: isVertical ? 0 : DockLayout.surfaceDepth(dockView.depth, dockView.pixelRatio)
 
           // Slide animation: content slides inside a fixed window, no margin animation.
-          // Only reserve extra space for sliding when auto-hide is enabled
-          property int slideDistance: autoHide ? ((isVertical ? dockContainerWrapper.contentWidth : dockContainerWrapper.contentHeight) + floatingMargin + 10) : 0
+          readonly property int slideDistance: autoHide ? reservedDepth : 0
           property real slideOffset: hidden ? slideDistance : 0
 
           Behavior on slideOffset {
@@ -453,6 +393,37 @@ Loader {
           readonly property real slideX: dockPosition === "left" ? -slideOffset : dockPosition === "right" ? slideOffset : 0
           readonly property real slideY: dockPosition === "top" ? -slideOffset : dockPosition === "bottom" ? slideOffset : 0
 
+          // Where the resting dock takes the pointer, in screen coordinates
+          readonly property rect screenRect: {
+            const rest = dockView.restRect, frame = barIsFramed ? Settings.data.bar.frameThickness : 0;
+            const screenLength = isVertical ? screen.height : screen.width, length = isVertical ? height : width;
+            const offset = exclusive ? DockLayout.reservedStart(dockPosition, barAtSameEdge ? "" : hasBar ? barPosition : "", screenLength, length, frame) : 0;
+            const place = DockLayout.edgeRect(dockPosition, screen.width, screen.height, offset + (isVertical ? rest.y : rest.x), isVertical ? rest.height : rest.width, barDepth - overlap, isVertical ? rest.width : rest.height);
+            return Qt.rect(place.x, place.y, place.width, place.height);
+          }
+
+          // The dock down to the screen edge, and the hovered icons where they
+          // stand out of it. Everything else lets the pointer through.
+          readonly property rect inputRect: {
+            const background = dockView.backgroundRect;
+            const place = DockLayout.edgeRect(dockPosition, width, height, isVertical ? background.y : background.x, isVertical ? background.height : background.width, 0, dockView.edgeGap + dockView.thickness);
+            return Qt.rect(place.x, place.y, place.width, place.height);
+          }
+          mask: Region {
+            Region {
+              x: Math.round(dockWindow.inputRect.x)
+              y: Math.round(dockWindow.inputRect.y)
+              width: hidden ? 0 : Math.round(dockWindow.inputRect.width)
+              height: hidden ? 0 : Math.round(dockWindow.inputRect.height)
+            }
+            Region {
+              x: Math.round(dockView.hoverBand.x)
+              y: Math.round(dockView.hoverBand.y)
+              width: hidden ? 0 : Math.round(dockView.hoverBand.width)
+              height: hidden ? 0 : Math.round(dockView.hoverBand.height)
+            }
+          }
+
           // Blur behind dock — offset by slide so it follows the content
           // qmllint disable missing-type
           // BackgroundEffect.blurRegion is typed as PendingRegion in Quickshell's
@@ -463,91 +434,44 @@ Loader {
           Region {
             id: dockBlurRegion
             Region {
-              x: Math.round(dockContainerWrapper.x + dockContent.dockContainer.x + dockWindow.slideX)
-              y: Math.round(dockContainerWrapper.y + dockContent.dockContainer.y + dockWindow.slideY)
-              width: Math.round(dockContent.dockContainer.width)
-              height: Math.round(dockContent.dockContainer.height)
+              x: Math.round(dockView.backgroundRect.x + dockWindow.slideX)
+              y: Math.round(dockView.backgroundRect.y + dockWindow.slideY)
+              width: Math.round(dockView.backgroundRect.width)
+              height: Math.round(dockView.backgroundRect.height)
               radius: Style.radiusL
             }
           }
 
-          // Window sized to fit content + slide distance so content can slide off-edge.
-          // When auto-hide is disabled, slideDistance is 0 so the window (and thus
-          // the exclusion zone) matches the dock content size.
-          implicitWidth: dockContainerWrapper.width + (isVertical ? slideDistance : 0)
-          implicitHeight: dockContainerWrapper.height + (!isVertical ? slideDistance : 0)
+          DockView {
+            id: dockView
+            anchors.fill: parent
 
-          // Position based on dock setting
-          anchors.top: dockPosition === "top"
-          anchors.bottom: dockPosition === "bottom"
-          anchors.left: dockPosition === "left"
-          anchors.right: dockPosition === "right"
+            // A bar across the end of the edge shortens the span the dock is
+            // centered in. An exclusive dock's surface already leaves it out.
+            readonly property int barInset: hasBar && !barFloating && !exclusive && isVertical !== barIsVertical ? barHeight : 0
+            startInset: barPosition === "top" || barPosition === "left" ? barInset : 0
+            endInset: barPosition === "bottom" || barPosition === "right" ? barInset : 0
 
-          // Static margins — no animation, window stays put
-          margins.top: dockPosition === "top" ? (barAtSameEdge && !exclusive ? barHeight + (barFloating ? Settings.data.bar.marginVertical : 0) + floatingMargin : floatingMargin) : 0
-          margins.bottom: dockPosition === "bottom" ? (barAtSameEdge && !exclusive ? barHeight + (barFloating ? Settings.data.bar.marginVertical : 0) + floatingMargin : floatingMargin) : 0
-          margins.left: dockPosition === "left" ? (barAtSameEdge && !exclusive ? barHeight + (barFloating ? Settings.data.bar.marginHorizontal : 0) + floatingMargin : floatingMargin) : 0
-          margins.right: dockPosition === "right" ? (barAtSameEdge && !exclusive ? barHeight + (barFloating ? Settings.data.bar.marginHorizontal : 0) + floatingMargin : floatingMargin) : 0
+            entries: controller.entries
+            activeWindow: controller.activeWindow
+            recentWindows: controller.recentWindows
+            launcherLook: controller.launcherLook
+            position: dockPosition
+            wantedIconSize: iconSize
+            maximumLength: isVertical ? maxHeight : maxWidth
+            peak: root.peak
+            inlineLabel: Settings.data.ui.tooltipsEnabled
+            still: controller.menuOpen
+            backgroundOpacity: AtmoColor.adaptiveOpacity(Settings.data.dock.backgroundOpacity)
+            edgeGap: root.edgeGap + dockWindow.overlap
+            onActivated: (entry, button, item) => controller.activate(entry, button, item)
+            onMenuRequested: (entry, item) => controller.openMenu(entry, item)
+            onBackgroundPressed: controller.closeMenu()
+            onMoveRequested: (entry, target) => controller.move(entry, target)
 
-          // Container wrapper for animations
-          Item {
-            id: dockContainerWrapper
-
-            // Helper properties for orthogonal bar detection
-            readonly property string screenBarPosition: Settings.getBarPositionForScreen(modelData?.name)
-            readonly property bool barOnLeft: hasBar && screenBarPosition === "left" && !barFloating
-            readonly property bool barOnRight: hasBar && screenBarPosition === "right" && !barFloating
-            readonly property bool barOnTop: hasBar && screenBarPosition === "top" && !barFloating
-            readonly property bool barOnBottom: hasBar && screenBarPosition === "bottom" && !barFloating
-
-            // Calculate padding needed to shift center to match exclusive mode
-            readonly property int extraTop: (isVertical && !exclusive && barOnTop) ? barHeight : 0
-            readonly property int extraBottom: (isVertical && !exclusive && barOnBottom) ? barHeight : 0
-            readonly property int extraLeft: (!isVertical && !exclusive && barOnLeft) ? barHeight : 0
-            readonly property int extraRight: (!isVertical && !exclusive && barOnRight) ? barHeight : 0
-
-            // Expose content size for window sizing (before slide padding)
-            readonly property int contentWidth: dockContent.dockContainer.width + extraLeft + extraRight + 2
-            readonly property int contentHeight: dockContent.dockContainer.height + extraTop + extraBottom + 2
-
-            // Add +2 buffer for fractional scaling issues
-            width: contentWidth
-            height: contentHeight
-
-            anchors.horizontalCenter: isVertical ? undefined : parent.horizontalCenter
-            anchors.verticalCenter: isVertical ? parent.verticalCenter : undefined
-
-            anchors.top: dockPosition === "top" ? parent.top : undefined
-            anchors.bottom: dockPosition === "bottom" ? parent.bottom : undefined
-            anchors.left: dockPosition === "left" ? parent.left : undefined
-            anchors.right: dockPosition === "right" ? parent.right : undefined
-
-            // Slide content inside the fixed window
             transform: Translate {
               x: dockWindow.slideX
               y: dockWindow.slideY
-            }
-
-            // Enable layer caching to reduce GPU usage from continuous animations
-            layer.enabled: true
-
-            DockContent {
-              id: dockContent
-              anchors.fill: parent
-              dockRoot: root
-              tooltipApi: dockFeedback
-              extraTop: dockContainerWrapper.extraTop
-              extraBottom: dockContainerWrapper.extraBottom
-              extraLeft: dockContainerWrapper.extraLeft
-              extraRight: dockContainerWrapper.extraRight
-            }
-
-            PluginViewFeedback {
-              id: dockFeedback
-              view: dockContent
-              api: dockWindow
-              screen: root.modelData
-              available: dockWindow.visible && !root.hidden
             }
           }
         }

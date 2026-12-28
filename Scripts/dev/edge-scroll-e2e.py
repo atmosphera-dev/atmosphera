@@ -93,7 +93,7 @@ DOCK_PROBE = r'''
     target: "edgeDock-" + (peekWindow.screen?.name || "unknown")
     function state(): string {
       return JSON.stringify({hidden: root.hidden, loaded: root.dockLoaded,
-        hovered: root.peekHovered, rect: peekWindow.revealRect});
+        hovered: root.held, rect: peekWindow.revealRect});
     }
   }
 '''
@@ -111,6 +111,15 @@ def wait_for(function, description, timeout=20):
             return value
         time.sleep(.02)
     raise AssertionError('timed out: ' + description)
+
+
+def build_pointer(source, work):
+    build = work / 'pointer-build'; build.mkdir()
+    protocol = source / 'Scripts/dev/wlr-virtual-pointer-unstable-v1.xml'
+    for mode, name in [('client-header','virtual-pointer-client.h'),('private-code','virtual-pointer-protocol.c')]:
+        run(['wayland-scanner', mode, protocol, build / name])
+    flags = run(['pkg-config','--cflags','--libs','wayland-client']).split()
+    run(['cc','-I',build,source / 'Scripts/dev/edge-scroll-test-pointer.c',build / 'virtual-pointer-protocol.c',*flags,'-o',build / 'pointer'])
 
 
 def inside(shell, work, daemon=False):
@@ -430,12 +439,7 @@ def main():
     env = dict(isolated_profile(work, home=True), QT_QPA_PLATFORM='wayland', QT_QUICK_BACKEND='software', DISPLAY='')
     settings = work / 'config/atmosphera/settings'; settings.mkdir(parents=True)
     (settings / 'general.json').write_text(json.dumps({'showChangelogOnStartup': False}))
-    build = work / 'pointer-build'; build.mkdir()
-    protocol = source / 'Scripts/dev/wlr-virtual-pointer-unstable-v1.xml'
-    for mode, name in [('client-header','virtual-pointer-client.h'),('private-code','virtual-pointer-protocol.c')]:
-        run(['wayland-scanner', mode, protocol, build / name])
-    flags = run(['pkg-config','--cflags','--libs','wayland-client']).split()
-    run(['cc','-I',build,source / 'Scripts/dev/edge-scroll-test-pointer.c',build / 'virtual-pointer-protocol.c',*flags,'-o',build / 'pointer'])
+    build_pointer(source, work)
     execution = run_harness(['dbus-run-session','--',sys.executable,'-B',__file__,'--inside',shell,work,
                              *(['--daemon'] if args.daemon else [])], work, env, 850)
     text = (work / 'shell.log').read_text()

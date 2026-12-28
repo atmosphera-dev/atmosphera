@@ -148,6 +148,66 @@ function moveRow(rows, from, to) {
   return moved;
 }
 
-function itemCount(rows, showLauncher) {
-  return rows.length + (showLauncher ? 1 : 0);
+// What the dock draws, in order. The divider stands only between kept apps and
+// other running ones, which are apart only with pinnedStatic.
+function entries(rows, options) {
+  const list = rows.map(row => ({id: row.id, kind: "app", row: row}));
+  const others = options.pinnedStatic ? rows.findIndex(row => row.type === "running") : -1;
+  if (others > 0)
+    list.splice(others, 0, {id: "divider", kind: "divider", row: null});
+  if (options.showLauncher)
+    list.splice(options.launcherPosition === "start" ? 0 : list.length, 0, {id: "launcher", kind: "launcher", row: null});
+  return list;
+}
+
+// The slots an app can be dragged to: its own group.
+function dragRange(list, index) {
+  let first = index, last = index;
+  while (first > 0 && list[first - 1].kind === "app")
+    first--;
+  while (last < list.length - 1 && list[last + 1].kind === "app")
+    last++;
+  return {first: first, last: last};
+}
+
+// The title of the window a row stands for, or the app's name while there is none.
+function windowTitle(row, recency) {
+  const title = recentWindow(row.toplevels, recency)?.title?.trim();
+  return title && title !== "Loading..." ? title : row.name || row.appId;
+}
+
+// Which running mark an app gets: "single", "dots", "number" or "" for none.
+// `showInactive` marks every running app instead of only the active one.
+function indicatorStyle(windowCount, active, groupStyle, showInactive) {
+  if (windowCount > 1 && groupStyle !== "single")
+    return groupStyle === "dots" ? "dots" : "number";
+  return active || (showInactive && windowCount > 0) ? "single" : "";
+}
+
+// The dots shown for `count` windows: at most `limit`, around the focused one.
+function visibleDots(count, focused, limit) {
+  const shown = Math.min(count, limit);
+  const first = Math.max(0, Math.min(count - shown, Math.max(0, focused) - Math.floor(limit / 2)));
+  return {first: first, count: shown, before: first > 0, after: first + shown < count};
+}
+
+// The bar's own launcher button on this output, as {section, index, settings}.
+function launcherWidget(widgetsBySection) {
+  for (const section of ["left", "center", "right"]) {
+    const widgets = Array.from(widgetsBySection?.[section] || []);
+    const index = widgets.findIndex(widget => widget?.id === "Launcher");
+    if (index >= 0)
+      return {section: section, index: index, settings: widgets[index]};
+  }
+  return {section: "", index: -1, settings: {}};
+}
+
+// The dock's launcher icon. What the dock doesn't set follows the bar's button,
+// then the button's defaults.
+function launcherLook(dock, widget, defaults) {
+  return {
+    icon: dock.launcherIcon || widget.icon || defaults?.icon || "search",
+    color: dock.launcherIconColor ?? widget.iconColor ?? defaults?.iconColor ?? "none",
+    distroLogo: dock.launcherUseDistroLogo ?? widget.useDistroLogo ?? defaults?.useDistroLogo ?? false
+  };
 }

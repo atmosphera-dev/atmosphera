@@ -29,17 +29,11 @@ ShellRoot {
     const backend = CompositorService.backend;
     return !!backend && (!route.startsWith("hyprland") || (backend.dispatchModeChecked && backend.useLuaDispatch === (route === "hyprland-lua")));
   }
-  function findFunction(item, name) {
-    if (!item)
-      return null;
-    if (typeof item[name] === "function")
-      return item;
-    for (const child of item.children ?? []) {
-      const found = findFunction(child, name);
-      if (found)
-        return found;
-    }
-    return null;
+  // Presses the app's icon the way assistive technology does, so the job goes
+  // through the view and the dock's controller.
+  function pressDockIcon(appId) {
+    const find = item => item.appId === appId && item.objectName === "dockItem" ? item : Array.from(item.children).map(find).find(found => found) ?? null;
+    find(dock).pressed();
   }
   function run(job) {
     if (job.spawn) {
@@ -54,7 +48,7 @@ ShellRoot {
       LauncherActionService.launchApplication(DesktopEntries.byId(job.app));
       break;
     case "dock":
-      findFunction(dock, "launchAppById").launchAppById(job.app);
+      pressDockIcon(job.app);
       break;
     case "taskbar":
       taskbar.launchPinnedApp(job.app);
@@ -93,49 +87,17 @@ ShellRoot {
                      appId: ""
                    })
     }
-    DockContent {
+    DockView {
       id: dock
       width: 400
       height: 100
-      dockRoot: dockStub
-      extraTop: 0
-      extraBottom: 0
-      extraLeft: 0
-      extraRight: 0
+      entries: dockController.entries
+      onActivated: (entry, button, item) => dockController.activate(entry, button, item)
     }
   }
-  Item {
-    id: dockStub
-    property bool anyAppHovered: false
-    property bool autoHide: false
-    property var currentContextMenu: null
-    property var dockApps: []
-    property bool dockHovered: false
-    property string dockPosition: "bottom"
-    property int dragSourceIndex: -1
-    property int dragTargetIndex: -1
-    property bool hidden: false
-    property real iconSize: 48
-    property bool isVertical: false
-    property real maxHeight: 400
-    property real maxWidth: 400
-    property bool menuHovered: false
-    property var modelData: Quickshell.screens[0]
-    property bool peekHovered: false
-    property var recentWindows: []
-    property var screen: Quickshell.screens[0]
-    property Timer hideTimer: Timer {}
-    property Timer showTimer: Timer {}
-    property Timer unloadTimer: Timer {}
-    function closeAllContextMenus() {
-    }
-    function getAppNameFromDesktopEntry(appId) {
-      return appId;
-    }
-    function reorderApps() {
-    }
-    function updateDockApps() {
-    }
+  DockController {
+    id: dockController
+    screen: Quickshell.screens[0]
   }
 
   Timer {
@@ -155,6 +117,8 @@ ShellRoot {
         Qt.quit();
         return;
       }
+      if (root.next === 0)
+        Settings.data.dock.pinnedApps = Array.from(new Set(root.jobs.filter(job => job.from === "dock").map(job => job.app)));
       const job = root.jobs[root.next++];
       try {
         root.run(job);
