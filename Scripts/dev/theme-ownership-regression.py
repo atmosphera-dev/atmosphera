@@ -404,6 +404,9 @@ class ThemeOwnership(unittest.TestCase):
     def test_hyprland_colors_follow_the_config_home(self):
         self.run_case('hyprland', folders={'XDG_CONFIG_HOME': 'xdg', 'THEME_HYPR': 'xdg/hypr'})
 
+    def test_hyprtoolkit_gets_colors_in_the_config_home(self):
+        self.run_case('hyprtoolkit', folders={'XDG_CONFIG_HOME': 'xdg', 'HYPRLAND_CONFIG': 'own/hypr/hyprland.conf'})
+
     def test_hyprland_folder(self):
         self.run_case('hyprland-folder')
 
