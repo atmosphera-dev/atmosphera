@@ -179,14 +179,14 @@ def script(path, text):
     return str(path)
 
 
-def run_route(route, source, output, plan, real_mango=False):
+def run_route(route, source, output, plan, real_mango=False, fixture='launch-contract.qml'):
     """Run plan's jobs in one shell; returns the recorded starts of each job, in order."""
     base = output / route
     base.mkdir()
     tree, records = base / 'tree', base / 'records'
     shutil.copytree(source, tree, symlinks=True)
     records.mkdir()
-    (tree / 'shell.qml').write_text((Path(__file__).parent / 'fixtures/launch-contract.qml').read_text())
+    (tree / 'shell.qml').write_text((Path(__file__).parent / 'fixtures' / fixture).read_text())
     recorder = RECORDER.format(out=str(records))
     # Each route adds its own compositor's variables below.
     env = without_compositors(isolated_profile(base / 'profile', home=True), *(['SWAYSOCK'] if route == 'sway' else []))
@@ -204,7 +204,8 @@ def run_route(route, source, output, plan, real_mango=False):
     applications.mkdir()
     words = ' '.join([tools['app']] + ['"%s"' % word for word in PLAIN])
     for name, extra in (('contract-window', f'Path={folder}\n'), ('contract-console', 'Terminal=true\n')):
-        (applications / f'{name}.desktop').write_text(f'[Desktop Entry]\nType=Application\nName={name}\nExec={words}\n{extra}')
+        (applications / f'{name}.desktop').write_text(f'[Desktop Entry]\nType=Application\nName={name}\nExec={words}\n{extra}'
+            f'Actions=other;\n\n[Desktop Action other]\nName=Other\nExec={words} "--other window"\n')
     jobs = plan(tools, str(folder))
     settings = json.loads((source / 'Configs/defaults.json').read_text())
     Path(env['XDG_CONFIG_HOME'], 'atmosphera').mkdir()
@@ -280,6 +281,20 @@ def entry_plan(tools, folder):
     return jobs
 
 
+def action_plan(tools, folder):
+    """An app's own action from a bar menu: its command, everything else as for the app."""
+    prefix, terminal = tools['prefix'] + ' --slice=apps', tools['terminal'] + ' -e'
+    argv = [tools['app']] + PLAIN + ['--other window']
+    jobs = []
+    for origin in ('taskbar', 'workspace'):
+        for app, cwd, terminal_role in (('contract-window', folder, []), ('contract-console', None, ['terminal'])):
+            for name, words, roles in (('', '', []), ('-prefix', prefix, ['prefix'])):
+                case = f'{origin}-{app}{name}'
+                jobs.append(dict(name=case, request={'name': case, 'from': origin, 'app': app, 'action': 'Other', 'prefix': words, 'terminal': terminal},
+                                 starts=[dict(role=role) for role in roles + terminal_role] + [dict(argv=argv, env={}, cwd=cwd)]))
+    return jobs
+
+
 def matches(wanted, row):
     if 'role' in wanted:
         return Path(row['argv'][0]).name == wanted['role'] and not row['env']
@@ -293,7 +308,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--route', action='append', choices=['entries', 'sway', 'hyprland', 'hyprland-lua', 'mango'])
+    parser.add_argument('--route', action='append', choices=['entries', 'actions', 'sway', 'hyprland', 'hyprland-lua', 'mango'])
     parser.add_argument('--real-mango', action='store_true')
     args = parser.parse_args()
     source, output = args.source.resolve(), args.output.resolve()
@@ -303,11 +318,12 @@ def main():
         parser.error('run it inside a Sway session (SWAYSOCK)')
     output.mkdir()
     cases = []
-    for route in args.route or ['entries', 'sway', 'hyprland', 'hyprland-lua', 'mango']:
-        folder = output / route if route != 'entries' else output / 'entry-points'
-        if route == 'entries':
+    for route in args.route or ['entries', 'actions', 'sway', 'hyprland', 'hyprland-lua', 'mango']:
+        if route in ('entries', 'actions'):
+            folder = output / f'{route}-points'
             folder.mkdir()
-            jobs, rows, done, errors = run_route('sway', source, folder, entry_plan)
+            plan, fixture = (entry_plan, 'launch-contract.qml') if route == 'entries' else (action_plan, 'launch-actions.qml')
+            jobs, rows, done, errors = run_route('sway', source, folder, plan, fixture=fixture)
         else:
             jobs, rows, done, errors = run_route(route, source, output, spawn_plan, args.real_mango)
         for job in jobs:
