@@ -7,11 +7,10 @@ controls prove request/settings retention at the adapter acknowledgment edge.
 import argparse
 import json
 from pathlib import Path
-import shutil
 import subprocess
 
 from fixture_profile import without_shell_overrides
-from locker_test_support import require_guest
+from locker_test_support import ADAPTER_STAND_IN, require_guest, stage_with_scripts
 
 
 ROOT = r'''
@@ -150,7 +149,8 @@ ShellRoot {
         var attempts = root.scenario === "persistent-begin-refusal" ? root.begins : root.intents;
         root.finished = true;
         LockOwnerService._initialized = false;
-        var retained = LockOwnerService._pendingRequest;
+        // A refused start keeps it with the attempt, whose outcome is looked up first.
+        var retained = LockOwnerService._pendingRequest || LockOwnerService._beginPending !== null;
         console.log("OWNER_INTENT_RESULT " + JSON.stringify({passed: attempts === 1 && retained,
           scenario: root.scenario, attempts: attempts, retained: retained}));
         Qt.exit(attempts === 1 && retained ? 0 : 1);
@@ -195,11 +195,8 @@ def main():
     shell = work / 'shell'
     for directory in ('Helpers', 'Services/Locker', 'Services/Control', 'Commons'):
         (shell / directory).mkdir(parents=True, exist_ok=True)
-    for relative in ('Services/Locker/LockOwnerService.qml', 'Helpers/LockerLifecycle.js', 'Helpers/LockerSettingsInput.js'):
-        shutil.copyfile(source / relative, shell / relative)
-    (shell / 'Helpers/OwnedProcess.js').write_text('.pragma library\nvar owner = null;\n'
-        'function attach(value) { owner = value; }\n'
-        'function run(parent, command, input, complete) { owner.receive(JSON.parse(input), complete); }\n')
+    stage_with_scripts(source, shell, 'Services/Locker/LockOwnerService.qml', stand_ins=['Helpers/OwnedProcess.js'])
+    (shell / 'Helpers/OwnedProcess.js').write_text(ADAPTER_STAND_IN)
     (shell / 'Commons/Settings.qml').write_text(SETTINGS)
     (shell / 'Commons/Logger.qml').write_text('pragma Singleton\nimport QtQuick\nQtObject { '
         'function i(tag, message) {} function e(tag, message) {} }\n')
