@@ -304,6 +304,11 @@ Build and run always use the same selected engine.
   `DEV_GID`) and the container runs as the named `dev` account — never a
   numeric anonymous user — with the same host-ownership result.
 
+In CI, `.github/actions/tooling-image` first restores the image's layers from
+GitHub's Actions cache; without them the job builds the image itself. The
+"Tooling image cache" workflow builds them from scratch once a week and after a
+change of `.devcontainer`, so new Arch packages reach CI with the new ISO week.
+
 **Rootless Podman prerequisites:** subordinate UID/GID ranges (`/etc/subuid`,
 `/etc/subgid`), cgroup v2 with delegated cpu/memory/pids controllers, and a
 kernel >= 6.6 (tmpfs `user.*` xattrs, required by the tooling overlay in user

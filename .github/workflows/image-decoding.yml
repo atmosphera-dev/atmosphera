@@ -25,6 +25,9 @@ jobs:
           ref: ${{ env.PLUGINS_REF }}
           persist-credentials: false
           path: plugins
+      - uses: ./shell/.github/actions/tooling-image
+        with:
+          image: image-tools
       - name: Build image tools and pinned headless compositor
         run: |
           docker build --memory=2g --memory-swap=2g --cpu-period=100000 --cpu-quota=200000 \

@@ -24,6 +24,9 @@ jobs:
           base="${PR_BASE_SHA:-$PUSH_BEFORE}"
           if [ -z "$base" ] || [ "$base" = "$zero" ]; then base=HEAD^; fi
           echo "BASE_REF=$base" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/tooling-image
+        with:
+          image: dev
       - name: Checker regressions
         run: ATMOSPHERA_CONTAINER_ENGINE=docker .devcontainer/container-run.sh python3 -B Scripts/dev/plugin-lint-selftest.py
       - name: Changed built-in plugin compatibility and version bumps

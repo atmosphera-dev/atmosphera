@@ -18,6 +18,10 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: ./.github/actions/tooling-image
+        with:
+          image: dev
+
       - name: Verify lint contracts and lint all QML
         run: |
           ATMOSPHERA_CONTAINER_ENGINE=docker .devcontainer/container-run.sh --plain \
