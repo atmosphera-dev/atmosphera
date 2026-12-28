@@ -6,6 +6,7 @@ import qs.Modules.Notification as Popups
 import qs.Modules.Panels.NotificationHistory
 import qs.Services.System
 import qs.Services.UI
+import qs.Widgets
 
 // A notification whose summary and body carry <img>, a Markdown image and an
 // HTML background, through the actual service, popup and history panel. The
@@ -32,6 +33,17 @@ ShellRoot {
       screen: root.modelData
     }
   }
+  // Asked for last, and in the way a body's picture would have been.
+  FloatingWindow {
+    implicitWidth: 96
+    implicitHeight: 64
+    AtmoImage {
+      id: control
+      anchors.fill: parent
+      active: root.result !== null
+      source: active ? Quickshell.env("IMAGE_CONTROL") : ""
+    }
+  }
   function rows(model) {
     var found = [];
     for (var i = 0; i < model.count; ++i)
@@ -54,7 +66,7 @@ ShellRoot {
   Process {
     id: producer
     stdinEnabled: true
-    command: ["python3", Quickshell.env("IMAGE_PRODUCER"), Quickshell.env("IMAGE_HTTP_BASE")]
+    command: ["python3", Quickshell.env("IMAGE_PRODUCER"), Quickshell.env("IMAGE_HTTP_BASE"), "file://" + Quickshell.env("IMAGE_IN_BODY")]
     stdout: SplitParser {
       onRead: data => root.shownTick = root.tick
     }
@@ -95,7 +107,7 @@ ShellRoot {
           producer.write("close\n");
         });
       }
-      if (root.result && root.producerExit >= 0) {
+      if (root.result && root.producerExit >= 0 && control.imageState === "ready") {
         history.close();
         NotificationService.performSaveHistory();
         console.log("IMAGE_BASELINE|" + JSON.stringify(Object.assign({

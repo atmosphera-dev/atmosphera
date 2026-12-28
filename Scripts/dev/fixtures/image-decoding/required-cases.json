@@ -74,6 +74,17 @@
     "two-pickers-use-one-worker-request",
     "closing-one-picker-retains-other-image",
     "last-picker-close-shuts-shared-worker",
+    "chooser-fixture-exceeds-old-video-limit",
+    "chooser-exercises-every-view-and-recovers",
+    "chooser-grid-Large.mp4",
+    "chooser-compact-Large.mp4",
+    "chooser-list-Large.mp4",
+    "chooser-grid-recovered-Still.webp",
+    "chooser-compact-recovered-Still.webp",
+    "chooser-list-recovered-Still.webp",
+    "chooser-close-retires-presentations",
+    "chooser-video-honors-90-degree-display-rotation",
+    "last-picker-close-retires-presentation",
     "qualified-inputs-unchanged"
   ],
   "legacy": [
