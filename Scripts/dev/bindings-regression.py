@@ -723,7 +723,7 @@ def native_launcher_app_signature(pixels):
 
 def _niri_load(ctx, path):
     env = ctx.env({"NIRI_LOAD_CONFIG": str(path)})
-    r = sh(["dbus-run-session", "--", "qs", "-p", str(FIXTURES / "niri-load-config.qml")],
+    r = sh(["dbus-run-session", "--", "qs", "-p", str(FIXTURES / "niri-load-config/niri-load-config.qml")],
            env=env, timeout=40)
     ok = "NIRI_LOAD|OK|" in (r.stdout + r.stderr)
     return ok, (r.stdout + r.stderr)

@@ -2,9 +2,9 @@
 // Loads a niri config through the shell's established typed niriqml
 // integration (NiriActions.sendAction LoadConfigFile) — never CLI wiring.
 // Prints NIRI_LOAD|OK|<path> / NIRI_LOAD|ERROR|<msg> / NIRI_LOAD|TIMEOUT.
+import Niri 1.0
 import QtQuick
 import Quickshell
-import Niri 1.0
 
 Item {
   id: root
