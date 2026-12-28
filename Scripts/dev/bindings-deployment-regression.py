@@ -903,7 +903,10 @@ class Runner:
             "ATMOSPHERA_DEBUG": "0", "DEPLOYMENT_CASE": mode, "QT_FORCE_STDERR_LOGGING": "1",
             "PATH": str(self.tree / "Scripts/bash") + ":" + os.environ["PATH"],
         })
-        self.env.update(self.workspace.profile.child_environment("bd-"))
+        # The session helpers only admit a display in the user's own runtime folder,
+        # so this shell can't have a private one like the other fixtures.
+        self.workspace.profile.verify()
+        self.env.update(self.workspace.profile.session_environment())
         self.env.update(QML_IMPORT_PATH=str(native_build),
                         LD_PRELOAD=str(native_build / "libatmosphera_native_io.so"),
                         ATCQ_NATIVE_SCHEDULE=str(self.native_schedule))
@@ -1393,7 +1396,7 @@ class Runner:
                 raise RuntimeError("original unit manager reload failed: " + reload.stderr)
         config_root = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
         env = self.ctx.env({"NIRI_LOAD_CONFIG": str(config_root / "niri/atmosphera-session.kdl")})
-        p = run(["qs", "-p", str(HERE / "fixtures/niri-load-config.qml")], env=env, timeout=30)
+        p = run(["qs", "-p", str(HERE / "fixtures/niri-load-config/niri-load-config.qml")], env=env, timeout=30)
         if p.returncode or "NIRI_LOAD|OK|" not in p.stdout + p.stderr:
             raise RuntimeError("original typed niri handoff not accepted: " + p.stdout + p.stderr)
         if self.states["xremap"] == "active":
@@ -1713,7 +1716,8 @@ class Runner:
         ledger = self.case / "helper-ledger.log"
         wrapper.write_text(wrapper.read_text().replace(
             "exec " + shlex.quote(str(real)) + ' "$@"',
-            "printf '%s\\n' \"${2:-missing-captured-environment}\" >> " + shlex.quote(str(ledger))
+            # The script starts itself once more for the admitted session; that isn't another choice.
+            "[[ ${1:-} == --apply-with-profile ]] || printf '%s\\n' \"${2:-missing-captured-environment}\" >> " + shlex.quote(str(ledger))
             + '\nexec ' + shlex.quote(str(real)) + ' "$@"'))
         tokens = ("fifo-first", "fifo-none", "fifo-last", "fifo-repeat")
         try:
@@ -3472,7 +3476,7 @@ class Runner:
             # Trigger a separate actual reload after corruption, rather than
             # racing the previous request's asynchronous watcher installation.
             diagnostic_env = self.ctx.env({"NIRI_LOAD_CONFIG": str(Path.home() / ".config/niri/atmosphera-session.kdl")})
-            diagnostic = run(["qs", "-p", str(HERE / "fixtures/niri-load-config.qml")], env=diagnostic_env, timeout=30)
+            diagnostic = run(["qs", "-p", str(HERE / "fixtures/niri-load-config/niri-load-config.qml")], env=diagnostic_env, timeout=30)
             atomic_json(self.case / "separate-reload-trigger.json", {"exit": diagnostic.returncode})
             self.wait(lambda: "generic configuration reload failure" in self.logpath.read_text(), "separate generic reload diagnostic")
             self.check(sum(e["event"] == "callback" and e["detail"]["token"] == "accepted-handoff" for e in self.events()) == 1,

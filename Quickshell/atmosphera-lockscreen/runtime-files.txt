@@ -29,6 +29,7 @@ Helpers/BatteryWarnings.js
 Helpers/BluetoothUtils.js
 Helpers/BusLease.qml
 Helpers/ColorsConvert.js
+Helpers/CommandGroup.js
 Helpers/CompositorEnvironment.js
 Helpers/DBusInterfaceRecord.qml
 Helpers/DBusReadRetry.qml

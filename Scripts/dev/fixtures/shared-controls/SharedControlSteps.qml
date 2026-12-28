@@ -11,6 +11,7 @@ Item {
   property int failed: 0
   property int index: 0
   property int polls: 0
+  property bool acting: false
 
   function run(list) {
     steps = list;
@@ -91,15 +92,26 @@ Item {
     Qt.exit(failed ? 1 : 0);
   }
 
+  // Sending a key lets waiting events through, the timer's too. A poll from there
+  // could end this step early, and the next one would then count without acting.
+  function act(step) {
+    acting = true;
+    try {
+      step.act();
+    } finally {
+      acting = false;
+    }
+  }
+
   function poll() {
     // Input needs an active window; the harness budget bounds the wait.
-    if (!root.Window.active)
+    if (acting || !root.Window.active)
       return;
     const step = steps[index];
     const settle = step.settle ?? 0;
     try {
       if (polls++ === 0 && step.act)
-        step.act();
+        act(step);
       if (step.until && (polls <= settle || !step.until())) {
         if (polls > settle + 100)
           finish("outcome never seen");

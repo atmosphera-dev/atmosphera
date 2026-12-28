@@ -168,17 +168,19 @@ Singleton {
   }
 
   // Every way to start an application ends here: launcher, dock, taskbar and
-  // desktop shortcuts. A shortcut adds its own arguments and environment.
+  // desktop shortcuts. A shortcut adds its own arguments and environment, a
+  // menu the action of the app it starts: that one only has its own command.
   function launchApplication(app, extras) {
+    const started = extras?.action ?? app;
     const launcher = Settings.data.appLauncher;
     const prefix = launcher.customLaunchPrefixEnabled ? launcher.customLaunchPrefix.trim() : "";
     enqueue({
               kind: "application",
-              entry: app,
-              name: String(app.name || ""),
+              entry: started,
+              name: String(started.name || ""),
               prefixed: prefix !== "",
               command: LaunchCommand.compose({
-                                               command: app.command,
+                                               command: started.command,
                                                arguments: extras?.arguments,
                                                environment: extras?.environment,
                                                directory: app.workingDirectory,

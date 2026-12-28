@@ -57,7 +57,18 @@ CATALOG_PROBE = '''
     function onAvailablePluginsUpdated() {
       const ids = Service.availablePlugins.filter(row => row.source?.url === Registry.builtinSourceUrl).map(row => row.id);
       console.info("PROFILE_BUILTIN_CATALOG: " + JSON.stringify(ids.sort()));
+      profileReinstall();
     }
+    function onAllPluginsLoaded() { profileReinstall(); }
+  }
+  property bool profileReinstalled: false
+  function profileReinstall() {
+    const key = Quickshell.env("PROFILE_REINSTALL");
+    const row = Service.availablePlugins.find(row => Registry.generateCompositeKey(row.id, row.source?.url) === key);
+    if (!row || profileReinstalled || !Service.getPluginAPI(key))
+      return;
+    profileReinstalled = true;
+    Service.uninstallPlugin(key, removed => Service.installPlugin(row, false, installed => console.info("PROFILE_REINSTALLED: " + [removed, installed])));
   }
 '''
 
@@ -192,8 +203,9 @@ class Ctx:
         self.version = int(m.group(1))
 
 
-def cold_start(ctx, profile, name, shell=None, programs=None):
-    """shell: another shell tree. programs: a directory of stand-ins, first on PATH."""
+def cold_start(ctx, profile, name, shell=None, programs=None, reinstall=''):
+    """shell: another shell tree. programs: a directory of stand-ins, first on PATH. reinstall: the key of a
+    plugin to uninstall and install again in this session."""
     shell = shell or ctx.shell
     before = qs_pids()
     if before:
@@ -201,7 +213,7 @@ def cold_start(ctx, profile, name, shell=None, programs=None):
     cmd = ['timeout', '--kill-after=5s', str(START_SECONDS), 'dbus-run-session', '--',
            'qs', '-p', str(shell / 'shell.qml')]
     with TemporaryDirectory(prefix='p5-', dir=ctx.guest.runtime_base) as runtime:
-        env = shell_env(profile, ctx.guest, runtime)
+        env = dict(shell_env(profile, ctx.guest, runtime), PROFILE_REINSTALL=reinstall)
         if programs:
             env['PATH'] = '%s:%s' % (programs, env['PATH'])
         r = subprocess.run(cmd, cwd=str(shell), env=env, capture_output=True,
@@ -1011,18 +1023,18 @@ def run_uninstalled(ctx, prof):
 
 
 def run_killed_before_registry(ctx, prof):
-    """Fixture 19: killed after the settings are saved, before plugins.json is. An older shell at another path
-    then moves the old keys itself and finds this shell's new folders without knowing them."""
+    """Fixture 19: killed after the settings are saved, before plugins.json has its new version. An older shell
+    at another path then moves the plugins on, and what they own has to follow."""
     res = []
     _exp, demo_data, icons_data = build_owned_data(ctx, prof)
-    before = (prof / 'config/plugins.json').read_bytes()
     # The wallpaper step is the first program after the references are saved.
     killed_start(ctx, prof, 'python3', '*migrate-wallpapers*', res)
     check(res, 'start 1 saved the references', b'builtin:' not in (prof / 'config/settings/bar.json').read_bytes(), 'old keys')
-    check(res, 'start 1 did not write plugins.json', (prof / 'config/plugins.json').read_bytes() == before, 'changed')
+    check(res, 'start 1 did not finish plugins.json',
+          json.loads((prof / 'config/plugins.json').read_bytes())['version'] == 4, 'finished')
     elsewhere, moved = shell_elsewhere(ctx)
     states = older_registry_start(ctx, prof, elsewhere, res)['states']
-    check(res, 'the older shell moved the old keys', moved + ':atmosphera-icons' in states, sorted(states))
+    check(res, 'the older shell moved the plugins on', moved + ':atmosphera-icons' in states, sorted(states))
     start3 = cold_start(ctx, prof, 'start3')
     snap3 = snapshot(ctx, prof, 'start3')
     check(res, 'start 3 ran the full %d s (exit 124)' % START_SECONDS, start3['rc'] == 124, 'exit %s' % start3['rc'])
@@ -1039,8 +1051,25 @@ def run_killed_before_registry(ctx, prof):
     for key, want in ((demo, demo_data), (icons, icons_data)):
         got = owned_files(prof / 'config/plugins' / key / 'data')
         check(res, '%s has the data this shell had moved' % key, got == want, got)
+    for suffix, want in (('.json', SETTINGS_FILE_BYTES), ('.config.json', CONFIG_FILE_BYTES)):
+        path = prof / 'config/settings/plugins' / (demo + suffix)
+        check(res, 'its settings file %s follows' % suffix, path.is_file() and path.read_bytes() == want, 'missing or changed')
     check(res, 'every placement leads there', named == ['plugin:' + key for key in (demo, icons, demo, demo, demo)], named)
     check(res, 'start 3 owes no references', pending_keys(ctx, prof) is None, pending_keys(ctx, prof))
+    return res
+
+
+def run_killed_then_older_here(ctx, prof):
+    """Fixture 26: killed like fixture 19, but the older shell runs from the same path. It must not take the
+    plugins for new ones and build their folders again."""
+    res = []
+    exp, demo, icons = build_owned_data(ctx, prof)
+    killed_start(ctx, prof, 'python3', '*migrate-wallpapers*', res)
+    older_registry_start(ctx, prof, ctx.shell, res)
+    check_owned_data(ctx, prof, demo, icons, res, 'start 2')
+    exp.update(log_has=common_log(ctx), backup=False)
+    finish_start(ctx, prof, exp, res, 3)
+    check_owned_data(ctx, prof, demo, icons, res, 'start 3')
     return res
 
 
@@ -1048,6 +1077,7 @@ def run_unwritable_registry(ctx, prof):
     """Fixture 20: plugins.json can't be written, so the key map has to outlive the start."""
     res = []
     exp = build_settings_refs(ctx, prof)
+    settings = {p: p.read_bytes() for p in (prof / 'config/settings').glob('*.json')}
     path = prof / 'config/plugins.json'
     blocked = prof / 'blocked'
     blocked.mkdir()
@@ -1061,7 +1091,9 @@ def run_unwritable_registry(ctx, prof):
         blocked.chmod(0o755)
     check(res, 'start 1 ran the full %d s (exit 124)' % START_SECONDS, start1['rc'] == 124, 'exit %s' % start1['rc'])
     check(res, 'start 1 could not save plugins.json', path.read_bytes() == exp['input_plugins'], 'the fault did not hold')
-    check(res, 'start 1 saved the references', b'builtin:' not in (prof / 'config/settings/bar.json').read_bytes(), 'old keys')
+    changed = [p.name for p, data in settings.items() if b'builtin:' in data and b'builtin:' not in p.read_bytes()]
+    check(res, 'start 1 leaves the references', not changed, changed)
+    check(res, 'start 1 loads the plugins', common_log(ctx)[0] in start1['log'], 'not loaded')
     check(res, 'start 1 reports it', 'saving plugins.json failed' in start1['log'], 'not logged')
     check(res, 'start 1 keeps the old-to-new keys', pending_keys(ctx, prof) == moved_keys(ctx), pending_keys(ctx, prof))
     path.unlink()
@@ -1128,18 +1160,23 @@ def run_unclear_data_backup(ctx, prof):
     return res
 
 
-def run_failed_restore(ctx, prof):
-    """Fixture 23: the copy from the backup fails half-way. The placements are right all the same, and the next
-    start only has the data left to do."""
-    res = []
-    demo, icons, demo_data, icons_data, _backup = older_shell_took_data(ctx, prof, res)
+def failing_restore_programs(prof):
+    """A cp that breaks off half-way while plugin data is brought back."""
     stand_ins = prof / 'bin'
     stand_ins.mkdir()
     (stand_ins / 'cp').write_text('#!/bin/sh\ncase "$*" in *.restored) ;; *) exec /usr/bin/cp "$@" ;; esac\n'
                                   'for last; do :; done\nmkdir -p "$last/part"; echo half > "$last/part/secret"\n'
                                   'chmod 500 "$last/part"; echo "cp: No space left on device" >&2; exit 1\n')
     (stand_ins / 'cp').chmod(0o755)
-    start3 = cold_start(ctx, prof, 'start3', programs=stand_ins)
+    return stand_ins
+
+
+def run_failed_restore(ctx, prof):
+    """Fixture 23: the copy from the backup fails half-way. The placements are right all the same, and the next
+    start only has the data left to do."""
+    res = []
+    demo, icons, demo_data, icons_data, _backup = older_shell_took_data(ctx, prof, res)
+    start3 = cold_start(ctx, prof, 'start3', programs=failing_restore_programs(prof))
     snap3 = snapshot(ctx, prof, 'start3')
     check(res, 'start 3 ran the full %d s (exit 124)' % START_SECONDS, start3['rc'] == 124, 'exit %s' % start3['rc'])
     left = json.loads(snap3['small']['settings/bar.json'])['widgets']['left'][0]['id']
@@ -1186,6 +1223,27 @@ def run_unreadable_backup(ctx, prof):
     return res
 
 
+def run_reinstalled(ctx, prof):
+    """Fixture 25: one of two failed restores belongs to a plugin that is then uninstalled and installed again.
+    Its old data stays away; the other plugin still gets its own."""
+    res = []
+    demo, icons, _demo_data, icons_data, _backup = older_shell_took_data(ctx, prof, res)
+    start3 = cold_start(ctx, prof, 'start3', programs=failing_restore_programs(prof), reinstall=demo.name)
+    snapshot(ctx, prof, 'start3')
+    check(res, 'start 3 could not restore either', all('could not copy the data of ' + folder.name in start3['log']
+                                                      for folder in (demo, icons)), 'not logged')
+    check(res, 'start 3 uninstalled and installed one again', 'PROFILE_REINSTALLED: true,true' in start3['log'], 'not logged')
+    still = {'builtin:atmosphera-icons': ctx.H + ':atmosphera-icons'}
+    check(res, 'start 3 keeps the key of the other one', pending_keys(ctx, prof) == still, pending_keys(ctx, prof))
+    start4 = cold_start(ctx, prof, 'start4')
+    snapshot(ctx, prof, 'start4')
+    check(res, 'start 4 ran the full %d s (exit 124)' % START_SECONDS, start4['rc'] == 124, 'exit %s' % start4['rc'])
+    check(res, 'start 4 leaves the new install empty', set(owned_files(demo / 'data') or {}) <= {'.'}, 'old data is back')
+    check(res, 'start 4 restores the other one', owned_files(icons / 'data') == icons_data, owned_files(icons / 'data'))
+    check(res, 'start 4 owes nothing', pending_keys(ctx, prof) is None, pending_keys(ctx, prof))
+    return res
+
+
 CUSTOM_RUNS = {
     '6-content-refresh': run_fresh_content_refresh,
     '7-unsaved-references': run_unsaved_references,
@@ -1206,6 +1264,8 @@ CUSTOM_RUNS = {
     '22-unclear-data-backup': run_unclear_data_backup,
     '23-failed-restore': run_failed_restore,
     '24-unreadable-backup': run_unreadable_backup,
+    '25-reinstalled': run_reinstalled,
+    '26-killed-then-older-here': run_killed_then_older_here,
 }
 
 

@@ -65,12 +65,18 @@ ShellRoot {
     return find(editor.contentItem, item => item.inputItem !== undefined && item.text === text, new Set()) !== null;
   }
 
+  // Whether the editor's save still runs, which takes seconds on a busy machine
+  function saving(): bool {
+    return editor?.busy === true || editor?.saveBusy === true;
+  }
+
   function step(name: string, act: var, until: var, settle: int): var {
     return {
       name: name,
       act: act,
       until: until,
       settle: settle,
+      busy: saving,
       detail: () => [tab(), subTab(), editor?.visible ?? null, editor?.discardPending ?? null]
   };
   }

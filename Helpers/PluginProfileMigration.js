@@ -238,6 +238,15 @@ function currentKeyMap(keyMap, states, currentHash) {
     return { map: map, missing: missing, followed: followed };
 }
 
+// The pending key map once the plugin of this key is uninstalled: nothing is owed
+// to it any more. Another plugin with the same id is none of the map's business.
+function withoutPlugin(keyMap, key, state) {
+    const left = Object.assign({}, keyMap);
+    if (isBuiltinSourced(key, state))
+        Object.keys(left).filter(from => bareId(left[from]) === bareId(key)).forEach(from => delete left[from]);
+    return left;
+}
+
 function referencesKey(refs, key) {
     return Object.values(rewriteSettingsReferences(refs, { [key]: key }).touched).includes(true);
 }

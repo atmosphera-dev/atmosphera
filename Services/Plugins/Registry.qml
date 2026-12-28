@@ -67,6 +67,9 @@ Singleton {
   property bool _v5KeysUnusable: false
   // The references are saved; the file goes once plugins.json is too.
   property bool _v5KeysSettled: false
+  // The file is older than the map here, and whether a write of it is under way.
+  property bool _v5KeysChanged: false
+  property bool _v5KeysStoring: false
   // Same for the v6 Hot Corners import (see migrateV6).
   property bool _v6Pending: false
   // v7 installs the new Built-in wallpaper source before rewriting the paths
@@ -245,19 +248,9 @@ Singleton {
       _registryWritePending = false;
       // Capture the latest registry at dispatch, not while another read or
       // write is under way.
-      const profile = {
-        version: (root._v5Pending || root._v6Pending || root._v7Pending) ? root._loadedVersion : root.currentVersion,
-        states: root.pluginStates,
-        sources: root.pluginSources
-      };
-      if (root._preservedWallpaperPacks.length)
-        profile.preservedWallpaperPacks = root._preservedWallpaperPacks;
-      const snapshot = JSON.stringify(profile, null, 2) + "\n";
+      const snapshot = _registrySnapshot();
       if (snapshot !== _registryText) {
-        _registryWriting = true;
-        registryWriteFactory.createObject(root, {
-                                            bytes: snapshot
-                                          });
+        _writeRegistry(snapshot);
         return;
       }
       root._removeV5Keys();
@@ -269,6 +262,26 @@ Singleton {
       pluginsFileView.reload();
     }
   }
+  function _registrySnapshot() {
+    const profile = {
+      version: (root._v5Pending || root._v6Pending || root._v7Pending) ? root._loadedVersion : root.currentVersion,
+      states: root.pluginStates,
+      sources: root.pluginSources
+    };
+    if (root._preservedWallpaperPacks.length)
+      profile.preservedWallpaperPacks = root._preservedWallpaperPacks;
+    return JSON.stringify(profile, null, 2) + "\n";
+  }
+
+  // next(error) runs once the write has ended; error is empty when it succeeded.
+  function _writeRegistry(snapshot, next = null) {
+    root._registryWriting = true;
+    registryWriteFactory.createObject(root, {
+                                        bytes: snapshot,
+                                        next: next
+                                      });
+  }
+
   function _registryWritten(bytes, error) {
     root._registryWriting = false;
     root._registryText = error ? "" : bytes;
@@ -285,9 +298,12 @@ Singleton {
     id: registryWriteFactory
     ConfirmedWrite {
       id: registryWrite
+      property var next: null
       path: root.pluginsFile
       onSettled: error => {
         root._registryWritten(registryWrite.bytes, error);
+        if (registryWrite.next)
+          registryWrite.next(error);
         registryWrite.destroy();
       }
     }
@@ -628,7 +644,8 @@ Singleton {
   // keys move to the current source hash, retired built-ins are removed, and
   // the placements and lock-screen reference that use them are rewritten.
   // Order: list inputs, plan, backup, key map file, folder and settings-file
-  // moves, then settings references, then plugins.json. A failed step stops the
+  // moves, plugins.json with the new keys, then settings references, then
+  // plugins.json with the new version. A failed step stops the
   // migration with _v5Pending still set, so the next start runs it again. The
   // key map file goes once both of the last two are saved. While it is there the
   // references are owed, whatever version another shell gave plugins.json.
@@ -696,7 +713,8 @@ Singleton {
     });
   }
 
-  // Durable once done(true): the content and its name are both on disk.
+  // Durable once done(true): the content and its name are both on disk. A map
+  // that is replaced keeps its date, which tells later backups from earlier ones.
   function _storeV5Keys(keyMap, done) {
     if (Object.keys(keyMap).length === 0) {
       done(true);
@@ -705,7 +723,7 @@ Singleton {
     var s = "set -e\n";
     if (root._v5KeysUnusable)
       s += 'mv -T "$1" "$1.invalid-$(date +%Y%m%d-%H%M%S)"\n';
-    s += 'printf "%s\\n" "$2" > "$1.new"\nsync "$1.new"\nmv -fT "$1.new" "$1"\nsync "$(dirname "$1")"\n';
+    s += 'printf "%s\\n" "$2" > "$1.new"\n[ ! -e "$1" ] || touch -r "$1" "$1.new"\nsync "$1.new"\nmv -fT "$1.new" "$1"\nsync "$(dirname "$1")"\n';
     root.runProcess("StoreV5Keys", ["sh", "-c", s, "sh", root._v5KeysFile, JSON.stringify(keyMap)], function (exitCode, out, err) {
       if (exitCode !== 0)
         Logger.e("PluginRegistry", "v5 key map not written:", err.trim());
@@ -713,15 +731,47 @@ Singleton {
     });
   }
 
+  // One write at a time, always of the latest map. A failed one is tried again
+  // with the next save of the registry.
+  function _saveV5Keys() {
+    if (!root._v5KeysChanged || root._v5KeysStoring || root._v5KeysSettled)
+      return;
+    root._v5KeysChanged = false;
+    root._v5KeysStoring = true;
+    root._storeV5Keys(root._v5KeyMap, function (stored) {
+      const changedMeanwhile = root._v5KeysChanged || root._v5KeysSettled;
+      root._v5KeysStoring = false;
+      if (!stored)
+        root._v5KeysChanged = true;
+      if (changedMeanwhile)
+        root.save();
+    });
+  }
+
+  // An uninstall ends what is still owed to the plugin. Its old data must not
+  // come back when it is installed again. The save after it writes the map.
+  function _forgetV5Plugin(pluginId) {
+    const left = PluginProfileMigration.withoutPlugin(root._v5KeyMap, pluginId, root.pluginStates[pluginId]);
+    const count = Object.keys(left).length;
+    if (root._v5KeysSettled || count === Object.keys(root._v5KeyMap).length)
+      return;
+    root._v5KeyMap = left;
+    root._v5KeysSettled = count === 0;
+    root._v5KeysChanged = true;
+  }
+
   // Called whenever plugins.json is known to hold the current states.
   function _removeV5Keys() {
-    if (!root._v5KeysSettled)
+    if (!root._v5KeysSettled || root._v5KeysStoring)
       return;
     root._v5KeysSettled = false;
+    root._v5KeysChanged = false;
     root._v5KeyMap = {};
     root.runProcess("RemoveV5Keys", ["rm", "-f", root._v5KeysFile], function (exitCode, out, err) {
-      if (exitCode !== 0)
-        Logger.w("PluginRegistry", "v5 key map not removed; the next start only repeats a finished rewrite:", err.trim());
+      if (exitCode === 0)
+        return;
+      Logger.w("PluginRegistry", "v5 key map not removed; will retry with the next save:", err.trim());
+      root._v5KeysSettled = true;
     });
   }
 
@@ -800,7 +850,18 @@ Singleton {
             delete plan.states[key].uninstalled;
           root.pluginStates = plan.states;
           root.pluginSources = plan.sources;
-          root._finishV5(done);
+          // Any shell that comes next, an older one too, has to find the keys
+          // the folders have now, with their data and settings files.
+          root._writeRegistry(root._registrySnapshot(), function (error) {
+            if (!error) {
+              root._finishV5(done);
+              return;
+            }
+            // This session goes on with the new keys, as the folders have them.
+            Logger.e("PluginRegistry", "v5 migration: the new plugin keys are not saved; placements left unchanged, will retry next start");
+            root.save();
+            done();
+          });
         });
       });
     });
@@ -1614,6 +1675,7 @@ Singleton {
 
   function save() {
     root._registryWritePending = true;
+    root._saveV5Keys();
     Qt.callLater(root._pumpRegistry);
   }
 
@@ -1763,8 +1825,10 @@ Singleton {
       delete installed[pluginId];
       delete previous[pluginId];
       root.selectPluginWorkingCopy(pluginId, "");
-      if (root.pluginStates[pluginId])
+      if (root.pluginStates[pluginId]) {
         root.pluginStates[pluginId].uninstalled = true;
+        root._forgetV5Plugin(pluginId);
+      }
     }
     root._pendingDataCleanup = pending;
     root.previousVersions = previous;

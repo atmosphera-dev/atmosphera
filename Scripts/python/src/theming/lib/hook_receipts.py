@@ -1,10 +1,16 @@
-"""Remember which templates' hooks have succeeded since their output was last written.
+"""Remember which templates' hooks have succeeded for the present content of their output.
 
 An unchanged output needs no hook if this template's present hooks have a receipt
-for it. Without one they run, because the app may not have taken the file over yet.
-So a lost or unreadable file only makes hooks run once more.
+for that content. Without one they run, because the app may not have taken the file
+over yet. So a lost or unreadable file only makes hooks run once more.
+
+A receipt says that these hooks were the last to run for that content. It goes before
+the output is written and before the hooks run. The content alone would not do: if
+someone else changed the file and we write it back, the old receipt fits again, but
+the app may have what was there in between.
 """
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -12,6 +18,15 @@ from pathlib import Path
 
 class ReceiptsError(Exception):
     """The receipts could not be saved."""
+
+
+def content_digest(text):
+    return hashlib.sha256(text.encode('utf-8', 'surrogatepass')).hexdigest()
+
+
+def is_entry(entry):
+    """Whether a value read from the file holds the receipts of one output."""
+    return isinstance(entry, dict) and isinstance(entry.get('content'), str) and isinstance(entry.get('hooks'), dict)
 
 
 class HookReceipts:
@@ -22,50 +37,69 @@ class HookReceipts:
 
     def __init__(self, path=None):
         self._path = Path(path) if path else None
-        # The file may hold receipts that self._outputs does not.
-        self._differs = False
-        self._outputs = self._load() if self._path else {}
+        # What the file holds: {output: {'content': digest, 'hooks': {template: hooks}}}.
+        self._outputs = {}
+        # The file is there but can't be read, so any receipt may be in it.
+        self._unreadable = False
+        if self._path:
+            self._load()
 
-    def owes(self, output, template, hooks):
-        """Whether these hooks still have to succeed for the output as it is."""
-        return self._path is not None and self._outputs.get(str(output), {}).get(template) != list(hooks)
+    def owes(self, output, template, hooks, text):
+        """Whether these hooks still have to succeed for the output with this text."""
+        return self._path is not None and self._hooks_for(output, text).get(template) != list(hooks)
 
-    def revoke(self, output):
-        """Drop every receipt for an output that is about to change. Raises if that can't be saved."""
-        if self._path and (self._differs or str(output) in self._outputs):
-            self._outputs.pop(str(output), None)
-            self._save()
+    def withdraw_all(self, output):
+        """Drop every receipt for an output that is about to be written. Raises if that can't be saved."""
+        if self._unreadable or str(output) in self._outputs:
+            self._save(output, None)
 
-    def drop(self, output, template):
-        """Drop one template's receipt, before its hooks run. Raises if that can't be saved."""
-        if self._path and (self._differs or template in self._outputs.get(str(output), {})):
-            self._outputs.get(str(output), {}).pop(template, None)
-            self._save()
+    def withdraw(self, output, template, text):
+        """Drop the receipt of a template whose hooks are about to run. Raises if that can't be saved.
 
-    def add(self, output, template, hooks):
-        if self.owes(output, template, hooks):
-            self._outputs.setdefault(str(output), {})[template] = list(hooks)
-            self._save()
+        Receipts for another content than this text go as well.
+        """
+        others = self._hooks_for(output, text)
+        others.pop(template, None)
+        if not others:
+            self.withdraw_all(output)
+        elif template in self._hooks_for(output, text):
+            self._save(output, self._entry(others, text))
+
+    def add(self, output, template, hooks, text):
+        if self.owes(output, template, hooks, text):
+            self._save(output, self._entry({**self._hooks_for(output, text), template: list(hooks)}, text))
+
+    def _hooks_for(self, output, text):
+        """A copy of the receipts for an output with this text."""
+        entry = self._outputs.get(str(output))
+        return dict(entry['hooks']) if entry and entry['content'] == content_digest(text) else {}
+
+    @staticmethod
+    def _entry(hooks, text):
+        return {'content': content_digest(text), 'hooks': hooks}
 
     def _load(self):
         try:
             outputs = json.loads(self._path.read_text())
-            if isinstance(outputs, dict) and all(isinstance(templates, dict) for templates in outputs.values()):
-                return outputs
-        except FileNotFoundError:
-            return {}
-        except (OSError, ValueError):
-            pass
-        self._differs = True
-        return {}
+        except (FileNotFoundError, ValueError):
+            return
+        except OSError:
+            self._unreadable = True
+            return
+        if isinstance(outputs, dict):
+            self._outputs = {output: entry for output, entry in outputs.items() if is_entry(entry)}
 
-    def _save(self):
-        self._differs = True
+    def _save(self, output, entry):
+        """Save with this entry for the output, None for none. If that fails, nothing has changed."""
+        outputs = {**self._outputs, str(output): entry}
+        if entry is None:
+            del outputs[str(output)]
         staged = self._path.with_name(f'.{self._path.name}.{os.getpid()}')
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
-            staged.write_text(json.dumps(self._outputs))
+            staged.write_text(json.dumps(outputs))
             os.replace(staged, self._path)
         except OSError as error:
             raise ReceiptsError(f'Could not save theme hooks in {self._path}: {error}') from error
-        self._differs = False
+        self._outputs = outputs
+        self._unreadable = False

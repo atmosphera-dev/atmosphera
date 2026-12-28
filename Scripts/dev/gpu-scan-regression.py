@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Answers to GPU reads that a newer GPU scan has replaced, over held sensor files and programs."""
+"""What a new GPU scan finds, and late answers to the one it replaced, over held sensor files and programs."""
 import fcntl
 import json
 import os
@@ -20,6 +20,9 @@ PROBE = probe('''
       SystemStatService.retireGpuScan();
       step("current");
     }
+    function needs(): bool { return SystemStatService.needsThermalZones(); }
+    function cpuZones(): void { SystemStatService._cpuUsesThermalZones = true; }
+    function retire(): void { SystemStatService.retireGpuScan(); }
     function state(): string {
       return JSON.stringify({
         "available": SystemStatService.gpuAvailable,
@@ -40,7 +43,12 @@ hold() {
   while [ -e "$WORK/hold-$1" ]; do /bin/sleep 0.02; done
 }
 '''
-SH = HOLD + '''[ "$2" = "command -v nvidia-smi" ] && hold check
+# It answers for the nvidia-smi of the test, if there is one, never for the machine's.
+SH = HOLD + '''if [ "$2" = "command -v nvidia-smi" ]; then
+  hold check
+  [ -x "$WORK/bin/nvidia-smi" ] && echo "$WORK/bin/nvidia-smi"
+  exit
+fi
 exec /bin/sh "$@"
 '''
 NVIDIA_SMI = HOLD + 'hold temperature\necho 77\n'
@@ -194,8 +202,6 @@ class GpuScan(unittest.TestCase):
         self.sensor('thermal/thermal_zone0/temp', 50000)
         self.sensor('thermal/thermal_zone1/type', 'cpu-0-thermal')
         self.start()
-        # No nvidia-smi, whatever this machine has.
-        self.fixture.program('sh', SH.replace('hold check', 'exit 1'))
         self.fixture.call('dgpu', True)
         self.fixture.wait(zone.asked, 'the scan reads the thermal zones')
         self.fixture.call('dgpu', False)
@@ -204,6 +210,75 @@ class GpuScan(unittest.TestCase):
         self.assertEqual(self.delivered()['available'], False)
         self.fixture.call('dgpu', True)
         self.selected('thermal_zone')
+
+    def zones(self, **zones):
+        """Thermal zones 0, 1, ...: their type, with - for _, and temperature."""
+        for number, (name, celsius) in enumerate(zones.items()):
+            self.sensor(f'thermal/thermal_zone{number}/type', name.replace('_', '-'))
+            self.sensor(f'thermal/thermal_zone{number}/temp', celsius * 1000)
+
+    def rescan(self, enabled):
+        """Switch dGPU monitoring. The old selection is gone when this returns."""
+        self.fixture.call('dgpu', enabled)
+
+    def zone_temperature(self, celsius):
+        self.selected('thermal_zone')
+        self.fixture.wait(lambda: self.fixture.state()['temperature'] == celsius, f'{celsius} degrees from the thermal zones')
+
+    def test_thermal_zones_after_a_rescan(self):
+        self.zones(gpu0_thermal=60, gpu1_thermal=45)
+        self.start()
+        self.fixture.call('display')
+        self.rescan(True)
+        self.zone_temperature(60)
+        self.rescan(False)
+        # The CPU has a sensor of its own, so nothing reads the zones now.
+        ended = 'skipping nvidia-smi'
+        self.fixture.wait(lambda: self.fixture.log.read_text().count(ended) == 2, 'the end of the scan without dGPU monitoring')
+        self.assertEqual(self.delivered()['available'], False)
+        # The next scan takes what is there now, not the zones from before.
+        self.zones(gpu0_thermal=60, gpu1_thermal=45, gpu_avg_thermal=50)
+        self.rescan(True)
+        self.zone_temperature(50)
+
+    def test_thermal_zones_shared_with_the_cpu(self):
+        (self.sys / 'hwmon/hwmon1/name').unlink()
+        self.zones(cpu_0_thermal=40, gpu0_thermal=60)
+        self.start()
+        self.fixture.call('display')
+        self.zone_temperature(60)
+        for enabled in (True, False, True):
+            self.rescan(enabled)
+            self.zone_temperature(60)
+        self.assertEqual(self.fixture.state()['cpu'], 'thermal_zone')
+
+    def test_thermal_zones_beside_a_discrete_gpu(self):
+        (self.sys / 'hwmon/hwmon1/name').unlink()
+        self.sensor('hwmon/hwmon0/name', 'amdgpu')
+        self.sensor('hwmon/hwmon0/temp1_input', 40000)
+        self.sensor('hwmon/hwmon0/device/mem_info_vram_total', 8 << 30)
+        self.zones(cpu_0_thermal=40, gpu0_thermal=60)
+        self.start()
+        self.selected('thermal_zone')
+        self.rescan(True)
+        self.selected('amd')
+        self.rescan(False)
+        self.selected('thermal_zone')
+
+    def test_who_needs_thermal_zones(self):
+        self.zones(gpu0_thermal=60)
+        self.start()
+        self.fixture.wait(lambda: 'skipping nvidia-smi' in self.fixture.log.read_text(), 'the end of the first scan')
+        self.assertEqual(self.fixture.call('needs'), 'false', 'dGPU monitoring is off')
+        self.rescan(True)
+        self.selected('thermal_zone')
+        self.assertEqual(self.fixture.call('needs'), 'false', 'this scan has read them')
+        self.fixture.call('retire')
+        self.assertEqual(self.fixture.call('needs'), 'true', 'a new scan has not')
+        self.rescan(False)
+        self.assertEqual(self.fixture.call('needs'), 'false', 'off again')
+        self.fixture.call('cpuZones')
+        self.assertEqual(self.fixture.call('needs'), 'true', 'the CPU needs them too')
 
 
 if __name__ == '__main__':

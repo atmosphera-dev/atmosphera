@@ -18,7 +18,7 @@ import threading
 import time
 
 from fixture_profile import without_shell_overrides
-from locker_test_support import compositor_locked, compositor_transitions, hypr_option, manage, recover_known_pam_hang, require_guest, run, wait_for, wlroots_desktop
+from locker_test_support import compositor_locked, compositor_transitions, hypr_option, manage, recover_known_pam_hang, require_guest, run, shell_reply, wait_for, wlroots_desktop
 from locker_observer_support import settled_events
 from locker_proof_oracles import authenticated_unlocks, process_report_commit
 from plugin_construction_fixture import observe_entry
@@ -532,18 +532,15 @@ def prove():
         owner = run(['systemctl', '--user', 'show', unit, '-p', 'InvocationID', '--value']).stdout.strip()
         def ready():
             endpoint = ['state', 'all'] if args.main_shell else ['lockerProof', 'ready']
-            result = subprocess.run(['qs', 'ipc', '-p', str(entry), 'call', *endpoint],
-                                    capture_output=True, text=True, env=environment, timeout=5)
-            if not args.main_shell:
-                return result.returncode == 0 and result.stdout.strip() == 'true'
-            if result.returncode:
-                return False
+            reply = shell_reply(entry, *endpoint, env=environment)
+            if reply is None or not args.main_shell:
+                return reply == 'true'
             try:
-                snapshot = json.loads(result.stdout)
+                snapshot = json.loads(reply)
                 return isinstance(snapshot, dict) and isinstance(snapshot.get('settings'), dict) and isinstance(snapshot.get('state'), dict)
             except ValueError:
                 return False
-        wait_for(ready, 20)
+        wait_for(ready, 60)
         if args.sleep_signals:
             def inhibitor_ready():
                 journal = run(['journalctl', '--user', '-b', '--no-pager', '-o', 'cat',

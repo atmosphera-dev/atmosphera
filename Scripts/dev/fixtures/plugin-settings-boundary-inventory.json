@@ -767,6 +767,24 @@
         "Settings.qml"
       ]
     },
+    "fixture/held-receipts/hello-world": {
+      "entry": "Settings.qml",
+      "files": [
+        "Settings.qml"
+      ]
+    },
+    "fixture/held-receipts/i4-effect": {
+      "entry": "Settings.qml",
+      "files": [
+        "Settings.qml"
+      ]
+    },
+    "fixture/held-receipts/weather-indicator": {
+      "entry": "Settings.qml",
+      "files": [
+        "Settings.qml"
+      ]
+    },
     "fixture/plugin-loader/plugins/fx-bare": {
       "entry": "Settings.qml",
       "files": [

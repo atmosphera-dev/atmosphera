@@ -291,6 +291,7 @@ Singleton {
   // Thermal zone fallback (for ARM SoCs with SCMI sensors, etc.)
   property var cpuThermalZonePaths: [] // All matching CPU zones for averaging
   property string gpuThermalZonePath: ""
+  property bool _cpuUsesThermalZones: false // no hwmon sensor of the CPU was found
 
   // Extended hwmon inventory for hardware-health (thermal early-warning,
   // fan visibility). One-shot probe at startup; values update via hwShell.
@@ -412,6 +413,8 @@ Singleton {
     root.gpuAvailable = false;
     root.gpuType = "";
     root.gpuTempHwmonPath = "";
+    root.gpuThermalZonePath = "";
+    root.gpuThermalZonePaths = [];
     root.gpuTemp = 0;
     root.foundGpuSensors = [];
     root.gpuVramCheckIndex = 0;
@@ -747,6 +750,7 @@ Singleton {
     function checkNext() {
       if (currentIndex >= 16) {
         // No hwmon sensor found, try thermal_zone fallback (ARM SoCs, SCMI, etc.)
+        root._cpuUsesThermalZones = true;
         thermalZoneScanner.startScan();
         return;
       }
@@ -1548,20 +1552,19 @@ Singleton {
   }
 
   // -------------------------------------------------------
+  // Whether a GPU scan without a usable hwmon sensor still has to read the thermal
+  // zones. With dGPU monitoring off it does so only where the CPU needs them too.
+  function needsThermalZones(): bool {
+    const alreadyRead = thermalZoneScanner.run > 0 && root.isCurrentGpuScan(thermalZoneScanner.gpuScan);
+    return !alreadyRead && (Settings.data.systemMonitor.enableDgpuMonitoring || root._cpuUsesThermalZones);
+  }
+
+  // -------------------------------------------------------
   // Function to select the best GPU based on priority
   // Priority (when dGPU monitoring enabled): NVIDIA > AMD dGPU > Intel Arc > AMD iGPU
   // Priority (when dGPU monitoring disabled): AMD iGPU only (discrete GPUs skipped to preserve D3cold)
   function selectBestGpu() {
     const dgpuEnabled = Settings.data.systemMonitor.enableDgpuMonitoring;
-
-    if (root.foundGpuSensors.length === 0) {
-      // No hwmon GPU sensors found, try thermal_zone fallback
-      if (dgpuEnabled && root.gpuThermalZonePath === "" && root.gpuThermalZonePaths.length === 0) {
-        // Thermal zone scanner hasn't found GPU zones yet; start a scan
-        thermalZoneScanner.startScan();
-      }
-      return;
-    }
 
     let best = null;
 
@@ -1607,6 +1610,9 @@ Singleton {
 
       const gpuDesc = best.type === "nvidia" ? "NVIDIA" : (best.type === "intel" ? "Intel Arc" : (best.hasDedicatedVram ? "AMD dGPU" : "AMD iGPU"));
       Logger.i("SystemStat", `Selected ${gpuDesc} for temperature monitoring at ${best.hwmonPath || "nvidia-smi"}`);
+    } else if (needsThermalZones()) {
+      // No hwmon GPU sensor to use, try thermal_zone fallback
+      thermalZoneScanner.startScan();
     } else if (!dgpuEnabled) {
       Logger.d("SystemStat", "No iGPU found and dGPU monitoring is disabled");
     }

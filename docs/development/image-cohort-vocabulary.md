@@ -19,20 +19,21 @@ what the runner asserts under it, never by copying a result.
 | `owner` | Added the source-size limits, their badges, and the two uses ImvQml took over. |
 | `text` | Added parser boundaries, kept image sizes and blocked backgrounds. |
 | `launcher` | Added that all six captures exist. |
+| `chooser` | Added the large video, recovery after a broken file, a rotated video, and the end of the views. |
 | `plugins` | `plugin-mpv-tiles-...` is `plugin-mpv-panel-...`, as the plugin's view is called now. Added browsing during an export, the exported files and a literal file name. |
 
-## Still open
+## Seen from the decoder's side
 
-These names are required, but nothing reports them, so `review-results` can't
-pass as a whole yet. They stay listed because what is reported instead proves
-less.
+ImvQml decodes in helper processes. `image_decoding_observer.py` preloads a small
+library that notes every request and reply of these helpers and can hold a
+request, so these names no longer rest on what a view shows:
 
-| Cohort | Name | What is missing |
+| Cohort | Name | What is asserted |
 | --- | --- | --- |
-| `chooser` | `chooser-close-retires-interests` | Only the presentation is seen to end, not the decoder's work. |
-| `chooser` | `two-pickers-use-one-worker-request` | Nobody counts the requests. |
-| `chooser` | `last-picker-close-shuts-shared-worker` | Nobody looks for the decoder's process. |
-| `notification-body` | `notification-body-no-image-interest` | A missing HTTP request doesn't show that no decode was asked for. |
+| `chooser` | `two-pickers-use-one-worker-request` | Two windows wait for one held request; its one reply fills both. |
+| `chooser` | `last-picker-close-shuts-shared-worker` | The helper goes on when the first picker closes and is ended with the last, without a reply. |
+| `chooser` | `chooser-close-retires-interests` | Closing a chooser ends the helpers at work for its three views; nothing is asked for afterwards. |
+| `notification-body` | `notification-body-no-image-interest` | A body's local and remote pictures are never asked for; a picture shown afterwards is, once. |
 
-The `chooser` runner also reports names that aren't listed. They belong to the
-same open work.
+An idle helper stays for the next picture. That is ImvQml's design, so only a
+helper that is still decoding has to end.

@@ -160,6 +160,16 @@ ShellRoot {
     chooseScheme(() => {});
   }
 
+  // hyprtoolkit reads the config home's file, whichever config Hyprland itself uses.
+  function checkHyprtoolkitColors() {
+    enableTemplates(["hyprtoolkit"]);
+    whenGenerated = () => Workers.run(root, ["grep", "-q", "accent = rgba(" + root.schemeColor.slice(1), SettingsPaths.configHome + "/hypr/hyprtoolkit.conf"], null, result => {
+      root.check(result.success, "hyprtoolkit reads a file without the colors: " + result.stderr);
+      root.pass();
+    });
+    chooseScheme(() => {});
+  }
+
   function checkHyprlandFolder() {
     const folder = (file, config) => TemplateRegistry.hyprConfigDirFor(file, config, "/home/me");
     check(folder("", "/home/me/.config") === "~/.config/hypr", "wrong default folder");
@@ -483,6 +493,7 @@ ShellRoot {
       "nano": checkNanoColors,
       "hyprland": checkHyprlandColors,
       "hyprland-folder": checkHyprlandFolder,
+      "hyprtoolkit": checkHyprtoolkitColors,
       "unsaved": checkUnsavedColors,
       "pending": checkPendingRequest,
       "sample": checkLateSample,

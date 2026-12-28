@@ -470,7 +470,8 @@ refused capability never falls through to the real shell.
 The bar anchors opens to `item` by default. An explicit `anchor` must be a
 visible item in the same view. Other native views use default panel placement.
 `isShellPanelOpen(item, destination)` checks only that output. If the output
-does not allow panels, neither method falls back to another output. Use
+does not allow panels, neither method falls back to another output; a panel or
+launcher that is still open there can be closed. Use
 `openPanel`/`togglePanel`/`closePanel` for your own plugin panel.
 
 ```qml

@@ -11,7 +11,7 @@ from pathlib import Path
 import subprocess
 
 from fixture_profile import without_shell_overrides
-from locker_test_support import require_guest, run, wait_for
+from locker_test_support import require_guest, run, shell_reply, wait_for
 
 
 FIXTURE = '''import QtQuick
@@ -129,12 +129,8 @@ def main():
         run(command + ['--', 'qs', '-p', str(entry), '--no-color'])
         invocation = run(['systemctl', '--user', 'show', unit, '-p', 'InvocationID', '--value']).stdout.strip()
         def ready():
-            result = subprocess.run(['qs', 'ipc', '-p', str(entry), 'call', 'state', 'all'], env=environment,
-                                    text=True, capture_output=True, timeout=5)
-            if result.returncode:
-                return None
             try:
-                snapshot = json.loads(result.stdout)
+                snapshot = json.loads(shell_reply(entry, 'state', 'all', env=environment) or '')
                 return snapshot if isinstance(snapshot, dict) and isinstance(snapshot.get('settings'), dict) and isinstance(snapshot.get('state'), dict) else None
             except ValueError:
                 return None

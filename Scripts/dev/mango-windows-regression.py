@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Where the real mangowc backend shows each window, with scripted events.
+"""Where the real mangowc backend shows each window, with scripted events,
+and the commands it sends.
 
 Run inside the project VM. The private QML module replaces only mangowc's
 transport; the backend under test is copied unchanged from --source.
@@ -15,7 +16,7 @@ import subprocess
 from fixture_profile import without_shell_overrides
 from workspace_guard import require_disk_backed_paths
 
-CASES = 5
+CASES = 7
 MODULE = {
     'MangoConnection': 'property bool isConnected: true; signal connectionStateChanged()',
     'MangoEvents': '''
@@ -38,7 +39,7 @@ MODULE = {
   property var calls: []
   function focusWindow(id) { calls.push(["focusWindow", id]); }
   function closeWindow(id) { calls.push(["closeWindow", id]); }
-  function dispatch(command, args) {}
+  function dispatch(command, args) { calls.push([command].concat(args)); }
   function spawn(command) {}''',
 }
 

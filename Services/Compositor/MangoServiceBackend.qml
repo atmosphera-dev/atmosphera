@@ -169,6 +169,11 @@ Item {
       // (This is handled by rebuildWorkspaces which uses monitor.tags)
     }
 
+    function dispatchToMonitors(command) {
+      for (const name of Object.keys(internal.outputMap))
+        MangoActions.dispatch(command, [MangoWindow.monitorPattern(name)]);
+    }
+
     // ===== WINDOW MANAGEMENT =====
 
     function rebuildWindows(clients) {
@@ -253,12 +258,8 @@ Item {
   }
 
   function switchToWorkspace(workspace) {
-    const outputName = workspace.output;
-    const tagId = workspace.idx;
-
-    // Use mango dispatch to switch tag
-    const mask = 1 << (tagId - 1);
-    MangoActions.dispatch("set_tags", [outputName, mask.toString()]);
+    // Takes the tag's number and focuses its output, like a click on it
+    MangoActions.dispatch("viewcrossmon", [workspace.idx.toString(), MangoWindow.monitorPattern(workspace.output)]);
   }
 
   function focusWindow(window) {
@@ -273,18 +274,13 @@ Item {
     }
   }
 
+  // Power only: a disabled output leaves the layout and its windows move.
   function turnOffMonitors() {
-    const monitors = Object.keys(internal.outputMap);
-    for (const name of monitors) {
-      MangoActions.dispatch("disable_monitor", [name]);
-    }
+    internal.dispatchToMonitors("sleep_monitor");
   }
 
   function turnOnMonitors() {
-    const monitors = Object.keys(internal.outputMap);
-    for (const name of monitors) {
-      MangoActions.dispatch("enable_monitor", [name]);
-    }
+    internal.dispatchToMonitors("wakeup_monitor");
   }
 
   function logout() {

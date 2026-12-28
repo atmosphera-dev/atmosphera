@@ -126,7 +126,7 @@ PanelWindow {
   function leaveUnanswered() {
     if (!replyPath)
       return;
-    DialogService.sendUnanswered(replyPath);
+    DialogService.replyEmpty(replyPath, "Dialog closed without an answer");
     replyPath = "";
   }
 

@@ -64,12 +64,14 @@ def portal_call():
     write()
     if values.get("close"):
         def close():
+            if not a.out.with_suffix(".close").exists():
+                return True  # the suite says when, once it has seen the request
             conn.call_sync("org.freedesktop.portal.Desktop", out["handle"], "org.freedesktop.portal.Request", "Close", None, None, Gio.DBusCallFlags.NONE, 5000, None)
             out["closed"] = True
             write()
             GLib.timeout_add(500, lambda: (loop.quit(), False)[1])
             return False
-        GLib.timeout_add(1200, close)
+        GLib.timeout_add(50, close)
     GLib.timeout_add_seconds(30, lambda: (loop.quit(), False)[1])
     loop.run(); write()
     assert out.get("closed") or out["count"] == 1, out
@@ -160,6 +162,7 @@ def suite(r):
     r.ipc("cancelTwice"); data = r.result(proc, out)
     r.check("cancel-twice-single-settle", data["response"] == 1, data)
     proc, out = r.call("OpenFile", current_folder=folder, close=True)
+    out.with_suffix(".close").touch()
     proc.wait(timeout=15)
     r.wait(lambda s: not s["requests"])
     data = json.loads(out.read_text())

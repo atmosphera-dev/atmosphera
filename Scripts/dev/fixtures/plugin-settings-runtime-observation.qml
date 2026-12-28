@@ -302,9 +302,14 @@ ShellRoot {
       foreignEditor = null;
       check(session.applySettings(), "Apply original intent after refused preview");
       phase = "held";
-    } else if (phase === "foreign-preview-blocked" && !session.busy) {
+    } else if (phase === "foreign-preview-blocked" && held) {
+      check(session.busy && signals === 0 && heldReader === api.settingsReadOwner && heldReader !== nativeReader && heldReader.values.label === "foreign-preview", "the shared reader is the foreign preview while its read is held");
+      var foreignRead = held;
+      foreignRead(false);
+      phase = "foreign-preview-refused";
+    } else if (phase === "foreign-preview-refused" && !session.busy) {
       check(last.status === "failed" && last.error.phase === "observation" && last.write.status === "saved", "foreign shared preview refuses observation, not the completed write");
-      check(session.failed && writes === 1 && signals === 1 && callbacks === 1 && reads === 0, "foreign reader failure delivered once without a controlled native read");
+      check(session.failed && writes === 1 && signals === 1 && callbacks === 1 && reads === 1, "foreign reader failure delivered once without a native read");
       check(nativeReader.values.label === "saved" && selected.settingsContext.settingsView.label === "foreign-preview", "persisted native value and foreign preview remain distinct");
       check(externalPreview.close(), "foreign preview released by its owner");
       externalPreview = null;
@@ -312,7 +317,7 @@ ShellRoot {
       check(session.retryObservation(), "Check again after foreign preview release");
       phase = "foreign-preview-retry";
     } else if (phase === "foreign-preview-retry" && held) {
-      check(session.busy && writes === 1 && reads === 1 && signals === 1 && callbacks === 1, "Retry waits for the selected native reader without restaging");
+      check(session.busy && writes === 1 && reads === 2 && heldReader === nativeReader && signals === 1 && callbacks === 1, "Retry waits for the selected native reader without restaging");
       var foreignRetry = held;
       foreignRetry(false);
       phase = "observed";

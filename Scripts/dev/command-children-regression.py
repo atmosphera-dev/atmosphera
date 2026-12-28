@@ -9,6 +9,7 @@ import importlib
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -44,10 +45,41 @@ retire = real['retire']
 def retired(leader, wake):
     leaders.append(leader)
     retire(leader, wake)
-for name in ('ended', 'other_children', 'session'):
+for name in ('ended', 'other_children', 'running_members'):
     real[name] = watched(real[name])
 real['retire'] = retired
 os._exit(real['main'](sys.argv[3:]))
+"""
+# Runs the helper while the given process can't be read in the given way.
+UNREADABLE = """
+import errno, os, runpy, sys
+helper, pid, how = sys.argv[1:4]
+real = runpy.run_path(helper, run_name='helper')['retire'].__globals__
+read = real['read']
+def refused(path):
+    if path == f'/proc/{pid}/stat':
+        if how.startswith('E'):
+            raise OSError(getattr(errno, how), how)
+        return read('/proc/self/stat')[:{'empty': 0, 'cut short': 12}[how]]
+    return read(path)
+real['read'] = refused
+os._exit(real['main'](sys.argv[4:]))
+"""
+# Names as the kernel keeps them, in 15 bytes: a character cut in half, and what looks like the end of the name.
+ODD_NAMES = ('a' * 14 + '\u00e9', ') Z 1 1 1 (', 'a\nb) R 1 2 3', '\u2028\r\n)')
+# Reads one process as each other helper of the shell does.
+READERS = {
+    'src/images/owned_command.py': 'identity', 'src/images/notification_originals.py': 'identity',
+    'src/devmode/overlay.py': 'mount_process_start', 'src/session/helper_session.py': 'proc_identity', 'locker-unit.py': 'proc_identity',
+    'plugin-install-store.py': 'process_start'}
+READ = """
+import importlib, sys
+from pathlib import Path
+helper = Path(sys.argv[1])
+package = helper.parent.parent.name == 'src'
+sys.path[:0] = [str(helper.parent), str(helper.parent.parent)]
+module = importlib.import_module(f'{helper.parent.name}.{helper.stem}' if package else helper.stem)
+assert getattr(module, sys.argv[2])(int(sys.argv[3]))
 """
 # As `timeout`, but the limit never comes.
 UNLIMITED = '#!/bin/sh\nshift\n"$@"\n'
@@ -139,19 +171,23 @@ class HelperTest(Commands):
                         self.assertEqual(self.workers('a'), [])
 
     def test_the_leader_can_end_at_any_moment(self):
-        # Its job has a group of its own, so it is only found once the leader has ended.
-        script = 'trap : TERM; timeout 1000 worker a & while [ ! -e "$WORK/release" ]; do sleep 0.02; done'
-        for turn in range(1, 9):
-            with self.subTest(turn=turn):
-                self.end_workers()
-                for name in ('started', 'release'):
-                    (self.fixture.work / name).unlink(missing_ok=True)
-                child = self.run_group('end', script, helper=('-c', INTERLEAVED, str(ROOT / HELPER), str(turn)))
-                self.started('a')
-                child.terminate()
-                child.wait(timeout=30)
-                self.assertTrue((self.fixture.work / 'release').exists(), 'the leader was not ended at that moment')
-                self.assertEqual(self.workers('a'), [])
+        # It starts another job right before it ends. That one has a group of its own, and so
+        # has the first in one case. In the other the first is gone at once, and the leader,
+        # which waits without a child, is all there is to see.
+        for first in ('timeout 1000 worker a', 'worker a'):
+            script = (f'trap : TERM; {first} & while [ ! -e "$WORK/release" ]; do :; done\n'
+                      'timeout 1000 worker late & while ! grep -q late "$WORK/started"; do sleep 0.02; done')
+            for turn in range(1, 14):
+                with self.subTest(first=first, turn=turn):
+                    self.end_workers()
+                    for name in ('started', 'release'):
+                        (self.fixture.work / name).unlink(missing_ok=True)
+                    child = self.run_group('end', script, helper=('-c', INTERLEAVED, str(ROOT / HELPER), str(turn)))
+                    self.started('a')
+                    child.terminate()
+                    child.wait(timeout=30)
+                    self.assertIn('late', self.fixture.lines('started'), 'the leader was not ended at that moment')
+                    self.assertEqual(self.workers(), [])
 
     def test_a_job_that_starts_another_while_it_is_ended(self):
         for what, late in (('ends when asked', 'worker late'), ('has to be killed', "(trap '' TERM; worker late)")):
@@ -159,14 +195,64 @@ class HelperTest(Commands):
                 self.end_workers()
                 (self.fixture.work / 'started').unlink(missing_ok=True)
                 (self.fixture.work / 'job').write_text(
-                    f'late() {{ {late} & while ! grep -q late "$WORK/started"; do sleep 0.02; done; exit; }}\n'
+                    f'late() {{ {late} & echo forked >> "$WORK/started"; exit; }}\n'
                     'trap late TERM\nworker a & wait\n')
                 child = self.run_group('end', 'timeout 1000 sh "$WORK/job" | cat')
                 self.started('a')
                 child.terminate()
                 child.wait(timeout=30)
-                self.assertIn('late', self.fixture.lines('started'))
+                self.assertIn('forked', self.fixture.lines('started'))
                 self.assertEqual(self.workers(), [])
+
+    def unrelated(self, name='unrelated'):
+        """Another process of this user, with this name, that has nothing to do with the command."""
+        path = os.fsencode(self.fixture.work) + b'/' + os.fsencode(name)
+        os.symlink('/usr/bin/sleep', path)
+        child = subprocess.Popen([path, '300'], start_new_session=True)
+        self.addCleanup(child.wait)
+        self.addCleanup(child.kill)
+        return child
+
+    def ends_as_usual(self, other, **helper):
+        """A command that ends by itself, and one that has to be killed, next to another process."""
+        for script, code in (('exit 0', 0), ('exit 5', 5)):
+            self.assertEqual(self.run_group('end', script, **helper).wait(timeout=30), code)
+        (self.fixture.work / 'started').unlink(missing_ok=True)
+        child = self.run_group('end', "trap '' TERM; worker a | cat", **helper)
+        self.started('a')
+        child.terminate()
+        self.assertEqual(child.wait(timeout=30), 128 + signal.SIGTERM)
+        self.assertEqual(self.workers('a'), [])
+        self.assertIsNone(other.poll(), 'the other process goes on')
+
+    def test_any_name_of_another_process(self):
+        for name in ODD_NAMES:
+            with self.subTest(name=name):
+                self.end_workers()
+                other = self.unrelated(name)
+                kept = Path(f'/proc/{other.pid}/comm').read_bytes()
+                try:
+                    self.assertEqual(kept, os.fsencode(name)[:15] + b'\n')
+                    self.ends_as_usual(other)
+                finally:
+                    other.kill()
+                    other.wait()
+
+    def test_another_process_that_cannot_be_read(self):
+        other = self.unrelated()
+        for how in ('EACCES', 'EPERM', 'ESRCH', 'ENOENT', 'EIO', 'empty', 'cut short'):
+            with self.subTest(how=how):
+                self.end_workers()
+                self.ends_as_usual(other, helper=('-c', UNREADABLE, str(ROOT / HELPER), str(other.pid), how))
+
+    def test_other_helpers_read_any_name(self):
+        for name in ODD_NAMES:
+            other = self.unrelated(name)
+            for helper, function in READERS.items():
+                with self.subTest(name=name, helper=helper):
+                    result = subprocess.run([sys.executable, '-B', '-c', READ, str(ROOT / 'Scripts/python' / helper), function, str(other.pid)],
+                                            capture_output=True, text=True, timeout=30)
+                    self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_a_stopped_command_can_clean_up(self):
         child = self.run_group('end', 'trap \'echo cleaned >> "$WORK/cleaned"; exit 3\' TERM; worker a & wait')
@@ -191,10 +277,19 @@ class HelperTest(Commands):
         child.wait(timeout=30)
         self.assertEqual([len(self.workers(name)) for name in ('a', 'away')], [0, 1])
 
+    def test_a_job_ends_whose_parent_left_the_session(self):
+        # The job stays in the session, with a group of its own. Its parent goes on elsewhere.
+        child = self.run_group('end', '(timeout 1000 worker a > /dev/null & exec setsid worker away > /dev/null) & wait')
+        self.started('a', 'away')
+        self.assertNotEqual(os.getsid(self.workers('a')[0]), os.getsid(self.workers('away')[0]))
+        child.terminate()
+        child.wait(timeout=30)
+        self.assertEqual([len(self.workers(name)) for name in ('a', 'away')], [0, 1])
+
     def test_the_command_runs_as_usual(self):
         for script, code, output in (('exit 7', 7, ''), ('kill -9 $$', 137, ''), ('cat; echo end', 0, 'end\n'),
                                      # `yes` has to end by SIGPIPE, which Python ignores.
-                                     ('{ { yes; echo $? >&3; } | head -n 1; } 3>&1', 0, 'y\n141\n')):
+                                     ('{ { yes; echo $? >&3; } | head -n 1 > /dev/null; } 3>&1', 0, '141\n')):
             with self.subTest(script=script):
                 child = self.run_group('end', script)
                 self.assertEqual((child.stdout.read(), child.wait(timeout=30)), (output, code))
@@ -368,6 +463,163 @@ class ClipboardTest(Commands):
         self.gone('text-old', 'image-old')
 
 
+# As `timeout`, but while `block` exists it is stuck, with a child, on everything called "stuck".
+STUCK = '''#!/bin/sh
+case "$*" in
+*stuck*) [ ! -e "$WORK/block" ] || { worker check | cat; exit 124; } ;;
+esac
+exec /usr/bin/timeout "$@"
+'''
+CHECKS = probe('''
+    function start(name: string, argument: string): void { probe.start(name, argument); }
+    function unload(): void { loader.active = false; }
+    function state(): string { return JSON.stringify(loader.item?.state ?? null); }
+''', 'import qs.Commons\nimport qs.Services.Files', '''
+  readonly property string folder: Quickshell.env("WORK") + "/files"
+  function start(name, argument) {
+    const parts = loader.item;
+    if (name === "resolver")
+      parts.resolver.resolve(argument, "name");
+    else if (name === "completion")
+      parts.completion.text = argument;
+    else if (name === "browser")
+      parts.browser.navigate(folder + argument);
+    else if (name === "name")
+      parts.request.editSaveName(argument);
+    else if (name === "prepare")
+      parts.request._prepareName(argument, false);
+    else if (name === "accept")
+      parts.request.accept();
+    else if (name === "remember")
+      FileChooserMemory.remember("app", folder + argument, {});
+    else if (name === "refresh")
+      FileChooserMemory.refresh();
+  }
+  Loader {
+    id: loader
+    sourceComponent: Item {
+      id: parts
+      property alias resolver: resolver
+      property alias completion: completion
+      property alias browser: browser
+      property alias request: request
+      property var resolved: []
+      property int answered: 0
+      readonly property var state: ({
+        "resolver": resolved, "completion": completion.suggestions.map(row => row.name), "browser": browser.currentPath,
+        "status": browser.status, "saveName": request.saveName, "requestFolder": request.browser.currentPath,
+        "requestBusy": request.busy, "replace": request.pendingReplace, "recent": FileChooserMemory.recentLocations, "answered": answered
+      })
+      FilePathResolver {
+        id: resolver
+        basePath: probe.folder
+        onResolved: result => parts.resolved = result.paths
+      }
+      FileCompletion { id: completion; basePath: probe.folder; active: true }
+      FileBrowser { id: browser }
+      FileRequest {
+        id: request
+        method: "save"
+        options: ({"current_name": "plain", "current_folder": Array.from(probe.folder + "/", letter => letter.charCodeAt(0)).concat([0])})
+      }
+      Connections { target: FileChooserMemory; function onRefreshed() { parts.answered++; } }
+    }
+  }
+''')
+
+
+class ChecksTest(Commands):
+    """The short checks of the file chooser: a replaced or abandoned one ends with its children."""
+
+    def setUp(self):
+        super().setUp()
+        fixture = self.fixture
+        for path in sorted((ROOT / 'Services/Files').iterdir()):
+            fixture.copy(str(path.relative_to(ROOT)))
+        for path in ('Scripts/python/file-bookmarks.py', 'Scripts/python/src/path_watch.py'):
+            fixture.copy(path)
+        fixture.real_settings()
+        # Its real one needs services.
+        colors = sorted(set(re.findall(r'AtmoColor\.(\w+)', (ROOT / 'Services/Files/FileTypes.qml').read_text())))
+        fixture.write('Commons/AtmoColor.qml', singleton('\n'.join(f'property color {name}: "white"' for name in colors)))
+        fixture.program('timeout', STUCK)
+        self.files = fixture.work / 'files'
+        for name in ('stuck-folder', 'other'):
+            (self.files / name).mkdir(parents=True)
+        for name in ('first', 'stuck-file'):
+            (self.files / name).write_text(name)
+        fixture.start(CHECKS)
+        self.shows('requestFolder', str(self.files))
+        self.fixture.wait(lambda: not self.fixture.state()['requestBusy'], 'the request is ready')
+
+    def shows(self, name, value):
+        self.fixture.wait(lambda: self.fixture.state()[name] == value, f'{name} is {value!r}')
+
+    def stick(self, name, argument=''):
+        """Start a check that gets stuck, and let every later one through."""
+        before = set(self.workers('check'))
+        (self.fixture.work / 'block').touch()
+        self.fixture.call('start', name, argument)
+        self.fixture.wait(lambda: set(self.workers('check')) - before, f'{name} is stuck')
+        (self.fixture.work / 'block').unlink()
+
+    def replaced(self):
+        self.gone('check')
+
+    def test_a_newer_path_ends_the_check_of_the_one_before(self):
+        self.stick('resolver', 'stuck-file')
+        self.fixture.call('start', 'resolver', 'first')
+        self.shows('resolver', [str(self.files / 'first')])
+        self.replaced()
+
+    def test_typing_on_ends_the_completion_before(self):
+        self.stick('completion', 'stuck')
+        self.fixture.call('start', 'completion', 'fir')
+        self.shows('completion', ['first'])
+        self.replaced()
+
+    def test_another_folder_ends_the_check_of_the_one_before(self):
+        self.stick('browser', '/stuck-folder')
+        self.fixture.call('start', 'browser', '/other')
+        self.shows('browser', str(self.files / 'other'))
+        self.replaced()
+
+    def test_leaving_a_folder_ends_its_own_check(self):
+        self.fixture.call('start', 'browser', '/stuck-folder')
+        self.shows('browser', str(self.files / 'stuck-folder'))
+        (self.fixture.work / 'block').touch()
+        self.fixture.wait(lambda: self.workers('check'), 'the check of the shown folder is stuck')
+        (self.fixture.work / 'block').unlink()
+        self.fixture.call('start', 'browser', '/other')
+        self.shows('browser', str(self.files / 'other'))
+        self.replaced()
+
+    def test_a_changed_name_ends_the_checks_of_the_one_before(self):
+        for check in ('prepare', 'accept'):
+            with self.subTest(check=check):
+                self.fixture.call('start', 'name', 'stuck-name')
+                self.stick(check, 'stuck-name.txt')
+                self.fixture.call('start', 'name', 'first')
+                self.replaced()
+        self.fixture.call('start', 'accept', '')
+        self.shows('replace', str(self.files / 'first'))
+
+    def test_newer_memory_ends_the_check_before(self):
+        self.stick('remember', '/stuck-folder')
+        before = self.fixture.state()['answered']
+        self.fixture.call('start', 'refresh', '')
+        self.shows('recent', [str(self.files / 'stuck-folder')])
+        self.shows('answered', before + 1)
+        self.replaced()
+
+    def test_every_check_ends_with_its_window(self):
+        for name, argument in (('resolver', 'stuck-file'), ('completion', 'stuck'), ('browser', '/stuck-folder'), ('prepare', 'stuck.txt')):
+            self.stick(name, argument)
+        self.assertGreaterEqual(len(self.workers('check')), 4)
+        self.fixture.call('unload')
+        self.gone('check')
+
+
 FILES = probe('''
     function preview(path: string): void { probe.file = {"path": path, "name": path, "kind": "text", "directory": false}; }
     function load(shown: bool): void { loader.active = shown; }
@@ -430,6 +682,8 @@ class FilesTest(Commands):
         fixture.copy('Services/Files/FilePreview.qml', 'Services/Files/FileOperations.qml', 'Services/Files/FileBrowserState.js',
                      'Services/Files/FilePaths.js', 'Services/Files/FilePdfProbe.js',
                      'Scripts/python/src/filechooser/preview-text.py', 'Scripts/python/file-operations.py')
+        if (ROOT / 'Services/Files/FileWorker.qml').exists():
+            fixture.copy('Services/Files/FileWorker.qml')
         fixture.write('Services/Files/FileTypes.qml', singleton('function previewKind() { return "text"; }'))
         self.files = fixture.work / 'files'
         self.files.mkdir()

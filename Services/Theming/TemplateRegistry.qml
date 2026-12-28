@@ -408,9 +408,10 @@ Singleton {
       "name": "Hyprtoolkit",
       "category": "system",
       "input": "hyprtoolkit.conf",
+      // hyprtoolkit looks in the config home only, also when HYPRLAND_CONFIG names another folder.
       "outputs": [
         {
-          "path": "~/.config/hypr/hyprtoolkit.conf"
+          "path": `${hyprConfigDirFor("", SettingsPaths.configHome, Quickshell.env("HOME"))}/hyprtoolkit.conf`
         }
       ]
     },

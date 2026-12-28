@@ -225,6 +225,10 @@ def expected_cases(hashes):
         "followed": [{"between": "aaaaaa:" + name, "target": target + ":" + name}
                      for name, target in (("moved", "bbbbbb"), ("current", "eeeeee"), ("found", "bbbbbb"))],
     }
+    cases["without-plugin"] = {
+        "uninstalled": {key: value for key, value in key_map.items() if key != "builtin:clock"},
+        "sameName": key_map,
+    }
     cases["references-key"] = {"named": True, "unnamed": False}
     return cases
 

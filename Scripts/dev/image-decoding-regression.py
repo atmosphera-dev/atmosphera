@@ -23,6 +23,7 @@ from image_decoding_fixtures import COLORS, colored_png, create_fixtures, pixel,
 from image_decoding_evidence import displays_retired, source_manifest
 from image_decoding_workspace import retire_fixture_copy, settle_fixture_session
 from image_decoding_jobs import Worker, supervise
+from image_decoding_observer import DecoderObserver
 from image_decoding_bus import address_for, private_bus
 from qml_probe import bootstrap_fixture
 
@@ -570,6 +571,11 @@ class Run:
         inputs = self.work / 'fixtures'
         manifest = create_fixtures(inputs, self.commands)
         (self.out / 'fixture-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+        observer = DecoderObserver(self.work / 'body-decoder')
+        # A body's own local picture needs no download, only the decoder. The control shows that the decoder is watched.
+        in_body, control = inputs / 'in-body.png', inputs / 'control.png'
+        in_body.write_bytes(colored_png((40, 90, 200, 255)))
+        control.write_bytes(colored_png((90, 40, 200, 255)))
         requests = []
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
@@ -587,7 +593,8 @@ class Run:
         try:
             with private_bus(self.profile, self.out) as actual:
                 result, output = self.qt(self.args.source, self.args.source / 'Scripts/dev/fixtures/image-decoding/notification-body.qml',
-                    inputs, 'notification-body', extra_env=dict(DBUS_SESSION_BUS_ADDRESS=actual,
+                    inputs, 'notification-body', extra_env=dict(observer.environment(), DBUS_SESSION_BUS_ADDRESS=actual,
+                    IMAGE_IN_BODY=str(in_body), IMAGE_CONTROL=str(control),
                     ATMOSPHERA_NOTIF_HISTORY_FILE=str(inputs / 'history.json'),
                     IMAGE_HTTP_BASE='http://127.0.0.1:' + str(server.server_port),
                     IMAGE_PRODUCER=str(self.args.source / 'Scripts/dev/fixtures/image-decoding/notification-body-producer.py')))
@@ -598,6 +605,10 @@ class Run:
             (self.out / 'http.json').write_text(json.dumps(requests, indent=2) + '\n')
         self.check('notification-body-producer', result['producerExit'] == 0 and not result['producerErrors'], result)
         self.check('notification-body-no-request', requests == [], requests)
+        shutil.copyfile(observer.log, self.out / 'body-decoder.jsonl')
+        decoded = dict(body=observer.count('request', in_body), served=observer.count('request', inputs / 'Still.webp'),
+                       control=observer.count('request', control))
+        self.check('notification-body-no-image-interest', decoded == dict(body=0, served=0, control=1), decoded)
         for cohort in ('popup', 'history'):
             model = result[cohort + 'Model']
             shown = result[cohort + 'Texts']
@@ -1674,7 +1685,29 @@ os.execv('/usr/bin/find', ['find', *args])
                    all(max(abs(a - b) for a, b in zip(actual, color)) <= 16 for actual, color in zip(observed, COLORS[:2])),
                    dict(captureSize=[width, height], top=observed[0], bottom=observed[1]))
         self.check('last-picker-close-retires-presentation', shared['bothRetired'], shared)
+        self.picker_interests(inputs)
         return result
+
+    def picker_interests(self, inputs):
+        """What the decoder is asked for while pickers share a picture, and what it still does once they close."""
+        observer = DecoderObserver(self.work / 'picker-decoder')
+        pictures = {name: inputs / (name + '.png') for name in ('shared', 'joint', 'closing')}
+        for number, picture in enumerate(pictures.values()):
+            picture.write_bytes(colored_png((40 + 60 * number, 90, 200, 255)))
+            observer.hold(picture)
+        fixtures = self.args.source / 'Scripts/dev/fixtures/image-decoding'
+        seen, _ = self.qt(self.args.source, fixtures / 'picker-interests.qml', inputs, 'picker-interests', extra_env=dict(
+            observer.environment(), IMAGE_DECODER_STEPS=str(fixtures / 'decoder-steps.py'),
+            IMAGE_PICTURES=json.dumps({name: str(path) for name, path in pictures.items()})))
+        shutil.copyfile(observer.log, self.out / 'picker-decoder.jsonl')
+        asked = {name: {event: observer.count(event, path) for event in ('request', 'held', 'reply')} for name, path in pictures.items()}
+        detail = dict(consumer=seen, decoder=asked)
+        self.check('two-pickers-use-one-worker-request', seen['sharedWhileHeld'] == ['loading', 'loading'] and seen['sharedReady']
+                   and asked['shared'] == dict(request=1, held=1, reply=1), detail)
+        self.check('last-picker-close-shuts-shared-worker', seen['workerAfterFirst'] and seen['secondAfterFirst'] == 'loading'
+                   and seen['cancelledByLast'] and asked['joint'] == dict(request=1, held=1, reply=0), detail)
+        self.check('chooser-close-retires-interests', seen['viewsWhileHeld'] == ['loading'] * 3 and seen['cancelledByClose']
+                   and asked['closing']['request'] == asked['closing']['held'] and asked['closing']['reply'] == 0, detail)
 
     def wallpaper_remote(self):
         installed = self.command(['pacman', '-Q', 'qt6-imageformats']).returncode == 0

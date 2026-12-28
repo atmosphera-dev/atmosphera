@@ -3,7 +3,6 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
-import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import "FileChooserMemoryData.js" as Data
 import qs.Commons
 
@@ -27,7 +26,6 @@ Singleton {
   property bool _admitted: false
   property var _recentLocations: []
   property var _validPaths: []
-  property int _generation: 0
   property string _unsaved: ""
   property var _saving: null
   property string _saveError: ""
@@ -56,18 +54,19 @@ paths = json.loads(sys.argv[1])
 print(json.dumps([p for p in paths if isinstance(p, str) and os.path.isabs(p) and os.path.isdir(p) and os.access(p, os.R_OK | os.X_OK)]))
 `
 
+  FileWorker {
+    id: validator
+  }
+
   function refresh() {
     // The first load refreshes once there is something to validate.
     if (!_admitted)
       return;
-    var generation = ++_generation;
     var paths = Data.candidates(_data);
-    OwnedProcess.run(root, ["timeout", "5", "python3", "-c", _validateCode, JSON.stringify(paths)], null, result => root._validated(generation, Data.validated(result, paths)));
+    validator.run(["-c", _validateCode, JSON.stringify(paths)], result => root._validated(Data.validated(result, paths)));
   }
 
-  function _validated(generation, valid) {
-    if (generation !== _generation)
-      return;
+  function _validated(valid) {
     if (valid === null)
       Logger.w("FileChooserMemory", "Could not validate remembered folders");
     _validPaths = valid || [];

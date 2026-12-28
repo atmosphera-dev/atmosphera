@@ -48,7 +48,7 @@ def socket_peer():
     socket = os.environ.get('NIRI_SOCKET')
     if not socket:
         return None
-    for row in Path('/proc/net/unix').read_text().splitlines():
+    for row in Path('/proc/net/unix').read_text(errors='surrogateescape').splitlines():
         fields = row.split(maxsplit=7)
         if len(fields) != 8 or fields[7] != socket:
             continue

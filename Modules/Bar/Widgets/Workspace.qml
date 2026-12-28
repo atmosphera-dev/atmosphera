@@ -937,7 +937,10 @@ Item {
                       label: action.name,
                       action: "desktop-action-" + action.name
                     });
-          desktopActions.push(action);
+          desktopActions.push({
+                                app: entry,
+                                action: action
+                              });
         }
       }
       return rows;
@@ -953,11 +956,11 @@ Item {
       } else if (action === "pin" && appId) {
         root.toggleAppPin(appId);
       } else if (typeof action === "number") {
-        const desktopAction = desktopActions[action];
-        if (desktopAction?.command?.length)
-          Quickshell.execDetached(desktopAction.command);
-        else
-          desktopAction?.execute?.();
+        const chosen = desktopActions[action];
+        if (chosen?.app && chosen.action)
+          LauncherActionService.launchApplication(chosen.app, {
+                                                    action: chosen.action
+                                                  });
       }
     }, {
       anchor: item

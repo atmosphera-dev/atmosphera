@@ -4,6 +4,7 @@ import ImvQml
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../Helpers/CommandGroup.js" as CommandGroup
 import "../../Helpers/ImageBytes.js" as ImageBytes
 import "../../Helpers/PortalPaths.js" as PortalPaths
 
@@ -21,7 +22,6 @@ Singleton {
   signal generationEnded(int generation)
 
   readonly property string dynamicConfigPath: Settings.cacheDir + "theming.dynamic.toml"
-  readonly property string generationRunnerScript: Quickshell.shellDir + "/Scripts/python/src/theming/run-generation.py"
   readonly property string templateProcessorScript: Quickshell.shellDir + "/Scripts/python/src/theming/template-processor.py"
 
   // Exit code of template-processor.py: the colors were made, but a template or hook failed
@@ -177,7 +177,8 @@ Singleton {
   function startGenerator(script, sample) {
     _samplePayload = sample;
     _running = _generation;
-    generateProcess.command = ["python3", generationRunnerScript].concat(sample ? ["--relay-input"] : [], ["sh", "-c", script]);
+    // What a hook leaves running on purpose, such as a restarted notification daemon, stays.
+    generateProcess.command = CommandGroup.command(Quickshell.shellDir, sample ? "relay" : "leave", ["sh", "-c", script]);
     generateProcess.running = true;
   }
 
@@ -713,7 +714,7 @@ Singleton {
   // ================================================================================
   // PROCESSES
   // ================================================================================
-  // Its open stdin is the generation's permission to go on; see run-generation.py.
+  // Its open stdin is the generation's permission to go on; see command-group.py.
   Process {
     id: generateProcess
     workingDirectory: Quickshell.shellDir

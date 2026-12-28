@@ -692,6 +692,8 @@ Singleton {
         // owner loss observed in between therefore cannot use the old permit.
         _suspendReceipt = "";
         suspendReady();
+        // What came in meanwhile, such as this sleep's start, still has to go out.
+        Qt.callLater(pump);
       }
       return true;
     }

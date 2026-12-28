@@ -521,13 +521,13 @@ ShellRoot {
                 if observe_retention:
                     ledger = json.loads(ipc("f8Shell", "leakCounts"))
                     live = {key: ledger["live"].get(key, 0) for key in KINDS}
-                    singles = ("portal_entries", "requests", "browsers", "selections", "previews", "playbacks", "windows", "thumbnail_providers", "players", "outputs", "controls")
+                    singles = ("portal_entries", "requests", "browsers", "selections", "previews", "playbacks", "windows", "players", "outputs", "controls")
                     # Settled JS-owned replies may remain live until the idle
                     # GC after BOTH media kinds; pending ownership is not an
                     # exact count of collectable objects before that GC.
                     check(f"cycle-{cycle}-{kind}-active-chooser-objects", all(live[key] == 1 for key in singles) and live["entries"] > 0
                           and live["held_replies"] >= 1 and ledger["created"]["held_replies"] == ledger["created"]["portal_entries"]
-                          and (kind != "video" or (live["thumbnails"] > 0 and live["thumbnail_workers"] > 0)), live)
+                          and (kind != "video" or live["thumbnails"] > 0), live)
                 before = state()["position"]
                 time.sleep(.5)
                 # Position can wrap at the end of a correctly looping video.

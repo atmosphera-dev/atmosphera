@@ -191,7 +191,10 @@ ShellRoot {
     path: Quickshell.shellDir + "/builtin/plugins/atmosphera-icons/icons.json"
     onLoaded: IconRegistry.register("dev:atmosphera-icons", JSON.parse(text()), Quickshell.shellDir + "/builtin/plugins/atmosphera-icons")
   }
-  Component.onCompleted: Qt.callLater(() => open("open"))
+  Component.onCompleted: {
+    ImageCacheService.init(); // as the shell does at startup
+    Qt.callLater(() => open("open"));
+  }
   IpcHandler {
     target: "filechooserHarness"
     function open(mode: string): void {

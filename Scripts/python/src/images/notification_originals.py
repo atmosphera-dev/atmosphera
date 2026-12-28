@@ -16,7 +16,7 @@ BOOT = Path('/proc/sys/kernel/random/boot_id')
 def identity(pid):
     # PID alone can refer to a different process after reuse or reboot.
     try:
-        fields = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()
+        fields = Path(f'/proc/{pid}/stat').read_text(errors='surrogateescape').rsplit(')', 1)[1].split()
     except (FileNotFoundError, ProcessLookupError):
         return None
     return None if fields[0] == 'Z' else f'{BOOT.read_text().strip()}:{pid}:{fields[19]}'

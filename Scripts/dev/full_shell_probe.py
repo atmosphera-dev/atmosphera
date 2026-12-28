@@ -80,8 +80,11 @@ def probe_arguments(description):
     return args
 
 
-def run_probe(args, steps, expected, *, members='', imports='', edit=None):
-    """Return 0 when every expected case passed and no QML error was logged while the steps ran."""
+def run_probe(args, steps, expected, *, members='', imports='', edit=None, profile=None):
+    """Return 0 when every expected case passed and no QML error was logged while the steps ran.
+
+    edit(shell) changes the shell copy, profile(folder) fills the shell's new settings folder.
+    """
     work = args.workspace
     work.mkdir()
     shell = work / 'shell'
@@ -93,6 +96,8 @@ def run_probe(args, steps, expected, *, members='', imports='', edit=None):
     entry.write_text(inject_probe(imports + entry.read_text(), probe))
     env = dict(isolated_profile(work, home=True), QT_QPA_PLATFORM='wayland', QT_QUICK_BACKEND='software')
     env['ATMOSPHERA_CONFIG_DIR'] = str(work / 'config/atmosphera') + '/'
+    if profile:
+        profile(work / 'config/atmosphera')
     execution = run_harness(['dbus-run-session', '--', 'qs', '-p', str(shell), '--no-color'], work, env, args.budget)
     text = (work / 'shell.log').read_text(errors='replace')
     cases = [json.loads(line.split('SHELL_PROBE_CASE ', 1)[1]) for line in text.splitlines()

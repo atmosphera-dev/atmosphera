@@ -32,7 +32,7 @@ ShellRoot {
   readonly property bool cold: Quickshell.env("PHA_CLOSE_COLD") === "1"
   FileView {
     id: manifestFile
-    path: Settings.configDir + "plugins/close-fixture/manifest.json"
+    path: Settings.configDir + "plugins/close-fixture/1.0.0/manifest.json"
     blockLoading: true
     printErrors: false
   }
@@ -104,6 +104,10 @@ ShellRoot {
             whenReady: selected.whenReady,
             previewScope: selected.previewScope,
             copyValue: selected.copyValue,
+            setField: selected.setField,
+            unsetField: selected.unsetField,
+            stageFieldResets: selected.stageFieldResets,
+            publishPreview: selected.publishPreview,
             release: selected.release,
             discard: function () {
               var accepted = selected.discard();
@@ -253,7 +257,9 @@ ShellRoot {
           var callback = root.pending;
           root.pending = null;
           callback();
-          root.check(!popup.busy && !popup.saveFailed && root.completions === root.cursor + 1, "held callback delivered after refused close");
+          root.stage = 12;
+        } else if (root.stage === 12 && !popup.busy) { // the saved value has been read back
+          root.check(!popup.saveFailed && root.completions === root.cursor + 1, "held callback delivered after refused close");
           popup.confirmDiscard();
           root.stage = 4;
         } else if (root.stage === 4 && !popup.visible) {

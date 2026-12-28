@@ -4,11 +4,19 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import sys
 import time
 
-from locker_test_support import manage, require_guest, wait_for
+from locker_test_support import manage, require_guest, run, wait_for
+
+
+def stop_messages(launched):
+    """What the user manager wrote about ending this invocation, once it said that it is over."""
+    text = run(['journalctl', '--user', '-b', '--no-pager', '-o', 'cat',
+                'USER_INVOCATION_ID=' + launched['identity']['InvocationID']]).stdout
+    return text if re.search(r'Stopped|Failed with result', text) else ''
 
 
 def main():
@@ -49,17 +57,24 @@ def main():
                 assert repeated['identity']['InvocationID'] == launched['identity']['InvocationID']
                 assert not marker.exists(), 'duplicate request launched another workload'
             if name == 'unready-deadline':
-                wait_for(lambda: manage(source, dict(base, operation='inspect'))['units']['real']['gone'], timeout=34)
-                elapsed = time.monotonic() - operation['requestedAt']
-                assert 29.9 <= elapsed <= 33, elapsed
+                # Nothing else stops it: it runs until its own deadline, and ends once that has passed.
+                def seen_gone():
+                    before = time.monotonic()
+                    gone = manage(source, dict(base, operation='inspect'))['units']['real']['gone']
+                    assert not gone or time.monotonic() >= operation['deadline'], 'ended before its startup deadline'
+                    seen_running.append(not gone and before < operation['deadline'])
+                    return gone
+                seen_running = []
+                wait_for(seen_gone, timeout=90)
+                assert any(seen_running), 'the unit was never seen running before its deadline'
+                assert operation['deadline'] - operation['requestedAt'] == 30, operation
             elif flags is None:
                 wait_for(lambda: manage(source, dict(base, operation='inspect'))['units']['real']['gone'])
             else:
-                before = time.monotonic()
                 stopped = manage(source, dict(base, operation='stop', role='real'))
                 assert stopped['gone'] and not stopped['members'], stopped
-                if name == 'term-resistant':
-                    assert time.monotonic() - before >= 1.8, 'fixture did not exercise stop escalation'
+                escalated = wait_for(lambda: stop_messages(launched), timeout=10)
+                assert ('SIGKILL' in escalated) is (name == 'term-resistant'), escalated
             final = manage(source, dict(base, operation='inspect'))
             assert final['units']['real']['gone'], final
             assert not final['units']['real']['members'], final

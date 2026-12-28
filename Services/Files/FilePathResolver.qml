@@ -1,6 +1,5 @@
 import QtQuick
 import Quickshell
-import Quickshell.Io
 import "FilePaths.js" as Paths
 
 // One typed-path contract for both Name and Location. This owns asynchronous
@@ -11,37 +10,60 @@ Scope {
   property string mode: "open"
   property bool directoryMode: false
   property bool multiple: false
-  property int _generation: 0
   readonly property bool busy: _busy
   property bool _busy: false
   signal resolved(var result)
   signal failed(string reason)
 
-  function invalidate() { ++_generation; _busy = false; }
+  function invalidate() {
+    worker.stop();
+    _busy = false;
+  }
   function resolve(text, source) {
     invalidate();
     var parsed = Paths.names(text, multiple && source === "name");
-    if (!parsed.ok) { failed(parsed.error); return; }
+    if (!parsed.ok) {
+      failed(parsed.error);
+      return;
+    }
     var paths = [];
     for (var value of parsed.values) {
       var path = Paths.local(value, basePath, FilePlaces.home);
-      if (!path.ok) { failed(path.error); return; }
+      if (!path.ok) {
+        failed(path.error);
+        return;
+      }
       paths.push(path.path);
     }
     _busy = true;
-    var job = resolverFactory.createObject(root, {generation: _generation, paths: paths,
-      source: source, explicitFolder: text.includes("/") || text === "~", requiresFolder: text.endsWith("/")});
-    job.running = true;
+    var explicitFolder = text.includes("/") || text === "~", requiresFolder = text.endsWith("/");
+    worker.run(["-c", _resolveCode, JSON.stringify(paths)], function (answer) {
+      root._busy = false;
+      var result;
+      try {
+        result = JSON.parse(answer.stdout);
+      } catch (error) {
+        result = null;
+      }
+      if (!answer.success || !result || !Array.isArray(result.directories) || !Array.isArray(result.paths))
+        root.failed("selection-check-failed");
+      else if (requiresFolder && !result.directories.every(value => value))
+        root.failed("wrong-kind");
+      else {
+        var folder = paths.length === 1 && result.directories[0];
+        var navigate = folder && (source === "drop" || source === "location" || (root.mode === "open" && !root.directoryMode) || (root.mode === "save" && explicitFolder));
+        root.resolved({
+                        action: navigate ? "navigate" : root.mode,
+                        paths: result.paths,
+                        source: source
+                      });
+      }
+    });
   }
-  Component {
-    id: resolverFactory
-    Process {
-      property int generation
-      property var paths
-      property string source
-      property bool explicitFolder
-      property bool requiresFolder
-      command: ["timeout", "5", "python3", "-c", `
+  FileWorker {
+    id: worker
+  }
+  readonly property string _resolveCode: `
 import json, os, sys
 try:
     def resolve(path):
@@ -60,23 +82,5 @@ try:
     print(json.dumps({'paths': paths, 'directories': [os.path.isdir(path) for path in paths]}))
 except (ValueError, OSError):
     print('{}')
-`, JSON.stringify(paths)]
-      stdout: StdioCollector { id: output }
-      onExited: function(code) {
-        if (generation === root._generation) {
-          root._busy = false;
-          var result;
-          try { result = JSON.parse(output.text); } catch (error) { result = null; }
-          if (code !== 0 || !result || !Array.isArray(result.directories) || !Array.isArray(result.paths)) root.failed("selection-check-failed");
-          else if (requiresFolder && !result.directories.every(value => value)) root.failed("wrong-kind");
-          else {
-            var folder = paths.length === 1 && result.directories[0];
-            var navigate = folder && (source === "drop" || source === "location" || (root.mode === "open" && !root.directoryMode) || (root.mode === "save" && explicitFolder));
-            root.resolved({action: navigate ? "navigate" : root.mode, paths: result.paths, source: source});
-          }
-        }
-        destroy();
-      }
-    }
-  }
+`
 }

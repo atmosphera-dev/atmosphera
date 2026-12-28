@@ -215,6 +215,7 @@ def create_shell(root):
     for name in ('Assets/Templates', 'Assets/ColorScheme/MacOS', 'Scripts/python/src/theming'):
         shutil.copytree(ROOT / name, root / name)
     shutil.copy2(ROOT / 'Scripts/python/src/settings_profile.py', root / 'Scripts/python/src')
+    shutil.copy2(ROOT / 'Scripts/python/command-group.py', root / 'Scripts/python')
     for name, wrapper in (('template-processor.py', HELD_GENERATOR), ('vscode-helper.py', HELD_LOOK)):
         script = root / 'Scripts/python/src/theming' / name
         script.rename(script.with_name('production-' + name))
@@ -403,6 +404,9 @@ class ThemeOwnership(unittest.TestCase):
 
     def test_hyprland_colors_follow_the_config_home(self):
         self.run_case('hyprland', folders={'XDG_CONFIG_HOME': 'xdg', 'THEME_HYPR': 'xdg/hypr'})
+
+    def test_hyprtoolkit_gets_colors_in_the_config_home(self):
+        self.run_case('hyprtoolkit', folders={'XDG_CONFIG_HOME': 'xdg', 'HYPRLAND_CONFIG': 'own/hypr/hyprland.conf'})
 
     def test_hyprland_folder(self):
         self.run_case('hyprland-folder')

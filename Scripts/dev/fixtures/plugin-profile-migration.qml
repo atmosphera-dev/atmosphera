@@ -557,6 +557,10 @@ Item {
     for (const id of ["kept", "moved", "foreign", "uninstalled", "itself", "twice", "current", "gone", "found", "alone"])
       pendingKeys["builtin:" + id] = "aaaaaa:" + id;
     emit("current-key-map", PluginProfileMigration.currentKeyMap(pendingKeys, laterStates, "eeeeee"));
+    emit("without-plugin", {
+           uninstalled: PluginProfileMigration.withoutPlugin(refKeyMap, "bbbbbb:clock", laterStates["bbbbbb:moved"]),
+           sameName: PluginProfileMigration.withoutPlugin(refKeyMap, "cccccc:clock", laterStates["cccccc:foreign"])
+         });
     emit("references-key", {
            named: PluginProfileMigration.referencesKey(refInput, "builtin:clock"),
            unnamed: PluginProfileMigration.referencesKey(refInput, "builtin:gone")

@@ -59,7 +59,7 @@ ANCHORS = {
         'if (owned && root._editor && !root._editor.closed && !editor.discard()) return false',
     ],
     'PluginInstanceApi.qml': [
-        'readonly property var settingsReadOwner: settingsPreviewOwner.readOwner',
+        'readonly property var settingsReadOwner: placement ? settingsPreviewOwner.readOwner : base?.settingsReadOwner ?? null',
         'sourceReadOwner: root._inheritedPreview && root._inheritedPreview.ready ? root._inheritedPreview : root.runtime',
     ],
     'Service.qml': ['sourceReadOwner: Qt.binding(function () { return api.settingsHandle; })'],

@@ -32,6 +32,16 @@ def wait_for(predicate, timeout=10):
     raise AssertionError(f'condition did not settle within {timeout}s, last={last!r}')
 
 
+def shell_reply(entry, *call, env, timeout=5):
+    """What a shell answers to an IPC call, or None. One that is still loading takes the call but can't answer yet."""
+    try:
+        result = subprocess.run(['qs', 'ipc', '-p', str(entry), 'call', *call], env=env, capture_output=True,
+                                text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return None
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
 def require_guest(work, source, *, workspace=WORKSPACE):
     install_cancellation()
     assert run(['id', '-un']).stdout.strip() == 'tester', 'guest tester account required'
@@ -61,6 +71,60 @@ def require_guest(work, source, *, workspace=WORKSPACE):
     work.mkdir(mode=0o700)
     (work / 'guest.json').write_text(json.dumps({'uuid': expected, 'source': str(source), 'work': str(work), 'display': str(socket)}, indent=2))
     return source, work
+
+
+# Stands in for Helpers/OwnedProcess.js: a proof's root answers the adapter's jobs in
+# receive(job, reply). Like `locker-unit.py watch`, a watcher sends a snapshot when it
+# starts, when the owner asks for one, and when a job changed what there is to see.
+ADAPTER_STAND_IN = '''.pragma library
+var root = null;
+var watchers = [];
+function attach(value) { root = value; }
+function snapshot(watcher, sync) {
+  if (!watcher.stdinEnabled || !root)
+    return;
+  root.receive({operation: "inspect"}, function (reply) {
+    var value = JSON.parse(reply.stdout).value;
+    var seen = JSON.stringify(Object.assign({}, value, {now: 0}));
+    if (!watcher.stdinEnabled || (sync === null && seen === watcher.seen))
+      return;
+    watcher.seen = seen;
+    watcher.line(JSON.stringify({event: "snapshot", generation: watcher.generation, sync: sync, value: value}));
+  });
+}
+function run(parent, command, input, complete) {
+  var job = JSON.parse(input);
+  root.receive(job, function (reply) {
+    complete(reply);
+    if (job.operation !== "inspect")
+      watchers.forEach(watcher => snapshot(watcher, null));
+  });
+}
+function open(parent, command, line, ended) {
+  watchers = watchers.filter(watcher => watcher.stdinEnabled);
+  var watcher = {stdinEnabled: true, generation: command[command.length - 1], line: line,
+    write: function (text) { snapshot(watcher, Number(text)); }};
+  watchers.push(watcher);
+  snapshot(watcher, null);
+  return watcher;
+}
+'''
+
+
+def stage_with_scripts(source, shell, entry, *, stand_ins=()):
+    """Copy entry and every script it imports, also through another script, but not what a proof stands in for."""
+    waiting, staged = [entry], []
+    while waiting:
+        relative = waiting.pop()
+        if relative in staged or relative in stand_ins:
+            continue
+        text = (source / relative).read_text()
+        (shell / relative).parent.mkdir(parents=True, exist_ok=True)
+        (shell / relative).write_text(text)
+        staged.append(relative)
+        waiting += [os.path.normpath(Path(relative).parent / name)
+                    for name in re.findall(r'^\s*\.?import\s+"([^"]+\.js)"', text, re.MULTILINE)]
+    return sorted(staged)
 
 
 class ProofCancelled(BaseException):

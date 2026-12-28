@@ -33,7 +33,7 @@ ShellRoot {
   readonly property bool cold: Quickshell.env("PHA_SESSION_COLD") === "1"
   FileView {
     id: manifestFile
-    path: Settings.configDir + "plugins/session-fixture/manifest.json"
+    path: Settings.configDir + "plugins/session-fixture/1.0.0/manifest.json"
     blockLoading: true
     printErrors: false
   }
@@ -250,7 +250,10 @@ ShellRoot {
     manifestFile.waitForJob();
     manifest = JSON.parse(manifestFile.text());
     Registry.installedPlugins = {
-      "session-fixture": manifest
+      "session-fixture": manifest,
+      "session-quarantine": Object.assign({}, manifest, {
+                                            id: "session-quarantine"
+                                          })
     };
     openSessionOwner(function (owner) {
       try {
@@ -518,6 +521,7 @@ ShellRoot {
                                    settings: "Legacy.qml"
                                  }
                                });
+      api.manifest = manifest; // the serving runtime names the page
       show();
       phase = "legacy-close";
     } else if (phase === "legacy-close" && popup.opened && page) {

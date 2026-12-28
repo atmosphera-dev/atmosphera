@@ -1,6 +1,5 @@
 import QtQuick
 import Quickshell
-import Quickshell.Io
 import "../../Helpers/PortalPaths.js" as PortalPaths
 import "FilePaths.js" as Paths
 import "FileSaveNames.js" as SaveNames
@@ -67,14 +66,12 @@ Scope {
   property bool _waitingMemory: false
   property bool _checking: false
   property bool _nameChecking: false
-  property int _nameGeneration: 0
   property string _pendingReplace: ""
   property string _errorText: ""
   property var _saveFilesNames: []
   property var _replacements: []
   property var _approved: []
   property var _snapshot: null
-  property int _generation: 0
 
   signal finished(int response, var results)
 
@@ -315,7 +312,7 @@ Scope {
   }
 
   function _invalidate() {
-    ++_generation;
+    selectionCheck.stop();
     _checking = false;
     _pendingReplace = "";
     _errorText = "";
@@ -324,7 +321,7 @@ Scope {
   }
 
   function _invalidateName() {
-    ++_nameGeneration;
+    nameCheck.stop();
     _nameChecking = false;
     _typeChange = null;
     _invalidate();
@@ -465,54 +462,33 @@ Scope {
       return;
     }
     _nameChecking = true;
-    var job = nameFactory.createObject(root, {
-                                         generation: ++_nameGeneration,
-                                         original: saveName,
-                                         proposed: proposed,
-                                         accepting: accepting,
-                                         target: target.path
-                                       });
-    job.running = true;
+    nameCheck.run(["-c", _nameCode, JSON.stringify([target.path, saveName, proposed, accepting])], function (answer) {
+      root._nameChecking = false;
+      var result;
+      try {
+        result = JSON.parse(answer.stdout);
+      } catch (error) {
+        result = null;
+      }
+      if (answer.success && result && typeof result.name === "string") {
+        root._derivedName = result.name;
+        root.saveName = result.name;
+        root._derivedName = null;
+        if (accepting)
+          root._acceptResolved();
+      } else
+        root._errorText = I18n.tr("widgets.file-picker.selection-check-failed");
+    });
   }
-  Component {
-    id: nameFactory
-    Process {
-      property int generation
-      property string original
-      property string proposed
-      property bool accepting
-      property string target
-      command: ["timeout", "5", "python3", "-c", `
+  FileWorker {
+    id: nameCheck
+  }
+  readonly property string _nameCode: `
 import json, os, sys
 path, original, proposed, accepting = json.loads(sys.argv[1])
 preserve = os.path.lexists(path) if accepting else os.path.isdir(path)
 print(json.dumps({'name': original if preserve else proposed}))
-`, JSON.stringify([target, original, proposed, accepting])]
-      stdout: StdioCollector {
-        id: nameOutput
-      }
-      onExited: function (code) {
-        if (!root.settled && generation === root._nameGeneration) {
-          root._nameChecking = false;
-          var result;
-          try {
-            result = JSON.parse(nameOutput.text);
-          } catch (error) {
-            result = null;
-          }
-          if (code === 0 && result && typeof result.name === "string") {
-            root._derivedName = result.name;
-            root.saveName = result.name;
-            root._derivedName = null;
-            if (accepting)
-              root._acceptResolved();
-          } else
-            root._errorText = I18n.tr("widgets.file-picker.selection-check-failed");
-        }
-        destroy();
-      }
-    }
-  }
+`
 
   function _acceptResolved(resolvedPaths, typedFolder) {
     if (_settled || busy || _pendingReplace)
@@ -573,8 +549,8 @@ print(json.dumps({'name': original if preserve else proposed}))
   }
 
   // Read-only validation; saves return destinations without creating files.
-  // Each async check carries a generation so stale completions cannot accept a
-  // changed name, folder or selection, or revive a cancelled request.
+  // A check is stopped when its input changes, so it cannot accept a changed name,
+  // folder or selection, or revive a cancelled request.
   readonly property string _validateCode: `
 import json, os, sys
 mode, directory, folder, paths = json.loads(sys.argv[1])
@@ -604,46 +580,28 @@ except (ValueError, OSError) as e:
     print(json.dumps({'ok': False, 'error': str(e)}))
 `
 
-  Component {
-    id: validationFactory
-    Process {
-      id: validation
-      property int generation
-      property var input
-      property bool finalCheck: false
-      command: ["timeout", "5", "python3", "-c", root._validateCode, JSON.stringify(input)]
-      stdout: StdioCollector {
-        id: validationOutput
-      }
-      onExited: function (code) {
-        if (!root.settled && generation === root._generation) {
-          root._checking = false;
-          var result;
-          try {
-            result = JSON.parse(validationOutput.text);
-          } catch (e) {
-            result = {
-              ok: false,
-              error: "selection-check-failed"
-            };
-          }
-          root._validated(result, finalCheck);
-        }
-        destroy();
-      }
-    }
+  FileWorker {
+    id: selectionCheck
   }
 
   function _validate(finalCheck) {
     if (_settled || !_snapshot)
       return;
     _checking = true;
-    var check = validationFactory.createObject(root, {
-                                                 generation: ++_generation,
-                                                 finalCheck: finalCheck === true,
-                                                 input: [_snapshot.method, _snapshot.directory, _snapshot.folder, _snapshot.paths]
-                                               });
-    check.running = true;
+    var input = [_snapshot.method, _snapshot.directory, _snapshot.folder, _snapshot.paths];
+    selectionCheck.run(["-c", _validateCode, JSON.stringify(input)], function (answer) {
+      root._checking = false;
+      var result;
+      try {
+        result = JSON.parse(answer.stdout);
+      } catch (e) {
+        result = {
+          ok: false,
+          error: "selection-check-failed"
+        };
+      }
+      root._validated(result, finalCheck === true);
+    });
   }
 
   function _validated(result, finalCheck) {
@@ -707,10 +665,10 @@ except (ValueError, OSError) as e:
     _settled = true;
     _checking = false;
     _nameChecking = false;
-    ++_nameGeneration;
+    nameCheck.stop();
+    selectionCheck.stop();
     _beginIntent();
     _pendingReplace = "";
-    ++_generation;
     finished(response, results);
   }
 

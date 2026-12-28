@@ -27,7 +27,8 @@ def main():
         r.ipc("settingsOpen")
         r.wait(lambda s: len(s["requests"]) == 1 and s["requests"][0]["status"] == "ready")
         r.check("icon-unchanged-before-accept", shows_icon(r.state(), "/original.svg", "icons", []), r.state())
-        r.command(["ydotool", "type", "Icon"]); time.sleep(.3); r.key(28)
+        r.key_until(102, lambda s: s["requests"][0]["selected"] == [str(r.fixtures / "Icon.png")])
+        r.key(28)
         s = r.wait(lambda s: s["accepts"] == 1 and not s["requests"])
         icon = str(r.fixtures / "Icon.png")
         chosen = [dict(iconSource=icon, iconType="file")]
