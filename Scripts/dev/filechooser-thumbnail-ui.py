@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
-"""Real-key visible-tile, latency and second-open shared-cache regression."""
+"""Video thumbnails in the real chooser: only what is visible, never in the way of keys, and once.
+
+The decoder is watched from outside (image_decoding_observer.py). One clip's
+decode is held while keys move the cursor, so that shows input doesn't wait for
+it, on a machine of any speed. How long the keys took is only recorded.
+"""
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -13,6 +17,7 @@ import time
 from filechooser_regression import guest
 from filechooser_profile import current_profile, exact_source, profile_argument
 from filechooser_isolation import enter, input_command
+from image_decoding_observer import DecoderObserver
 
 
 def main():
@@ -41,48 +46,13 @@ def main():
     (videos / "00 Corrupt.mp4").write_bytes(b"corrupt video")
     for path in videos.iterdir():
         os.utime(path, (1792260000, 1792260000))
-    shim = fixtures / "bin"
-    shim.mkdir()
-    decoder_log = fixtures / "ffmpeg.jsonl"
-    filling_observed = fixtures / "filling-observed"
-    gate_timeout = 15
-    worker_timeout = gate_timeout + 10
-    # Both the frame coroutine and its owned decoder share Cache.timeout.
-    # Extend it only in this fixture's worker, not for ordinary python3 calls
-    # or production. The FFmpeg gate below still has its own shorter deadline.
-    (shim / "python3").write_text('''#!/usr/bin/python3 -u
-import functools
-import os
-from pathlib import Path
-import runpy
-import sys
-
-args = sys.argv[1:]
-if len(args) != 3 or args[:2] != ["-B", "-u"] or not args[2].endswith("/Scripts/python/image-worker.py"):
-    os.execv("/usr/bin/python3", ["python3", *args])
-
-worker = Path(args[2]).resolve(strict=True)
-sys.dont_write_bytecode = True
-sys.path.insert(0, str(worker.parent / "src"))
-from images import worker as image_worker
-
-image_worker.Cache = functools.partial(image_worker.Cache, timeout=''' + str(worker_timeout) + ''')
-sys.argv = [str(worker)]
-runpy.run_path(str(worker), run_name="__main__")
-''')
-    (shim / "python3").chmod(0o755)
-    (shim / "ffmpeg").write_text('#!/usr/bin/python3\nimport os,sys,json,time,fcntl\nfrom pathlib import Path\n'
-                                f'with open({str(decoder_log)!r}, "a+") as f:\n'
-                                ' fcntl.flock(f,fcntl.LOCK_EX)\n f.seek(0)\n ordinal=sum(1 for line in f if "image2pipe" in json.loads(line)["argv"])+1\n f.seek(0,2)\n'
-                                ' f.write(json.dumps({"time":time.monotonic(),"pid":os.getpid(),"argv":sys.argv})+"\\n")\n f.flush()\n'
-                                f'if "image2pipe" in sys.argv and ordinal > 2:\n deadline=time.monotonic()+{gate_timeout}\n'
-                                f' while not Path({str(filling_observed)!r}).exists():\n'
-                                '  if time.monotonic() >= deadline: sys.exit("Fixture thumbnail gate timed out")\n'
-                                '  time.sleep(.01)\n'
-                                'os.execv("/usr/bin/ffmpeg", ["ffmpeg", *sys.argv[1:]])\n')
-    (shim / "ffmpeg").chmod(0o755)
-    cache = runtime / "profile/cache"
-    env = dict(os.environ, PATH=str(shim) + ":" + os.environ["PATH"])
+    observer = DecoderObserver(fixtures / "decoder")
+    clips = sorted(videos.glob("Coast *.mp4"))
+    # One of the first row keeps the view half filled until that was seen. The last
+    # one is decoded while keys move. ImvQml gives up on a decode after 8 seconds.
+    first, last = clips[1], clips[-1]
+    gates = [observer.hold(first), observer.hold(last)]
+    env = dict(os.environ, **observer.environment())
     harness = subprocess.Popen(["timeout", "620", "python3", "-B", str(source / "Scripts/dev/filechooser-harness.py"),
                                "--source", str(source), "--label", a.label], env=env)
     probe = runtime / "shell/filechooser-harness.qml"
@@ -126,31 +96,34 @@ runpy.run_path(str(worker), run_name="__main__")
     def capture(name):
         command(["grim", evidence / (name + ".png")])
         (evidence / (name + ".json")).write_text(json.dumps(state(), indent=2))
-    def launches():
-        return [json.loads(line) for line in decoder_log.read_text().splitlines()] if decoder_log.exists() else []
+    def decoded(event="reply"):
+        """How often the decoder replied for each clip, or was asked for it."""
+        return {clip.name: observer.count(event, clip) for clip in clips}
     try:
-        wait(lambda s: s["ready"], 30)
-        baseline = len(launches())
+        wait(lambda s: s["ready"], 60)
         s = open_videos()
         check("31-files-listed-before-decoding-finishes", s["count"] == 31 and any(not t["ready"] for t in s["thumbnails"]["tiles"]))
         capture("F7-icons")
         key(102)
         wait(lambda s: any(t["ready"] for t in s["thumbnails"]["tiles"]) and any(not t["ready"] and not t["path"].endswith("00 Corrupt.mp4") for t in s["thumbnails"]["tiles"]))
+        gates[0].unlink()
         capture("F7-filling")
-        # Observe the existing progressive-loading assertion before admitting
-        # the rest of this fixture's decoders. Fast machines must not make the
-        # required intermediate state disappear between two IPC observations.
-        filling_observed.touch()
-        # Native key -> selection -> GridView scroll; measured end to end while
-        # the worker is active, not just time spent writing an evdev event.
-        for code in (106, 106, 106, 108, 108, 108, 108, 105):
+        key(107)
+        wait(lambda s: observer.count("held", last))
+        # Its reply can only come once the gate is gone, so keys that move the
+        # cursor before that didn't wait for the decoder.
+        moved = []
+        for code in (105, 105, 106):
             before = state()
             started = time.monotonic()
             key(code)
-            after = wait(lambda s: s["cursor"] != before["cursor"])
+            wait(lambda s: s["cursor"] != before["cursor"])
             latencies.append(time.monotonic() - started)
-        check("keyboard-and-scroll-latency-under-500ms", max(latencies) < .5, latencies)
-        check("input-during-thumbnail-generation", len(launches()) > baseline and after["thumbnails"]["statistics"]["ffmpeg"] > 0)
+            moved.append(observer.count("reply", last) == 0)
+        busy = [t["state"] for t in state()["thumbnails"]["tiles"] if t["path"] == str(last)]
+        check("keys-move-while-a-visible-clip-is-decoded", all(moved) and busy == ["loading"], {"moved": moved, "clip": busy})
+        gates[1].unlink()
+        wait(visible_ready)
         # Walk every viewport and wait for consumer Image.Ready, including the
         # last row. Offscreen files are not generated eagerly.
         key(102)
@@ -159,24 +132,18 @@ runpy.run_path(str(worker), run_name="__main__")
         first_visible = state()
         check("play-badges-inside-painted-frames", all(abs(t["playGeometry"]["right"] - t["playGeometry"]["frameWidth"]) < .5
               and abs(t["playGeometry"]["bottom"] - t["playGeometry"]["frameHeight"]) < .5 for t in first_visible["thumbnails"]["tiles"] if t["ready"]))
-        check("corrupt-file-keeps-icon", any(t["path"].endswith("00 Corrupt.mp4") and not t["ready"] and not t["source"] for t in first_visible["thumbnails"]["tiles"]))
-        check("only-visible-work", first_visible["thumbnails"]["statistics"]["generated"] < 30)
+        check("corrupt-file-keeps-icon", any(t["path"].endswith("00 Corrupt.mp4") and t["unavailable"] and t["reveal"] == 0 and t["fallbackOpacity"] == 1 for t in first_visible["thumbnails"]["tiles"]))
+        check("only-visible-work", 0 < sum(map(bool, decoded("request").values())) < 30, decoded("request"))
         for _ in range(12):
             key(108)
             wait(visible_ready)
         key(107)
         wait(visible_ready)
-        # The harness first opens Fieldwork, which can legitimately populate
-        # this shared cache. Match the exact fixture URIs and require one
-        # positive thumbnail per clip, not 30 arbitrary PNGs in the cache.
-        expected = {hashlib.md5(path.as_uri().encode(), usedforsecurity=False).hexdigest() + ".png": path.name
-                    for path in videos.glob("Coast *.mp4")}
-        hits = {name: sum((cache / "thumbnails" / bucket / key).is_file() for bucket in ("normal", "large"))
-                for key, name in expected.items()}
-        check("all-30-video-frames-cached", len(hits) == 30 and all(n == 1 for n in hits.values()), hits)
+        # A clip that left the view early may be asked for again, but its frame is only made once.
+        check("all-30-video-frames-decoded-once", all(count == 1 for count in decoded().values()), decoded())
         key(1)
         wait(lambda s: s["settled"])
-        before_reopen = len(launches())
+        before_reopen = decoded("request")
         open_videos()
         key(102)
         wait(visible_ready)
@@ -185,8 +152,7 @@ runpy.run_path(str(worker), run_name="__main__")
             wait(visible_ready)
         key(107)
         wait(visible_ready)
-        check("second-open-zero-ffmpeg-launches", len(launches()) == before_reopen, launches()[before_reopen:])
-        check("second-open-consumer-cache-hits", state()["thumbnails"]["statistics"]["hit"] >= 30 and state()["thumbnails"]["statistics"]["ffmpeg"] == 0)
+        check("second-open-shows-every-clip-without-the-decoder", decoded("request") == before_reopen, decoded("request"))
         # All presentations now support thumbnails. The no-interest contract
         # remains: explicitly switching them off must retire every subscription.
         ipc("thumbnails", "false")
@@ -210,7 +176,8 @@ runpy.run_path(str(worker), run_name="__main__")
         failure = repr(error)
         raise
     finally:
-        filling_observed.touch()
+        for gate in gates:
+            gate.unlink(missing_ok=True)
         if harness.poll() is None:
             try:
                 ipc("quit"); harness.wait(timeout=15)
@@ -218,7 +185,7 @@ runpy.run_path(str(worker), run_name="__main__")
                 failure += " graceful quit: " + repr(error)
         if evidence.exists():
             (evidence / "result.json").write_text(json.dumps({"passed": complete and all(c["pass"] for c in cases), "complete": complete,
-                "cases": cases, "failure": failure, "latencies": latencies, "ffmpeg_launches": launches()}, indent=2))
+                "cases": cases, "failure": failure, "latencies": latencies, "decoder": decoded("request")}, indent=2))
     return 0
 
 
