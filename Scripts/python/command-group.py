@@ -58,8 +58,9 @@ def ended(pid):
 
 
 # Not pathlib: importing it would take as long as the rest of the start.
+# Bytes, as a process name can be cut in the middle of a character.
 def read(path):
-    with open(path) as file:
+    with open(path, "rb") as file:
         return file.read()
 
 
@@ -73,12 +74,17 @@ def reap_orphans(leader):
 
 
 def state_and_session(pid):
-    """What /proc says about a process: its state letter and its session. None twice if it is gone."""
+    """What /proc says about a process: its state letter and its session.
+
+    None twice if that can't be read. The process is gone then, or none of ours:
+    whatever else runs must not keep a command from being ended.
+    """
     try:
-        fields = read(f"/proc/{pid}/stat").rsplit(")", 1)[1].split()
-    except (FileNotFoundError, ProcessLookupError):
+        # The name before the last ")" can hold anything.
+        fields = read(f"/proc/{pid}/stat").rsplit(b")", 1)[1].split()
+        return fields[0], int(fields[3])
+    except (OSError, IndexError, ValueError):
         return None, None
-    return fields[0], int(fields[3])
 
 
 def running_members(leader):
@@ -87,7 +93,7 @@ def running_members(leader):
     for name in os.listdir("/proc"):
         if name.isdigit() and int(name) != leader:
             state, session = state_and_session(name)
-            if session == leader and state not in "ZX":
+            if session == leader and state not in b"ZX":
                 found.add(int(name))
     return found
 
@@ -101,15 +107,13 @@ def send(leader, pid, number):
     """Signal one process of the session. The handle keeps the signal from another one that gets its pid."""
     try:
         handle = os.pidfd_open(pid)
-    except ProcessLookupError:
+    except OSError:
         return
     try:
         if state_and_session(pid)[1] == leader:
             signal.pidfd_send_signal(handle, number)
-    except ProcessLookupError:
-        pass
-    except PermissionError:
-        pass  # It belongs to another user.
+    except OSError:
+        pass  # It has ended, or belongs to another user.
     finally:
         os.close(handle)
 

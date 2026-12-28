@@ -447,7 +447,7 @@ def mount_process_start(pid):
     if type(pid) is not int or pid < 1:
         return None
     try:
-        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        fields = Path(f"/proc/{pid}/stat").read_text(errors="surrogateescape").rsplit(")", 1)[1].split()
         return fields[19] if fields[0] not in ("Z", "X") else None
     except FileNotFoundError:
         return None

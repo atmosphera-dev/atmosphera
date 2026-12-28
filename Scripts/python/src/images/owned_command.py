@@ -17,7 +17,7 @@ import time
 
 def identity(pid):
     path = Path('/proc') / str(pid)
-    fields = (path / 'stat').read_text().rsplit(')', 1)[1].split()
+    fields = (path / 'stat').read_text(errors='surrogateescape').rsplit(')', 1)[1].split()
     return dict(pid=pid, start=fields[19], uid=path.stat().st_uid, group=int(fields[2]))
 
 

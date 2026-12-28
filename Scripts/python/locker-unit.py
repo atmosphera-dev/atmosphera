@@ -52,7 +52,7 @@ def properties(args):
 
 def proc_identity(pid):
     try:
-        body = Path(f'/proc/{int(pid)}/stat').read_text()
+        body = Path(f'/proc/{int(pid)}/stat').read_text(errors='surrogateescape')
         fields = body.rsplit(')', 1)[1].split()
         if fields[0] == 'Z':
             return None
@@ -257,7 +257,7 @@ def graphical_session(wanted=None):
     identity = proc_identity(compositor_pid)
     try:
         if (identity is None or process.stat().st_uid != os.getuid()
-                or (compositor_comm is not None and (process / 'comm').read_text().strip() != compositor_comm)):
+                or (compositor_comm is not None and (process / 'comm').read_text(errors='surrogateescape').strip() != compositor_comm)):
             raise Refused('display PID does not identify this user\'s compositor')
         groups = (process / 'cgroup').read_text()
         scopes = re.findall(r'/session-([^/\n]+)\.scope(?:/|\n|$)', groups)

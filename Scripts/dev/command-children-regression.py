@@ -50,6 +50,37 @@ for name in ('ended', 'other_children', 'running_members'):
 real['retire'] = retired
 os._exit(real['main'](sys.argv[3:]))
 """
+# Runs the helper while the given process can't be read in the given way.
+UNREADABLE = """
+import errno, os, runpy, sys
+helper, pid, how = sys.argv[1:4]
+real = runpy.run_path(helper, run_name='helper')['retire'].__globals__
+read = real['read']
+def refused(path):
+    if path == f'/proc/{pid}/stat':
+        if how.startswith('E'):
+            raise OSError(getattr(errno, how), how)
+        return read('/proc/self/stat')[:{'empty': 0, 'cut short': 12}[how]]
+    return read(path)
+real['read'] = refused
+os._exit(real['main'](sys.argv[4:]))
+"""
+# Names as the kernel keeps them, in 15 bytes: a character cut in half, and what looks like the end of the name.
+ODD_NAMES = ('a' * 14 + '\u00e9', ') Z 1 1 1 (', 'a\nb) R 1 2 3', '\u2028\r\n)')
+# Reads one process as each other helper of the shell does.
+READERS = {
+    'src/images/owned_command.py': 'identity', 'src/images/notification_originals.py': 'identity',
+    'src/devmode/overlay.py': 'mount_process_start', 'src/session/helper_session.py': 'proc_identity', 'locker-unit.py': 'proc_identity',
+    'plugin-install-store.py': 'process_start'}
+READ = """
+import importlib, sys
+from pathlib import Path
+helper = Path(sys.argv[1])
+package = helper.parent.parent.name == 'src'
+sys.path[:0] = [str(helper.parent), str(helper.parent.parent)]
+module = importlib.import_module(f'{helper.parent.name}.{helper.stem}' if package else helper.stem)
+assert getattr(module, sys.argv[2])(int(sys.argv[3]))
+"""
 # As `timeout`, but the limit never comes.
 UNLIMITED = '#!/bin/sh\nshift\n"$@"\n'
 PLAIN = 'import QtQuick\nItem {}\n'
@@ -172,6 +203,56 @@ class HelperTest(Commands):
                 child.wait(timeout=30)
                 self.assertIn('forked', self.fixture.lines('started'))
                 self.assertEqual(self.workers(), [])
+
+    def unrelated(self, name='unrelated'):
+        """Another process of this user, with this name, that has nothing to do with the command."""
+        path = os.fsencode(self.fixture.work) + b'/' + os.fsencode(name)
+        os.symlink('/usr/bin/sleep', path)
+        child = subprocess.Popen([path, '300'], start_new_session=True)
+        self.addCleanup(child.wait)
+        self.addCleanup(child.kill)
+        return child
+
+    def ends_as_usual(self, other, **helper):
+        """A command that ends by itself, and one that has to be killed, next to another process."""
+        for script, code in (('exit 0', 0), ('exit 5', 5)):
+            self.assertEqual(self.run_group('end', script, **helper).wait(timeout=30), code)
+        (self.fixture.work / 'started').unlink(missing_ok=True)
+        child = self.run_group('end', "trap '' TERM; worker a | cat", **helper)
+        self.started('a')
+        child.terminate()
+        self.assertEqual(child.wait(timeout=30), 128 + signal.SIGTERM)
+        self.assertEqual(self.workers('a'), [])
+        self.assertIsNone(other.poll(), 'the other process goes on')
+
+    def test_any_name_of_another_process(self):
+        for name in ODD_NAMES:
+            with self.subTest(name=name):
+                self.end_workers()
+                other = self.unrelated(name)
+                kept = Path(f'/proc/{other.pid}/comm').read_bytes()
+                try:
+                    self.assertEqual(kept, os.fsencode(name)[:15] + b'\n')
+                    self.ends_as_usual(other)
+                finally:
+                    other.kill()
+                    other.wait()
+
+    def test_another_process_that_cannot_be_read(self):
+        other = self.unrelated()
+        for how in ('EACCES', 'EPERM', 'ESRCH', 'ENOENT', 'EIO', 'empty', 'cut short'):
+            with self.subTest(how=how):
+                self.end_workers()
+                self.ends_as_usual(other, helper=('-c', UNREADABLE, str(ROOT / HELPER), str(other.pid), how))
+
+    def test_other_helpers_read_any_name(self):
+        for name in ODD_NAMES:
+            other = self.unrelated(name)
+            for helper, function in READERS.items():
+                with self.subTest(name=name, helper=helper):
+                    result = subprocess.run([sys.executable, '-B', '-c', READ, str(ROOT / 'Scripts/python' / helper), function, str(other.pid)],
+                                            capture_output=True, text=True, timeout=30)
+                    self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_a_stopped_command_can_clean_up(self):
         child = self.run_group('end', 'trap \'echo cleaned >> "$WORK/cleaned"; exit 3\' TERM; worker a & wait')

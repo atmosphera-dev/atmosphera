@@ -94,7 +94,7 @@ def systemd_enrolls_shell():
 
 def proc_identity(pid):
     proc = Path('/proc') / str(pid)
-    start = int((proc / 'stat').read_text().rsplit(')', 1)[1].split()[19])
+    start = int((proc / 'stat').read_text(errors='surrogateescape').rsplit(')', 1)[1].split()[19])
     cgroup, = (line[3:] for line in (proc / 'cgroup').read_text().splitlines() if line.startswith('0::'))
     return start, cgroup
 

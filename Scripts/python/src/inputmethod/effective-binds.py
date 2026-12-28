@@ -55,8 +55,8 @@ def process_config(name, variable, default):
     if len(pids) != 1:
         return Path(os.environ.get(variable) or default), None
     proc = Path('/proc') / pids[0]
-    args = proc.joinpath('cmdline').read_bytes().decode().split('\0')
-    env = dict(s.split('=', 1) for s in proc.joinpath('environ').read_bytes().decode().split('\0') if '=' in s)
+    args = proc.joinpath('cmdline').read_bytes().decode(errors='surrogateescape').split('\0')
+    env = dict(s.split('=', 1) for s in proc.joinpath('environ').read_bytes().decode(errors='surrogateescape').split('\0') if '=' in s)
     for i, arg in enumerate(args):
         if arg in ('-c', '--config') and i + 1 < len(args):
             path = Path(args[i + 1])
@@ -401,7 +401,7 @@ def inventory(dialect, directory, environment='none'):
             default = Path('/etc/mango/config.conf')
         root, proc = process_config('mango', '_ATMOSPHERA_NO_MANGO_ENV', default)
         cli_root = proc is not None and any(a in ('-c', '--config') or a.startswith('--config=')
-                                           for a in proc.joinpath('cmdline').read_bytes().decode().split('\0'))
+                                           for a in proc.joinpath('cmdline').read_bytes().decode(errors='surrogateescape').split('\0'))
         source_dir = root.parent if cli_root else Path.home() / '.config/mango'
         scan.conf(root, 'mango', source_dir)
         modes = scan.generated_modes or {''}
