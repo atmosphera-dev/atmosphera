@@ -1074,8 +1074,10 @@ def shell_boundary(source, overrides=None):
             for node in walk(unit.tree.root_node):
                 if node.type == 'ui_object_definition' and unit.text(child(node, 'type_name')) in ('PluginSettingsPageApi', 'PluginSettingsFields') and name != paths[3]:
                     issues.append(dict(file=name, code='second-generic-editor-owner'))
-                if node.type == 'pair' and unit.text(child(node, 'key')).strip('"\'') == 'pluginApi':
-                    # Entry property dictionaries belong to PluginContract.
+                if node.type == 'pair' and unit.text(child(node, 'key')).strip('"\'') == 'pluginApi' and \
+                   unit.text(child(node, 'value')) != 'null':
+                    # Entry property dictionaries belong to PluginContract. A plain
+                    # QML file has no plugin, so its null hands out nothing.
                     issues.append(dict(file=name, code='plugin-api-properties-bypass-loader'))
     # Keep the already proven focused safety replacement contract as a separate
     # gate, not a weaker reimplementation or an alternative publishing path.
@@ -1100,6 +1102,7 @@ def shell_controls(source):
         ('settings-loader', 'Widgets/NPluginSettingsPageLoader.qml', 'PluginLoader.initialProperties(entryPoint, url, api, context)', '({pluginApi: api})', 'settings-page-loader-bypasses-admission'),
         ('apply', 'Services/Plugins/PluginSettingsSession.qml', 'editor.apply(editor.values, completed)', 'editor.apply(pageApi.pluginSettings, completed)', 'generic-apply-values-identity'),
         ('capture', 'Services/Plugins/PluginSettingsSession.qml', 'currentPluginApi.createSettingsEditor(true)', 'currentPluginApi.createSettingsEditor()', 'session-field-capture-required'),
+        ('file-entry', 'Services/Plugins/PluginSurfaceLease.qml', 'pluginApi: null', 'pluginApi: apiFactory.createObject(root)', 'plugin-api-properties-bypass-loader'),
         ('contract', 'Services/Plugins/PluginContract.js', 'return api.apiRole === "settings-editor" &&', 'return true ||', 'generic-capability-role-check'),
     ]
     rows = []
@@ -1183,6 +1186,8 @@ def catalog_controls(source, plugins):
         root = Path(directory)
         target = root / 'mpvpaper'
         shutil.copytree(plugins / 'mpvpaper', target)
+        for path in (target, *target.rglob('*')):
+            path.chmod(path.stat().st_mode | 0o200)  # the catalog may be kept read-only
         path = target / 'manifest.json'
         original = json.loads(path.read_text())
         manifest = json.loads(json.dumps(original))
