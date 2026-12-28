@@ -253,12 +253,8 @@ Item {
   }
 
   function switchToWorkspace(workspace) {
-    const outputName = workspace.output;
-    const tagId = workspace.idx;
-
-    // Use mango dispatch to switch tag
-    const mask = 1 << (tagId - 1);
-    MangoActions.dispatch("set_tags", [outputName, mask.toString()]);
+    // Takes the tag's number and focuses its output, like a click on it
+    MangoActions.dispatch("viewcrossmon", [workspace.idx.toString(), MangoWindow.monitorPattern(workspace.output)]);
   }
 
   function focusWindow(window) {

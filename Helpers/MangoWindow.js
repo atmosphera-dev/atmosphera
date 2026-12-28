@@ -18,6 +18,12 @@ function placement(client, monitors, remembered) {
   };
 }
 
+// mangowc looks for a monitor argument anywhere in the names: DP-1 alone also
+// means eDP-1. This matches one name only.
+function monitorPattern(name) {
+  return "^" + String(name).replace(/[^A-Za-z0-9_-]/g, "\\$&") + "$";
+}
+
 // The entries of a map whose keys are still in use.
 function retained(map, keys) {
   const kept = {};
