@@ -24,6 +24,18 @@ fi
 (( jobs >= 1 )) || jobs=1
 printf 'Building QML dependencies with up to %s parallel jobs\n' "$jobs"
 
+# These two take three quarters of the compile time, most of it in Qt headers
+# and the optimizer. Their types and behavior don't depend on either.
+echo 'cmake_language(DEFER CALL target_precompile_headers ${PROJECT_NAME} PRIVATE <QtCore/QtCore> <QtQml/QtQml>)' \
+    > "$work/precompile.cmake"
+quick_compile_options() {
+    case $1 in
+        configqml|niriqml)
+            printf '%s\n' "-DCMAKE_CXX_FLAGS_RELEASE=-O1 -DNDEBUG" \
+                "-DCMAKE_PROJECT_INCLUDE=$work/precompile.cmake" ;;
+    esac
+}
+
 install_module() {
     local repo=$1 version=$2 checksum=$3 ref=${4:-refs/tags/v$2}
     local source="$work/$repo" archive="$work/$repo.tar.gz"
@@ -37,9 +49,11 @@ install_module() {
         # Keep Core, CorePrivate and Qml on the exact tested private ABI.
         git -C "$source" apply /usr/local/share/atmosphera/configqml-qt-6.12.1.patch
     fi
+    local options
+    mapfile -t options < <(quick_compile_options "$repo")
     cmake -S "$source" -B "$source/build" -G Ninja \
         -DCMAKE_BUILD_TYPE=Release -DBUILD_TEST_MODE=OFF -DBUILD_TESTING=OFF \
-        -DCMAKE_SKIP_RPATH=ON -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib
+        -DCMAKE_SKIP_RPATH=ON -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib "${options[@]}"
     cmake --build "$source/build" --parallel "$jobs"
     cmake --install "$source/build"
 }
