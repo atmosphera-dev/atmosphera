@@ -12,6 +12,7 @@ Item {
   property int failed: 0
   property int _index: 0
   property int _polls: 0
+  property bool _acting: false
 
   function start(list: var): void {
     steps = list;
@@ -57,11 +58,24 @@ Item {
     }
   }
 
+  // Sending a key lets waiting events through, the timer's too. A poll from there
+  // would act a second time, such as press the key again.
+  function act(step: var): void {
+    _acting = true;
+    try {
+      step.act();
+    } finally {
+      _acting = false;
+    }
+  }
+
   function poll(): void {
+    if (_acting)
+      return;
     const step = steps[_index];
     try {
       if (_polls === 0 && step.act)
-        step.act();
+        act(step);
       _polls++;
       if (_polls <= (step.settle ?? 0))
         return;
