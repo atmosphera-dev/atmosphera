@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import time
 
@@ -87,7 +88,13 @@ def main():
         check("path-outside-home", state()["breadcrumbText"][-1] == "Labels" and state()["breadcrumbText"][0] != "Home", state()["breadcrumbText"])
         (runtime / "profile/data/recently-used.xbel").write_text("<xbel/>")
         ipc("refreshPlaces")
-        wait(lambda s: not s["recentFiles"])
+        remembered = wait(lambda s: not s["recentFiles"])["recentFolders"]
+        # The list holds folders the chooser remembers itself, as long as they exist.
+        check("recent-heading-with-remembered-folders", bool(remembered) and "Recent" in json.loads(ipc("visibleText")), remembered)
+        for entry in remembered:
+            shutil.rmtree(entry["path"])
+        ipc("refreshPlaces")
+        wait(lambda s: not s["recentFolders"])
         check("empty-recent-heading-hidden", "Recent" not in json.loads(ipc("visibleText")))
         capture("empty-recent-and-toolbar")
         if args.media:
