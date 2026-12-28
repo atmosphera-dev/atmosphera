@@ -43,7 +43,12 @@ hold() {
   while [ -e "$WORK/hold-$1" ]; do /bin/sleep 0.02; done
 }
 '''
-SH = HOLD + '''[ "$2" = "command -v nvidia-smi" ] && hold check
+# It answers for the nvidia-smi of the test, if there is one, never for the machine's.
+SH = HOLD + '''if [ "$2" = "command -v nvidia-smi" ]; then
+  hold check
+  [ -x "$WORK/bin/nvidia-smi" ] && echo "$WORK/bin/nvidia-smi"
+  exit
+fi
 exec /bin/sh "$@"
 '''
 NVIDIA_SMI = HOLD + 'hold temperature\necho 77\n'
@@ -197,8 +202,6 @@ class GpuScan(unittest.TestCase):
         self.sensor('thermal/thermal_zone0/temp', 50000)
         self.sensor('thermal/thermal_zone1/type', 'cpu-0-thermal')
         self.start()
-        # No nvidia-smi, whatever this machine has.
-        self.fixture.program('sh', SH.replace('hold check', 'exit 1'))
         self.fixture.call('dgpu', True)
         self.fixture.wait(zone.asked, 'the scan reads the thermal zones')
         self.fixture.call('dgpu', False)
