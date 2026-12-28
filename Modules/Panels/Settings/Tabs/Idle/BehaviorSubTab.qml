@@ -124,6 +124,15 @@ ColumnLayout {
     }
   }
 
+  // HooksService answers as if there were no commands while hooks are off. Resume
+  // and custom commands are run by IdleService, whatever that switch says.
+  LinkedNote {
+    visible: !Settings.data.hooks.enabled
+    note: I18n.tr("panels.idle.hooks-off-note")
+    buttonText: I18n.tr("panels.idle.hooks-off-button")
+    onOpened: root.openSettings(SettingsPanel.Tab.Hooks, 0)
+  }
+
   // Timeout spinboxes and resume commands
   ColumnLayout {
     Layout.fillWidth: true
@@ -172,26 +181,11 @@ ColumnLayout {
       }
     }
 
-    RowLayout {
-      Layout.fillWidth: true
+    LinkedNote {
       visible: Settings.data.general.lockScreenPlugin === "external"
-
-      Text {
-        textFormat: Text.PlainText
-        Layout.fillWidth: true
-        text: I18n.tr("panels.idle.lock-external-mode-note")
-        color: AtmoColor.mOnSurfaceVariant
-        font.pointSize: Style.fontSizeXS
-        wrapMode: Text.WordWrap
-      }
-
-      NButton {
-        text: I18n.tr("panels.idle.lock-external-mode-button")
-        icon: Icon.settings
-        outlined: true
-        Layout.alignment: Qt.AlignVCenter
-        onClicked: root.openSettings(SettingsPanel.Tab.LockScreen, 0)
-      }
+      note: I18n.tr("panels.idle.lock-external-mode-note")
+      buttonText: I18n.tr("panels.idle.lock-external-mode-button")
+      onOpened: root.openSettings(SettingsPanel.Tab.LockScreen, 0)
     }
 
     DefaultActionRow {
@@ -225,6 +219,34 @@ ColumnLayout {
       value: Settings.data.idle.fadeDuration
       defaultValue: Settings.getDefaultValue("idle.fadeDuration")
       requestValue: value => Settings.data.idle.fadeDuration = value
+    }
+  }
+
+  // A note about these settings and the page it leads to
+  component LinkedNote: RowLayout {
+    id: noteRoot
+    Layout.fillWidth: true
+
+    property string note
+    property string buttonText
+
+    signal opened
+
+    Text {
+      textFormat: Text.PlainText
+      Layout.fillWidth: true
+      text: noteRoot.note
+      color: AtmoColor.mOnSurfaceVariant
+      font.pointSize: Style.fontSizeXS
+      wrapMode: Text.WordWrap
+    }
+
+    NButton {
+      text: noteRoot.buttonText
+      icon: Icon.settings
+      outlined: true
+      Layout.alignment: Qt.AlignVCenter
+      onClicked: noteRoot.opened()
     }
   }
 
