@@ -67,6 +67,9 @@ Singleton {
   property bool _v5KeysUnusable: false
   // The references are saved; the file goes once plugins.json is too.
   property bool _v5KeysSettled: false
+  // The file is older than the map here, and whether a write of it is under way.
+  property bool _v5KeysChanged: false
+  property bool _v5KeysStoring: false
   // Same for the v6 Hot Corners import (see migrateV6).
   property bool _v6Pending: false
   // v7 installs the new Built-in wallpaper source before rewriting the paths
@@ -728,8 +731,25 @@ Singleton {
     });
   }
 
+  // One write at a time, always of the latest map. A failed one is tried again
+  // with the next save of the registry.
+  function _saveV5Keys() {
+    if (!root._v5KeysChanged || root._v5KeysStoring || root._v5KeysSettled)
+      return;
+    root._v5KeysChanged = false;
+    root._v5KeysStoring = true;
+    root._storeV5Keys(root._v5KeyMap, function (stored) {
+      const changedMeanwhile = root._v5KeysChanged || root._v5KeysSettled;
+      root._v5KeysStoring = false;
+      if (!stored)
+        root._v5KeysChanged = true;
+      if (changedMeanwhile)
+        root.save();
+    });
+  }
+
   // An uninstall ends what is still owed to the plugin. Its old data must not
-  // come back when it is installed again.
+  // come back when it is installed again. The save after it writes the map.
   function _forgetV5Plugin(pluginId) {
     const left = PluginProfileMigration.withoutPlugin(root._v5KeyMap, pluginId, root.pluginStates[pluginId]);
     const count = Object.keys(left).length;
@@ -737,19 +757,21 @@ Singleton {
       return;
     root._v5KeyMap = left;
     root._v5KeysSettled = count === 0;
-    if (count)
-      root._storeV5Keys(left, () => {});
+    root._v5KeysChanged = true;
   }
 
   // Called whenever plugins.json is known to hold the current states.
   function _removeV5Keys() {
-    if (!root._v5KeysSettled)
+    if (!root._v5KeysSettled || root._v5KeysStoring)
       return;
     root._v5KeysSettled = false;
+    root._v5KeysChanged = false;
     root._v5KeyMap = {};
     root.runProcess("RemoveV5Keys", ["rm", "-f", root._v5KeysFile], function (exitCode, out, err) {
-      if (exitCode !== 0)
-        Logger.w("PluginRegistry", "v5 key map not removed; the next start only repeats a finished rewrite:", err.trim());
+      if (exitCode === 0)
+        return;
+      Logger.w("PluginRegistry", "v5 key map not removed; will retry with the next save:", err.trim());
+      root._v5KeysSettled = true;
     });
   }
 
@@ -1653,6 +1675,7 @@ Singleton {
 
   function save() {
     root._registryWritePending = true;
+    root._saveV5Keys();
     Qt.callLater(root._pumpRegistry);
   }
 
