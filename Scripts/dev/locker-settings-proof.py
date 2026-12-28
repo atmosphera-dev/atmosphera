@@ -9,7 +9,7 @@ import subprocess
 from decimal import Decimal
 
 from fixture_profile import without_shell_overrides
-from locker_test_support import require_guest, run, wait_for
+from locker_test_support import require_guest, run, shell_reply, wait_for
 
 
 def tree(path):
@@ -76,8 +76,7 @@ def main():
             process = subprocess.Popen(['qs', '-p', str(entry), '--no-color'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
             try:
                 def waiting():
-                    reply = subprocess.run(['qs', 'ipc', '-p', str(entry), 'call', 'settingsProof', 'waiting'], capture_output=True, text=True, env=env, timeout=3)
-                    return reply.returncode == 0 and reply.stdout.strip() == 'true'
+                    return shell_reply(entry, 'settingsProof', 'waiting', env=env) == 'true'
                 wait_for(waiting, 15)
                 values['general']['compactLockScreen'] = False
                 replacement = view.with_suffix('.new')

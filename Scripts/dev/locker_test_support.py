@@ -32,6 +32,16 @@ def wait_for(predicate, timeout=10):
     raise AssertionError(f'condition did not settle within {timeout}s, last={last!r}')
 
 
+def shell_reply(entry, *call, env, timeout=5):
+    """What a shell answers to an IPC call, or None. One that is still loading takes the call but can't answer yet."""
+    try:
+        result = subprocess.run(['qs', 'ipc', '-p', str(entry), 'call', *call], env=env, capture_output=True,
+                                text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return None
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
 def require_guest(work, source, *, workspace=WORKSPACE):
     install_cancellation()
     assert run(['id', '-un']).stdout.strip() == 'tester', 'guest tester account required'

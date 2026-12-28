@@ -8,7 +8,7 @@ import subprocess
 
 from fixture_profile import without_shell_overrides
 from locker_imports import unresolved_imports
-from locker_test_support import require_guest, run, wait_for
+from locker_test_support import require_guest, run, shell_reply, wait_for
 
 
 def main():
@@ -46,9 +46,7 @@ def main():
             return run(['qs', 'ipc', '-p', str(entry), 'call', 'wallpaperProof', *command], env=environment).stdout.strip()
 
         def status():
-            result = subprocess.run(['qs', 'ipc', '-p', str(entry), 'call', 'wallpaperProof', 'status'],
-                                    env=environment, capture_output=True, text=True, timeout=5)
-            return json.loads(result.stdout) if result.returncode == 0 else None
+            return json.loads(shell_reply(entry, 'wallpaperProof', 'status', env=environment) or 'null')
 
         def ready():
             view = status()

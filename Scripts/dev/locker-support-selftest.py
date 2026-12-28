@@ -7,8 +7,9 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from locker_test_support import stage_with_scripts
+from locker_test_support import shell_reply, stage_with_scripts
 
 
 class Support(unittest.TestCase):
@@ -26,6 +27,16 @@ class Support(unittest.TestCase):
         self.assertEqual(staged, ['Helpers/A.js', 'Helpers/B.js', 'Services/Lock.qml'])
         self.assertEqual(sorted(str(path.relative_to(shell)) for path in shell.rglob('*') if path.is_file()), staged)
         self.assertEqual((shell / 'Helpers/A.js').read_text(), (source / 'Helpers/A.js').read_text())
+
+    def test_a_shell_that_is_still_loading_has_no_answer_yet(self):
+        work = Path(self.enterContext(tempfile.TemporaryDirectory(dir=os.environ['TMPDIR'])))
+        shell = work / 'qs'
+        env = dict(os.environ, PATH=f'{work}:{os.environ["PATH"]}')
+        for script, reply in (('echo " $5 $6 "', 'state all'), ('exec sleep 600', None), ('echo no such target; exit 1', None)):
+            shell.write_text('#!/bin/sh\n' + script + '\n')
+            shell.chmod(0o755)
+            with self.subTest(script), patch.dict(os.environ, PATH=env['PATH']):
+                self.assertEqual(shell_reply('/shell.qml', 'state', 'all', env=env, timeout=1), reply)
 
 
 if __name__ == '__main__':

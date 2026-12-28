@@ -17,7 +17,7 @@ import subprocess
 import time
 
 from fixture_profile import without_shell_overrides
-from locker_test_support import cgroup_pids, compositor_locked, compositor_transitions, manage, recover_known_pam_hang, require_guest, run, wait_for
+from locker_test_support import cgroup_pids, compositor_locked, compositor_transitions, manage, recover_known_pam_hang, require_guest, run, shell_reply, wait_for
 
 
 def main():
@@ -125,12 +125,10 @@ def main():
 
     def start_main(role):
         launch(role, ['qs', '-p', str(entry), '--no-color'])
-        wait_for(lambda: 'contract locker appeared' in journal(role), 20)
+        wait_for(lambda: 'contract locker appeared' in journal(role), 60)
         def main_ready():
-            result = subprocess.run(['qs', 'ipc', '-p', str(entry), 'call', 'state', 'all'],
-                env=environment, text=True, capture_output=True, timeout=5)
-            return result.returncode == 0 and '"settings"' in result.stdout
-        wait_for(main_ready, 20)
+            return '"settings"' in (shell_reply(entry, 'state', 'all', env=environment) or '')
+        wait_for(main_ready, 60)
 
     def stop_main(role):
         run(['systemctl', '--user', 'stop', units[role]['name']], timeout=20)

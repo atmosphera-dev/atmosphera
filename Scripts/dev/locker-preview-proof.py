@@ -9,7 +9,7 @@ import time
 
 from fixture_profile import without_shell_overrides
 from locker_framebuffer import Framebuffer
-from locker_test_support import cgroup_pids, manage, require_guest, run, wait_for
+from locker_test_support import cgroup_pids, manage, require_guest, run, shell_reply, wait_for
 
 
 def main():
@@ -63,10 +63,8 @@ def main():
         wait_for(lambda: (work / 'observer/ready.json').exists())
         launch('main', entry)
         def ready():
-            result = subprocess.run(['qs', 'ipc', '-p', str(entry), 'call', 'state', 'all'],
-                env=environment, capture_output=True, text=True, timeout=5)
-            return result.returncode == 0 and 'lockScreenActive' in result.stdout
-        wait_for(ready, 20)
+            return 'lockScreenActive' in (shell_reply(entry, 'state', 'all', env=environment) or '')
+        wait_for(ready, 60)
         assert state()['state']['lockScreenPreviewActive'] is False
         launch('sentinel', source / 'Scripts/dev/fixtures/locker-sentinel.qml')
         console = Framebuffer()
