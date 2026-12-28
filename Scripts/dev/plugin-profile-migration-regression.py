@@ -1023,18 +1023,18 @@ def run_uninstalled(ctx, prof):
 
 
 def run_killed_before_registry(ctx, prof):
-    """Fixture 19: killed after the settings are saved, before plugins.json is. An older shell at another path
-    then moves the old keys itself and finds this shell's new folders without knowing them."""
+    """Fixture 19: killed after the settings are saved, before plugins.json has its new version. An older shell
+    at another path then moves the plugins on, and what they own has to follow."""
     res = []
     _exp, demo_data, icons_data = build_owned_data(ctx, prof)
-    before = (prof / 'config/plugins.json').read_bytes()
     # The wallpaper step is the first program after the references are saved.
     killed_start(ctx, prof, 'python3', '*migrate-wallpapers*', res)
     check(res, 'start 1 saved the references', b'builtin:' not in (prof / 'config/settings/bar.json').read_bytes(), 'old keys')
-    check(res, 'start 1 did not write plugins.json', (prof / 'config/plugins.json').read_bytes() == before, 'changed')
+    check(res, 'start 1 did not finish plugins.json',
+          json.loads((prof / 'config/plugins.json').read_bytes())['version'] == 4, 'finished')
     elsewhere, moved = shell_elsewhere(ctx)
     states = older_registry_start(ctx, prof, elsewhere, res)['states']
-    check(res, 'the older shell moved the old keys', moved + ':atmosphera-icons' in states, sorted(states))
+    check(res, 'the older shell moved the plugins on', moved + ':atmosphera-icons' in states, sorted(states))
     start3 = cold_start(ctx, prof, 'start3')
     snap3 = snapshot(ctx, prof, 'start3')
     check(res, 'start 3 ran the full %d s (exit 124)' % START_SECONDS, start3['rc'] == 124, 'exit %s' % start3['rc'])
@@ -1051,8 +1051,25 @@ def run_killed_before_registry(ctx, prof):
     for key, want in ((demo, demo_data), (icons, icons_data)):
         got = owned_files(prof / 'config/plugins' / key / 'data')
         check(res, '%s has the data this shell had moved' % key, got == want, got)
+    for suffix, want in (('.json', SETTINGS_FILE_BYTES), ('.config.json', CONFIG_FILE_BYTES)):
+        path = prof / 'config/settings/plugins' / (demo + suffix)
+        check(res, 'its settings file %s follows' % suffix, path.is_file() and path.read_bytes() == want, 'missing or changed')
     check(res, 'every placement leads there', named == ['plugin:' + key for key in (demo, icons, demo, demo, demo)], named)
     check(res, 'start 3 owes no references', pending_keys(ctx, prof) is None, pending_keys(ctx, prof))
+    return res
+
+
+def run_killed_then_older_here(ctx, prof):
+    """Fixture 26: killed like fixture 19, but the older shell runs from the same path. It must not take the
+    plugins for new ones and build their folders again."""
+    res = []
+    exp, demo, icons = build_owned_data(ctx, prof)
+    killed_start(ctx, prof, 'python3', '*migrate-wallpapers*', res)
+    older_registry_start(ctx, prof, ctx.shell, res)
+    check_owned_data(ctx, prof, demo, icons, res, 'start 2')
+    exp.update(log_has=common_log(ctx), backup=False)
+    finish_start(ctx, prof, exp, res, 3)
+    check_owned_data(ctx, prof, demo, icons, res, 'start 3')
     return res
 
 
@@ -1245,6 +1262,7 @@ CUSTOM_RUNS = {
     '23-failed-restore': run_failed_restore,
     '24-unreadable-backup': run_unreadable_backup,
     '25-reinstalled': run_reinstalled,
+    '26-killed-then-older-here': run_killed_then_older_here,
 }
 
 

@@ -245,19 +245,9 @@ Singleton {
       _registryWritePending = false;
       // Capture the latest registry at dispatch, not while another read or
       // write is under way.
-      const profile = {
-        version: (root._v5Pending || root._v6Pending || root._v7Pending) ? root._loadedVersion : root.currentVersion,
-        states: root.pluginStates,
-        sources: root.pluginSources
-      };
-      if (root._preservedWallpaperPacks.length)
-        profile.preservedWallpaperPacks = root._preservedWallpaperPacks;
-      const snapshot = JSON.stringify(profile, null, 2) + "\n";
+      const snapshot = _registrySnapshot();
       if (snapshot !== _registryText) {
-        _registryWriting = true;
-        registryWriteFactory.createObject(root, {
-                                            bytes: snapshot
-                                          });
+        _writeRegistry(snapshot);
         return;
       }
       root._removeV5Keys();
@@ -269,6 +259,26 @@ Singleton {
       pluginsFileView.reload();
     }
   }
+  function _registrySnapshot() {
+    const profile = {
+      version: (root._v5Pending || root._v6Pending || root._v7Pending) ? root._loadedVersion : root.currentVersion,
+      states: root.pluginStates,
+      sources: root.pluginSources
+    };
+    if (root._preservedWallpaperPacks.length)
+      profile.preservedWallpaperPacks = root._preservedWallpaperPacks;
+    return JSON.stringify(profile, null, 2) + "\n";
+  }
+
+  // next runs once the write has ended, either way.
+  function _writeRegistry(snapshot, next = null) {
+    root._registryWriting = true;
+    registryWriteFactory.createObject(root, {
+                                        bytes: snapshot,
+                                        next: next
+                                      });
+  }
+
   function _registryWritten(bytes, error) {
     root._registryWriting = false;
     root._registryText = error ? "" : bytes;
@@ -285,9 +295,12 @@ Singleton {
     id: registryWriteFactory
     ConfirmedWrite {
       id: registryWrite
+      property var next: null
       path: root.pluginsFile
       onSettled: error => {
         root._registryWritten(registryWrite.bytes, error);
+        if (registryWrite.next)
+          registryWrite.next();
         registryWrite.destroy();
       }
     }
@@ -628,7 +641,8 @@ Singleton {
   // keys move to the current source hash, retired built-ins are removed, and
   // the placements and lock-screen reference that use them are rewritten.
   // Order: list inputs, plan, backup, key map file, folder and settings-file
-  // moves, then settings references, then plugins.json. A failed step stops the
+  // moves, plugins.json with the new keys, then settings references, then
+  // plugins.json with the new version. A failed step stops the
   // migration with _v5Pending still set, so the next start runs it again. The
   // key map file goes once both of the last two are saved. While it is there the
   // references are owed, whatever version another shell gave plugins.json.
@@ -814,7 +828,9 @@ Singleton {
             delete plan.states[key].uninstalled;
           root.pluginStates = plan.states;
           root.pluginSources = plan.sources;
-          root._finishV5(done);
+          // Any shell that comes next, an older one too, has to find the keys
+          // the folders have now, with their data and settings files.
+          root._writeRegistry(root._registrySnapshot(), () => root._finishV5(done));
         });
       });
     });
