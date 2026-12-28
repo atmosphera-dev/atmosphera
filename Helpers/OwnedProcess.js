@@ -50,6 +50,7 @@ function open(parent, command, receive, complete) {
 
 // A fresh child/collectors per invocation. No queue, retries, caller state or
 // settings payload in command construction. The parent owns stage settlement.
+// The command reads `input`, or nothing if that is null, and then its end.
 function run(parent, command, input, complete) {
     return start(parent, command, input, collectingChild, complete);
 }
@@ -125,7 +126,8 @@ function builder(parent, command, childFor) {
 }
 
 // Owns the process that build() returns until it ends, and completes once.
-// holdsStdin: without input, stdin stays open instead of being closed.
+// holdsStdin: stdin stays open until the process ends, for a command that stops
+// when it closes. Nobody else may be left waiting for input that never comes.
 function own(build, input, complete, holdsStdin) {
     var process = null;
     var terminal = false;
@@ -152,13 +154,14 @@ function own(build, input, complete, holdsStdin) {
             finish(false, "Empty child command", null, null);
             return null;
         }
-        process.stdinEnabled = holdsStdin === true || (input !== undefined && input !== null);
+        // Quickshell only closes the stdin of a process that runs already.
+        process.stdinEnabled = true;
         process.started.connect(function () {
             started = true;
-            if (input !== undefined && input !== null) {
+            if (input !== undefined && input !== null)
                 process.write(input);
+            if (holdsStdin !== true)
                 process.stdinEnabled = false;
-            }
         });
         process.exited.connect(function (code, status) {
             finish(status === 0 && code === 0,

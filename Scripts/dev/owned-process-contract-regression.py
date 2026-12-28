@@ -149,10 +149,11 @@ def lease(work):
         phase('never having been held', 'idle')
 
 
-GROUP_FILES = ('Helpers/OwnedProcess.js', 'Helpers/OwnedProcessChild.qml', 'Helpers/CommandGroup.js', 'Scripts/python/command-group.py')
+GROUP_FILES = ('Helpers/OwnedProcess.js', 'Helpers/OwnedProcessChild.qml', 'Helpers/OwnedProcessStatus.qml', 'Helpers/CommandGroup.js', 'Scripts/python/command-group.py')
 GROUP_ENTRY = r'''
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import "Helpers/CommandGroup.js" as CommandGroup
 import "Helpers/OwnedProcess.js" as OwnedProcess
 
@@ -162,6 +163,7 @@ ShellRoot {
   property var commands: ({})
   property var owners: ({})
   Component { id: ownerFactory; QtObject {} }
+  Component { id: builtFactory; Process { stdout: StdioCollector {} } }
   function record(name, result) { results[name] = (results[name] ?? []).concat([result]); }
   function group(name, argv) {
     owners[name] = ownerFactory.createObject(root);
@@ -173,6 +175,9 @@ ShellRoot {
       group: ([name, argv]) => root.group(name, argv),
       // Not a command group: they show what the helper itself does with stdin.
       empty: ([name, argv]) => { OwnedProcess.run(root, argv, "", result => root.record(name, result)); },
+      none: ([name, argv]) => { OwnedProcess.run(root, argv, null, result => root.record(name, result)); },
+      status: ([name, argv]) => { OwnedProcess.runStatus(root, argv, result => root.record(name, result)); },
+      built: ([name, argv]) => { OwnedProcess.runBuilt(() => builtFactory.createObject(root, {command: argv}), result => root.record(name, result)); },
       bare: ([name, argv]) => { root.commands[name] = OwnedProcess.runGroup(root, argv, result => root.record(name, result)); },
       stdin: name => root.commands[name].stdinEnabled,
       stop: name => OwnedProcess.stop(root.commands[name]),
@@ -232,6 +237,12 @@ def group(work):
         bus.wait(lambda: results('missing'))
         bus.equal('a command that is not there fails', [(row['success'], row['exitCode']) for row in results('missing')], [(False, 127)])
         bus.equal('each once, also after the others', len(results('result')), 1)
+
+        # Each reads until its input ends, so none of them would end while that stays open.
+        for how, output in (('none', 'end\n'), ('status', ''), ('built', 'end\n')):
+            shell.fixture(how, [how, ['sh', '-c', 'cat; echo end']])
+            bus.wait(lambda: results(how))
+            bus.equal(f'without input the command reads its end: {how}', [(row['success'], row['stdout']) for row in results(how)], [(True, output)])
 
         # `cat` ends when its stdin does. The second one starts later and is the clock.
         shell.fixture('bare', ['open', ['cat']])
