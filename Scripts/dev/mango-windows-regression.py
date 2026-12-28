@@ -16,7 +16,7 @@ import subprocess
 from fixture_profile import without_shell_overrides
 from workspace_guard import require_disk_backed_paths
 
-CASES = 6
+CASES = 7
 MODULE = {
     'MangoConnection': 'property bool isConnected: true; signal connectionStateChanged()',
     'MangoEvents': '''

@@ -169,6 +169,11 @@ Item {
       // (This is handled by rebuildWorkspaces which uses monitor.tags)
     }
 
+    function dispatchToMonitors(command) {
+      for (const name of Object.keys(internal.outputMap))
+        MangoActions.dispatch(command, [MangoWindow.monitorPattern(name)]);
+    }
+
     // ===== WINDOW MANAGEMENT =====
 
     function rebuildWindows(clients) {
@@ -269,18 +274,13 @@ Item {
     }
   }
 
+  // Power only: a disabled output leaves the layout and its windows move.
   function turnOffMonitors() {
-    const monitors = Object.keys(internal.outputMap);
-    for (const name of monitors) {
-      MangoActions.dispatch("disable_monitor", [name]);
-    }
+    internal.dispatchToMonitors("sleep_monitor");
   }
 
   function turnOnMonitors() {
-    const monitors = Object.keys(internal.outputMap);
-    for (const name of monitors) {
-      MangoActions.dispatch("enable_monitor", [name]);
-    }
+    internal.dispatchToMonitors("wakeup_monitor");
   }
 
   function logout() {

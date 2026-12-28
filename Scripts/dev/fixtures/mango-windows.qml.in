@@ -104,6 +104,14 @@ ShellRoot {
       }
       eq(MangoActions.calls, [["viewcrossmon", "3", "^DP-1$"], ["viewcrossmon", "1", "^eDP-1$"], ["viewcrossmon", "2", "^X\\.1$"]]);
     });
+    run("screens go off and on by power, each named exactly", b => {
+      MangoEvents.monitorsChanged([monitor("eDP-1", 1, true), monitor("DP-1", 2)]);
+      b.turnOffMonitors();
+      eq(MangoActions.calls, [["sleep_monitor", "^eDP-1$"], ["sleep_monitor", "^DP-1$"]]);
+      MangoActions.calls = [];
+      b.turnOnMonitors();
+      eq(MangoActions.calls, [["wakeup_monitor", "^eDP-1$"], ["wakeup_monitor", "^DP-1$"]]);
+    });
     console.info("MANGO_RESULT|" + JSON.stringify(results));
     Qt.exit(0);
   })
