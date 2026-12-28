@@ -52,6 +52,8 @@ def main():
         (case / 'config/plugins/session-fixture/Legacy.qml').write_text(page_source.replace(predicate, '', 1))
         (case / 'config/plugins/registration-fixture').mkdir()
         runner.write_json(case / 'config/plugins/registration-fixture/manifest.json', dict(manifest, id='registration-fixture'))
+        # Loading a plugin compiles its settings page too.
+        shutil.copy2(case / 'config/plugins/session-fixture/Page.qml', case / 'config/plugins/registration-fixture/Page.qml')
         quarantine_plugin = case / 'config/plugins/session-quarantine'
         quarantine_plugin.mkdir()
         runner.write_json(quarantine_plugin / 'manifest.json', dict(manifest, id='session-quarantine'))
@@ -59,13 +61,16 @@ def main():
         quarantine.mkdir()
         (quarantine / 'sentinel').write_text('keep directory and contents\n')
         quarantine_identity = quarantine.stat().st_ino
+        pages = runner.select_fixture_version(case / 'config/plugins/session-fixture')
+        for name in ('registration-fixture', 'session-quarantine'):
+            runner.select_fixture_version(case / 'config/plugins' / name)
         fixture = args.source / 'Scripts/dev/fixtures/plugin-settings-session.qml'
         fault = args.source / 'Scripts/dev/fixtures/plugin-settings-session-fault.py'
         env = dict(PHA_SESSION_FAULT=str(fault), PHA_WORK_BASE=str(profile.work_base))
         targets = [install / 'Widgets/NPluginSettingsPopup.qml']
         if (install / 'Services/Plugins/PluginSettingsSession.qml').exists():
             targets.append(install / 'Services/Plugins/PluginSettingsSession.qml')
-        targets.extend(case / 'config/plugins/session-fixture' / name for name in ('Page.qml', 'Legacy.qml'))
+        targets.extend(pages / name for name in ('Page.qml', 'Legacy.qml'))
         try:
             text = runner.run_fixture(profile, install, case, out, fixture, extra_env=env, extra_lint=targets)
             if any('PLUGIN_SETTINGS_SESSION: ' + marker not in text for marker in ('PASS', 'QUARANTINE_PRESERVED', 'RETIRED_REGISTRATION_REFUSED')):
