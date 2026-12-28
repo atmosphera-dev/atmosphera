@@ -27,6 +27,11 @@ PROBE = r'''
     for (let i = 0; i < children.length; i++) if (_ownerText(children[i], text)) return true;
     return false;
   }
+  function _ownerPlace(id) {
+    const lists = Settings.data.bar.widgets;
+    const section = ["left", "center", "right"].find(name => lists[name].some(widget => widget.id === id));
+    return {section: section, index: lists[section].findIndex(widget => widget.id === id)};
+  }
   function _ownerState(popup) {
     return {popupVisible: popup.visible, menuVisible: !!_ownerMenu?.visible,
       popupOwnsMenu: _ownerMenu !== null && popup.popupContentItem === _ownerMenu,
@@ -96,7 +101,9 @@ PROBE = r'''
         } else if (name === "dialog-close") {
           shellRoot._ownerDialog(popup);
         } else if (name === "bar-dialog-close") {
-          BarService.openWidgetSettings(screen, "center", 0, "Clock", {});
+          // The real owner refuses a row that is not the named widget.
+          const place = shellRoot._ownerPlace("Clock");
+          BarService.openWidgetSettings(screen, place.section, place.index, "Clock", {});
         } else if (name === "desktop-dialog-close") {
           // The real owner requires a captured row, not the historical -1
           // ad-hoc dialog shortcut. Settle the seed before capturing its editor.
