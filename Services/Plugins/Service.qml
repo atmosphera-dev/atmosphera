@@ -3823,8 +3823,11 @@ Singleton {
                                                                                       if (!root.screenDetector)
                                                                                       return false;
                                                                                       // Its open panel can still close on a screen where panels may no longer open.
+                                                                                      // Look for the same invocation as dispatch, which may have changed until the screen is known.
+                                                                                      root.screenDetector.withCurrentScreen(current => {
                                                                                       const target = instanceApi || PluginInstances.latestInvocationApi(base);
-                                                                                      root.screenDetector.withCurrentScreen(current => dispatch(root.screenDetector.resolveScreen(current, operation !== "open" && root.pluginPanelOpenOn(current, target))), true);
+                                                                                      dispatch(root.screenDetector.resolveScreen(current, operation !== "open" && root.pluginPanelOpenOn(current, target)));
+                                                                                    }, true);
                                                                                       return true;
                                                                                     }
 

@@ -24,6 +24,7 @@ MEMBERS = r'''
   property var current: null
   property var other: null
   property var api: null
+  property var second: null
   property var offered: []
 
   function bar(screen) {
@@ -172,12 +173,39 @@ RESET
     () => {
       probeCheck("another-request-skips-the-kept-screen", offered.join() === other.name && shown("launcherPanel") === current.name, offered);
       return true;
+    },
+RESET
+    // Another instance becomes the current one while the shell looks for the screen.
+    () => {
+      Settings.data.bar.widgets.right = [{id: "plugin:PLUGIN"}];
+      return true;
+    },
+    () => {
+      second = PluginInstances.apiFor("PLUGIN", {kind: "bar", list: "global", section: "right", index: 0});
+      return !!second && PluginInstances.ownsInvocationApi(api, second);
+    },
+    () => api.openPanel(current),
+    () => own() === current.name && PanelService.openedPanel?.isPanelVisible && barElsewhere(),
+    () => bar(other),
+    () => {
+      const first = PluginInstances.latestInvocationApi(api);
+      api.togglePanel();
+      const waits = !answered();
+      PluginInstances.noteSpawnedView(second);
+      probeCheck("another-instance-takes-over", waits && first !== second && PluginInstances.latestInvocationApi(api) === second);
+      return true;
+    },
+    answered,
+    () => {
+      probeCheck("toggle-acts-for-the-instance-it-looked-at", own() === other.name, own());
+      return true;
     }
 '''.replace('PLUGIN', PLUGIN).replace('RESET', RESET.strip('\n'))
 
 EXPECTED = ['own-panel-is-kept', 'own-panel-closes', 'own-panel-opens-beside-the-bar', 'toggle-closes-own-panel',
             'shell-panel-is-seen-open', 'another-shell-panel-is-refused', 'shell-panel-closes', 'shell-panel-stays-closed',
-            'launcher-closes', 'launcher-opens-beside-the-bar', 'another-request-skips-the-kept-screen']
+            'launcher-closes', 'launcher-opens-beside-the-bar', 'another-request-skips-the-kept-screen',
+            'another-instance-takes-over', 'toggle-acts-for-the-instance-it-looked-at']
 
 
 def install(config):
