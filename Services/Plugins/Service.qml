@@ -998,14 +998,15 @@ Singleton {
               return dispatchMainShellRequest(owner, present, null);
             }
 
-            function dispatchMainShellRequest(owner, dispatch, refused): bool {
+            function dispatchMainShellRequest(owner, dispatch, refused, closesOn = null): bool {
               if (!owner._feedbackCurrent())
                 return false;
               const detector = shellRequestScreenDetector;
               const pending = {
                 owner,
                 dispatch,
-                refused
+                refused,
+                closesOn
               };
               const previous = _pendingShellRequest;
               _pendingShellRequest = pending;
@@ -1035,8 +1036,8 @@ Singleton {
               if (!request?.owner?._feedbackCurrent())
                 return false;
               const eligible = PanelService.shellRequestOutputEligible(screen);
-              // The launcher can still close on a screen where it may no longer open.
-              if (!eligible && PanelService.launcherOpenOn(screen) && request.dispatch(screen))
+              // What is open there can still close on a screen where it may no longer open.
+              if (!eligible && request.closesOn?.(screen) && request.dispatch(screen))
                 return true;
               const output = eligible ? screen : PanelService.findScreenForPanels();
               return !!output && request.dispatch(output);
@@ -2507,7 +2508,7 @@ Singleton {
                     return false;
                   const request = ShellRequests.launcherRequest(itemOrRequest, api._ownLauncherQuery);
                   const owner = api;
-                  return !!request && root.dispatchMainShellRequest(owner, output => PanelService.requestLauncher(output, request, requestOrCallback, owner._feedbackCurrent), null);
+                  return !!request && root.dispatchMainShellRequest(owner, output => PanelService.requestLauncher(output, request, requestOrCallback, owner._feedbackCurrent), null, PanelService.launcherOpenOn);
                 }
                 function prepareCapture(itemOrCallback, callback = undefined): bool {
                   if (itemOrCallback instanceof Item)

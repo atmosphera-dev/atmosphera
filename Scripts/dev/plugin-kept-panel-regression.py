@@ -24,6 +24,7 @@ MEMBERS = r'''
   property var current: null
   property var other: null
   property var api: null
+  property var offered: []
 
   function bar(screen) {
     return BarService.barTokenForScreen(screen.name) !== 0;
@@ -160,12 +161,23 @@ RESET
     () => {
       probeCheck("launcher-opens-beside-the-bar", shown("launcherPanel") === other.name, shown("launcherPanel"));
       return true;
+    },
+RESET
+    // Any other request goes past a screen that only keeps the launcher.
+    () => mainLauncher("open"),
+    () => shown("launcherPanel") === current.name && PanelService.openedPanel?.isPanelVisible && barElsewhere(),
+    () => bar(other),
+    () => Service.dispatchMainShellRequest(api, screen => offered.push(screen.name) > 0, null),
+    answered,
+    () => {
+      probeCheck("another-request-skips-the-kept-screen", offered.join() === other.name && shown("launcherPanel") === current.name, offered);
+      return true;
     }
 '''.replace('PLUGIN', PLUGIN).replace('RESET', RESET.strip('\n'))
 
 EXPECTED = ['own-panel-is-kept', 'own-panel-closes', 'own-panel-opens-beside-the-bar', 'toggle-closes-own-panel',
             'shell-panel-is-seen-open', 'another-shell-panel-is-refused', 'shell-panel-closes', 'shell-panel-stays-closed',
-            'launcher-closes', 'launcher-opens-beside-the-bar']
+            'launcher-closes', 'launcher-opens-beside-the-bar', 'another-request-skips-the-kept-screen']
 
 
 def install(config):
