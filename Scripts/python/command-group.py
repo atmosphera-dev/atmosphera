@@ -14,7 +14,6 @@ command's. The exit code is the command's, or 128 plus the signal that ended it.
 """
 import ctypes
 import os
-from pathlib import Path
 import select
 import signal
 import sys
@@ -55,8 +54,14 @@ def ended(pid):
     return os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
 
 
+# Not pathlib: importing it would take as long as the rest of the start.
+def read(path):
+    with open(path) as file:
+        return file.read()
+
+
 def other_children(leader):
-    return [int(pid) for pid in Path(f"/proc/self/task/{os.getpid()}/children").read_text().split() if int(pid) != leader]
+    return [int(pid) for pid in read(f"/proc/self/task/{os.getpid()}/children").split() if int(pid) != leader]
 
 
 def reap_orphans(leader):
@@ -64,11 +69,46 @@ def reap_orphans(leader):
         os.waitpid(pid, os.WNOHANG)
 
 
-def session(pid):
+def state_and_session(pid):
+    """What /proc says about a process: its state letter and its session. None twice if it is gone."""
     try:
-        return int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[3])
+        fields = read(f"/proc/{pid}/stat").rsplit(")", 1)[1].split()
     except (FileNotFoundError, ProcessLookupError):
-        return None
+        return None, None
+    return fields[0], int(fields[3])
+
+
+def running_members(leader):
+    """The other running processes of the leader's session, whoever their parent is now."""
+    found = set()
+    for name in os.listdir("/proc"):
+        if name.isdigit() and int(name) != leader:
+            state, session = state_and_session(name)
+            if session == leader and state not in "ZX":
+                found.add(int(name))
+    return found
+
+
+def adopted_members(leader):
+    """Our own children in the leader's session, also ended ones: those can have left us theirs since."""
+    return {pid for pid in other_children(leader) if state_and_session(pid)[1] == leader}
+
+
+def send(leader, pid, number):
+    """Signal one process of the session. The handle keeps the signal from another one that gets its pid."""
+    try:
+        handle = os.pidfd_open(pid)
+    except ProcessLookupError:
+        return
+    try:
+        if state_and_session(pid)[1] == leader:
+            signal.pidfd_send_signal(handle, number)
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        pass  # It belongs to another user.
+    finally:
+        os.close(handle)
 
 
 def retire(leader, wake):
@@ -78,20 +118,21 @@ def retire(leader, wake):
         asked = set()
         try:
             os.killpg(leader, number)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
             pass
         while True:
             # Ask this before listing: the jobs of a leader that has ended are
             # already our children, those of one that ends later are not yet.
             leader_ended = ended(leader)
             reap_orphans(leader)
-            # A job can have a group of its own, as `timeout` does. It becomes
-            # our child when its parent ends, and is then ended by its pid.
-            orphans = {pid for pid in other_children(leader) if session(pid) == leader}
-            for pid in orphans - asked:
-                os.kill(pid, number)
-            asked = orphans  # A reaped pid can be given to another process.
-            if leader_ended and not orphans:
+            # A job can have a group of its own, as `timeout` does, and a parent
+            # that left the session and goes on. Our children come last: a job
+            # whose parent ended during the search is one of them by now.
+            members = running_members(leader) | adopted_members(leader)
+            for pid in members - asked:
+                send(leader, pid, number)
+            asked = members  # A reaped pid can be given to another process.
+            if leader_ended and not members:
                 return
             if time.monotonic() >= deadline:
                 break

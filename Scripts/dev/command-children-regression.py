@@ -45,7 +45,7 @@ retire = real['retire']
 def retired(leader, wake):
     leaders.append(leader)
     retire(leader, wake)
-for name in ('ended', 'other_children', 'session'):
+for name in ('ended', 'other_children', 'running_members'):
     real[name] = watched(real[name])
 real['retire'] = retired
 os._exit(real['main'](sys.argv[3:]))
@@ -140,19 +140,23 @@ class HelperTest(Commands):
                         self.assertEqual(self.workers('a'), [])
 
     def test_the_leader_can_end_at_any_moment(self):
-        # Its job has a group of its own, so it is only found once the leader has ended.
-        script = 'trap : TERM; timeout 1000 worker a & while [ ! -e "$WORK/release" ]; do sleep 0.02; done'
-        for turn in range(1, 9):
-            with self.subTest(turn=turn):
-                self.end_workers()
-                for name in ('started', 'release'):
-                    (self.fixture.work / name).unlink(missing_ok=True)
-                child = self.run_group('end', script, helper=('-c', INTERLEAVED, str(ROOT / HELPER), str(turn)))
-                self.started('a')
-                child.terminate()
-                child.wait(timeout=30)
-                self.assertTrue((self.fixture.work / 'release').exists(), 'the leader was not ended at that moment')
-                self.assertEqual(self.workers('a'), [])
+        # It starts another job right before it ends. That one has a group of its own, and so
+        # has the first in one case. In the other the first is gone at once, and the leader,
+        # which waits without a child, is all there is to see.
+        for first in ('timeout 1000 worker a', 'worker a'):
+            script = (f'trap : TERM; {first} & while [ ! -e "$WORK/release" ]; do :; done\n'
+                      'timeout 1000 worker late & while ! grep -q late "$WORK/started"; do sleep 0.02; done')
+            for turn in range(1, 14):
+                with self.subTest(first=first, turn=turn):
+                    self.end_workers()
+                    for name in ('started', 'release'):
+                        (self.fixture.work / name).unlink(missing_ok=True)
+                    child = self.run_group('end', script, helper=('-c', INTERLEAVED, str(ROOT / HELPER), str(turn)))
+                    self.started('a')
+                    child.terminate()
+                    child.wait(timeout=30)
+                    self.assertIn('late', self.fixture.lines('started'), 'the leader was not ended at that moment')
+                    self.assertEqual(self.workers(), [])
 
     def test_a_job_that_starts_another_while_it_is_ended(self):
         for what, late in (('ends when asked', 'worker late'), ('has to be killed', "(trap '' TERM; worker late)")):
@@ -160,13 +164,13 @@ class HelperTest(Commands):
                 self.end_workers()
                 (self.fixture.work / 'started').unlink(missing_ok=True)
                 (self.fixture.work / 'job').write_text(
-                    f'late() {{ {late} & while ! grep -q late "$WORK/started"; do sleep 0.02; done; exit; }}\n'
+                    f'late() {{ {late} & echo forked >> "$WORK/started"; exit; }}\n'
                     'trap late TERM\nworker a & wait\n')
                 child = self.run_group('end', 'timeout 1000 sh "$WORK/job" | cat')
                 self.started('a')
                 child.terminate()
                 child.wait(timeout=30)
-                self.assertIn('late', self.fixture.lines('started'))
+                self.assertIn('forked', self.fixture.lines('started'))
                 self.assertEqual(self.workers(), [])
 
     def test_a_stopped_command_can_clean_up(self):
@@ -192,10 +196,19 @@ class HelperTest(Commands):
         child.wait(timeout=30)
         self.assertEqual([len(self.workers(name)) for name in ('a', 'away')], [0, 1])
 
+    def test_a_job_ends_whose_parent_left_the_session(self):
+        # The job stays in the session, with a group of its own. Its parent goes on elsewhere.
+        child = self.run_group('end', '(timeout 1000 worker a > /dev/null & exec setsid worker away > /dev/null) & wait')
+        self.started('a', 'away')
+        self.assertNotEqual(os.getsid(self.workers('a')[0]), os.getsid(self.workers('away')[0]))
+        child.terminate()
+        child.wait(timeout=30)
+        self.assertEqual([len(self.workers(name)) for name in ('a', 'away')], [0, 1])
+
     def test_the_command_runs_as_usual(self):
         for script, code, output in (('exit 7', 7, ''), ('kill -9 $$', 137, ''), ('cat; echo end', 0, 'end\n'),
                                      # `yes` has to end by SIGPIPE, which Python ignores.
-                                     ('{ { yes; echo $? >&3; } | head -n 1; } 3>&1', 0, 'y\n141\n')):
+                                     ('{ { yes; echo $? >&3; } | head -n 1 > /dev/null; } 3>&1', 0, '141\n')):
             with self.subTest(script=script):
                 child = self.run_group('end', script)
                 self.assertEqual((child.stdout.read(), child.wait(timeout=30)), (output, code))
