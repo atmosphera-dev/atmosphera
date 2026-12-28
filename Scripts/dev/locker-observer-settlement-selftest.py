@@ -36,8 +36,9 @@ def follower(script):
     return process
 
 
-FLUSHES = ('def flush(*_):\n    sys.stdout.write("last words\\n" * 20000); sys.stdout.flush(); sys.exit(0)\n'
-           'signal.signal(signal.SIGTERM, flush)\nprint("ready", flush=True)\ntime.sleep(600)')
+# The stop is held back until the follower waits for it: one that comes just before a sleep would be slept through.
+UNTIL_STOPPED = 'signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGTERM])\nprint("ready", flush=True)\nsignal.sigwait([signal.SIGTERM])\n'
+FLUSHES = UNTIL_STOPPED + 'sys.stdout.write("last words\\n" * 20000)'
 
 
 class SettlementTests(unittest.TestCase):
@@ -85,7 +86,7 @@ class SettlementTests(unittest.TestCase):
             settle_follower('journal', process, lambda _chunk: None)
 
     def test_follower_that_fails_while_it_is_stopped(self):
-        process = follower('signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))\nprint("ready", flush=True)\ntime.sleep(600)')
+        process = follower(UNTIL_STOPPED + 'sys.exit(1)')
         with self.assertRaisesRegex(RuntimeError, 'journal ended with exit status 1'):
             settle_follower('journal', process, lambda _chunk: None)
 
