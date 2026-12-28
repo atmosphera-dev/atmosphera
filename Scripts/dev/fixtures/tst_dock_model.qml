@@ -230,95 +230,201 @@ TestCase {
     compare(list[1].row, null);
   }
 
-  function test_drag_range_is_the_own_group() {
-    const list = ["launcher", "app", "app", "divider", "app"].map(kind => ({
-      kind: kind
+  // "L" is the launcher, "|" the divider, a capital a kept app and a small letter
+  // another running one.
+  function row(text) {
+    return text.split("").map(id => ({
+      id: id,
+      kind: id === "L" ? "launcher" : id === "|" ? "divider" : "app",
+      row: id === "L" || id === "|" ? null : {
+                                        type: id === id.toLowerCase() ? "running" : id < "D" ? "pinned" : "pinned-running"
+                                      }
     }));
-    for (const [index, first, last] of [[1, 1, 2], [2, 1, 2], [4, 4, 4]])
-      compare(Dock.dragRange(list, index), {
-                first: first,
-                last: last
-              });
   }
 
-  function test_window_title() {
+    function test_drag_range() {
+    for (const [text, index, first, last] of [["LAB|c", 1, 1, 2], ["LAB|c", 2, 1, 2], ["LAB|c", 4, 1, 4], ["A|bcL", 2, 0, 3], ["abcL", 1, 0, 2], ["ABL", 0, 0, 1]])
+    compare(Dock.dragRange(row(text), index), {
+    first: first,
+    last: last
+  }, text + " from " + index);
+  }
+
+    function test_drop_action() {
+    const text = "LAE|bc";
+    for (const [from, to, action] of [[1, 2, "move"], [2, 1, "move"], [1, 1, ""], [4, 5, "move"], [5, 4, "move"], [4, 4, ""], [4, 1, "keep"], [4, 2, "keep"], [4, 3, "keep"], [5, 3, "keep"], [0, 1, ""], [3, 1, ""], [4, -1, ""], [-1, 2, ""]])
+    compare(Dock.dropAction(row(text), from, to, false), action, from + " to " + to);
+    // Out of the dock only a kept app does something, wherever along it that is
+    for (const [from, action] of [[1, "remove"], [2, "remove"], [4, ""], [0, ""], [3, ""]]) {
+    for (const to of [from, 1, 5])
+    compare(Dock.dropAction(row(text), from, to, true), action, from + " away at " + to);
+  }
+    // One mixed row has nothing to drop to keep
+    compare(Dock.dropAction(row("abC"), 0, 2, false), "move");
+  }
+
+    // As text again, "-" for what takes no room.
+    function preview(text, from, to, action, keepGap) {
+    return Dock.dragPreview(row(text), from, to, action, keepGap).map(entry => entry.kind === "closed" ? "-" : entry.id).join("");
+  }
+
+    function test_drag_preview() {
+    for (const [text, from, to, action, expected] of [["LAB|c", 1, 1, "", "LAB|c"], ["LAB|c", 1, 2, "move", "LBA|c"], ["LAB|cd", 4, 2, "keep", "LAcB|d"], ["LAB|cd", 4, 3, "keep", "LABc|d"],
+    // The last one of a group takes the divider with it
+    ["LAB|c", 4, 3, "keep", "LABc-"], ["LAB|c", 1, 1, "remove", "L-B|c"], ["LA|c", 1, 1, "remove", "L--c"], ["A|cL", 0, 0, "remove", "--cL"], ["ABL", 1, 1, "remove", "A-L"], ["A|b", 2, 0, "", "A|b"]])
+    compare(preview(text, from, to, action), expected, text + " " + action + " " + from + " to " + to);
+    // Where the icon has no other place its gap stays, under the pointer
+    for (const [text, from, to, expected] of [["LAB|c", 1, 1, "LAB|c"], ["LAB|c", 1, 2, "LBA|c"], ["LA|c", 1, 1, "LA|c"]])
+    compare(preview(text, from, to, "remove", true), expected, text + " kept open from " + from + " to " + to);
+    const list = row("A|b");
+    compare(Dock.dragPreview(list, 0, 0, "remove").map(entry => entry.id), ["A", "|", "b"]);
+    compare(list.map(entry => entry.kind), ["app", "divider", "app"]);
+  }
+
+    function starting(counts) {
+    return Object.keys(counts).map(appId => ({
+    appId: appId,
+    windows: counts[appId]
+  }));
+  }
+
+    function test_still_starting() {
+    // Apps with their windows at the start, windows open now, apps left
+    for (const [apps, open, left] of [[
+    {
+    a: 0,
+    b: 0
+  },
+    {},
+    {
+    a: 0,
+    b: 0
+  }
+    ], [
+    {
+    a: 0,
+    b: 0
+  },
+    {
+    b: 1,
+    other: 3
+  },
+    {
+    a: 0
+  }
+    ],
+    // It ran already, somewhere else
+    [
+    {
+    a: 2
+  },
+    {
+    a: 2
+  },
+    {
+    a: 2
+  }
+    ], [
+    {
+    a: 2
+  },
+    {
+    a: 3
+  },
+    {}
+    ],
+    // One of those closes before the new one opens
+    [
+    {
+    a: 2
+  },
+    {
+    a: 1
+  },
+    {
+    a: 1
+  }
+    ]])
+    compare(Dock.stillStarting(starting(apps), appId => open[appId] ?? 0), starting(left), JSON.stringify([apps, open]));
+  }
+
+    function test_window_title() {
     const first = windowOf("app", "First"), second = windowOf("app", "Second");
     const row = {
-      appId: "app",
-      name: "App",
-      toplevels: [first, second]
-    };
+    appId: "app",
+    name: "App",
+    toplevels: [first, second]
+  };
     compare(Dock.windowTitle(row, [second]), "Second");
     for (const title of ["", "  ", "Loading..."]) {
-      second.title = title;
-      compare(Dock.windowTitle(row, [second]), "App");
-    }
+    second.title = title;
+    compare(Dock.windowTitle(row, [second]), "App");
+  }
     compare(Dock.windowTitle({
-                               appId: "app",
-                               toplevels: []
-                             }, []), "app");
+    appId: "app",
+    toplevels: []
+  }, []), "app");
   }
 
-  function test_indicator_style() {
+    function test_indicator_style() {
     for (const [windows, active, style, showInactive, expected] of [[0, false, "dots", true, ""], [1, false, "dots", false, ""], [1, false, "dots", true, "single"], [1, true, "number", false, "single"], [2, false, "dots", false, "dots"], [2, false, "number", false, "number"], [2, false, "single", false, ""], [2, false, "single", true, "single"], [2, true,
-                                                                                                                                                                                                                                                                                                                                                             "single", false,
-                                                                                                                                                                                                                                                                                                                                                             "single"]])
-      compare(Dock.indicatorStyle(windows, active, style, showInactive), expected, [windows, active, style, showInactive].join(" "));
+    "single", false, "single"]])
+    compare(Dock.indicatorStyle(windows, active, style, showInactive), expected, [windows, active, style, showInactive].join(" "));
   }
 
-  function test_visible_dots() {
+    function test_visible_dots() {
     for (const [count, focused, first, shown, before, after] of [[3, 1, 0, 3, false, false], [8, 0, 0, 5, false, true], [8, 4, 2, 5, true, true], [8, 7, 3, 5, true, false], [8, -1, 0, 5, false, true]])
-      compare(Dock.visibleDots(count, focused, 5), {
-                first: first,
-                count: shown,
-                before: before,
-                after: after
-              });
+    compare(Dock.visibleDots(count, focused, 5), {
+    first: first,
+    count: shown,
+    before: before,
+    after: after
+  });
   }
 
-  function test_launcher_widget() {
+    function test_launcher_widget() {
     const launcher = {
-      id: "Launcher",
-      icon: "rocket"
-    };
+    id: "Launcher",
+    icon: "rocket"
+  };
     const found = Dock.launcherWidget({
-                                        left: [
-                                          {
-                                            id: "Clock"
-                                          }
-                                        ],
-                                        right: [
-                                          {
-                                            id: "Tray"
-                                          },
-                                          launcher]
-                                      });
+    left: [
+    {
+    id: "Clock"
+  }
+    ],
+    right: [
+    {
+    id: "Tray"
+  },
+    launcher]
+  });
     compare([found.section, found.index, found.settings.icon], ["right", 1, "rocket"]);
     for (const none of [null,
-                        {}
-         ])
-      compare(Dock.launcherWidget(none).index, -1);
+    {}
+    ])
+    compare(Dock.launcherWidget(none).index, -1);
   }
 
-  function test_launcher_look() {
+    function test_launcher_look() {
     const bar = {
-      icon: "rocket",
-      iconColor: "secondary",
-      useDistroLogo: true
-    };
+    icon: "rocket",
+    iconColor: "secondary",
+    useDistroLogo: true
+  };
     const look = (dock, widget, defaults) => {
-      const found = Dock.launcherLook(dock, widget, defaults);
-      return [found.icon, found.color, found.distroLogo];
-    };
+    const found = Dock.launcherLook(dock, widget, defaults);
+    return [found.icon, found.color, found.distroLogo];
+  };
     compare(look({
-                   launcherIcon: "star",
-                   launcherIconColor: "none",
-                   launcherUseDistroLogo: false
-                 }, bar), ["star", "none", false]);
+    launcherIcon: "star",
+    launcherIconColor: "none",
+    launcherUseDistroLogo: false
+  }, bar), ["star", "none", false]);
     compare(look({
-                   launcherIcon: ""
-                 }, bar), ["rocket", "secondary", true]);
+    launcherIcon: ""
+  }, bar), ["rocket", "secondary", true]);
     compare(look({}, {}, bar), ["rocket", "secondary", true]);
     compare(look({}, {}), ["search", "none", false]);
   }
-}
+  }

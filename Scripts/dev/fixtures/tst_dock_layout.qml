@@ -357,6 +357,57 @@ TestCase {
     }
   }
 
+  function test_closed_entries_take_no_room() {
+    const rest = Layout.restLayout(["app", "closed", "divider", "closed"], 50);
+    compare(rest.cells.map(cell => [cell.start, cell.length]), [[0, 60], [60, 0], [60, 20], [80, 0]]);
+    compare(rest.length, 80);
+    const shown = Layout.magnify(rest, 30, 1.6, 1, 50);
+    compare([shown.cells[1].length, shown.cells[3].length], [0, 0]);
+    near(shown.cells[2].start, shown.cells[0].start + shown.cells[0].length, "the next cell");
+  }
+
+  // Whatever the peak, a dragged icon fits whole beyond the background, and a
+  // magnified one can bounce.
+  function test_icon_reach() {
+    for (const size of [16, 23, 36, 47, 60]) {
+      for (const peak of [1, 1.6, 2.5]) {
+        const reach = Layout.iconReach(size, peak), message = "size " + size + " peak " + peak;
+        const held = Layout.heldStart(1e4, 0.5, size, reach);
+        verify(held - size * 0.05 >= Layout.thickness(size) - epsilon, message + ", covered by the dock");
+        verify(held + size * 1.05 <= reach + epsilon, message + ", cut off");
+        const room = reach - Layout.edgePadding(size) - size * peak;
+        near(Layout.bounceHeight(size, room), size / 2, message + ", bounce");
+      }
+    }
+    compare(Layout.bounceHeight(36, 9), 9);
+    compare(Layout.bounceHeight(36, -3), 0);
+  }
+
+  function test_fits_outside() {
+    for (const [room, fits] of [[-9, false], [0, false], [54.9, false], [55.1, true], [300, true]])
+      compare(Layout.fitsOutside(50, room), fits, "room " + room);
+    // A surface made for the dock always has that room.
+    for (const size of [16, 23, 36, 47, 60])
+      verify(Layout.fitsOutside(size, Layout.iconReach(size, 1) - Layout.thickness(size)), "size " + size);
+  }
+
+  function test_held_icon_stays_under_the_pointer_and_inside() {
+    // Taken at a quarter of its length; a margin of 2 leaves room for its scale.
+    for (const [pointer, start] of [[100, 90], [12, 2], [11, 2], [-500, 2], [168, 158], [169, 158], [900, 158]])
+      near(Layout.heldStart(pointer, 0.25, 40, 200), start, "pointer " + pointer);
+  }
+
+  function test_edge_distance() {
+    for (const [position, distance] of [["bottom", 170], ["top", 30], ["left", 20], ["right", 280]])
+      compare(Layout.edgeDistance(position, 300, 200, 20, 30), distance, position);
+  }
+
+  function test_is_away() {
+    // A dock from 100 to 300, 54 deep, icons of 36
+    for (const [along, distance, away] of [[200, 20, false], [200, 90, false], [200, 90.5, true], [200, -900, false], [64, 20, false], [63, 20, true], [336, 20, false], [337, 20, true], [63, 91, true]])
+      compare(Layout.isAway(along, distance, 100, 200, 54, 36), away, along + " " + distance);
+  }
+
   function test_dock_length() {
     compare(Layout.dockLength(["app", "divider", "app"], 50, 6), 152);
     compare(Layout.dockLength([], 50, 6), 12);

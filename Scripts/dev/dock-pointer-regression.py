@@ -39,12 +39,21 @@ DOCK = dict(enabled=True, displayMode='always_visible', dockType='floating', pos
 ICON, FLOATING_GAP = 36, 13
 # Its icon is in no theme
 NO_ICON = 'dock-test-bare'
+# Opens its window when the test says so
+SLOW, SLOW_COLOR = 'dock-test-slow', (20, 190, 190)
 POSITIONS = ('bottom', 'top', 'left', 'right')
 
 PROBE = r'''
   property var testSeen: []
   property var testEvents: []
   onHiddenChanged: testEvents = testEvents.concat([hidden ? "hidden" : "shown"])
+  property int testPinWrites: 0
+  Connections {
+    target: Settings.data.dock
+    function onPinnedAppsChanged() {
+      root.testPinWrites++;
+    }
+  }
   function testSerial(item) {
     if (testSeen.indexOf(item) < 0)
       testSeen = testSeen.concat([item]);
@@ -62,20 +71,31 @@ PROBE = r'''
   }
   IpcHandler {
     target: "dockTest"
+    function owner(): var {
+      return root.isAttachedMode ? Array.from(root.getStaticDockPanel().data).find(child => child?.launchApp) : controller;
+    }
+    function giveUp() {
+      owner().startingApps.forEach(owner().forgetStart);
+    }
     function state(): string {
       const attached = root.isAttachedMode, panel = root.getStaticDockPanel();
       const view = attached ? root.testFind(panel, item => item.hoverBand !== undefined) : root.dockView;
-      const owner = attached ? Array.from(panel.data).find(child => child?.launchApp) : controller;
-      const menu = owner.testMenu;
+      const menu = owner().testMenu;
       const result = {
         ready: Settings.isLoaded, hidden: root.hidden, loaded: root.dockLoaded, open: attached ? panel.isPanelOpen : root.dockLoaded,
         held: attached ? panel.held : root.held, events: root.testEvents, owned: DockGeometryService.revealRect(root.modelData.name),
-        zone: EdgeScrollService.activeZone?.edge ?? "", pins: Array.from(Settings.data.dock.pinnedApps),
+        zone: EdgeScrollService.activeZone?.edge ?? "", pins: Array.from(Settings.data.dock.pinnedApps), writes: root.testPinWrites,
         menu: menu.visible ? Array.from(menu.items).map(item => item.text ?? "") : null, view: null
       };
       if (!view)
         return JSON.stringify(result);
       const window = attached ? null : dockWindowLoader.item;
+      const area = root.testFind(view, item => item.objectName === "dockPointer");
+      result.pointer = {
+        inside: area.containsMouse, astray: view.astray, along: view.pointer, distance: view.pointerDistance, amount: view.amount,
+        region: [window?.inputRect ?? null, view.hoverBand], strip: stripLoader.item?.revealRect ?? null, shown: root.shownRect,
+        surface: window ? [window.width, window.height, window.visible] : null, position: view.position, barDepth: root.barDepth
+      };
       // Where the surface starts on the screen
       const along = window && root.exclusive ? (view.vertical ? window.screenRect.y - view.restRect.y : window.screenRect.x - view.restRect.x) : 0;
       const across = window ? root.barDepth - (window.overlap ? 1 : 0) : 0;
@@ -93,14 +113,14 @@ PROBE = r'''
         icons: view.entries.map(entry => {
           const item = view.itemFor(entry);
           const mark = root.testFind(item, child => child.dotSize !== undefined);
-          return {id: entry.id, kind: entry.kind, app: item.appId, serial: root.testSerial(item), rect: whole(item.children[0]),
+          return {id: entry.id, kind: entry.kind, app: item.appId, serial: root.testSerial(item), rect: whole(item.children[0]), jump: item.children[0].jump, opacity: item.children[0].opacity,
                   mark: mark.style ? {style: mark.style, rect: whole(mark), windows: mark.windowCount, focused: mark.focusedIndex} : null};
         }).filter(icon => icon.kind !== "divider"),
-        ratio: view.pixelRatio, kinds: view.kinds, back: placed(view, back.x, back.y, back.width, back.height),
+        ratio: view.pixelRatio, kinds: view.kinds, drawnKinds: view.drawnKinds, area: whole(view), starting: view.startingApps, back: placed(view, back.x, back.y, back.width, back.height),
         at: (view.vertical ? placed(view, 0, view.pointer, 0, 0)[1] : placed(view, view.pointer, 0, 0, 0)[0]),
         hovered: view.hovered, icon: view.hoveredItem?.appId ?? "", amount: view.amount, dragging: view.dragging,
         label: label.visible ? {text: label.text, rect: whole(label)} : null,
-        tip: attached ? (panel.panelFeedback.tip?.visible ? view.hoveredText : "") : ""
+        tip: attached ? (panel.panelFeedback.tip?.visible ? panel.panelFeedback.tip.text : "") : ""
       };
       return JSON.stringify(result);
     }
@@ -147,7 +167,7 @@ with open(sys.argv[1], 'ab', buffering=0) as log:
 class Session:
     def __init__(self, shell, work):
         self.work, self.children, self.pointer, self.passed_cases = work, [], None, []
-        self.started, self.clicks = work / 'started.log', work / 'clicks.log'
+        self.started, self.clicks, self.may_open = work / 'started.log', work / 'clicks.log', work / 'may-open'
         self.process = subprocess.Popen(['qs', '-p', shell, '--no-color'], env=without_shell_overrides())
         wait_for(self.ready, 'shell IPC readiness', 60)
         self.pointer = subprocess.Popen([work / 'pointer-build/pointer'], stdin=subprocess.PIPE,
@@ -213,16 +233,22 @@ class Session:
         self.button(0, code)
 
     def until(self, accept, description):
-        """The first state that accept() takes; its last look is kept when none does."""
+        """The first state that accept() takes."""
         def look():
             self.last = self.state()
             return accept(self.last)
-        try:
-            wait_for(look, description)
-        except AssertionError:
-            (self.work / 'last-state.json').write_text(json.dumps(self.last, indent=1))
-            raise
+        wait_for(look, description)
         return self.last
+
+    def keep_evidence(self):
+        """What a failed step leaves: the dock's state, and what niri has on the screen."""
+        run(['grim', self.work / 'failure.png'])
+        found = dict(last=getattr(self, 'last', None), now=self.state(), layers=self.niri('layers'), windows=self.niri('windows'))
+        (self.work / 'failure-state.json').write_text(json.dumps(found, indent=1))
+        # Another one takes the pointer wherever its surfaces are above the dock
+        shells = Counter(layer['namespace'] for layer in found['layers'])[f'atmosphera-background-{self.output}']
+        if shells > 1:
+            print(f'NOTE {shells} shells are on this screen, which spoils the run', flush=True)
 
     def rest(self):
         """Pointer away from every edge and nothing moving any more."""
@@ -239,9 +265,9 @@ class Session:
             return same_as_before and accept(state)
         return self.until(same, 'the dock coming to rest')
 
-    def configure(self, position='bottom', general=None, bar=None, **dock):
+    def configure(self, position='bottom', general=None, bar=None, ui=None, **dock):
         bar = dict(dict(barType='simple', position='bottom' if position == 'top' else 'top'), **(bar or {}))
-        self.ipc('configure', json.dumps(dict(dock=dict(DOCK, position=position, **dock), general=general or {}, bar=bar)))
+        self.ipc('configure', json.dumps(dict(dock=dict(DOCK, position=position, **dock), general=general or {}, bar=bar, ui=ui or {})))
         return self.rest()
 
     def hover(self, app, y=None):
@@ -270,6 +296,20 @@ class Session:
         except AssertionError:
             raise AssertionError(('drawn', self.last_extents, 'expected', [icon['rect'] for icon in icons]))
 
+    def held_whole(self, icon, app):
+        """The screen shows all of an icon that is held away from the dock."""
+        color = COLORS[APPS.index(app)]
+        x, y, width, height = icon['rect']
+
+        def whole():
+            # The bar shows the active window's icon as well
+            self.last_extent = self.shot('held').extent(color, (x - ICON, y - ICON, x + width + ICON, y + height + ICON))
+            return near(self.last_extent, icon['rect'], 2)
+        try:
+            wait_for(whole, 'the held icon being drawn')
+        except AssertionError:
+            raise AssertionError(('drawn', self.last_extent, 'expected', icon['rect']))
+
     def spawn(self, app, *command):
         log = (self.work / f'{app}.log').open('a')
         known = {window['id'] for window in self.niri('windows')}
@@ -290,6 +330,8 @@ class Session:
         act()
         wait_for(lambda: len(self.starts()) > len(before), f'{app} starting')
         assert self.starts() == before + [app], (before, self.starts())
+        # These apps never open a window
+        self.ipc('giveUp')
 
     def passed(self, name):
         self.passed_cases.append(name)
@@ -323,10 +365,16 @@ class Picture:
     def __init__(self, picture):
         self.channels = picture.split()
 
-    def extent(self, color):
-        """x, y, width and height of what has exactly this color."""
+    def extent(self, color, within=None):
+        """x, y, width and height of what has exactly this color, on the screen or a part of it."""
         matching = [channel.point([255 * (value == wanted) for value in range(256)]) for channel, wanted in zip(self.channels, color)]
-        box = ImageChops.multiply(ImageChops.multiply(matching[0], matching[1]), matching[2]).getbbox()
+        found = ImageChops.multiply(ImageChops.multiply(matching[0], matching[1]), matching[2])
+        if within:
+            part = Image.new('L', found.size)
+            box = [max(0, round(place)) for place in within]
+            part.paste(found.crop(box), box[:2])
+            found = part
+        box = found.getbbox()
         return [box[0], box[1], box[2] - box[0], box[3] - box[1]] if box else [0, 0, 0, 0]
 
     def empty(self, rect):
@@ -450,16 +498,212 @@ def dragging(session, position):
         session.move(*axis.point(axis.start(icon_of(session.resting, app)) + ICON / 2, distance))
     wanted = APPS[1:4] + APPS[:1] + APPS[4:]
 
-    def drawn(state):
-        return [icon['app'] for icon in sorted(state['view']['icons'], key=lambda icon: axis.start(icon['rect']))]
-    held = session.still(lambda state: state['view']['dragging'] and drawn(state) == wanted)
+    held = session.still(lambda state: state['view']['dragging'] and order(axis, state) == wanted)
     assert held['pins'] == APPS and held['view']['amount'] == 0, held['pins']
     starts = session.starts()
     session.button(0)
-    dropped = session.still(lambda state: state['pins'] == wanted and drawn(state) == wanted and not state['view']['dragging'])
+    dropped = session.still(lambda state: state['pins'] == wanted and order(axis, state) == wanted and not state['view']['dragging'])
     assert dropped['view']['icon'] == APPS[0], 'the label names another icon than the one under the pointer'
     assert session.starts() == starts, 'the release also clicked'
     session.rest()
+
+
+def order(axis, state):
+    """The apps from left to right or from top to bottom, as they are drawn."""
+    return [icon['app'] for icon in sorted(state['view']['icons'], key=lambda icon: axis.start(icon['rect']))]
+
+
+def inside_area(state, icon):
+    x, y, width, height = icon['rect']
+    left, top, whole_width, whole_height = state['view']['area']
+    return x >= left - .02 and y >= top - .02 and x + width <= left + whole_width + .02 and y + height <= top + whole_height + .02
+
+
+class Drag:
+    """One icon held by the pointer. Places are those of the resting dock."""
+
+    def __init__(self, session, axis, app, resting=None):
+        self.session, self.axis, self.app = session, axis, app
+        self.resting = resting or session.rest()
+        self.back = self.resting['view']['back']
+        self.writes = self.resting['writes']
+        session.move(*center(icon_of(self.resting, app)))
+        session.button(1)
+
+    def over(self, app):
+        self.session.move(*center(icon_of(self.resting, app)))
+
+    def out(self, sizes=2.0, app=None):
+        """Away from the screen edge, past the background, over its own place or another's."""
+        axis = self.axis
+        along = axis.start(icon_of(self.resting, app or self.app)) + ICON / 2
+        self.session.move(*axis.point(along, axis.distance(self.back) + axis.depth(self.back) + sizes * ICON))
+
+    def held(self, accept=lambda state: True):
+        state = self.session.still(lambda now: now['view']['dragging'] and accept(now))
+        assert state['pins'] == self.resting['pins'] and state['writes'] == self.writes, 'written before the release'
+        return state, next(icon for icon in state['view']['icons'] if icon['app'] == self.app)
+
+    def release(self, pins):
+        starts = self.session.starts()
+        self.session.button(0)
+        state = self.session.still(lambda now: now['pins'] == pins and not now['view']['dragging'])
+        assert state['writes'] - self.writes == (pins != self.resting['pins']), (state['writes'], self.writes)
+        assert self.session.starts() == starts, 'the release also clicked'
+        assert all(icon['opacity'] == 1 for icon in state['view']['icons']), state['view']['icons']
+        return state
+
+
+def keeping_and_removing(session, position):
+    axis = Along(session, position)
+    kept, others = APPS[:3], APPS[3:]
+    windows = [session.spawn(app) for app in others]
+    state = session.configure(position, pinnedApps=kept, groupApps=True)
+    assert order(axis, state) == APPS and state['view']['kinds'] == ['app'] * 3 + ['divider'] + ['app'] * 2, state['view']['kinds']
+    serials = {icon['app']: icon['serial'] for icon in state['view']['icons']}
+
+    # A running app dropped among the kept ones is kept there
+    drag = Drag(session, axis, APPS[4])
+    drag.over(APPS[1])
+    wanted = [APPS[0], APPS[4], APPS[1], APPS[2], APPS[3]]
+    state, icon = drag.held(lambda now: order(axis, now) == wanted)
+    assert state['view']['label'] is None and icon['opacity'] == 1 and state['view']['drawnKinds'] == ['app'] * 4 + ['divider', 'app'], state['view']
+    state = drag.release(wanted[:4])
+    assert order(axis, state) == wanted and state['view']['kinds'] == ['app'] * 4 + ['divider', 'app'], state['view']['kinds']
+    assert state['view']['icon'] == APPS[4], 'the icon under the pointer has no name after the drop'
+
+    # Out and back again changes nothing
+    drag = Drag(session, axis, APPS[1])
+    drag.out()
+    state, icon = drag.held(lambda now: now['view']['label'])
+    check_removal(axis, state, icon)
+    assert state['view']['drawnKinds'] == ['app', 'app', 'closed', 'app', 'divider', 'app'], state['view']['drawnKinds']
+    assert axis.length(state['view']['back']) < axis.length(drag.back) - ICON, 'the gap is still open'
+    drag.over(APPS[1])
+    state, icon = drag.held(lambda now: now['view']['back'] == drag.back)
+    assert state['view']['label'] is None and icon['opacity'] == 1, (state['view']['label'], icon)
+    state = drag.release(wanted[:4])
+    assert order(axis, state) == wanted
+    state = session.still(lambda now: now['view']['amount'] == 1)
+    assert state['view']['label']['text'] == 'Dock Test 1', state['view']['label']
+    assert session.rest()['view']['back'] == drag.back
+
+    # A running app dropped outside leaves the kept ones and stays after the divider
+    drag = Drag(session, axis, APPS[4])
+    drag.out()
+    check_removal(axis, *drag.held(lambda now: now['view']['label']))
+    state = drag.release(kept)
+    assert state['view']['kinds'] == ['app'] * 3 + ['divider'] + ['app'] * 2 and order(axis, state)[:3] == kept, state['view']
+    assert not state['view']['hovered'] and state['view']['label'] is None and state['view']['amount'] == 0, state['view']
+    assert {icon['app']: icon['serial'] for icon in state['view']['icons']} == serials, 'an icon was rebuilt'
+
+    # One that isn't kept has nothing to lose there
+    before = order(axis, state)
+    drag = Drag(session, axis, APPS[3])
+    drag.out()
+    state, icon = drag.held()
+    assert state['view']['label'] is None and icon['opacity'] == 1 and state['view']['back'] == drag.back, state['view']
+    session.held_whole(icon, APPS[3])
+    assert order(axis, drag.release(kept)) == before
+
+    # Past the dock's end is outside too, and an app that isn't running is gone
+    drag = Drag(session, axis, APPS[0])
+    session.move(*axis.point(axis.start(drag.back) - ICON * 1.5, axis.distance(drag.back) + 20))
+    check_removal(axis, *drag.held(lambda now: now['view']['label']), outside=False)
+    state = drag.release(kept[1:])
+    assert order(axis, state) == [app for app in before if app != APPS[0]], order(axis, state)
+
+    # What is left still starts, and reorders after the divider without being kept
+    session.resting = session.rest()
+    session.expect_start(APPS[2], lambda: session.click(*center(icon_of(session.resting, APPS[2]))))
+    last = order(axis, session.rest())[-2:]
+    drag = Drag(session, axis, last[1])
+    drag.over(last[0])
+    drag.held(lambda now: order(axis, now)[-2:] == last[::-1])
+    assert order(axis, drag.release(kept[1:]))[-2:] == last[::-1]
+    for window in windows:
+        session.close(window)
+    session.configure()
+
+
+def check_removal(axis, state, icon, outside=True):
+    """The icon is whole, faded and beyond the dock, with the label beside it."""
+    view = state['view']
+    assert view['label']['text'] == 'Remove from Dock' and icon['opacity'] == .5, (view['label'], icon)
+    assert inside_area(state, icon) and inside_area(state, view['label']), (view['area'], icon, view['label'])
+    assert axis.distance(view['label']['rect']) >= axis.distance(icon['rect']) + axis.depth(icon['rect']), (icon, view['label'])
+    if outside:
+        assert axis.distance(icon['rect']) >= axis.distance(view['back']) + axis.depth(view['back']), (icon, view['back'])
+
+
+def staying_whole(session, position):
+    """However little the dock needs for itself, an icon dragged far out isn't cut off."""
+    axis = Along(session, position)
+    window = session.spawn(APPS[4])
+    session.configure(position, ui=dict(tooltipsEnabled=False), magnification=False, pinnedApps=APPS[:4])
+    for app in (APPS[1], APPS[4]):
+        drag = Drag(session, axis, app)
+        drag.out(6)
+        state, icon = drag.held()
+        assert state['view']['label'] is None and inside_area(state, icon), (state['view']['area'], icon)
+        assert axis.distance(icon['rect']) >= axis.distance(drag.back) + axis.depth(drag.back), (icon, drag.back)
+        if app == APPS[4]:
+            session.held_whole(icon, app)
+        # Towards the screen edge it stops as well, and that is still the dock
+        session.move(*axis.point(axis.start(icon_of(drag.resting, app)) + ICON / 2, 0))
+        state, icon = drag.held(lambda now: near(now['view']['back'], drag.back))
+        assert inside_area(state, icon) and icon['opacity'] == 1, (state['view']['area'], icon)
+        drag.over(app)
+        drag.release(APPS[:4])
+    session.close(window)
+    session.configure(ui=dict(tooltipsEnabled=True))
+
+
+def starting(session, position):
+    """An app bounces, without its name, from the click until its own window is there, and is started once."""
+    axis = Along(session, position)
+    session.may_open.unlink(missing_ok=True)
+    session.resting = resting = session.configure(position, pinnedApps=[SLOW] + APPS[1:3], groupApps=True)
+    session.hover(SLOW)
+    starts = session.starts()
+
+    def icon(state):
+        return next(found for found in state['view']['icons'] if found['app'] == SLOW)
+
+    def bouncing():
+        """Down and up again."""
+        low = session.until(lambda state: icon(state)['jump'] < .3, 'the fall')
+        return low, session.until(lambda state: icon(state)['jump'] > .8, 'the next jump')
+    session.click(*center(icon_of(resting, SLOW)))
+    session.click(*center(icon_of(resting, SLOW)))
+    low, high = bouncing()
+    assert high['view']['starting'] == [SLOW] and low['view']['label'] is None and high['view']['label'] is None, (low['view'], high['view'])
+    assert high['view']['icon'] == SLOW and inside_area(high, icon(high)), icon(high)
+    session.point_at(APPS[1])
+    session.until(lambda state: state['view']['label'] and state['view']['label']['text'] == 'Dock Test 1', "the neighbour's name")
+    # Another window doesn't stop it, nor does the pointer leaving
+    other = session.spawn('dock-test-other')
+    bouncing()
+    session.close(other)
+    session.move(session.width / 2, session.height / 2)
+    session.until(lambda state: state['view']['amount'] == 0, 'the pointer leaving')
+    low, high = bouncing()
+    risen = axis.distance(icon(high)['rect']) - axis.distance(icon_of(resting, SLOW))
+    assert ICON * .3 < risen <= ICON * .5 + .02, risen
+    assert session.starts() == starts + [SLOW], (starts, session.starts())
+    session.point_at(SLOW)
+    session.until(lambda state: state['view']['icon'] == SLOW and state['view']['amount'] == 1, 'the pointer on the bouncing icon')
+    assert bouncing()[1]['view']['label'] is None
+    known = {window['id'] for window in session.niri('windows')}
+    session.may_open.touch()
+    state = session.still(lambda now: now['view']['starting'] == [] and now['view']['label'])
+    assert state['view']['label']['text'] == 'Slow App' and icon(state)['jump'] == 0, (state['view']['label'], icon(state))
+    state = session.rest()
+    assert icon(state)['jump'] == 0 and icon(state)['rect'] == icon_of(resting, SLOW) and icon(state)['mark']['windows'] == 1, icon(state)
+    opened = [window for window in session.niri('windows') if window['id'] not in known]
+    assert [window['app_id'] for window in opened] == [SLOW], opened
+    session.close(opened[0]['id'])
+    session.configure()
 
 
 def click_through(session, window):
@@ -776,6 +1020,56 @@ def attached(session):
     session.until(lambda now: now['menu'], 'the menu')
     session.move(session.width / 2, 200)
     session.until(lambda now: not now['open'] and now['menu'] is None, 'the panel closing by itself')
+
+    # Keeping, removing and starting, inside the panel
+    axis = Along(session, 'bottom')
+    session.may_open.unlink(missing_ok=True)
+    window = session.spawn(APPS[4])
+    kept = [SLOW] + APPS[1:3]
+    session.ipc('configure', json.dumps(dict(dock=dict(DOCK, dockType='attached', pinnedApps=kept))))
+    reveal()
+    drag = Drag(session, axis, APPS[4], session.still())
+    drag.over(APPS[1])
+    wanted = [SLOW, APPS[4], APPS[1], APPS[2]]
+    state, icon = drag.held(lambda now: order(axis, now) == wanted)
+    assert state['view']['drawnKinds'] == ['app'] * 4 + ['closed'] and inside_area(state, icon), state['view']
+    drag.release(wanted)
+    size = session.view()['area']
+    drag = Drag(session, axis, APPS[4], session.still())
+    drag.out()
+    state, icon = drag.held(lambda now: now['view']['tip'] == 'Remove from Dock')
+    assert icon['opacity'] == .5 and inside_area(state, icon) and state['view']['area'] == size and state['open'], (icon, state['view'])
+
+    # There is no room for it outside, so its gap stays open and follows the pointer
+    def clear_of_others(state, icon):
+        start, end = axis.start(icon['rect']), axis.start(icon['rect']) + axis.length(icon['rect'])
+        return all(axis.start(other['rect']) >= end or axis.start(other['rect']) + axis.length(other['rect']) <= start
+                   for other in state['view']['icons'] if other['app'] != icon['app'])
+    assert order(axis, state) == wanted and clear_of_others(state, icon), state['view']
+    drag.out(app=APPS[1])
+    state, icon = drag.held(lambda now: order(axis, now) == [SLOW, APPS[1], APPS[4], APPS[2]])
+    assert state['view']['tip'] == 'Remove from Dock' and icon['opacity'] == .5 and clear_of_others(state, icon), state['view']
+    drag.over(APPS[4])
+    state, icon = drag.held(lambda now: now['view']['tip'] == '' and next(other for other in now['view']['icons'] if other['app'] == APPS[4])['opacity'] == 1)
+    drag.out()
+    drag.held(lambda now: now['view']['tip'] == 'Remove from Dock')
+    state = drag.release(kept)
+    assert order(axis, state) == kept + [APPS[4]] and state['view']['kinds'][3] == 'divider' and state['view']['tip'] == '', state['view']
+    session.click(*center(icon_of(state, SLOW)))
+    state = session.until(lambda now: now['view']['icons'][0]['jump'] > .8, 'the bounce in the panel')
+    assert inside_area(state, state['view']['icons'][0]), (state['view']['area'], state['view']['icons'][0])
+    session.point_at(APPS[1])
+    session.until(lambda now: now['view']['tip'] == 'Dock Test 1', "the neighbour's tooltip")
+    session.point_at(SLOW)
+    state = session.until(lambda now: now['view']['icon'] == SLOW and now['view']['icons'][0]['jump'] > .8 and now['view']['tip'] == '', 'the bounce without a tooltip')
+    assert state['view']['starting'] == [SLOW], state['view']['starting']
+    known = {other['id'] for other in session.niri('windows')}
+    session.may_open.touch()
+    session.until(lambda now: now['view']['starting'] == [] and now['view']['icons'][0]['jump'] == 0 and now['view']['tip'], 'the icon coming to rest under its tooltip')
+    for other in session.niri('windows'):
+        if other['id'] not in known:
+            session.close(other['id'])
+    session.close(window)
     session.configure()
 
 
@@ -792,6 +1086,13 @@ def inside(shell, work):
             session.passed(f'{position}: the last pixel at the edge magnifies and clicks')
             dragging(session, position)
             session.passed(f'{position}: a drag reorders')
+            staying_whole(session, position)
+            session.passed(f'{position}: an icon dragged away stays whole, without labels and magnification too')
+        for position in ('bottom', 'left'):
+            keeping_and_removing(session, position)
+            session.passed(f'{position}: a drag keeps a running app, removes a kept one, and out and back cancels')
+            starting(session, position)
+            session.passed(f'{position}: a started app bounces until its own window opens, and is started once')
         window = session.spawn('dock-test-window', sys.executable, '-c', CLICKS, session.clicks)
         session.action('maximize-column')
         wait_for(session.clicks.exists, 'the window listening')
@@ -823,7 +1124,7 @@ def inside(shell, work):
             session.passed(name)
         print('DOCK_POINTER: PASS', flush=True)
     except AssertionError:
-        run(['grim', work / 'failure.png'])
+        session.keep_evidence()
         raise
     finally:
         session.stop()
@@ -838,9 +1139,16 @@ def write_apps(work, data):
     program = work / 'start'
     program.write_text(f'#!/bin/sh\necho "$1" >> "{work}/started.log"\n')
     program.chmod(0o755)
-    for number, (app, color) in enumerate(zip(APPS, COLORS)):
+    for app, color in [*zip(APPS, COLORS), (SLOW, SLOW_COLOR)]:
         (icons / f'{app}.svg').write_text('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">'
                                           f'<rect width="64" height="64" fill="rgb{color}"/></svg>')
+    slow = work / 'start-slowly'
+    slow.write_text(f'#!/bin/sh\n"{program}" {SLOW}\nwhile [ ! -e "{work}/may-open" ] && [ -e "{work}/shell" ]; do sleep .05; done\n'
+                    f'exec foot --app-id={SLOW} sleep 900\n')
+    slow.chmod(0o755)
+    (applications / f'{SLOW}.desktop').write_text('[Desktop Entry]\nType=Application\nName=Slow App\n'
+                                                  f'Exec="{slow}"\nIcon={SLOW}\n')
+    for number, app in enumerate(APPS):
         (applications / f'{app}.desktop').write_text(f'[Desktop Entry]\nType=Application\nName=Dock Test {number}\n'
                                                      f'Exec="{program}" {app}\nIcon={app}\n')
     (applications / f'{NO_ICON}.desktop').write_text('[Desktop Entry]\nType=Application\nName=No Icon\n'
@@ -903,7 +1211,7 @@ def main():
         errors['the stand-in flashed for ' + ', '.join(sorted(stand_ins & set(APPS)))] += 1
     receipt = dict(passed='DOCK_POINTER: PASS' in text and not errors, qml_errors=errors, stand_ins=sorted(stand_ins))
     write_receipt(work, receipt, execution)
-    print('\n'.join(line for line in text.splitlines() if line.startswith(('PASS ', 'DOCK_POINTER', 'AssertionError'))))
+    print('\n'.join(line for line in text.splitlines() if line.startswith(('PASS ', 'NOTE ', 'DOCK_POINTER', 'AssertionError'))))
     for line, count in errors.items():
         print(f'ERROR {count}x {line}')
     if not receipt['passed']:

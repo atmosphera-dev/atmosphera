@@ -125,6 +125,27 @@ TestCase {
     compare(Identity.togglePin(["foo"], "", resolver()), ["foo"]);
   }
 
+    function test_keep_at() {
+    const pins = ["foo", "not-installed", "bar"];
+    compare(Identity.keepAt(pins, "zen", 0, resolver()), ["zen-browser-bin", "foo", "not-installed", "bar"]);
+    compare(Identity.keepAt(pins, "zen", 2, resolver()), ["foo", "not-installed", "zen-browser-bin", "bar"]);
+    compare(Identity.keepAt(pins, "zen", 3, resolver()), ["foo", "not-installed", "bar", "zen-browser-bin"]);
+    // A pin it has already moves, in both directions, under its stored name
+    compare(Identity.keepAt(["zen", "foo", "bar"], "zen-browser-bin", 2, resolver()), ["foo", "zen", "bar"]);
+    compare(Identity.keepAt(["foo", "bar", "zen"], "zen-browser-bin", 1, resolver()), ["foo", "zen", "bar"]);
+    compare(Identity.keepAt(["foo"], "", 0, resolver()), ["foo"]);
+    compare(Identity.keepAt(null, "foo", 0, resolver()), ["foo"]);
+  }
+
+    function test_remove_pin() {
+    const pins = ["foo", "zen", "not-installed", "zen-browser-bin"];
+    compare(Identity.removePin(pins, "zen-browser-bin", resolver()), ["foo", "not-installed"]);
+    compare(Identity.removePin(pins, "Not-Installed.desktop", resolver()), ["foo", "zen", "zen-browser-bin"]);
+    compare(Identity.removePin(pins, "", resolver()), pins);
+    compare(Identity.removePin(null, "foo", resolver()), []);
+    compare(pins.length, 4);
+  }
+
     function test_order_keeps_every_pin_once() {
     const rows = [
     {

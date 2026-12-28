@@ -17,6 +17,8 @@ Item {
   property var activeWindow: null
   property var recentWindows: []
   property var launcherLook: null
+  // IDs of the apps that have been started and have no window yet.
+  property var startingApps: []
 
   property string position: "bottom"
   property int wantedIconSize: 36
@@ -37,12 +39,20 @@ Item {
   signal activated(var entry, int button, Item item)
   signal menuRequested(var entry, Item item)
   signal backgroundPressed
-  // `entry` was dragged to the place `target` has.
+  // `entry` was dragged to the place `target` has. Keeping is for an app dropped
+  // among the kept ones; the divider as its target is the place after them.
   signal moveRequested(var entry, var target)
+  signal keepRequested(var entry, var target)
+  // `entry` was dragged out of the dock.
+  signal removeRequested(var entry)
 
-  readonly property bool hovered: area.containsMouse
+  readonly property bool hovered: area.containsMouse && !astray
   readonly property bool dragging: dragId !== ""
   readonly property DockItem hoveredItem: hovered && !dragging && !still ? itemFor(entries[pointedIndex]) : null
+  readonly property DockItem namedItem: hoveredItem?.nameable ? hoveredItem : null
+  // The dragged app's icon while releasing it would remove the app.
+  readonly property DockItem removedItem: dragAction === "remove" ? itemFor(entries[dragFrom]) : null
+  readonly property string removalText: I18n.tr("actions.remove-from-dock")
 
   readonly property bool vertical: DockLayout.isVertical(position)
   readonly property int padding: Style.marginS
@@ -50,9 +60,9 @@ Item {
   readonly property var kinds: entries.map(entry => entry.kind)
   readonly property int iconSize: DockLayout.fitIconSize(wantedIconSize, kinds, maximumLength, peak, padding)
   readonly property int thickness: DockLayout.thickness(iconSize)
-  // How far a magnified icon and its name reach from the screen edge at most,
-  // whatever the dock shows.
-  readonly property real depth: edgeGap + Math.max(DockLayout.thickness(wantedIconSize), DockLayout.edgePadding(wantedIconSize) + Math.ceil(wantedIconSize * peak)) + (inlineLabel ? Style.marginS + (vertical ? label.maximumWidth : label.implicitHeight) : 0)
+  // How far icons and a name reach from the screen edge at most, whatever the
+  // dock shows.
+  readonly property real depth: edgeGap + DockLayout.iconReach(wantedIconSize, peak) + (inlineLabel ? Style.marginS + (vertical ? label.maximumWidth : label.implicitHeight) : 0)
   // The dock alone, for a host that is sized by it.
   readonly property int restLength: DockLayout.dockLength(kinds, iconSize, padding)
 
@@ -61,18 +71,26 @@ Item {
   readonly property rect restRect: edgeRect(restStart - padding, restLength, 0, edgeGap + thickness)
   // Where the hovered icon and its neighbours reach past the background.
   readonly property rect hoverBand: {
-    const band = hovered && amount > 0 ? DockLayout.hoverBand(rest, shown, cursor, iconSize) : null;
+    // Not `shown`, which can still have the previous entries when `rest` changes
+    const band = hovered && !dragging && amount > 0 ? DockLayout.hoverBand(rest, DockLayout.magnify(rest, cursor, peak, amount, iconSize), cursor, iconSize) : null;
     return band ? edgeRect(restStart + band.start, band.length, edgeGap, DockLayout.edgePadding(iconSize) + band.height) : Qt.rect(0, 0, 0, 0);
   }
 
   // Positions along the dock are kept relative to the middle of the free span, so
   // they slide when the dock changes and not when its area does.
-  readonly property real center: (startInset + (vertical ? height : width) - endInset) / 2
+  readonly property real center: (startInset + extent - endInset) / 2
   readonly property var rest: DockLayout.restLayout(kinds, iconSize)
   readonly property real restStart: Math.round(center - rest.length / 2)
-  readonly property var shown: DockLayout.magnify(rest, cursor, peak, amount, iconSize)
+  // The row as drawn: during a drag, what releasing the icon would make of it.
+  readonly property var drawnEntries: dragging ? DockModel.dragPreview(entries, dragFrom, dropTo, dragAction, !fitsOutside) : entries
+  readonly property var drawnKinds: drawnEntries.map(entry => entry.kind)
+  readonly property var drawn: DockLayout.restLayout(drawnKinds, iconSize)
+  readonly property real drawnStart: Math.round(center - drawn.length / 2)
+  readonly property var shown: DockLayout.magnify(drawn, pointer - drawnStart, peak, amount, iconSize)
 
+  // The pointer's place along the dock, and its distance from the screen edge.
   property real pointer: 0
+  property real pointerDistance: 0
   readonly property real cursor: pointer - restStart
   // -1 beside the row, where only the background is.
   readonly property int pointedIndex: cursor >= 0 && cursor < rest.length ? DockLayout.cellAt(rest, cursor) : -1
@@ -86,20 +104,21 @@ Item {
   }
   readonly property bool resting: amount === 0
 
-  property real backgroundOffset: settled(restStart + shown.start - padding)
+  property real backgroundOffset: settled(drawnStart + shown.start - padding)
   Behavior on backgroundOffset {
     enabled: root.resting
     Slide {}
   }
-  property real backgroundLength: resting ? restLength : shown.length + 2 * padding
+  property real backgroundLength: resting ? DockLayout.dockLength(drawnKinds, iconSize, padding) : shown.length + 2 * padding
   Behavior on backgroundLength {
     enabled: root.resting
     Slide {}
   }
 
-  // The entry being dragged, and where along its icon it was taken.
+  // The entry being dragged, and where on its icon it was taken, in icon sizes.
   property string dragId: ""
-  property real grabFraction: 0
+  property real grab: 0
+  property real grabDistance: 0
   readonly property int dragFrom: dragging ? indexOf(dragId) : -1
   readonly property int dropTo: {
     if (dragFrom < 0)
@@ -107,12 +126,16 @@ Item {
     const range = DockModel.dragRange(entries, dragFrom);
     return DockLayout.dropIndex(rest, cursor, range.first, range.last);
   }
-  // As drawn: the others already make room for the dragged entry.
-  readonly property var order: dragFrom < 0 ? entries : DockModel.moveRow(entries, dragFrom, dropTo)
+  readonly property bool fitsOutside: DockLayout.fitsOutside(iconSize, surfaceDepth - label.room - edgeGap - thickness)
+  readonly property bool away: dragging && DockLayout.isAway(pointer, pointerDistance, restStart - padding, restLength, edgeGap + thickness, iconSize)
+  readonly property string dragAction: dragging ? DockModel.dropAction(entries, dragFrom, dropTo, away) : ""
   onEntriesChanged: {
     if (dragging && indexOf(dragId) < 0)
-      dragId = "";
+      endDrag();
   }
+  // A drag ended beside the dock. The compositor says only later that the pointer
+  // is no longer here; until then nothing under it is hovered.
+  property bool astray: false
 
   implicitWidth: vertical ? thickness : restLength
   implicitHeight: vertical ? restLength : thickness
@@ -121,6 +144,10 @@ Item {
     duration: Style.animationFast
     easing.type: Easing.OutQuad
   }
+
+  // This area along the dock, and away from the screen edge.
+  readonly property real extent: vertical ? height : width
+  readonly property real surfaceDepth: vertical ? width : height
 
   function edgeRect(start: real, length: real, distance: real, depth: real): rect {
     const place = DockLayout.edgeRect(position, width, height, start, length, distance, depth);
@@ -144,25 +171,40 @@ Item {
 
   function track(mouse: var): void {
     pointer = vertical ? mouse.y : mouse.x;
+    pointerDistance = DockLayout.edgeDistance(position, width, height, mouse.x, mouse.y);
+    astray = astray && besideDock();
+  }
+
+  function besideDock(): bool {
+    return DockLayout.isAway(pointer, pointerDistance, restStart - padding, restLength, edgeGap + thickness, 0);
   }
 
   function indexOf(id: string): int {
     return entries.findIndex(entry => entry.id === id);
   }
 
-  function startDrag(id: string, pressedAt: real): void {
-    const place = itemFor(entries[indexOf(id)]).place;
-    const start = vertical ? place.y : place.x, length = vertical ? place.height : place.width;
-    grabFraction = Math.max(0, Math.min(1, (pressedAt - start) / length));
+  function startDrag(id: string, pressedAt: real, pressedDistance: real): void {
+    const item = itemFor(entries[indexOf(id)]);
+    grab = (pressedAt - center - item.offset) / item.shownSize;
+    grabDistance = (pressedDistance - edgeGap - item.edgePadding) / item.shownSize;
     dragId = id;
   }
 
-  // Ends the drag before the order changes: both show the same row.
-  function drop(): void {
-    const entry = entries[dragFrom], target = entries[dropTo];
+  function endDrag(): void {
     dragId = "";
-    if (entry && target && entry !== target)
+    astray = besideDock();
+  }
+
+  // Ends the drag before the entries change: both show the same row.
+  function drop(): void {
+    const entry = entries[dragFrom], target = entries[dropTo], action = dragAction;
+    endDrag();
+    if (action === "move")
       moveRequested(entry, target);
+    else if (action === "keep")
+      keepRequested(entry, target);
+    else if (action === "remove")
+      removeRequested(entry);
   }
 
   Rectangle {
@@ -187,30 +229,30 @@ Item {
       id: item
       required property string modelData
       required property int index
-      readonly property int slot: root.order.findIndex(candidate => candidate.id === modelData)
+      readonly property int slot: root.drawnEntries.findIndex(candidate => candidate.id === modelData)
       // Null while the row changes and only one of the layouts has the entry.
       readonly property var cell: {
-        const rest = root.rest.cells[slot], shown = root.shown.cells[slot];
+        const rest = root.drawn.cells[slot], shown = root.shown.cells[slot];
         return rest && shown ? {
                                  start: shown.start,
                                  length: shown.length,
-                                 scale: shown.length / rest.length
+                                 scale: rest.length > 0 ? shown.length / rest.length : 1
                                } : null;
       }
       readonly property real targetLength: !cell ? root.iconSize : isDivider ? cell.length : cell.scale * root.iconSize
       property real shownLength: targetLength
-      property real offset: lifted ? heldOffset() : cell ? root.settled(root.restStart + cell.start + (cell.length - targetLength) / 2) : 0
-      readonly property rect place: root.edgeRect(root.center + offset, shownLength, root.edgeGap, root.thickness)
-
-      // Under the pointer where it was taken, but never past the dock's ends.
-      function heldOffset(): real {
-        const start = root.pointer - root.grabFraction * root.iconSize;
-        const first = root.restStart, last = root.restStart + root.rest.length - root.iconSize;
-        return Math.max(first, Math.min(last, start)) - root.center;
-      }
+      // A dragged icon stays under the pointer where it was taken, inside this area
+      // and clear of the room for the name.
+      property real offset: lifted ? DockLayout.heldStart(root.pointer, root.grab, shownLength, root.extent) - root.center : cell ? root.settled(root.drawnStart + cell.start + (cell.length - targetLength) / 2) : 0
+      raise: lifted ? DockLayout.heldStart(root.pointerDistance, root.grabDistance, shownLength, root.surfaceDepth - label.room) - root.edgeGap - edgePadding : 0
+      readonly property rect place: root.edgeRect(root.center + offset, shownLength, root.edgeGap + raise, root.thickness)
 
       Behavior on offset {
         enabled: root.resting && !item.lifted
+        Slide {}
+      }
+      Behavior on raise {
+        enabled: !item.lifted
         Slide {}
       }
       Behavior on shownLength {
@@ -232,6 +274,9 @@ Item {
       shownSize: shownLength
       highlighted: root.hoveredItem === item
       lifted: root.dragId === modelData
+      leaving: root.removedItem === item
+      starting: isApp && root.startingApps.includes(appId)
+      headroom: root.surfaceDepth - root.edgeGap - raise
       activeWindow: root.activeWindow
       recentWindows: root.recentWindows
       launcherLook: root.launcherLook
@@ -241,15 +286,17 @@ Item {
 
   DockLabel {
     id: label
-    readonly property DockItem target: root.inlineLabel && root.hoveredItem?.name ? root.hoveredItem : null
-    readonly property real reach: root.vertical ? root.height : root.width
+    readonly property DockItem target: root.inlineLabel ? root.removedItem ?? root.namedItem : null
     readonly property real length: root.vertical ? height : width
+    // What it takes beyond an icon
+    readonly property real room: root.inlineLabel ? Style.marginS + (root.vertical ? width : height) : 0
     readonly property real middle: target ? root.center + target.offset + target.shownSize / 2 : 0
-    readonly property rect place: root.edgeRect(Math.max(0, Math.min(reach - length, middle - length / 2)), length, root.edgeGap + Math.max(root.thickness, DockLayout.edgePadding(root.iconSize) + (target?.shownSize ?? 0)) + Style.marginS, root.vertical ? width : height)
+    readonly property rect place: root.edgeRect(Math.max(0, Math.min(root.extent - length, middle - length / 2)), length, root.edgeGap + Math.max(root.thickness, target?.farSide ?? 0) + Style.marginS, root.vertical ? width : height)
     x: Math.round(place.x)
     y: Math.round(place.y)
     visible: target !== null
-    text: target?.name ?? ""
+    // For the whole drag, so the room for it doesn't change on the way out
+    text: root.dragging ? root.removalText : target?.name ?? ""
   }
 
   MouseArea {
@@ -257,6 +304,7 @@ Item {
     objectName: "dockPointer"
     property string pressedId: ""
     property real pressedAt: 0
+    property real pressedDistance: 0
     // Set once a press has done its work, so its release doesn't click as well.
     property bool spent: false
 
@@ -265,30 +313,38 @@ Item {
     acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
     cursorShape: root.pointedIndex >= 0 && root.kinds[root.pointedIndex] !== "divider" ? Qt.PointingHandCursor : Qt.ArrowCursor
 
-    onEntered: root.track({
-                            x: mouseX,
-                            y: mouseY
-                          })
+    onEntered: {
+      root.astray = false;
+      root.track({
+                   x: mouseX,
+                   y: mouseY
+                 });
+    }
     onPressed: mouse => {
       root.track(mouse);
       pressedId = root.entries[root.pointedIndex]?.id ?? "";
       pressedAt = root.pointer;
+      pressedDistance = root.pointerDistance;
       spent = false;
     }
     onPositionChanged: mouse => {
       root.track(mouse);
-      if (!(pressedButtons & Qt.LeftButton) || spent || Math.abs(root.pointer - pressedAt) < Application.styleHints.startDragDistance)
+      const travelled = Math.max(Math.abs(root.pointer - pressedAt), Math.abs(root.pointerDistance - pressedDistance));
+      if (!(pressedButtons & Qt.LeftButton) || spent || travelled < Application.styleHints.startDragDistance)
         return;
       if (root.kinds[root.indexOf(pressedId)] === "app") {
         spent = true;
-        root.startDrag(pressedId, pressedAt);
+        root.startDrag(pressedId, pressedAt, pressedDistance);
       }
     }
     onReleased: {
       if (root.dragging)
         root.drop();
     }
-    onCanceled: root.dragId = ""
+    onCanceled: {
+      if (root.dragging)
+        root.endDrag();
+    }
     onPressAndHold: {
       const entry = root.entries[root.indexOf(pressedId)];
       if (spent || !(pressedButtons & Qt.LeftButton) || !entry || entry.kind === "divider")

@@ -26,6 +26,10 @@ Scope {
   readonly property var _launcherWidget: DockModel.launcherWidget(screen ? Settings.getBarWidgetsForScreen(screen.name) : Settings.data.bar.widgets)
   readonly property var launcherLook: DockModel.launcherLook(Settings.data.dock, _launcherWidget.settings, BarWidgetRegistry.widgetMetadata["Launcher"])
 
+  // Apps started here that have no new window yet, as {appId, windows}.
+  property var starting: []
+  readonly property var startingApps: starting.map(app => app.appId)
+
   function update() {
     appModel.update();
   }
@@ -34,6 +38,15 @@ Scope {
   function move(entry, target) {
     const place = wanted => rows.findIndex(row => row.id === wanted.id);
     appModel.reorder(place(entry), place(target));
+  }
+
+  // Keeps a running app at the place another one, or the divider, has now.
+  function keep(entry, target) {
+    appModel.keep(entry.row, target.row);
+  }
+
+  function remove(entry) {
+    appModel.remove(entry.row);
   }
 
   function closeMenu() {
@@ -76,11 +89,44 @@ Scope {
   }
 
   function launchApp(appId) {
+    if (startingApps.includes(appId))
+      return;
     const app = ThemeIcons.findAppEntry(appId);
-    if (app)
+    if (app) {
+      starting = starting.concat([
+                                   {
+                                     appId: appId,
+                                     windows: appModel.countWindows(appId)
+                                   }
+                                 ]);
       LauncherActionService.launchApplication(app);
-    else
+    } else {
       Logger.w("Dock", `Could not find desktop entry for pinned app: ${appId}`);
+    }
+  }
+
+  // With every update of the windows
+  onRowsChanged: {
+    if (starting.length)
+      starting = DockModel.stillStarting(starting, appModel.countWindows);
+  }
+
+  function forgetStart(appId) {
+    starting = starting.filter(app => app.appId !== appId);
+  }
+
+  // An app may take longer, or never open a window.
+  Instantiator {
+    id: startTimers
+    model: ScriptModel {
+      values: root.startingApps
+    }
+    delegate: Timer {
+      required property string modelData
+      interval: 10000
+      running: true
+      onTriggered: root.forgetStart(modelData)
+    }
   }
 
   DockAppModel {

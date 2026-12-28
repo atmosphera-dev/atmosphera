@@ -99,6 +99,7 @@ SmartPanel {
       activeWindow: controller.activeWindow
       recentWindows: controller.recentWindows
       launcherLook: controller.launcherLook
+      startingApps: controller.startingApps
       position: root.dockPosition
       wantedIconSize: root.iconSize
       maximumLength: root.isVertical ? root.maxHeight : root.maxWidth
@@ -108,27 +109,33 @@ SmartPanel {
       onMenuRequested: (entry, item) => controller.openMenu(entry, item)
       onBackgroundPressed: controller.closeMenu()
       onMoveRequested: (entry, target) => controller.move(entry, target)
+      onKeepRequested: (entry, target) => controller.keep(entry, target)
+      onRemoveRequested: entry => controller.remove(entry)
       onDraggingChanged: root.dragging = dragging
 
-      // The panel's own tooltip names the hovered entry.
-      property DockItem namedItem: null
-      readonly property string hoveredText: tipText(hoveredItem)
+      // The panel's own tooltip names the hovered entry, or says that releasing
+      // the dragged one removes it.
+      property DockItem tippedItem: null
+      readonly property DockItem tipItem: removedItem ?? namedItem
+      readonly property string tipItemText: tipText(tipItem)
+      readonly property point removedPlace: Qt.point(removedItem?.x ?? 0, removedItem?.y ?? 0)
 
       function tipText(item: DockItem): string {
-        const text = item?.title ?? "";
+        const text = item && item === removedItem ? removalText : item?.title ?? "";
         return text.length > 40 ? text.substring(0, 37) + "..." : text;
       }
 
-      function nameHovered(): void {
-        if (namedItem)
-          root.panelFeedback.hideTooltip(namedItem, namedItem, {
+      function nameItem(): void {
+        if (tippedItem)
+          root.panelFeedback.hideTooltip(tippedItem, tippedItem, {
                                            immediate: controller.menuOpen
                                          });
-        // Not hoveredText, which may still be the previous entry's
-        const text = tipText(hoveredItem);
-        namedItem = text ? hoveredItem : null;
-        if (namedItem)
-          root.panelFeedback.showTooltip(namedItem, text, {
+        // Not tipItemText, which may still be the previous entry's
+        const text = tipText(tipItem);
+        tippedItem = text ? tipItem : null;
+        if (tippedItem)
+          root.panelFeedback.showTooltip(tippedItem, text, {
+                                           delayMs: removedItem ? 0 : Style.tooltipDelay,
                                            side: ({
                                                     left: "right",
                                                     right: "left",
@@ -138,18 +145,22 @@ SmartPanel {
                                          });
       }
 
-      onHoveredItemChanged: nameHovered()
-      onHoveredTextChanged: {
-        if (namedItem && namedItem === hoveredItem && hoveredText)
-          root.panelFeedback.updateTooltip(namedItem, hoveredText);
+      function updateName(): void {
+        if (tippedItem && tippedItem === tipItem && tipItemText)
+          root.panelFeedback.updateTooltip(tippedItem, tipItemText);
       }
+
+      onTipItemChanged: nameItem()
+      onTipItemTextChanged: updateName()
+      // Keeps the tooltip at the dragged icon
+      onRemovedPlaceChanged: updateName()
 
       // Tooltips are refused until the panel has opened, and the pointer can be on
       // an icon by then.
       Connections {
         target: root.panelFeedback
         function onCurrentChanged() {
-          dockView.nameHovered();
+          dockView.nameItem();
         }
       }
     }

@@ -42,9 +42,10 @@
     const view = host.view, magnified = view.peak > 1 && view.hovered && !view.dragging && !view.still;
     const inPlace = entry => {
       const icon = view.itemFor(entry), cell = icon?.cell;
-      if (icon?.lifted)
+      // A drag can leave the divider out of the row
+      if (icon?.lifted || !view.drawnEntries.some(drawn => drawn.id === entry.id))
         return true;
-      return !!cell && icon.shownLength === icon.targetLength && icon.offset === view.settled(view.restStart + cell.start + (cell.length - icon.targetLength) / 2) && icon.x >= 0 && icon.x + icon.width <= view.width;
+      return !!cell && icon.shownLength === icon.targetLength && icon.offset === view.settled(view.drawnStart + cell.start + (cell.length - icon.targetLength) / 2) && icon.x >= 0 && icon.x + icon.width <= view.width;
     };
     return host.slideOffset === (dock.hidden ? host.slideDistance : 0) && view.amount === (magnified ? 1 : 0) && view.entries.every(inPlace);
   }

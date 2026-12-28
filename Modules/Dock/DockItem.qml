@@ -19,9 +19,17 @@ Item {
   // The largest scale this icon will be shown at.
   property real peak: 1
   property real shownSize: iconSize
+  // How far it is held above its place in the dock.
+  property real raise: 0
   property real pixelRatio: 1
   property bool highlighted: false
   property bool lifted: false
+  // Faded, because its app is about to leave the dock.
+  property bool leaving: false
+  // Whether it bounces. Only the picture does; the item stays in its place.
+  property bool starting: false
+  // From this item's screen-edge side to the end of the area it may be drawn in.
+  property real headroom: 0
   property var activeWindow: null
   property var recentWindows: []
   property var launcherLook: null
@@ -40,8 +48,13 @@ Item {
   readonly property string name: isLauncher ? I18n.tr("actions.open-launcher") : isApp ? entry.row.name : ""
   readonly property string title: isApp ? DockModel.windowTitle(entry.row, recentWindows) : name
 
+  // Whether its name can be shown beside it: a bouncing icon needs that room.
+  readonly property bool nameable: name !== "" && !starting && holder.jump === 0
+
   readonly property bool vertical: DockLayout.isVertical(position)
   readonly property int edgePadding: DockLayout.edgePadding(iconSize)
+  // How far the icon, not bouncing, reaches from the background's screen-edge side.
+  readonly property real farSide: raise + edgePadding + shownSize * (lifted ? (1 + DockLayout.LIFTED) / 2 : 1)
 
   // Where something `length` x `depth` belongs: centered along the dock, at
   // `distance` from the screen-edge side.
@@ -55,15 +68,46 @@ Item {
   Accessible.description: title !== name ? title : ""
   Accessible.onPressAction: root.pressed()
 
+  // Always runs to the end of its fall, so the icon stops where it rests.
+  SequentialAnimation {
+    running: root.starting && !root.lifted && Style.animationNormal > 0
+    loops: Animation.Infinite
+    alwaysRunToEnd: true
+    NumberAnimation {
+      target: holder
+      property: "jump"
+      to: 1
+      duration: Style.animationNormal
+      easing.type: Easing.OutQuad
+    }
+    NumberAnimation {
+      target: holder
+      property: "jump"
+      to: 0
+      duration: Style.animationNormal
+      easing.type: Easing.InQuad
+    }
+  }
+
   Item {
     id: holder
-    readonly property rect place: root.placed(root.shownSize, root.edgePadding, root.shownSize)
+    // 0 on the ground, 1 at the top of a bounce
+    property real jump: 0
+    readonly property real room: root.headroom - root.edgePadding - root.shownSize * (1 + scale) / 2
+    readonly property rect place: root.placed(root.shownSize, root.edgePadding + (jump > 0 ? jump * DockLayout.bounceHeight(root.iconSize, room) : 0), root.shownSize)
     readonly property bool magnified: root.shownSize !== root.iconSize
-    x: magnified ? place.x : onPixel(root.x, place.x)
-    y: magnified ? place.y : onPixel(root.y, place.y)
+    x: magnified || jump > 0 ? place.x : onPixel(root.x, place.x)
+    y: magnified || jump > 0 ? place.y : onPixel(root.y, place.y)
     width: place.width
     height: place.height
     visible: !root.isDivider
+    opacity: root.leaving ? 0.5 : 1
+    Behavior on opacity {
+      NumberAnimation {
+        duration: Style.animationFast
+        easing.type: Easing.OutQuad
+      }
+    }
 
     // A resting icon is drawn pixel for pixel, at any scale of the screen.
     function onPixel(start: real, offset: real): real {
@@ -71,7 +115,7 @@ Item {
     }
 
     // Feedback where icons don't magnify, and for the icon being dragged
-    scale: root.lifted ? 1.1 : root.highlighted && root.peak === 1 ? 1.15 : 1.0
+    scale: root.lifted ? DockLayout.LIFTED : root.highlighted && root.peak === 1 ? 1.15 : 1.0
     Behavior on scale {
       NumberAnimation {
         duration: Style.animationNormal
@@ -128,6 +172,8 @@ Item {
     readonly property rect place: root.placed(length, Math.max(Style.borderM, Math.round((root.edgePadding - depth) / 2)), depth)
     x: Math.round(place.x)
     y: Math.round(place.y)
+    // It marks a place in the dock
+    visible: !root.lifted
     vertical: root.vertical
     iconSize: root.iconSize
     windowCount: root.toplevels.length
@@ -141,7 +187,7 @@ Item {
     y: Math.round(place.y)
     width: place.width
     height: place.height
-    visible: root.isDivider
+    visible: root.isDivider && root.shownSize > 0
     color: Qt.alpha(AtmoColor.mOutline, 0.7)
   }
 }

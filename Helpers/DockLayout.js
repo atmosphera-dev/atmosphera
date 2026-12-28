@@ -1,9 +1,9 @@
 .pragma library
 
 // Positions and sizes along a dock. 0 is where the resting row starts, and a
-// magnified row may start before it. A row's kind is "divider" or anything else,
-// which is an icon. A layout is {cells: [{start, length}], start, length}; its
-// cells touch.
+// magnified row may start before it. A row's kind is "divider", "closed" for an
+// entry without a place, or anything else, which is an icon. A layout is
+// {cells: [{start, length}], start, length}; its cells touch.
 
 // In icon sizes.
 const ICON_CELL = 1.2;
@@ -13,7 +13,14 @@ const REACH = 3 * ICON_CELL;
 
 const MIN_ICON_SIZE = 16;
 
+// The scale of an icon that is being dragged.
+const LIFTED = 1.1;
+// How high a starting app's icon jumps, in icon sizes.
+const BOUNCE = 0.5;
+
 function cellUnits(kind) {
+  if (kind === "closed")
+    return 0;
   return kind === "divider" ? DIVIDER_CELL : ICON_CELL;
 }
 
@@ -141,6 +148,49 @@ function thickness(iconSize) {
 
 function edgePadding(iconSize) {
   return Math.floor((thickness(iconSize) - iconSize) / 2);
+}
+
+// How far icons reach from the background's screen-edge side at most: magnified
+// and bouncing, or dragged out of the background.
+function iconReach(iconSize, peak) {
+  return Math.ceil(Math.max(thickness(iconSize) + iconSize * LIFTED, edgePadding(iconSize) + iconSize * (peak + BOUNCE)));
+}
+
+// Whether a dragged icon can be shown whole in the `room` beyond the background.
+function fitsOutside(iconSize, room) {
+  return room >= iconSize * LIFTED;
+}
+
+// How far an icon jumps when there is `room` beyond it.
+function bounceHeight(iconSize, room) {
+  return Math.max(0, Math.min(iconSize * BOUNCE, room));
+}
+
+// How far a point of a width x height area is from the dock's edge.
+function edgeDistance(position, width, height, x, y) {
+  switch (position) {
+  case "left":
+    return x;
+  case "right":
+    return width - x;
+  case "top":
+    return y;
+  default:
+    return height - y;
+  }
+}
+
+// Where a dragged icon starts in one direction. It was taken `grab` icon sizes
+// from its start, and all of it stays between 0 and `limit`.
+function heldStart(pointer, grab, size, limit) {
+  const margin = size * (LIFTED - 1) / 2;
+  return Math.max(margin, Math.min(limit - margin - size, pointer - grab * size));
+}
+
+// Whether a point is more than `margin` past the background's ends or its far
+// side. Towards the screen edge everything is the dock's.
+function isAway(along, distance, start, length, depth, margin) {
+  return distance > depth + margin || along < start - margin || along > start + length + margin;
 }
 
 // The whole dock's length at rest.

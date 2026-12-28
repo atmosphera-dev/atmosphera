@@ -27,6 +27,15 @@
   property var surfaceBrowser: null
   property var surfaceWindows: []
   property var surfaceIcon: null
+  property int surfaceLaunches: 0
+  property int surfacePinWrites: 0
+
+  Connections {
+    target: Settings.data.dock
+    function onPinnedAppsChanged() {
+      surfacePinWrites++;
+    }
+  }
 
   function floatingDock() {
     return surfaceDock.item?.item?.instances?.[0] ?? null;
@@ -107,6 +116,50 @@
 
   function dropIcon(index) {
     pointAt(index, (window, x, y) => pointer.mouseRelease(window, x, y, Qt.LeftButton, Qt.NoModifier, -1));
+  }
+
+  // Presses an icon and pulls it `sizes` icon sizes off the background, over the
+  // place of another one.
+  function dragOff(from, over, sizes) {
+    const view = dockView();
+    dragIcon(from, over);
+    pointAt(over, (window, x, y) => pointer.mouseMove(window, x, y - view.thickness / 2 - sizes * view.iconSize, -1, Qt.LeftButton, Qt.NoModifier));
+  }
+
+  function dropOff(over, sizes) {
+    const view = dockView();
+    pointAt(over, (window, x, y) => pointer.mouseRelease(window, x, y - view.thickness / 2 - sizes * view.iconSize, Qt.LeftButton, Qt.NoModifier, -1));
+  }
+
+  // Shows these kept apps and running ones, with nothing counted yet.
+  function lineUp(pins, windows) {
+    Settings.data.dock.pinnedApps = pins;
+    openWindows(...windows);
+    surfacePinWrites = 0;
+  }
+
+  function dockController() {
+    return Array.from(floatingDock().data).find(child => child?.launchApp);
+  }
+
+  // Which apps are starting, whether the first icon is off the ground, and
+  // whether anything would move it.
+  function startState() {
+    const icon = dockIcons()[0];
+    const bounce = Array.from(icon.resources).find(child => child.alwaysRunToEnd !== undefined);
+    return [Array.from(dockView().startingApps), _find(icon, item => item.jump !== undefined).jump > 0, bounce.running];
+  }
+
+  function startFirst(clicks) {
+    // An earlier start can still be waiting for its turn there
+    const waiting = LauncherActionService.pending.length;
+    for (let i = 0; i < clicks; i++)
+      clickIcon(0);
+    surfaceLaunches = LauncherActionService.pending.length - waiting;
+  }
+
+  function startTimer() {
+    return dockController().testStartTimers.objectAt(0);
   }
 
   function activeTitle() {
@@ -314,6 +367,167 @@
         act: () => Settings.data.dock.pinnedApps = ["two", "app", "other"],
         actual: dockIconApps,
         expected: ["two", "app", "other"]
+      },
+      {
+        name: "a running app held over the kept ones shows where it would be kept",
+        act: [() => lineUp(["one", "two"], ["app", "zen"]), () => dragIcon(3, 1)],
+        actual: () => [dockIconApps(), pins(), surfacePinWrites],
+        expected: [["one", "app", "two", "zen"], ["one", "two"], 0]
+      },
+      {
+        name: "dropping it there keeps it at that place, with one write",
+        act: () => dropIcon(1),
+        actual: () => [dockIconApps(), pins(), surfacePinWrites],
+        expected: [["one", "app", "two", "zen"], ["one", "app", "two"], 1]
+      },
+      {
+        name: "dropping the last running one on the divider keeps it last, under its desktop file name",
+        act: [() => dragIcon(4, 3), () => dropIcon(3)],
+        actual: () => [dockIconApps(), pins(), surfacePinWrites, dockView().kinds.includes("divider")],
+        expected: [["one", "app", "two", pin], ["one", "app", "two", pin], 2, false]
+      },
+      {
+        name: "a kept app off the dock is about to be removed, and nothing is written",
+        act: () => dragOff(1, 1, 1.5),
+        actual: () => [dockView().dragAction, dockView().removedItem?.appId, dockView().drawnKinds, surfacePinWrites],
+        expected: ["remove", "app", ["app", "closed", "app", "app"], 2]
+      },
+      {
+        name: "back over the dock it isn't",
+        act: () => pointAt(1, (window, x, y) => pointer.mouseMove(window, x, y, -1, Qt.LeftButton, Qt.NoModifier)),
+        actual: () => [dockView().dragAction, dockView().removedItem, dockView().drawnKinds],
+        expected: ["", null, ["app", "app", "app", "app"]]
+      },
+      {
+        name: "and dropping it there changes nothing",
+        act: () => dropIcon(1),
+        settle: 3,
+        actual: () => [dockIconApps(), surfacePinWrites, dockView().dragging],
+        expected: [["one", "app", "two", pin], 2, false]
+      },
+      {
+        name: "dropping a running app off the dock removes it with one write, and it stays after the divider",
+        act: [() => dragOff(1, 1, 1.5), () => dropOff(1, 1.5)],
+        actual: () => [dockIconApps(), pins(), surfacePinWrites, dockView().hovered],
+        expected: [["one", "two", pin, "app"], ["one", "two", pin], 3, false]
+      },
+      {
+        name: "one that isn't running is gone, and the others keep their order",
+        act: [() => dragOff(0, 2, 1.5), () => dropOff(2, 1.5)],
+        actual: () => [dockIconApps(), pins(), surfacePinWrites],
+        expected: [["two", pin, "app"], ["two", pin], 4]
+      },
+      {
+        name: "a running app that isn't kept returns from off the dock",
+        act: [() => dragOff(3, 0, 1.5), () => dropOff(0, 1.5)],
+        settle: 3,
+        actual: () => [dockIconApps(), pins(), surfacePinWrites, dockView().dragging],
+        expected: [["two", pin, "app"], ["two", pin], 4, false]
+      },
+      {
+        name: "an app that closes while it is dragged ends the drag",
+        act: () => {
+          dragIcon(3, 0);
+          showWindows([]);
+        },
+        actual: () => [dockView().dragging, dockIconApps()],
+        expected: [false, ["two", pin]]
+      },
+      {
+        name: "and its release writes nothing",
+        act: () => dropIcon(0),
+        settle: 3,
+        actual: () => [pins(), surfacePinWrites],
+        expected: [["two", pin], 4]
+      },
+      {
+        name: "a lost grab ends the drag as well",
+        act: [() => dragOff(0, 0, 1.5), () => {
+          _pointerArea(dockView()).canceled();
+          dropOff(0, 1.5);
+        }],
+        settle: 3,
+        actual: () => [dockView().dragging, dockView().removedItem, pins(), surfacePinWrites],
+        expected: [false, null, ["two", pin], 4]
+      },
+      {
+        name: "two clicks start an app once, and its icon bounces",
+        act: [() => lineUp([pin], []), () => startFirst(2)],
+        actual: () => [surfaceLaunches, startState()],
+        expected: [1, [[pin], true, true]]
+      },
+      {
+        name: "another app's window doesn't end the bounce",
+        act: () => openWindows("other"),
+        settle: 3,
+        actual: startState,
+        expected: [[pin], true, true]
+      },
+      {
+        name: "the app's own window does, on any output, and the icon comes to rest",
+        act: () => {
+          surfaceBrowser = newWindow("zen");
+          surfaceBrowser.screens = [surfaceOtherScreen];
+          showWindows(surfaceWindows.concat([surfaceBrowser]));
+        },
+        settle: 3,
+        actual: () => [dockIconApps(), startState()],
+        expected: [[pin, "other"], [[], false, false]]
+      },
+      {
+        name: "an app that runs on another output bounces when it is started here, whatever else opens",
+        act: () => {
+          startFirst(1);
+          showWindows(surfaceWindows.concat([newWindow("another")]));
+        },
+        settle: 3,
+        actual: () => [surfaceLaunches, startState()],
+        expected: [1, [[pin], true, true]]
+      },
+      {
+        name: "until one more window opens",
+        act: () => showWindows(surfaceWindows.concat([newWindow("zen")])),
+        actual: () => [startState(), dockIcons()[0].toplevels.length],
+        expected: [[[], false, false], 1]
+      },
+      {
+        name: "an app without a window is given up on",
+        act: [() => showWindows([]), () => {
+          startFirst(1);
+          surfaceIcon = startTimer().interval;
+          startTimer().triggered();
+        }],
+        actual: () => [surfaceIcon, surfaceLaunches, startState()],
+        expected: [10000, 1, [[], false, false]]
+      },
+      {
+        name: "and can be started again",
+        act: () => startFirst(1),
+        actual: () => [surfaceLaunches, startState(), startTimer().running],
+        expected: [1, [[pin], true, true], true]
+      },
+      {
+        name: "without animations nothing bounces",
+        act: [() => {
+          showWindows([newWindow("zen")]);
+          showWindows([]);
+          Settings.data.general.animationDisabled = true;
+        }, () => startFirst(1)],
+        settle: 10,
+        actual: () => [surfaceLaunches, startState()],
+        expected: [1, [[pin], false, false]]
+      },
+      {
+        name: "with animations again it does",
+        act: () => Settings.data.general.animationDisabled = false,
+        actual: startState,
+        expected: [[pin], true, true]
+      },
+      {
+        name: "and turning them off lets it finish its fall",
+        act: () => Settings.data.general.animationDisabled = true,
+        actual: startState,
+        expected: [[pin], false, false]
       }
     ];
   }

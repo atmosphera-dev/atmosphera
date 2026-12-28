@@ -456,6 +456,7 @@ Loader {
             activeWindow: controller.activeWindow
             recentWindows: controller.recentWindows
             launcherLook: controller.launcherLook
+            startingApps: controller.startingApps
             position: dockPosition
             wantedIconSize: iconSize
             maximumLength: isVertical ? maxHeight : maxWidth
@@ -468,6 +469,8 @@ Loader {
             onMenuRequested: (entry, item) => controller.openMenu(entry, item)
             onBackgroundPressed: controller.closeMenu()
             onMoveRequested: (entry, target) => controller.move(entry, target)
+            onKeepRequested: (entry, target) => controller.keep(entry, target)
+            onRemoveRequested: entry => controller.remove(entry)
 
             transform: Translate {
               x: dockWindow.slideX

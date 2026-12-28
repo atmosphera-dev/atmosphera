@@ -41,6 +41,8 @@ def prepare_dock(work, shell, env):
     names = [path.relative_to(shell) for folder in ("Modules/Dock", "Modules/Panels/Dock")
              for path in (shell / folder).glob("*.qml")]
     replace_name(shell, names, "ToplevelManager", "FixtureToplevels")
+    controller = shell / "Modules/Dock/DockController.qml"
+    controller.write_text(inject_probe(controller.read_text(), "  readonly property var testStartTimers: startTimers", root_id="root"))
     session = probe_owner_path(shell)
     text = session.read_text()
     assert text.count("          Dock {}\n") == 1, "the session's own dock"

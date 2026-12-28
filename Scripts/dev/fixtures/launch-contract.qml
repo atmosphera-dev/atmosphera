@@ -30,8 +30,10 @@ ShellRoot {
     return !!backend && (!route.startsWith("hyprland") || (backend.dispatchModeChecked && backend.useLuaDispatch === (route === "hyprland-lua")));
   }
   // Presses the app's icon the way assistive technology does, so the job goes
-  // through the view and the dock's controller.
+  // through the view and the dock's controller. The programs open no window, so
+  // the dock would take the previous job's app for one that is still starting.
   function pressDockIcon(appId) {
+    dockController.startingApps.forEach(dockController.forgetStart);
     const find = item => item.appId === appId && item.objectName === "dockItem" ? item : Array.from(item.children).map(find).find(found => found) ?? null;
     find(dock).pressed();
   }

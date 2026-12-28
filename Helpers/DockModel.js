@@ -160,14 +160,53 @@ function entries(rows, options) {
   return list;
 }
 
-// The slots an app can be dragged to: its own group.
+// The slots an app can be dragged to: its own group, and for a running app also
+// the kept ones before the divider, up to the divider's own slot.
 function dragRange(list, index) {
   let first = index, last = index;
   while (first > 0 && list[first - 1].kind === "app")
     first--;
   while (last < list.length - 1 && list[last + 1].kind === "app")
     last++;
+  if (list[first - 1]?.kind === "divider")
+    first = dragRange(list, first - 2).first;
   return {first: first, last: last};
+}
+
+// What releasing the app from slot `from` at slot `to` does: "move", "keep",
+// "remove" or "" for nothing. `away` is a release away from the dock.
+function dropAction(list, from, to, away) {
+  const row = list[from]?.row;
+  if (!row)
+    return "";
+  if (away)
+    return row.type === "running" ? "" : "remove";
+  if (to < 0 || to === from)
+    return "";
+  const divider = list.findIndex(entry => entry.kind === "divider");
+  return to <= divider && divider < from ? "keep" : "move";
+}
+
+// The entries as {id, kind}, the way that release would leave them. The kind is
+// "closed" for an app being removed and for a divider without apps on both sides.
+// With `keepGap` the app being removed has its gap until the release, for a dock
+// that can't show the icon anywhere else.
+function dragPreview(list, from, to, action, keepGap) {
+  const closing = action === "remove" && !keepGap;
+  const moved = action === "" || closing ? list : moveRow(list, from, to);
+  const row = moved.map(entry => ({id: entry.id, kind: closing && entry === list[from] ? "closed" : entry.kind}));
+  const open = row.filter(entry => entry.kind !== "closed");
+  const divider = open.findIndex(entry => entry.kind === "divider");
+  if (divider >= 0 && (open[divider - 1]?.kind !== "app" || open[divider + 1]?.kind !== "app"))
+    open[divider].kind = "closed";
+  return row;
+}
+
+// Starting apps are {appId, windows}: how many windows the app had, on every
+// output, when it was started. One more than that ends the start; one that closes
+// meanwhile doesn't hide the new one. `countWindows` answers for an app ID.
+function stillStarting(starting, countWindows) {
+  return starting.map(app => ({appId: app.appId, windows: app.windows, now: countWindows(app.appId)})).filter(app => app.now <= app.windows).map(app => ({appId: app.appId, windows: app.now}));
 }
 
 // The title of the window a row stands for, or the app's name while there is none.
