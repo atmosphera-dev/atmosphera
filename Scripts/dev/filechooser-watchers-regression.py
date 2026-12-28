@@ -24,7 +24,7 @@ class FileChooserWatches(unittest.TestCase):
         self.trace = self.root / 'strace.log'
 
     def wait_for(self, predicate, label):
-        deadline = time.monotonic() + 15
+        deadline = time.monotonic() + 60  # strace slows the shell's start down a lot
         while time.monotonic() < deadline and self.process.poll() is None:
             if predicate():
                 return
@@ -38,7 +38,8 @@ class FileChooserWatches(unittest.TestCase):
         return {}
 
     def scan_count(self):
-        return sum('execve("/usr/bin/python3"' in line and 'import datetime, json, os, pathlib' in line
+        # PATH decides where it is found, and the folders tried before that show up too.
+        return sum('/python3", ' in line and 'import datetime, json, os, pathlib' in line and 'ENOENT' not in line
                    for line in self.trace.read_text().splitlines())
 
     def mount_count(self):
@@ -53,10 +54,10 @@ class FileChooserWatches(unittest.TestCase):
         if self.process.poll() is not None:
             return
         result = subprocess.run(['qs', 'kill', '-p', self.probe], env=self.env,
-                                capture_output=True, timeout=5)
+                                capture_output=True, timeout=30)
         if result.returncode and self.process.poll() is None:
             self.process.terminate()
-        self.process.wait(timeout=8)
+        self.process.wait(timeout=30)
 
     def test_places_and_mount_invalidation(self):
         shell = self.root / 'shell'

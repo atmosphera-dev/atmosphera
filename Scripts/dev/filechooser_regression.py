@@ -118,8 +118,10 @@ class Run:
                 last = self.state()
                 if predicate(last):
                     return last
-            except (subprocess.CalledProcessError, json.JSONDecodeError):
-                pass
+            except subprocess.CalledProcessError as error:
+                last = (error.stdout + error.stderr).strip()
+            except json.JSONDecodeError as error:
+                last = error.doc
             time.sleep(.15)
         raise AssertionError("Timed out: " + json.dumps(last))
 
@@ -143,7 +145,7 @@ class Run:
         # The shared runner owns the private bus, with no activation directories.
         # Every frontend/backend below is an explicit child in that session.
         self.qs = self.launch(["timeout", "720", "qs", "-p", self.probe], "shell.log")
-        self.wait(lambda s: not s["requests"] and s["portalReady"])
+        self.wait(lambda s: not s["requests"] and s["portalReady"], 60)  # it loads the whole shell first
         self.launch(["timeout", "720", "busctl", "--address=" + self.env["DBUS_SESSION_BUS_ADDRESS"],
                      "--json=short", "monitor"], "wire.jsonl")
         pid = int(self.bus("GetConnectionUnixProcessID", "s", "org.freedesktop.impl.portal.desktop.atmosphera").split()[1])
