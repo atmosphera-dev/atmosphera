@@ -1077,6 +1077,7 @@ def run_unwritable_registry(ctx, prof):
     """Fixture 20: plugins.json can't be written, so the key map has to outlive the start."""
     res = []
     exp = build_settings_refs(ctx, prof)
+    settings = {p: p.read_bytes() for p in (prof / 'config/settings').glob('*.json')}
     path = prof / 'config/plugins.json'
     blocked = prof / 'blocked'
     blocked.mkdir()
@@ -1090,7 +1091,9 @@ def run_unwritable_registry(ctx, prof):
         blocked.chmod(0o755)
     check(res, 'start 1 ran the full %d s (exit 124)' % START_SECONDS, start1['rc'] == 124, 'exit %s' % start1['rc'])
     check(res, 'start 1 could not save plugins.json', path.read_bytes() == exp['input_plugins'], 'the fault did not hold')
-    check(res, 'start 1 saved the references', b'builtin:' not in (prof / 'config/settings/bar.json').read_bytes(), 'old keys')
+    changed = [p.name for p, data in settings.items() if b'builtin:' in data and b'builtin:' not in p.read_bytes()]
+    check(res, 'start 1 leaves the references', not changed, changed)
+    check(res, 'start 1 loads the plugins', common_log(ctx)[0] in start1['log'], 'not loaded')
     check(res, 'start 1 reports it', 'saving plugins.json failed' in start1['log'], 'not logged')
     check(res, 'start 1 keeps the old-to-new keys', pending_keys(ctx, prof) == moved_keys(ctx), pending_keys(ctx, prof))
     path.unlink()

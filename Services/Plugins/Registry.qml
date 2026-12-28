@@ -270,7 +270,7 @@ Singleton {
     return JSON.stringify(profile, null, 2) + "\n";
   }
 
-  // next runs once the write has ended, either way.
+  // next(error) runs once the write has ended; error is empty when it succeeded.
   function _writeRegistry(snapshot, next = null) {
     root._registryWriting = true;
     registryWriteFactory.createObject(root, {
@@ -300,7 +300,7 @@ Singleton {
       onSettled: error => {
         root._registryWritten(registryWrite.bytes, error);
         if (registryWrite.next)
-          registryWrite.next();
+          registryWrite.next(error);
         registryWrite.destroy();
       }
     }
@@ -830,7 +830,16 @@ Singleton {
           root.pluginSources = plan.sources;
           // Any shell that comes next, an older one too, has to find the keys
           // the folders have now, with their data and settings files.
-          root._writeRegistry(root._registrySnapshot(), () => root._finishV5(done));
+          root._writeRegistry(root._registrySnapshot(), function (error) {
+            if (!error) {
+              root._finishV5(done);
+              return;
+            }
+            // This session goes on with the new keys, as the folders have them.
+            Logger.e("PluginRegistry", "v5 migration: the new plugin keys are not saved; placements left unchanged, will retry next start");
+            root.save();
+            done();
+          });
         });
       });
     });
