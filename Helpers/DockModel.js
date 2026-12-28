@@ -50,14 +50,39 @@ function buildRows(windows, pins, pinnedStatic, resolveId, nameFor) {
   return rows;
 }
 
-function primaryWindow(toplevels, activeToplevel) {
-  if (activeToplevel && toplevels.includes(activeToplevel))
-    return activeToplevel;
-  return toplevels[0] || null;
+// Open windows in the order they were last used, the latest first.
+function noteActive(recency, toplevel, open) {
+  const earlier = (recency || []).filter(other => other !== toplevel && open.includes(other));
+  return toplevel ? [toplevel].concat(earlier) : earlier;
+}
+
+// The window used last, or the first one when none was used yet.
+function recentWindow(toplevels, recency) {
+  return (recency || []).find(toplevel => toplevels.includes(toplevel)) || toplevels[0] || null;
+}
+
+// What a click on the app shows: its last used window, or the one after the
+// active window when the app is already in front.
+function nextWindow(toplevels, active, recency) {
+  const current = toplevels.indexOf(active);
+  return current < 0 ? recentWindow(toplevels, recency) : toplevels[(current + 1) % toplevels.length];
+}
+
+// A number for each open window. It is never given to another window.
+function numberWindows(numbers, open) {
+  const next = {last: numbers?.last || 0, byWindow: new Map()};
+  for (const toplevel of open)
+    next.byWindow.set(toplevel, numbers?.byWindow.get(toplevel) || ++next.last);
+  return next;
+}
+
+// Names a row within one dock for as long as the app or window is shown.
+function rowId(row, grouped, windowId) {
+  return grouped || !row.toplevel ? "app:" + row.appId : "window:" + windowId(row.toplevel);
 }
 
 // One row per app, holding all of its windows.
-function groupRows(rows, activeToplevel) {
+function groupRows(rows, recency) {
   const groups = new Map();
   for (const row of rows) {
     const pinned = row.type !== "running";
@@ -70,7 +95,7 @@ function groupRows(rows, activeToplevel) {
     }
   }
   return Array.from(groups.values(), group => {
-    group.toplevel = primaryWindow(group.toplevels, activeToplevel);
+    group.toplevel = recentWindow(group.toplevels, recency);
     group.type = !group.toplevels.length ? "pinned" : group.isPinned ? "pinned-running" : "running";
     if (group.toplevel?.title?.trim())
       group.title = group.toplevel.title;
@@ -101,6 +126,14 @@ function sortRows(rows, order, grouped) {
   return sorted.concat(remaining);
 }
 
+// With pinnedStatic the kept apps come first, in the order of their pins.
+function orderSections(rows, pins, pinnedStatic) {
+  if (!pinnedStatic)
+    return rows;
+  const kept = rows.filter(row => row.type !== "running").sort((a, b) => pins.indexOf(a.appId) - pins.indexOf(b.appId));
+  return kept.concat(rows.filter(row => row.type === "running"));
+}
+
 // Known keys that are still shown keep their order; new ones go to the end.
 function reconcileOrder(order, rows, grouped) {
   const keys = new Set(rows.map(row => rowKey(row, grouped)));
@@ -113,16 +146,6 @@ function moveRow(rows, from, to) {
   const moved = rows.slice();
   moved.splice(to, 0, moved.splice(from, 1)[0]);
   return moved;
-}
-
-// Next-window positions of the groups that are still shown.
-function keepCycles(cycles, rows) {
-  const kept = {};
-  for (const row of rows) {
-    if (row.appId && cycles?.[row.appId] !== undefined)
-      kept[row.appId] = cycles[row.appId];
-  }
-  return kept;
 }
 
 function itemCount(rows, showLauncher) {

@@ -114,7 +114,6 @@ ShellRoot {
     property string dockPosition: "bottom"
     property int dragSourceIndex: -1
     property int dragTargetIndex: -1
-    property var groupCycleIndices: ({})
     property bool hidden: false
     property real iconSize: 48
     property bool isVertical: false
@@ -123,6 +122,7 @@ ShellRoot {
     property bool menuHovered: false
     property var modelData: Quickshell.screens[0]
     property bool peekHovered: false
+    property var recentWindows: []
     property var screen: Quickshell.screens[0]
     property Timer hideTimer: Timer {}
     property Timer showTimer: Timer {}
@@ -133,8 +133,6 @@ ShellRoot {
       return appId;
     }
     function reorderApps() {
-    }
-    function setGroupCycle() {
     }
     function updateDockApps() {
     }

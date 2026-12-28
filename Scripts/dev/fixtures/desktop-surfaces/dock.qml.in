@@ -14,6 +14,7 @@
       property var screens: []
       signal closed
       function activate() {
+        FixtureToplevels.activeToplevel = this;
       }
       function close() {
       }
@@ -24,6 +25,8 @@
     readonly property string name: "elsewhere"
   }
   property var surfaceBrowser: null
+  property var surfaceWindows: []
+  property var surfaceIcon: null
 
   function floatingDock() {
     return surfaceDock.item?.item?.instances?.[0] ?? null;
@@ -42,12 +45,71 @@
     return [floatingDock(), attachedDock()].map(dock => Array.from(dock.dockApps).map(row => [row.type, row.appId, Array.from(row.toplevels).length]));
   }
 
+  function newWindow(appId, title) {
+    return surfaceWindow.createObject(shellRoot, {
+                                        appId: appId,
+                                        title: title ?? appId,
+                                        screens: [surfaceScreen]
+                                      });
+  }
+
+  function showWindows(windows) {
+    surfaceWindows = windows;
+    FixtureToplevels.toplevels.values = windows;
+  }
+
   function openWindows(...appIds) {
-    FixtureToplevels.toplevels.values = appIds.map(appId => surfaceWindow.createObject(shellRoot, {
-                                                                                         appId: appId,
-                                                                                         screens: [surfaceScreen]
-                                                                                       }));
-    return FixtureToplevels.toplevels.values[0];
+    showWindows(appIds.map(appId => newWindow(appId)));
+    return surfaceWindows[0];
+  }
+
+  // The floating dock's icons in the order they are drawn.
+  function dockIcons() {
+    const found = [];
+    const collect = item => {
+      if (item.objectName === "dockAppButton")
+        found.push(item);
+      else
+        Array.from(item.children).forEach(collect);
+    };
+    Array.from(floatingDock().data).filter(child => child?.item?.slideDistance !== undefined).forEach(child => collect(child.item.contentItem));
+    return found.sort((a, b) => a.x - b.x);
+  }
+
+  function dockIconApps() {
+    return dockIcons().map(icon => icon.appId);
+  }
+
+  function clickIcon(index) {
+    _click(_find(dockIcons()[index], item => item.objectName === "appMouseArea"), Qt.LeftButton);
+  }
+
+  // Dragging goes through the window: the icon moves along with the pointer.
+  function pointAt(icon, act) {
+    const window = icon.Window.contentItem;
+    const point = icon.mapToItem(window, icon.width / 2, icon.height / 2);
+    act(window, point.x, point.y);
+  }
+
+  function dragIcon(from, to) {
+    const icons = dockIcons();
+    pointAt(icons[from], (window, x, y) => pointer.mousePress(window, x, y, Qt.LeftButton, Qt.NoModifier, -1));
+    for (const index of [from, to]) {
+      const reach = index === from ? Application.styleHints.startDragDistance + 1 : 0;
+      pointAt(icons[index], (window, x, y) => pointer.mouseMove(window, x + reach, y, -1, Qt.LeftButton, Qt.NoModifier));
+    }
+  }
+
+  function dropIcon(index) {
+    pointAt(dockIcons()[index], (window, x, y) => pointer.mouseRelease(window, x, y, Qt.LeftButton, Qt.NoModifier, -1));
+  }
+
+  function activeTitle() {
+    return FixtureToplevels.activeToplevel?.title ?? "";
+  }
+
+  function surfacesStill() {
+    return _dockStill(floatingDock());
   }
 
   function surfacesReady() {
@@ -125,21 +187,129 @@
         expected: [[["running", "app", 2]], [["running", "app", 2]]]
       },
       {
-        name: "each dock keeps its own place in the group until the group is gone",
-        act: () => floatingDock().setGroupCycle("app", 1),
-        actual: () => [floatingDock().groupCycleIndices, attachedDock().groupCycleIndices],
-        expected: [
-          {
-            app: 1
-          },
-          {}
-        ]
+        name: "a click on an app that is not in front shows its last used window",
+        act: [() => {
+          showWindows([newWindow("app", "first"), newWindow("app", "second"), newWindow("app", "third"), newWindow("other")]);
+          surfaceWindows[1].activate();
+          surfaceWindows[3].activate();
+        }, () => clickIcon(0)],
+        actual: activeTitle,
+        expected: "second"
       },
       {
-        name: "closing the group forgets it",
-        act: () => openWindows("other"),
-        actual: () => floatingDock().groupCycleIndices,
-        expected: {}
+        name: "a click on the app in front shows its next window",
+        act: () => clickIcon(0),
+        actual: activeTitle,
+        expected: "third"
+      },
+      {
+        name: "after the last window comes the first",
+        act: () => clickIcon(0),
+        actual: activeTitle,
+        expected: "first"
+      },
+      {
+        name: "closing the last used window leaves the one used before it",
+        act: [() => {
+          surfaceWindows[3].activate();
+          showWindows(surfaceWindows.slice(1));
+        }, () => clickIcon(0)],
+        actual: activeTitle,
+        expected: "third"
+      },
+      {
+        name: "an icon lives through a window of its app opening",
+        act: () => {
+          surfaceIcon = dockIcons()[0];
+          showWindows(surfaceWindows.concat([newWindow("app", "fourth")]));
+        },
+        settle: 3,
+        actual: () => [dockIcons()[0] === surfaceIcon, dockIcons()[0].groupedCount],
+        expected: [true, 3]
+      },
+      {
+        name: "and through a window of another app opening",
+        act: () => showWindows(surfaceWindows.concat([newWindow("another")])),
+        settle: 3,
+        actual: () => [dockIcons()[0] === surfaceIcon, dockIconApps()],
+        expected: [true, ["app", "other", "another"]]
+      },
+      {
+        name: "and through windows closing",
+        act: () => showWindows(surfaceWindows.filter(window => ["third", "another"].includes(window.title))),
+        settle: 3,
+        actual: () => [dockIcons()[0] === surfaceIcon, dockIcons()[0].groupedCount, dockIconApps()],
+        expected: [true, 1, ["app", "another"]]
+      },
+      {
+        name: "and shows a new title without being rebuilt",
+        act: () => {
+          surfaceWindows[0].title = "renamed";
+          floatingDock().updateDockApps();
+        },
+        settle: 3,
+        actual: () => [dockIcons()[0] === surfaceIcon, dockIcons()[0].appTitle],
+        expected: [true, "renamed"]
+      },
+      {
+        name: "a separate window's icon lives through the one before it closing",
+        act: [() => {
+          Settings.data.dock.groupApps = false;
+          openWindows("app", "app", "other");
+        }, () => {
+          surfaceIcon = dockIcons()[1];
+          showWindows(surfaceWindows.slice(1));
+        }],
+        settle: 3,
+        actual: () => [dockIcons()[0] === surfaceIcon, dockIconApps()],
+        expected: [true, ["app", "other"]]
+      },
+      {
+        name: "pins line up in their order",
+        act: () => {
+          showWindows([]);
+          Settings.data.dock.pinnedApps = ["one", "two", "three"];
+        },
+        settle: 3,
+        actual: dockIconApps,
+        expected: ["one", "two", "three"]
+      },
+      {
+        name: "dragging an icon marks where it would go",
+        act: () => {
+          surfaceIcon = dockIcons()[0];
+          dragIcon(0, 2);
+        },
+        actual: () => [floatingDock().dragSourceIndex, floatingDock().dragTargetIndex],
+        expected: [0, 2]
+      },
+      {
+        name: "dropping it there moves the same icon and stores the order",
+        act: () => dropIcon(2),
+        actual: () => [dockIconApps(), pins(), dockIcons()[2] === surfaceIcon, floatingDock().dragSourceIndex],
+        expected: [["two", "three", "one"], ["two", "three", "one"], true, -1]
+      },
+      {
+        name: "an app pinned while it runs keeps its place when pins are not kept first",
+        act: () => {
+          Settings.data.dock.pinnedApps = [];
+          openWindows("app", "other");
+          Settings.data.dock.pinnedApps = ["two", "other"];
+        },
+        actual: dockIconApps,
+        expected: ["app", "other", "two"]
+      },
+      {
+        name: "keeping pins first puts them before the running apps, in their order",
+        act: () => Settings.data.dock.pinnedStatic = true,
+        actual: dockIconApps,
+        expected: ["two", "other", "app"]
+      },
+      {
+        name: "and an app pinned later joins them",
+        act: () => Settings.data.dock.pinnedApps = ["two", "app", "other"],
+        actual: dockIconApps,
+        expected: ["two", "app", "other"]
       }
     ];
   }

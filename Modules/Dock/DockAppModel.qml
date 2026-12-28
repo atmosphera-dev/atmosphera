@@ -13,7 +13,9 @@ Scope {
   property ShellScreen screen: null
 
   property var rows: []
-  property var cycleIndices: ({})
+  // Open windows, the last used one first.
+  property var recentWindows: []
+  property var windowNumbers: null
   // Transient order from dragging and from the first time each app was seen.
   property var sessionOrder: []
 
@@ -24,31 +26,32 @@ Scope {
   function update() {
     const grouped = Settings.data.dock.groupApps;
     const onlySameOutput = Settings.data.dock.onlySameOutput;
-    const windows = ToplevelManager.toplevels.values.filter(toplevel => DockModel.showsWindow(toplevel, onlySameOutput, root.screen));
-    const built = DockModel.buildRows(windows, Settings.data.dock.pinnedApps || [], Settings.data.dock.pinnedStatic, DesktopIdentity.resolver(DesktopEntries), root.displayName);
+    const pinnedStatic = Settings.data.dock.pinnedStatic;
+    const pins = Settings.data.dock.pinnedApps || [];
+    const open = Array.from(ToplevelManager.toplevels.values);
+    const numbers = DockModel.numberWindows(windowNumbers, open);
+    const recency = DockModel.noteActive(recentWindows, ToplevelManager.activeToplevel, open);
+    const windows = open.filter(toplevel => DockModel.showsWindow(toplevel, onlySameOutput, root.screen));
+    const built = DockModel.buildRows(windows, pins, pinnedStatic, DesktopIdentity.resolver(DesktopEntries), root.displayName);
     const sorted = DockModel.sortRows(built, sessionOrder, grouped);
 
-    rows = grouped ? DockModel.groupRows(sorted, ToplevelManager.activeToplevel) : sorted;
-    cycleIndices = DockModel.keepCycles(cycleIndices, rows);
-    sessionOrder = DockModel.reconcileOrder(sessionOrder, rows, grouped);
-  }
+    const next = DockModel.orderSections(grouped ? DockModel.groupRows(sorted, recency) : sorted, pins, pinnedStatic);
+    next.forEach(row => row.id = DockModel.rowId(row, grouped, toplevel => numbers.byWindow.get(toplevel)));
 
-  // Which window of the app's group the next click shows.
-  function setCycle(appId, index) {
-    cycleIndices = Object.assign({}, cycleIndices, {
-                                   [appId]: index
-                                 });
+    windowNumbers = numbers;
+    recentWindows = recency;
+    rows = next;
+    sessionOrder = DockModel.reconcileOrder(sessionOrder, rows, grouped);
   }
 
   function reorder(from, to) {
     const moved = DockModel.moveRow(rows, from, to);
     if (moved === rows)
       return;
-    rows = moved;
-    sessionOrder = rows.map(row => DockModel.rowKey(row, Settings.data.dock.groupApps));
-
     const pins = Settings.data.dock.pinnedApps || [];
-    const ordered = DesktopIdentity.orderPins(pins, rows, DesktopIdentity.resolver(DesktopEntries));
+    const ordered = DesktopIdentity.orderPins(pins, moved, DesktopIdentity.resolver(DesktopEntries));
+    rows = DockModel.orderSections(moved, ordered, Settings.data.dock.pinnedStatic);
+    sessionOrder = rows.map(row => DockModel.rowKey(row, Settings.data.dock.groupApps));
     if (JSON.stringify(ordered) !== JSON.stringify(pins))
       Settings.data.dock.pinnedApps = ordered;
   }
@@ -68,6 +71,13 @@ Scope {
     }
   }
 
+  Connections {
+    target: ToplevelManager
+    function onActiveToplevelChanged() {
+      root.update();
+    }
+  }
+
   // A window moving between outputs leaves the window list unchanged.
   Instantiator {
     model: ToplevelManager.toplevels
@@ -83,6 +93,9 @@ Scope {
   Connections {
     target: Settings.data.dock
     function onPinnedAppsChanged() {
+      root.update();
+    }
+    function onPinnedStaticChanged() {
       root.update();
     }
     function onOnlySameOutputChanged() {

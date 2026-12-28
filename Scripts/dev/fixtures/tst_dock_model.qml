@@ -90,17 +90,71 @@ TestCase {
 
   function test_group_holds_every_window() {
     const first = windowOf("zen", "First"), second = windowOf("zen", "Second");
-    const rows = Dock.groupRows(build([first, second, windowOf("other", " ")], ["zen-browser-bin", "files"], false, true), second);
+    const rows = Dock.groupRows(build([first, second, windowOf("other", " ")], ["zen-browser-bin", "files"], false, true), [second, first]);
     compare(summary(rows), [["pinned-running", "zen-browser-bin", "Second", 2], ["running", "other", " ", 1], ["pinned", "files", "Name of files", 0]]);
     compare(rows[0].toplevel, second);
     compare(rows[2].toplevel, null);
   }
 
-  function test_primary_window() {
-    const first = windowOf("a", ""), second = windowOf("a", "");
-    compare(Dock.primaryWindow([first, second], second), second);
-    compare(Dock.primaryWindow([first, second], windowOf("b", "")), first);
-    compare(Dock.primaryWindow([], first), null);
+  function test_note_active() {
+    const first = windowOf("a", ""), second = windowOf("b", ""), closed = windowOf("c", "");
+    const open = [first, second];
+    compare(Dock.noteActive(null, null, open), []);
+    let recency = Dock.noteActive([closed, first], second, open);
+    compare(recency.map(toplevel => toplevel.appId), ["b", "a"]);
+    recency = Dock.noteActive(recency, first, open);
+    compare(recency.map(toplevel => toplevel.appId), ["a", "b"]);
+    compare(Dock.noteActive(recency, first, open).length, 2);
+    compare(Dock.noteActive(recency, null, open).map(toplevel => toplevel.appId), ["a", "b"]);
+  }
+
+  function test_recent_window() {
+    const first = windowOf("a", ""), second = windowOf("a", ""), other = windowOf("b", "");
+    verify(Dock.recentWindow([first, second], [other, second, first]) === second);
+    verify(Dock.recentWindow([first, second], [other]) === first);
+    verify(Dock.recentWindow([first, second], null) === first);
+    compare(Dock.recentWindow([], [first]), null);
+  }
+
+  function test_next_window() {
+    const windows = ["1", "2", "3"].map(title => windowOf("a", title)), other = windowOf("b", "");
+    const title = (active, recency) => Dock.nextWindow(windows, active, recency).title;
+    compare(title(other, [other, windows[1], windows[0]]), "2");
+    compare(title(null, []), "1");
+    compare(title(windows[0], [windows[0], windows[2]]), "2");
+    compare(title(windows[1], []), "3");
+    compare(title(windows[2], []), "1");
+    verify(Dock.nextWindow([other], other, [other]) === other);
+    compare(Dock.nextWindow([], other, [other]), null);
+  }
+
+  // Closing a window neither renumbers the others nor frees its number.
+  function test_window_numbers() {
+    const first = windowOf("a", ""), second = windowOf("a", ""), third = windowOf("a", "");
+    let numbers = Dock.numberWindows(null, [first, second]);
+    compare([first, second].map(toplevel => numbers.byWindow.get(toplevel)), [1, 2]);
+    numbers = Dock.numberWindows(numbers, [first]);
+    compare(numbers.byWindow.size, 1);
+    numbers = Dock.numberWindows(numbers, [third, first]);
+    compare([first, third].map(toplevel => numbers.byWindow.get(toplevel)), [1, 3]);
+  }
+
+  function test_row_ids() {
+    const windows = [windowOf("app", "1"), windowOf("app", "2"), windowOf("zen", "")];
+    const rows = build(windows, ["zen-browser-bin", "files"], false, true);
+    const windowId = toplevel => windows.indexOf(toplevel);
+    compare(rows.map(row => Dock.rowId(row, false, windowId)), ["window:0", "window:1", "window:2", "app:files"]);
+    compare(Dock.groupRows(rows, []).map(row => Dock.rowId(row, true, windowId)), ["app:app", "app:zen-browser-bin", "app:files"]);
+  }
+
+  function test_order_sections() {
+    const rows = [["running", "x"], ["pinned", "b"], ["running", "y"], ["pinned-running", "a"]].map(([type, appId]) => ({
+      type: type,
+      appId: appId
+    }));
+    compare(Dock.orderSections(rows, ["a", "b"], true).map(row => row.appId), ["a", "b", "x", "y"]);
+    verify(Dock.orderSections(rows, ["a", "b"], false) === rows);
+    compare(rows[0].appId, "x");
   }
 
   function test_row_keys_tell_unpinned_windows_apart() {
@@ -129,22 +183,6 @@ TestCase {
     compare(rows, ["a", "b", "c"]);
     for (const [from, to] of [[1, 1], [-1, 0], [0, 3]])
       compare(Dock.moveRow(rows, from, to), rows);
-  }
-
-  function test_cycles_of_closed_groups_are_dropped() {
-    compare(Dock.keepCycles({
-                              a: 2,
-                              gone: 1
-                            }, [
-                              {
-                                appId: "a"
-                              },
-                              {
-                                appId: "b"
-                              }
-                            ]), {
-              a: 2
-            });
   }
 
   function test_launcher_counts_as_an_item() {

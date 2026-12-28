@@ -6,6 +6,7 @@ import QtQuick.Effects
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Wayland
+import "../../Helpers/DockModel.js" as DockModel
 import qs.Commons
 import qs.Services.Compositor
 import qs.Services.System
@@ -115,6 +116,9 @@ Item {
         policy: ScrollBar.AsNeeded
       }
 
+      // The new order puts the icons where the drag has already shifted them.
+      property bool dropping: false
+
       function getAppIconName(appData): string {
         if (!appData || !appData.appId)
           return "";
@@ -130,12 +134,7 @@ Item {
       }
 
       function getPrimaryToplevel(appData) {
-        const toplevels = getValidToplevels(appData);
-        if (toplevels.length === 0)
-          return null;
-        if (ToplevelManager && ToplevelManager.activeToplevel && toplevels.includes(ToplevelManager.activeToplevel))
-          return ToplevelManager.activeToplevel;
-        return toplevels[0];
+        return DockModel.recentWindow(getValidToplevels(appData), dockRoot.recentWindows);
       }
 
       function launchAppById(appId) {
@@ -395,21 +394,26 @@ Item {
         }
 
         Repeater {
-          model: dockRoot.dockApps
+          // Ids, so an icon lives through every update of its row.
+          model: ScriptModel {
+            values: dockRoot.dockApps.map(row => row.id)
+          }
 
           delegate: Item {
             id: appButton
-            required property var modelData
+            required property string modelData
             required property int index
+            // Null for a moment while the row is on its way out.
+            readonly property var row: dockRoot.dockApps.find(candidate => candidate.id === modelData) ?? null
             readonly property real indicatorMargin: Math.max(3, Math.round(dockRoot.iconSize * 0.18))
             Layout.preferredWidth: dockRoot.isVertical ? dockRoot.iconSize + indicatorMargin * 2 : dockRoot.iconSize
             Layout.preferredHeight: dockRoot.isVertical ? dockRoot.iconSize : dockRoot.iconSize + indicatorMargin * 2
             Layout.alignment: Qt.AlignCenter
 
-            property var toplevels: dock.getValidToplevels(modelData)
+            property var toplevels: dock.getValidToplevels(row)
             property bool isActive: ToplevelManager && ToplevelManager.activeToplevel && toplevels.includes(ToplevelManager.activeToplevel)
             property bool hovered: appMouseArea.containsMouse
-            property string appId: modelData ? modelData.appId : ""
+            property string appId: row ? row.appId : ""
             readonly property var presentationIdentity: appId
             property int groupedCount: toplevels.length
             property int focusedWindowIndex: {
@@ -419,20 +423,25 @@ Item {
             }
             property string groupedIndicatorText: focusedWindowIndex >= 0 ? (focusedWindowIndex + 1) + "/" + groupedCount : groupedCount.toString()
             property string appTitle: {
-              if (!modelData)
+              if (!row)
                 return "";
-              const primaryToplevel = dock.getPrimaryToplevel(modelData);
+              const primaryToplevel = dock.getPrimaryToplevel(row);
               if (primaryToplevel) {
                 const toplevelTitle = primaryToplevel.title || "";
                 // If title is "Loading..." or empty, use desktop entry name
                 if (!toplevelTitle || toplevelTitle === "Loading..." || toplevelTitle.trim() === "") {
-                  return dockRoot.getAppNameFromDesktopEntry(modelData.appId) || modelData.appId;
+                  return dockRoot.getAppNameFromDesktopEntry(row.appId) || row.appId;
                 }
                 return toplevelTitle;
               }
               // For pinned apps that aren't running, use the stored title
-              return modelData.title || modelData.appId || "";
+              return row.title || row.appId || "";
             }
+            readonly property string tooltipText: {
+              const appName = appTitle || appId || "Unknown";
+              return appName.length > 40 ? appName.substring(0, 37) + "..." : appName;
+            }
+            onTooltipTextChanged: root.tooltipApi?.updateTooltip(appButton, tooltipText)
             property bool isRunning: toplevels.length > 0
             readonly property bool baseIndicatorVisible: Settings.data.dock.inactiveIndicators ? isRunning : isActive
             // Grouped indicators should be visible whenever grouped windows are running, even if none is focused.
@@ -440,6 +449,10 @@ Item {
 
             // Store index for drag-and-drop
             property int modelIndex: index
+            onIndexChanged: {
+              if (iconContainer.dragging && !dock.dropping)
+                dockRoot.dragSourceIndex = index;
+            }
             objectName: "dockAppButton"
 
             DropArea {
@@ -456,17 +469,19 @@ Item {
                 }
               }
               onDropped: function (drop) {
+                dock.dropping = true;
                 dockRoot.dragSourceIndex = -1;
                 dockRoot.dragTargetIndex = -1;
                 if (drop.source && drop.source.objectName === "dockAppButton" && drop.source !== appButton) {
                   dockRoot.reorderApps(drop.source.modelIndex, appButton.modelIndex);
                 }
+                dock.dropping = false;
               }
             }
 
             // Listen for the toplevel being closed
             Connections {
-              target: modelData?.toplevel
+              target: row?.toplevel
               function onClosed() {
                 Qt.callLater(dockRoot.updateDockApps);
               }
@@ -540,12 +555,14 @@ Item {
                 y: dockRoot.isVertical ? iconContainer.shiftOffset : 0
 
                 Behavior on x {
+                  enabled: !dock.dropping
                   NumberAnimation {
                     duration: Style.animationFast
                     easing.type: Easing.OutQuad
                   }
                 }
                 Behavior on y {
+                  enabled: !dock.dropping
                   NumberAnimation {
                     duration: Style.animationFast
                     easing.type: Easing.OutQuad
@@ -556,7 +573,7 @@ Item {
               AtmoAppIcon {
                 id: appIcon
                 anchors.fill: parent
-                name: dock.getAppIconName(modelData)
+                name: dock.getAppIconName(row)
                 visible: name !== ""
                 smooth: true
 
@@ -668,8 +685,6 @@ Item {
 
               onEntered: {
                 dockRoot.anyAppHovered = true;
-                const appName = appButton.appTitle || appButton.appId || "Unknown";
-                const tooltipText = appName.length > 40 ? appName.substring(0, 37) + "..." : appName;
                 if (dockRoot.autoHide) {
                   dockRoot.showTimer.stop();
                   dockRoot.hideTimer.stop();
@@ -677,7 +692,7 @@ Item {
                   dockRoot.hidden = false; // Make sure dock is visible
                 }
                 if (!contextMenu.visible) {
-                  root.tooltipApi?.showTooltip(appButton, tooltipText, {
+                  root.tooltipApi?.showTooltip(appButton, appButton.tooltipText, {
                                                  side: root.tooltipDirection
                                                });
                 }
@@ -709,15 +724,15 @@ Item {
                   root.tooltipApi?.hideTooltip(appButton, appButton, {
                                                  immediate: true
                                                });
-                  contextMenu.show(appButton, modelData, targetScreen);
+                  contextMenu.show(appButton, row, targetScreen);
                   return;
                 }
 
                 // Close any existing context menu for non-right-click actions
                 dockRoot.closeAllContextMenus();
 
-                const runningToplevels = dock.getValidToplevels(modelData);
-                const primaryToplevel = dock.getPrimaryToplevel(modelData);
+                const runningToplevels = dock.getValidToplevels(row);
+                const primaryToplevel = dock.getPrimaryToplevel(row);
 
                 if (mouse.button === Qt.MiddleButton) {
                   if (primaryToplevel && primaryToplevel.close) {
@@ -726,34 +741,19 @@ Item {
                   }
                 } else if (mouse.button === Qt.LeftButton) {
                   if (runningToplevels.length === 0) {
-                    dock.launchAppById(modelData?.appId);
+                    dock.launchAppById(row?.appId);
                     return;
                   }
 
-                  if (!Settings.data.dock.groupApps || runningToplevels.length <= 1) {
-                    if (primaryToplevel && primaryToplevel.activate) {
-                      primaryToplevel.activate();
-                    }
-                    return;
-                  }
-
-                  const clickAction = Settings.data.dock.groupClickAction || "cycle";
-                  if (clickAction === "list") {
+                  if (Settings.data.dock.groupClickAction === "list" && runningToplevels.length > 1) {
                     const targetScreen = dockRoot.modelData || dockRoot.screen || null;
                     root.tooltipApi?.hideTooltip(appButton, appButton, {
                                                    immediate: true
                                                  });
                     // Left-click list should always open the grouped window list view.
-                    contextMenu.show(appButton, modelData, targetScreen, "list");
+                    contextMenu.show(appButton, row, targetScreen, "list");
                   } else {
-                    const appKey = modelData?.appId || "";
-                    const state = dockRoot.groupCycleIndices || {};
-                    const nextIndex = (state[appKey] || 0) % runningToplevels.length;
-                    const nextToplevel = runningToplevels[nextIndex];
-                    if (nextToplevel && nextToplevel.activate) {
-                      nextToplevel.activate();
-                    }
-                    dockRoot.setGroupCycle(appKey, (nextIndex + 1) % runningToplevels.length);
+                    DockModel.nextWindow(runningToplevels, ToplevelManager.activeToplevel, dockRoot.recentWindows)?.activate();
                   }
                 }
               }

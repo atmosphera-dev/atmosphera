@@ -38,7 +38,7 @@ SmartPanel {
     screen: root.screen
   }
   readonly property var dockApps: appModel.rows
-  readonly property var groupCycleIndices: appModel.cycleIndices
+  readonly property var recentWindows: appModel.recentWindows
 
   // Drag and Drop state for visual feedback
   property int dragSourceIndex: -1
@@ -100,10 +100,6 @@ SmartPanel {
 
   function reorderApps(fromIndex, toIndex) {
     appModel.reorder(fromIndex, toIndex);
-  }
-
-  function setGroupCycle(appId, index) {
-    appModel.setCycle(appId, index);
   }
 
   function getAppNameFromDesktopEntry(appId) {
