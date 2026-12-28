@@ -11,7 +11,6 @@ import json
 import os
 from pathlib import Path
 import shlex
-import subprocess
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -42,6 +41,8 @@ def main():
     class Session:
         def __init__(self, session):
             self.session = session
+            self.root = work
+            self.path = work / 'descriptor.json'
         @contextmanager
         def locked(self, generation=None):
             yield state
@@ -147,32 +148,33 @@ def main():
         assert calls == ['fixture-real', 'fixture-real', 'fixture-prehook'], calls
     case('existing-authenticated-transaction-retry', auth_retry)
 
-    def wrapper_session(result):
+    def wrapper_session(session_state):
+        """One look of the running wrapper at its session. locker-logind-selftest.py covers how the state is found."""
         nonlocal state
         state = fresh()
         state['units']['real'] = record('real')
         seen = []
-        ticks = iter((0, 2, 3, 4))
-        def command(argv, **kwargs):
-            seen.append(argv)
-            if argv[0] == 'loginctl':
-                if isinstance(result, Exception):
-                    raise result
-                return result
-            return SimpleNamespace(returncode=0, stdout='')
+
+        class Events:
+            def __init__(self, session, check):
+                self.check = check
+                self.session_state = lambda: session_state
+                self.queue = self.watch_fd = self.watch_processes = lambda *_: None
+            def run(self):
+                self.check()
         args = SimpleNamespace(generation='g', command=['not-executed'], deadline=None)
+        child = SimpleNamespace(pid=os.getpid(), poll=lambda: None)
         with patch.dict(os.environ, ATMOSPHERA_LOCK_SESSION='fixture', ATMOSPHERA_LOCK_ROLE='real', INVOCATION_ID='real'), \
-                patch.object(adapter, 'Session', Session), patch.object(adapter, 'command', command), \
-                patch.object(adapter.subprocess, 'Popen', return_value=SimpleNamespace(poll=lambda: 0, returncode=0)), \
-                patch.object(adapter, 'cgroup_members', side_effect=[[{'pid': os.getpid()+1}], []]), \
-                patch.object(adapter.time, 'monotonic', side_effect=lambda: next(ticks)), patch.object(adapter.time, 'sleep'):
+                patch.object(adapter, 'Session', Session), patch.object(adapter, 'LockerEvents', Events), \
+                patch.object(adapter, 'command', side_effect=lambda argv, **_: seen.append(argv)), \
+                patch.object(adapter.subprocess, 'Popen', return_value=child), \
+                patch.object(adapter, 'cgroup_members', return_value=[]):
             adapter.run_unit(args)
-        stops = [argv for argv in seen if argv[0] == 'systemctl']
-        expected = not isinstance(result, Exception) and result.returncode == 0 and result.stdout.strip() == 'closing'
-        assert bool(stops) == expected, seen
-    case('logind-nonzero-is-inconclusive', lambda: wrapper_session(SimpleNamespace(returncode=1, stdout='')))
-    case('logind-timeout-is-inconclusive', lambda: wrapper_session(subprocess.TimeoutExpired('loginctl', 10)))
-    case('logind-confirmed-closing-stops', lambda: wrapper_session(SimpleNamespace(returncode=0, stdout='closing\n')))
+        stop = ['systemctl', '--user', 'stop', '--no-block', 'fixture-real']
+        assert seen == ([stop] if session_state == 'closing' else []), seen
+    case('logind-unknown-is-inconclusive', lambda: wrapper_session(None))
+    case('logind-open-session-keeps-the-unit', lambda: wrapper_session('active'))
+    case('logind-confirmed-closing-stops', lambda: wrapper_session('closing'))
 
     def command_bytes():
         sid = manage(source, {'operation': 'discover'})['session']
