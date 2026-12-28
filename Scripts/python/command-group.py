@@ -6,11 +6,14 @@ usage: command-group.py MODE COMMAND [ARGUMENT...]
   end     When the command is stopped, or ends by itself, everything left in its
           session is ended too. For commands that are kept running.
   leave   As end, but a command that ends by itself may leave jobs running.
+  relay   As leave, and the command reads what the caller writes.
   finish  Never stopped: it runs to its end, even if the caller goes away.
 
 The caller stops a command with SIGTERM or by closing stdin, which must stay open
-until then. The command itself reads /dev/null. In finish mode stdin is the
+until then. Only once nothing of the command is left, this program ends too. The
+command itself reads /dev/null, except in relay mode. In finish mode stdin is the
 command's. The exit code is the command's, or 128 plus the signal that ended it.
+A stopped command that ends by any signal counts as ended by SIGTERM.
 """
 import ctypes
 import os
@@ -26,9 +29,9 @@ STOP_SIGNALS = {signal.SIGTERM, signal.SIGINT, signal.SIGHUP}
 DEFAULT_SIGNALS = {signal.SIGPIPE, signal.SIGXFSZ, signal.SIGCHLD} | STOP_SIGNALS
 
 
-def spawn(command, own_stdin):
-    """Start the command as the leader of a new session. Returns its pid, or None."""
-    actions = [] if own_stdin else [(os.POSIX_SPAWN_OPEN, 0, os.devnull, os.O_RDONLY, 0)]
+def spawn(command, stdin):
+    """Start the command as the leader of a new session, reading stdin. Returns its pid, or None."""
+    actions = [(os.POSIX_SPAWN_DUP2, stdin, 0)] if stdin else []
     try:
         return os.posix_spawnp(command[0], command, os.environ, file_actions=actions, setsid=True,
                                setsigmask=(), setsigdef=DEFAULT_SIGNALS)
@@ -138,6 +141,7 @@ def retire(leader, wake):
                 break
             select.select([wake], [], [], .02)
             drain(wake)
+    print("Part of a command could not be ended", file=sys.stderr)
 
 
 def drain(wake):
@@ -146,6 +150,32 @@ def drain(wake):
             pass
     except BlockingIOError:
         pass
+
+
+class Relay:
+    """Passes on what the caller writes, as fast as the command reads it."""
+
+    def __init__(self):
+        self.source, self.target = os.pipe2(os.O_CLOEXEC)
+        os.set_blocking(self.target, False)
+        self.unsent = b""
+
+    def started(self):
+        os.close(self.source)
+
+    def waiting(self):
+        return [self.target] if self.unsent else []
+
+    def add(self, data):
+        if self.target is not None:
+            self.unsent += data
+
+    def write(self):
+        try:
+            self.unsent = self.unsent[os.write(self.target, self.unsent):]
+        except BrokenPipeError:  # The command doesn't read any more.
+            os.close(self.target)
+            self.target, self.unsent = None, b""
 
 
 def supervise(mode, command):
@@ -165,19 +195,29 @@ def supervise(mode, command):
     if stopping:
         return 128 + signal.SIGTERM
     adopt_orphans()
-    leader = spawn(command, own_stdin=False)
+    relay = Relay() if mode == "relay" else None
+    leader = spawn(command, relay.source if relay else os.open(os.devnull, os.O_RDONLY))
     if leader is None:
         return 127
+    if relay:
+        relay.started()
     while not stopping and not ended(leader):
         reap_orphans(leader)
-        readable, _, _ = select.select([0, wake], [], [])
+        readable, writable, _ = select.select([0, wake], relay.waiting() if relay else [], [])
         if wake in readable:
             drain(wake)
-        if 0 in readable and not os.read(0, 4096):
-            stopping = True
+        if 0 in readable:
+            data = os.read(0, 65536)
+            stopping = stopping or not data
+            if relay:
+                relay.add(data)
+        if writable:
+            relay.write()
     if stopping or mode == "end":
         retire(leader, wake)
     pid, status = os.waitpid(leader, os.WNOHANG)
+    if stopping and (not pid or os.WIFSIGNALED(status)):
+        return 128 + signal.SIGTERM
     return exit_code(status) if pid else 128 + signal.SIGKILL
 
 
@@ -197,13 +237,13 @@ def wait_for(child, forward):
 
 
 def main(arguments):
-    if len(arguments) < 2 or arguments[0] not in ("end", "leave", "finish"):
+    if len(arguments) < 2 or arguments[0] not in ("end", "leave", "relay", "finish"):
         print(__doc__, file=sys.stderr)
         return 2
     mode, command = arguments[0], arguments[1:]
     signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS | {signal.SIGCHLD})
     if mode == "finish":
-        child = spawn(command, own_stdin=True)
+        child = spawn(command, stdin=0)
         return 127 if child is None else wait_for(child, forward=False)
     # The caller's object kills its direct child without a warning. The process
     # that cleans up is therefore another one; it sees stdin close.

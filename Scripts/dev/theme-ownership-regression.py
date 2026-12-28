@@ -215,6 +215,7 @@ def create_shell(root):
     for name in ('Assets/Templates', 'Assets/ColorScheme/MacOS', 'Scripts/python/src/theming'):
         shutil.copytree(ROOT / name, root / name)
     shutil.copy2(ROOT / 'Scripts/python/src/settings_profile.py', root / 'Scripts/python/src')
+    shutil.copy2(ROOT / 'Scripts/python/command-group.py', root / 'Scripts/python')
     for name, wrapper in (('template-processor.py', HELD_GENERATOR), ('vscode-helper.py', HELD_LOOK)):
         script = root / 'Scripts/python/src/theming' / name
         script.rename(script.with_name('production-' + name))

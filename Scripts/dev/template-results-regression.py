@@ -299,13 +299,15 @@ class Receipts(Workspace):
 
 
 class Runner(Workspace):
+    """A generation as TemplateProcessor starts it."""
+
     def setUp(self):
         super().setUp()
         for name in ('ready', 'release'):
             os.mkfifo(self.folder / name)
 
-    def start(self, script, *options):
-        process = subprocess.Popen([sys.executable, '-B', str(THEMING / 'run-generation.py'), *options, 'sh', '-c', script],
+    def start(self, script, mode='leave'):
+        process = subprocess.Popen([sys.executable, '-ISB', str(ROOT / 'Scripts/python/command-group.py'), mode, 'sh', '-c', script],
                                    cwd=self.folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self.addCleanup(process.stdout.close)
         self.addCleanup(process.stdin.close)
@@ -327,10 +329,10 @@ class Runner(Workspace):
 
     def test_input_arrives_only_when_relayed(self):
         text = 'x' * 300000
-        for options, expected in ((('--relay-input',), '300000'), ((), '0')):
-            with self.subTest(options=options):
-                process = self.start('head -c 300000 | wc -c', *options)
-                if options:
+        for mode, expected in (('relay', '300000'), ('leave', '0')):
+            with self.subTest(mode=mode):
+                process = self.start('head -c 300000 | wc -c', mode)
+                if mode == 'relay':
                     process.stdin.write(text)
                     process.stdin.flush()
                 self.assertEqual(process.stdout.read().strip(), expected)
@@ -338,23 +340,28 @@ class Runner(Workspace):
 
     def test_called_off_generation_ends_with_its_descendants(self):
         hooks = {'plain': 'cat release', 'background': 'cat release & wait', 'orphan': '(cat release &) ; sleep 60',
-                 'stubborn': "trap '' TERM; cat release; cat release"}
-        for name, hook in hooks.items():
-            for how in ('stdin', 'signal'):
-                with self.subTest(hook=name, how=how):
-                    process = self.start(f'(echo up > ready); {hook}')
-                    (self.folder / 'ready').read_text()
-                    while (writer := self.reach_reader()) is None:
-                        self.assertIsNone(process.poll())
-                    try:
-                        if how == 'stdin':
-                            process.stdin.close()
-                        else:
-                            process.send_signal(signal.SIGTERM)
+                 'stubborn': "trap '' TERM; cat release; cat release", 'own group': 'timeout 1000 cat release | cat'}
+        for (name, hook), how, mode in itertools.product(hooks.items(), ('stdin', 'signal', 'killed'), ('leave', 'relay')):
+            with self.subTest(hook=name, how=how, mode=mode):
+                process = self.start(f'(echo up > ready); {hook}', mode)
+                (self.folder / 'ready').read_text()
+                while (writer := self.reach_reader()) is None:
+                    self.assertIsNone(process.poll())
+                try:
+                    if how == 'stdin':
+                        process.stdin.close()
+                    else:
+                        process.send_signal(signal.SIGTERM if how == 'signal' else signal.SIGKILL)
+                    if how == 'killed':
+                        # As when the shell's own object for it goes away: its end comes unannounced.
+                        process.wait(timeout=30)
+                        process.stdin.close()
+                        process.stdout.read()
+                    else:
                         self.assertEqual(process.wait(timeout=30), 143)
-                    finally:
-                        os.close(writer)
-                    self.assertIsNone(self.reach_reader())
+                finally:
+                    os.close(writer)
+                self.assertIsNone(self.reach_reader())
 
     def test_finished_generation_keeps_what_a_hook_started(self):
         process = self.start('cat release > /dev/null 2>&1 &')
