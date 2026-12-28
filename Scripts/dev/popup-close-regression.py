@@ -42,6 +42,7 @@ def main():
                     fields=dict(label=dict(type='String', editorUsage='configuration')))))
         runner.write_json(case / 'config/plugins/close-fixture/manifest.json', manifest)
         shutil.copy2(args.source / 'Scripts/dev/fixtures/plugin-settings-session-page.qml', case / 'config/plugins/close-fixture/Page.qml')
+        runner.select_fixture_version(case / 'config/plugins/close-fixture')
         runner.write_json(case / 'config/settings.json', dict(settingsVersion=62))
         runner.write_json(case / 'config/plugins.json', dict(version=6, sources=[], states={}))
         shared = case / 'config/settings/plugins/close-fixture.json'
