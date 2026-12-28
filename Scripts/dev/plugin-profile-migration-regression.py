@@ -57,7 +57,18 @@ CATALOG_PROBE = '''
     function onAvailablePluginsUpdated() {
       const ids = Service.availablePlugins.filter(row => row.source?.url === Registry.builtinSourceUrl).map(row => row.id);
       console.info("PROFILE_BUILTIN_CATALOG: " + JSON.stringify(ids.sort()));
+      profileReinstall();
     }
+    function onAllPluginsLoaded() { profileReinstall(); }
+  }
+  property bool profileReinstalled: false
+  function profileReinstall() {
+    const key = Quickshell.env("PROFILE_REINSTALL");
+    const row = Service.availablePlugins.find(row => Registry.generateCompositeKey(row.id, row.source?.url) === key);
+    if (!row || profileReinstalled || !Service.getPluginAPI(key))
+      return;
+    profileReinstalled = true;
+    Service.uninstallPlugin(key, removed => Service.installPlugin(row, false, installed => console.info("PROFILE_REINSTALLED: " + [removed, installed])));
   }
 '''
 
@@ -192,8 +203,9 @@ class Ctx:
         self.version = int(m.group(1))
 
 
-def cold_start(ctx, profile, name, shell=None, programs=None):
-    """shell: another shell tree. programs: a directory of stand-ins, first on PATH."""
+def cold_start(ctx, profile, name, shell=None, programs=None, reinstall=''):
+    """shell: another shell tree. programs: a directory of stand-ins, first on PATH. reinstall: the key of a
+    plugin to uninstall and install again in this session."""
     shell = shell or ctx.shell
     before = qs_pids()
     if before:
@@ -201,7 +213,7 @@ def cold_start(ctx, profile, name, shell=None, programs=None):
     cmd = ['timeout', '--kill-after=5s', str(START_SECONDS), 'dbus-run-session', '--',
            'qs', '-p', str(shell / 'shell.qml')]
     with TemporaryDirectory(prefix='p5-', dir=ctx.guest.runtime_base) as runtime:
-        env = shell_env(profile, ctx.guest, runtime)
+        env = dict(shell_env(profile, ctx.guest, runtime), PROFILE_REINSTALL=reinstall)
         if programs:
             env['PATH'] = '%s:%s' % (programs, env['PATH'])
         r = subprocess.run(cmd, cwd=str(shell), env=env, capture_output=True,
@@ -1128,18 +1140,23 @@ def run_unclear_data_backup(ctx, prof):
     return res
 
 
-def run_failed_restore(ctx, prof):
-    """Fixture 23: the copy from the backup fails half-way. The placements are right all the same, and the next
-    start only has the data left to do."""
-    res = []
-    demo, icons, demo_data, icons_data, _backup = older_shell_took_data(ctx, prof, res)
+def failing_restore_programs(prof):
+    """A cp that breaks off half-way while plugin data is brought back."""
     stand_ins = prof / 'bin'
     stand_ins.mkdir()
     (stand_ins / 'cp').write_text('#!/bin/sh\ncase "$*" in *.restored) ;; *) exec /usr/bin/cp "$@" ;; esac\n'
                                   'for last; do :; done\nmkdir -p "$last/part"; echo half > "$last/part/secret"\n'
                                   'chmod 500 "$last/part"; echo "cp: No space left on device" >&2; exit 1\n')
     (stand_ins / 'cp').chmod(0o755)
-    start3 = cold_start(ctx, prof, 'start3', programs=stand_ins)
+    return stand_ins
+
+
+def run_failed_restore(ctx, prof):
+    """Fixture 23: the copy from the backup fails half-way. The placements are right all the same, and the next
+    start only has the data left to do."""
+    res = []
+    demo, icons, demo_data, icons_data, _backup = older_shell_took_data(ctx, prof, res)
+    start3 = cold_start(ctx, prof, 'start3', programs=failing_restore_programs(prof))
     snap3 = snapshot(ctx, prof, 'start3')
     check(res, 'start 3 ran the full %d s (exit 124)' % START_SECONDS, start3['rc'] == 124, 'exit %s' % start3['rc'])
     left = json.loads(snap3['small']['settings/bar.json'])['widgets']['left'][0]['id']
@@ -1186,6 +1203,27 @@ def run_unreadable_backup(ctx, prof):
     return res
 
 
+def run_reinstalled(ctx, prof):
+    """Fixture 25: one of two failed restores belongs to a plugin that is then uninstalled and installed again.
+    Its old data stays away; the other plugin still gets its own."""
+    res = []
+    demo, icons, _demo_data, icons_data, _backup = older_shell_took_data(ctx, prof, res)
+    start3 = cold_start(ctx, prof, 'start3', programs=failing_restore_programs(prof), reinstall=demo.name)
+    snapshot(ctx, prof, 'start3')
+    check(res, 'start 3 could not restore either', all('could not copy the data of ' + folder.name in start3['log']
+                                                      for folder in (demo, icons)), 'not logged')
+    check(res, 'start 3 uninstalled and installed one again', 'PROFILE_REINSTALLED: true,true' in start3['log'], 'not logged')
+    still = {'builtin:atmosphera-icons': ctx.H + ':atmosphera-icons'}
+    check(res, 'start 3 keeps the key of the other one', pending_keys(ctx, prof) == still, pending_keys(ctx, prof))
+    start4 = cold_start(ctx, prof, 'start4')
+    snapshot(ctx, prof, 'start4')
+    check(res, 'start 4 ran the full %d s (exit 124)' % START_SECONDS, start4['rc'] == 124, 'exit %s' % start4['rc'])
+    check(res, 'start 4 leaves the new install empty', set(owned_files(demo / 'data') or {}) <= {'.'}, 'old data is back')
+    check(res, 'start 4 restores the other one', owned_files(icons / 'data') == icons_data, owned_files(icons / 'data'))
+    check(res, 'start 4 owes nothing', pending_keys(ctx, prof) is None, pending_keys(ctx, prof))
+    return res
+
+
 CUSTOM_RUNS = {
     '6-content-refresh': run_fresh_content_refresh,
     '7-unsaved-references': run_unsaved_references,
@@ -1206,6 +1244,7 @@ CUSTOM_RUNS = {
     '22-unclear-data-backup': run_unclear_data_backup,
     '23-failed-restore': run_failed_restore,
     '24-unreadable-backup': run_unreadable_backup,
+    '25-reinstalled': run_reinstalled,
 }
 
 

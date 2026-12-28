@@ -696,7 +696,8 @@ Singleton {
     });
   }
 
-  // Durable once done(true): the content and its name are both on disk.
+  // Durable once done(true): the content and its name are both on disk. A map
+  // that is replaced keeps its date, which tells later backups from earlier ones.
   function _storeV5Keys(keyMap, done) {
     if (Object.keys(keyMap).length === 0) {
       done(true);
@@ -705,12 +706,25 @@ Singleton {
     var s = "set -e\n";
     if (root._v5KeysUnusable)
       s += 'mv -T "$1" "$1.invalid-$(date +%Y%m%d-%H%M%S)"\n';
-    s += 'printf "%s\\n" "$2" > "$1.new"\nsync "$1.new"\nmv -fT "$1.new" "$1"\nsync "$(dirname "$1")"\n';
+    s += 'printf "%s\\n" "$2" > "$1.new"\n[ ! -e "$1" ] || touch -r "$1" "$1.new"\nsync "$1.new"\nmv -fT "$1.new" "$1"\nsync "$(dirname "$1")"\n';
     root.runProcess("StoreV5Keys", ["sh", "-c", s, "sh", root._v5KeysFile, JSON.stringify(keyMap)], function (exitCode, out, err) {
       if (exitCode !== 0)
         Logger.e("PluginRegistry", "v5 key map not written:", err.trim());
       done(exitCode === 0);
     });
+  }
+
+  // An uninstall ends what is still owed to the plugin. Its old data must not
+  // come back when it is installed again.
+  function _forgetV5Plugin(pluginId) {
+    const left = PluginProfileMigration.withoutPlugin(root._v5KeyMap, pluginId, root.pluginStates[pluginId]);
+    const count = Object.keys(left).length;
+    if (root._v5KeysSettled || count === Object.keys(root._v5KeyMap).length)
+      return;
+    root._v5KeyMap = left;
+    root._v5KeysSettled = count === 0;
+    if (count)
+      root._storeV5Keys(left, () => {});
   }
 
   // Called whenever plugins.json is known to hold the current states.
@@ -1763,8 +1777,10 @@ Singleton {
       delete installed[pluginId];
       delete previous[pluginId];
       root.selectPluginWorkingCopy(pluginId, "");
-      if (root.pluginStates[pluginId])
+      if (root.pluginStates[pluginId]) {
         root.pluginStates[pluginId].uninstalled = true;
+        root._forgetV5Plugin(pluginId);
+      }
     }
     root._pendingDataCleanup = pending;
     root.previousVersions = previous;
