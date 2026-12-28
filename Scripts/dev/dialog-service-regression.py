@@ -66,12 +66,8 @@ SURVEY = r'''
   }
   Process {
     id: waiting
-    command: ["sh", "-c", "while [ ! -e \"$TREE/reply\" ]; do sleep .05; done; wc -c < \"$TREE/reply\""]
-    stdout: StdioCollector { id: size }
-    onExited: {
-      check("a malformed survey is answered", size.text.trim(), "0");
-      finish();
-    }
+    command: ["sh", "-c", "while [ ! -e \"$TREE/reply.read\" ]; do sleep .05; done"]
+    onExited: finish()
   }
 '''
 
@@ -347,7 +343,7 @@ ShellRoot {
 }
 '''
 
-# One dialog at a time, and what its callers get. A reply is a file here, but for the replaced one.
+# One dialog at a time, and what its callers get. A reply that somebody gave is a file here.
 REQUESTS = r'''
   function path(name) { return Quickshell.env("TREE") + "/" + name; }
   function open() { return dialog.visible ? dialog.dialogQuestion : ""; }
@@ -375,10 +371,10 @@ REQUESTS = r'''
   }
   Process {
     id: replies
-    command: ["sh", "-c", "cd \"$TREE\"; until [ -e first.read ]; do sleep .05; done; for name in second malformed; do until [ -e $name ]; do sleep .05; done; wc -c < $name; done; ls same 2>/dev/null"]
+    command: ["sh", "-c", "cd \"$TREE\"; for name in first.read malformed.read second; do until [ -e $name ]; do sleep .05; done; done; wc -c < second; ls same 2>/dev/null"]
     stdout: StdioCollector { id: text }
     onExited: {
-      check("each closed request has an empty reply, the open one none", text.text.trim().split(/\s+/), ["0", "0"]);
+      check("the cancelled request has an empty reply, the open one none", text.text.trim(), "0");
       // Its reply must not arrive while the test cleans up.
       DialogService.cancel(path("same"));
       last.running = true;
@@ -457,7 +453,7 @@ GONE = r'''
   }
 '''
 
-# Dialogs that go without an answer, and two that are cancelled and answered.
+# A dialog that is refused, dialogs that go without an answer, and two that are cancelled and answered.
 UNANSWERED = r'''
   function path(name) { return Quickshell.env("TREE") + "/" + name; }
   function press(item, text) {
@@ -475,6 +471,7 @@ UNANSWERED = r'''
     Qt.callLater(run);
   }
   function run() {
+    dialog.showFor(3, "malformed", "broken", path("malformed"));
     for (const name of ["replaced", "missing", "pipe", "closed"])
       dialog.showFor(1, name, "", path(name));
     // What the compositor does to a window when its monitor goes.
@@ -488,8 +485,24 @@ UNANSWERED = r'''
     other.destroy();
   }
   function gone() {
-    const names = ["replaced", "missing", "pipe", "closed", "destroyed"];
+    const names = ["malformed", "replaced", "missing", "pipe", "closed", "destroyed"];
     check("one line in the log for each dialog without an answer", Receipt.warnings.map(line => names.filter(name => line.endsWith(path(name)))), names.map(name => [name]));
+    finish();
+  }
+'''
+
+# Requests that open no dialog: there is no panel, or the survey is malformed.
+UNOPENED = r'''
+  Component.onCompleted: {
+    const path = name => Quickshell.env("TREE") + "/" + name;
+    DialogService.alert("Question", path("alert"));
+    DialogService.confirm("Question", path("confirm"));
+    DialogService.prompt("Question", path("prompt"), "default");
+    DialogService.survey("Question", Qt.btoa("[]"), path("survey"));
+    DialogService.survey("Question", "broken", path("malformed"));
+    DialogService.confirm("Question", path("missing"));
+    const names = ["alert", "confirm", "prompt", "survey", "malformed", "missing"];
+    check("one line in the log for each", Receipt.warnings.map(line => names.filter(name => line.endsWith(path(name)))), names.map(name => [name]));
     finish();
   }
 '''
@@ -679,13 +692,13 @@ class DialogServiceTest(TreeTest):
     def test_a_request_is_answered_and_cancelled_by_name(self):
         tree = self.panel()
         tree.shell(IMPORTS + "\nimport qs.Modules.Dialog", REQUESTS)
-        with self.waiting_callers(tree, "first") as replies:
+        with self.waiting_callers(tree, "first", "malformed") as replies:
             self.assertShellPasses(tree)
-        self.assertEqual(replies, dict(first=(b"", 0)))
+        self.assertEqual(replies, dict(first=(b"", 0), malformed=(b"", 0)))
 
     def test_a_reply_nobody_gave_changes_no_file(self):
         tree = self.panel()
-        files = ("replaced", "destroyed", "closed", "cancelled", "answered")
+        files = ("malformed", "replaced", "destroyed", "closed", "cancelled", "answered")
         for name in files:
             tree.write(name, "a file")
         tree.shell(IMPORTS + "\nimport qs.Modules.Dialog", UNANSWERED)
@@ -693,12 +706,23 @@ class DialogServiceTest(TreeTest):
         with self.waiting_callers(tree, "pipe") as replies, self.subTest("the shell's own checks"):
             self.assertShellPasses(tree)
         self.assertEqual(replies, dict(pipe=(b"", 0)))
-        deadline = time.monotonic() + 30
-        while self.writers(tree) and time.monotonic() < deadline:
-            time.sleep(.1)
-        self.assertEqual(self.writers(tree), [], "a reply is still on its way")
+        self.wait_for_writers(tree, "a reply is still on its way")
         self.assertEqual({name: (tree.root / name).read_text() for name in files},
-                         dict(replaced="a file", destroyed="a file", closed="a file", cancelled="", answered="true"))
+                         dict(malformed="a file", replaced="a file", destroyed="a file", closed="a file", cancelled="", answered="true"))
+        self.assertFalse((tree.root / "missing").exists(), "a reply nobody gave created a file")
+
+    def test_a_request_that_never_opened_changes_no_file(self):
+        tree = self.service()
+        tree.singleton("Services/UI/PanelService.qml", "function getPanel() { return null; }")
+        files = ("alert", "confirm", "prompt", "survey", "malformed")
+        for name in files:
+            tree.write(name, "a file")
+        tree.shell(IMPORTS, UNOPENED)
+        self.addCleanup(self.stop_writers, tree)
+        with self.subTest("the shell's own checks"):
+            self.assertShellPasses(tree)
+        self.wait_for_writers(tree, "a reply is still on its way")
+        self.assertEqual({name: (tree.root / name).read_text() for name in files}, dict.fromkeys(files, "a file"))
         self.assertFalse((tree.root / "missing").exists(), "a reply nobody gave created a file")
 
     def test_a_request_is_answered_when_its_panel_goes(self):
@@ -706,7 +730,7 @@ class DialogServiceTest(TreeTest):
         # Note each reply as it is sent; the shipped program still sends it.
         service = tree.root / "Services/UI/DialogService.qml"
         for head, reply in (("function sendReply(replyPath: string, text: string) {", "[replyPath, text]"),
-                            ("function sendUnanswered(replyPath: string) {", '[replyPath, "", "unanswered"]')):
+                            ("function replyEmpty(replyPath: string, reason: string) {", '[replyPath, "", "unanswered"]')):
             self.assertEqual(service.read_text().count(head), 1)
             service.write_text(service.read_text().replace(head, f"{head}\n    Receipt.shown.push({reply});"))
         tree.shell(IMPORTS + "\nimport qs.Modules.Dialog", GONE)
@@ -726,6 +750,12 @@ class DialogServiceTest(TreeTest):
                 found.append(int(path.parent.name))
         return found
 
+    def wait_for_writers(self, tree, problem):
+        deadline = time.monotonic() + 30
+        while self.writers(tree) and time.monotonic() < deadline:
+            time.sleep(.1)
+        self.assertEqual(self.writers(tree), [], problem)
+
     def stop_writers(self, tree):
         for process in self.writers(tree):
             try:
@@ -743,10 +773,7 @@ class DialogServiceTest(TreeTest):
         tree.shell(IMPORTS + "\nimport qs.Modules.Dialog", ABANDONED)
         self.addCleanup(self.stop_writers, tree)
         self.assertShellPasses(tree)
-        deadline = time.monotonic() + 30
-        while self.writers(tree) and time.monotonic() < deadline:
-            time.sleep(.1)
-        self.assertEqual(self.writers(tree), [], "a reply still waits for a reader")
+        self.wait_for_writers(tree, "a reply still waits for a reader")
 
     def test_a_slow_reader_gets_the_whole_reply(self):
         tree = self.service()
@@ -839,7 +866,9 @@ class DialogServiceTest(TreeTest):
         tree.singleton("Services/UI/PanelService.qml", '''
           function getPanel() { return {showFor: (...call) => Receipt.shown.push(call)}; }''')
         tree.shell(IMPORTS, SURVEY)
-        self.assertShellPasses(tree, FIELDS=payload, EXPECTED=json.dumps(FIELDS))
+        with self.waiting_callers(tree, "reply") as replies:
+            self.assertShellPasses(tree, FIELDS=payload, EXPECTED=json.dumps(FIELDS))
+        self.assertEqual(replies, dict(reply=(b"", 0)), "a malformed survey is answered")
 
 
 if __name__ == "__main__":

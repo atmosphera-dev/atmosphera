@@ -58,20 +58,15 @@ Singleton {
     cancelRequested(replyPath);
   }
 
-  // The caller waits for a reply, so it gets the same empty one as for Cancel.
-  function replyEmpty(replyPath: string, reason: string) {
-    Logger.w("IPC", reason + ", sending empty reply");
-    sendReply(replyPath, "");
-  }
-
   function sendReply(replyPath: string, text: string) {
     _deliver([text, replyPath]);
   }
 
-  // Lets a waiting caller go on after its dialog went without an answer. Nobody
-  // asked for this reply, so it must not empty or create a file.
-  function sendUnanswered(replyPath: string) {
-    Logger.w("IPC", "Dialog closed without an answer, its empty reply goes only to a pipe:", replyPath);
+  // Lets a waiting caller go on when nobody answered or cancelled: it gets the
+  // same empty reply as for Cancel. Nobody asked for this one, so it must not
+  // empty or create a file.
+  function replyEmpty(replyPath: string, reason: string) {
+    Logger.w("IPC", reason + ", the empty reply goes only to a pipe:", replyPath);
     _deliver(["", replyPath, "pipe-only"]);
   }
 
