@@ -1,8 +1,7 @@
 import QtQuick
 import Quickshell
-import Quickshell.Io
-import "FilePaths.js" as Paths
 import "../../Helpers/PortalPaths.js" as PortalPaths
+import "FilePaths.js" as Paths
 
 Scope {
   id: root
@@ -16,21 +15,26 @@ Scope {
   readonly property bool busy: _busy
   property var _suggestions: []
   property bool _busy: false
-  property int _generation: 0
   onTextChanged: schedule()
   onBasePathChanged: schedule()
   onShowHiddenChanged: schedule()
   onNameFilterChanged: schedule()
   onDirectoriesOnlyChanged: schedule()
   onActiveChanged: schedule()
-  Connections { target: FileTypes; function onFiltersChanged() { root.schedule(); } }
+  Connections {
+    target: FileTypes
+    function onFiltersChanged() {
+      root.schedule();
+    }
+  }
 
   function schedule() {
-    ++_generation;
+    worker.stop();
     _suggestions = [];
     _busy = false;
     debounce.stop();
-    if (active && basePath) debounce.start();
+    if (active && basePath)
+      debounce.start();
   }
   function refresh() {
     var prefix = "", value = text, quoted = false;
@@ -39,8 +43,15 @@ Scope {
     var start = -1;
     if (text.startsWith('"')) {
       for (var i = 0; i < text.length; i++) {
-        if (text[i] === "\\" && quoted && ['"', "\\"].includes(text[i + 1])) { i++; continue; }
-        if (text[i] === '"') { quoted = !quoted; if (quoted) start = i; }
+        if (text[i] === "\\" && quoted && ['"', "\\"].includes(text[i + 1])) {
+          i++;
+          continue;
+        }
+        if (text[i] === '"') {
+          quoted = !quoted;
+          if (quoted)
+            start = i;
+        }
       }
       if (quoted) {
         prefix = text.slice(0, start + 1);
@@ -50,32 +61,45 @@ Scope {
     var uri = /^[a-z][a-z0-9+.-]*:\/\//i.test(value);
     if (uri) {
       var decoded = PortalPaths.uriToPath(value);
-      if (!decoded.ok) return;
+      if (!decoded.ok)
+        return;
       value = decoded.path;
     }
     var slash = value.lastIndexOf("/");
     var head = slash >= 0 ? value.slice(0, slash + 1) : "";
     var stem = value.slice(slash + 1);
-    if (value === "~") { head = "~/"; stem = ""; }
+    if (value === "~") {
+      head = "~/";
+      stem = "";
+    }
     var folder = Paths.local(head || ".", basePath, FilePlaces.home);
-    if (!folder.ok) return;
+    if (!folder.ok)
+      return;
     _busy = true;
-    var job = completionFactory.createObject(root, {generation: _generation, folder: folder.path,
-      head: head, prefix: prefix, stem: stem, quoted: quoted, uri: uri});
-    job.running = true;
+    worker.run(["-c", _listCode, JSON.stringify([folder.path, stem, showHidden, directoriesOnly])], function (result) {
+      root._busy = false;
+      var entries = [];
+      try {
+        if (result.success)
+          entries = JSON.parse(result.stdout);
+      } catch (error) {}
+      root._suggestions = entries.filter(entry => entry.directory || FileTypes.matchesFilter(entry.name, root.nameFilter)).map(entry => ({
+        name: entry.name,
+        path: entry.path,
+        directory: entry.directory,
+        text: prefix + (uri ? PortalPaths.pathToUri(entry.path).uri : head + (quoted ? entry.name.replace(/\\/g, "\\\\").replace(/"/g, '\\"') : entry.name)) + (entry.directory ? "/" : quoted ? '"' : "")
+      }));
+    });
   }
-  Timer { id: debounce; interval: 100; onTriggered: root.refresh() }
-  Component {
-    id: completionFactory
-    Process {
-      property int generation
-      property string folder
-      property string head
-      property string prefix
-      property string stem
-      property bool quoted
-      property bool uri
-      command: ["timeout", "5", "python3", "-c", `
+  Timer {
+    id: debounce
+    interval: 100
+    onTriggered: root.refresh()
+  }
+  FileWorker {
+    id: worker
+  }
+  readonly property string _listCode: `
 import json, os, sys
 folder, stem, hidden, directories = json.loads(sys.argv[1])
 try:
@@ -86,20 +110,5 @@ try:
     print(json.dumps(sorted(rows, key=lambda e: (not e['directory'], e['name'].casefold()))))
 except OSError:
     print('[]')
-`, JSON.stringify([folder, stem, root.showHidden, root.directoriesOnly])]
-      stdout: StdioCollector { id: output }
-      onExited: function(code) {
-        if (generation === root._generation) {
-          root._busy = false;
-          var entries = [];
-          try { if (code === 0) entries = JSON.parse(output.text); } catch (error) {}
-          root._suggestions = entries.filter(entry => entry.directory || FileTypes.matchesFilter(entry.name, root.nameFilter)).map(entry => ({
-            name: entry.name, path: entry.path, directory: entry.directory,
-            text: prefix + (uri ? PortalPaths.pathToUri(entry.path).uri : head + (quoted ? entry.name.replace(/\\/g, "\\\\").replace(/"/g, '\\"') : entry.name)) + (entry.directory ? "/" : quoted ? '"' : "")
-          }));
-        }
-        destroy();
-      }
-    }
-  }
+`
 }

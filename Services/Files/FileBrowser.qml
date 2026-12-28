@@ -2,7 +2,6 @@ import Qt.labs.folderlistmodel
 import QtQml.Models
 import QtQuick
 import Quickshell
-import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import "../../Helpers/PortalPaths.js" as PortalPaths
 import "FileBrowserState.js" as State
 import "FilePaths.js" as Paths
@@ -125,8 +124,15 @@ except OSError as e:
     print(json.dumps({'ok': False, 'reason': reason, 'path': p, 'parent': parent, 'missing': e.errno == errno.ENOENT}))
 `
 
-  function _inspectFolder(path, complete) {
-    OwnedProcess.run(root, ["timeout", "5", "python3", "-c", _checkCode, path], null, result => complete(State.checkAnswer(result)));
+  FileWorker {
+    id: navigationCheck
+  }
+  FileWorker {
+    id: healthCheck
+  }
+
+  function _inspectFolder(worker, path, complete) {
+    worker.run(["-c", _checkCode, path], result => complete(State.checkAnswer(result)));
   }
 
   // Returns the navigation that navigationFinished reports, or null when the
@@ -154,6 +160,8 @@ except OSError as e:
     _navigation = null;
     _health = null;
     _healthAgain = false;
+    navigationCheck.stop();
+    healthCheck.stop();
     if (source && source !== _source)
       source.destroy();
   }
@@ -171,7 +179,7 @@ except OSError as e:
     };
     _navigation = navigation;
     _status = "loading";
-    _inspectFolder(target, answer => root._admit(navigation, answer));
+    _inspectFolder(navigationCheck, target, answer => root._admit(navigation, answer));
     return navigation;
   }
 
@@ -267,7 +275,7 @@ except OSError as e:
     }
     var health = {};
     _health = health;
-    _inspectFolder(currentPath, answer => root._healthChecked(health, answer));
+    _inspectFolder(healthCheck, currentPath, answer => root._healthChecked(health, answer));
   }
 
   function _healthChecked(health, answer) {

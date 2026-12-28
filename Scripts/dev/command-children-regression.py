@@ -9,6 +9,7 @@ import importlib
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -368,6 +369,163 @@ class ClipboardTest(Commands):
         self.gone('text-old', 'image-old')
 
 
+# As `timeout`, but while `block` exists it is stuck, with a child, on everything called "stuck".
+STUCK = '''#!/bin/sh
+case "$*" in
+*stuck*) [ ! -e "$WORK/block" ] || { worker check | cat; exit 124; } ;;
+esac
+exec /usr/bin/timeout "$@"
+'''
+CHECKS = probe('''
+    function start(name: string, argument: string): void { probe.start(name, argument); }
+    function unload(): void { loader.active = false; }
+    function state(): string { return JSON.stringify(loader.item?.state ?? null); }
+''', 'import qs.Commons\nimport qs.Services.Files', '''
+  readonly property string folder: Quickshell.env("WORK") + "/files"
+  function start(name, argument) {
+    const parts = loader.item;
+    if (name === "resolver")
+      parts.resolver.resolve(argument, "name");
+    else if (name === "completion")
+      parts.completion.text = argument;
+    else if (name === "browser")
+      parts.browser.navigate(folder + argument);
+    else if (name === "name")
+      parts.request.editSaveName(argument);
+    else if (name === "prepare")
+      parts.request._prepareName(argument, false);
+    else if (name === "accept")
+      parts.request.accept();
+    else if (name === "remember")
+      FileChooserMemory.remember("app", folder + argument, {});
+    else if (name === "refresh")
+      FileChooserMemory.refresh();
+  }
+  Loader {
+    id: loader
+    sourceComponent: Item {
+      id: parts
+      property alias resolver: resolver
+      property alias completion: completion
+      property alias browser: browser
+      property alias request: request
+      property var resolved: []
+      property int answered: 0
+      readonly property var state: ({
+        "resolver": resolved, "completion": completion.suggestions.map(row => row.name), "browser": browser.currentPath,
+        "status": browser.status, "saveName": request.saveName, "requestFolder": request.browser.currentPath,
+        "requestBusy": request.busy, "replace": request.pendingReplace, "recent": FileChooserMemory.recentLocations, "answered": answered
+      })
+      FilePathResolver {
+        id: resolver
+        basePath: probe.folder
+        onResolved: result => parts.resolved = result.paths
+      }
+      FileCompletion { id: completion; basePath: probe.folder; active: true }
+      FileBrowser { id: browser }
+      FileRequest {
+        id: request
+        method: "save"
+        options: ({"current_name": "plain", "current_folder": Array.from(probe.folder + "/", letter => letter.charCodeAt(0)).concat([0])})
+      }
+      Connections { target: FileChooserMemory; function onRefreshed() { parts.answered++; } }
+    }
+  }
+''')
+
+
+class ChecksTest(Commands):
+    """The short checks of the file chooser: a replaced or abandoned one ends with its children."""
+
+    def setUp(self):
+        super().setUp()
+        fixture = self.fixture
+        for path in sorted((ROOT / 'Services/Files').iterdir()):
+            fixture.copy(str(path.relative_to(ROOT)))
+        for path in ('Scripts/python/file-bookmarks.py', 'Scripts/python/src/path_watch.py'):
+            fixture.copy(path)
+        fixture.real_settings()
+        # Its real one needs services.
+        colors = sorted(set(re.findall(r'AtmoColor\.(\w+)', (ROOT / 'Services/Files/FileTypes.qml').read_text())))
+        fixture.write('Commons/AtmoColor.qml', singleton('\n'.join(f'property color {name}: "white"' for name in colors)))
+        fixture.program('timeout', STUCK)
+        self.files = fixture.work / 'files'
+        for name in ('stuck-folder', 'other'):
+            (self.files / name).mkdir(parents=True)
+        for name in ('first', 'stuck-file'):
+            (self.files / name).write_text(name)
+        fixture.start(CHECKS)
+        self.shows('requestFolder', str(self.files))
+        self.fixture.wait(lambda: not self.fixture.state()['requestBusy'], 'the request is ready')
+
+    def shows(self, name, value):
+        self.fixture.wait(lambda: self.fixture.state()[name] == value, f'{name} is {value!r}')
+
+    def stick(self, name, argument=''):
+        """Start a check that gets stuck, and let every later one through."""
+        before = set(self.workers('check'))
+        (self.fixture.work / 'block').touch()
+        self.fixture.call('start', name, argument)
+        self.fixture.wait(lambda: set(self.workers('check')) - before, f'{name} is stuck')
+        (self.fixture.work / 'block').unlink()
+
+    def replaced(self):
+        self.gone('check')
+
+    def test_a_newer_path_ends_the_check_of_the_one_before(self):
+        self.stick('resolver', 'stuck-file')
+        self.fixture.call('start', 'resolver', 'first')
+        self.shows('resolver', [str(self.files / 'first')])
+        self.replaced()
+
+    def test_typing_on_ends_the_completion_before(self):
+        self.stick('completion', 'stuck')
+        self.fixture.call('start', 'completion', 'fir')
+        self.shows('completion', ['first'])
+        self.replaced()
+
+    def test_another_folder_ends_the_check_of_the_one_before(self):
+        self.stick('browser', '/stuck-folder')
+        self.fixture.call('start', 'browser', '/other')
+        self.shows('browser', str(self.files / 'other'))
+        self.replaced()
+
+    def test_leaving_a_folder_ends_its_own_check(self):
+        self.fixture.call('start', 'browser', '/stuck-folder')
+        self.shows('browser', str(self.files / 'stuck-folder'))
+        (self.fixture.work / 'block').touch()
+        self.fixture.wait(lambda: self.workers('check'), 'the check of the shown folder is stuck')
+        (self.fixture.work / 'block').unlink()
+        self.fixture.call('start', 'browser', '/other')
+        self.shows('browser', str(self.files / 'other'))
+        self.replaced()
+
+    def test_a_changed_name_ends_the_checks_of_the_one_before(self):
+        for check in ('prepare', 'accept'):
+            with self.subTest(check=check):
+                self.fixture.call('start', 'name', 'stuck-name')
+                self.stick(check, 'stuck-name.txt')
+                self.fixture.call('start', 'name', 'first')
+                self.replaced()
+        self.fixture.call('start', 'accept', '')
+        self.shows('replace', str(self.files / 'first'))
+
+    def test_newer_memory_ends_the_check_before(self):
+        self.stick('remember', '/stuck-folder')
+        before = self.fixture.state()['answered']
+        self.fixture.call('start', 'refresh', '')
+        self.shows('recent', [str(self.files / 'stuck-folder')])
+        self.shows('answered', before + 1)
+        self.replaced()
+
+    def test_every_check_ends_with_its_window(self):
+        for name, argument in (('resolver', 'stuck-file'), ('completion', 'stuck'), ('browser', '/stuck-folder'), ('prepare', 'stuck.txt')):
+            self.stick(name, argument)
+        self.assertGreaterEqual(len(self.workers('check')), 4)
+        self.fixture.call('unload')
+        self.gone('check')
+
+
 FILES = probe('''
     function preview(path: string): void { probe.file = {"path": path, "name": path, "kind": "text", "directory": false}; }
     function load(shown: bool): void { loader.active = shown; }
@@ -430,6 +588,8 @@ class FilesTest(Commands):
         fixture.copy('Services/Files/FilePreview.qml', 'Services/Files/FileOperations.qml', 'Services/Files/FileBrowserState.js',
                      'Services/Files/FilePaths.js', 'Services/Files/FilePdfProbe.js',
                      'Scripts/python/src/filechooser/preview-text.py', 'Scripts/python/file-operations.py')
+        if (ROOT / 'Services/Files/FileWorker.qml').exists():
+            fixture.copy('Services/Files/FileWorker.qml')
         fixture.write('Services/Files/FileTypes.qml', singleton('function previewKind() { return "text"; }'))
         self.files = fixture.work / 'files'
         self.files.mkdir()
