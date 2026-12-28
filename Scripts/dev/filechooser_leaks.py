@@ -13,8 +13,7 @@ import time
 
 from qml_probe import inject_probe, probe_owner_path
 KINDS = ("held_replies", "portal_entries", "requests", "browsers", "selections", "previews",
-         "playbacks", "windows", "entries", "thumbnail_providers", "thumbnails",
-         "thumbnail_workers", "players", "outputs", "controls")
+         "playbacks", "windows", "entries", "thumbnails", "players", "outputs", "controls")
 
 
 def retention_acceptance(samples):
@@ -112,8 +111,8 @@ Singleton {
                ("Services/Files/FileSelection.qml", "root", "selections"),
                ("Services/Files/FilePreview.qml", "root", "previews"),
                ("Services/Files/FilePlayback.qml", "root", "playbacks"),
-               ("Services/Files/FileThumbnails.qml", "root", "thumbnail_providers"),
-               ("Services/Files/FileThumbnail.qml", "root", "thumbnails"),
+               # It holds the image; decoding is ImvQml's own.
+               ("Modules/FileChooser/FileEntryArtwork.qml", "root", "thumbnails"),
                ("Modules/FileChooser/FileChooserWindow.qml", "root", "windows"),
                ("Modules/FileChooser/FileEntry.qml", "root", "entries"),
                ("Modules/FileChooser/FileMediaControls.qml", "root", "controls"))
@@ -146,14 +145,6 @@ Singleton {
             text, count = re.subn(r"audioOutput:\s*AudioOutput\s*\{\s*volume:\s*root\._volume\s*\}",
                                  "audioOutput: AudioOutput { volume: root._volume; " + observer("outputs") + " }", text)
             assert count == 1
-        if kind == "thumbnail_providers":
-            needle = "  property bool enabled: true"
-            assert text.count(needle) == 1
-            factory = '  Component { id: _f10WorkerObserverFactory; QtObject { Component.onCompleted: F10Observed.F10LeakLedger.change("thumbnail_workers", 1); Component.onDestruction: F10Observed.F10LeakLedger.change("thumbnail_workers", -1) } }\n'
-            text = text.replace(needle, factory + needle)
-            needle = "      if (_process) {"
-            assert text.count(needle) == 1
-            text = text.replace(needle, needle + "\n        _f10WorkerObserverFactory.createObject(_process);")
         path.write_text(text)
         dest = output / "observed-source" / name
         dest.parent.mkdir(parents=True, exist_ok=True)
