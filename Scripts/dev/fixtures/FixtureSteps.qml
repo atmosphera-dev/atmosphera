@@ -1,8 +1,10 @@
 import QtQuick
 
 // Runs named steps in order. Each step acts once, then waits for its outcome:
-// { name, act, until, settle, detail }. "settle" holds the first check back for
-// that many polls, for outcomes that say something did not happen.
+// { name, act, until, settle, busy, detail }. "settle" holds the first check back
+// for that many polls, for outcomes that say something did not happen. "busy" says
+// that work the outcome needs, such as a save, still runs: however long it takes,
+// it is not a missing outcome. Only the runner's budget ends work that never does.
 Item {
   id: root
 
@@ -25,6 +27,17 @@ Item {
     }
   }
 
+  // Polls after the settling ones in which the outcome could have come but didn't
+  readonly property int limit: 100
+  property int _missed: 0
+
+  // Counts a poll without the outcome. Returns whether to give up on the step.
+  function missed(step: var): bool {
+    if (!step.busy?.())
+      _missed++;
+    return _missed > limit;
+  }
+
   function finishStep(step: var, passed: bool, error: string): void {
     if (!passed)
       failed++;
@@ -36,6 +49,7 @@ Item {
                                          }));
     _index++;
     _polls = 0;
+    _missed = 0;
     if (_index === steps.length) {
       timer.stop();
       console.log("STEPS_DONE|" + failed);
@@ -55,12 +69,11 @@ Item {
         finishStep(step, true, "");
         return;
       }
+      if (missed(step))
+        finishStep(step, false, "outcome never seen");
     } catch (error) {
       finishStep(step, false, String(error));
-      return;
     }
-    if (_polls > (step.settle ?? 0) + 100)
-      finishStep(step, false, "outcome never seen");
   }
 
   Timer {
