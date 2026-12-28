@@ -1,0 +1,138 @@
+import QtQuick
+import Quickshell
+import "Services/Networking"
+import "Mocks"
+
+// Adapters that know the same two devices. Device objects of one name share one address.
+Scope {
+  id: test
+  readonly property bool preferencesLoaded: BluetoothService.getDeviceAutoConnect(left)
+  onPreferencesLoadedChanged: step(checkFirstAdapter)
+
+  component Device: QtObject {
+    required property string adapterPath
+    required property string address
+    readonly property string dbusPath: adapterPath + "/dev_" + address.replace(/:/g, "_")
+    property bool connected: false
+    property bool paired: true
+    property bool trusted: false
+    property bool blocked: false
+    property bool pairing: false
+    property string name: address
+    property var connect: () => {}
+  }
+
+  component Adapter: QtObject {
+    required property string dbusPath
+    required property var known
+    property bool enabled: true
+    property int state: 0
+    property QtObject devices: QtObject { property var values: known }
+  }
+
+  Device { id: left; adapterPath: "/org/bluez/hci0"; address: "01:00:00:00:00:02" }
+  Device { id: right; adapterPath: "/org/bluez/hci1"; address: "01:00:00:00:00:02" }
+  // The saved file has a refusal of this address without an adapter.
+  Device { id: savedLeft; adapterPath: "/org/bluez/hci0"; address: "01:00:00:00:00:06" }
+  Device { id: savedRight; adapterPath: "/org/bluez/hci1"; address: "01:00:00:00:00:06" }
+  // BlueZ does not tell the address of this device's adapter.
+  Device { id: savedThird; adapterPath: "/org/bluez/hci2"; address: "01:00:00:00:00:06" }
+  Adapter { id: third; dbusPath: "/org/bluez/hci2"; known: [savedThird] }
+  Adapter { id: first; dbusPath: "/org/bluez/hci0"; known: [left, savedLeft] }
+  Adapter { id: second; dbusPath: "/org/bluez/hci1"; known: [right, savedRight] }
+
+  function step(callback) {
+    Qt.callLater(function() {
+      try {
+        callback();
+      } catch (error) {
+        console.error(error.stack, String(error));
+        Qt.exit(1);
+      }
+    });
+  }
+
+  function use(adapter, next) {
+    Hardware.adapter = adapter;
+    step(next);
+  }
+
+  function pair(device, exitCode) {
+    BluetoothService.pairWithBluetoothctl(device);
+    Hardware.pairing.finish(exitCode);
+  }
+
+  // Runs auto-connect with only this device disconnected.
+  function expectAutoConnect(device, expected) {
+    for (const other of [left, right, savedLeft, savedRight, savedThird])
+      other.connected = other !== device;
+    device.trusted = false;
+    BluetoothService.attemptAutoConnect();
+    if (device.trusted)
+      SystemBus.take(device.dbusPath, "Connect").complete(null);
+    Trace.expect([device.dbusPath, device.trusted], [device.dbusPath, expected]);
+  }
+
+  function checkFirstAdapter() {
+    Settings.data.network.bluetoothAutoConnect = true;
+    expectAutoConnect(left, true);
+    expectAutoConnect(savedLeft, false);
+    BluetoothService.pairWithBluetoothctl(left);
+    Hardware.pairing.stdout.read('PROMPT {"id": 1, "kind": "service"}');
+    BluetoothService.answerPairing(1, false, "");
+    Hardware.pairing.finish(1);
+    expectAutoConnect(left, false);
+    // Allowed here, not on the other adapter.
+    BluetoothService.connectDeviceWithTrust(savedLeft);
+    expectAutoConnect(savedLeft, true);
+    use(second, checkSecondAdapter);
+  }
+
+  function checkSecondAdapter() {
+    expectAutoConnect(savedRight, false);
+    // The refusal on the first adapter is not about this one.
+    expectAutoConnect(right, true);
+    BluetoothService.connectDeviceWithTrust(right);
+    pair(right, 0);
+    expectAutoConnect(right, true);
+    use(first, checkRefusalStays);
+  }
+
+  function checkRefusalStays() {
+    expectAutoConnect(left, false);
+    // All of it before BlueZ has told any address, and with another adapter in between.
+    Hardware.adapter = second;
+    pair(right, 1);
+    BluetoothService.connectDeviceWithTrust(savedRight);
+    Hardware.adapter = first;
+    pair(left, 0);
+    step(checkEarlyChanges);
+  }
+
+  function checkEarlyChanges() {
+    expectAutoConnect(left, true);
+    use(second, checkEarlyRefusal);
+  }
+
+  function checkEarlyRefusal() {
+    expectAutoConnect(right, false);
+    expectAutoConnect(savedRight, true);
+    use(third, checkUnknownAdapter);
+  }
+
+  function checkUnknownAdapter() {
+    pair(savedThird, 1);
+    expectAutoConnect(savedThird, false);
+    use(first, checkEverywhere);
+  }
+
+  // Refused on an adapter without an address, so what was allowed on this one ends too.
+  function checkEverywhere() {
+    expectAutoConnect(savedLeft, false);
+    expectAutoConnect(left, true);
+    console.info("PASS lease-bluetooth-adapters");
+    Qt.quit();
+  }
+
+  Component.onCompleted: Hardware.adapter = first
+}

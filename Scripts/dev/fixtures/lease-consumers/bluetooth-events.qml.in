@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import "Services/Networking"
 import "Mocks"
 
@@ -22,7 +23,9 @@ Scope {
     property bool trusted: false
     property bool blocked: false
     property bool pairing: false
+    property int state: 0
     property string name: address
+    property var connect
   }
 
   Device { id: sample; address: "01:00:00:00:00:01"; connected: true }
@@ -30,13 +33,15 @@ Scope {
   Device { id: second; address: "01:00:00:00:00:03" }
   Device { id: third; address: "01:00:00:00:00:04" }
   Device { id: fourth; address: "01:00:00:00:00:05" }
+  // Its refusal is in the saved file.
+  Device { id: refused; address: "01:00:00:00:00:06" }
 
   QtObject {
     id: adapter
     property string dbusPath: "/org/bluez/hci0"
     property bool enabled: true
     property int state: 0
-    property QtObject devices: QtObject { property var values: [sample, first, second, third, fourth] }
+    property QtObject devices: QtObject { property var values: [sample, first, second, third, fourth, refused] }
   }
 
   function step(callback) {
@@ -128,17 +133,115 @@ Scope {
   function checkQueueDone() {
     SystemBus.take(fourth.dbusPath, "Connect").complete(null);
     Trace.expect(SystemBus.calls.filter(call => call.request.member === "Connect").length, 0);
+    Trace.expect(refused.trusted, false);
+    checkRefusals();
     BluetoothService.bluezOwnerChanged(false);
     Trace.expect(BluetoothService.enabled, false);
     BluetoothService.bluezOwnerChanged(true);
     step(checkPowerRecovery);
   }
 
+  function expectAutoConnect(expected) {
+    fourth.trusted = false;
+    BluetoothService.attemptAutoConnect();
+    Trace.expect(fourth.trusted, expected);
+    Trace.expect(refused.trusted, false);
+    if (expected)
+      SystemBus.take(fourth.dbusPath, "Connect").complete(null);
+    Trace.expect(SystemBus.calls.filter(call => call.request.member === "Connect").length, 0);
+  }
+
+  function ask(kind) {
+    BluetoothService.pairWithBluetoothctl(fourth);
+    Hardware.pairing.stdout.read(`PROMPT {"id": 1, "kind": "${kind}"}`);
+  }
+
+  // From the start of an attempt until its helper has ended, only the helper may trust the device.
+  function checkAttempt() {
+    BluetoothService.pairWithBluetoothctl(fourth);
+    expectAutoConnect(false);
+    BluetoothService.connectDeviceWithTrust(fourth);
+    Trace.expect(fourth.trusted, false);
+    Trace.expect([fourth, first].map(BluetoothService.isDeviceBusy), [true, false]);
+    Hardware.pairing.stdout.read('PROMPT {"id": 1, "kind": "service"}');
+    BluetoothService.answerPairing(1, true, "");
+    expectAutoConnect(false);
+    // A late second question, still open when the helper ends.
+    Hardware.pairing.stdout.read('PROMPT {"id": 2, "kind": "authorize"}');
+    Hardware.pairing.finish(1);
+    expectAutoConnect(false);
+    // The helper can refuse what the user entered.
+    ask("passkey");
+    BluetoothService.answerPairing(1, true, "not digits");
+    Hardware.pairing.finish(1);
+    expectAutoConnect(false);
+    // Without any question the attempt itself is the consent.
+    BluetoothService.pairWithBluetoothctl(fourth);
+    Hardware.pairing.finish(0);
+    Trace.expect(BluetoothService.isDeviceBusy(fourth), false);
+    expectAutoConnect(true);
+    // A replaced attempt was never finished by the user.
+    BluetoothService.pairWithBluetoothctl(fourth);
+    BluetoothService.pairWithBluetoothctl(sample);
+    expectAutoConnect(false);
+    Hardware.pairing.finish(0);
+    expectAutoConnect(false);
+    BluetoothService.reconcilePairing();
+    Hardware.pairing.finish(0);
+    expectAutoConnect(false);
+    BluetoothService.pairWithBluetoothctl(fourth);
+    Hardware.pairing.finish(0);
+    expectAutoConnect(true);
+  }
+
+  // BlueZ has already finished pairing in each of these: the device reports paired throughout.
+  function checkRefusals() {
+    for (const device of [first, second, third])
+      device.connected = true;
+    expectAutoConnect(true);
+    checkAttempt();
+    ask("service");
+    expectAutoConnect(false);
+    BluetoothService.answerPairing(1, false, "");
+    Hardware.pairing.finish(1);
+    expectAutoConnect(false);
+    // The user starts it again.
+    fourth.connect = () => {};
+    BluetoothService.connectDeviceWithTrust(fourth);
+    Trace.expect(fourth.trusted, true);
+    expectAutoConnect(true);
+    ask("display");
+    BluetoothService.cancelPairing();
+    Hardware.pairing.finish(1);
+    expectAutoConnect(false);
+    ask("service");
+    BluetoothService.answerPairing(1, true, "");
+    Hardware.pairing.finish(0);
+    expectAutoConnect(true);
+    // Left for the check of the saved file.
+    ask("authorize");
+    Hardware.pairing.finish(1);
+    expectAutoConnect(false);
+  }
+
   function checkPowerRecovery() {
     SystemBus.take(adapter.dbusPath, "Get").complete(null, true);
     Trace.expect(BluetoothService.enabled, true);
-    console.info("PASS lease-bluetooth-events");
-    Qt.quit();
+    saved.path = BluetoothService.cacheFile;
+  }
+
+  // The refusal must be on disk, so that it outlives the shell.
+  FileView {
+    id: saved
+    onLoaded: {
+      const devices = JSON.parse(text()).consentWithheld ?? {};
+      const key = `${SystemBus.addresses[adapter.dbusPath]}/${fourth.address}`;
+      if (!devices[key])
+        return Qt.callLater(reload);
+      Trace.expect(Object.keys(devices).sort(), [refused.address, key].sort());
+      console.info("PASS lease-bluetooth-events");
+      Qt.quit();
+    }
   }
 
   Component.onCompleted: {
