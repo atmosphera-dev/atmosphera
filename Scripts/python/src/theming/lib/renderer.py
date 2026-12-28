@@ -1015,16 +1015,22 @@ class TemplateRenderer:
         return result
 
     def render_file(self, input_path: Path, output_path: Path) -> Tuple[bool, bool]:
+        """Render a template file to an output path. Returns (success, wrote); see render_output."""
+        text, wrote = self.render_output(input_path, output_path)
+        return text is not None, wrote
+
+    def render_output(self, input_path: Path, output_path: Path) -> Tuple[Optional[str], bool]:
         """Render a template file to an output path.
 
         An output that changes loses its hook receipts first. If that can't be saved
         it stays as it is, so that the next run starts over.
 
-        Returns (success, wrote) where wrote is False if the file was skipped because
-        content was already identical (avoids mtime bumps and app reloads).
+        Returns (text, wrote) where text is what the output now has, None after a failure,
+        and wrote is False if the file was skipped because content was already identical
+        (avoids mtime bumps and app reloads).
         """
         self._current_file = str(input_path)
-        success = False
+        text = None
         wrote = False
         try:
             template_text = input_path.read_text()
@@ -1043,10 +1049,10 @@ class TemplateRenderer:
                     except OSError:
                         pass
                 if not skip_write:
-                    self.hook_receipts.revoke(out)
+                    self.hook_receipts.withdraw_all(out)
                     out.write_text(rendered_text)
                     wrote = True
-                success = True
+                text = rendered_text
         except FileNotFoundError:
             self._log_error(f"Template file not found: {input_path}")
         except PermissionError:
@@ -1057,7 +1063,7 @@ class TemplateRenderer:
             self._log_error(f"Unexpected error: {e}")
         finally:
             self._current_file = None
-        return success, wrote
+        return text, wrote
 
     # --- Custom Colors ---
 
@@ -1222,9 +1228,9 @@ class TemplateRenderer:
         pre_hook = template.get("pre_hook")
         post_hook = template.get("post_hook")
         out_path = Path(output_path).expanduser()
-        ok, wrote = self.render_file(Path(input_path).expanduser(), out_path)
+        text, wrote = self.render_output(Path(input_path).expanduser(), out_path)
         hooks = [pre_hook, post_hook]
-        if not ok or not any(hooks):
+        if text is None or not any(hooks):
             return
 
         # Hooks are skipped when the rendered file is unchanged (avoids mtime noise),
@@ -1236,7 +1242,7 @@ class TemplateRenderer:
         # usually change bytes so hooks always run. Force hooks when that include is missing.
         # Nano renders a seed. Its separate, idempotent hook repairs the
         # live nanorc even when that seed did not need to be rewritten.
-        owed = wrote or self.hook_receipts.owes(out_path, name, hooks)
+        owed = wrote or self.hook_receipts.owes(out_path, name, hooks, text)
         force_hooks = name.startswith("nano_") or (
             name == "kitty" and self._kitty_needs_current_theme_link(out_path)
         )
@@ -1244,7 +1250,7 @@ class TemplateRenderer:
             return
 
         # Until all of them have succeeded, no earlier success may let them be skipped.
-        self.hook_receipts.drop(out_path, name)
+        self.hook_receipts.withdraw(out_path, name, text)
         succeeded = True
         # Execute pre_hook only when the template output was regenerated
         if owed and pre_hook:
@@ -1252,7 +1258,7 @@ class TemplateRenderer:
         if post_hook:
             succeeded = self.run_hook(name, "post_hook", post_hook) and succeeded
         if succeeded:
-            self.hook_receipts.add(out_path, name, hooks)
+            self.hook_receipts.add(out_path, name, hooks, text)
 
     def process_config_file(self, config_path: Path):
         """Process Matugen TOML configuration file. Problems are counted in self.failures."""

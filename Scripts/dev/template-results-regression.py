@@ -4,6 +4,7 @@
 For a test guest only, with TMPDIR on disk. Order comes from pipes and exits, not from elapsed time.
 """
 
+import itertools
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,9 @@ from workspace_guard import require_disk_backed_paths
 ROOT = Path(__file__).resolve().parents[2]
 THEMING = ROOT / 'Scripts/python/src/theming'
 SCHEME = ROOT / 'Assets/ColorScheme/MacOS/MacOS.json'
+sys.path.insert(0, str(THEMING))
+from lib.hook_receipts import HookReceipts, content_digest, is_entry
+from lib.renderer import TemplateRenderer
 
 
 class Workspace(unittest.TestCase):
@@ -144,6 +148,34 @@ class Results(Workspace):
         self.assertEqual((run.returncode, run.stderr.count('Could not save')), (4, 2), run.stderr)
         self.assertEqual((self.folder / 'first').read_text(), 'old')
 
+    def test_an_unsaved_receipt_holds_back_only_its_own_output(self):
+        self.assertEqual(self.generate(*self.configure(known='echo known >> runs')).returncode, 0)
+        (self.folder / 'known').write_text('old')
+        arguments = self.configure(known='echo known >> runs', new='echo new >> runs', plain='')
+        (self.folder / 'cache').chmod(0o500)
+        try:
+            run = self.generate(*arguments)
+        finally:
+            (self.folder / 'cache').chmod(0o700)
+        self.assertEqual(run.returncode, 4)
+        self.assertEqual((self.folder / 'known').read_text(), 'old')
+        self.assertTrue((self.folder / 'new').exists() and (self.folder / 'plain').exists(), run.stderr)
+        self.assertEqual((self.folder / 'runs').read_text().split(), ['known', 'new'])
+        # What could not be recorded is done again.
+        self.assertEqual(self.generate(*arguments).returncode, 0)
+        self.assertEqual(self.generate(*arguments).returncode, 0)
+        self.assertEqual((self.folder / 'runs').read_text().split(), ['known', 'new', 'known', 'new'])
+
+    def test_a_receipt_is_for_the_content_of_the_output(self):
+        arguments = self.configure(app='echo run >> runs')
+        self.assertEqual(self.generate(*arguments).returncode, 0)
+        # Another program writes what the next colors give, so this run finds the output unchanged.
+        (self.folder / 'in').write_text('other {{colors.primary.default.hex}}')
+        (self.folder / 'app').write_text('other ' + (self.folder / 'app').read_text())
+        self.assertEqual(self.generate(*arguments).returncode, 0)
+        self.assertEqual(self.generate(*arguments).returncode, 0)
+        self.assertEqual((self.folder / 'runs').read_text().split(), ['run', 'run'])
+
     def test_a_receipt_belongs_to_the_template_and_its_hook(self):
         arguments = self.configure(first='echo first >> runs; [ -e allowed ]', second='echo second >> runs')
         config = self.folder / 'theme.toml'
@@ -178,6 +210,92 @@ class Results(Workspace):
         self.assertEqual(run.returncode, 4)
         self.assertRegex(run.stderr, 'Template error: .*Could not save theme hooks')
         self.assertEqual((self.folder / 'runs').read_text().split(), ['old'])
+
+
+class Interrupted(BaseException):
+    """The generation was called off."""
+
+
+class Receipts(Workspace):
+    def open(self):
+        """The receipts as the next run would find them."""
+        return HookReceipts(self.folder / 'receipts.json')
+
+    def run_shell(self, text, ending):
+        """Render one template with the real renderer, up to this ending. Returns whether it wrote or ran the hook."""
+        output = self.folder / 'output'
+        acted = []
+
+        def stop(*_):
+            raise Interrupted
+
+        def withdraw_and_stop(output):
+            HookReceipts.withdraw_all(renderer.hook_receipts, output)
+            stop()
+
+        def run_hook(*_):
+            acted.append('hook')
+            (self.folder / 'app').write_text(text if ending == 'succeeded' else 'partial')
+            return stop() if ending == 'interrupted' else ending == 'succeeded'
+
+        renderer = TemplateRenderer({'dark': {}}, verbose=False, hook_receipts=self.open())
+        renderer.run_hook = run_hook
+        if ending == 'withdrawn':
+            renderer.hook_receipts.withdraw_all = withdraw_and_stop
+        elif ending == 'written':
+            renderer.hook_receipts.withdraw = stop
+        before = output.read_text() if output.exists() else None
+        try:
+            renderer.process_template('app', {'input_path': str(self.folder / text), 'output_path': str(output),
+                                              'post_hook': 'hook'})
+        except Interrupted:
+            pass
+        return bool(acted) or output.exists() and output.read_text() != before
+
+    def test_hooks_that_failed_or_were_interrupted_run_again_in_every_order(self):
+        """After any three events, a run that goes well leaves the app with its colors."""
+        for text in 'AB':
+            (self.folder / text).write_text(text)
+        output, app = self.folder / 'output', self.folder / 'app'
+        shell = ('withdrawn', 'written', 'interrupted', 'failed', 'succeeded')
+        events = [*itertools.product(('shell',), 'AB', shell), *itertools.product(('other',), 'AB', ('failed', 'succeeded'))]
+        for *before, last in itertools.product(events, events, events, 'AB'):
+            for name in ('output', 'app', 'receipts.json'):
+                (self.folder / name).unlink(missing_ok=True)
+            put_back = False
+            for who, text, ending in before:
+                if who == 'shell':
+                    acted = self.run_shell(text, ending)
+                    put_back = put_back and not acted
+                else:
+                    output.write_text(text)
+                    app.write_text(text if ending == 'succeeded' else 'partial')
+                    put_back = True
+            unchanged = output.exists() and output.read_text() == last
+            self.run_shell(last, 'succeeded')
+            # Another program that left the very content our receipt is for can't be noticed.
+            if not (put_back and unchanged):
+                self.assertEqual(app.read_text(), last, (*before, last))
+
+    def test_withdrawing_keeps_other_templates_for_the_same_content_only(self):
+        receipts = self.open()
+        receipts.add('output', 'one', [None, '1'], 'A')
+        receipts.add('output', 'two', [None, '2'], 'A')
+        receipts.withdraw('output', 'one', 'A')
+        self.assertTrue(self.open().owes('output', 'one', [None, '1'], 'A'))
+        self.assertFalse(self.open().owes('output', 'two', [None, '2'], 'A'))
+        self.assertTrue(self.open().owes('output', 'two', [None, '2'], 'B'))
+        self.open().withdraw('output', 'one', 'B')
+        self.assertTrue(self.open().owes('output', 'two', [None, '2'], 'A'))
+
+    def test_entries_of_another_format_are_no_receipts(self):
+        good = {'content': content_digest('A'), 'hooks': {'app': [None, 'hook']}}
+        (self.folder / 'receipts.json').write_text(json.dumps({'output': good, 'old': {'app': [None, 'hook']}, 'odd': 1}))
+        receipts = self.open()
+        self.assertFalse(receipts.owes('output', 'app', [None, 'hook'], 'A'))
+        for name in ('old', 'odd'):
+            self.assertTrue(receipts.owes(name, 'app', [None, 'hook'], 'A'))
+        self.assertFalse(is_entry({'content': 'x'}) or is_entry([]) or not is_entry(good))
 
 
 class Runner(Workspace):
