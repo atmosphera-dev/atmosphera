@@ -1034,7 +1034,11 @@ Singleton {
               _pendingShellRequest = null;
               if (!request?.owner?._feedbackCurrent())
                 return false;
-              const output = PanelService.shellRequestOutputEligible(screen) ? screen : PanelService.findScreenForPanels();
+              const eligible = PanelService.shellRequestOutputEligible(screen);
+              // The launcher can still close on a screen where it may no longer open.
+              if (!eligible && PanelService.launcherOpenOn(screen) && request.dispatch(screen))
+                return true;
+              const output = eligible ? screen : PanelService.findScreenForPanels();
               return !!output && request.dispatch(output);
             }
 
@@ -3817,8 +3821,17 @@ Singleton {
                                                                                       return dispatch(screen);
                                                                                       if (!root.screenDetector)
                                                                                       return false;
-                                                                                      root.screenDetector.withCurrentScreen(dispatch);
+                                                                                      // Its open panel can still close on a screen where panels may no longer open.
+                                                                                      const target = instanceApi || PluginInstances.latestInvocationApi(base);
+                                                                                      root.screenDetector.withCurrentScreen(current => dispatch(root.screenDetector.resolveScreen(current, operation !== "open" && root.pluginPanelOpenOn(current, target))), true);
                                                                                       return true;
+                                                                                    }
+
+                                                                                      function pluginPanelOpenOn(screen, target): bool {
+                                                                                      return !!target && ["pluginPanel1", "pluginPanel2"].some(name => {
+                                                                                      const panel = PanelService.getPanel(name, screen, false);
+                                                                                      return panel?.currentPluginApi === target && panel.isPanelOpen && !panel.isClosing;
+                                                                                    });
                                                                                     }
 
                                                                                       function _presentPluginPanel(operation, screen, buttonItem, base, target) {

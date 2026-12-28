@@ -386,9 +386,10 @@ Singleton {
     return shellRequestPopup(screen)?.close() !== false;
   }
 
+  // Also on a screen that only keeps this panel: it can't open there, but it can close.
   function isShellPanelOpen(screen, destination): bool {
     const panel = exactPanel(Requests.panelName(destination), screen);
-    return shellRequestOutputEligible(screen) && !!panel?.isPanelOpen && !panel.isClosing;
+    return !!panel?.isPanelOpen && !panel.isClosing;
   }
 
   function nativeHoverPanelOpen(name, screen): bool {
@@ -400,15 +401,13 @@ Singleton {
     const request = Requests.panelRequest(destination, {
                                             action
                                           });
-    if (!request || !shellRequestOutputEligible(screen))
-      return false;
     const panel = exactPanel(Requests.panelName(destination), screen);
-    if (!panel)
+    if (!request || !panel)
       return false;
-    const open = panel.isPanelOpen && !panel.isClosing;
+    const open = isShellPanelOpen(screen, destination);
     if (action === "close" || (action === "toggle" && open))
       return open && panel.close() !== false;
-    return open || panel.openForShellRequest(anchor);
+    return open || (shellRequestOutputEligible(screen) && panel.openForShellRequest(anchor));
   }
 
   function registerOverlayCore(screen, core): void {
@@ -426,6 +425,10 @@ Singleton {
 
   function launcherRequestOpen(screen, overlay, panel): bool {
     return overlay ? overlayLauncherOpen && overlayLauncherScreen === screen : !!panel?.keyboardActive;
+  }
+
+  function launcherOpenOn(screen): bool {
+    return launcherRequestOpen(screen, Settings.data.appLauncher.overviewLayer, exactPanel("launcherPanel", screen));
   }
 
   function launcherRequestCore(screen, overlay, panel): var {
@@ -524,7 +527,7 @@ Singleton {
   }
 
   function requestLauncher(screen, request, onClosed, current): bool {
-    if (!current() || !shellRequestOutputEligible(screen))
+    if (!current())
       return false;
     const overlay = Settings.data.appLauncher.overviewLayer;
     const panel = overlay ? null : exactPanel("launcherPanel", screen);
@@ -545,6 +548,9 @@ Singleton {
       }
       return panel.close() !== false;
     }
+    // A screen that only keeps the launcher until it closes takes no other request.
+    if (!shellRequestOutputEligible(screen))
+      return false;
     if (transition === "open" && !openRequestedLauncher(screen, overlay, panel))
       return false;
     if (!current() || !launcherRequestOpen(screen, overlay, panel))
