@@ -966,21 +966,24 @@ def groups(session):
     session.rest()
 
 
-def fitting(session):
-    """Forty apps shrink until they fit, magnified too, and each can be reached.
+def fitting(session, position):
+    """Forty apps shrink until they fit, magnified too, and each can be reached. Fewer are large again.
 
     The theme has no icon for most of them, and may have no stand-in either.
     """
+    axis = Along(session, position)
+    edge = session.height if axis.vertical else session.width
     many = APPS + [NO_ICON] + [f'dock-many-{number}' for number in range(34)]
-    session.resting = state = session.configure(pinnedApps=many)
+    session.resting = state = session.configure(position, pinnedApps=many)
     sizes = {icon['rect'][2] for icon in state['view']['icons']}
     assert len(state['view']['icons']) == 40 and len(sizes) == 1 and max(sizes) < ICON, sizes
     wait_for(lambda: (lambda picture: not any(picture.empty(icon['rect']) for icon in state['view']['icons'][len(APPS):]))(session.shot('many')),
              'something in every slot')
     for app in (many[0], many[20], many[39]):
         back = session.hover(app)['back']
-        assert back[0] >= 0 and back[0] + back[2] <= session.width and back[2] <= session.width * 0.8, back
+        assert axis.start(back) >= 0 and axis.start(back) + axis.length(back) <= edge and axis.length(back) <= edge * 0.8, back
     session.rest()
+    assert {icon['rect'][2] for icon in session.configure(position)['view']['icons']} == {ICON}, session.last['view']['icons']
 
 
 def without_animations(session):
@@ -1312,7 +1315,8 @@ def inside(shell, work):
                            ('a grouped app lists, cycles and closes its windows', window_list),
                            ('an app\'s menu does what it says, and the dock is itself again after it', app_menu),
                            ('launcher and divider stay in place, and a drag in its group', groups),
-                           ('forty apps shrink to fit', fitting),
+                           ('forty apps shrink to fit', lambda session: fitting(session, 'bottom')),
+                           ('and along a short edge', lambda session: fitting(session, 'left')),
                            ('animations off and magnification off end in the right state', without_animations),
                            ('edge scrolling keeps the rest of the edge', edge_ownership),
                            ('a bar on the same edge keeps its own room', beside_bar),

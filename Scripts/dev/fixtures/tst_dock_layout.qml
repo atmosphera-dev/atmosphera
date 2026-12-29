@@ -268,10 +268,12 @@ TestCase {
     }
   }
 
-  function test_fit_never_goes_under_the_minimum() {
-    compare(Layout.fitIconSize(48, icons(60), 300, 1.6, 8), 16);
-    compare(Layout.fitIconSize(48, icons(3), 0, 1.6, 8), 16);
-    compare(Layout.fitIconSize(10, icons(3), 2000, 1.6, 8), 16);
+  function test_fit_has_no_smallest_size_but_one() {
+    compare(Layout.fitIconSize(10, icons(3), 2000, 1.6, 8), 10);
+    // 48 cells and the reach on 80% of a 540 pixel high screen
+    compare(Layout.fitIconSize(48, icons(40), 432, 1.6, 8), 8);
+    for (const available of [17, 16, 0, -20])
+      compare(Layout.fitIconSize(48, icons(3), available, 1.6, 8), 1, "available " + available);
   }
 
   function test_fit_is_the_largest_that_fits_data() {
@@ -295,10 +297,10 @@ TestCase {
       return Math.max(...cursorsFor(rest).map(cursor => Layout.magnify(rest, cursor, data.peak, 1, size).length)) + 2 * padding;
     };
     let shrunk = 0;
-    for (const available of [1080, 1440, 1920, 2560]) {
+    for (const available of [288, 432, 864, 1080, 1440, 1920, 2560]) {
       const size = Layout.fitIconSize(96, data.kinds, available, data.peak, padding);
       compare(size, Math.floor(size));
-      if (size === 16 || size === 96)
+      if (size === 96)
         continue;
       shrunk++;
       verify(longest(size) <= available + 0.001, size + " fits " + available);
@@ -366,10 +368,27 @@ TestCase {
     near(shown.cells[2].start, shown.cells[0].start + shown.cells[0].length, "the next cell");
   }
 
+  function test_mark_stays_on_the_background() {
+    for (let size = 1; size <= 60; size++) {
+      for (const depth of [0, 2, 4, 14, 30]) {
+        const message = "size " + size + " depth " + depth, thickness = Layout.thickness(size);
+        const fit = Layout.markFit(size, depth, 2);
+        verify(fit.distance >= 0 && fit.distance + depth * fit.scale <= thickness + epsilon, message + ", outside");
+        // Only one that doesn't fit gets smaller, and then it fills the background
+        compare(fit.scale === 1, depth <= thickness, message + ", scale");
+        if (fit.scale < 1)
+          near(depth * fit.scale, thickness, message + ", smaller than it has to be");
+      }
+    }
+    // A dot of 4 centered in the 9 below an icon of 36; a number of 14 over the icon
+    compare(Layout.markFit(36, 4, 2).distance, 3);
+    compare(Layout.markFit(36, 14, 2).distance, 2);
+  }
+
   // Whatever the peak, a dragged icon fits whole beyond the background, and a
   // magnified one can bounce.
   function test_icon_reach() {
-    for (const size of [16, 23, 36, 47, 60]) {
+    for (const size of [1, 4, 8, 16, 23, 36, 47, 60]) {
       for (const peak of [1, 1.6, 2.5]) {
         const reach = Layout.iconReach(size, peak), message = "size " + size + " peak " + peak;
         const held = Layout.heldStart(1e4, 0.5, size, reach);
@@ -387,7 +406,7 @@ TestCase {
     for (const [room, fits] of [[-9, false], [0, false], [54.9, false], [55.1, true], [300, true]])
       compare(Layout.fitsOutside(50, room), fits, "room " + room);
     // A surface made for the dock always has that room.
-    for (const size of [16, 23, 36, 47, 60])
+    for (const size of [1, 4, 8, 16, 23, 36, 47, 60])
       verify(Layout.fitsOutside(size, Layout.iconReach(size, 1) - Layout.thickness(size)), "size " + size);
   }
 

@@ -167,11 +167,12 @@ Item {
     id: indicator
     readonly property real length: root.vertical ? implicitHeight : implicitWidth
     readonly property real depth: root.vertical ? implicitWidth : implicitHeight
-    // Centered between icon and screen-edge side; one that is deeper than that
-    // room lies over the icon instead of leaving the dock.
-    readonly property rect place: root.placed(length, Math.max(Style.borderM, Math.round((root.edgePadding - depth) / 2)), depth)
+    readonly property var fit: DockLayout.markFit(root.iconSize, depth, Style.borderM)
+    readonly property rect place: root.placed(length * scale, fit.distance, depth * scale)
     x: Math.round(place.x)
     y: Math.round(place.y)
+    transformOrigin: Item.TopLeft
+    scale: fit.scale
     // It marks a place in the dock
     visible: !root.lifted
     vertical: root.vertical

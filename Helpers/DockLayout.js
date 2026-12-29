@@ -11,8 +11,6 @@ const DIVIDER_CELL = 0.4;
 // How far from the pointer icons still grow.
 const REACH = 3 * ICON_CELL;
 
-const MIN_ICON_SIZE = 16;
-
 // The scale of an icon that is being dragged.
 const LIFTED = 1.1;
 // How high a starting app's icon jumps, in icon sizes.
@@ -79,12 +77,13 @@ function shownIconSize(rest, shown, index, iconSize) {
 }
 
 // The largest whole size up to `wanted` that keeps the magnified row, plus
-// `padding` at each end, within `available` wherever the pointer is.
+// `padding` at each end, within `available` wherever the pointer is. A small icon
+// can still be reached, one outside the screen can't.
 function fitIconSize(wanted, kinds, available, peak, padding) {
   const units = kinds.reduce((sum, kind) => sum + cellUnits(kind), (peak - 1) * REACH);
   // The small addend keeps an exact fit from rounding down to the next size.
   const fitting = units > 0 ? (available - 2 * padding) / units + 1e-6 : wanted;
-  return Math.max(MIN_ICON_SIZE, Math.floor(Math.min(wanted, fitting)));
+  return Math.max(1, Math.floor(Math.min(wanted, fitting)));
 }
 
 // The slot from `first` to `last` whose center is nearest to the cursor.
@@ -148,6 +147,15 @@ function thickness(iconSize) {
 
 function edgePadding(iconSize) {
   return Math.floor((thickness(iconSize) - iconSize) / 2);
+}
+
+// Where a mark `depth` deep goes: centered between icon and screen-edge side, at
+// least `margin` from that side. One that is deeper than that room lies over the
+// icon, and one that is deeper than the background is drawn smaller.
+function markFit(iconSize, depth, margin) {
+  const room = thickness(iconSize), scale = Math.min(1, room / depth), shown = depth * scale;
+  const distance = Math.max(margin, Math.round((edgePadding(iconSize) - shown) / 2));
+  return {scale: scale, distance: Math.min(distance, room - shown)};
 }
 
 // How far icons reach from the background's screen-edge side at most: magnified

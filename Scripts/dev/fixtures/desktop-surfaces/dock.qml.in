@@ -25,6 +25,29 @@
     id: surfaceOtherScreen
     readonly property string name: "elsewhere"
   }
+  Component {
+    id: surfaceLauncher
+    DockItem {
+      property string file
+      width: 80
+      height: 80
+      entry: ({
+                id: "launcher",
+                kind: "launcher"
+              })
+      launcherLook: ({
+                       icon: {
+                         type: "svg",
+                         source: file
+                       },
+                       color: "none",
+                       distroLogo: false
+                     })
+      iconSize: 36
+      peak: 2
+      shownSize: 72
+    }
+  }
   property var surfaceBrowser: null
   property var surfaceWindows: []
   property var surfaceIcon: null
@@ -33,6 +56,8 @@
   property var surfaceClosed: []
   // Whether the dock was hidden and loaded, after each change of either.
   property var surfaceHiding: []
+  // The state of a launcher's large picture, each time it took the resting one's place.
+  property var surfaceEnlarged: []
 
   Connections {
     target: floatingDock()
@@ -171,6 +196,24 @@
   function leaveDock() {
     const window = dockView().Window.contentItem;
     pointer.mouseMove(window, window.width / 2, -window.height, -1, Qt.NoButton, Qt.NoModifier);
+  }
+
+  // The resting picture of a dock item and, if it is there, the large one.
+  function pictures(item) {
+    const found = [];
+    const collect = child => child.iconName !== undefined ? found.push(child) : Array.from(child.children).forEach(collect);
+    collect(item);
+    return found;
+  }
+
+  // Shows an enlarged launcher whose icon is this file.
+  function showLauncher(file) {
+    surfaceIcon = surfaceLauncher.createObject(dockView(), {
+                                                 file: Quickshell.shellDir + file
+                                               });
+    surfaceEnlarged = [];
+    const resting = pictures(surfaceIcon)[0];
+    resting.opacityChanged.connect(() => surfaceEnlarged = surfaceEnlarged.concat([[resting.opacity, _find(pictures(surfaceIcon)[1], child => child.maskImage !== undefined).maskImage.imageState]]));
   }
 
   function openedMenu() {
@@ -680,8 +723,42 @@
         expected: [null, false]
       },
       {
+        name: "many apps make the icons smaller, and without them they are as large as before",
+        act: [() => {
+          surfaceIcon = [dockView().iconSize];
+          dock.pinnedApps = Array.from({
+                                         length: 40
+                                       }, (_, i) => "many-" + i);
+        }, () => {
+          surfaceIcon.push(dockView().iconSize);
+          dock.pinnedApps = [pin];
+        }],
+        settle: 3,
+        actual: () => [surfaceIcon[1] < surfaceIcon[0], dockView().iconSize === surfaceIcon[0]],
+        expected: [true, true]
+      },
+      {
+        name: "a launcher icon from a file changes to its large picture once that is loaded",
+        act: () => showLauncher("/Assets/noctalia.svg"),
+        actual: () => [pictures(surfaceIcon).map(picture => picture.opacity), surfaceEnlarged],
+        expected: [[0, 1], [[0, "ready"]]]
+      },
+      {
+        name: "one that can't be loaded keeps its resting picture, which says so",
+        act: () => {
+          surfaceIcon.destroy();
+          showLauncher("/Assets/no-such-file.svg");
+        },
+        settle: 3,
+        actual: () => [pictures(surfaceIcon).map(picture => [picture.opacity, picture.ready]), _find(surfaceIcon, child => child.maskImage !== undefined).failed, surfaceEnlarged],
+        expected: [[[1, false]], true, []]
+      },
+      {
         name: "two clicks start an app once, and its icon bounces",
-        act: [() => lineUp([pin], []), () => startFirst(2)],
+        act: [() => {
+          surfaceIcon.destroy();
+          lineUp([pin], []);
+        }, () => startFirst(2)],
         actual: () => [surfaceLaunches, startState()],
         expected: [1, [[pin], true, true]]
       },

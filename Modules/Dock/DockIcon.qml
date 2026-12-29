@@ -31,8 +31,9 @@ Item {
   Component {
     id: launcherGlyph
     Item {
-      readonly property bool ready: true
+      readonly property bool ready: glyph.ready
       AtmoIcon {
+        id: glyph
         anchors.centerIn: parent
         icon: root.launcherLook?.icon ?? ""
         pointSize: root.width * 0.7

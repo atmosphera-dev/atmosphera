@@ -464,7 +464,7 @@ Loader {
             launcherLook: controller.launcherLook
             startingApps: controller.startingApps
             position: dockPosition
-            wantedIconSize: iconSize
+            wantedIconSize: root.iconSize
             maximumLength: isVertical ? maxHeight : maxWidth
             peak: root.peak
             inlineLabel: Settings.data.ui.tooltipsEnabled
