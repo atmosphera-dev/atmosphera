@@ -84,9 +84,10 @@ PROBE = r'''
       const result = {
         ready: Settings.isLoaded, hidden: root.hidden, loaded: root.dockLoaded, open: attached ? panel.isPanelOpen : root.dockLoaded,
         held: attached ? panel.held : root.held, events: root.testEvents, owned: DockGeometryService.revealRect(root.modelData.name),
-        zone: EdgeScrollService.activeZone?.edge ?? "", pins: Array.from(Settings.data.dock.pinnedApps), writes: root.testPinWrites,
+        settings: PanelService.getPanel("settingsPanel", root.modelData, false)?.isPanelOpen ?? false, zone: EdgeScrollService.activeZone?.edge ?? "", pins: Array.from(Settings.data.dock.pinnedApps), writes: root.testPinWrites,
         menu: menu.visible ? Array.from(menu.items).map(item => item.text ?? "") : null, view: null
       };
+      const choices = area => area.pressedButtons !== undefined && area.enabled && area.visible ? [area] : [].concat(...Array.from(area.children).map(choices));
       if (!view)
         return JSON.stringify(result);
       const window = attached ? null : dockWindowLoader.item;
@@ -106,6 +107,14 @@ PROBE = r'''
         return [rect.x + left, rect.y + top, rect.width, rect.height];
       };
       const whole = item => placed(item, 0, 0, item.width, item.height);
+      if (menu.visible) {
+        // The popup's place comes from its anchor; what is in it is placed within it
+        const popup = placed(menu.anchorItem, menu.anchor.rect.x, menu.anchor.rect.y, menu.width, menu.height);
+        result.choices = {at: menu.anchorItem.entry.id, rect: popup, items: choices(menu.contentItem).map(area => {
+          const rect = area.mapToItem(null, 0, 0, area.width, area.height);
+          return [popup[0] + rect.x + rect.width / 2, popup[1] + rect.y + rect.height / 2];
+        })};
+      }
       const label = root.testFind(view, item => item.maximumWidth !== undefined);
       const back = view.backgroundRect;
       result.view = {
@@ -131,6 +140,7 @@ PROBE = r'''
           Settings.data[section][key] = values[section][key];
       root.testEvents = [];
     }
+    function closeSettings() { PanelService.getPanel("settingsPanel", root.modelData).close(); }
     function stop() { Qt.quit(); }
   }
 '''
@@ -324,6 +334,24 @@ class Session:
 
     def starts(self):
         return self.started.read_text().split() if self.started.exists() else []
+
+    def stored(self, key):
+        """What the profile's file says, which holds only what was set."""
+        return json.loads((self.work / 'config/atmosphera/settings/dock.json').read_text()).get(key)
+
+    def open_menu(self, x, y, held=0):
+        """Right-click there, and wait for the menu to be open and in place."""
+        self.move(x, y)
+        self.button(1, 273)
+        time.sleep(held)
+        self.button(0, 273)
+        return self.still(lambda state: state['menu'] and state['view']['amount'] == 0)
+
+    def choose(self, text):
+        """Click an item of the open menu where it is drawn. The menu closes."""
+        state = self.still(lambda now: now['menu'])
+        self.click(*state['choices']['items'][[item for item in state['menu'] if item].index(text)])
+        self.until(lambda now: now['menu'] is None, f'the menu closing after {text}')
 
     def expect_start(self, app, act):
         before = self.starts()
@@ -928,6 +956,12 @@ def groups(session):
     session.button(0)
     session.still(lambda now: not now['view']['dragging'])
     assert held['pins'] == APPS and session.state()['pins'] == APPS, 'a drag left its group'
+    session.resting = session.rest()
+    assert session.open_menu(*center(icon_of(session.resting, '')))['menu'] == ['Dock settings', 'Launcher settings'], session.last['menu']
+    session.choose('Launcher settings')
+    session.until(lambda now: now['settings'], "the launcher's settings page")
+    session.ipc('closeSettings')
+    session.until(lambda now: not now['settings'], 'the settings page closing')
     session.close(other)
     session.rest()
 
@@ -991,18 +1025,146 @@ def beside_bar(session):
     session.configure()
 
 
+def own_menu(session, position):
+    """The dock's menu opens beside the divider and the icons, and its switches work at once."""
+    axis = Along(session, position)
+    window = session.spawn('dock-test-other')
+    session.resting = state = session.configure(position)
+    assert state['view']['kinds'] == ['app'] * 5 + ['divider', 'app'], state['view']['kinds']
+    back, first, last = (state['view']['back'], icon_of(state, APPS[0]), icon_of(state, 'dock-test-other'))
+    distance = axis.distance(back) + axis.depth(back) / 2
+    divider = axis.point((axis.start(icon_of(state, APPS[4])) + ICON + axis.start(last)) / 2, distance)
+    before, after = axis.point(axis.start(back) + 3, distance), axis.point(axis.start(back) + axis.length(back) - 3, distance)
+
+    def items(hiding, magnification):
+        return [f'Turn hiding {hiding}', f'Turn magnification {magnification}', 'Dock settings']
+
+    state = session.open_menu(*divider)
+    assert state['menu'] == items('on', 'off') and state['choices']['at'] == 'divider', (state['menu'], state['choices'])
+    menu = state['choices']['rect']
+    assert axis.distance(menu) >= axis.distance(back) + axis.depth(back), ('the menu covers the dock', menu, back)
+    assert abs(axis.start(menu) + axis.length(menu) / 2 - divider[1 if axis.vertical else 0]) <= 2, (menu, divider)
+    # A left click there closes it, and the dock magnifies again
+    session.click(*divider)
+    session.until(lambda now: now['menu'] is None and now['view']['amount'] == 1, 'the menu closing and the icons growing again')
+    # At rest the padding is where it was measured
+    for place, app in ((before, APPS[0]), (after, 'dock-test-other')):
+        session.rest()
+        state = session.open_menu(*place)
+        assert state['menu'] == items('on', 'off') and icon_named(state, state['choices']['at'])['app'] == app, (state['menu'], state['choices'])
+    # The icon has a menu of its own; the one takes the place of the other
+    state = session.open_menu(*center(last))
+    assert state['menu'][:3] == ['Focus', 'Keep in Dock', 'Close'], state['menu']
+    state = session.open_menu(*after)
+    assert state['menu'] == items('on', 'off'), state['menu']
+
+    session.choose('Turn magnification off')
+    session.point_at(APPS[2])
+    view = session.still(lambda now: now['view']['icon'] == APPS[2] and now['view']['label'])['view']
+    assert view['amount'] == 0 and view['back'] == back, view
+    wait_for(lambda: session.stored('magnification') is False, 'magnification being stored')
+    session.rest()
+    # However slowly
+    assert session.open_menu(*divider, held=1.2)['menu'] == items('on', 'on')
+    session.choose('Turn magnification on')
+    session.hover(APPS[2])
+    wait_for(lambda: session.stored('magnification') is not False, 'magnification being stored')
+    session.rest()
+
+    session.open_menu(*divider)
+    session.choose('Turn hiding on')
+    session.until(lambda now: now['hidden'] and not now['loaded'], 'the dock hiding by itself')
+    wait_for(lambda: session.stored('displayMode') in (None, 'auto_hide'), 'the mode being stored')
+    session.move(*axis.point(axis.start(first) + ICON / 2, 0))
+    session.still(lambda now: not now['hidden'] and now['view'] and now['view']['icon'] == APPS[0] and now['view']['amount'] == 1)
+    # A menu holds it; after any choice it hides again, as the pointer isn't on it
+    session.open_menu(*center(last))
+    session.choose('Keep in Dock')
+    session.until(lambda now: now['hidden'] and not now['loaded'], 'the dock hiding after a choice')
+    assert session.state()['pins'] == APPS + ['dock-test-other']
+    session.move(*axis.point(axis.start(first) + ICON / 2, 0))
+    session.still(lambda now: not now['hidden'] and now['view'] and now['view']['icon'] and now['view']['amount'] == 1)
+    # No divider any more, so beside the icons
+    state = session.still()
+    back = state['view']['back']
+    state = session.open_menu(*axis.point(axis.start(back) + 3, distance))
+    assert state['menu'] == items('off', 'off'), state['menu']
+    free = window_size(session, window)
+    session.choose('Turn hiding off')
+    wait_for(lambda: window_size(session, window) != free, 'the window making room')
+    wait_for(lambda: session.stored('displayMode') == 'exclusive', 'the mode being stored')
+    time.sleep(1.5)
+    state = session.state()
+    assert not state['hidden'] and state['view'] and state['events'][-1] == 'shown', state['events']
+    session.close(window)
+    session.configure()
+
+
+def window_size(session, window):
+    return next(other for other in session.niri('windows') if other['id'] == window)['layout']['window_size']
+
+
+def icon_named(state, name):
+    return next(icon for icon in state['view']['icons'] if icon['id'] == name)
+
+
+def app_menu(session):
+    """What an app's menu does, and the dock being its normal self after each choice."""
+    windows = [session.spawn(APPS[3]) for _ in range(2)]
+    other = session.spawn('dock-test-other')
+    session.resting = session.configure(pinnedApps=APPS[:3], groupApps=True)
+
+    def normal():
+        session.hover(APPS[0])
+        session.resting = session.rest()
+
+    def focused():
+        return (session.niri('focused-window') or {}).get('id')
+    session.action('focus-window', '--id', str(windows[0]))
+    wait_for(lambda: focused() == windows[0], 'the first window in front')
+    session.action('focus-window', '--id', str(other))
+    wait_for(lambda: focused() == other, 'another app in front')
+    state = session.open_menu(*center(icon_of(session.resting, APPS[3])))
+    assert state['menu'] == [APPS[3]] * 2 + ['', 'Focus', 'Keep in Dock', 'Close all'], state['menu']
+    session.choose('Focus')
+    wait_for(lambda: focused() == windows[0], 'the window used last in front')
+    normal()
+    session.open_menu(*center(icon_of(session.resting, APPS[3])))
+    session.choose('Keep in Dock')
+    session.until(lambda now: now['pins'] == APPS[:4], 'the app being kept')
+    normal()
+    session.open_menu(*center(icon_of(session.resting, APPS[3])))
+    session.choose('Remove from Dock')
+    session.until(lambda now: now['pins'] == APPS[:3], 'the app no longer being kept')
+    normal()
+    session.open_menu(*center(icon_of(session.resting, APPS[3])))
+    session.choose('Close all')
+    wait_for(lambda: [found['id'] for found in session.niri('windows')] == [other], 'its windows closing')
+    normal()
+    # One that isn't running leaves with its icon, and the menu with it
+    assert session.open_menu(*center(icon_of(session.resting, APPS[1])))['menu'] == ['Remove from Dock']
+    session.choose('Remove from Dock')
+    session.until(lambda now: now['pins'] == [APPS[0], APPS[2]] and len(now['view']['icons']) == 3, 'the icon leaving')
+    normal()
+    session.close(other)
+    session.configure()
+
+
+def reveal_panel(session, axis):
+    """The pointer at the screen edge opens the panel, and stays on it."""
+    session.move(session.width / 2, session.height / 2)
+    session.until(lambda state: not state['open'], 'the closed panel')
+    middle = (session.height if axis.vertical else session.width) / 2
+    session.move(*axis.point(middle, 0))
+    session.until(lambda state: state['open'] and state['view'], 'the panel')
+    session.move(*axis.point(middle, 29))
+    session.resting = session.still(lambda state: state['view']['hovered'])
+
+
 def attached(session):
     """The attached dock: no magnification, a tooltip, the same clicks and drags."""
     session.ipc('configure', json.dumps(dict(dock=dict(DOCK, dockType='attached'), bar=dict(barType='framed'))))
-    session.move(session.width / 2, 200)
-    session.until(lambda state: not state['open'], 'the closed panel')
-
-    def reveal():
-        session.move(session.width / 2, session.bottom)
-        session.until(lambda state: state['open'] and state['view'], 'the panel')
-        session.move(session.width / 2, session.height - 30)
-        session.resting = session.still(lambda state: state['view']['hovered'])
-    reveal()
+    reveal_panel(session, Along(session, 'bottom'))
     # The icon met while the panel was still opening gets its tooltip too
     session.until(lambda now: now['view']['tip'] == 'Dock Test 2', 'the tooltip of the first icon')
     session.point_at(APPS[1])
@@ -1021,13 +1183,45 @@ def attached(session):
     session.move(session.width / 2, 200)
     session.until(lambda now: not now['open'] and now['menu'] is None, 'the panel closing by itself')
 
-    # Keeping, removing and starting, inside the panel
+
+def attached_menu(session):
+    """Its own menu has only the settings. It holds the panel open, and opens the settings page."""
+    window = session.spawn(APPS[4])
+    session.ipc('configure', json.dumps(dict(dock=dict(DOCK, dockType='attached', pinnedApps=APPS[:3]), bar=dict(barType='framed'))))
     axis = Along(session, 'bottom')
+    reveal_panel(session, axis)
+    rest = session.resting
+    along = (axis.start(icon_of(rest, APPS[2])) + ICON + axis.start(icon_of(rest, APPS[4]))) / 2
+    divider = along, center(icon_of(rest, APPS[2]))[1]
+    session.open_menu(*divider)
+    session.move(*center(icon_of(rest, APPS[0])))
+    state = session.still(lambda now: now['view']['hovered'])
+    assert state['menu'] == ['Dock settings'] and state['open'] and state['view']['tip'] == '', state
+    session.click(*divider)
+    session.until(lambda now: now['menu'] is None, 'a left click closing the menu')
+    session.point_at(APPS[1])
+    session.until(lambda now: now['view']['tip'] == 'Dock Test 1', 'the tooltip after the menu')
+    session.open_menu(*divider)
+    session.move(session.width / 2, 200)
+    session.until(lambda now: not now['open'] and now['menu'] is None, 'the panel closing after its menu')
+    reveal_panel(session, axis)
+    session.open_menu(*divider)
+    session.choose('Dock settings')
+    session.until(lambda now: now['settings'], 'the settings page')
+    session.ipc('closeSettings')
+    session.until(lambda now: not now['settings'], 'the settings page closing')
+    session.close(window)
+    session.configure()
+
+
+def attached_drags(session, position):
+    """Keeping, removing and starting, inside the panel."""
+    axis = Along(session, position)
     session.may_open.unlink(missing_ok=True)
     window = session.spawn(APPS[4])
     kept = [SLOW] + APPS[1:3]
-    session.ipc('configure', json.dumps(dict(dock=dict(DOCK, dockType='attached', pinnedApps=kept))))
-    reveal()
+    session.ipc('configure', json.dumps(dict(dock=dict(DOCK, dockType='attached', position=position, pinnedApps=kept), bar=dict(barType='framed'))))
+    reveal_panel(session, axis)
     drag = Drag(session, axis, APPS[4], session.still())
     drag.over(APPS[1])
     wanted = [SLOW, APPS[4], APPS[1], APPS[2]]
@@ -1088,11 +1282,13 @@ def inside(shell, work):
             session.passed(f'{position}: a drag reorders')
             staying_whole(session, position)
             session.passed(f'{position}: an icon dragged away stays whole, without labels and magnification too')
-        for position in ('bottom', 'left'):
             keeping_and_removing(session, position)
             session.passed(f'{position}: a drag keeps a running app, removes a kept one, and out and back cancels')
+        for position in ('bottom', 'left'):
             starting(session, position)
             session.passed(f'{position}: a started app bounces until its own window opens, and is started once')
+            own_menu(session, position)
+            session.passed(f'{position}: a right-click beside the icons opens the dock\'s menu, whose switches work at once')
         window = session.spawn('dock-test-window', sys.executable, '-c', CLICKS, session.clicks)
         session.action('maximize-column')
         wait_for(session.clicks.exists, 'the window listening')
@@ -1114,12 +1310,16 @@ def inside(shell, work):
                            ('icons survive windows opening and closing', surviving),
                            ('auto-hide reveals, stays while held, and hides', auto_hide),
                            ('a grouped app lists, cycles and closes its windows', window_list),
+                           ('an app\'s menu does what it says, and the dock is itself again after it', app_menu),
                            ('launcher and divider stay in place, and a drag in its group', groups),
                            ('forty apps shrink to fit', fitting),
                            ('animations off and magnification off end in the right state', without_animations),
                            ('edge scrolling keeps the rest of the edge', edge_ownership),
                            ('a bar on the same edge keeps its own room', beside_bar),
-                           ('the attached dock names, clicks, drags and closes', attached)):
+                           ('the attached dock names, clicks, drags and closes', attached),
+                           ('its own menu has the settings alone', attached_menu),
+                           ('attached at the bottom, a drag keeps and removes', lambda session: attached_drags(session, 'bottom')),
+                           ('attached on the left too', lambda session: attached_drags(session, 'left'))):
             case(session)
             session.passed(name)
         print('DOCK_POINTER: PASS', flush=True)

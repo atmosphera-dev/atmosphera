@@ -143,9 +143,15 @@ Loader {
       readonly property var dockView: dockWindowLoader.item?.view ?? null
       readonly property bool stripHovered: stripLoader.item?.hovered ?? false
       readonly property bool held: stripHovered || (dockView?.hovered ?? false) || (dockView?.dragging ?? false) || controller.menuOpen
-      property bool hidden: autoHide
+      // Not bound to the mode, which only sets where they start: from then on the
+      // dock hides and shows by its timers and by what holds it.
+      property bool hidden: true
       // Controls the Loader: stays true while the dock slides away
-      property bool dockLoaded: !autoHide
+      property bool dockLoaded: false
+      Component.onCompleted: {
+        hidden = autoHide;
+        dockLoaded = !autoHide;
+      }
 
       onHeldChanged: {
         if (!autoHide || isAttachedMode)
@@ -467,6 +473,7 @@ Loader {
             edgeGap: root.edgeGap + dockWindow.overlap
             onActivated: (entry, button, item) => controller.activate(entry, button, item)
             onMenuRequested: (entry, item) => controller.openMenu(entry, item)
+            onDockMenuRequested: item => controller.openDockMenu(item)
             onBackgroundPressed: controller.closeMenu()
             onMoveRequested: (entry, target) => controller.move(entry, target)
             onKeepRequested: (entry, target) => controller.keep(entry, target)

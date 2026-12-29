@@ -107,7 +107,7 @@ Item {
         icon: Icon.questionMark
         pointSize: root.width * 0.7
         color: root.active ? AtmoColor.mPrimary : AtmoColor.mOnSurfaceVariant
-        opacity: root.running ? 1.0 : 0.6
+        opacity: root.running ? 1.0 : Settings.data.dock.deadOpacity
 
         Behavior on opacity {
           NumberAnimation {

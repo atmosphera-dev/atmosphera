@@ -17,6 +17,7 @@
         FixtureToplevels.activeToplevel = this;
       }
       function close() {
+        surfaceClosed = surfaceClosed.concat([title]);
       }
     }
   }
@@ -29,6 +30,19 @@
   property var surfaceIcon: null
   property int surfaceLaunches: 0
   property int surfacePinWrites: 0
+  property var surfaceClosed: []
+  // Whether the dock was hidden and loaded, after each change of either.
+  property var surfaceHiding: []
+
+  Connections {
+    target: floatingDock()
+    function onHiddenChanged() {
+      surfaceHiding = surfaceHiding.concat([[target.hidden, target.dockLoaded]]);
+    }
+    function onDockLoadedChanged() {
+      surfaceHiding = surfaceHiding.concat([[target.hidden, target.dockLoaded]]);
+    }
+  }
 
   Connections {
     target: Settings.data.dock
@@ -142,6 +156,49 @@
     return Array.from(floatingDock().data).find(child => child?.launchApp);
   }
 
+  function rightClick(index) {
+    pointAt(index, (window, x, y) => pointer.mouseClick(window, x, y, Qt.RightButton, Qt.NoModifier, -1));
+  }
+
+  // Clicks in the padding before the first icon or after the last one.
+  function clickPadding(end, button) {
+    const view = dockView(), last = view.rest.cells.length - 1;
+    const reach = (view.rest.cells[end ? last : 0].length + view.padding) / 2;
+    pointAt(end ? last : 0, (window, x, y) => pointer.mouseClick(window, x + (end ? reach : -reach), y, button, Qt.NoModifier, -1));
+  }
+
+  // Takes the pointer off the dock's surface.
+  function leaveDock() {
+    const window = dockView().Window.contentItem;
+    pointer.mouseMove(window, window.width / 2, -window.height, -1, Qt.NoButton, Qt.NoModifier);
+  }
+
+  function openedMenu() {
+    const menu = dockController().testMenu;
+    return menu.visible ? Array.from(menu.items).map(item => item.separator ? "-" : item.text) : null;
+  }
+
+  // Labels of the open menu that don't fit into it.
+  function cutLabels() {
+    const cut = [];
+    const collect = item => {
+      if (item.visible && item.truncated)
+        cut.push(item.text);
+      Array.from(item.children).forEach(collect);
+    };
+    collect(dockController().testMenu.contentItem);
+    return cut;
+  }
+
+  function menuEntry() {
+    return dockController().testMenu.anchorItem?.entry?.id ?? "";
+  }
+
+  function choose(text) {
+    const item = _find(dockController().testMenu.contentItem, candidate => candidate.text === text && candidate.visible);
+    pointer.mouseClick(item, 5, item.height / 2, Qt.LeftButton, Qt.NoModifier, -1);
+  }
+
   // Which apps are starting, whether the first icon is off the ground, and
   // whether anything would move it.
   function startState() {
@@ -177,7 +234,13 @@
   function surfaceSteps() {
     const pin = "zen-browser-bin", launcher = [["pinned", pin, 0]], running = [["pinned-running", pin, 1]];
     const pins = () => Array.from(Settings.data.dock.pinnedApps);
+    const dock = Settings.data.dock, dockItems = (hiding, magnification) => [`Turn hiding ${hiding}`, `Turn magnification ${magnification}`, "Dock settings"];
     return [
+      {
+        name: "values a profile has stored win over the defaults",
+        actual: () => [dock.showLauncherIcon, dock.launcherPosition, dock.pinnedStatic, dock.inactiveIndicators, dock.groupApps, dock.groupIndicatorStyle, dock.deadOpacity],
+        expected: [false, "end", false, false, false, "dots", 0.6]
+      },
       {
         name: "no rows and no launcher leave the floating dock closed",
         actual: dockWindowShown,
@@ -213,18 +276,18 @@
         expected: [launcher, launcher]
       },
       {
-        name: "the menu offers Unpin for the pinned app's alias",
+        name: "the menu knows the kept app by its alias",
         actual: () => surfacePinMenu.isAppPinned("zen"),
         expected: true
       },
       {
-        name: "Unpin on the alias removes the pin",
+        name: "removing the alias removes the pin",
         act: () => surfacePinMenu.toggleAppPin("zen"),
         actual: () => [pins(), surfacePinMenu.isAppPinned("zen")],
         expected: [[], false]
       },
       {
-        name: "Pin on the alias stores the desktop file name",
+        name: "keeping the alias stores the desktop file name",
         act: () => surfacePinMenu.toggleAppPin("zen"),
         actual: () => [pins(), surfacePinMenu.isAppPinned("zen")],
         expected: [[pin], true]
@@ -449,6 +512,172 @@
         settle: 3,
         actual: () => [dockView().dragging, dockView().removedItem, pins(), surfacePinWrites],
         expected: [false, null, ["two", pin], 4]
+      },
+      {
+        name: "the menu of an app with several windows lists them first",
+        act: [() => {
+          dock.groupApps = true;
+          dock.pinnedApps = [pin];
+          showWindows([newWindow("app", "first"), newWindow("app", "second"), newWindow("other")]);
+          surfaceWindows[1].activate();
+          surfaceWindows[2].activate();
+        }, () => rightClick(2)],
+        actual: () => [openedMenu(), menuEntry(), dockView().still],
+        expected: [["first", "second", "-", "Focus", "Keep in Dock", "Close all"], "app:app", true]
+      },
+      {
+        name: "Focus shows the window a click would, and the menu is gone",
+        act: () => choose("Focus"),
+        actual: () => [activeTitle(), openedMenu(), dockView().still],
+        expected: ["second", null, false]
+      },
+      {
+        name: "Keep in Dock keeps it",
+        act: () => {
+          rightClick(2);
+          choose("Keep in Dock");
+        },
+        actual: () => [pins(), openedMenu()],
+        expected: [[pin, "app"], null]
+      },
+      {
+        name: "and then the menu offers to remove it",
+        act: () => rightClick(1),
+        settle: 3,
+        actual: () => [openedMenu(), cutLabels()],
+        expected: [["first", "second", "-", "Focus", "Remove from Dock", "Close all"], []]
+      },
+      {
+        name: "Remove from Dock does",
+        act: () => choose("Remove from Dock"),
+        actual: () => [pins(), dockIconApps(), openedMenu()],
+        expected: [[pin], [pin, "app", "other"], null]
+      },
+      {
+        name: "Close all closes every window of the app and no other",
+        act: () => {
+          surfaceClosed = [];
+          rightClick(2);
+          choose("Close all");
+        },
+        actual: () => [surfaceClosed, openedMenu()],
+        expected: [["first", "second"], null]
+      },
+      {
+        name: "one window has no list, and Close closes it",
+        act: () => {
+          surfaceClosed = [];
+          rightClick(3);
+          surfaceIcon = openedMenu();
+          choose("Close");
+        },
+        actual: () => [surfaceIcon, surfaceClosed, openedMenu()],
+        expected: [["Focus", "Keep in Dock", "Close"], ["other"], null]
+      },
+      {
+        name: "a kept app that isn't running can be removed, or do what its desktop file offers",
+        act: () => rightClick(0),
+        actual: openedMenu,
+        expected: ["Remove from Dock", "Private Window"]
+      },
+      {
+        name: "which closes the menu as well",
+        act: () => choose("Private Window"),
+        actual: openedMenu,
+        expected: null
+      },
+      {
+        name: "a right-click on the divider opens the dock's menu there",
+        act: () => rightClick(1),
+        settle: 3,
+        actual: () => [openedMenu(), menuEntry(), dockView().still, cutLabels()],
+        expected: [dockItems("on", "off"), "divider", true, []]
+      },
+      {
+        name: "a left click there closes it",
+        act: () => clickIcon(1),
+        actual: () => [openedMenu(), dockView().still],
+        expected: [null, false]
+      },
+      {
+        name: "beside the first icon it opens at that icon, also when the icon's own menu is open",
+        act: [() => rightClick(0), () => clickPadding(false, Qt.RightButton)],
+        actual: () => [openedMenu(), menuEntry()],
+        expected: [dockItems("on", "off"), "app:" + pin]
+      },
+      {
+        name: "asking there again closes it",
+        act: () => clickPadding(false, Qt.RightButton),
+        actual: openedMenu,
+        expected: null
+      },
+      {
+        name: "beside the last icon it opens at the last one, and once hiding is turned on the pointer holds the dock",
+        act: () => {
+          clickPadding(true, Qt.RightButton);
+          surfaceIcon = menuEntry();
+          surfaceHiding = [];
+          choose("Turn hiding on");
+        },
+        settle: 20,
+        actual: () => [surfaceIcon, dock.displayMode, openedMenu(), dockWindowShown(), surfaceHiding],
+        expected: ["app:other", "auto_hide", null, true, []]
+      },
+      {
+        name: "when the pointer leaves it hides, and is unloaded after that",
+        act: leaveDock,
+        actual: () => [dockWindowShown(), surfaceHiding],
+        expected: [false, [[true, true], [true, false]]]
+      },
+      {
+        name: "the edge brings the dock back",
+        act: () => {
+          const strip = Array.from(floatingDock().data).find(child => child?.item?.revealRect !== undefined).item;
+          pointer.mouseMove(strip.contentItem, strip.width / 2, 0, -1, Qt.NoButton, Qt.NoModifier);
+        },
+        actual: () => [floatingDock().hidden, dockWindowShown()],
+        expected: [false, true]
+      },
+      {
+        name: "then the menu offers to turn hiding off, which reserves the dock's room",
+        act: () => {
+          rightClick(1);
+          surfaceIcon = openedMenu();
+          choose("Turn hiding off");
+        },
+        actual: () => [surfaceIcon, dock.displayMode, dockWindowShown(), openedMenu()],
+        expected: [dockItems("off", "off"), "exclusive", true, null]
+      },
+      {
+        name: "magnification turns off",
+        act: () => {
+          rightClick(1);
+          choose("Turn magnification off");
+        },
+        actual: () => [dock.magnification, dockView().peak, openedMenu()],
+        expected: [false, 1, null]
+      },
+      {
+        name: "and on",
+        act: () => {
+          rightClick(1);
+          surfaceIcon = openedMenu();
+          choose("Turn magnification on");
+        },
+        actual: () => [surfaceIcon, dock.magnification, dockView().peak, openedMenu()],
+        expected: [dockItems("on", "on"), true, 1.6, null]
+      },
+      {
+        name: "the launcher's menu has the settings of both",
+        act: [() => dock.showLauncherIcon = true, () => rightClick(dockView().entries.length - 1)],
+        actual: () => [openedMenu(), menuEntry()],
+        expected: [["Dock settings", "Launcher settings"], "launcher"]
+      },
+      {
+        name: "and closes when the launcher leaves the dock",
+        act: () => dock.showLauncherIcon = false,
+        actual: () => [openedMenu(), dockView().still],
+        expected: [null, false]
       },
       {
         name: "two clicks start an app once, and its icon bounces",

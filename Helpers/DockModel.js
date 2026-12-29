@@ -202,6 +202,32 @@ function dragPreview(list, from, to, action, keepGap) {
   return row;
 }
 
+// What a menu offers, in order. Each item says what it `does`; "show" comes with
+// the window to show and "shortcut" with the app's own action.
+
+// The menu of an app with these open windows. Several windows of a grouped app are
+// listed first, and with the "list" style there is nothing else.
+function appMenu(windows, options) {
+  const listed = options.grouped && windows.length > 1;
+  const items = listed ? windows.map(toplevel => ({does: "show", window: toplevel})) : [];
+  if (listed && options.style === "list")
+    return items;
+  if (listed)
+    items.push({does: "separator"});
+  if (windows.length)
+    items.push({does: "focus"});
+  items.push({does: options.kept ? "remove" : "keep"});
+  if (windows.length)
+    items.push({does: listed ? "close-all" : "close"});
+  return items.concat((options.shortcuts || []).map(shortcut => ({does: "shortcut", shortcut: shortcut})));
+}
+
+// The dock's own menu. The attached dock neither hides by a mode nor magnifies.
+function dockMenu(dock) {
+  const items = dock.dockType === "attached" ? [] : [dock.displayMode === "auto_hide" ? "hiding-off" : "hiding-on", dock.magnification ? "magnification-off" : "magnification-on"];
+  return items.concat("dock-settings").map(does => ({does: does}));
+}
+
 // Starting apps are {appId, windows}: how many windows the app had, on every
 // output, when it was started. One more than that ends the start; one that closes
 // meanwhile doesn't hide the new one. `countWindows` answers for an app ID.

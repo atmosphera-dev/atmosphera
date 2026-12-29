@@ -38,6 +38,9 @@ Item {
 
   signal activated(var entry, int button, Item item)
   signal menuRequested(var entry, Item item)
+  // A right-click on the divider or beside the icons. `item` is the divider or the
+  // nearest icon.
+  signal dockMenuRequested(Item item)
   signal backgroundPressed
   // `entry` was dragged to the place `target` has. Keeping is for an app dropped
   // among the kept ones; the divider as its target is the place after them.
@@ -345,10 +348,13 @@ Item {
       if (root.dragging)
         root.endDrag();
     }
-    onPressAndHold: {
+    onPressAndHold: mouse => {
       const entry = root.entries[root.indexOf(pressedId)];
-      if (spent || !(pressedButtons & Qt.LeftButton) || !entry || entry.kind === "divider")
+      if (spent || !(pressedButtons & Qt.LeftButton) || !entry || entry.kind === "divider") {
+        // However long it takes, it stays a click
+        mouse.accepted = false;
         return;
+      }
       spent = true;
       root.menuRequested(entry, root.itemFor(entry));
     }
@@ -357,11 +363,14 @@ Item {
       if (spent)
         return;
       const entry = root.entries[root.pointedIndex];
-      if (!entry || entry.kind === "divider")
-        root.backgroundPressed();
-      else if (entry.id !== pressedId)
+      if ((entry?.id ?? "") !== pressedId)
         return;
-      else if (mouse.button === Qt.RightButton)
+      if (!entry || entry.kind === "divider") {
+        if (mouse.button === Qt.RightButton)
+          root.dockMenuRequested(root.itemFor(root.entries[DockLayout.cellAt(root.rest, root.cursor)]));
+        else
+          root.backgroundPressed();
+      } else if (mouse.button === Qt.RightButton)
         root.menuRequested(entry, root.itemFor(entry));
       else
         root.activated(entry, mouse.button, root.itemFor(entry));

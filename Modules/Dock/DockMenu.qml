@@ -5,6 +5,7 @@ import Quickshell
 import Quickshell.Wayland
 import Quickshell.Widgets
 import "../../Helpers/DesktopIdentity.js" as DesktopIdentity
+import "../../Helpers/DockModel.js" as DockModel
 import qs.Commons
 import qs.Modules.Panels.Settings
 import qs.Services.UI
@@ -17,8 +18,10 @@ PopupWindow {
   property var appData: null
   property Item anchorItem: null
   property ShellScreen targetScreen: null
+  // Open windows, the last used one first.
+  property var recentWindows: []
 
-  property string menuMode: "app" // "app" or "launcher"
+  property string menuMode: "app" // "app", "launcher" or "dock"
   property string launcherWidgetSection: ""
   property int launcherWidgetIndex: -1
   property var launcherWidgetSettings: ({})
@@ -77,19 +80,25 @@ PopupWindow {
     return listHeight(root.items);
   }
 
-  implicitWidth: menuContentWidth + Style.margin2M
+  // Its border is outside the frame's content
+  implicitWidth: menuContentWidth + Style.margin2M + 2 * Style.borderS
   implicitHeight: Math.min(menuBodyHeight + Style.margin2M, menuMaxHeight)
   color: "transparent"
   visible: false
 
-  // Hidden text element for measuring text width
+  // Hidden elements for measuring an item
   NText {
     id: textMeasure
     visible: false
     pointSize: Style.fontSizeS
-    family: "Sans Serif" // Match your NText font if different
     wrapMode: Text.NoWrap
     elide: Text.ElideNone
+  }
+  AtmoIcon {
+    id: iconMeasure
+    visible: false
+    icon: "adjustments"
+    pointSize: Style.fontSizeL
   }
 
   // Calculate the maximum width needed for all menu items
@@ -103,7 +112,7 @@ PopupWindow {
           let itemWidth = Style.margin2S; // left and right margins
 
           if (item.icon && item.icon !== "") {
-            itemWidth += Style.fontSizeL + Style.marginS; // icon + spacing
+            itemWidth += iconMeasure.implicitWidth + Style.marginS; // icon + spacing
           }
 
           // Measure actual text width
@@ -133,13 +142,9 @@ PopupWindow {
     return source.filter(window => window && allToplevels.includes(window));
   }
 
+  // The window Focus and Close are about, the same one a click on the icon finds.
   function getPrimaryToplevel() {
-    const windows = getValidToplevels();
-    if (windows.length === 0)
-      return null;
-    if (ToplevelManager && ToplevelManager.activeToplevel && windows.includes(ToplevelManager.activeToplevel))
-      return ToplevelManager.activeToplevel;
-    return windows[0];
+    return DockModel.recentWindow(getValidToplevels(), recentWindows);
   }
 
   function isItemActionable(index) {
@@ -164,132 +169,126 @@ PopupWindow {
   }
 
   function initItems() {
-    if (menuMode === "launcher") {
-      root.items = [
-            {
-              "icon": "adjustments",
-              "text": I18n.tr("actions.dock-settings"),
-              "action": function () {
-                handleDockSettings();
-              }
-            },
-            {
-              "icon": "adjustments",
-              "text": I18n.tr("actions.launcher-settings"),
-              "action": function () {
-                handleLauncherSettings();
-              }
-            }
-          ];
-      calculateMenuWidth();
-      return;
-    }
-
-    const windows = getValidToplevels();
-    const primaryToplevel = getPrimaryToplevel();
-    const appId = getCurrentAppId();
-    const isRunning = windows.length > 0;
-    const isPinned = isAppPinned(appId);
-    const grouped = Settings.data.dock.groupApps && windows.length > 1;
-    const rawGroupMenuMode = forcedGroupMenuMode || Settings.data.dock.groupContextMenuMode || "extended";
-    const menuModeForGroup = grouped ? ((rawGroupMenuMode === "list" || rawGroupMenuMode === "extended") ? rawGroupMenuMode : "extended") : "single";
-
-    var next = [];
-
-    if (!grouped || menuModeForGroup === "single") {
-      if (isRunning) {
-        next.push({
-                    "text": I18n.tr("common.focus"),
-                    "action": function () {
-                      handleFocus(primaryToplevel);
-                    }
-                  });
-      }
-
-      next.push({
-                  "icon": !isPinned ? "pin" : "unpin",
-                  "text": !isPinned ? I18n.tr("common.pin") : I18n.tr("common.unpin"),
-                  "action": function () {
-                    handlePin(appId);
-                  }
-                });
-
-      if (isRunning) {
-        next.push({
-                    "text": I18n.tr("common.close"),
-                    "action": function () {
-                      handleClose(primaryToplevel);
-                    }
-                  });
-      }
-    } else {
-      windows.forEach((window, index) => {
-        const windowTitle = (window.title && window.title.trim() !== "") ? window.title : (appId || ("Window " + (index + 1)));
-        next.push({
-                    "icon": window === ToplevelManager?.activeToplevel ? "circle-filled" : "square-rounded",
-                    "text": windowTitle,
-                    "action": function () {
-                      handleFocus(window);
-                    }
-                  });
-      });
-
-      if (menuModeForGroup === "extended") {
-        next.push({
-                    "separator": true
-                  });
-        next.push({
-                    "text": I18n.tr("common.focus"),
-                    "action": function () {
-                      handleFocus(primaryToplevel);
-                    }
-                  });
-        next.push({
-                    "icon": !isPinned ? "pin" : "unpin",
-                    "text": !isPinned ? I18n.tr("common.pin") : I18n.tr("common.unpin"),
-                    "action": function () {
-                      handlePin(appId);
-                    }
-                  });
-        next.push({
-                    "text": I18n.tr("common.close") + " All",
-                    "action": function () {
-                      handleCloseAll(windows);
-                    }
-                  });
-      }
-    }
-
-    // Keep grouped list mode as a clean window switcher.
-    const canAddDesktopActions = !grouped || menuModeForGroup === "extended";
-
-    // Create a menu entry for each app-specific action defined in its .desktop file
-    if (canAddDesktopActions && typeof DesktopEntries !== 'undefined' && DesktopEntries.byId && appId) {
-      const entry = (DesktopEntries.heuristicLookup) ? DesktopEntries.heuristicLookup(appId) : DesktopEntries.byId(appId);
-      if (entry != null) {
-        entry.actions.forEach(function (action) {
-          next.push({
-                      "text": action.name,
-                      "action": function () {
-                        if (action.command && action.command.length > 0) {
-                          Quickshell.execDetached(action.command);
-                        } else if (action.execute) {
-                          action.execute();
-                        }
-                        if (Settings.data.dock.dockType === "attached") {
-                          const panel = PanelService.getPanel("staticDockPanel", root.screen, false);
-                          if (panel)
-                            panel.close();
-                        }
-                      }
-                    });
-        });
-      }
-    }
-
-    root.items = next;
+    root.items = menuItems().map(presentItem);
     // Force width recalculation when items change
     calculateMenuWidth();
+  }
+
+  function menuItems() {
+    const dock = Settings.data.dock;
+    switch (menuMode) {
+    case "launcher":
+      return [
+            {
+              "does": "dock-settings"
+            },
+            {
+              "does": "launcher-settings"
+            }
+          ];
+    case "dock":
+      return DockModel.dockMenu(dock);
+    default:
+      const appId = getCurrentAppId();
+      return DockModel.appMenu(getValidToplevels(), {
+                                 "kept": isAppPinned(appId),
+                                 "grouped": dock.groupApps,
+                                 "style": forcedGroupMenuMode || dock.groupContextMenuMode,
+                                 "shortcuts": appShortcuts(appId)
+                               });
+    }
+  }
+
+  // The app-specific actions from its .desktop file
+  function appShortcuts(appId) {
+    if (!appId || typeof DesktopEntries === 'undefined')
+      return [];
+    return Array.from(DesktopEntries.heuristicLookup(appId)?.actions ?? []);
+  }
+
+  // How an item is drawn and what a click on it runs.
+  function presentItem(item) {
+    const appId = getCurrentAppId();
+    switch (item.does) {
+    case "separator":
+      return {
+        "separator": true
+      };
+    case "show":
+      return {
+        "icon": item.window === ToplevelManager?.activeToplevel ? "circle-filled" : "square-rounded",
+        "text": item.window.title?.trim() ? item.window.title : appId,
+        "action": () => handleFocus(item.window)
+      };
+    case "focus":
+      return {
+        "text": I18n.tr("common.focus"),
+        "action": () => handleFocus(getPrimaryToplevel())
+      };
+    case "keep":
+      return {
+        "icon": "pin",
+        "text": I18n.tr("actions.keep-in-dock"),
+        "action": () => handlePin(appId)
+      };
+    case "remove":
+      return {
+        "icon": "unpin",
+        "text": I18n.tr("actions.remove-from-dock"),
+        "action": () => handlePin(appId)
+      };
+    case "close":
+      return {
+        "text": I18n.tr("common.close"),
+        "action": () => handleClose(getPrimaryToplevel())
+      };
+    case "close-all":
+      return {
+        "text": I18n.tr("actions.close-all"),
+        "action": () => handleCloseAll(getValidToplevels())
+      };
+    case "shortcut":
+      return {
+        "text": item.shortcut.name,
+        "action": () => handleShortcut(item.shortcut)
+      };
+    case "hiding-on":
+      return {
+        "icon": "eye-off",
+        "text": I18n.tr("actions.turn-hiding-on"),
+        "action": () => handleHiding(true)
+      };
+    case "hiding-off":
+      return {
+        "icon": "eye",
+        "text": I18n.tr("actions.turn-hiding-off"),
+        "action": () => handleHiding(false)
+      };
+    case "magnification-on":
+      return {
+        "icon": "zoom-in",
+        "text": I18n.tr("actions.turn-magnification-on"),
+        "action": () => handleMagnification(true)
+      };
+    case "magnification-off":
+      return {
+        "icon": "zoom-out",
+        "text": I18n.tr("actions.turn-magnification-off"),
+        "action": () => handleMagnification(false)
+      };
+    case "dock-settings":
+      return {
+        "icon": "adjustments",
+        "text": I18n.tr("actions.dock-settings"),
+        "action": () => handleDockSettings()
+      };
+    case "launcher-settings":
+      return {
+        "icon": "adjustments",
+        "text": I18n.tr("actions.launcher-settings"),
+        "action": () => handleLauncherSettings()
+      };
+    }
   }
 
   // The menu's label and its action resolve the app the same way.
@@ -500,6 +499,30 @@ PopupWindow {
     closeAndReset();
   }
 
+  function handleShortcut(shortcut) {
+    if (shortcut.command && shortcut.command.length > 0) {
+      Quickshell.execDetached(shortcut.command);
+    } else if (shortcut.execute) {
+      shortcut.execute();
+    }
+    if (Settings.data.dock.dockType === "attached") {
+      const panel = PanelService.getPanel("staticDockPanel", root.screen, false);
+      if (panel)
+        panel.close();
+    }
+    closeAndReset();
+  }
+
+  function handleHiding(on) {
+    Settings.data.dock.displayMode = on ? "auto_hide" : "exclusive";
+    closeAndReset();
+  }
+
+  function handleMagnification(on) {
+    Settings.data.dock.magnification = on;
+    closeAndReset();
+  }
+
   function handleLauncherSettings() {
     if (targetScreen) {
       var panel = PanelService.getPanel("settingsPanel", targetScreen);
@@ -657,7 +680,7 @@ PopupWindow {
                 pointSize: Style.fontSizeS
                 color: root.hoveredItem === index ? AtmoColor.mOnHover : AtmoColor.mOnSurfaceVariant
                 anchors.verticalCenter: parent.verticalCenter
-                width: rowLayout.width - (modelData.icon ? (Style.fontSizeL + Style.marginS) : 0)
+                width: rowLayout.width - x
                 elide: Text.ElideRight
               }
             }
@@ -750,7 +773,7 @@ PopupWindow {
               pointSize: Style.fontSizeS
               color: root.hoveredItem === fixedItemRect.globalIndex ? AtmoColor.mOnHover : AtmoColor.mOnSurfaceVariant
               anchors.verticalCenter: parent.verticalCenter
-              width: fixedRowLayout.width - ((modelData.icon && modelData.icon !== "") ? (Style.fontSizeL + Style.marginS) : 0)
+              width: fixedRowLayout.width - x
               elide: Text.ElideRight
             }
           }

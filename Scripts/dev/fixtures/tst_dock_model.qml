@@ -281,6 +281,92 @@ TestCase {
     compare(list.map(entry => entry.kind), ["app", "divider", "app"]);
   }
 
+    function does(items) {
+    return items.map(item => item.does).join(" ");
+  }
+
+    function test_app_menu() {
+    const one = [windowOf("app", "First")], two = one.concat(windowOf("app", "Second"));
+    for (const [windows, options, expected] of [[[],
+    {},
+    "keep"], [[],
+    {
+    kept: true,
+    grouped: true
+  },
+    "remove"], [one,
+    {},
+    "focus keep close"], [one,
+    {
+    kept: true,
+    grouped: true,
+    style: "list"
+  },
+    "focus remove close"], [two,
+    {
+    grouped: true
+  },
+    "show show separator focus keep close-all"], [two,
+    {
+    kept: true,
+    grouped: true,
+    style: "extended"
+  },
+    "show show separator focus remove close-all"], [two,
+    {
+    grouped: true,
+    style: "list"
+  },
+    "show show"], [two,
+    {
+    style: "list"
+  },
+    "focus keep close"]])
+    compare(does(Dock.appMenu(windows, options)), expected, windows.length + " " + JSON.stringify(options));
+    const listed = Dock.appMenu(two, {
+    grouped: true
+  });
+    verify(listed[0].window === two[0] && listed[1].window === two[1]);
+  }
+
+    // Below everything else, and not in a mere list of windows
+    function test_app_menu_shortcuts() {
+    const shortcuts = [
+    {
+    name: "New Window"
+  },
+    {
+    name: "Private"
+  }
+    ];
+    const windows = [windowOf("app", "First"), windowOf("app", "Second")];
+    const items = Dock.appMenu([], {
+    kept: true,
+    shortcuts: shortcuts
+  });
+    compare(does(items), "remove shortcut shortcut");
+    verify(items[1].shortcut === shortcuts[0] && items[2].shortcut === shortcuts[1]);
+    compare(does(Dock.appMenu(windows, {
+    grouped: true,
+    shortcuts: shortcuts
+  })), "show show separator focus keep close-all shortcut shortcut");
+    compare(does(Dock.appMenu(windows, {
+    grouped: true,
+    style: "list",
+    shortcuts: shortcuts
+  })), "show show");
+  }
+
+    // Each item says what the click will do
+    function test_dock_menu() {
+    for (const [dockType, displayMode, magnification, expected] of [["floating", "auto_hide", true, "hiding-off magnification-off dock-settings"], ["floating", "exclusive", false, "hiding-on magnification-on dock-settings"], ["floating", "always_visible", true, "hiding-on magnification-off dock-settings"], ["attached", "auto_hide", true, "dock-settings"]])
+    compare(does(Dock.dockMenu({
+    dockType: dockType,
+    displayMode: displayMode,
+    magnification: magnification
+  })), expected, [dockType, displayMode, magnification].join(" "));
+  }
+
     function starting(counts) {
     return Object.keys(counts).map(appId => ({
     appId: appId,

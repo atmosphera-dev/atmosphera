@@ -107,6 +107,7 @@ SmartPanel {
       backgroundOpacity: 0
       onActivated: (entry, button, item) => controller.activate(entry, button, item)
       onMenuRequested: (entry, item) => controller.openMenu(entry, item)
+      onDockMenuRequested: item => controller.openDockMenu(item)
       onBackgroundPressed: controller.closeMenu()
       onMoveRequested: (entry, target) => controller.move(entry, target)
       onKeepRequested: (entry, target) => controller.keep(entry, target)

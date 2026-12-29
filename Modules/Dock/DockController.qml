@@ -54,15 +54,24 @@ Scope {
       menu.hide();
   }
 
-  // Asking again for the menu that is open closes it. `groupMode` overrides how
-  // the windows of a grouped app are listed.
+  // `groupMode` overrides how the windows of a grouped app are listed.
   function openMenu(entry, item, groupMode) {
-    const again = menu.visible && menu.anchorItem === item;
+    showMenu(entry.kind, item, entry.row, groupMode);
+  }
+
+  // The dock's own menu, at one of its items.
+  function openDockMenu(item) {
+    showMenu("dock", item, null);
+  }
+
+  // Asking again for the menu that is open closes it.
+  function showMenu(mode, item, row, groupMode) {
+    const again = menu.visible && menu.anchorItem === item && menu.menuMode === mode;
     closeMenu();
     if (again || !screen)
       return;
-    menu.menuMode = entry.kind;
-    menu.show(item, entry.row, screen, groupMode);
+    menu.menuMode = mode;
+    menu.show(item, row, screen, groupMode);
   }
 
   function activate(entry, button, item) {
@@ -137,6 +146,7 @@ Scope {
   DockMenu {
     id: menu
     dockPosition: Settings.data.dock.position
+    recentWindows: root.recentWindows
     launcherWidgetSection: root._launcherWidget.section
     launcherWidgetIndex: root._launcherWidget.index
     launcherWidgetSettings: root._launcherWidget.settings

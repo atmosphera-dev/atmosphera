@@ -8345,7 +8345,7 @@ ConfigSchema {
     ConfigValue {
       key: "deadOpacity"
       valueType: ConfigValue.Real
-      defaultValue: 0.6
+      defaultValue: 1
     }
     ConfigValue {
       key: "displayMode"
@@ -8370,7 +8370,7 @@ ConfigSchema {
     ConfigValue {
       key: "groupApps"
       valueType: ConfigValue.Boolean
-      defaultValue: false
+      defaultValue: true
     }
     ConfigValue {
       key: "groupClickAction"
@@ -8385,12 +8385,12 @@ ConfigSchema {
     ConfigValue {
       key: "groupIndicatorStyle"
       valueType: ConfigValue.String
-      defaultValue: "dots"
+      defaultValue: "single"
     }
     ConfigValue {
       key: "inactiveIndicators"
       valueType: ConfigValue.Boolean
-      defaultValue: false
+      defaultValue: true
     }
     ConfigValue {
       key: "indicatorColor"
@@ -8422,7 +8422,7 @@ ConfigSchema {
     ConfigValue {
       key: "launcherPosition"
       valueType: ConfigValue.String
-      defaultValue: "end"
+      defaultValue: "start"
     }
     ConfigValue {
       key: "launcherUseDistroLogo"
@@ -8466,7 +8466,7 @@ ConfigSchema {
     ConfigValue {
       key: "pinnedStatic"
       valueType: ConfigValue.Boolean
-      defaultValue: false
+      defaultValue: true
     }
     ConfigValue {
       key: "position"
@@ -8481,7 +8481,7 @@ ConfigSchema {
     ConfigValue {
       key: "showLauncherIcon"
       valueType: ConfigValue.Boolean
-      defaultValue: false
+      defaultValue: true
     }
     ConfigValue {
       key: "sitOnFrame"

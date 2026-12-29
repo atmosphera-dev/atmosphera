@@ -1,0 +1,98 @@
+  Loader {
+    id: surfaceDock
+    active: Settings.isLoaded
+    sourceComponent: Dock {}
+  }
+  Component {
+    id: surfaceWindow
+    QtObject {
+      property string appId
+      property string title: appId
+      property var screens: [surfaceScreen]
+      signal closed
+    }
+  }
+  property bool surfaceFresh: false
+  // Whether the dock has ever been open
+  property bool surfaceSeen: false
+  readonly property bool surfaceOpen: !!floatingDock()?.dockView
+  onSurfaceOpenChanged: surfaceSeen = surfaceSeen || surfaceOpen
+
+  function floatingDock() {
+    return surfaceDock.item?.item?.instances?.[0] ?? null;
+  }
+
+  function dockView() {
+    return floatingDock().dockView;
+  }
+
+  function dockItems() {
+    return dockView().entries.map(entry => dockView().itemFor(entry));
+  }
+
+  function pointAtItem(index) {
+    const view = dockView(), cell = view.rest.cells[index];
+    const point = view.mapToItem(null, view.restStart + cell.start + cell.length / 2, view.restRect.y + view.thickness / 2);
+    pointer.mouseMove(view.Window.contentItem, point.x, point.y, -1, Qt.NoButton, Qt.NoModifier);
+  }
+
+  function surfacesStill() {
+    return _dockStill(floatingDock());
+  }
+
+  function surfacesReady() {
+    surfaceFresh = Settings.isFreshInstall;
+    return !!floatingDock() && !!DesktopEntries.byId("zen-browser-bin");
+  }
+
+  function surfaceSteps() {
+    const kinds = () => dockView()?.kinds ?? null;
+    return [
+      {
+        name: "the profile is empty, and the dock is on and has been hidden from the start",
+        settle: 10,
+        actual: () => [surfaceFresh, floatingDock().hidden, dockView(), surfaceSeen],
+        expected: [true, true, null, false]
+      },
+      {
+        name: "at the edge it appears, with the launcher alone",
+        act: () => {
+          const strip = Array.from(floatingDock().data).find(child => child?.item?.revealRect !== undefined).item;
+          pointer.mouseMove(strip.contentItem, strip.width / 2, 0, -1, Qt.NoButton, Qt.NoModifier);
+        },
+        actual: () => [kinds(), surfaceSeen],
+        expected: [["launcher"], true]
+      },
+      {
+        name: "several windows of one app are one icon after it",
+        act: () => {
+          FixtureToplevels.toplevels.values = ["app", "app", "other"].map(appId => surfaceWindow.createObject(shellRoot, {
+                                                                                                                appId: appId
+                                                                                                              }));
+          FixtureToplevels.activeToplevel = FixtureToplevels.toplevels.values[0];
+        },
+        actual: () => [kinds(), dockItems().map(item => item.toplevels.length)],
+        expected: [["launcher", "app", "app"], [0, 2, 1]]
+      },
+      {
+        name: "one dot marks each running app, in front or not",
+        actual: () => dockItems().map(item => _find(item, child => child.dotSize !== undefined).style),
+        expected: ["", "single", "single"]
+      },
+      {
+        name: "a kept app comes first, is not marked, and is no paler than the others",
+        act: () => Settings.data.dock.pinnedApps = ["zen-browser-bin"],
+        actual: () => {
+          const item = dockItems()[1];
+          return [kinds(), item.appId, _find(item, child => child.dotSize !== undefined).style, _find(item, child => child.missing !== undefined).children[1].opacity, Settings.data.dock.deadOpacity];
+        },
+        expected: [["launcher", "app", "divider", "app", "app"], "zen-browser-bin", "", 1, 1]
+      },
+      {
+        name: "the icon under the pointer grows",
+        act: () => pointAtItem(1),
+        actual: () => [dockView().amount, dockView().hoveredItem?.appId, (dockItems()[1].shownSize / dockView().iconSize).toFixed(1)],
+        expected: [1, "zen-browser-bin", "1.6"]
+      }
+    ];
+  }

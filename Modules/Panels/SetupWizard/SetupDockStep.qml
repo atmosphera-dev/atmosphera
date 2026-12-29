@@ -113,6 +113,15 @@ ColumnLayout {
   }
 
   NToggle {
+    visible: Settings.data.dock.enabled && Settings.data.dock.dockType === "floating"
+    Layout.fillWidth: true
+    label: I18n.tr("panels.dock.appearance-magnification-label")
+    description: I18n.tr("panels.dock.appearance-magnification-description")
+    checked: Settings.data.dock.magnification
+    onToggled: checked => Settings.data.dock.magnification = checked
+  }
+
+  NToggle {
     visible: Settings.data.dock.enabled
     Layout.fillWidth: true
     label: I18n.tr("panels.dock.monitors-only-same-monitor-label")
