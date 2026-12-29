@@ -1359,10 +1359,23 @@ def write_apps(work, data):
                                                      f'Exec="{program}" {NO_ICON}\nIcon={NO_ICON}-icon\n')
 
 
+def own_niri_config(named, env):
+    """The configuration niri has to get back: the one named, else the user's.
+
+    Raises FileNotFoundError when it isn't there. One that is named is never replaced by another.
+    """
+    named = named or env.get('NIRI_CONFIG')
+    config = Path(named) if named else Path(env.get('XDG_CONFIG_HOME') or Path(env['HOME'], '.config'), 'niri/config.kdl')
+    if not config.is_file():
+        raise FileNotFoundError(f'no niri configuration to restore afterwards at {config}; name it with --niri-config')
+    return config.absolute()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument('--workspace', type=Path)
+    parser.add_argument('--niri-config', type=Path, help='what niri runs with and gets back; default: $NIRI_CONFIG, then $XDG_CONFIG_HOME/niri/config.kdl')
     parser.add_argument('--inside', nargs=2, type=Path, help=argparse.SUPPRESS)
     add_execution_arguments(parser)
     args = parser.parse_args()
@@ -1377,6 +1390,11 @@ def main():
     others = [layer['namespace'] for layer in json.loads(run(['niri', 'msg', '-j', 'layers'])) if layer['namespace'].startswith('atmosphera-')]
     if others:
         parser.error('another shell is running: ' + ', '.join(others))
+    # The shell gives niri a configuration from its own profile.
+    try:
+        own_config = own_niri_config(args.niri_config, os.environ)
+    except FileNotFoundError as error:
+        parser.error(str(error))
     work.mkdir()
     shell = work / 'shell'
     shutil.copytree(source, shell, ignore=shutil.ignore_patterns('.git', '.envrc', '__pycache__'))
@@ -1402,10 +1420,7 @@ def main():
     finally:
         for name, scale in scales.items():
             run(['niri', 'msg', 'output', name, 'scale', str(scale)])
-        # The shell gives niri a configuration from its own profile.
-        own = Path.home() / '.config/niri/config.kdl'
-        if own.is_file():
-            run(['niri', 'msg', 'action', 'load-config-file', '--path', own])
+        run(['niri', 'msg', 'action', 'load-config-file', '--path', own_config])
     text = (work / 'shell.log').read_text(errors='replace')
     errors = Counter(line for line in text.splitlines()
                      if any(kind in line for kind in ('TypeError:', 'ReferenceError:', 'SyntaxError:', 'Failed to load configuration',
