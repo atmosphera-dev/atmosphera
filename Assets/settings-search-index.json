@@ -1172,6 +1172,30 @@
     "subTabLabel": "common.appearance"
   },
   {
+    "labelKey": "panels.dock.appearance-magnification-label",
+    "descriptionKey": "panels.dock.appearance-magnification-description",
+    "widget": "NToggle",
+    "tab": 9,
+    "tabLabel": "panels.dock.title",
+    "subTab": 0,
+    "subTabLabel": "common.appearance",
+    "visibleWhen": [
+      "Settings.data.dock.dockType === \"floating\""
+    ]
+  },
+  {
+    "labelKey": "panels.dock.appearance-magnification-scale-label",
+    "descriptionKey": "panels.dock.appearance-magnification-scale-description",
+    "widget": "NValueSlider",
+    "tab": 9,
+    "tabLabel": "panels.dock.title",
+    "subTab": 0,
+    "subTabLabel": "common.appearance",
+    "visibleWhen": [
+      "Settings.data.dock.dockType === \"floating\" && Settings.data.dock.magnification"
+    ]
+  },
+  {
     "labelKey": "panels.dock.appearance-hide-show-speed-label",
     "descriptionKey": "panels.dock.appearance-hide-show-speed-description",
     "widget": "NValueSlider",

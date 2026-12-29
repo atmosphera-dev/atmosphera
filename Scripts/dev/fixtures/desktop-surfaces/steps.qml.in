@@ -1,8 +1,12 @@
   // A case supplies surfacesReady() and surfaceSteps(). A step acts once, then
-  // waits until actual() is what it expects. `settle` holds the first look back
-  // for steps that expect nothing to change. The wait only bounds a failure.
+  // waits until actual() is what it expects. `act` can be a list of actions. If the
+  // case also supplies surfacesStill(), each action waits until that is true.
+  // `settle` holds the first look back for steps that expect nothing to change.
+  // The waits only bound a failure.
   property var _steps: null
   property int _step: 0
+  property int _acted: 0
+  property int _waits: 0
   property int _looks: 0
   property bool _saving: false
 
@@ -23,6 +27,27 @@
 
   function _pointerArea(item) {
     return _find(item, candidate => candidate.pressedButtons !== undefined && candidate.containsMouse !== undefined);
+  }
+
+  // Whether the dock, as far as it is open, is on the screen, laid out and has
+  // stopped moving. What the pointer does on a surface before that is lost.
+  function _dockStill(dock) {
+    const surfaces = Array.from(dock.data).map(child => child?.item).filter(item => item?.contentItem);
+    const onScreen = ({ backingWindowVisible, contentItem, width, height }) => backingWindowVisible && width > 0 && height > 0 && contentItem.width === width && contentItem.height === height;
+    if (!surfaces.every(onScreen))
+      return false;
+    const host = surfaces.find(surface => surface.slideDistance !== undefined);
+    if (!host)
+      return true;
+    const view = host.view, magnified = view.peak > 1 && view.hovered && !view.dragging && !view.still;
+    const inPlace = entry => {
+      const icon = view.itemFor(entry), cell = icon?.cell;
+      // A drag can leave the divider out of the row
+      if (icon?.lifted || !view.drawnEntries.some(drawn => drawn.id === entry.id))
+        return true;
+      return !!cell && icon.shownLength === icon.targetLength && icon.offset === view.settled(view.drawnStart + cell.start + (cell.length - icon.targetLength) / 2) && icon.x >= 0 && icon.x + icon.width <= view.width;
+    };
+    return host.slideOffset === (dock.hidden ? host.slideDistance : 0) && view.amount === (magnified ? 1 : 0) && view.entries.every(inPlace);
   }
 
   function _click(area, button) {
@@ -46,6 +71,19 @@
     });
   }
 
+  function _finish(step, passed, actual) {
+    console.log("SURFACE_CASE " + JSON.stringify({
+                                                   name: step.name,
+                                                   passed: passed,
+                                                   actual: actual === undefined ? null : actual,
+                                                   expected: step.expected
+                                                 }));
+    _acted = 0;
+    _waits = 0;
+    _looks = 0;
+    _step++;
+  }
+
   function _look() {
     if (_saving)
       return;
@@ -61,11 +99,26 @@
       Qt.quit();
       return;
     }
-    const step = _steps[_step];
+    const step = _steps[_step], actions = [].concat(step.act ?? []);
+    if (_acted < actions.length) {
+      try {
+        if (!(shellRoot.surfacesStill?.() ?? true)) {
+          if (++_waits < 100)
+            return;
+          throw new Error("nothing to act on: the surfaces did not come to rest");
+        }
+        _waits = 0;
+        actions[_acted++]();
+      } catch (error) {
+        // Later looks could find what is expected without the action
+        _finish(step, false, String(error));
+        return;
+      }
+      if (_acted < actions.length)
+        return;
+    }
     let actual;
     try {
-      if (_looks === 0 && step.act)
-        step.act();
       actual = step.actual();
     } catch (error) {
       actual = String(error);
@@ -74,14 +127,7 @@
     _looks++;
     if (_looks <= (step.settle || 0) || (!passed && _looks < 100))
       return;
-    console.log("SURFACE_CASE " + JSON.stringify({
-                                                   name: step.name,
-                                                   passed: passed,
-                                                   actual: actual === undefined ? null : actual,
-                                                   expected: step.expected
-                                                 }));
-    _looks = 0;
-    _step++;
+    _finish(step, passed, actual);
   }
 
   TestEvent {

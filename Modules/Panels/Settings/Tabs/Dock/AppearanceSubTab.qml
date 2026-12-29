@@ -212,6 +212,31 @@ ColumnLayout {
       text: Math.floor(Settings.data.dock.size * 100) + "%"
     }
 
+    NToggle {
+      Layout.fillWidth: true
+      visible: Settings.data.dock.dockType === "floating"
+      label: I18n.tr("panels.dock.appearance-magnification-label")
+      description: I18n.tr("panels.dock.appearance-magnification-description")
+      checked: Settings.data.dock.magnification
+      defaultValue: Settings.getDefaultValue("dock.magnification")
+      onToggled: checked => Settings.data.dock.magnification = checked
+    }
+
+    NValueSlider {
+      Layout.fillWidth: true
+      visible: Settings.data.dock.dockType === "floating" && Settings.data.dock.magnification
+      label: I18n.tr("panels.dock.appearance-magnification-scale-label")
+      description: I18n.tr("panels.dock.appearance-magnification-scale-description")
+      from: 1
+      to: 2.5
+      stepSize: 0.05
+      showReset: true
+      value: Settings.data.dock.magnificationScale
+      defaultValue: Settings.getDefaultValue("dock.magnificationScale")
+      onMoved: value => Settings.data.dock.magnificationScale = value
+      text: Math.round(Settings.data.dock.magnificationScale * 100) + "%"
+    }
+
     NValueSlider {
       visible: Settings.data.dock.dockType === "floating" && Settings.data.dock.displayMode === "auto_hide"
       Layout.fillWidth: true
@@ -297,6 +322,10 @@ ColumnLayout {
       label: I18n.tr("panels.dock.appearance-group-indicator-style-label")
       description: I18n.tr("panels.dock.appearance-group-indicator-style-description")
       model: [
+        {
+          "key": "single",
+          "name": I18n.tr("panels.dock.appearance-group-indicator-style-single")
+        },
         {
           "key": "number",
           "name": I18n.tr("panels.dock.appearance-group-indicator-style-number")

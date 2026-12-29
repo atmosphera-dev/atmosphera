@@ -22,6 +22,11 @@ Type=Application
 Name=Zen Browser
 Exec=true
 StartupWMClass=zen
+Actions=private;
+
+[Desktop Action private]
+Name=Private Window
+Exec=true
 """
 IMPORTS = {"import QtTest", "import Quickshell.Io"}
 
@@ -41,6 +46,11 @@ def prepare_dock(work, shell, env):
     names = [path.relative_to(shell) for folder in ("Modules/Dock", "Modules/Panels/Dock")
              for path in (shell / folder).glob("*.qml")]
     replace_name(shell, names, "ToplevelManager", "FixtureToplevels")
+    controller = shell / "Modules/Dock/DockController.qml"
+    controller.write_text(inject_probe(controller.read_text(), """
+  readonly property var testStartTimers: startTimers
+  readonly property var testMenu: menu
+""", root_id="root"))
     session = probe_owner_path(shell)
     text = session.read_text()
     assert text.count("          Dock {}\n") == 1, "the session's own dock"
@@ -69,8 +79,11 @@ def prepare_calendar(work, shell, env):
                TZ="America/Los_Angeles")
 
 
+# The last lines are the defaults up to 0.15, which a profile that has them stored keeps.
 DOCK = {"enabled": True, "dockType": "floating", "displayMode": "always_visible", "onlySameOutput": True,
-        "pinnedApps": [], "showLauncherIcon": False}
+        "pinnedApps": [],
+        "showLauncherIcon": False, "launcherPosition": "end", "pinnedStatic": False, "inactiveIndicators": False,
+        "groupApps": False, "groupIndicatorStyle": "dots", "deadOpacity": 0.6}
 CASES = {
     "dock": dict(probe="dock.qml.in", prepare=prepare_dock,
                  imports={"import qs.Modules.Dock"},
@@ -78,6 +91,9 @@ CASES = {
     "dock-without-bar": dict(probe="dock-without-bar.qml.in", prepare=prepare_dock,
                              imports={"import qs.Modules.Dock"},
                              settings={"bar": {"position": "none"}, "dock": dict(DOCK, showLauncherIcon=True)}),
+    # Nothing is stored yet: what a new user gets
+    "dock-new-user": dict(probe="dock-new-user.qml.in", prepare=prepare_dock,
+                          imports={"import qs.Modules.Dock"}, settings=None),
     "tray": dict(probe="tray.qml.in", prepare=prepare_tray,
                  imports={"import Quickshell.Services.SystemTray"},
                  settings={"bar": {"position": "top", "widgets": {"left": [], "center": [], "right": [
@@ -107,10 +123,11 @@ def run_case(name, source, work, budget):
     shell = work / "shell"
     shutil.copytree(source, shell, ignore=shutil.ignore_patterns(".git", ".envrc", "__pycache__"))
     sections = work / "config/atmosphera/settings"
-    sections.mkdir(parents=True)
-    (sections.parent / "settings.json").write_text('{"settingsVersion":67}\n')
-    for section, values in case["settings"].items():
-        (sections / f"{section}.json").write_text(json.dumps(values))
+    if case["settings"] is not None:
+        sections.mkdir(parents=True)
+        (sections.parent / "settings.json").write_text('{"settingsVersion":67}\n')
+        for section, values in case["settings"].items():
+            (sections / f"{section}.json").write_text(json.dumps(values))
 
     display = Path(os.environ["XDG_RUNTIME_DIR"]) / os.environ["WAYLAND_DISPLAY"]
     assert display.is_socket(), "guest Wayland session required"

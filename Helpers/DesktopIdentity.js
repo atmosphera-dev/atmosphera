@@ -66,13 +66,25 @@ function isPinned(pins, appId, resolveId) {
   return findPin(pins, appId, resolveId) !== "";
 }
 
-// Pins after the user's Pin or Unpin. It unpins exactly when isPinned() is true.
-function togglePin(pins, appId, resolveId) {
+// Pins without the application, whichever name they have it under.
+function removePin(pins, appId, resolveId) {
+  return Array.from(pins || []).filter(pin => !sameApp(pin, appId, resolveId));
+}
+
+// Pins with the application before the one that is at `index` now. A pin it
+// already has moves there and keeps its name.
+function keepAt(pins, appId, index, resolveId) {
   const list = Array.from(pins || []);
   if (!normalize(appId))
     return list;
-  const kept = list.filter(pin => !sameApp(pin, appId, resolveId));
-  return kept.length < list.length ? kept : [...kept, resolveId(appId)];
+  const pin = findPin(list, appId, resolveId) || resolveId(appId);
+  return [...removePin(list.slice(0, index), appId, resolveId), pin, ...removePin(list.slice(index), appId, resolveId)];
+}
+
+// Pins after the user's Pin or Unpin. It unpins exactly when isPinned() is true.
+function togglePin(pins, appId, resolveId) {
+  const list = Array.from(pins || []);
+  return isPinned(list, appId, resolveId) ? removePin(list, appId, resolveId) : keepAt(list, appId, list.length, resolveId);
 }
 
 // Pins in the order their rows are shown, then the pins without a row.

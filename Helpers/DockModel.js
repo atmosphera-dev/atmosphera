@@ -50,14 +50,39 @@ function buildRows(windows, pins, pinnedStatic, resolveId, nameFor) {
   return rows;
 }
 
-function primaryWindow(toplevels, activeToplevel) {
-  if (activeToplevel && toplevels.includes(activeToplevel))
-    return activeToplevel;
-  return toplevels[0] || null;
+// Open windows in the order they were last used, the latest first.
+function noteActive(recency, toplevel, open) {
+  const earlier = (recency || []).filter(other => other !== toplevel && open.includes(other));
+  return toplevel ? [toplevel].concat(earlier) : earlier;
+}
+
+// The window used last, or the first one when none was used yet.
+function recentWindow(toplevels, recency) {
+  return (recency || []).find(toplevel => toplevels.includes(toplevel)) || toplevels[0] || null;
+}
+
+// What a click on the app shows: its last used window, or the one after the
+// active window when the app is already in front.
+function nextWindow(toplevels, active, recency) {
+  const current = toplevels.indexOf(active);
+  return current < 0 ? recentWindow(toplevels, recency) : toplevels[(current + 1) % toplevels.length];
+}
+
+// A number for each open window. It is never given to another window.
+function numberWindows(numbers, open) {
+  const next = {last: numbers?.last || 0, byWindow: new Map()};
+  for (const toplevel of open)
+    next.byWindow.set(toplevel, numbers?.byWindow.get(toplevel) || ++next.last);
+  return next;
+}
+
+// Names a row within one dock for as long as the app or window is shown.
+function rowId(row, grouped, windowId) {
+  return grouped || !row.toplevel ? "app:" + row.appId : "window:" + windowId(row.toplevel);
 }
 
 // One row per app, holding all of its windows.
-function groupRows(rows, activeToplevel) {
+function groupRows(rows, recency) {
   const groups = new Map();
   for (const row of rows) {
     const pinned = row.type !== "running";
@@ -70,7 +95,7 @@ function groupRows(rows, activeToplevel) {
     }
   }
   return Array.from(groups.values(), group => {
-    group.toplevel = primaryWindow(group.toplevels, activeToplevel);
+    group.toplevel = recentWindow(group.toplevels, recency);
     group.type = !group.toplevels.length ? "pinned" : group.isPinned ? "pinned-running" : "running";
     if (group.toplevel?.title?.trim())
       group.title = group.toplevel.title;
@@ -101,6 +126,14 @@ function sortRows(rows, order, grouped) {
   return sorted.concat(remaining);
 }
 
+// With pinnedStatic the kept apps come first, in the order of their pins.
+function orderSections(rows, pins, pinnedStatic) {
+  if (!pinnedStatic)
+    return rows;
+  const kept = rows.filter(row => row.type !== "running").sort((a, b) => pins.indexOf(a.appId) - pins.indexOf(b.appId));
+  return kept.concat(rows.filter(row => row.type === "running"));
+}
+
 // Known keys that are still shown keep their order; new ones go to the end.
 function reconcileOrder(order, rows, grouped) {
   const keys = new Set(rows.map(row => rowKey(row, grouped)));
@@ -115,16 +148,131 @@ function moveRow(rows, from, to) {
   return moved;
 }
 
-// Next-window positions of the groups that are still shown.
-function keepCycles(cycles, rows) {
-  const kept = {};
-  for (const row of rows) {
-    if (row.appId && cycles?.[row.appId] !== undefined)
-      kept[row.appId] = cycles[row.appId];
-  }
-  return kept;
+// What the dock draws, in order. The divider stands only between kept apps and
+// other running ones, which are apart only with pinnedStatic.
+function entries(rows, options) {
+  const list = rows.map(row => ({id: row.id, kind: "app", row: row}));
+  const others = options.pinnedStatic ? rows.findIndex(row => row.type === "running") : -1;
+  if (others > 0)
+    list.splice(others, 0, {id: "divider", kind: "divider", row: null});
+  if (options.showLauncher)
+    list.splice(options.launcherPosition === "start" ? 0 : list.length, 0, {id: "launcher", kind: "launcher", row: null});
+  return list;
 }
 
-function itemCount(rows, showLauncher) {
-  return rows.length + (showLauncher ? 1 : 0);
+// The slots an app can be dragged to: its own group, and for a running app also
+// the kept ones before the divider, up to the divider's own slot.
+function dragRange(list, index) {
+  let first = index, last = index;
+  while (first > 0 && list[first - 1].kind === "app")
+    first--;
+  while (last < list.length - 1 && list[last + 1].kind === "app")
+    last++;
+  if (list[first - 1]?.kind === "divider")
+    first = dragRange(list, first - 2).first;
+  return {first: first, last: last};
+}
+
+// What releasing the app from slot `from` at slot `to` does: "move", "keep",
+// "remove" or "" for nothing. `away` is a release away from the dock.
+function dropAction(list, from, to, away) {
+  const row = list[from]?.row;
+  if (!row)
+    return "";
+  if (away)
+    return row.type === "running" ? "" : "remove";
+  if (to < 0 || to === from)
+    return "";
+  const divider = list.findIndex(entry => entry.kind === "divider");
+  return to <= divider && divider < from ? "keep" : "move";
+}
+
+// The entries as {id, kind}, the way that release would leave them. The kind is
+// "closed" for an app being removed and for a divider without apps on both sides.
+// With `keepGap` the app being removed has its gap until the release, for a dock
+// that can't show the icon anywhere else.
+function dragPreview(list, from, to, action, keepGap) {
+  const closing = action === "remove" && !keepGap;
+  const moved = action === "" || closing ? list : moveRow(list, from, to);
+  const row = moved.map(entry => ({id: entry.id, kind: closing && entry === list[from] ? "closed" : entry.kind}));
+  const open = row.filter(entry => entry.kind !== "closed");
+  const divider = open.findIndex(entry => entry.kind === "divider");
+  if (divider >= 0 && (open[divider - 1]?.kind !== "app" || open[divider + 1]?.kind !== "app"))
+    open[divider].kind = "closed";
+  return row;
+}
+
+// What a menu offers, in order. Each item says what it `does`; "show" comes with
+// the window to show and "shortcut" with the app's own action.
+
+// The menu of an app with these open windows. Several windows of a grouped app are
+// listed first, and with the "list" style there is nothing else.
+function appMenu(windows, options) {
+  const listed = options.grouped && windows.length > 1;
+  const items = listed ? windows.map(toplevel => ({does: "show", window: toplevel})) : [];
+  if (listed && options.style === "list")
+    return items;
+  if (listed)
+    items.push({does: "separator"});
+  if (windows.length)
+    items.push({does: "focus"});
+  items.push({does: options.kept ? "remove" : "keep"});
+  if (windows.length)
+    items.push({does: listed ? "close-all" : "close"});
+  return items.concat((options.shortcuts || []).map(shortcut => ({does: "shortcut", shortcut: shortcut})));
+}
+
+// The dock's own menu. The attached dock neither hides by a mode nor magnifies.
+function dockMenu(dock) {
+  const items = dock.dockType === "attached" ? [] : [dock.displayMode === "auto_hide" ? "hiding-off" : "hiding-on", dock.magnification ? "magnification-off" : "magnification-on"];
+  return items.concat("dock-settings").map(does => ({does: does}));
+}
+
+// Starting apps are {appId, windows}: how many windows the app had, on every
+// output, when it was started. One more than that ends the start; one that closes
+// meanwhile doesn't hide the new one. `countWindows` answers for an app ID.
+function stillStarting(starting, countWindows) {
+  return starting.map(app => ({appId: app.appId, windows: app.windows, now: countWindows(app.appId)})).filter(app => app.now <= app.windows).map(app => ({appId: app.appId, windows: app.now}));
+}
+
+// The title of the window a row stands for, or the app's name while there is none.
+function windowTitle(row, recency) {
+  const title = recentWindow(row.toplevels, recency)?.title?.trim();
+  return title && title !== "Loading..." ? title : row.name || row.appId;
+}
+
+// Which running mark an app gets: "single", "dots", "number" or "" for none.
+// `showInactive` marks every running app instead of only the active one.
+function indicatorStyle(windowCount, active, groupStyle, showInactive) {
+  if (windowCount > 1 && groupStyle !== "single")
+    return groupStyle === "dots" ? "dots" : "number";
+  return active || (showInactive && windowCount > 0) ? "single" : "";
+}
+
+// The dots shown for `count` windows: at most `limit`, around the focused one.
+function visibleDots(count, focused, limit) {
+  const shown = Math.min(count, limit);
+  const first = Math.max(0, Math.min(count - shown, Math.max(0, focused) - Math.floor(limit / 2)));
+  return {first: first, count: shown, before: first > 0, after: first + shown < count};
+}
+
+// The bar's own launcher button on this output, as {section, index, settings}.
+function launcherWidget(widgetsBySection) {
+  for (const section of ["left", "center", "right"]) {
+    const widgets = Array.from(widgetsBySection?.[section] || []);
+    const index = widgets.findIndex(widget => widget?.id === "Launcher");
+    if (index >= 0)
+      return {section: section, index: index, settings: widgets[index]};
+  }
+  return {section: "", index: -1, settings: {}};
+}
+
+// The dock's launcher icon. What the dock doesn't set follows the bar's button,
+// then the button's defaults.
+function launcherLook(dock, widget, defaults) {
+  return {
+    icon: dock.launcherIcon || widget.icon || defaults?.icon || "search",
+    color: dock.launcherIconColor ?? widget.iconColor ?? defaults?.iconColor ?? "none",
+    distroLogo: dock.launcherUseDistroLogo ?? widget.useDistroLogo ?? defaults?.useDistroLogo ?? false
+  };
 }

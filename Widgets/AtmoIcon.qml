@@ -64,6 +64,8 @@ Item {
   // owner. A set file that cannot be displayed is a labelled failure.
   readonly property AtmoImage maskImage: mask.item as AtmoImage
   readonly property bool failed: maskImage?.imageState === "unavailable"
+  // Whether the icon itself can be seen: a glyph at once, a file once it is loaded.
+  readonly property bool ready: _resolved?.type === "svg" ? maskImage?.status === Image.Ready : !!_resolved
   readonly property string errorReason: failed ? maskImage.errorReason : ""
   Accessible.description: errorReason
 
