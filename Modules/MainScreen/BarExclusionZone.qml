@@ -68,6 +68,11 @@ PanelWindow {
     return 0; // Auto-height when top/bottom anchors are true
   }
 
+  onBackingWindowVisibleChanged: {
+    if (backingWindowVisible)
+      BarService.rowPlaced(screen?.name ?? "");
+  }
+
   Component.onCompleted: {
     Logger.d("BarExclusionZone", "Created for screen:", screen?.name);
   }

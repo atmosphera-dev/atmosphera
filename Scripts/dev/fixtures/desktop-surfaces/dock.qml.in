@@ -55,6 +55,14 @@
       height: 36
     }
   }
+  Component {
+    id: surfacePage
+    AppearanceSubTab {}
+  }
+  Component {
+    id: surfaceSetup
+    SetupDockStep {}
+  }
   property var surfaceBrowser: null
   property var surfaceWindows: []
   property var surfaceIcon: null
@@ -259,6 +267,12 @@
       picture.destroy();
       return sizes;
     });
+  }
+
+  // Where the settings page and the setup step let the user choose what the dock does.
+  function modeChoices() {
+    const choice = item => _find(item, child => Array.from(child.model ?? []).some(option => option?.key === "auto_hide"));
+    return surfaceIcon.map(choice);
   }
 
   function openedMenu() {
@@ -803,11 +817,34 @@
           choose("Turn hiding off");
         },
         actual: () => [surfaceIcon, dock.displayMode, dockWindowShown(), openedMenu()],
-        expected: [dockItems("off", "off"), "exclusive", true, null]
+        expected: [dockItems("off", "off"), "always_visible", true, null]
+      },
+      {
+        name: "the settings page and the setup step have two choices",
+        act: () => surfaceIcon = [surfacePage, surfaceSetup].map(page => page.createObject(shellRoot)),
+        actual: () => modeChoices().map(choice => choice.model.map(option => [option.key, option.name])),
+        expected: Array(2).fill([["always_visible", "Always visible"], ["auto_hide", "Auto hide"]])
+      },
+      {
+        name: "whatever doesn't hide is always visible there, and stays stored as it is",
+        actual: () => ["auto_hide", "always_visible", "exclusive"].map(mode => {
+          dock.displayMode = mode;
+          return modeChoices().map(choice => choice.currentKey).concat(dock.displayMode);
+        }),
+        expected: [["auto_hide", "auto_hide", "auto_hide"], ["always_visible", "always_visible", "always_visible"], ["always_visible", "always_visible", "exclusive"]]
+      },
+      {
+        name: "each stores what is chosen",
+        actual: () => ["auto_hide", "always_visible"].map((mode, index) => {
+          modeChoices()[index].selected(mode);
+          return dock.displayMode;
+        }),
+        expected: ["auto_hide", "always_visible"]
       },
       {
         name: "magnification turns off",
         act: () => {
+          surfaceIcon.forEach(page => page.destroy());
           rightClick(1);
           choose("Turn magnification off");
         },

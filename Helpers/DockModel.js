@@ -1,6 +1,12 @@
 .pragma library
 .import "DesktopIdentity.js" as DesktopIdentity
 
+// Whether a dock with this display mode hides. With any other one it keeps its row
+// free of windows.
+function hides(displayMode) {
+  return displayMode === "auto_hide";
+}
+
 // Rows of one dock on one output. A row has a type ("pinned", "running" or
 // "pinned-running"), an appId, a title and the windows it stands for. The appId
 // of a pinned row is the stored pin.
@@ -224,7 +230,7 @@ function appMenu(windows, options) {
 
 // The dock's own menu. The attached dock neither hides by a mode nor magnifies.
 function dockMenu(dock) {
-  const items = dock.dockType === "attached" ? [] : [dock.displayMode === "auto_hide" ? "hiding-off" : "hiding-on", dock.magnification ? "magnification-off" : "magnification-on"];
+  const items = dock.dockType === "attached" ? [] : [hides(dock.displayMode) ? "hiding-off" : "hiding-on", dock.magnification ? "magnification-off" : "magnification-on"];
   return items.concat("dock-settings").map(does => ({does: does}));
 }
 

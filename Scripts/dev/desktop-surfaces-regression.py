@@ -86,7 +86,8 @@ DOCK = {"enabled": True, "dockType": "floating", "displayMode": "always_visible"
         "groupApps": False, "groupIndicatorStyle": "dots", "deadOpacity": 0.6}
 CASES = {
     "dock": dict(probe="dock.qml.in", prepare=prepare_dock,
-                 imports={"import qs.Modules.Dock"},
+                 imports={"import qs.Modules.Dock", "import qs.Modules.Panels.Settings.Tabs.Dock",
+                          "import qs.Modules.Panels.SetupWizard"},
                  settings={"bar": {"position": "top"}, "dock": DOCK}),
     "dock-without-bar": dict(probe="dock-without-bar.qml.in", prepare=prepare_dock,
                              imports={"import qs.Modules.Dock"},

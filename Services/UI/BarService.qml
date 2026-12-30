@@ -18,6 +18,9 @@ Singleton {
   readonly property bool hiddenByOverview: Settings.data.bar.hideOnOverview && CompositorService.overviewActive
   readonly property bool anyBarTurnedOn: isVisible || autoHideBarTokens().length > 0
 
+  // The bar or its frame has a new surface that takes a row of this output's edge.
+  signal rowPlaced(string screenName)
+
   // Whether settings put the bar or its frame on this output
   function isBarMonitor(screenName: string): bool {
     return BarMonitors.includes(Settings.data.bar.monitors, screenName);

@@ -1128,7 +1128,6 @@
       "appearance-desc": "Personnalisez le comportement et l'apparence du dock.",
       "appearance-display-auto-hide": "Masquer automatiquement",
       "appearance-display-description": "Choisissez comment le dock se comporte.",
-      "appearance-display-exclusive": "Exclusif",
       "appearance-dock-indicator-description": "Afficher un petit indicateur lorsque le dock est masqué.",
       "appearance-dock-indicator-label": "Indicateur du dock",
       "appearance-floating-distance-description": "Ajustez la distance de flottaison par rapport au bord de l'écran.",
