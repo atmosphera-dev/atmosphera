@@ -73,6 +73,8 @@
   property var surfaceHiding: []
   // The state of a launcher's large picture, each time it took the resting one's place.
   property var surfaceEnlarged: []
+  // Whether a new picture was settled, and ready, before anything was loaded.
+  property var surfaceUnloaded: null
 
   Connections {
     target: floatingDock()
@@ -903,6 +905,20 @@
         settle: 3,
         actual: () => [pictures(surfaceIcon).map(picture => [picture.opacity, picture.ready, picture.settled]), _find(surfaceIcon, child => child.maskImage !== undefined).failed, surfaceEnlarged],
         expected: [[[1, false, true]], true, []]
+      },
+      {
+        name: "the picture of an app without an icon waits for its stand-in",
+        act: () => {
+          surfaceIcon.destroy();
+          // A size nothing else has loaded it for
+          surfaceIcon = surfacePicture.createObject(dockView(), {
+                                                      width: 47,
+                                                      height: 47
+                                                    });
+          surfaceUnloaded = [surfaceIcon.settled, surfaceIcon.ready];
+        },
+        actual: () => [surfaceUnloaded, standIn(surfaceIcon).maskImage.imageState, surfaceIcon.settled, surfaceIcon.ready],
+        expected: [[false, false], "ready", true, true]
       },
       {
         name: "glyphs are as large as their picture asks for",

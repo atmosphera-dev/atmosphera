@@ -113,7 +113,7 @@ PROBE = r'''
       if (root.dockView)
         root.testWatch(root.dockView);
       const result = {
-        ready: Settings.isLoaded, hidden: root.hidden, shown: root.dockShown, loaded: !!root.dockView, reveals: root.testReveals, requests: root.testRequests, open: attached ? panel.isPanelOpen : root.dockShown,
+        ready: Settings.isLoaded, hidden: root.hidden, shown: root.dockShown, loaded: !!root.dockView, settled: root.dockView?.picturesSettled ?? false, reveals: root.testReveals, requests: root.testRequests, open: attached ? panel.isPanelOpen : root.dockShown,
         held: attached ? panel.held : root.held, events: root.testEvents, owned: DockGeometryService.revealRect(root.modelData.name),
         settings: PanelService.getPanel("settingsPanel", root.modelData, false)?.isPanelOpen ?? false, zone: EdgeScrollService.activeZone?.edge ?? "", pins: Array.from(Settings.data.dock.pinnedApps), writes: root.testPinWrites,
         menu: menu.visible ? Array.from(menu.items).map(item => item.text ?? "") : null, view: null
@@ -899,11 +899,28 @@ def auto_hide(session):
     edge_click_hidden(session)
 
 
+def first_reveal(session):
+    """A dock that is loaded while it hides has its pictures the first time as well, a stand-in for a missing icon too."""
+    # In a size that nothing else has loaded it for
+    alone = dict(displayMode='auto_hide', pinnedApps=[NO_ICON], size=.9)
+    session.configure(monitors=['none'], **alone)
+    session.until(lambda state: not state['shown'] and not state['loaded'], 'no dock')
+    session.configure(**alone)
+    session.until(lambda state: state['settled'], 'the pictures of the hidden dock')
+    wait_for(lambda: not session.dock_surfaces(), 'the surface they were loaded on being gone')
+    session.reveal(Along(session, 'bottom'))
+    state = session.until(lambda now: now['reveals'], 'its first frame')
+    assert state['reveals'] == [[]], ('pictures missing at the first frame', state['reveals'])
+    session.configure(size=1)
+
+
 def coming_back(session, window, launcher):
     """Hidden, the dock has no surface and leaves its place to the window. Shown again, it has every picture at once."""
-    back = session.configure(showLauncherIcon=True, launcherIcon=launcher)['view']['back']
+    # One app is without an icon, and shows a stand-in
+    shown = dict(showLauncherIcon=True, launcherIcon=launcher, pinnedApps=APPS + [NO_ICON])
+    back = session.configure(**shown)['view']['back']
     x, y = center(back)
-    session.configure(displayMode='auto_hide', showLauncherIcon=True, launcherIcon=launcher)
+    session.configure(displayMode='auto_hide', **shown)
 
     def hidden():
         session.move(session.width / 2, 200)
@@ -1496,6 +1513,8 @@ def inside(shell, work):
             session.passed(f'{position}: a right-click beside the icons opens the dock\'s menu, whose switches work at once')
         empty(session)
         session.passed('an empty dock takes nothing')
+        first_reveal(session)
+        session.passed('the first reveal has every picture, a stand-in too')
         window = session.spawn('dock-test-window', sys.executable, '-c', CLICKS, session.clicks)
         session.action('maximize-column')
         wait_for(session.clicks.exists, 'the window listening')
