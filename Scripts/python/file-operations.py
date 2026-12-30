@@ -9,6 +9,7 @@ import ctypes
 import errno
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -29,7 +30,23 @@ def valid_name(name):
 def reason(error):
     return {errno.EEXIST: "exists", errno.ENOTEMPTY: "exists", errno.EACCES: "permission",
             errno.EPERM: "permission", errno.EROFS: "readonly", errno.ENAMETOOLONG: "long",
-            errno.ENOENT: "missing", errno.ESTALE: "changed", errno.EINVAL: "invalid"}.get(error.errno, "unavailable")
+            errno.ENOENT: "missing", errno.ESTALE: "changed", errno.EINVAL: "invalid", errno.EBUSY: "mounted"}.get(error.errno, "unavailable")
+
+
+def mounted_inside(fd, name):
+    """Whether a drive, share or bind mount sits on this folder or below it.
+
+    rmtree would walk into it and erase its contents. An unreadable mount
+    table raises, so nothing is deleted when this can't be known.
+    """
+    path = os.path.join(os.readlink(f"/proc/self/fd/{fd}".encode()), os.fsencode(name))
+    with open("/proc/self/mountinfo", "rb") as table:
+        for line in table:
+            # The kernel writes space, tab, newline and backslash as octal.
+            mount = re.sub(rb"\\([0-7]{3})", lambda code: bytes([int(code[1], 8)]), line.split(b" ")[4])
+            if mount == path or mount.startswith(path + b"/"):
+                return True
+    return False
 
 
 def operate(request):
@@ -79,6 +96,8 @@ def operate(request):
                         # Python's fd-based rmtree does not follow replaced links.
                         if not shutil.rmtree.avoids_symlink_attacks:
                             raise OSError(errno.ENOTSUP, "Safe directory deletion is unavailable")
+                        if mounted_inside(fd, name):
+                            raise OSError(errno.EBUSY, "Something is mounted inside this folder")
                         shutil.rmtree(name, dir_fd=fd)
                     else:
                         os.unlink(name, dir_fd=fd)

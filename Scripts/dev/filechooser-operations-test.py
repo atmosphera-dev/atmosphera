@@ -20,8 +20,12 @@ def main():
     worker = Path(__file__).resolve().parents[1] / "python/file-operations.py"
     cases = []
 
-    def op(kind, names, **extra):
-        result = subprocess.run([sys.executable, "-B", str(worker)], input=json.dumps(dict(kind=kind, folder=str(folder), names=names, **extra)),
+    def op(kind, names, mount=None, **extra):
+        command = [sys.executable, "-B", str(worker)]
+        if mount:  # (source, target): bind-mounted for this call only, in a private namespace.
+            command = ["unshare", "--user", "--map-root-user", "--mount", "sh", "-c",
+                       'mount --bind "$1" "$2" && shift 2 && exec "$@"', "sh", *map(str, mount), *command]
+        result = subprocess.run(command, input=json.dumps(dict(kind=kind, folder=str(folder), names=names, **extra)),
                                 capture_output=True, text=True, check=True, timeout=10, env=env)
         assert not result.stderr, result.stderr
         return json.loads(result.stdout)
@@ -61,6 +65,19 @@ def main():
     (folder / "outside-link").symlink_to(outside, target_is_directory=True)
     pending = op("inspect", ["outside-link"])
     check("delete-link-not-target", op("delete", ["outside-link"], identities=pending["identities"])["ok"] and (outside / "kept").exists())
+    drive = folder / "holds a drive/my \\ drive"
+    drive.mkdir(parents=True)
+    (folder / "holds a drive/own").write_text("not deleted either")
+    for case, name in (("inside", "holds a drive"), ("itself", "direct")):
+        (folder / name).mkdir(exist_ok=True)
+        mount = (outside, drive if case == "inside" else folder / name)
+        pending = op("inspect", [name], mount=mount)
+        result = op("delete", [name], mount=mount, identities=pending["identities"])
+        check("delete-keeps-mount-" + case, (outside / "kept").read_text() == "not deleted" and result["errors"] == [{"name": name, "reason": "mounted"}])
+    check("delete-mount-touches-nothing", (folder / "holds a drive/own").read_text() == "not deleted either")
+    (folder / "holds a drive too").mkdir()
+    pending = op("inspect", ["holds a drive too"])
+    check("delete-beside-mount", op("delete", ["holds a drive too"], mount=(outside, drive), identities=pending["identities"])["ok"])
     check("trash-literal", op("trash", ["résumé #%?.txt"])["ok"] and not (folder / "résumé #%?.txt").exists())
     (folder / "résumé #%?.txt").write_text("second trash bytes")
     check("trash-collision", op("trash", ["résumé #%?.txt"])["ok"])
