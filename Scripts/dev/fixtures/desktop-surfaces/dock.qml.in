@@ -55,6 +55,14 @@
       height: 36
     }
   }
+  Component {
+    id: surfacePage
+    AppearanceSubTab {}
+  }
+  Component {
+    id: surfaceSetup
+    SetupDockStep {}
+  }
   property var surfaceBrowser: null
   property var surfaceWindows: []
   property var surfaceIcon: null
@@ -65,6 +73,8 @@
   property var surfaceHiding: []
   // The state of a launcher's large picture, each time it took the resting one's place.
   property var surfaceEnlarged: []
+  // Whether a new picture was settled, and ready, before anything was loaded.
+  property var surfaceUnloaded: null
 
   Connections {
     target: floatingDock()
@@ -259,6 +269,12 @@
       picture.destroy();
       return sizes;
     });
+  }
+
+  // Where the settings page and the setup step let the user choose what the dock does.
+  function modeChoices() {
+    const choice = item => _find(item, child => Array.from(child.model ?? []).some(option => option?.key === "auto_hide"));
+    return surfaceIcon.map(choice);
   }
 
   function openedMenu() {
@@ -803,11 +819,34 @@
           choose("Turn hiding off");
         },
         actual: () => [surfaceIcon, dock.displayMode, dockWindowShown(), openedMenu()],
-        expected: [dockItems("off", "off"), "exclusive", true, null]
+        expected: [dockItems("off", "off"), "always_visible", true, null]
+      },
+      {
+        name: "the settings page and the setup step have two choices",
+        act: () => surfaceIcon = [surfacePage, surfaceSetup].map(page => page.createObject(shellRoot)),
+        actual: () => modeChoices().map(choice => choice.model.map(option => [option.key, option.name])),
+        expected: Array(2).fill([["always_visible", "Always visible"], ["auto_hide", "Auto hide"]])
+      },
+      {
+        name: "whatever doesn't hide is always visible there, and stays stored as it is",
+        actual: () => ["auto_hide", "always_visible", "exclusive"].map(mode => {
+          dock.displayMode = mode;
+          return modeChoices().map(choice => choice.currentKey).concat(dock.displayMode);
+        }),
+        expected: [["auto_hide", "auto_hide", "auto_hide"], ["always_visible", "always_visible", "always_visible"], ["always_visible", "always_visible", "exclusive"]]
+      },
+      {
+        name: "each stores what is chosen",
+        actual: () => ["auto_hide", "always_visible"].map((mode, index) => {
+          modeChoices()[index].selected(mode);
+          return dock.displayMode;
+        }),
+        expected: ["auto_hide", "always_visible"]
       },
       {
         name: "magnification turns off",
         act: () => {
+          surfaceIcon.forEach(page => page.destroy());
           rightClick(1);
           choose("Turn magnification off");
         },
@@ -866,6 +905,20 @@
         settle: 3,
         actual: () => [pictures(surfaceIcon).map(picture => [picture.opacity, picture.ready, picture.settled]), _find(surfaceIcon, child => child.maskImage !== undefined).failed, surfaceEnlarged],
         expected: [[[1, false, true]], true, []]
+      },
+      {
+        name: "the picture of an app without an icon waits for its stand-in",
+        act: () => {
+          surfaceIcon.destroy();
+          // A size nothing else has loaded it for
+          surfaceIcon = surfacePicture.createObject(dockView(), {
+                                                      width: 47,
+                                                      height: 47
+                                                    });
+          surfaceUnloaded = [surfaceIcon.settled, surfaceIcon.ready];
+        },
+        actual: () => [surfaceUnloaded, standIn(surfaceIcon).maskImage.imageState, surfaceIcon.settled, surfaceIcon.ready],
+        expected: [[false, false], "ready", true, true]
       },
       {
         name: "glyphs are as large as their picture asks for",

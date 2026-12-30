@@ -357,6 +357,12 @@ TestCase {
   })), "show show");
   }
 
+    // Only one mode hides. What was stored for another one, or is unknown, stays.
+    function test_hides() {
+    for (const [displayMode, hides] of [["auto_hide", true], ["always_visible", false], ["exclusive", false], ["something", false], [undefined, false]])
+    compare(Dock.hides(displayMode), hides, String(displayMode));
+  }
+
     // Each item says what the click will do
     function test_dock_menu() {
     for (const [dockType, displayMode, magnification, expected] of [["floating", "auto_hide", true, "hiding-off magnification-off dock-settings"], ["floating", "exclusive", false, "hiding-on magnification-on dock-settings"], ["floating", "always_visible", true, "hiding-on magnification-off dock-settings"], ["attached", "auto_hide", true, "dock-settings"]])

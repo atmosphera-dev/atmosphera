@@ -18,6 +18,9 @@ Singleton {
   readonly property bool hiddenByOverview: Settings.data.bar.hideOnOverview && CompositorService.overviewActive
   readonly property bool anyBarTurnedOn: isVisible || autoHideBarTokens().length > 0
 
+  // The bar or its frame has a new surface that takes a row of this output's edge.
+  signal rowPlaced(string screenName)
+
   // Whether settings put the bar or its frame on this output
   function isBarMonitor(screenName: string): bool {
     return BarMonitors.includes(Settings.data.bar.monitors, screenName);
@@ -30,6 +33,20 @@ Singleton {
   // Whether this output's bar may be on screen. An auto-hiding bar can still be hidden.
   function isBarAllowed(screenName: string): bool {
     return !hiddenByOverview && isBarMonitor(screenName) && isBarTurnedOn(screenName);
+  }
+
+  // Whether the bar and its frame keep windows off this output's edges. One that
+  // auto-hides doesn't, nor does one that windows go under. Hiding for the overview
+  // changes nothing: windows must not move into the bar's place there.
+  function reservesSpace(screenName: string): bool {
+    return isVisible && isBarConfigured(screenName) && !["auto_hide", "non_exclusive"].includes(Settings.getBarDisplayModeForScreen(screenName));
+  }
+
+  // How far the bar reaches from the edge of the screen, whether it reserves that or not.
+  function barDepth(screenName: string): real {
+    const vertical = ["left", "right"].includes(Settings.getBarPositionForScreen(screenName));
+    const margin = vertical ? Settings.data.bar.marginHorizontal : Settings.data.bar.marginVertical;
+    return Style.getBarHeightForScreen(screenName) + (Settings.data.bar.barType === "floating" ? Math.ceil(margin) : 0);
   }
 
   readonly property string globalBarEdge: Settings.getBarPositionForScreen()

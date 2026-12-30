@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
+import "../../../Helpers/DockModel.js" as DockModel
 import qs.Commons
 import qs.Services.Compositor
 import qs.Widgets
@@ -36,13 +37,9 @@ ColumnLayout {
       {
         "key": "auto_hide",
         "name": I18n.tr("panels.dock.appearance-display-auto-hide")
-      },
-      {
-        "key": "exclusive",
-        "name": I18n.tr("panels.dock.appearance-display-exclusive")
       }
     ]
-    currentKey: Settings.data.dock.displayMode
+    currentKey: DockModel.hides(Settings.data.dock.displayMode) ? "auto_hide" : "always_visible"
     onSelected: key => Settings.data.dock.displayMode = key
   }
 

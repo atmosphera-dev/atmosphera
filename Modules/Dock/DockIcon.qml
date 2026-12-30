@@ -94,8 +94,8 @@ Item {
       id: app
       // The theme answers at once, so this is never about an icon still loading.
       readonly property bool missing: themed.name === "" || themed.source === ""
-      readonly property bool ready: missing || themed.status === Image.Ready
-      readonly property bool loading: !missing && themed.status === Image.Loading
+      readonly property bool ready: missing ? standIn.ready : themed.status === Image.Ready
+      readonly property bool loading: missing ? standIn.loading : themed.status === Image.Loading
       AtmoAppIcon {
         id: themed
         anchors.fill: parent
@@ -127,6 +127,7 @@ Item {
 
       // For an app without an icon, or a theme that has neither it nor a stand-in
       AtmoIcon {
+        id: standIn
         anchors.centerIn: parent
         visible: app.missing
         keepLoaded: app.missing

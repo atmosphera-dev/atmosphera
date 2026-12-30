@@ -514,7 +514,7 @@ PopupWindow {
   }
 
   function handleHiding(on) {
-    Settings.data.dock.displayMode = on ? "auto_hide" : "exclusive";
+    Settings.data.dock.displayMode = on ? "auto_hide" : "always_visible";
     closeAndReset();
   }
 
