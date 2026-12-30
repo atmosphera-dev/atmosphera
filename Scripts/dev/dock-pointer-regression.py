@@ -35,7 +35,8 @@ APPS = [f'dock-test-{number}' for number in range(len(COLORS))]
 DOCK = dict(enabled=True, displayMode='always_visible', dockType='floating', position='bottom', pinnedApps=APPS,
             deadOpacity=1, showLauncherIcon=False, pinnedStatic=True, groupApps=False, groupClickAction='cycle',
             inactiveIndicators=False, magnification=True, magnificationScale=1.6, onlySameOutput=True, monitors=[],
-            colorizeIcons=False, groupIndicatorStyle='dots', useSeparateOpacity=False)
+            colorizeIcons=False, groupIndicatorStyle='dots', useSeparateOpacity=False,
+            launcherIcon='')
 ICON, FLOATING_GAP = 36, 13
 # Its icon is in no theme
 NO_ICON = 'dock-test-bare'
@@ -842,11 +843,11 @@ def auto_hide(session):
     edge_click_hidden(session)
 
 
-def coming_back(session, window):
+def coming_back(session, window, launcher):
     """Hidden, the dock has no surface and leaves its place to the window. Shown again, it has every picture at once."""
-    back = session.configure(showLauncherIcon=True)['view']['back']
+    back = session.configure(showLauncherIcon=True, launcherIcon=launcher)['view']['back']
     x, y = center(back)
-    session.configure(displayMode='auto_hide', showLauncherIcon=True)
+    session.configure(displayMode='auto_hide', showLauncherIcon=True, launcherIcon=launcher)
 
     def surfaces():
         return [layer for layer in session.niri('layers') if layer['namespace'] == f'atmosphera-dock-{session.output}']
@@ -1403,7 +1404,8 @@ def inside(shell, work):
         session.passed('an exclusive dock takes the same room at rest and magnified')
         for scale in (1, 1.5, 2):
             session.set_scale(scale)
-            coming_back(session, window)
+            for launcher in ('', 'star'):
+                coming_back(session, window, launcher)
         session.set_scale(1)
         session.passed('a hidden dock is out of the way, and comes back with every picture, at scale 1.5 and 2 too')
         session.configure()

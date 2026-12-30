@@ -19,6 +19,11 @@ Item {
   property real pointSize: Style.fontSizeL
   property bool applyUiScale: true
   property color color: AtmoColor.mOnSurface
+  // Keeps its file while it can't be seen, as in a window that comes and goes.
+  property bool keepLoaded: false
+  // The size a file is drawn at: by default that of the text it stands for, which
+  // font metrics round.
+  property real fileSize: implicitHeight
 
   // Text-compat forwarded properties (consumers used these when the root was a Text)
   property alias verticalAlignment: textItem.verticalAlignment
@@ -66,15 +71,17 @@ Item {
   readonly property bool failed: maskImage?.imageState === "unavailable"
   // Whether the icon itself can be seen: a glyph at once, a file once it is loaded.
   readonly property bool ready: _resolved?.type === "svg" ? maskImage?.status === Image.Ready : !!_resolved
+  // Whether its file is on the way. For an icon that no set has, nothing is.
+  readonly property bool loading: maskImage?.status === Image.Loading
   readonly property string errorReason: failed ? maskImage.errorReason : ""
   Accessible.description: errorReason
 
   Loader {
     id: mask
     anchors.centerIn: parent
-    width: root.implicitHeight
-    height: root.implicitHeight
-    active: root.visible && root._resolved?.type === "svg"
+    width: root.fileSize
+    height: root.fileSize
+    active: (root.visible || root.keepLoaded) && root._resolved?.type === "svg"
     sourceComponent: AtmoImage {
       source: root._resolved?.source ?? ""
       alphaMaskTint: root.color

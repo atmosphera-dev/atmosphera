@@ -48,6 +48,13 @@
       shownSize: 72
     }
   }
+  Component {
+    id: surfacePicture
+    DockIcon {
+      width: 36
+      height: 36
+    }
+  }
   property var surfaceBrowser: null
   property var surfaceWindows: []
   property var surfaceIcon: null
@@ -221,6 +228,37 @@
     surfaceEnlarged = [];
     const resting = pictures(surfaceIcon)[0];
     resting.opacityChanged.connect(() => surfaceEnlarged = surfaceEnlarged.concat([[resting.opacity, _find(pictures(surfaceIcon)[1], child => child.maskImage !== undefined).maskImage.imageState]]));
+  }
+
+  // The launcher of the hidden dock, whose icon is one of a set that isn't there yet.
+  function launcherPictures() {
+    return pictures(dockView().itemFor(dockView().entries.find(entry => entry.kind === "launcher")));
+  }
+
+  // What stands in for the icon of an app that has none.
+  function standIn(picture) {
+    return _find(picture, child => child.missing !== undefined).children[1];
+  }
+
+  // The size of a chosen launcher icon and of that stand-in, as a part of the
+  // picture's.
+  function glyphSizes() {
+    return [
+          {
+            launcherLook: {
+              icon: "star",
+              color: "none",
+              distroLogo: false
+            }
+          },
+          {}
+        ].map(look => {
+      const picture = surfacePicture.createObject(dockView(), look);
+      const glyph = look.launcherLook ? _find(picture, child => child.maskImage !== undefined) : standIn(picture);
+      const sizes = [glyph.font.pointSize, glyph.maskImage.width].map(size => (size / picture.width).toFixed(2));
+      picture.destroy();
+      return sizes;
+    });
   }
 
   function openedMenu() {
@@ -721,9 +759,36 @@
         expected: [false, [pin], [], true]
       },
       {
-        name: "the edge brings the dock back",
+        name: "a launcher icon whose set is missing leaves the hidden dock without a surface",
         act: () => {
           dockController().forgetStart(pin);
+          IconRegistry.register("surface-names", {
+                                  icons: {
+                                    "surface-icon": {
+                                      plugin: "surface-files",
+                                      filename: "noctalia.svg"
+                                    }
+                                  }
+                                }, "");
+          dock.launcherIcon = "surface-icon";
+          dock.showLauncherIcon = true;
+        },
+        settle: 10,
+        actual: () => [IconRegistry.resolved["surface-icon"], dockWindowShown(), launcherPictures().map(picture => picture.ready)],
+        expected: [null, false, [false]]
+      },
+      {
+        name: "and once the set is there it is loaded, still hidden",
+        act: () => IconRegistry.register("surface-files", {}, Quickshell.shellDir + "/Assets"),
+        settle: 10,
+        actual: () => [floatingDock().hidden, dockWindowShown(), launcherPictures().map(picture => picture.ready)],
+        expected: [true, false, [true, true]]
+      },
+      {
+        name: "the edge brings the dock back",
+        act: () => {
+          dock.showLauncherIcon = false;
+          dock.launcherIcon = "";
           const strip = Array.from(floatingDock().data).find(child => child?.item?.revealRect !== undefined).item;
           pointer.mouseMove(strip.contentItem, strip.width / 2, 0, -1, Qt.NoButton, Qt.NoModifier);
         },
@@ -803,8 +868,20 @@
         expected: [[[1, false, true]], true, []]
       },
       {
+        name: "glyphs are as large as their picture asks for",
+        actual: glyphSizes,
+        expected: [["0.70", "0.94"], ["0.70", "0.94"]]
+      },
+      {
+        name: "at another UI scale as well, like the icons beside them",
+        act: () => Settings.data.general.scaleRatio = 1.2,
+        actual: () => [Style.uiScaleRatio, glyphSizes()],
+        expected: [1.2, [["0.70", "0.94"], ["0.70", "0.94"]]]
+      },
+      {
         name: "two clicks start an app once, and its icon bounces",
         act: [() => {
+          Settings.data.general.scaleRatio = 1;
           surfaceIcon.destroy();
           lineUp([pin], []);
         }, () => startFirst(2)],
