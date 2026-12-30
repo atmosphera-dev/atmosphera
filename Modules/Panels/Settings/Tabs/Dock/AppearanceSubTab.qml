@@ -1,9 +1,9 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import Quickshell
+import "../../../../../Helpers/DockModel.js" as DockModel
 import qs.Commons
-import qs.Services.System
+import qs.Modules.Dock
 import qs.Widgets
 
 ColumnLayout {
@@ -13,7 +13,19 @@ ColumnLayout {
   spacing: Style.marginL
   Layout.fillWidth: true
 
-  readonly property color launcherPreviewColor: AtmoColor.resolveColorKey((Settings.data.dock.launcherIconColor !== undefined) ? Settings.data.dock.launcherIconColor : "none")
+  // What the dock shows as its launcher
+  component LauncherPicture: DockIcon {
+    anchors.centerIn: parent
+    width: Math.round(parent.width * 0.78)
+    height: width
+    pixelRatio: Screen.devicePixelRatio
+    launcherLook: DockModel.launcherLook(Settings.data.dock)
+  }
+
+  function setLauncherIcon(name: string): void {
+    Settings.data.dock.launcherIcon = name;
+    Settings.saveSelected([["dock", "launcherIcon"]]);
+  }
 
   NToggle {
     Layout.fillWidth: true
@@ -155,8 +167,18 @@ ColumnLayout {
       text: Math.floor(Settings.data.dock.indicatorOpacity * 100) + "%"
     }
 
+    NToggle {
+      Layout.fillWidth: true
+      label: I18n.tr("panels.dock.appearance-use-separate-opacity-label")
+      description: I18n.tr("panels.dock.appearance-use-separate-opacity-description")
+      checked: Settings.data.dock.useSeparateOpacity
+      defaultValue: Settings.getDefaultValue("dock.useSeparateOpacity")
+      onToggled: checked => Settings.data.dock.useSeparateOpacity = checked
+    }
+
     NValueSlider {
       Layout.fillWidth: true
+      visible: Settings.data.dock.useSeparateOpacity
       label: I18n.tr("panels.osd.background-opacity-label")
       description: I18n.tr("panels.dock.appearance-background-opacity-description")
       from: 0
@@ -408,13 +430,21 @@ ColumnLayout {
 
       AtmoIconButton {
         tooltipApi: root.feedback
+        visible: !Settings.data.dock.launcherUseDistroLogo && Settings.data.dock.launcherIcon !== ""
+        icon: Icon.restoreDefaults
+        baseSize: Style.baseWidgetSize * 0.8
+        tooltipText: I18n.tr("panels.dock.appearance-launcher-use-logo")
+        onClicked: root.setLauncherIcon("")
+      }
+
+      AtmoIconButton {
+        tooltipApi: root.feedback
         visible: !Settings.data.dock.launcherUseDistroLogo
-        enabled: !Settings.data.dock.launcherUseDistroLogo
-        icon: (Settings.data.dock.launcherIcon && Settings.data.dock.launcherIcon !== "") ? Settings.data.dock.launcherIcon : "search"
-        colorFg: root.launcherPreviewColor
-        colorFgHover: root.launcherPreviewColor
+        icon: null
         tooltipText: I18n.tr("bar.control-center.browse-library")
         onClicked: launcherIconPicker.open()
+
+        LauncherPicture {}
       }
 
       Rectangle {
@@ -426,30 +456,14 @@ ColumnLayout {
         border.color: AtmoColor.mOutline
         border.width: Style.borderS
 
-        NImageIcon {
-          anchors.centerIn: parent
-          width: parent.width * 0.62
-          height: width
-          source: HostService.osLogo
-          smooth: true
-          layer.enabled: visible
-          layer.effect: ShaderEffect {
-            property color targetColor: root.launcherPreviewColor
-            property real colorizeMode: 2.0
-
-            fragmentShader: Qt.resolvedUrl(Quickshell.shellDir + "/Shaders/qsb/appicon_colorize.frag.qsb")
-          }
-        }
+        LauncherPicture {}
       }
     }
 
     AtmoIconPicker {
       id: launcherIconPicker
-      initialIcon: (Settings.data.dock.launcherIcon && Settings.data.dock.launcherIcon !== "") ? Settings.data.dock.launcherIcon : "search"
-      onIconSelected: iconName => {
-        Settings.data.dock.launcherIcon = iconName;
-        Settings.saveSelected([["dock", "launcherIcon"]]);
-      }
+      initialIcon: Settings.data.dock.launcherIcon
+      onIconSelected: iconName => root.setLauncherIcon(iconName)
     }
 
     NColorChoice {

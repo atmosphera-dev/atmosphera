@@ -1133,13 +1133,25 @@
     ]
   },
   {
+    "labelKey": "panels.dock.appearance-use-separate-opacity-label",
+    "descriptionKey": "panels.dock.appearance-use-separate-opacity-description",
+    "widget": "NToggle",
+    "tab": 9,
+    "tabLabel": "panels.dock.title",
+    "subTab": 0,
+    "subTabLabel": "common.appearance"
+  },
+  {
     "labelKey": "panels.osd.background-opacity-label",
     "descriptionKey": "panels.dock.appearance-background-opacity-description",
     "widget": "NValueSlider",
     "tab": 9,
     "tabLabel": "panels.dock.title",
     "subTab": 0,
-    "subTabLabel": "common.appearance"
+    "subTabLabel": "common.appearance",
+    "visibleWhen": [
+      "Settings.data.dock.useSeparateOpacity"
+    ]
   },
   {
     "labelKey": "panels.dock.appearance-dead-opacity-label",

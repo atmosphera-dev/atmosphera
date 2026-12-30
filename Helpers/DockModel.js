@@ -267,12 +267,7 @@ function launcherWidget(widgetsBySection) {
   return {section: "", index: -1, settings: {}};
 }
 
-// The dock's launcher icon. What the dock doesn't set follows the bar's button,
-// then the button's defaults.
-function launcherLook(dock, widget, defaults) {
-  return {
-    icon: dock.launcherIcon || widget.icon || defaults?.icon || "search",
-    color: dock.launcherIconColor ?? widget.iconColor ?? defaults?.iconColor ?? "none",
-    distroLogo: dock.launcherUseDistroLogo ?? widget.useDistroLogo ?? defaults?.useDistroLogo ?? false
-  };
+// The dock's launcher picture. Without an icon of its own it is Atmosphera's logo.
+function launcherLook(dock) {
+  return {icon: dock.launcherIcon || "", color: dock.launcherIconColor || "none", distroLogo: !!dock.launcherUseDistroLogo};
 }

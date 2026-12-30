@@ -48,13 +48,20 @@
       shownSize: 72
     }
   }
+  Component {
+    id: surfacePicture
+    DockIcon {
+      width: 36
+      height: 36
+    }
+  }
   property var surfaceBrowser: null
   property var surfaceWindows: []
   property var surfaceIcon: null
   property int surfaceLaunches: 0
   property int surfacePinWrites: 0
   property var surfaceClosed: []
-  // Whether the dock was hidden and loaded, after each change of either.
+  // Whether the dock was hidden and had a surface, after each change of either.
   property var surfaceHiding: []
   // The state of a launcher's large picture, each time it took the resting one's place.
   property var surfaceEnlarged: []
@@ -62,10 +69,10 @@
   Connections {
     target: floatingDock()
     function onHiddenChanged() {
-      surfaceHiding = surfaceHiding.concat([[target.hidden, target.dockLoaded]]);
+      surfaceHiding = surfaceHiding.concat([[target.hidden, target.dockShown]]);
     }
-    function onDockLoadedChanged() {
-      surfaceHiding = surfaceHiding.concat([[target.hidden, target.dockLoaded]]);
+    function onDockShownChanged() {
+      surfaceHiding = surfaceHiding.concat([[target.hidden, target.dockShown]]);
     }
   }
 
@@ -91,6 +98,13 @@
   // What each dock offers: the floating one, then the attached one.
   function dockRows() {
     return [floatingDock(), attachedDock()].map(dock => Array.from(Array.from(dock.data).find(child => child?.launchApp).rows).map(row => [row.type, row.appId, Array.from(row.toplevels).length]));
+  }
+
+  // The bar's and the floating dock's, whether the attached dock is drawn with the
+  // bar, and what it adds to the opacity of its layer.
+  function dockOpacities() {
+    const attached = attachedDock();
+    return [Style.barBackgroundOpacity.toFixed(3), Style.dockBackgroundOpacity.toFixed(3), attached.drawnWithBar, attached.panelBackgroundColor.a.toFixed(3)];
   }
 
   function newWindow(appId, title) {
@@ -216,6 +230,37 @@
     resting.opacityChanged.connect(() => surfaceEnlarged = surfaceEnlarged.concat([[resting.opacity, _find(pictures(surfaceIcon)[1], child => child.maskImage !== undefined).maskImage.imageState]]));
   }
 
+  // The launcher of the hidden dock, whose icon is one of a set that isn't there yet.
+  function launcherPictures() {
+    return pictures(dockView().itemFor(dockView().entries.find(entry => entry.kind === "launcher")));
+  }
+
+  // What stands in for the icon of an app that has none.
+  function standIn(picture) {
+    return _find(picture, child => child.missing !== undefined).children[1];
+  }
+
+  // The size of a chosen launcher icon and of that stand-in, as a part of the
+  // picture's.
+  function glyphSizes() {
+    return [
+          {
+            launcherLook: {
+              icon: "star",
+              color: "none",
+              distroLogo: false
+            }
+          },
+          {}
+        ].map(look => {
+      const picture = surfacePicture.createObject(dockView(), look);
+      const glyph = look.launcherLook ? _find(picture, child => child.maskImage !== undefined) : standIn(picture);
+      const sizes = [glyph.font.pointSize, glyph.maskImage.width].map(size => (size / picture.width).toFixed(2));
+      picture.destroy();
+      return sizes;
+    });
+  }
+
   function openedMenu() {
     const menu = dockController().testMenu;
     return menu.visible ? Array.from(menu.items).map(item => item.separator ? "-" : item.text) : null;
@@ -283,6 +328,34 @@
         name: "values a profile has stored win over the defaults",
         actual: () => [dock.showLauncherIcon, dock.launcherPosition, dock.pinnedStatic, dock.inactiveIndicators, dock.groupApps, dock.groupIndicatorStyle, dock.deadOpacity],
         expected: [false, "end", false, false, false, "dots", 0.6]
+      },
+      ...[[false, true, "0.800"], [false, false, "0.716"], [true, true, "0.400"], [true, false, "0.400"]].map(([separate, dark, opacity]) => ({
+        name: `the docks have the bar's opacity: ${separate ? "its own" : "the panels'"}, ${dark ? "dark" : "light"} theme`,
+        act: () => {
+          Settings.data.ui.panelBackgroundOpacity = 0.8;
+          Settings.data.bar.backgroundOpacity = 0.4;
+          Settings.data.bar.useSeparateOpacity = separate;
+          Settings.data.colorSchemes.darkMode = dark;
+        },
+        actual: dockOpacities,
+        expected: [opacity, opacity, true, "1.000"]
+      })),
+      {
+        name: "and in performance mode both are opaque",
+        act: () => PowerProfileService.setAtmospheraPerformance(true),
+        actual: dockOpacities,
+        expected: ["1.000", "1.000", true, "1.000"]
+      },
+      {
+        name: "an opacity of its own is the dock's alone",
+        act: () => {
+          PowerProfileService.setAtmospheraPerformance(false);
+          Settings.data.colorSchemes.darkMode = true;
+          dock.useSeparateOpacity = true;
+          dock.backgroundOpacity = 0.5;
+        },
+        actual: dockOpacities,
+        expected: ["0.400", "0.500", false, "0.500"]
       },
       {
         name: "no rows and no launcher leave the floating dock closed",
@@ -667,14 +740,55 @@
         expected: ["app:other", "auto_hide", null, true, []]
       },
       {
-        name: "when the pointer leaves it hides, and is unloaded after that",
-        act: leaveDock,
-        actual: () => [dockWindowShown(), surfaceHiding],
-        expected: [false, [[true, true], [true, false]]]
+        name: "when the pointer leaves it hides, and has no surface after that",
+        act: () => {
+          surfaceIcon = dockIcons();
+          leaveDock();
+        },
+        actual: () => [dockWindowShown(), surfaceHiding, floatingDock().shownRect, floatingDock().held],
+        expected: [false, [[true, true], [true, false]], null, false]
+      },
+      {
+        name: "hidden, it follows the windows with the icons it had, and nothing bounces",
+        act: () => {
+          dockController().launchApp(pin);
+          showWindows(surfaceWindows.concat([newWindow("another")]));
+        },
+        settle: 3,
+        actual: () => [dockWindowShown(), dockController().startingApps, Array.from(dockView().startingApps), dockView().entries.map(entry => dockView().itemFor(entry)).filter(item => surfaceIcon.includes(item)).length === surfaceIcon.length],
+        expected: [false, [pin], [], true]
+      },
+      {
+        name: "a launcher icon whose set is missing leaves the hidden dock without a surface",
+        act: () => {
+          dockController().forgetStart(pin);
+          IconRegistry.register("surface-names", {
+                                  icons: {
+                                    "surface-icon": {
+                                      plugin: "surface-files",
+                                      filename: "noctalia.svg"
+                                    }
+                                  }
+                                }, "");
+          dock.launcherIcon = "surface-icon";
+          dock.showLauncherIcon = true;
+        },
+        settle: 10,
+        actual: () => [IconRegistry.resolved["surface-icon"], dockWindowShown(), launcherPictures().map(picture => picture.ready)],
+        expected: [null, false, [false]]
+      },
+      {
+        name: "and once the set is there it is loaded, still hidden",
+        act: () => IconRegistry.register("surface-files", {}, Quickshell.shellDir + "/Assets"),
+        settle: 10,
+        actual: () => [floatingDock().hidden, dockWindowShown(), launcherPictures().map(picture => picture.ready)],
+        expected: [true, false, [true, true]]
       },
       {
         name: "the edge brings the dock back",
         act: () => {
+          dock.showLauncherIcon = false;
+          dock.launcherIcon = "";
           const strip = Array.from(floatingDock().data).find(child => child?.item?.revealRect !== undefined).item;
           pointer.mouseMove(strip.contentItem, strip.width / 2, 0, -1, Qt.NoButton, Qt.NoModifier);
         },
@@ -750,12 +864,24 @@
           showLauncher("/Assets/no-such-file.svg");
         },
         settle: 3,
-        actual: () => [pictures(surfaceIcon).map(picture => [picture.opacity, picture.ready]), _find(surfaceIcon, child => child.maskImage !== undefined).failed, surfaceEnlarged],
-        expected: [[[1, false]], true, []]
+        actual: () => [pictures(surfaceIcon).map(picture => [picture.opacity, picture.ready, picture.settled]), _find(surfaceIcon, child => child.maskImage !== undefined).failed, surfaceEnlarged],
+        expected: [[[1, false, true]], true, []]
+      },
+      {
+        name: "glyphs are as large as their picture asks for",
+        actual: glyphSizes,
+        expected: [["0.70", "0.94"], ["0.70", "0.94"]]
+      },
+      {
+        name: "at another UI scale as well, like the icons beside them",
+        act: () => Settings.data.general.scaleRatio = 1.2,
+        actual: () => [Style.uiScaleRatio, glyphSizes()],
+        expected: [1.2, [["0.70", "0.94"], ["0.70", "0.94"]]]
       },
       {
         name: "two clicks start an app once, and its icon bounces",
         act: [() => {
+          Settings.data.general.scaleRatio = 1;
           surfaceIcon.destroy();
           lineUp([pin], []);
         }, () => startFirst(2)],

@@ -14,29 +14,51 @@ Item {
   property real pixelRatio: 1
   property bool running: false
   property bool active: false
-  // Set for the launcher: {icon, color, distroLogo}.
+  // Set for the launcher, from DockModel.launcherLook().
   property var launcherLook: null
 
   // Whether the picture can be seen.
   readonly property bool ready: picture.item?.ready ?? false
+  // Whether nothing is on its way: it is ready, can't be loaded, or there is nothing
+  // to load.
+  readonly property bool settled: !(picture.item?.loading ?? true)
+
+  // Exactly in proportion, so a file keeps its pixels when width and ratio change
+  // together. Rounded sizes would load it again.
+  readonly property real glyphFileSize: width * 0.9375
 
   readonly property color _launcherColor: AtmoColor.resolveColorKey(launcherLook?.color ?? "none")
 
   Loader {
     id: picture
     anchors.fill: parent
-    sourceComponent: !root.launcherLook ? appIcon : root.launcherLook.distroLogo ? distroLogo : launcherGlyph
+    sourceComponent: !root.launcherLook ? appIcon : root.launcherLook.distroLogo ? distroLogo : root.launcherLook.icon ? launcherGlyph : shellLogo
+  }
+
+  Component {
+    id: shellLogo
+    AtmoImage {
+      readonly property bool ready: status === Image.Ready
+      readonly property bool loading: status === Image.Loading
+      source: Quickshell.shellDir + "/Assets/Logo/atmosphera.png"
+      // In its own colors unless one was chosen
+      alphaMaskTint: root.launcherLook?.color === "none" ? null : root._launcherColor
+    }
   }
 
   Component {
     id: launcherGlyph
     Item {
       readonly property bool ready: glyph.ready
+      readonly property bool loading: glyph.loading
       AtmoIcon {
         id: glyph
         anchors.centerIn: parent
         icon: root.launcherLook?.icon ?? ""
+        keepLoaded: true
         pointSize: root.width * 0.7
+        applyUiScale: false
+        fileSize: root.glyphFileSize
         color: root._launcherColor
       }
     }
@@ -46,6 +68,7 @@ Item {
     id: distroLogo
     Item {
       readonly property bool ready: logo.status === Image.Ready
+      readonly property bool loading: logo.status === Image.Loading
       NImageIcon {
         id: logo
         anchors.centerIn: parent
@@ -72,6 +95,7 @@ Item {
       // The theme answers at once, so this is never about an icon still loading.
       readonly property bool missing: themed.name === "" || themed.source === ""
       readonly property bool ready: missing || themed.status === Image.Ready
+      readonly property bool loading: !missing && themed.status === Image.Loading
       AtmoAppIcon {
         id: themed
         anchors.fill: parent
@@ -105,8 +129,11 @@ Item {
       AtmoIcon {
         anchors.centerIn: parent
         visible: app.missing
+        keepLoaded: app.missing
         icon: Icon.questionMark
         pointSize: root.width * 0.7
+        applyUiScale: false
+        fileSize: root.glyphFileSize
         color: root.active ? AtmoColor.mPrimary : AtmoColor.mOnSurfaceVariant
         opacity: root.running ? 1.0 : Settings.data.dock.deadOpacity
 

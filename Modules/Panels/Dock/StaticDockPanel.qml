@@ -7,7 +7,9 @@ import qs.Services.UI
 
 SmartPanel {
   id: root
-  panelBackgroundColor: Qt.alpha(AtmoColor.mSurface, Settings.data.dock.backgroundOpacity)
+  // The layer it is drawn in applies the opacity of the bar, or else of the panels.
+  drawnWithBar: !Settings.data.dock.useSeparateOpacity
+  panelBackgroundColor: drawnWithBar ? AtmoColor.mSurface : Qt.alpha(AtmoColor.mSurface, Settings.data.dock.backgroundOpacity)
 
   readonly property string dockPosition: Settings.data.dock.position
   readonly property bool isVertical: dockPosition === "left" || dockPosition === "right"

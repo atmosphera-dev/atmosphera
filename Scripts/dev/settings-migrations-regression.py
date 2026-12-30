@@ -114,6 +114,22 @@ def edge_scroll_v64_cases():
            expected(True, True), {})
 
 
+def dock_opacity_v68_cases():
+    """A stored opacity stays the dock's own, unless the toggle is stored as well."""
+    def expected(opacity, separate):
+        return {'dock.backgroundOpacity': opacity, 'dock.useSeparateOpacity': separate}
+
+    for name, dock, wanted in [('stored', dict(backgroundOpacity=.5), expected(.5, True)),
+                               ('stored-default', dict(backgroundOpacity=1), expected(1, True)),
+                               ('turned-off', dict(backgroundOpacity=.5, useSeparateOpacity=False), expected(.5, False)),
+                               ('unset', dict(position='left'), expected(1, False))]:
+        yield (f'dock-opacity-v68-legacy-{name}', 67, dict(settingsVersion=67, dock=dock), wanted, {})
+        yield (f'dock-opacity-v68-shard-{name}', 67, None, wanted, {'dock': dock})
+    yield ('dock-opacity-v68-current', 68, dict(settingsVersion=68, dock=dict(backgroundOpacity=.5)), expected(.5, False), {})
+    yield ('dock-opacity-v68-both-files', 67, dict(settingsVersion=67, dock=dict(backgroundOpacity=.5)), expected(.5, False),
+           {'dock': dict(useSeparateOpacity=False)})
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, required=True)
@@ -197,7 +213,7 @@ def main():
     try:
         run('edge-scroll-split-v64', dict(splitEdgeScrolling=True))
         run('wallpaper-retired-edge', dict(retiredEdge=True, defaults=defaults))
-        for case in [*edge_scroll_v64_cases(), *wallpaper_v63_cases()]:
+        for case in [*edge_scroll_v64_cases(), *wallpaper_v63_cases(), *dock_opacity_v68_cases()]:
             check_store(*case, production=True)
 
         parity = dict(parity=True, directory=str(args.work_root), defaults=defaults, cases=parity_cases())
@@ -242,7 +258,7 @@ def main():
         assert resource.read_bytes() == original_resource
         (args.output/'result.json').write_text(json.dumps(dict(status='PASS', cases=rows,
             historicalCases=len(parity['cases']), versions=VERSIONS), indent=2)+'\n')
-        print('SETTINGS_MIGRATIONS: PASS (historical parity, 3 rejecting controls, worker save/restart pairs including v63 and v64)')
+        print('SETTINGS_MIGRATIONS: PASS (historical parity, 3 rejecting controls, worker save/restart pairs including v63, v64 and v68)')
     finally:
         resource.write_bytes(original_resource)
         probe.unlink()

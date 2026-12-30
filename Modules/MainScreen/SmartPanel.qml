@@ -80,6 +80,8 @@ Item {
   property real preferredHeightRatio
   property color panelBackgroundColor: AtmoColor.mSurface
   property color panelBorderColor: AtmoColor.mOutline
+  // Its background has the bar's opacity, also when that isn't the panels'.
+  property bool drawnWithBar: false
   property var buttonItem: null
   property bool forceAttachToBar: false
 

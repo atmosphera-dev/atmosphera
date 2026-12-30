@@ -27,6 +27,15 @@ Item {
 
   anchors.fill: parent
 
+  function isDrawnWithBar(panel: var): bool {
+    return panel?.screen === root.windowRoot.screen && panel.drawnWithBar;
+  }
+
+  // With separate opacities: this screen's panel, unless the bar's layer draws it.
+  function panelApartFromBar(panel: var): var {
+    return panel?.screen === root.windowRoot.screen && !panel.drawnWithBar ? panel : null;
+  }
+
   // Unified background container
   Item {
     anchors.fill: parent
@@ -131,33 +140,21 @@ Item {
 
           // Slot 0: Currently open/opening panel
           PanelBackground {
-            assignedPanel: {
-              var p = PanelService.backgroundSlotAssignments[0];
-              // Only render if this panel belongs to this screen
-              return (p && p.screen === root.windowRoot.screen) ? p : null;
-            }
+            assignedPanel: root.panelApartFromBar(PanelService.backgroundSlotAssignments[0])
             shapeContainer: panelBackgroundsShape
             defaultBackgroundColor: panelBackgroundColor
           }
 
           // Slot 1: Closing panel (during transitions)
           PanelBackground {
-            assignedPanel: {
-              var p = PanelService.backgroundSlotAssignments[1];
-              // Only render if this panel belongs to this screen
-              return (p && p.screen === root.windowRoot.screen) ? p : null;
-            }
+            assignedPanel: root.panelApartFromBar(PanelService.backgroundSlotAssignments[1])
             shapeContainer: panelBackgroundsShape
             defaultBackgroundColor: panelBackgroundColor
           }
 
           // Slot 2: Non-exclusive coexisting panel (e.g. overlay map)
           PanelBackground {
-            assignedPanel: {
-              var p = PanelService.backgroundSlotAssignments[2];
-              // Only render if this panel belongs to this screen
-              return (p && p.screen === root.windowRoot.screen) ? p : null;
-            }
+            assignedPanel: root.panelApartFromBar(PanelService.backgroundSlotAssignments[2])
             shapeContainer: panelBackgroundsShape
             defaultBackgroundColor: panelBackgroundColor
           }
@@ -188,6 +185,13 @@ Item {
             shapeContainer: barBackgroundShape
             windowRoot: root.windowRoot
             backgroundColor: panelBackgroundColor
+          }
+
+          // The panel that shares the bar's opacity, whichever slot it is in
+          PanelBackground {
+            assignedPanel: PanelService.backgroundSlotAssignments.find(panel => root.isDrawnWithBar(panel)) ?? null
+            shapeContainer: barBackgroundShape
+            defaultBackgroundColor: panelBackgroundColor
           }
         }
 

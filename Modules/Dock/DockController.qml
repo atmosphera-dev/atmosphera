@@ -24,7 +24,7 @@ Scope {
                                                    })
 
   readonly property var _launcherWidget: DockModel.launcherWidget(screen ? Settings.getBarWidgetsForScreen(screen.name) : Settings.data.bar.widgets)
-  readonly property var launcherLook: DockModel.launcherLook(Settings.data.dock, _launcherWidget.settings, BarWidgetRegistry.widgetMetadata["Launcher"])
+  readonly property var launcherLook: DockModel.launcherLook(Settings.data.dock)
 
   // Apps started here that have no new window yet, as {appId, windows}.
   property var starting: []

@@ -35,7 +35,8 @@ APPS = [f'dock-test-{number}' for number in range(len(COLORS))]
 DOCK = dict(enabled=True, displayMode='always_visible', dockType='floating', position='bottom', pinnedApps=APPS,
             deadOpacity=1, showLauncherIcon=False, pinnedStatic=True, groupApps=False, groupClickAction='cycle',
             inactiveIndicators=False, magnification=True, magnificationScale=1.6, onlySameOutput=True, monitors=[],
-            colorizeIcons=False, groupIndicatorStyle='dots')
+            colorizeIcons=False, groupIndicatorStyle='dots', useSeparateOpacity=False,
+            launcherIcon='')
 ICON, FLOATING_GAP = 36, 13
 # Its icon is in no theme
 NO_ICON = 'dock-test-bare'
@@ -47,6 +48,31 @@ PROBE = r'''
   property var testSeen: []
   property var testEvents: []
   onHiddenChanged: testEvents = testEvents.concat([hidden ? "hidden" : "shown"])
+  // For each time the dock got a surface: the pictures missing at its first frame.
+  property var testReveals: []
+  property bool testRevealed: false
+  onDockShownChanged: testRevealed = dockShown
+  FrameAnimation {
+    running: root.testRevealed && (dockWindowLoader.item?.backingWindowVisible ?? false)
+    onTriggered: {
+      const pictures = root.dockView.entries.filter(entry => entry.kind !== "divider").map(entry => [entry.id, root.testFind(root.dockView.itemFor(entry), item => item.iconName !== undefined)]);
+      root.testReveals = root.testReveals.concat([pictures.filter(([id, picture]) => !picture?.ready).map(([id]) => id)]);
+      root.testRevealed = false;
+    }
+  }
+  // Pictures the dock asked for again after it had them.
+  property var testRequests: []
+  property var testWatched: []
+  function testWatch(item) {
+    if (item.imageState === "ready" && testWatched.indexOf(item) < 0) {
+      testWatched = testWatched.concat([item]);
+      item.imageStateChanged.connect(() => {
+        if (item.imageState === "loading")
+          root.testRequests = root.testRequests.concat([item.source]);
+      });
+    }
+    Array.from(item.children || []).forEach(testWatch);
+  }
   property int testPinWrites: 0
   Connections {
     target: Settings.data.dock
@@ -81,8 +107,10 @@ PROBE = r'''
       const attached = root.isAttachedMode, panel = root.getStaticDockPanel();
       const view = attached ? root.testFind(panel, item => item.hoverBand !== undefined) : root.dockView;
       const menu = owner().testMenu;
+      if (root.dockView)
+        root.testWatch(root.dockView);
       const result = {
-        ready: Settings.isLoaded, hidden: root.hidden, loaded: root.dockLoaded, open: attached ? panel.isPanelOpen : root.dockLoaded,
+        ready: Settings.isLoaded, hidden: root.hidden, shown: root.dockShown, loaded: !!root.dockView, reveals: root.testReveals, requests: root.testRequests, open: attached ? panel.isPanelOpen : root.dockShown,
         held: attached ? panel.held : root.held, events: root.testEvents, owned: DockGeometryService.revealRect(root.modelData.name),
         settings: PanelService.getPanel("settingsPanel", root.modelData, false)?.isPanelOpen ?? false, zone: EdgeScrollService.activeZone?.edge ?? "", pins: Array.from(Settings.data.dock.pinnedApps), writes: root.testPinWrites,
         menu: menu.visible ? Array.from(menu.items).map(item => item.text ?? "") : null, view: null
@@ -139,6 +167,8 @@ PROBE = r'''
         for (const key in values[section])
           Settings.data[section][key] = values[section][key];
       root.testEvents = [];
+      root.testReveals = [];
+      root.testRequests = [];
     }
     function closeSettings() { PanelService.getPanel("settingsPanel", root.modelData).close(); }
     function stop() { Qt.quit(); }
@@ -779,7 +809,7 @@ def surviving(session):
 
 def auto_hide(session):
     session.configure(displayMode='auto_hide')
-    session.until(lambda state: state['hidden'] and not state['loaded'], 'the hidden dock')
+    session.until(lambda state: state['hidden'] and not state['shown'], 'the hidden dock')
     session.ipc('configure', json.dumps(dict(dock=dict(DOCK, displayMode='auto_hide'))))
     session.move(session.width / 2, session.bottom)
     session.resting = session.still(lambda state: not state['hidden'] and state['view'] and state['view']['amount'] == 1)
@@ -799,7 +829,7 @@ def auto_hide(session):
     session.until(lambda state: not state['view']['hovered'], 'the pointer leaving')
     state = session.until(lambda now: now['menu'] is None or now['hidden'], 'the menu closing by itself')
     assert state['menu'] is None and not state['hidden'], 'the dock hid under its open menu'
-    session.until(lambda state: state['hidden'] and not state['loaded'], 'the dock hiding again')
+    session.until(lambda state: state['hidden'] and not state['shown'], 'the dock hiding again')
     assert session.state()['events'] == ['shown', 'hidden'], session.state()['events']
     # A strip wider than the dock keeps it open without a second reveal
     session.ipc('configure', json.dumps(dict(dock=dict(DOCK, displayMode='auto_hide', pinnedApps=APPS[:1]))))
@@ -809,8 +839,81 @@ def auto_hide(session):
     time.sleep(1.5)
     assert session.state()['events'] == ['shown'], session.state()['events']
     session.move(session.width / 2, 200)
-    session.until(lambda state: state['hidden'] and not state['loaded'], 'the dock hiding')
+    session.until(lambda state: state['hidden'] and not state['shown'], 'the dock hiding')
     edge_click_hidden(session)
+
+
+def coming_back(session, window, launcher):
+    """Hidden, the dock has no surface and leaves its place to the window. Shown again, it has every picture at once."""
+    back = session.configure(showLauncherIcon=True, launcherIcon=launcher)['view']['back']
+    x, y = center(back)
+    session.configure(displayMode='auto_hide', showLauncherIcon=True, launcherIcon=launcher)
+
+    def surfaces():
+        return [layer for layer in session.niri('layers') if layer['namespace'] == f'atmosphera-dock-{session.output}']
+
+    def hidden():
+        session.move(session.width / 2, 200)
+        session.until(lambda state: state['hidden'] and not state['shown'], 'the hidden dock')
+        wait_for(lambda: not surfaces(), 'its surface being gone')
+    hidden()
+    size = window_size(session, window)
+    for _ in range(2):
+        before = session.clicks.stat().st_size
+        for place in (y, back[1] + 2):
+            session.click(x, place)
+            wait_for(lambda: session.clicks.stat().st_size > before, f'the click at {x},{place} reaching the window')
+            before = session.clicks.stat().st_size
+        state = session.state()
+        assert state['hidden'] and state['loaded'] and not state['view']['hovered'], state
+        session.move(x, session.bottom)
+        session.still(lambda now: not now['hidden'] and now['view']['hovered'])
+        assert len(surfaces()) == 1 and window_size(session, window) == size, (surfaces(), size)
+        hidden()
+    state = session.state()
+    assert state['reveals'] == [[], []], ('pictures missing at the first frame', state['reveals'])
+    assert state['requests'] == [], ('pictures loaded again', state['requests'])
+    session.configure()
+
+
+def as_the_bar(session):
+    """On the screen the dock's background is the bar's, whichever way the bar gets its opacity."""
+    def color(picture, x, y):
+        return tuple(channel.getpixel((round(x), round(y))) for channel in picture.channels)
+
+    def compare(expected_equal, attached, **settings):
+        dock = dict(DOCK, magnification=False, dockType='attached' if attached else 'floating', **settings.pop('dock', {}))
+        bar = dict(barType='framed', position='top', edgeScrollingWorkspaces=False, **settings.pop('bar'))
+        # Blur adds noise, so no two pixels would have to be the same
+        session.ipc('configure', json.dumps(dict(settings, dock=dock, bar=bar, general=dict(enableBlurBehind=False))))
+        if attached:
+            reveal_panel(session, Along(session, 'bottom'))
+        else:
+            session.rest()
+        back = session.still()['view']['back']
+        seen = [None]
+
+        def settled():
+            picture = session.shot('opacity')
+            # The dock's end, clear of its icons, the frame's side, and what is behind both
+            colors = color(picture, back[0] + 4, back[1] + back[3] / 2), color(picture, 1, session.height / 2), color(picture, session.width / 2, session.height / 3)
+            known, seen[0] = seen[0] == colors, colors
+            return known and colors
+        dock_color, bar_color, behind = wait_for(settled, 'settled colors')
+        assert near(dock_color, bar_color, 1) == expected_equal, (settings, bar, dock, dock_color, bar_color)
+        assert not near(bar_color, behind, 2), ('nothing to compare', bar_color, behind)
+        if attached:
+            session.move(session.width / 2, 200)
+            session.until(lambda state: not state['open'], 'the panel closing')
+        return bar_color
+    for attached in (False, True):
+        seen = {(dark, separate): compare(True, attached, colorSchemes=dict(darkMode=dark), ui=dict(panelBackgroundOpacity=.6), bar=dict(useSeparateOpacity=separate, backgroundOpacity=.9))
+                for dark in (True, False) for separate in (False, True)}
+        # A light theme makes the panels' opacity lower, and not the bar's own
+        assert len({seen[True, False], seen[False, False], seen[True, True]}) == 3, seen
+        compare(False, attached, colorSchemes=dict(darkMode=True), ui=dict(panelBackgroundOpacity=.6), bar=dict(useSeparateOpacity=False),
+                dock=dict(useSeparateOpacity=True, backgroundOpacity=.3))
+    session.configure(general=dict(enableBlurBehind=True), ui=dict(panelBackgroundOpacity=.55))
 
 
 def edge_click_hidden(session):
@@ -822,7 +925,7 @@ def edge_click_hidden(session):
     session.still(lambda state: not state['hidden'] and state['view'] and state['view']['icon'] == APPS[3])
     session.expect_start(APPS[3], lambda: session.click(x, session.bottom))
     session.move(session.width / 2, 200)
-    session.until(lambda state: state['hidden'] and not state['loaded'], 'the dock hiding')
+    session.until(lambda state: state['hidden'] and not state['shown'], 'the dock hiding')
 
 
 def exclusive(session, window):
@@ -1076,14 +1179,14 @@ def own_menu(session, position):
 
     session.open_menu(*divider)
     session.choose('Turn hiding on')
-    session.until(lambda now: now['hidden'] and not now['loaded'], 'the dock hiding by itself')
+    session.until(lambda now: now['hidden'] and not now['shown'], 'the dock hiding by itself')
     wait_for(lambda: session.stored('displayMode') in (None, 'auto_hide'), 'the mode being stored')
     session.move(*axis.point(axis.start(first) + ICON / 2, 0))
     session.still(lambda now: not now['hidden'] and now['view'] and now['view']['icon'] == APPS[0] and now['view']['amount'] == 1)
     # A menu holds it; after any choice it hides again, as the pointer isn't on it
     session.open_menu(*center(last))
     session.choose('Keep in Dock')
-    session.until(lambda now: now['hidden'] and not now['loaded'], 'the dock hiding after a choice')
+    session.until(lambda now: now['hidden'] and not now['shown'], 'the dock hiding after a choice')
     assert session.state()['pins'] == APPS + ['dock-test-other']
     session.move(*axis.point(axis.start(first) + ICON / 2, 0))
     session.still(lambda now: not now['hidden'] and now['view'] and now['view']['icon'] and now['view']['amount'] == 1)
@@ -1299,6 +1402,12 @@ def inside(shell, work):
         session.passed('clicks beside the dock and above resting icons reach the window underneath')
         exclusive(session, window)
         session.passed('an exclusive dock takes the same room at rest and magnified')
+        for scale in (1, 1.5, 2):
+            session.set_scale(scale)
+            for launcher in ('', 'star'):
+                coming_back(session, window, launcher)
+        session.set_scale(1)
+        session.passed('a hidden dock is out of the way, and comes back with every picture, at scale 1.5 and 2 too')
         session.configure()
         session.set_scale(1.5)
         click_through(session, window)
@@ -1320,6 +1429,7 @@ def inside(shell, work):
                            ('animations off and magnification off end in the right state', without_animations),
                            ('edge scrolling keeps the rest of the edge', edge_ownership),
                            ('a bar on the same edge keeps its own room', beside_bar),
+                           ('both docks are as translucent as the bar, in both of its modes and themes', as_the_bar),
                            ('the attached dock names, clicks, drags and closes', attached),
                            ('its own menu has the settings alone', attached_menu),
                            ('attached at the bottom, a drag keeps and removes', lambda session: attached_drags(session, 'bottom')),
@@ -1378,6 +1488,8 @@ def main():
     parser.add_argument('--niri-config', type=Path, help='what niri runs with and gets back; default: $NIRI_CONFIG, then $XDG_CONFIG_HOME/niri/config.kdl')
     parser.add_argument('--inside', nargs=2, type=Path, help=argparse.SUPPRESS)
     add_execution_arguments(parser)
+    # Only ends a run that hangs: on a busy machine the cases take longer than others' do
+    parser.set_defaults(budget=1500)
     args = parser.parse_args()
     if args.inside:
         return inside(*args.inside)

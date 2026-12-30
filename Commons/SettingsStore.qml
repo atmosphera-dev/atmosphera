@@ -43,7 +43,7 @@ ConfigStore {
   projections: [
     ConfigProjection {
       projectionId: "settings-migrations"
-      sourceIds: ["legacy", "wallpaper", "bar"]
+      sourceIds: ["legacy", "wallpaper", "bar", "dock"]
       metadata: ({
                    localDiskSource: root.localDiskSource
                  })

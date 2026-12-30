@@ -46,9 +46,18 @@ ColumnLayout {
     onSelected: key => Settings.data.dock.displayMode = key
   }
 
+  NToggle {
+    visible: Settings.data.dock.enabled
+    Layout.fillWidth: true
+    label: I18n.tr("panels.dock.appearance-use-separate-opacity-label")
+    description: I18n.tr("panels.dock.appearance-use-separate-opacity-description")
+    checked: Settings.data.dock.useSeparateOpacity
+    onToggled: checked => Settings.data.dock.useSeparateOpacity = checked
+  }
+
   // Background opacity
   ColumnLayout {
-    visible: Settings.data.dock.enabled
+    visible: Settings.data.dock.enabled && Settings.data.dock.useSeparateOpacity
     spacing: Style.marginXXS
     Layout.fillWidth: true
     NLabel {

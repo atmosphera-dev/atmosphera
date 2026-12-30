@@ -1,7 +1,7 @@
 {
   "format": 1,
   "inputs": {
-    "Configs/defaults.json": "678eecd5b73db789f353372bba2707ab197bae3028a3c07df85dbee3a6aeb169",
+    "Configs/defaults.json": "d062df12a8b4d7b5c9cc570a943bef0414cc5b8aa27891c208cd56743a7f2019",
     "Configs/settings-schema-overlay.json": "84bc923f3d2a1dde465a1322b26437137eb1159debc4b40ba2db36bf44db4d8d"
   },
   "paths": [
@@ -7175,6 +7175,13 @@
         "size"
       ],
       "type": "Real"
+    },
+    {
+      "path": [
+        "dock",
+        "useSeparateOpacity"
+      ],
+      "type": "Boolean"
     },
     {
       "path": [
