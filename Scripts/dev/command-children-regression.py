@@ -464,15 +464,37 @@ class ClipboardTest(Commands):
         self.gone('text-old', 'image-old')
 
 
-# As `timeout`, but while `block` exists it is stuck, with a child, on everything called "stuck".
-STUCK = '''#!/bin/sh
-case "$*" in
-*stuck*) [ ! -e "$WORK/block" ] || { worker check | cat; exit 124; } ;;
-esac
-exec /usr/bin/timeout "$@"
+# As `timeout`, but hold only the armed Python program and its exact input.
+# A recent folder can also occur in a places scan; that is not this check.
+STUCK = '''#!/usr/bin/env python3
+import json, os, pathlib, sys
+def matches(command, target):
+    if len(command) != 5 or command[1:3] != ['python3', '-c'] or command[3] != target['code']:
+        return False
+    value = json.loads(command[4])
+    for field in target['field']:
+        if not isinstance(value, list) or field >= len(value):
+            return False
+        value = value[field]
+    return value == target['value']
+block = pathlib.Path(os.environ['WORK']) / 'block'
+try:
+    target = json.loads(block.read_text())
+except FileNotFoundError:
+    target = None
+if target:
+    if matches(sys.argv[1:], target):
+        os.execvp('sh', ['sh', '-c', 'worker check "$1" | cat; exit 124', 'check', target['worker']])
+os.execv('/usr/bin/timeout', ['timeout', *sys.argv[1:]])
 '''
 CHECKS = probe('''
     function start(name: string, argument: string): void { probe.start(name, argument); }
+    function checkCode(name: string): string {
+      const parts = loader.item;
+      return JSON.stringify({"resolver": parts.resolver._resolveCode, "completion": parts.completion._listCode,
+                             "prepare": parts.request._nameCode, "accept": parts.request._validateCode,
+                             "remember": FileChooserMemory._validateCode}[name]);
+    }
     function unload(): void { loader.active = false; }
     function refreshBrowser(): void { loader.item.browser.refresh(); }
     function state(): string { return JSON.stringify(loader.item?.state ?? null); }
@@ -530,6 +552,30 @@ CHECKS = probe('''
 ''')
 
 
+class CheckFixtureTest(unittest.TestCase):
+    def test_only_the_armed_program_and_input_match(self):
+        # Exercise the same named matcher the timeout stand-in runs.
+        functions = {}
+        exec(compile(STUCK.split('\nblock = ', 1)[0], 'held-check-matcher', 'exec'), functions)
+        matches = functions['matches']
+        target = {'code': 'memory validation', 'field': [0], 'value': '/files/stuck-folder'}
+        command = ['5', 'python3', '-c', target['code'], json.dumps([target['value']])]
+        for words, expected in (
+                (command, True),
+                (command[:3] + ['places scan', command[4]], False),
+                (command[:4] + ['[]'], False),
+                (command[:4] + ['null'], False),
+                (command[:4] + [json.dumps(['/other/stuck-folder'])], False),
+                (command[:2] + ['script.py', *command[3:]], False),
+                (command + ['another argument'], False)):
+            with self.subTest(command=words):
+                self.assertEqual(matches(words, target), expected)
+        target = {'code': 'selection validation', 'field': [3, 0], 'value': '/files/stuck-file'}
+        command = ['5', 'python3', '-c', target['code']]
+        self.assertTrue(matches(command + [json.dumps(['save', False, '/files', [target['value']]])], target))
+        self.assertFalse(matches(command + [json.dumps(['save', False, '/files', []])], target))
+
+
 class ChecksTest(Commands):
     """The short checks of the file chooser: a replaced or abandoned one ends with its children."""
 
@@ -559,6 +605,21 @@ class ChecksTest(Commands):
     def shows(self, name, value):
         self.fixture.wait(lambda: self.fixture.state()[name] == value, f'{name} is {value!r}')
 
+    def check_command(self, name, argument):
+        """The program and input of the check this case intends to hold."""
+        fields = {'resolver': [0], 'completion': [1], 'prepare': [2], 'accept': [3, 0], 'remember': [0]}
+        value = argument
+        if name in ('resolver', 'remember'):
+            value = str(self.files / argument.lstrip('/'))
+        elif name == 'accept':
+            value = str(self.files / self.fixture.state()['saveName'])
+        return {'code': json.loads(self.fixture.call('checkCode', name)), 'field': fields[name],
+                'value': value, 'worker': name}
+
+    def held_check(self, name):
+        running = processes()
+        return {pid for pid in self.workers('check') if running.get(pid, [])[3:4] == [name]}
+
     def stick(self, name, argument=''):
         """Start a check that gets stuck, and let every later one through."""
         if name == 'browser':
@@ -568,10 +629,13 @@ class ChecksTest(Commands):
             self.gate.held(self.browser_read)
             self.assertEqual(set(self.workers('check')), before, 'native listing started no checking child')
             return
-        before = set(self.workers('check'))
-        (self.fixture.work / 'block').touch()
+        before = self.held_check(name)
+        block = self.fixture.work / 'block'
+        staged = block.with_suffix('.new')
+        staged.write_text(json.dumps(self.check_command(name, argument)))
+        staged.replace(block)
         self.fixture.call('start', name, argument)
-        self.fixture.wait(lambda: set(self.workers('check')) - before, f'{name} is stuck')
+        self.fixture.wait(lambda: self.held_check(name) - before, f'{name} is stuck')
         (self.fixture.work / 'block').unlink()
 
     def replaced(self):
