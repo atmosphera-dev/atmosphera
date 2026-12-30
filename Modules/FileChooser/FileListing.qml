@@ -14,6 +14,9 @@ FocusScope {
     target: root
   }
   required property var request
+  FileCallQueue {
+    id: calls
+  }
   property var fileActions: null
   property Component fileAccessory: null
   property real fileAccessoryWidth: 0
@@ -157,7 +160,7 @@ FocusScope {
     function focusNavigation() {
     newFolderField.inputItem.focus = false;
     viewportScope.forceActiveFocus();
-    Qt.callLater(focusCurrent);
+    calls.enqueue(focusCurrent);
   }
     function focusCurrent() {
     if (!navigationFocused)
@@ -174,18 +177,18 @@ FocusScope {
   }
   }
     onNavigationFocusedChanged: if (navigationFocused)
-    Qt.callLater(focusCurrent)
+    calls.enqueue(focusCurrent)
     Connections {
     target: root.settings
     function onZoomChanged() {
     root._preferredLane = -1;
-    Qt.callLater(root.revealCursor);
-    Qt.callLater(root.focusCurrent);
+    calls.enqueue(root.revealCursor);
+    calls.enqueue(root.focusCurrent);
   }
     function onModeChanged() {
     root._preferredLane = -1;
-    Qt.callLater(root.revealCursor);
-    Qt.callLater(root.focusCurrent);
+    calls.enqueue(root.revealCursor);
+    calls.enqueue(root.focusCurrent);
   }
   }
     Connections {
@@ -202,19 +205,11 @@ FocusScope {
     if (!saved)
     return;
     root.request.viewMode = saved.mode;
-    Qt.callLater(function () {
-    root.activeView.forceLayout();
-    root.activeView.contentX = root.activeView.originX + saved.x;
-    root.activeView.contentY = root.activeView.originY + saved.y;
-    root.focusCurrent();
-  });
+    calls.enqueue(root.restoreViewport, saved);
   }
     function onCreatingFolderChanged() {
     if (root.request.browser.creatingFolder)
-    Qt.callLater(function () {
-    newFolderField.inputItem.forceActiveFocus();
-    newFolderField.inputItem.selectAll();
-  });
+    calls.enqueue(root.focusFolderEditor);
   }
     function onFolderCreated(path) {
     root.focusNavigation();
@@ -229,8 +224,18 @@ FocusScope {
   }
     function onRenamingChanged() {
     if (!root.request.browser.operations.renaming)
-    Qt.callLater(root.focusNavigation);
+    calls.enqueue(root.focusNavigation);
   }
+  }
+    function restoreViewport(saved) {
+    activeView.forceLayout();
+    activeView.contentX = activeView.originX + saved.x;
+    activeView.contentY = activeView.originY + saved.y;
+    focusCurrent();
+  }
+    function focusFolderEditor() {
+    newFolderField.inputItem.forceActiveFocus();
+    newFolderField.inputItem.selectAll();
   }
 
     function controlGeometry() {
@@ -315,7 +320,7 @@ FocusScope {
     function onCursorChanged() {
     if (!root._movingCursor)
     root._preferredLane = -1;
-    Qt.callLater(root.focusCurrent);
+    calls.enqueue(root.focusCurrent);
   }
   }
     function resolveNavigationCommand(event) {
@@ -564,7 +569,7 @@ FocusScope {
     interactive: !listingInput.dragging
     highlightMoveDuration: 0
     onCurrentIndexChanged: positionViewAtIndex(currentIndex, GridView.Contain)
-    onCurrentItemChanged: Qt.callLater(root.focusCurrent)
+    onCurrentItemChanged: calls.enqueue(root.focusCurrent)
     ScrollBar.vertical: ScrollBar {
     Accessible.name: I18n.tr("widgets.file-picker.scroll-files")
   }
@@ -620,7 +625,7 @@ FocusScope {
     interactive: !listingInput.dragging
     highlightMoveDuration: 0
     onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
-    onCurrentItemChanged: Qt.callLater(root.focusCurrent)
+    onCurrentItemChanged: calls.enqueue(root.focusCurrent)
     ScrollBar.vertical: ScrollBar {
     Accessible.name: I18n.tr("widgets.file-picker.scroll-files")
   }

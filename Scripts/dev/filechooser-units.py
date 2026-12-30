@@ -18,6 +18,13 @@ from filechooser_profile import current_profile, workspace, exact_source, profil
 PREFIX = "FILECHOOSER_UNITS|"
 ERRORS = re.compile(r"TypeError|ReferenceError|Cannot assign|Binding loop|Failed to load configuration|is not a type|Unable to assign|Error:")
 
+def queue_callback_errors(log):
+    """Require the intentional throwing unit's QML warning; keep all others."""
+    expected = re.compile(r"(?:filechooser-units|probe)\.qml(?:\[\d+:-?\d+\]|:\d+(?::\d+)?): Error: FileCallQueue intentional callback failure$")
+    lines = [re.sub(r"\x1b\[[0-9;]*m", "", line) for line in log.splitlines() if ERRORS.search(line)]
+    warnings = [line for line in lines if expected.search(line)]
+    return [line for line in lines if not expected.search(line)], warnings
+
 
 def main():
     enter()
@@ -186,8 +193,10 @@ def main():
     log = "".join(run["log"] for run in runs)
     (output / "run.log").write_text(log)
     rows = [json.loads(line.split(PREFIX, 1)[1]) for line in log.splitlines() if PREFIX in line]
-    errors = [line for line in log.splitlines() if ERRORS.search(line)]
+    errors, queue_warnings = queue_callback_errors(log)
     cases = [row for row in rows if "case" in row]
+    cases.append(dict(case="queue.callback-error-logged", **{"pass": len(queue_warnings) == 1},
+                      actual=queue_warnings))
     cases += json.loads(operation_tests.stdout) if operation_tests.returncode == 0 else [dict(case="operations.filesystem", **{"pass": False})]
     cases += json.loads(bookmark_tests.stdout) if bookmark_tests.returncode == 0 else [dict(case="bookmarks.filesystem", **{"pass": False})]
     complete = sum(row.get("complete") is True for row in rows) == 2
@@ -216,6 +225,15 @@ def main():
     required.add("breadcrumbs.settings-ready")
     required.add("browser.presentation-starts")
     required.add("listing.readiness")
+    required.update("queue." + name for name in ("independent-callbacks", "callback-error-logged", "asynchronous", "order-once-newest",
+                    "reentrant-next-event", "dropped-on-unload", "unload-during-drain"))
+    required.update(f"queue.browser-unload-{i}" for i in range(4))
+    required.add("queue.navigation-unload")
+    required.update("queue.view-unload-" + kind for kind in (
+        "completion", "window-replace", "focus", "zoom", "mode", "history", "create", "rename-cancel", "rename-editor",
+        "cursor", "current-item", "places-refreshed", "places-menu", "menu-forward", "menu-back"))
+    required.update(("queue.view-rename-started", "queue.view-editor-started",
+                     "queue.viewport-restored", "queue.folder-editor-selected"))
     required.update("folder-browser." + case for case in ("start", "directory-activation", "location", "file-activation",
                     "view-mode", "reject-file-location", "navigation-clears-error", "presentation-starts", "instance-api"))
     required.update("folder-browser." + case for case in ("location-key-delivered", "escape-dismisses-completion",

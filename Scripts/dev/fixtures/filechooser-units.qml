@@ -52,6 +52,7 @@ ShellRoot {
     active: false
     sourceComponent: Item {
       readonly property var browser: presentationRequest.browser
+      property alias window: presentationWindow
       FileRequest {
         id: presentationRequest
         options: ({
@@ -59,6 +60,7 @@ ShellRoot {
                   })
       }
       FileChooserWindow {
+        id: presentationWindow
         request: presentationRequest
         screen: Quickshell.screens[0]
       }
@@ -74,6 +76,282 @@ ShellRoot {
       same("browser.presentation-starts", [browser.currentPath, browser.count, browser.entryCount(), browser.entry(-1), browser.indexOfPath(root.base + "/missing")], [root.base, 5, 5, null, -1]);
       chooserPresentation.active = false;
     });
+  }
+
+  property var queueEvents: []
+  property bool queueReentered: false
+  property bool queueUnloadOnSettle: false
+  Connections {
+    target: chooserPresentation.item?.browser ?? null
+    function onListingSettledChanged() {
+      if (root.queueUnloadOnSettle && target.listingSettled) {
+        root.queueUnloadOnSettle = false;
+        chooserPresentation.active = false;
+        calls.enqueue(root.queueFirst, "barrier");
+      }
+    }
+  }
+  FileCallQueue {
+    id: calls
+  }
+  FileCallQueue {
+    id: errorBarrier
+  }
+  Loader {
+    id: queuedOwner
+    active: false
+    sourceComponent: Item {
+      property alias calls: ownedCalls
+      FileCallQueue {
+        id: ownedCalls
+      }
+      function record(value) {
+        root.queueEvents = root.queueEvents.concat([value]);
+      }
+      function append(value) {
+        record(value);
+      }
+      function unload() {
+        queuedOwner.active = false;
+      }
+    }
+  }
+  function queueFirst(value) {
+    queueEvents = queueEvents.concat(["first:" + value]);
+  }
+  function queueSecond(value) {
+    queueEvents = queueEvents.concat(["second:" + value]);
+  }
+  function queueAgain() {
+    calls.enqueue(queueFirst, "next");
+    queueReentered = queueEvents.length === 0;
+    queueEvents = ["reentered"];
+  }
+  function queueThrow() {
+    throw new Error("FileCallQueue intentional callback failure");
+  }
+  function buildQueueTests() {
+    step(() => true, function () {
+      calls.enqueue(queueThrow);
+      calls.enqueue(queueFirst, "survived");
+      errorBarrier.enqueue(queueSecond, "error-barrier");
+    });
+    step(() => queueEvents.includes("second:error-barrier"), function () {
+      same("queue.independent-callbacks", queueEvents, ["first:survived", "second:error-barrier"]);
+      queueEvents = [];
+    });
+    step(() => true, function () {
+      calls.enqueue(queueFirst, "old");
+      calls.enqueue(queueSecond, "middle");
+      calls.enqueue(queueFirst, "new");
+      same("queue.asynchronous", queueEvents, []);
+    });
+    step(() => queueEvents.length === 2, function () {
+      same("queue.order-once-newest", queueEvents, ["second:middle", "first:new"]);
+      queueEvents = [];
+      calls.enqueue(queueAgain);
+    });
+    step(() => queueEvents.length === 2, function () {
+      same("queue.reentrant-next-event", [queueReentered, queueEvents], [true, ["reentered", "first:next"]]);
+      queueEvents = [];
+      queuedOwner.active = true;
+      queuedOwner.item.calls.enqueue(queuedOwner.item.append, "must not run");
+      queuedOwner.active = false;
+      calls.enqueue(queueFirst, "barrier");
+    });
+    step(() => queueEvents.length > 0, function () {
+      same("queue.dropped-on-unload", queueEvents, ["first:barrier"]);
+      queueEvents = [];
+      queuedOwner.active = true;
+      queuedOwner.item.calls.enqueue(queuedOwner.item.unload);
+      queuedOwner.item.calls.enqueue(queuedOwner.item.append, "must not run");
+      calls.enqueue(queueFirst, "barrier");
+    });
+    step(() => queueEvents.length > 0, function () {
+      same("queue.unload-during-drain", queueEvents, ["first:barrier"]);
+      queueEvents = [];
+    });
+    for (let i = 0; i < 4; i++) {
+      step(() => Settings.isLoaded && I18n.isLoaded, function () {
+        chooserPresentation.active = true;
+      });
+      step(() => chooserPresentation.item?.browser.status === "ready", function () {
+        var browser = chooserPresentation.item.browser;
+        browser.refresh();
+        browser._rowsChanged();
+        browser._sourceStateChanged();
+        chooserPresentation.active = false;
+        calls.enqueue(queueFirst, "barrier");
+      });
+      step(() => queueEvents.length > 0, function () {
+        same("queue.browser-unload-" + i, queueEvents, ["first:barrier"]);
+        queueEvents = [];
+      });
+    }
+    step(() => true, function () {
+      chooserPresentation.active = true;
+    });
+    step(() => chooserPresentation.item?.browser.status === "ready", function () {
+      queueUnloadOnSettle = true;
+      chooserPresentation.item.browser.navigate(root.base + "/empty");
+    });
+    step(() => queueEvents.length > 0, function () {
+      same("queue.navigation-unload", [queueUnloadOnSettle, queueEvents], [false, ["first:barrier"]]);
+      queueEvents = [];
+    });
+  }
+
+  Loader {
+    id: unloadViews
+    active: false
+    sourceComponent: FloatingWindow {
+      visible: true
+      implicitWidth: 900
+      implicitHeight: 540
+      property alias request: viewRequest
+      property alias listing: viewListing
+      property alias rail: viewRail
+      property alias menu: viewMenu
+      FileRequest {
+        id: viewRequest
+        options: ({
+                    current_folder: PortalPaths.encodeBytePath(root.base).bytes
+                  })
+      }
+      FileListing {
+        id: viewListing
+        anchors.fill: parent
+        request: viewRequest
+        fileActions: viewRequest.browser.operations
+      }
+      FilePlacesRail {
+        id: viewRail
+        browser: viewRequest.browser
+      }
+      ChooserMenu {
+        id: viewMenu
+        entries: [
+          {
+            name: "parent",
+            children: [
+              {
+                name: "child"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+  function firstViewFile(request) {
+    for (var i = 0; i < request.browser.count; i++) {
+      if (!request.browser.entry(i).directory)
+        return i;
+    }
+    return -1;
+  }
+  function viewFileEntry() {
+    if (!unloadViews.item)
+      return null;
+    var view = unloadViews.item;
+    var file = view.request.browser.entry(firstViewFile(view.request));
+    return file ? view.listing.activeEntries(view.listing.activeView).find(item => item.path === file.path) ?? null : null;
+  }
+  function queueViewEvent(kind) {
+    var view = unloadViews.item;
+    var request = view.request;
+    if (kind === "completion") {
+      chooserPresentation.active = true;
+      chooserPresentation.active = false;
+    } else if (kind === "window-replace") {
+      chooserPresentation.active = true;
+      chooserPresentation.item.window.editAfterReplace();
+      chooserPresentation.active = false;
+    } else if (kind === "focus")
+      view.listing.focusNavigation();
+    else if (kind === "zoom")
+      request.viewSettings.setZoom(request.viewSettings.zoom + 1);
+    else if (kind === "mode")
+      request.viewMode = request.viewMode === "grid" ? "list" : "grid";
+    else if (kind === "history")
+      request.browser.historyRestored({
+                                        viewport: {
+                                          mode: "list",
+                                          x: 0,
+                                          y: 0
+                                        }
+                                      });
+    else if (kind === "create")
+      request.browser.beginCreateFolder();
+    else if (kind === "rename-cancel") {
+      request.selection.click(firstViewFile(request), Qt.NoModifier);
+      request.browser.operations.beginRename();
+      same("queue.view-rename-started", request.browser.operations.renaming, true);
+      request.browser.operations.cancelRename();
+    } else if (kind === "rename-editor") {
+      var entry = viewFileEntry();
+      // Finish this delegate's normal asynchronous visual load before asking
+      // for its synchronous editor, then unload in the editor's completed turn.
+      var visual = Array.from(entry.children).find(item => item.asynchronous !== undefined);
+      visual.asynchronous = false;
+      request.selection.click(firstViewFile(request), Qt.NoModifier);
+      request.browser.operations.beginRename();
+      same("queue.view-editor-started", entry.renaming, true);
+    } else if (kind === "cursor")
+      request.selection.click(firstViewFile(request), Qt.NoModifier);
+    else if (kind === "current-item")
+      view.listing.activeView.currentItemChanged();
+    else if (kind === "places-refreshed")
+      FilePlaces.refreshed();
+    else if (kind === "places-menu") {
+      view.rail.editFavorite(view.rail, {
+                               path: root.base
+                             }, 0);
+      view.rail.dismissMenu();
+    } else if (kind === "menu-forward") {
+      view.menu.open();
+      view.menu.activate(0);
+    } else if (kind === "menu-back") {
+      view.menu.open();
+      view.menu.activate(0);
+      view.menu.backOrClose();
+    }
+    unloadViews.active = false;
+    calls.enqueue(queueFirst, "view-barrier");
+  }
+  function buildViewUnloadTests() {
+    step(() => Settings.isLoaded && I18n.isLoaded, function () {
+      unloadViews.active = true;
+    });
+    step(() => listingReady(unloadViews.item?.request.browser), function () {
+      var view = unloadViews.item;
+      view.listing.restoreViewport({
+                                     x: 0,
+                                     y: 0
+                                   });
+      same("queue.viewport-restored", [view.listing.activeView.contentX, view.listing.activeView.contentY], [view.listing.activeView.originX, view.listing.activeView.originY]);
+      view.request.browser.beginCreateFolder();
+      view.listing.focusFolderEditor();
+      var editor = view.listing.folderEditorState();
+      same("queue.folder-editor-selected", editor.selection, [0, editor.name.length]);
+      unloadViews.active = false;
+    });
+    for (let kind of ["completion", "window-replace", "focus", "zoom", "mode", "history", "create", "rename-cancel", "rename-editor", "cursor", "current-item", "places-refreshed", "places-menu", "menu-forward", "menu-back"]) {
+      step(() => Settings.isLoaded && I18n.isLoaded, function () {
+        unloadViews.active = true;
+        if (kind === "completion")
+          queueViewEvent(kind);
+      });
+      if (kind !== "completion") {
+        step(() => listingReady(unloadViews.item?.request.browser) && (kind !== "rename-editor" || viewFileEntry() !== null), function () {
+          queueViewEvent(kind);
+        });
+      }
+      step(() => queueEvents.length > 0, function () {
+        same("queue.view-unload-" + kind, queueEvents, ["first:view-barrier"]);
+        queueEvents = [];
+      });
+    }
   }
 
   FileBrowser {
@@ -1382,6 +1660,8 @@ ET.ElementTree(root).write(target, encoding='unicode')
         request.cancel();
       });
     } else {
+      buildQueueTests();
+      buildViewUnloadTests();
       buildPresentationTests();
       buildTests();
       buildEmbeddedTests();

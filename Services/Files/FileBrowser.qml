@@ -62,6 +62,10 @@ Scope {
 
   onListingChanged: _listingRevision++
 
+  FileCallQueue {
+    id: calls
+  }
+
   function rememberHistory(key, value) {
     if (_publication)
       _publication = State.rememberState(_publication, key, value);
@@ -84,7 +88,7 @@ Scope {
     // Selection and preview reconciliation still use the settled, queued edge.
     _updateCount();
     _listingPending = true;
-    Qt.callLater(_flushListing);
+    calls.enqueue(_flushListing);
   }
 
   function _updateCount() {
@@ -240,7 +244,7 @@ Scope {
   }
 
   function _sourceStateChanged() {
-    Qt.callLater(_settleState);
+    calls.enqueue(_settleState);
   }
 
   function _settleState() {

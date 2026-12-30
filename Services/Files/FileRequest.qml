@@ -75,6 +75,10 @@ Scope {
 
   signal finished(int response, var results)
 
+  FileCallQueue {
+    id: calls
+  }
+
   FileBrowser {
     id: requestBrowser
     filterText: root.filterText
@@ -116,7 +120,7 @@ Scope {
       return;
     if (intent.saveAs) {
       saveName = intent.saveAs;
-      Qt.callLater(root._acceptFor, _beginIntent());
+      calls.enqueue(root._acceptFor, _beginIntent());
     } else if (intent.file) {
       var index = requestBrowser.indexOfPath(intent.file);
       if (index >= 0)
@@ -296,11 +300,11 @@ Scope {
     }
   }
 
-  Component.onCompleted: Qt.callLater(_initialize)
+  Component.onCompleted: calls.enqueue(_initialize)
   Connections {
     target: FileChooserMemory
     function onReadyChanged() {
-      Qt.callLater(root._initialize);
+      calls.enqueue(root._initialize);
     }
     function onRefreshed() {
       if (root._waitingMemory && !root.settled) {

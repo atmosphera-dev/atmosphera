@@ -10,6 +10,9 @@ import qs.Widgets
 PanelWindow {
   id: root
   required property var request
+  FileCallQueue {
+    id: calls
+  }
   PluginViewFeedback {
     id: feedback
     view: root.contentItem
@@ -243,7 +246,7 @@ PanelWindow {
     }
       function editAfterReplace() {
       request.declineReplace();
-      Qt.callLater(root.initialFocus);
+      calls.enqueue(root.initialFocus);
     }
       function initialFocus() {
       if (!visible || request.settled)
@@ -255,7 +258,7 @@ PanelWindow {
     } else
       listing.focusNavigation();
     }
-      Component.onCompleted: Qt.callLater(initialFocus)
+      Component.onCompleted: calls.enqueue(initialFocus)
       Connections {
       target: root.request
       function onPathNavigation() {
